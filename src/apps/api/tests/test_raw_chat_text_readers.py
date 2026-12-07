@@ -224,8 +224,18 @@ ALLOWED: dict[str, tuple[str, str, frozenset[str] | None]] = {
         "her tap is pinned in choice_answers and dispatch reads the pinned policy, never the "
         "request. KRI-1736: `_look_ask_target` is that same read lifted out of intro_look_offer "
         "so the opening-title offer asks the look's own gates; it only decides whether a "
-        "question is ASKED, never what the plan holds",
-        frozenset({"ChoiceCapability", "_text_design", "intro_look_offer", "_look_ask_target"}),
+        "question is ASKED, never what the plan holds. _editorial_choices checks explicit style "
+        "requests to suppress conflicting caption and label offers before approval. It cannot "
+        "change the route, duration, voice, order or required words.",
+        frozenset(
+            {
+                "ChoiceCapability",
+                "_text_design",
+                "intro_look_offer",
+                "_look_ask_target",
+                "_editorial_choices",
+            }
+        ),
     ),
     "services/clip_intent_resolution.py": ("plan_time", "clip-intent resolution", None),
     "services/creator_sessions.py": ("plan_time", "compiles the active plan", None),

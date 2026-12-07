@@ -312,6 +312,7 @@ async def check(
     item_id: uuid.UUID,
     asks: list[dict[str, Any]],
     snapshot: dict[str, Any],
+    creator_message: str = "",
 ) -> SceneTurn:
     """The asks this turn starts, from the copilot's parsed ``asks`` and the thread as it is now.
     One open and one change per card at most; a change the scene cannot take now is said, never
@@ -337,6 +338,21 @@ async def check(
                 if exc.status_code != 404:
                     raise
     await db.rollback()
+    from app.services.scene_duration import requested_seconds  # noqa: PLC0415
+
+    # The copilot can paraphrase away the duration. For a single, unmixed scene
+    # instruction keep the creator's timed request verbatim when this happens.
+    duration = requested_seconds(creator_message) if creator_message else None
+
+    def timed(text: str, limit: int) -> str:
+        if (
+            duration is not None
+            and requested_seconds(text) != duration
+            and len(creator_message) <= limit
+        ):
+            return creator_message
+        return text
+
     listed = made_scenes(snapshot) or {}
     actions: list[OpenScenes | ChangeScene] = []
     sentences: list[str] = []
@@ -346,7 +362,8 @@ async def check(
                 continue
             actions.append(
                 OpenScenes(
-                    set_id=uuid.uuid5(CHAT_NAMESPACE, f"{turn_id}:open"), request=ask["request"]
+                    set_id=uuid.uuid5(CHAT_NAMESPACE, f"{turn_id}:open"),
+                    request=timed(ask["request"], scene_set.MAX_REQUEST_CHARS),
                 )
             )
             # Said before the proposer runs, so it holds for every outcome: the scene she named
@@ -380,7 +397,7 @@ async def check(
         body = SceneChangeBody(
             kind=ask["kind"],
             operation_id=row["operation_id"],
-            prompt=ask.get("prompt"),
+            prompt=timed(ask["prompt"], scene_set.MAX_PROMPT_CHARS) if ask.get("prompt") else None,
             words=ask.get("words"),
         )
         if body.kind == "again" or (

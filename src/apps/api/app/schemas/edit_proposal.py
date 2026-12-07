@@ -2030,6 +2030,9 @@ class EditProposalSnapshot(BaseModel):
         max_length=16,
         exclude_if=lambda value: value is None,
     )
+    # A stored composition hashes its base text including the old repeated entrance.
+    # Only new story plans opt into clean cuts between captions.
+    static_beat_text: bool = Field(default=False, exclude_if=lambda value: not value)
     # KRI-522: how the creator asked the opening title to enter and where they asked
     # per-clip labels to sit. None is omitted so every earlier snapshot keeps its hash.
     title_animation: TitleAnimation | None = Field(

@@ -1534,7 +1534,8 @@ enum KriaClientProtocolContract {
     /// 70 (KRI-1746): accepts an editor overlay plan of up to 20 rows; older builds refuse a plan of more than 6.
     /// 71 (KRI-1763): offers real photos for a plan row that carries `photo_subject`.
     /// 72 composites transparent scenes from synchronized color and mask tracks.
-    static let version = 72
+    /// 73 supports editorial layout choices, mixed caption rhythms and multi-panel slides.
+    static let version = 73
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build

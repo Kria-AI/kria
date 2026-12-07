@@ -492,6 +492,7 @@ def _build_story_plan(
     # montage (hard cuts), never a render that asks it for something it lacks.
     if (unavailable := crossfade_blocker({"pacing": data["pace"]}, direction)) is not None:
         return None, unavailable
+    data["static_beat_text"] = True
     data["story_beats"] = [beat.model_dump(mode="json") for beat in beats]
     story = EditProposalSnapshot.model_validate(data)
     try:

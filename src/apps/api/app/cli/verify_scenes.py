@@ -236,7 +236,7 @@ def _grid(count: int, texts: int = 0) -> list[dict[str, Any]]:
                     keyframes={
                         "rotation": [
                             {"frame": 0, "value": 0},
-                            {"frame": MAX_SCENE_FRAMES, "value": 8},
+                            {"frame": 240, "value": 8},
                         ]
                     },
                 )
@@ -274,7 +274,7 @@ FailureCase = tuple[str, dict[str, Any], str, set[str]]
 
 def failure_list() -> list[FailureCase]:
     """(name, document, expected verdict, codes that must appear)."""
-    eight_s = _doc(_text(), duration=MAX_SCENE_FRAMES)
+    eight_s = _doc(_text(), duration=240)
     overlapping = _text(
         keyframes={
             "opacity": [
@@ -299,18 +299,19 @@ def failure_list() -> list[FailureCase]:
         ("zero_nodes", _doc(), "refuse", {"invalid"}),
         (
             "max_nodes_8s",
-            _doc(*_grid(MAX_PRIMITIVES, MAX_TEXT_PRIMITIVES), duration=MAX_SCENE_FRAMES),
+            _doc(*_grid(MAX_PRIMITIVES, MAX_TEXT_PRIMITIVES), duration=240),
             "video",
             set(),
         ),
         (
             "one_over_max_nodes",
-            _doc(*_grid(MAX_PRIMITIVES + 1), duration=MAX_SCENE_FRAMES),
+            _doc(*_grid(MAX_PRIMITIVES + 1), duration=240),
             "refuse",
             {"too_many_nodes"},
         ),
         ("eight_seconds", eight_s, "accept", set()),
-        ("over_eight_seconds", _doc(_text(), duration=MAX_SCENE_FRAMES + 1), "refuse", {"invalid"}),
+        ("twelve_seconds", _doc(_text(), duration=360), "video", set()),
+        ("over_timeline", _doc(_text(), duration=MAX_SCENE_FRAMES + 1), "refuse", {"invalid"}),
         ("overlapping_keyframes", _doc(overlapping), "render", {"keyframe_duplicate"}),
         ("unordered_keyframes", _doc(unordered), "render", {"keyframe_order"}),
         (

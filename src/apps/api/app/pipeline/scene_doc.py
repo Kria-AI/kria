@@ -18,13 +18,17 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app.pipeline import font_coverage
+from app.services.editor_limits import EDITOR_MAX_TIMELINE_S
 
 SCENE_FPS = 30
 CANVAS_W = 1080
 CANVAS_H = 1920
 MIN_SCENE_FRAMES = 60
-MAX_SCENE_FRAMES = 240
-MAX_SCENE_S = MAX_SCENE_FRAMES / SCENE_FPS
+MIN_RENDER_S = MIN_SCENE_FRAMES / SCENE_FPS
+# Reject impossible documents before allocating per-frame tracks. Scenes have no
+# separate duration ceiling beyond the editor timeline they are rendered into.
+MAX_SCENE_S = EDITOR_MAX_TIMELINE_S
+MAX_SCENE_FRAMES = SCENE_FPS * MAX_SCENE_S
 MAX_PRIMITIVES = 96
 MAX_TEXT_PRIMITIVES = 24
 MAX_GROUP_DEPTH = 3
@@ -527,6 +531,23 @@ def check_scene_doc(doc: SceneDoc | Mapping[str, Any]) -> SceneCheck:
             _repair_font(node, path, parsed.duration_frames, repairs, errors)
     if errors:
         return SceneCheck(doc=parsed, repairs=tuple(repairs), errors=tuple(errors))
+
+    # Reject oversized expansions before allocating a full timeline of matrices
+    # for every player, label and shape in an untrusted document.
+    count = 0
+    for node, _, _ in _walk(parsed.nodes):
+        if isinstance(node, GroupNode):
+            continue
+        if isinstance(node, _Part):
+            expanded = expand_part(node, parsed.duration_frames)
+            count += sum(
+                not isinstance(child, GroupNode) for child, _, _ in _walk(expanded.children)
+            )
+        else:
+            count += 1
+        if count > MAX_PRIMITIVES:
+            issue = SceneIssue("too_many_nodes", "nodes", f"more than {MAX_PRIMITIVES} drawn nodes")
+            return SceneCheck(doc=parsed, repairs=tuple(repairs), errors=(issue,))
 
     primitives = compile_primitives(parsed)
     texts = [p for p in primitives if isinstance(p.node, TextNode)]

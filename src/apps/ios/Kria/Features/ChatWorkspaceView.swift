@@ -672,6 +672,7 @@ private struct CreationWorkspaceView: View {
     @State private var confirmationConflict: CreationConfirmationConflict?
     @State private var showsAttachments = false
     @State private var showsChatVisuals = false
+    @State private var startingPicturesFromLibrary = false
     @State private var chatPictureRequest: [String: JSONValue]?
     /// CA-8: overlay sets asked for, answered and made in this chat, and the review sheet opened from a finished one.
     @StateObject private var overlaySets = OverlaySetCoordinator()
@@ -2445,7 +2446,7 @@ private struct CreationWorkspaceView: View {
             guard let thread = threads[project.id] else { return }
             apply(thread)
         }
-        .sheet(isPresented: visibleChatVisualSheet(inEditor: false)) { chatVisualSheet }
+        .sheet(isPresented: visibleChatVisualSheet(inEditor: false), onDismiss: startLibraryPicturesIfRequested) { chatVisualSheet }
         .sheet(isPresented: $showsAttachments, onDismiss: openEditorIfKriaWasAsked) {
             attachmentSheet(rerecordTarget: nil)
                 .presentationDetents([.large])
@@ -3057,7 +3058,7 @@ private struct CreationWorkspaceView: View {
                 }.padding(.horizontal)
                 NativeVisualPanel(session: editorSession, uploads: model.uploads, projectID: project.id,
                     panelDrafts: editorSession.visualPanelDrafts, sceneSets: showsSceneSets ? sceneSets : nil,
-                    chatRequest: chatPictureRequest, composeScene: sceneComposer, onPlaced: {
+                    chatRequest: chatPictureRequest, composeScene: sceneComposer, composePicture: chatPictureComposer, onPlaced: {
                         showsChatVisuals = false
                         openEditor()
                     }, onDone: { showsChatVisuals = false })
@@ -3068,6 +3069,25 @@ private struct CreationWorkspaceView: View {
         }
         .presentationDetents([.large])
         .task { if editorSession.loadState != .loaded || editorSession.visualItemID != fullThread?.activePlanItemID { await loadChatVisuals() } }
+    }
+
+    private var chatPictureComposer: (() -> Void)? {
+        guard !showsResult, letKriaDecideOverlays != nil else { return nil }
+        return {
+            startingPicturesFromLibrary = true
+            showsChatVisuals = false
+        }
+    }
+
+    private func startLibraryPicturesIfRequested() {
+        guard startingPicturesFromLibrary else { return }
+        startingPicturesFromLibrary = false
+        if let makesOverlaysInChat { makesOverlaysInChat(); return }
+        guard let accountID = auth.localStorageIdentity, let itemID = fullThread?.activePlanItemID else { return }
+        let pictures = GeneratedOverlaySet()
+        pictures.configure(api: model.api, itemID: itemID, accountID: accountID)
+        pictures.resumeScreen()
+        reviewOverlaySet = pictures
     }
 
     private var sceneComposer: (() -> Void)? {

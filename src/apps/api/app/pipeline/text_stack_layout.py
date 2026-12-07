@@ -52,6 +52,28 @@ def measure_text_block(row: dict, *, width: float | None = None) -> dict:
     else:
         wrap_width = width * float(row.get("max_width_frac") or 0.84)
     font, size, lines = wrap(text, face, size, wrap_width, spacing, shape_text=True)
+    # A running caption should not leave just the last word on its own.
+    # Rebalance only generated breaks and keep the same type size and line count.
+    source = row.get("source_params") or {}
+    if (
+        source.get("text_design") == "B1"
+        and (source.get("research") or {}).get("original_text") == text
+        and row.get("wrap_lines") is not False
+        and "\n" not in text
+        and len(lines) == 2
+        and len(lines[-1].split()) == 1
+    ):
+        words = text.split()
+        options = []
+        for index in range(2, len(words) - 1):
+            pair = [" ".join(words[:index]), " ".join(words[index:])]
+            widths = [
+                renderer._measure_line(font, part, spacing * size, shape_text=True) for part in pair
+            ]
+            if max(widths) <= wrap_width:
+                options.append((abs(widths[0] - widths[1]), pair))
+        if options:
+            lines = min(options)[1]
     block = renderer._measure_block(
         font,
         lines,

@@ -1,4 +1,5 @@
 import type { CanvasKit, Image, MallocObj, Surface } from "npm:canvaskit-wasm@0.40.0";
+import limits from "../motion-limits.json" with { type: "json" };
 import { createSceneDrawer, isAffineList } from "../scene/draw.ts";
 import {
   type Box,
@@ -18,7 +19,7 @@ console.debug = console.error;
 
 const started = performance.now();
 const MAX_PIXELS = 2_073_600;
-const MAX_FRAMES = 240;
+const MAX_FRAMES = limits.timeline_max_seconds * limits.motion_fps;
 const MAX_ITEMS = 256;
 const ITEM_KINDS = new Set(["rect", "circle", "line", "arrow", "path", "picture", "text"]);
 const BACKGROUND_TYPES = new Set(["solid", "gradient", "picture", "field", "transparent"]);

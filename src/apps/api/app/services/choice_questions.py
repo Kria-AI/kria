@@ -357,12 +357,21 @@ def detect_order_vs_group(
 # ── Question payload ──────────────────────────────────────────────────────────
 
 
+def _option_limit(kind):
+    # Keep every caption swatch selectable, including the original solid colours.
+    if kind == "caption_look":
+        from app.kria.editorial_looks import LOOKS
+
+        return len(LOOKS["caption"])
+    return MAX_CHOICE_OPTIONS
+
+
 def build_choice_question(
     candidate: ConflictCandidate, *, question_id: str | None = None
 ) -> dict[str, Any]:
     """The additive ``choice_question`` payload for the assistant question event."""
     options = []
-    for option in candidate.options[:MAX_CHOICE_OPTIONS]:
+    for option in candidate.options[: _option_limit(candidate.kind)]:
         row: dict[str, Any] = {
             "key": option.key,
             "label": option.label,
@@ -380,7 +389,7 @@ def build_choice_question(
         "conflict": candidate.conflict_id,
         "options": options,
         # The intro looks are the whole choice, so its card offers no "Type my own".
-        "allow_free_text": candidate.kind != CONFLICT_INTRO_LOOK,
+        "allow_free_text": candidate.kind not in (CONFLICT_INTRO_LOOK, *EDITORIAL_CHOICES),
     }
     # Additive fields (clients ignore unknown keys): the collector kind and the digest
     # that scopes the answer to the exact inputs this question was asked about.
@@ -416,7 +425,17 @@ def _after_connector(reason: str) -> str:
 
 def choice_question_text(candidate: ConflictCandidate) -> str:
     """Self-sufficient plain text (old builds show only this)."""
-    options = candidate.options[:MAX_CHOICE_OPTIONS]
+    options = candidate.options[: _option_limit(candidate.kind)]
+    if candidate.kind in EDITORIAL_CHOICES:
+        # Optional style offers have a default and accept taps only.
+        return "\n".join(
+            [
+                f"{candidate.intro} {candidate.reason}",
+                *_numbered_options(
+                    ((o.label, o.recommended) for o in options), allow_free_text=False
+                ),
+            ]
+        )
     if candidate.kind == CONFLICT_TITLE_TEXT and len(options) == 1:
         # The one option is a way out, not a limit: the typed words are the main path.
         return say(
@@ -487,12 +506,16 @@ def choice_question_text(candidate: ConflictCandidate) -> str:
     return "\n".join(lines)
 
 
-def _numbered_options(options: Iterable[tuple[str, bool]]) -> list[str]:
-    """``1. label (recommended)`` lines and the tap-or-type line that closes the list."""
+def _numbered_options(
+    options: Iterable[tuple[str, bool]], *, allow_free_text: bool = True
+) -> list[str]:
+    """Number each option and offer a typed reply when the question accepts one."""
     lines = [
         f"{index}. {label}{say(en=' (recommended)', tr=' (önerilen)') if recommended else ''}"
         for index, (label, recommended) in enumerate(options, start=1)
     ]
+    if not allow_free_text:
+        return lines
     lines.append(
         say(
             en="Tap an option, or tell me in your own words.",
@@ -536,7 +559,7 @@ def reasked_question_text(question: Mapping[str, Any]) -> str:
         (str(o.get("label") or o.get("key")), bool(o.get("recommended")))
         for o in question.get("options") or []
         if isinstance(o, Mapping) and o.get("key")
-    ][:MAX_CHOICE_OPTIONS]
+    ][: _option_limit(question.get("kind"))]
     return "\n".join(
         [
             say(en="Which do you prefer?", tr="Hangisini tercih edersin?"),
@@ -999,6 +1022,7 @@ CONFLICT_TEXT_DESIGN = "text_design"
 # KRI-1660: which intro look a Talking video opens with. Like the text design, an optional look
 # asked last and never at approval; unanswered, the title is today's.
 CONFLICT_INTRO_LOOK = "intro_look"
+EDITORIAL_CHOICES = ("caption_look", "label_look", "picture_layout")
 # Fixed priority: an answer can change a later detector's inputs, so exactly one question
 # is asked per turn, in this order. The take lines come before any length question: the part
 # of the take they keep is what a length is judged against.
@@ -1019,9 +1043,10 @@ CONFLICT_PRIORITY = (
     CONFLICT_UNCLEAR_WORD,
     CONFLICT_TEXT_DESIGN,
     CONFLICT_INTRO_LOOK,
+    *EDITORIAL_CHOICES,
 )
 # Asked once, never at approval: unanswered, the look Kria would draw anyway stands.
-_OPTIONAL_LOOK_KINDS = frozenset({CONFLICT_TEXT_DESIGN, CONFLICT_INTRO_LOOK})
+_OPTIONAL_LOOK_KINDS = frozenset({CONFLICT_TEXT_DESIGN, CONFLICT_INTRO_LOOK, *EDITORIAL_CHOICES})
 
 OPT_EXTEND = "extend"
 OPT_FEWER = "fewer"
@@ -2336,6 +2361,12 @@ def intro_look_offer(
         return None
     if len(looks) < 2:
         return None
+    from app.config import settings
+
+    if settings.editorial_layouts_for(cap.creator_id, cap.client_protocol):
+        from app.kria.editorial_looks import ordered_intros
+
+        looks = ordered_intros(looks, target.family)
     return IntroLookOffer(
         title=title,
         seed=seed,
@@ -2346,6 +2377,110 @@ def intro_look_offer(
         route=target.route,
         canvas=target.canvas,
     )
+
+
+def _editorial_choices(strategy, brief, rows, cap) -> list[UnresolvedChoice]:
+    from app.config import settings
+
+    if not (
+        cap.thread_id
+        and rows
+        and settings.editorial_layouts_for(cap.creator_id, cap.client_protocol)
+        and settings.phone_rendering_for(cap.creator_id)
+    ):
+        return []
+    from app.kria import editorial_looks as looks
+    from app.kria.brief_checks import _caption_fact
+    from app.kria.caption_look_ask import caption_look_ask
+    from app.services.phone_rollout import split_screen_planned_for
+    from app.services.phone_text_styling import requested_style
+
+    choices = []
+    requested = requested_style(strategy, cap.creator_request)
+    for role in looks.roles(strategy):
+        if (
+            not settings.phone_text_styling_enabled
+            or requested.get(role)
+            or requested.get("all_text")
+        ):
+            continue
+        if role == "caption" and any(
+            _caption_fact(req) == "off" or caption_look_ask(req) for req in _live(brief)
+        ):
+            continue
+        kind = f"{role}_look"
+        choices.append(
+            UnresolvedChoice(
+                kind=kind,
+                conflict_id=kind,
+                field_path=kind,
+                requirement_ids=(),
+                intro=say(en="How should the captions look?", tr="Altyazılar nasıl görünsün?")
+                if role == "caption"
+                else say(en="How should the shot labels look?", tr="Plan yazıları nasıl görünsün?"),
+                reason=say(en="You can leave this to Kria.", tr="Seçimi Kria’ya bırakabilirsin."),
+                options=tuple(
+                    _option(key, label=label, recommended=key == looks.default_key(role, strategy))
+                    for key, (label, _) in looks.LOOKS[role].items()
+                    if key not in looks.MOVING_CAPTIONS
+                    or (settings.caption_legibility_enabled and not strategy.get("split_screen"))
+                ),
+                input_digest=looks.digest(role, strategy),
+            )
+        )
+
+    # Only offer a short opening stack where all panels have enough original footage.
+    if (
+        strategy.get("edit_format") == "montage"
+        and not strategy.get("split_screen")
+        and split_screen_planned_for(cap.client_protocol)
+        and 2 <= len(rows) <= 3
+        and all(
+            row.get("kind") == "video" and row.get("media_id") and (_row_duration_s(row) or 0) >= 2
+            for row in rows
+        )
+    ):
+        ids = [str(row["media_id"]) for row in rows]
+        if len(set(ids)) != len(ids):
+            return choices
+        options = [_option("single", label=("One at a time", "Tek tek"), recommended=True)]
+        effects = {}
+        for count, key, label in [
+            (2, "pair", ("Two panels", "İki kare")),
+            (3, "triptych", ("Three panels", "Üç kare")),
+        ]:
+            if count <= len(ids):
+                options.append(_option(key, label=label))
+                effects[key] = {
+                    "strategy": {
+                        "split_screen": {
+                            "panels": [
+                                {"media_id": mid, "source_start_s": 0} for mid in ids[:count]
+                            ],
+                            "start_s": 0,
+                            "duration_s": 2,
+                        }
+                    }
+                }
+        choices.append(
+            UnresolvedChoice(
+                kind="picture_layout",
+                conflict_id="picture_layout",
+                field_path="split_screen",
+                requirement_ids=(),
+                intro=say(
+                    en="How should the first two seconds open?", tr="İlk iki saniye nasıl başlasın?"
+                ),
+                reason=say(
+                    en="Stack the first clips or play them in sequence.",
+                    tr="İlk klipleri alt alta veya sırayla göster.",
+                ),
+                options=tuple(options),
+                effects=effects,
+                input_digest=_digest("picture_layout", ids),
+            )
+        )
+    return choices
 
 
 def _intro_look(
@@ -4859,6 +4994,7 @@ def collect_conflicts(
         functools.partial(_unclear_word, snapshot=media_snapshot, clip_paths=clip_paths),
         functools.partial(_text_design, clip_paths=clip_paths),
         functools.partial(_intro_look, snapshot=media_snapshot),
+        _editorial_choices,
     ):
         result = detector(data, brief, rows, cap)
         if isinstance(result, list):
@@ -6406,7 +6542,7 @@ def answered_length_card(events: Events) -> dict[str, Any] | None:
 
 
 def answers_intro_look_card(events: Events) -> bool:
-    """Whether this turn is a tap on an open intro-look card.
+    """Whether this turn is a tap on an open intro or editorial choice card.
 
     The choice gate owns the selected look, including the plain option. Treating
     its label as a new text requirement loses the approved wording's lineage.
@@ -6422,7 +6558,7 @@ def answers_intro_look_card(events: Events) -> bool:
         if (
             isinstance(selection, Mapping)
             and question is not None
-            and question.get("kind") == CONFLICT_INTRO_LOOK
+            and question.get("kind") in (CONFLICT_INTRO_LOOK, *EDITORIAL_CHOICES)
             and question.get("question_id") == selection.get("question_id")
             and any(
                 option.get("key") == selection.get("option_key")

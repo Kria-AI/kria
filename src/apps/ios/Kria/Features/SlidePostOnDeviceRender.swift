@@ -36,6 +36,12 @@ import UIKit
                 byID[sticker.assetID].map { $0.kind == "image" && ($0.sourceURL ?? $0.displayURL) != nil } == true
             }
             guard stickersReady else { return false }
+            if let layout = slide.edits?.layout {
+                guard slide.kind == "image", layout.valid(in: draft.slides),
+                      layout.panels.allSatisfy({ panel in
+                          byID[panel.assetID].map { $0.kind == "image" && ($0.sourceURL ?? $0.displayURL) != nil } == true
+                      }) else { return false }
+            }
             if slide.kind == "video" {
                 return extended && SlidePostVideoRender.supports(slide: slide, asset: asset, profile: draft.platformProfile)
             }
@@ -52,16 +58,33 @@ import UIKit
     /// caller can refresh the session once and retry.
     static func renderSlide(
         slide: SlidePostSlide, asset: SlidePostAsset, profile: String, aspect: String?,
-        stickers: [SlidePostPreparedSticker] = [],
+        stickers: [SlidePostPreparedSticker] = [], assets: [SlidePostAsset] = [],
         scale: CGFloat = outputScale, fetch: Fetch = SlidePostImageCache.defaultFetch
     ) async throws -> Data {
         guard let url = asset.sourceURL ?? asset.displayURL else { throw RenderError.undecodable }
-        let data = try await fetch(url)
         let canvas = canvas(for: slide, profile: profile, aspect: aspect)
         let pixels = CGSize(width: canvas.width * scale, height: canvas.height * scale)
         let crop = SlidePostFraming.effectiveCrop(for: slide)
         let fit = SlidePostFraming.effectiveFit(for: slide)
-        guard let photo = decode(data, maxPixel: decodeLongSide(data, crop: crop, pixels: pixels, fit: fit != nil)) else { throw RenderError.undecodable }
+        let photo: UIImage
+        if let layout = slide.edits?.layout {
+            var photos: [UIImage] = []
+            for panel in layout.panels {
+                try Task.checkCancellation()
+                guard let source = assets.first(where: { $0.id == panel.assetID }),
+                      let url = source.sourceURL ?? source.displayURL else { throw RenderError.undecodable }
+                let data = try await fetch(url)
+                guard let image = decode(data, maxPixel: min(4096, pixels.width * panel.zoom * 2)) else {
+                    throw RenderError.undecodable
+                }
+                photos.append(image)
+            }
+            photo = layout.draw(photos, pixels: pixels)
+        } else {
+            let data = try await fetch(url)
+            guard let decoded = decode(data, maxPixel: decodeLongSide(data, crop: crop, pixels: pixels, fit: fit != nil)) else { throw RenderError.undecodable }
+            photo = decoded
+        }
         let preset = slide.edits?.lookPreset ?? "none"
         let tilt = SlidePostFraming.effectiveTilt(for: slide)
         // Bars and a turn need the Core Image composite; a plain fill keeps the cheap UIKit draw.
