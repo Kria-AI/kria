@@ -21,6 +21,29 @@ import XCTest
             renderStatus: rendered ? "ready" : "rendering", renderedVersion: rendered ? version : nil,
             slides: refs.map { .init(id: $0.id, assetID: $0.assetID, kind: $0.kind, url: rendered ? URL(string: "https://storage.test/\($0.id)") : nil) }, bundleURL: rendered ? URL(string: "https://storage.test/bundle.zip") : nil)
     }
+    func testSlideResearchFollowsWordsThroughSaveAndNeverCopiesAsStyle() throws {
+        var original = SlidePostTextElement(id: "a", text: "The Moon crosses the Sun")
+        original.extra["research"] = .object([
+            "original_text": .string(original.text), "asset_id": .string("asset-1"),
+            "sources": .array([.object(["url": .string("https://science.nasa.gov/eclipse"), "title": .string("NASA")])]),
+            "retrieved_at": .string("2026-12-01"), "search_entry_html": .string("<div>Search</div>")
+        ])
+        var other = SlidePostTextElement(id: "b", text: "My title")
+        other.copyStyle(from: original)
+        XCTAssertNil(other.extra["research"])
+        var draft = try XCTUnwrap(fixture().draft)
+        draft.slides[0].edits = SlidePostEdits(texts: [original])
+        var saved = try JSONDecoder().decode(SlidePostDraft.self, from: JSONEncoder().encode(draft))
+        let source = try XCTUnwrap(saved.researchSources.first)
+        XCTAssertEqual(source.citation.sources.first?.url.host, "science.nasa.gov")
+        XCTAssertEqual(source.citation.searchEntryHTML, "<div>Search</div>")
+        XCTAssertTrue(source.matches)
+        saved.slides[0].edits?.texts?[0].text = "My own words"
+        XCTAssertEqual(saved.researchSources.first?.matches, false)
+        saved.slides[0].edits?.texts?[0] = original
+        saved.slides[0].assetID = "different"
+        XCTAssertEqual(saved.researchSources.first?.matches, false)
+    }
     func testExportRequiresExactCurrentCompleteOrderedAssets() {
         let good = fixture(); XCTAssertTrue(good.canExport)
         var changed = good; changed.renderedVersion = 0; XCTAssertFalse(changed.canExport)

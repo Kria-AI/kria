@@ -45,6 +45,7 @@ from app.kria.brief_binding import BriefBinding
 from app.kria.recipes import NormalizedSourceCrop
 from app.pipeline.look_presets import LookPreset
 from app.pipeline.slide_post.profiles import PlatformProfile, SlideAspect, coerce_aspect
+from app.schemas.research import ResearchSource
 
 # Hard outer bound independent of platform profile — the tightest profile
 # (tiktok_photo, 35) is looser than this only by convention; this cap exists
@@ -93,6 +94,17 @@ _PARITY_STYLE_FIELDS = (
 )
 
 
+class SlideResearch(BaseModel):
+    """Original wording and provider attribution travel with one editable text."""
+
+    model_config = ConfigDict(extra="forbid")
+    original_text: str = Field(min_length=1, max_length=MAX_SLIDE_TEXT_LENGTH)
+    asset_id: uuid.UUID
+    sources: list[ResearchSource] = Field(min_length=1, max_length=40)
+    retrieved_at: str = Field(max_length=80)
+    search_entry_html: str = Field(min_length=1, max_length=100000)
+
+
 class SlideTextElement(BaseModel):
     """One styled text element on a single slide (rich text model, KRI-298).
 
@@ -118,6 +130,7 @@ class SlideTextElement(BaseModel):
     role: Literal["text", "label"] = "text"
     label_source: Literal["place", "capture_time"] | None = None
     edited: bool = False
+    research: SlideResearch | None = Field(default=None, exclude_if=lambda value: value is None)
     font_family: str = DEFAULT_SLIDE_TEXT_FONT
     color: str = "#FFFFFF"
     # int|float: ints stay ints (legacy payloads/digests unchanged); native

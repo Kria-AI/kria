@@ -1,6 +1,7 @@
 {
   "source": "German chat copy, AI-drafted 2026-11-10, needs review by a German speaker (docs/reviews/kri-1362-german-copy-review.md)",
   "messages": {
+    "I couldn't verify this. Which name, place or date should I check?": "Das konnte ich nicht bestätigen. Welchen Namen, Ort oder welches Datum soll ich prüfen?",
     "Which picture would you like to change first?": "Welches Bild möchtest du zuerst ändern?",
     "These visuals are ready to place.": "Du kannst diese Medien jetzt ins Video einfügen.",
     "Review the prompt for this picture.": "Prüfe die Bildbeschreibung.",
