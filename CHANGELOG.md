@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.176.0] - 2026-12-07
+
+### Fixed
+- fix: Let Slider chat add editable text with verified sources (#2729) <!-- release-pr: 2729 -->
+
 ## [0.91.175.0] - 2026-12-07
 
 ### Fixed
