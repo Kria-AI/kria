@@ -245,7 +245,8 @@ def word_beats(cues, accents, limit, *, treatment="alternate", lane_gap=0.5):
         words = cue.get("words")
         tokens = str(cue.get("text") or "").split()
         if (
-            not 2 <= len(tokens) <= 6
+            len(tokens) < 2
+            or cue.get("rhythm_source")
             or not isinstance(words, list)
             or len(words) != len(tokens)
             or not isinstance(cue.get("id"), str)
@@ -259,7 +260,7 @@ def word_beats(cues, accents, limit, *, treatment="alternate", lane_gap=0.5):
         ):
             continue
         start, end = cue["start_s"], cue["end_s"]
-        if not 0.5 <= end - start <= 1.85 or cue["id"] in protected:
+        if end - start < 0.5 or cue["id"] in protected:
             continue
         if any(
             not isinstance(w, dict)
@@ -279,18 +280,36 @@ def word_beats(cues, accents, limit, *, treatment="alternate", lane_gap=0.5):
         gaps = [b["start_s"] - a["start_s"] for a, b in zip(words, words[1:])] + [
             end - words[-1]["start_s"]
         ]
-        # Keep a fast lead-in together and expose only a clearly timed ending.
-        # Never leave a lone connector flashing before the run.
-        prefix = max((j + 1 for j, gap in enumerate(gaps) if gap < 0.195 or gap > 0.85), default=0)
-        if len(tokens) - prefix < 2 or (
-            prefix and (prefix < 2 or words[prefix]["start_s"] - start < 0.30)
-        ):
+        # Match CaptionDisplay.Run on iPhone. Split at real word onsets, keeping
+        # rushed words together and long holds inside phrases.
+        offsets = [0]
+        for j in range(1, len(words)):
+            onset = words[j]["start_s"]
+            if (
+                onset - words[offsets[-1]]["start_s"] >= 0.195
+                and end - onset >= 0.195
+                and max(gaps[j - 1], gaps[j]) <= 0.85
+            ):
+                offsets.append(j)
+        offsets.append(len(words))
+        singles = sum(b == a + 1 for a, b in zip(offsets, offsets[1:]))
+        if singles < 2:
             continue
-        if treatment == "alternate" and not any(
-            start < b + lane_gap and end > a - lane_gap for a, b in occupied
+        # Leave a full phrase after a staggered highlight before another long run.
+        long_line = end - start > 1.85 or len(tokens) > 6
+        follows_accent = i > 0 and cues[i - 1].get("id") in protected
+        if (
+            treatment == "alternate"
+            and not (long_line and follows_accent)
+            and not any(start < b + lane_gap and end > a - lane_gap for a, b in occupied)
         ):
-            lane_candidates.append((i, prefix))
-        if prefix or len(tokens) > 4 or any(start < b + 1.0 and end > a - 1.0 for a, b in occupied):
+            lane_candidates.append((i, offsets))
+        if (
+            singles != len(tokens)
+            or len(tokens) > 4
+            or long_line
+            or any(start < b + 1.0 and end > a - 1.0 for a, b in occupied)
+        ):
             continue
         # Favour complete short thoughts and evenly spoken phrases.
         rank = (cue["text"].endswith((".", "!", "?", ",", "…")), len(tokens) >= 3, min(gaps))
@@ -312,21 +331,19 @@ def word_beats(cues, accents, limit, *, treatment="alternate", lane_gap=0.5):
     )
     remaining = limit - len(cues) - sum(len(cues[i]["words"]) - 1 for i in chosen)
     extra = {}
-    for i, prefix in sorted(
-        lane_candidates, key=lambda item: -len(cues[item[0]]["words"]) + item[1]
-    ):
+    for i, offsets in sorted(lane_candidates, key=lambda item: -len(item[1])):
         cue = cues[i]
-        cost = len(cue["words"]) - max(1, prefix)
+        cost = len(offsets) - 2
         if i in chosen or cost > remaining:
             continue
-        start, end = cue["words"][prefix]["start_s"], cue["end_s"]
+        start, end = cue["start_s"], cue["end_s"]
         if any(
             start < cues[j]["end_s"] + lane_gap and end > cues[j]["start_s"] - lane_gap
             for j in chosen
         ):
             continue
         chosen.add(i)
-        extra[i] = prefix
+        extra[i] = offsets
         remaining -= cost
     rows, steps = [], []
     for i, cue in enumerate(cues):
@@ -334,15 +351,15 @@ def word_beats(cues, accents, limit, *, treatment="alternate", lane_gap=0.5):
             rows.append(cue)
             continue
         tokens = cue["text"].split()
-        prefix = extra.get(i, 0)
-        chunks = ([tokens[:prefix]] if prefix else []) + [[t] for t in tokens[prefix:]]
+        offsets = extra.get(i, range(len(tokens) + 1))
+        chunks = [tokens[a:b] for a, b in zip(offsets, offsets[1:])]
         pieces = _split_cue(cue, tokens, chunks)
         build = i in builds
         for j, piece in enumerate(pieces):
             if j:
                 piece["id"] = f"{cue['id']}-w{j}"
             piece["rhythm_source"] = cue["id"]
-            if not build and (j or not prefix):
+            if not build and len(chunks[j]) == 1:
                 # The normal lane stays anchored. Only the existing emphasis runs
                 # get a larger closing word.
                 piece["size_px"] = 72 if i in extra else (92 if j == len(pieces) - 1 else 78)

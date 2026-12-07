@@ -9403,9 +9403,9 @@ enum EditorOpenIntent { case warm, open }
 
     var availableCaptionDisplays: [CaptionDisplay] {
         guard canEditCaptionAppearance, canEditCaptionLines, document.isCueNative,
-              !captionTranslationEnabled, captionDisplay.isMixed || document.captionCues.contains(where: {
-                  ($0.raw["words"]?.arrayValue?.count ?? 0) >= 2
-              }) else {
+              !captionTranslationEnabled, captionDisplay.isMixed || CaptionDisplay.canRegroup(
+                  document.captionCues, appearance: document.captionMeta["appearance"]?.objectValue ?? [:]
+              ) else {
             return captionDisplay.isMixed ? [.sentence, .word, captionDisplay] : [.sentence, .word]
         }
         return CaptionDisplay.allCases
@@ -9498,6 +9498,9 @@ enum EditorOpenIntent { case warm, open }
               availableCaptionDisplays.contains(display) else { return }
         let regroup = display.isMixed || captionDisplay.isMixed
         guard !regroup || canEditCaptionLines else { return }
+        if display == .frequent, textMeasurer == nil, let fonts = Bundle.main.url(forResource: "fonts", withExtension: nil) {
+            textMeasurer = try? NativeEditorRenderCompiler(fontDirectory: fonts)
+        }
         transactDocument(sections: regroup ? [.captionMeta, .captions] : [.captionMeta]) {
             var appearance = $0.captionMeta["appearance"]?.objectValue ?? [:]
             if regroup { display.apply(to: &$0.captionCues, appearance: &appearance) }
@@ -9505,6 +9508,7 @@ enum EditorOpenIntent { case warm, open }
             if style == "word" { Self.keepTextMotion(&appearance, in: &$0.captionMeta, canKeep: offersCaptionAnimation) }
             $0.captionMeta["appearance"] = .object(appearance)
             $0.captionMeta["style"] = .string(display == .word ? "word" : "sentence")
+            if display == .frequent { textMeasurer?.placeFrequentCaptions(in: &$0) }
         }
     }
 

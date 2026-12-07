@@ -770,7 +770,8 @@ struct NativeCaptionPanel: View {
     private var displayPicker: some View {
         let selection = Binding<CaptionDisplay>(
             get: { session.captionDisplay },
-            set: { if $0 != session.captionDisplay { session.setCaptionDisplay($0.rawValue) } }
+            // A saved rhythm can predate the current grouping rules.
+            set: { if $0.isMixed || $0 != session.captionDisplay { session.setCaptionDisplay($0.rawValue) } }
         )
         let choices = session.availableCaptionDisplays
         let tabs = NativeEditorPanelTabs(

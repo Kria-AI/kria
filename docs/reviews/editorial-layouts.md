@@ -4,6 +4,14 @@
 
 A creator asked for captions about what happened at a match, less repeated styling, and a mix of regular lines, single words and occasional larger groups during real speech. Talking and Voiceover should both start with Frequent when eligible. Swiping the one-row picker or tapping either arrow must leave the selected rhythm intact. A saved edit keeps its explicit choice. Slider panels should stay independently editable.
 
+## Existing edits on 7 December 2026
+
+The creator selected Frequent on an existing Talking edit and expected words to appear in different positions. The first timing fix still showed every word in the same place. The acceptance check requires visibly staggered words alongside ordinary captions, including after saving and reopening.
+
+* The iPhone replay of 65 saved lines changed 10 lines before the timing fix and 54 after it. All 336 timed words stayed in order. The native placement test initially found zero positions for a three-word highlight. It now verifies three placements, distinct sizes and a shared end time on both Talking and Voiceover edits.
+* The simulator exported the opening 28 seconds on a plain background. Inspection showed a lower group at 0.3 seconds, an upper group at 8.36 seconds, a lower group at 17.9 seconds and a four-row upper group at 24.74 seconds. The full save payload contained 16 groups with 42 positioned words. The server compiled all 26 extended word holds. The footage and transcript stay private.
+* Repeat with the Kria scheme, `CaptionAnimationTests` and `NativeCaptionVisualUITests/testTappingSavedFrequentRebuildsTheCaptionRows`. The simulator checks cover the picker, recovery, word order and placement. Checking faces over original footage and verifying the distributed build remain open.
+
 ## Local checks on 6 December 2026
 
 * The Voiceover save replay failed for narrated, narrated_ready and narrated_planned before enabling the shared rhythm path. All three passed after the change. Run `pytest tests/routes/test_phone_narrated_editor_commit.py -k voiceover_caption_rhythm_through_save` from the API directory.

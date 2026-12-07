@@ -153,6 +153,25 @@ def test_mixed_number_keeps_context_in_one_block(monkeypatch):
     assert not hold_ends(cues, spots, set())
 
 
+# A long line can be skipped wholesale or turn its last word into a flash.
+def test_frequent_uses_long_timed_lines_and_keeps_a_rushed_ending_together():
+    from app.pipeline.scattered_captions import word_beats
+
+    text = "They press high up today as well"
+    times = [0.0, 0.68, 1.24, 1.58, 2.24, 2.64, 2.9, 3.0]
+    words = [
+        dict(text=token, start_s=times[i], end_s=times[i + 1])
+        for i, token in enumerate(text.split())
+    ]
+    cue = dict(id="a", start_s=0, end_s=3, words=words, text=text)
+    rows, builds = word_beats([cue], [], 500, lane_gap=0)
+    assert not builds
+    assert [r["text"] for r in rows] == ["They", "press", "high", "up", "today", "as well"]
+    assert [r["start_s"] for r in rows] == times[:6]
+    assert [w for r in rows for w in r["words"]] == words
+    assert word_beats([cue], [], 5, lane_gap=0) == ([cue], [])
+
+
 # Short bursts must not invent timing, steal a highlighted line, flash very fast words,
 # overrun the layer budget, or change the global Word by Word setting.
 def test_word_rhythm_preserves_the_transcript_and_protected_lines():
