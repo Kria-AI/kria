@@ -1103,14 +1103,17 @@ struct NativeGestureScopeOffer: View {
     @ObservedObject var session: NativeEditorSession
     let offer: NativeGestureOffer
 
-    private var copy: (title: String, apply: String, dismiss: String, identifier: String) {
+    private var copy: (title: String, apply: String, dismiss: String) {
         switch offer.kind {
         case .caption:
             (String(localized: "Apply to all"), String(localized: "Apply to all captions"),
-             String(localized: "Only this caption"), "native-editor-caption-apply-all")
+             String(localized: "Only this caption"))
         case .captionTranslation:
             (String(localized: "Apply to all"), String(localized: "Apply to all translated lines"),
-             String(localized: "Only this translated line"), "native-editor-caption-apply-all")
+             String(localized: "Only this translated line"))
+        case .picture:
+            (String(localized: "Apply to all pictures"), String(localized: "Apply to all pictures"),
+             String(localized: "Only this picture"))
         }
     }
 
@@ -1128,7 +1131,6 @@ struct NativeGestureScopeOffer: View {
                     .frame(minHeight: 32)
             }
             .accessibilityLabel(copy.apply)
-            .accessibilityIdentifier(copy.identifier)
             Button {
                 session.finishGestureOffer(applyToAll: false)
             } label: {

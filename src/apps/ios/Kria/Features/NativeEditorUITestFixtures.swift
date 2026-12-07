@@ -10,6 +10,7 @@ enum NativeEditorUITestFixtures {
     enum Shape: String, CaseIterable, Sendable {
         case legacyVisuals = "legacy-visuals"
         case captionVisuals = "caption-visuals"
+        case pictureTrio = "picture-trio"
         case projectedCaptions = "projected-captions"
         case sourceText = "source-text"
         case selectionBoundary = "selection-boundary"
@@ -173,6 +174,7 @@ enum NativeEditorUITestFixtures {
         switch shape {
         case .legacyVisuals: legacyVisuals
         case .captionVisuals: captionVisuals
+        case .pictureTrio: pictureTrio
         case .projectedCaptions: projectedCaptions
         case .sourceText: sourceText
         case .selectionBoundary: selectionBoundary
@@ -546,6 +548,30 @@ enum NativeEditorUITestFixtures {
             "camera_effects": .bool(true), "motion_scenes": .bool(true), "caption_editor_style": .bool(true),
             "visual_editor_style": .bool(true), "visual_source_crop": .bool(true)])])
     }
+
+    /// KRI-1784: three photos on top and one Kria picture card, all on screen at 0 s, plus a full-screen photo later
+    /// that has no position of its own.
+    static let pictureTrio: EditorDraft = {
+        func photo(_ id: String, x: Double, y: Double, scale: Double, mode: String = "overlay", start: Double = 0) -> JSONValue {
+            .object(["version": .number(1), "id": .string(id), "kind": .string("media"), "media_kind": .string("image"),
+                     "start_s": .number(start), "end_s": .number(4), "asset_id": .string("fixture"),
+                     "src_gcs_path": .string("users/fixture/\(id).png"), "display_mode": .string(mode),
+                     "x_frac": .number(x), "y_frac": .number(y), "scale": .number(scale)])
+        }
+        let clips = [clip(0, start: 0, duration: 4)]
+        return draft(clips: clips, text: [], captions: false, music: false, sections: [
+            "timeline_slots": slots(for: clips),
+            "visual_blocks": .array([
+                photo("photo-a", x: 0.28, y: 0.22, scale: 0.3), photo("photo-b", x: 0.72, y: 0.42, scale: 0.24),
+                photo("photo-c", x: 0.28, y: 0.66, scale: 0.4), photo("photo-full", x: 0.5, y: 0.5, scale: 0.35, mode: "fullscreen", start: 3),
+            ]),
+            "media_overlays": .array([.object(["id": .string("card-d"), "kind": .string("image"),
+                "src_gcs_path": .string("users/fixture/card.png"), "display_mode": .string("pip"),
+                "x_frac": .number(0.72), "y_frac": .number(0.68), "scale": .number(0.2),
+                "start_s": .number(0), "end_s": .number(4), "z": .number(1)])]),
+        ], rootExtras: ["editor_capabilities": .object([
+            "timeline": .bool(true), "visual_blocks": .bool(true), "media_overlays": .bool(true)])])
+    }()
 
     static let gamedaySavedKey = "native-editor-gameday-saved"
     static let gamedayPoolKey = "native-editor-gameday-pool"
