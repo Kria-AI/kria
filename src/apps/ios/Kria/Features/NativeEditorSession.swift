@@ -127,6 +127,7 @@ enum EditorOpenIntent { case warm, open }
             // item, which the creator sees as a hitch. State that is not in the document (a staged chat draft, the
             // pending text) schedules its own rebuild through its own explicit call, not through this observer.
             guard document != oldValue else { return }
+            if let receipt = visualPlacementReceipt, receipt.result != document { visualPlacementReceipt = nil }
             if let offer = captionGestureOffer, document != offer.result { captionGestureOffer = nil }
             // A card or speaker still cut before this change shows the old scene; the next gesture waits for a fresh one.
             if mediaInteractionFrame != nil { mediaInteractionFrame = nil }
@@ -151,7 +152,20 @@ enum EditorOpenIntent { case warm, open }
     }
     @Published private(set) var selectionRequest = 0
     /// KRI-1759: chat's "Let Kria decide" asks the editor for Add visual's "Let Kria choose". The panel clears it.
+    let visualPanelDrafts = NativeEditorPanelDrafts()
     @Published var wantsKriaOverlayChoice = false
+    var reviewLibraryItemID: String?
+    var hasReviewLibrarySelection: Bool { reviewLibraryIDs != nil && reviewLibraryItemID == visualItemID }
+    @Published var reviewLibraryIDs: Set<String>? = nil
+    @Published var visualPlacementReceipt: VisualPlacementReceipt?
+    struct VisualPlacementReceipt {
+        let total: Int
+        let placed: [OverlayProposal]
+        let unplaced: [String:String]
+        let scope: String?
+        let result: EditorDocument
+        var message: String { String(localized: "Placed \(placed.count) of \(total)") }
+    }
     /// KRI-1558: the speaker controls' "This part / Whole video" choice. Read only while the section layouts are editable and
     /// the playhead is inside one: false = a preset, the size or a drag changes that section; true = the whole-video frame
     /// (and every `small` / `full` section goes back to it).
@@ -224,9 +238,9 @@ enum EditorOpenIntent { case warm, open }
         /// The document the creator's unsaved edits were made against.
         let base: EditorDocument
         /// The render's own document: the new clean baseline.
-        let clean: EditorDocument
+        var clean: EditorDocument
         /// What the editor shows with no creator edits: `clean` plus any chat edit staged on it.
-        let latest: EditorDocument
+        var latest: EditorDocument
         let variant: [String: JSONValue]?
         let destination: (job: UUID?, variant: String?, item: String?)
         /// False when the target is a chat draft staged on the version already shown.
@@ -1187,6 +1201,9 @@ enum EditorOpenIntent { case warm, open }
     /// KRI-1737: the Talking hydration of the open preview, kept so a document that arrives later (a chat draft that adds
     /// or takes out a scene, a lane put back) pauses the take for its own scene rows. Cleared with `previewTalkingCutaways`.
     private var talkingHydration: ((EditorDocument) throws -> EditorDocument)?
+    /// KRI-1695: how the last preview filled in a Narrated edit's documents (clips seeded from the device recipe, each
+    /// slot's source span from the clips on this phone). Nil when it filled in none; dropped with the job.
+    private var narratedHydration: ((EditorDocument) throws -> EditorDocument)?
     private var sourcePreviewTask: Task<Void, Never>?
     private var sourcePreviewSequence = 0
     #if DEBUG
@@ -2379,6 +2396,7 @@ enum EditorOpenIntent { case warm, open }
             if ProcessInfo.processInfo.environment["KRIA_OVERLAY_RESET"] == "1" {
                 UserDefaults.standard.removeObject(forKey: "overlay-fixture-saved-visuals")
                 UserDefaults.standard.removeObject(forKey: "overlay-fixture-generation-count")
+                UserDefaults.standard.removeObject(forKey: "overlay-fixture-accepted-variation")
                 UserDefaults.standard.removeObject(forKey: "overlay-fixture-registrations")
                 OverlayPhotoFixture.reset()
                 UserDefaults.standard.removeObject(forKey: "gameday-fixture-placement")
@@ -2412,7 +2430,7 @@ enum EditorOpenIntent { case warm, open }
             variantKey = "initial"
             rendersOnDevice = true
             guidedRevisionNumber = 3
-            for key in ["visual_blocks", "visual_editor_style", "text_elements"] {
+            for key in ["visual_blocks", "visual_editor_style", "visual_source_crop", "text_elements"] {
                 document.capabilities[key] = EditorCapability(editable: true)
             }
             cleanDocument.capabilities = document.capabilities
@@ -2699,6 +2717,19 @@ enum EditorOpenIntent { case warm, open }
     /// Wrap a drag/pinch/typing gesture in one undo transaction. Calls to the
     /// typed mutation APIs while a transaction is open update the document but
     /// do not append additional undo entries.
+    func setVisualAnimation(_ targets: Set<EditorSelection>, key: String, value: JSONValue) {
+        // The speed slider owns the transaction while dragging. A card tap (or VoiceOver adjustment)
+        // starts its own, so applying a change across several uses always has one Undo.
+        let owns = transactionBaseline == nil
+        if owns { beginTransaction() }
+        defer { if owns { endTransaction() } }
+        for target in targets {
+            var next = NativeVisualAuthoring.style(for: visualRaw(target) ?? [:])["animation"]?.objectValue ?? [:]
+            next[key] = value
+            setVisualEditorStyle(target, key: "animation", value: .object(next), animationPhase: key)
+        }
+    }
+
     func beginTransaction() {
         guard transactionBaseline == nil else { return }
         transactionBaseline = document
@@ -2768,12 +2799,16 @@ enum EditorOpenIntent { case warm, open }
     func select(_ value: EditorSelection?, seekToStart: Bool = true) {
         selection = value
         selectionRequest &+= 1
+        if seekToStart, let value { seekToItemStart(value) }
+    }
+
+    private func seekToItemStart(_ value: EditorSelection) {
         // KRI-1501: a translated line pops in with its cue; park where it is fully drawn, like a caption line.
-        if seekToStart, let value, value.kind == .captionTranslation, let park = captionTranslationParkTime(id: value.id) {
+        if value.kind == .captionTranslation, let park = captionTranslationParkTime(id: value.id) {
             seek(to: park)
             return
         }
-        guard seekToStart, let value, let start = startTime(for: value) else { return }
+        guard let start = startTime(for: value) else { return }
         let frameDuration = player?.currentItem?.videoComposition?.frameDuration.seconds ?? 1.0 / 30
         // A sub-frame start otherwise decodes the preceding frame, before this item exists.
         seek(to: (start / frameDuration).rounded(.up) * frameDuration)
@@ -4082,6 +4117,7 @@ enum EditorOpenIntent { case warm, open }
         player = nil
         finishedRenderURL = nil; finishedRenderPlayer = nil; finishedRenderIsCurrent = true
         sourcePreview = nil; sourceCompiler = nil; sourcePool = nil; resolvedSources = nil; previewTalkingCutaways = []; talkingHydration = nil
+        narratedHydration = nil
         liveSongVolumeActive = false; previewBuiltDocument = nil
         sourcePreviewState = .idle; sourcePreviewGeneration = nil
         resolvedAudio.removeAll()
@@ -4997,6 +5033,12 @@ enum EditorOpenIntent { case warm, open }
                 redoStack = try redoStack.map { try NativeNarratedSourceTiming.hydrate($0, sources: sources) }
                 refreshDuration()
             }
+            // KRI-1695: the same fill-in, kept so a converge can give a newer cut the form these documents now have.
+            let narratedSeeds = phoneNarratedSeeds, narratedTiming = previewVariant["resolved_archetype"] == .string("narrated")
+            narratedHydration = narratedSeeds.isEmpty && !narratedTiming ? nil : { value in
+                let seeded = narratedSeeds.isEmpty ? value : NativePhoneNarratedSource.hydrate(value, seeds: narratedSeeds, sources: sources)
+                return narratedTiming ? try NativeNarratedSourceTiming.hydrate(seeded, sources: sources) : seeded
+            }
             guard let fonts = Bundle.main.url(forResource: "fonts", withExtension: nil) else {
                 throw NativeEditorRenderError.missingFont("bundled fonts")
             }
@@ -5047,7 +5089,7 @@ enum EditorOpenIntent { case warm, open }
 
     /// A preview the variant re-hydrates (a composite base video, phone talking-head lanes, Narrated timing) or that
     /// plays generation-owned audio (narration, the creator's song). A Save keeps no such preview (KRI-1678), and an
-    /// open never plays one from the phone: a newer cut can drop a Narrated edit's unsaved changes (KRI-1695).
+    /// open never plays one from the phone (left out while a newer cut dropped a Narrated edit's unsaved changes, KRI-1695).
     private func previewDependsOnMoreThanItsClips(pool: NativeEditorSourcePool) -> Bool {
         NativeEditorBaseSource(variant: previewVariant, document: document) != nil
             || NativePhoneTalkingSource.sourceIndices(variant: previewVariant, document: document, pool: pool,
@@ -5370,7 +5412,7 @@ enum EditorOpenIntent { case warm, open }
                             generation: visual.sourceGeneration ?? document.revision.baseGeneration)
                         // The phone export keeps every picture's alpha, so a cut-out looks the same before the Save as
                         // after it (the saved card's pool asset says `preserve_alpha`).
-                        resolved.preserveAlpha = visual.kind == "image"
+                        resolved.preserveAlpha = visual.kind == "image" || path(card).hasSuffix(".scene-alpha.mp4")
                         cardMediaByPath[path(card)] = resolved
                     } else {
                         cardMediaUnreadable.insert(path(card))
@@ -5401,7 +5443,7 @@ enum EditorOpenIntent { case warm, open }
     private func preparePreviewMedia(document: EditorDocument, sequence: Int) async throws -> [String: ResolvedEditorSource] {
         let pathCards = try await preparePathCardMedia(document: document, sequence: sequence)
         guard let resolver = sourceResolver else {
-            return resolvedMedia.merging(authoredVisualSources) { _, authored in authored }.merging(pathCards) { _, card in card }
+            return resolvedMedia.merging(authoredVisualSources) { _, authored in authored }.merging(pathCards) { _, card in card }.merging(versionSources(in: document)) { _, version in version }
         }
         // One unloadable card must not drop the whole live preview (a 33-card edit once fell back to the
         // finished video over a single bad file): it is skipped, kept in the document, and noted. Cards load
@@ -5481,7 +5523,7 @@ enum EditorOpenIntent { case warm, open }
             guard sequence == sourcePreviewSequence, !Task.isCancelled else { throw CancellationError() }
             if let resolved { resolvedMedia[key] = resolved }
         }
-        return resolvedMedia.merging(authoredVisualSources) { _, authored in authored }.merging(pathCards) { _, card in card }
+        return resolvedMedia.merging(authoredVisualSources) { _, authored in authored }.merging(pathCards) { _, card in card }.merging(versionSources(in: document)) { _, version in version }
     }
 
     /// Runs `work` for every item with at most `limit` in flight. A failing item is returned as a failure and
@@ -7196,6 +7238,12 @@ enum EditorOpenIntent { case warm, open }
     @discardableResult
     func refreshVisualLibrary() async -> Bool {
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-library-video") {
+            visualLibrary = [CreationVisual(id: "fixture", kind: "video", status: "ready", sourceFilename: "Training.mp4",
+                displayURL: nil, previewURL: nil, retryable: nil, gcsPath: "fixture.mp4",
+                sourceURL: Bundle.main.url(forResource: "montage", withExtension: "mp4"), durationS: 4)]
+            return true
+        }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-analyzing-gallery") {
             visualLibrary = (0..<24).map { index in
                 CreationVisual(id: "analyzing-\(index)", kind: "video", status: index == 0 ? "analyzing" : "ready",
@@ -7941,6 +7989,58 @@ enum EditorOpenIntent { case warm, open }
         return value
     }
 
+    func placeLibrarySelection(_ ids: Set<String>, anchors: [String:String]) async throws -> VisualPlacementReceipt {
+        guard !ids.isEmpty, !isAddingVisual, !isSaving, loadState == .loaded, canAuthorVisuals, canImportVisuals,
+              let api, let itemID, let jobID, let variantKey, let scope = overlayPlanScope else { throw APIError.unsupported }
+        endTransaction()
+        isAddingVisual = true
+        defer { isAddingVisual = false }
+        let fingerprint = try overlayDocumentFingerprint()
+        let plan = try await api.overlayPlan(itemID: itemID, body: OverlayPlanRequest(jobID: jobID.uuidString,
+            variantID: variantKey, baseGeneration: document.revision.baseGeneration, documentFingerprint: fingerprint,
+            mode: .automatic, prompt: "", tasteNotes: "", editorSnapshot: document.encodeSnapshot(),
+            selectedAssetIDs: ids.sorted(), spokenAnchors: anchors))
+        let placed = Set(plan.overlays.compactMap(\.assetID))
+        guard overlayPlanScope == scope, var unplaced = plan.unplaced, placed.count == plan.overlays.count, placed.isDisjoint(with: unplaced.keys),
+              placed.union(unplaced.keys) == ids, Set(plan.overlays.map(\.id)).count == placed.count,
+              plan.overlays.allSatisfy({ $0.kind == .libraryAsset && $0.isValid(duration: overlayBaseDuration) }),
+              plan.baseGeneration == document.revision.baseGeneration,
+              plan.documentFingerprint == fingerprint, try overlayDocumentFingerprint() == fingerprint else { throw APIError.invalidResponse }
+        try Task.checkCancellation()
+        var prepared: [PreparedOverlayPicture] = []
+        if !plan.overlays.isEmpty {
+            let pool = try await api.visuals(itemID: itemID)
+            let library = Dictionary(pool.assets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let gate = RequestGate(limit: OverlayBatch.concurrentImages)
+            await withTaskGroup(of: (String, PreparedOverlayPicture?).self) { group in
+                for row in plan.overlays {
+                    guard let id = row.assetID, let asset = library[id] else { continue }
+                    group.addTask {
+                        await gate.enter()
+                        let picture = try? await self.prepareOverlayPicture(row, assetID: id, plan: plan, libraryAsset: asset)
+                        await gate.leave()
+                        return (id, picture)
+                    }
+                }
+                for await (_, picture) in group { if let picture { prepared.append(picture) } }
+            }
+            let ready = Set(prepared.compactMap(\.proposal.assetID))
+            for id in placed.subtracting(ready) { unplaced[id] = "prepare_failed" }
+        }
+        try Task.checkCancellation()
+        prepared.sort { ($0.proposal.startS,$0.proposal.id) < ($1.proposal.startS,$1.proposal.id) }
+        guard overlayPlanScope == scope, canAuthorVisuals, prepared.count <= OverlayBatch.room(in: self),
+              try placeOverlayProposals(texts: [], pictures: prepared, plan: plan) == prepared.count else { throw APIError.invalidResponse }
+        let receipt = VisualPlacementReceipt(total: ids.count, placed: prepared.map(\.proposal),
+                                            unplaced: unplaced, scope: overlayPlanScope, result: document)
+        visualPlacementReceipt = receipt
+        if let first = receipt.placed.first {
+            seekToItemStart(.init(kind: .visualBlock, id: first.id))
+            await prepareSourcePreview()
+        }
+        return receipt
+    }
+
     func containsOverlayProposal(_ id: String) -> Bool {
         document.visualBlocks.contains { $0.id == id } || document.textElements.contains { $0.id == id }
     }
@@ -7972,15 +8072,26 @@ enum EditorOpenIntent { case warm, open }
     }
 
     /// Admits `assetID` as this edit's source for `proposal` and downloads it. Changes nothing in the edit.
-    func prepareOverlayPicture(_ proposal: OverlayProposal, assetID: String?, plan: OverlayPlan) async throws -> PreparedOverlayPicture {
+    func prepareOverlayPicture(_ proposal: OverlayProposal, assetID: String?, plan: OverlayPlan, libraryAsset: CreationVisual? = nil) async throws -> PreparedOverlayPicture {
         guard canImportVisuals, let api, let itemID, let assetID, let sourceResolver else { throw APIError.unsupported }
-        let library = try await api.visuals(itemID: itemID)
-        guard let asset = library.assets.first(where: { $0.id == assetID && $0.status == "ready" && $0.kind == "image" }),
+        let asset: CreationVisual?
+        if let libraryAsset { asset = libraryAsset }
+        else { asset = try await api.visuals(itemID: itemID).assets.first { $0.id == assetID } }
+        guard let asset, asset.id == assetID, asset.status == "ready", asset.kind == "image" || (proposal.kind == .libraryAsset && asset.kind == "video"),
               let originalURL = asset.originalMediaURL else { throw APIError.invalidResponse }
+        let (admittedPath, source) = try await preparedLibrarySource(asset, targetID: proposal.id, generation: plan.baseGeneration,
+            api: api, resolver: sourceResolver, originalURL: originalURL)
+        guard var block = NativeVisualAuthoring.plannedOverlay(asset: asset, proposal: proposal, z: 0) else { throw APIError.invalidResponse }
+        block.raw["src_gcs_path"] = .string(admittedPath)
+        return PreparedOverlayPicture(proposal: proposal, block: block, source: source)
+    }
+
+    private func preparedLibrarySource(_ asset: CreationVisual, targetID: String, generation: String, api: any KriaAPIClient,
+                                       resolver: NativeEditorSourceResolver, originalURL: URL) async throws -> (String, ResolvedEditorSource) {
         var admittedPath = asset.gcsPath
         if rendersOnDevice {
-            guard let originalTarget = editorSourceTarget(kind: .visual) else { throw APIError.unsupported }
-            let stableID = proposal.sourceRegistrationID(assetID: asset.id)
+            guard phoneAllowsVisualKind(asset.kind), let originalTarget = editorSourceTarget(kind: .visual) else { throw APIError.unsupported }
+            let stableID = OverlayProposal.stableID("kria.overlay-source/" + targetID + "/" + asset.id)
             let target = EditorSourceRegistrationTarget(itemID: originalTarget.itemID, variantID: originalTarget.variantID,
                 clientImportID: stableID, baseGeneration: originalTarget.baseGeneration,
                 guidedRevisionNumber: originalTarget.guidedRevisionNumber, sourceKind: .visual)
@@ -7994,11 +8105,84 @@ enum EditorOpenIntent { case warm, open }
             admittedPath = response.source?["gcs_path"]?.stringValue ?? asset.gcsPath
         }
         guard let admittedPath, !admittedPath.isEmpty else { throw APIError.invalidResponse }
-        let source = try await sourceResolver.resolveMedia(id: asset.id, url: originalURL, generation: plan.baseGeneration)
+        let source = try await resolver.resolveMedia(id: asset.id, url: originalURL, generation: generation)
         try Task.checkCancellation()
-        guard var block = NativeVisualAuthoring.plannedOverlay(asset: asset, proposal: proposal, z: 0) else { throw APIError.invalidResponse }
-        block.raw["src_gcs_path"] = .string(admittedPath)
-        return PreparedOverlayPicture(proposal: proposal, block: block, source: source)
+        return (admittedPath, source)
+    }
+
+    /// Alternate sources are indexed by the immutable file referenced by the current document.
+    /// Undo can therefore restore an older appearance without mutating a placement-keyed cache.
+    private var visualVersionsByPath: [String: ResolvedEditorSource] = [:]
+
+    func replaceVisualPicture(_ target: EditorSelection, originalID: String, assetID: String, scope: String) async throws {
+        guard overlayPlanScope == scope, !isSaving, !isAddingVisual, let api, let itemID, let sourceResolver,
+              let original = visualRaw(target) else { throw APIError.conflict }
+        let isCard = target.kind == .mediaOverlay
+        func stillCurrent() -> Bool {
+            guard let raw = visualRaw(target) else { return false }
+            if isCard {
+                return mediaOverlaySection(id: target.id) == .mediaOverlays && canEdit(.mediaOverlays)
+                    && !isSceneSegment(target) && mediaOverlay(id: target.id)?.kind == "image"
+                    && visualLibrary.contains { $0.id == originalID && $0.gcsPath != nil && $0.gcsPath == raw["src_gcs_path"]?.stringValue }
+            }
+            return target.kind == .visualBlock && canAuthorVisuals && raw["asset_id"] == .string(originalID)
+                && raw["media_kind"] == .string("image")
+        }
+        guard stillCurrent() else { throw APIError.conflict }
+        if originalID == assetID { return }
+        isAddingVisual = true
+        defer { isAddingVisual = false }
+        let generation = document.revision.baseGeneration
+        let library = try await api.visuals(itemID: itemID)
+        guard let asset = library.assets.first(where: { $0.id == assetID && $0.status == "ready" && $0.kind == "image" }),
+              let url = asset.originalMediaURL else { throw APIError.invalidResponse }
+        // Replacing the source removes its old inline editor. Publish the accepted asset in the
+        // same turn as the document change, before that editor cancels its outstanding work.
+        func publishReplacement() {
+            if let index = visualLibrary.firstIndex(where: { $0.id == asset.id }) { visualLibrary[index] = asset }
+            else { visualLibrary.append(asset) }
+        }
+        if isCard {
+            guard let path = asset.gcsPath else { throw APIError.invalidResponse }
+            let source = try await sourceResolver.resolveMedia(id: asset.id, url: url, generation: generation)
+            guard !Task.isCancelled, !isSaving, generation == document.revision.baseGeneration, scope == overlayPlanScope, stillCurrent() else { throw APIError.conflict }
+            publishReplacement()
+            cardMediaByPath[path] = source
+            transactDocument(section: .mediaOverlays) { doc in
+                self.mutateMediaOverlay(id: target.id, in: &doc) { card in
+                    card.raw["src_gcs_path"] = .string(path)
+                    for key in ["asset_id", "media_asset_id", "media_id"] where card.raw[key] != nil { card.raw[key] = .string(assetID) }
+                    card.raw.removeValue(forKey: "clip_trim_start_s")
+                }
+            }
+            return
+        }
+        let (path, source) = try await preparedLibrarySource(asset, targetID: target.id, generation: generation,
+            api: api, resolver: sourceResolver, originalURL: url)
+        guard !Task.isCancelled, !isSaving, generation == document.revision.baseGeneration, scope == overlayPlanScope,
+              canAuthorVisuals, visualRaw(target)?["asset_id"] == .string(originalID),
+              let index = document.visualBlocks.firstIndex(where: { $0.id == target.id && $0.kind == "media" }) else { throw APIError.conflict }
+        let key = "visual:" + target.id + ":" + target.id
+        if let oldPath = original["src_gcs_path"]?.stringValue, visualVersionsByPath[oldPath] == nil {
+            visualVersionsByPath[oldPath] = authoredVisualSources[key] ?? resolvedMedia[key]
+        }
+        publishReplacement()
+        visualVersionsByPath[path] = source
+        transactDocument(section: .visualBlocks) {
+            $0.visualBlocks[index].raw["src_gcs_path"] = .string(path)
+            $0.visualBlocks[index].raw["asset_id"] = .string(assetID)
+            $0.visualBlocks[index].raw.removeValue(forKey: "preview_gcs_path")
+        }
+    }
+
+    private func versionSources(in doc: EditorDocument) -> [String: ResolvedEditorSource] {
+        var result: [String: ResolvedEditorSource] = [:]
+        for block in doc.visualBlocks where block.kind == "media" {
+            if let path = block.raw["src_gcs_path"]?.stringValue, let version = visualVersionsByPath[path] {
+                result["visual:" + block.id + ":" + block.id] = version
+            }
+        }
+        return result
     }
 
     /// Adds `texts` and `pictures` as ONE undoable edit, while the edit is still the one `plan` was made for.
@@ -8036,6 +8220,52 @@ enum EditorOpenIntent { case warm, open }
             $0.visualBlocks.append(contentsOf: blocks)
         }
         return elements.count + blocks.count
+    }
+
+    func reuseLibraryVisual(_ asset: CreationVisual, at time: Double) async throws {
+        if asset.generatedScene == true {
+            // A reused scene is its own full-screen cutaway. It never inserts another pause in the take.
+            guard !isSaving, !isAddingVisual, canEdit(.mediaOverlays), asset.status == "ready", asset.kind == "video",
+                  let path = asset.gcsPath, let url = asset.originalMediaURL, let resolver = sourceResolver,
+                  let scope = overlayPlanScope, let length = asset.durationS,
+                  let w = NativeVisualAuthoring.window(at: time, duration: duration, projection: timelineProjection, preferred: length, minimum: 0.3),
+                  !document.previewMediaOverlays.contains(where: { $0.startS < w.end && $0.endS > w.start })
+            else { throw APIError.unsupported }
+            let revision = try overlayDocumentFingerprint()
+            isAddingVisual = true
+            defer { isAddingVisual = false }
+            let source = try await resolver.resolveMedia(id: asset.id, url: url, generation: document.revision.baseGeneration)
+            guard !Task.isCancelled, !isSaving, canEdit(.mediaOverlays), scope == overlayPlanScope,
+                  try revision == overlayDocumentFingerprint() else { throw APIError.conflict }
+            let id = UUID().uuidString
+            let z = 1 + (document.mediaOverlays.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0)
+            let card = EditorTimedEffect(id: id, startS: w.start, endS: w.end, kind: "video", raw: [
+                "kind": .string("video"), "src_gcs_path": .string(path), "clip_trim_start_s": .number(0),
+                "display_mode": .string("fullscreen"), "position": .string("custom"), "x_frac": .number(0.5),
+                "y_frac": .number(0.4), "scale": .number(0.35), "z": .number(z)])
+            cardMediaByPath[path] = source
+            transactDocument(section: .mediaOverlays) { $0.mediaOverlays.append(card) }
+            select(.init(kind: .mediaOverlay, id: id))
+            return
+        }
+        guard !isSaving, !isAddingVisual, canAuthorVisuals,
+              document.visualBlocks.count < 20, let api, let sourceResolver, let url = asset.originalMediaURL,
+              let scope = overlayPlanScope, let window = NativeVisualAuthoring.window(at: time, duration: duration,
+                projection: timelineProjection, preferred: min(3, asset.kind == "video" ? asset.durationS ?? 0 : 3)),
+              var block = NativeVisualAuthoring.media(asset: asset, start: window.start, end: window.end, z: 0)
+        else { throw APIError.unsupported }
+        isAddingVisual = true
+        defer { isAddingVisual = false }
+        let revision = try overlayDocumentFingerprint()
+        let (path, source) = try await preparedLibrarySource(asset, targetID: block.id, generation: document.revision.baseGeneration,
+            api: api, resolver: sourceResolver, originalURL: url)
+        guard !isSaving, !Task.isCancelled, scope == overlayPlanScope, try revision == overlayDocumentFingerprint()
+        else { throw APIError.conflict }
+        block.raw["src_gcs_path"] = .string(path)
+        block.raw["z"] = .number(1 + (document.visualBlocks.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0))
+        authoredVisualSources["visual:" + block.id + ":" + block.id] = source
+        transactDocument(section: .visualBlocks) { $0.visualBlocks.append(block) }
+        select(.init(kind: .visualBlock, id: block.id))
     }
 
     func addLibraryVisual(_ asset: CreationVisual) async {
@@ -8822,14 +9052,28 @@ enum EditorOpenIntent { case warm, open }
     }
 
     /// KRI-1264: the same for a Talking card's Zoom and Animation (`editor_capabilities.media_overlay_style`).
+    /// KRI-1771: and for a photo or video the creator added on a phone edit (`visual_block_style`), on top or full
+    /// screen: the server compiles that block's style onto the same placement the preview draws.
     func canStyleVisual(_ selection: EditorSelection) -> Bool {
         if selection.kind == .mediaOverlay, mediaOverlaySection(id: selection.id) == .phoneTimedCards || isSceneSegment(selection) { return false }
         return canEdit("visual_editor_style") || canEdit("media_overlay_style") && isOnTopCard(selection)
+            || canEdit("visual_block_style") && isMediaBlock(selection)
+    }
+
+    /// A Talking card is closed to Zoom and Animation only because it is full screen: putting it on top opens them.
+    func visualStyleNeedsOnTop(_ selection: EditorSelection) -> Bool {
+        guard selection.kind == .mediaOverlay, mediaOverlaySection(id: selection.id) == .mediaOverlays,
+              !isSceneSegment(selection), mediaOverlay(id: selection.id) != nil else { return false }
+        return !canStyleVisual(selection) && canEdit("media_overlay_style") && !isOnTopCard(selection)
     }
 
     private func isOnTopCard(_ selection: EditorSelection) -> Bool {
         guard selection.kind == .mediaOverlay, let card = mediaOverlay(id: selection.id) else { return false }
         return card.raw["display_mode"]?.stringValue != "fullscreen"
+    }
+
+    private func isMediaBlock(_ selection: EditorSelection) -> Bool {
+        selection.kind == .visualBlock && document.visualBlocks.contains { $0.id == selection.id && $0.kind == "media" }
     }
 
     func setVisualEditorStyle(_ selected: EditorSelection, key: String, value: JSONValue, animationPhase: String? = nil) {
@@ -9151,7 +9395,27 @@ enum EditorOpenIntent { case warm, open }
         let enabled = Self.bool(document.captionMeta["enabled"]) ?? draft.captions.enabled
         transactDocument(section: .captionMeta) { $0.captionMeta["enabled"] = .bool(!enabled) }
     }
+    var captionDisplay: CaptionDisplay {
+        if document.captionMeta["style"] == .string("word") { return .word }
+        let rhythm = document.captionMeta["appearance"]?.objectValue?["rhythm"]?.stringValue
+        return rhythm.flatMap(CaptionDisplay.init(rawValue:)) ?? .sentence
+    }
+
+    var availableCaptionDisplays: [CaptionDisplay] {
+        guard canEditCaptionAppearance, canEditCaptionLines, document.isCueNative,
+              !captionTranslationEnabled, captionDisplay.isMixed || document.captionCues.contains(where: {
+                  ($0.raw["words"]?.arrayValue?.count ?? 0) >= 2
+              }) else {
+            return captionDisplay.isMixed ? [.sentence, .word, captionDisplay] : [.sentence, .word]
+        }
+        return CaptionDisplay.allCases
+    }
+
     func setCaptionStyle(_ style: String) {
+        if captionDisplay.isMixed || CaptionDisplay(rawValue: style)?.isMixed == true {
+            setCaptionDisplay(style)
+            return
+        }
         guard ["sentence", "word"].contains(style) else { return }
         guard canEditSection(.captionMeta) else { return }
         transactDocument(section: .captionMeta) { $0.captionMeta["style"] = .string(style) }
@@ -9230,13 +9494,17 @@ enum EditorOpenIntent { case warm, open }
 
     /// Opening a new display mode explicitly decouples display and highlighting.
     func setCaptionDisplay(_ style: String) {
-        guard canEditCaptionAppearance, ["sentence", "word"].contains(style) else { return }
-        transactDocument(section: .captionMeta) {
+        guard canEditCaptionAppearance, let display = CaptionDisplay(rawValue: style),
+              availableCaptionDisplays.contains(display) else { return }
+        let regroup = display.isMixed || captionDisplay.isMixed
+        guard !regroup || canEditCaptionLines else { return }
+        transactDocument(sections: regroup ? [.captionMeta, .captions] : [.captionMeta]) {
             var appearance = $0.captionMeta["appearance"]?.objectValue ?? [:]
+            if regroup { display.apply(to: &$0.captionCues, appearance: &appearance) }
             if appearance["highlight_spoken_word"] == nil { appearance["highlight_spoken_word"] = .bool(false) }
             if style == "word" { Self.keepTextMotion(&appearance, in: &$0.captionMeta, canKeep: offersCaptionAnimation) }
             $0.captionMeta["appearance"] = .object(appearance)
-            $0.captionMeta["style"] = .string(style)
+            $0.captionMeta["style"] = .string(display == .word ? "word" : "sentence")
         }
     }
 
@@ -10585,14 +10853,15 @@ enum EditorOpenIntent { case warm, open }
     /// caller owns the staleness fence (`editorOperationIdentity` after its last await); this runs synchronously.
     /// True when the latest version replaced some of the creator's edits.
     @discardableResult
-    private func applyConverged(_ target: ConvergeTarget) -> Bool {
-        let sameDestination = jobID == target.destination.job && variantKey == target.destination.variant
-            && itemID == target.destination.item
+    private func applyConverged(_ proposed: ConvergeTarget) -> Bool {
+        let sameDestination = jobID == proposed.destination.job && variantKey == proposed.destination.variant
+            && itemID == proposed.destination.item
         let replay = replayableEdits
         // The AI's staged lanes are replayed on the latest unless the latest brings its own head (which supersedes
         // them) or is another job or variant (lanes authored for this one). Whatever survives stays the AI's.
-        let replaysAssistant = replay?.owner == .assistant && target.stagedSections.isEmpty && sameDestination
+        let replaysAssistant = replay?.owner == .assistant && proposed.stagedSections.isEmpty && sameDestination
         let local: EditorDocument? = replay.flatMap { $0.owner == .creator || replaysAssistant ? $0.document : nil }
+        let target = local != nil && sameDestination ? withNarratedHydration(proposed) : proposed
         let before = document
         let converged: NativeEditorMerge.Converged
         if replaysAssistant {
@@ -10665,6 +10934,28 @@ enum EditorOpenIntent { case warm, open }
             showConvergeNotice(replaced: converged.replacedCreatorEdits, canUndo: pushedUndo)
         }
         return creatorReplayed && converged.replacedCreatorEdits
+    }
+
+    /// KRI-1695: a Narrated edit's documents carry what its preview filled in (clips seeded from the device recipe,
+    /// each slot's source span from the clips on this phone), and a newer cut arrives without it. Merged that way,
+    /// every slot reads as changed by the newer cut, the whole edit becomes one overlap and the newer cut replaces the
+    /// creator's edits. When the base carries exactly that fill-in, the newer cut gets it too before the merge; the
+    /// preview build then fills both in again from the new generation's clips. A fill-in that would move a slot's start
+    /// (the old clip's length no longer fits it, for example a clip number that now points at other footage) is left
+    /// out: the preview build could not move it back.
+    private func withNarratedHydration(_ target: ConvergeTarget) -> ConvergeTarget {
+        guard let hydrate = narratedHydration, (try? hydrate(target.base)) == target.base,
+              let clean = try? hydrate(target.clean), let latest = try? hydrate(target.latest),
+              Self.keepsSlotStarts(target.clean, clean), Self.keepsSlotStarts(target.latest, latest) else { return target }
+        var hydrated = target
+        hydrated.clean = clean
+        hydrated.latest = latest
+        return hydrated
+    }
+
+    private static func keepsSlotStarts(_ arrived: EditorDocument, _ filled: EditorDocument) -> Bool {
+        let starts = Dictionary(filled.clips.map { ($0.id, $0.inS) }, uniquingKeysWith: { first, _ in first })
+        return arrived.clips.allSatisfy { clip in starts[clip.id].map { $0 == clip.inS } ?? true }
     }
 
     private func showConvergeNotice(replaced: Bool, canUndo: Bool) {
@@ -10800,14 +11091,31 @@ enum EditorOpenIntent { case warm, open }
             guard let clip = timelineClips.first(where: { $0.id.uuidString == selection.id }) else { return nil }
             source = clip.sourceClipIndex.flatMap { resolvedSources?[$0] }
             time = clip.trimIn
-        case .mediaOverlay:
-            source = mediaOverlay(id: selection.id).flatMap { readsCardByPath($0) ? cardMediaByPath[Self.cardPath($0)] : nil }
-                ?? resolvedMedia["overlay:" + selection.id]
-        case .visualBlock: source = resolvedMedia["visual:" + selection.id] ?? authoredVisualSources["visual:" + selection.id]
+        case .mediaOverlay, .visualBlock:
+            guard let url = footageSourceURL(for: selection) else { return nil }
+            let raw = visualRaw(selection) ?? [:]
+            time = (raw["trim_start_s"] ?? raw["clip_trim_start_s"] ?? raw["source_start_s"])?.numberValue ?? 0
+            return await KriaCropFrameLoader.image(at: url, time: time)
         default: source = nil
         }
         guard let url = source?.url else { return nil }
         return await KriaCropFrameLoader.image(at: url, time: time)
+    }
+
+    /// The prepared local file behind a placed visual (KRI-1769 Trim), under the key the render compiler reads it by.
+    func footageSourceURL(for selection: EditorSelection) -> URL? {
+        switch selection.kind {
+        case .mediaOverlay:
+            return (mediaOverlay(id: selection.id).flatMap { readsCardByPath($0) ? cardMediaByPath[Self.cardPath($0)] : nil }
+                ?? resolvedMedia["overlay:" + selection.id] ?? authoredVisualSources["overlay:" + selection.id])?.url
+        case .visualBlock:
+            if let path = visualRaw(selection)?["src_gcs_path"]?.stringValue, let version = visualVersionsByPath[path] { return version.url }
+            for key in ["visual:" + selection.id + ":" + selection.id, "visual:" + selection.id] {
+                if let url = (resolvedMedia[key] ?? authoredVisualSources[key])?.url { return url }
+            }
+            return nil
+        default: return nil
+        }
     }
 
     // MARK: Source window / Range (KRI-717)
@@ -10819,6 +11127,8 @@ enum EditorOpenIntent { case warm, open }
         /// Nil when the server did not say; the sheet then asks the file itself.
         var sourceDuration: Double?
         var url: URL
+        /// False for a placed visual (KRI-1769): its Timing owns the length, so its window only slides.
+        var resizable = true
     }
 
     private var stillImageURLs: [URL: Bool] = [:]
@@ -10868,6 +11178,7 @@ enum EditorOpenIntent { case warm, open }
 
     /// Why Range is greyed out for the selected clip, or nil when it is available.
     func sourceWindowBlockedReason(for selection: EditorSelection?) -> String? {
+        if let selection, Self.footageTrimKinds.contains(selection.kind) { return footageTrimBlockedReason(for: selection) }
         guard let found = sourceWindowSlot(for: selection) else { return talkingRangeUnavailableCopy ?? String(localized: "Select a clip to choose its range.") }
         if let leaf = talkingRangeLeaf, NativePhoneTalkingSource.isSourceSlot(found.slot) {
             // The timeline is closed for Talking; the leaf alone decides a window change on its own segments.
@@ -10892,6 +11203,7 @@ enum EditorOpenIntent { case warm, open }
     }
 
     func sourceWindowContext(for selection: EditorSelection?) -> SourceWindowContext? {
+        if let selection, Self.footageTrimKinds.contains(selection.kind) { return footageTrimContext(for: selection) }
         guard let found = sourceWindowSlot(for: selection),
               let url = found.clip.sourceClipIndex.flatMap({ resolvedSources?[$0] })?.url else { return nil }
         return SourceWindowContext(
@@ -10907,6 +11219,7 @@ enum EditorOpenIntent { case warm, open }
     /// `beginTransaction()` / `endTransaction()` for a single undo step.
     @discardableResult
     func setSourceWindow(for selection: EditorSelection, _ window: KriaSourceWindowGeometry.Window, rate: Double, sourceDuration: Double?) -> Bool {
+        if Self.footageTrimKinds.contains(selection.kind) { return setFootageTrim(selection, window, rate: rate, sourceDuration: sourceDuration) }
         guard sourceWindowBlockedReason(for: selection) == nil, let found = sourceWindowSlot(for: selection) else { return false }
         let current = KriaSourceWindowGeometry.Window(start: max(0, found.slot.inS), length: sourceWindowLength(slot: found.slot, clip: found.clip))
         // A slot that already overruns its footage may still shrink toward a valid window, even if it is not valid yet.

@@ -668,11 +668,22 @@ async def test_a_head_main_bootstrapped_for_a_finished_at_only_variant_keeps_mai
 
 @pytest.mark.asyncio
 async def test_save_refusals_carry_a_code_and_only_stale_copies_ask_for_a_reload() -> None:
+    import httpx
+
+    from app.main import app
+
     user_id, _thread_id, item_id, job_id = _seed()
     try:
         url = f"/plan-items/{item_id}/variants/{VARIANT}/editor-commit"
         body = {"base_generation": "generation-0", "editor_state_version": 1}
-        async with _client_for(user_id) as client:
+        # Rollback expires the authenticated User only when it belongs to the request session.
+        headers = {
+            "Authorization": f"Bearer {settings.internal_api_key}",
+            "X-User-Id": str(user_id),
+        }
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client:
             moved = await client.post(url, json=body)
             assert moved.status_code == 409
             assert moved.json() == {
@@ -709,7 +720,6 @@ async def test_save_refusals_carry_a_code_and_only_stale_copies_ask_for_a_reload
             assert cancelled.json()["problem"]["code"] == "video_cancelled"
             assert cancelled.json()["problem"]["recovery"] == "none"
     finally:
-        _clear_user_override()
         await async_engine.dispose()
 
 

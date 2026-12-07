@@ -1,0 +1,1457 @@
+{
+ "_comment": "KRI-1782 cross-platform parity: full-line karaoke caption sizes on a 1080x1920 canvas, centred. Only when a word is wider than the box, the whole cue steps down (min(size - 1, floor(size * 0.9))) until its widest word fits the frame room, never below min(size, 24). Asserted by tests/pipeline/test_phone_karaoke_frame_fit.py (cloud) and KriaMediaEngine HighlightedWordsFitTests (iOS). Regenerate only when that rule changes.",
+ "canvas": [
+  1080,
+  1920
+ ],
+ "cases": [
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_size": 108.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_size": 104.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 240,
+   "max_width_frac": 0.5,
+   "font_size": 101.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_size": 102.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 90,
+   "max_width_frac": 0.85,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 120,
+   "max_width_frac": 0.85,
+   "font_size": 108.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 160,
+   "max_width_frac": 0.85,
+   "font_size": 104.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 240,
+   "max_width_frac": 0.85,
+   "font_size": 101.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 300,
+   "max_width_frac": 0.85,
+   "font_size": 102.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_size": 108.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_size": 104.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 240,
+   "max_width_frac": 0.9,
+   "font_size": 101.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_size": 102.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_size": 45.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_size": 45.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_size": 47.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 240,
+   "max_width_frac": 0.5,
+   "font_size": 45.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_size": 45.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 90,
+   "max_width_frac": 0.85,
+   "font_size": 45.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 120,
+   "max_width_frac": 0.85,
+   "font_size": 45.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 160,
+   "max_width_frac": 0.85,
+   "font_size": 47.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 240,
+   "max_width_frac": 0.85,
+   "font_size": 45.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 300,
+   "max_width_frac": 0.85,
+   "font_size": 45.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_size": 45.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_size": 45.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_size": 47.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 240,
+   "max_width_frac": 0.9,
+   "font_size": 45.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_size": 45.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_size": 70.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_size": 74.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 240,
+   "max_width_frac": 0.5,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 90,
+   "max_width_frac": 0.85,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 120,
+   "max_width_frac": 0.85,
+   "font_size": 70.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 160,
+   "max_width_frac": 0.85,
+   "font_size": 74.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 240,
+   "max_width_frac": 0.85,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 300,
+   "max_width_frac": 0.85,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_size": 70.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_size": 74.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 240,
+   "max_width_frac": 0.9,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_size": 120.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_size": 160.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 240,
+   "max_width_frac": 0.5,
+   "font_size": 156.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_size": 158.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 90,
+   "max_width_frac": 0.85,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 120,
+   "max_width_frac": 0.85,
+   "font_size": 120.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 160,
+   "max_width_frac": 0.85,
+   "font_size": 160.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 240,
+   "max_width_frac": 0.85,
+   "font_size": 156.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 300,
+   "max_width_frac": 0.85,
+   "font_size": 158.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_size": 120.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_size": 160.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 240,
+   "max_width_frac": 0.9,
+   "font_size": 156.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_size": 158.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_size": 78.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_size": 74.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 240,
+   "max_width_frac": 0.5,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 90,
+   "max_width_frac": 0.85,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 120,
+   "max_width_frac": 0.85,
+   "font_size": 78.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 160,
+   "max_width_frac": 0.85,
+   "font_size": 74.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 240,
+   "max_width_frac": 0.85,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 300,
+   "max_width_frac": 0.85,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_size": 78.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_size": 74.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 240,
+   "max_width_frac": 0.9,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_size": 108.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_size": 104.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 240,
+   "max_width_frac": 0.5,
+   "font_size": 113.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_size": 114.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 90,
+   "max_width_frac": 0.85,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 120,
+   "max_width_frac": 0.85,
+   "font_size": 108.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 160,
+   "max_width_frac": 0.85,
+   "font_size": 104.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 240,
+   "max_width_frac": 0.85,
+   "font_size": 113.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 300,
+   "max_width_frac": 0.85,
+   "font_size": 114.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_size": 108.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_size": 104.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 240,
+   "max_width_frac": 0.9,
+   "font_size": 113.0
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_size": 114.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_size": 120.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_size": 144.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 240,
+   "max_width_frac": 0.5,
+   "font_size": 140.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_size": 142.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 90,
+   "max_width_frac": 0.85,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 120,
+   "max_width_frac": 0.85,
+   "font_size": 120.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 160,
+   "max_width_frac": 0.85,
+   "font_size": 144.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 240,
+   "max_width_frac": 0.85,
+   "font_size": 140.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 300,
+   "max_width_frac": 0.85,
+   "font_size": 142.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_size": 120.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_size": 144.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 240,
+   "max_width_frac": 0.9,
+   "font_size": 140.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_size": 142.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_size": 70.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_size": 66.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 240,
+   "max_width_frac": 0.5,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 90,
+   "max_width_frac": 0.85,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 120,
+   "max_width_frac": 0.85,
+   "font_size": 70.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 160,
+   "max_width_frac": 0.85,
+   "font_size": 66.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 240,
+   "max_width_frac": 0.85,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 300,
+   "max_width_frac": 0.85,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_size": 70.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_size": 66.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 240,
+   "max_width_frac": 0.9,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_size": 72.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_size": 97.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_size": 104.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 240,
+   "max_width_frac": 0.5,
+   "font_size": 101.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_size": 102.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 90,
+   "max_width_frac": 0.85,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 120,
+   "max_width_frac": 0.85,
+   "font_size": 97.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 160,
+   "max_width_frac": 0.85,
+   "font_size": 104.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 240,
+   "max_width_frac": 0.85,
+   "font_size": 101.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 300,
+   "max_width_frac": 0.85,
+   "font_size": 102.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_size": 97.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_size": 104.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 240,
+   "max_width_frac": 0.9,
+   "font_size": 101.0
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_size": 102.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_size": 120.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_size": 129.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 240,
+   "max_width_frac": 0.5,
+   "font_size": 140.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_size": 142.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 90,
+   "max_width_frac": 0.85,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 120,
+   "max_width_frac": 0.85,
+   "font_size": 120.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 160,
+   "max_width_frac": 0.85,
+   "font_size": 129.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 240,
+   "max_width_frac": 0.85,
+   "font_size": 140.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 300,
+   "max_width_frac": 0.85,
+   "font_size": 142.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_size": 120.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_size": 129.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 240,
+   "max_width_frac": 0.9,
+   "font_size": 140.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "that was unbelievable today",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_size": 142.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_size": 64.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_size": 63.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_size": 66.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 240,
+   "max_width_frac": 0.5,
+   "font_size": 64.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_size": 64.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 90,
+   "max_width_frac": 0.85,
+   "font_size": 64.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 120,
+   "max_width_frac": 0.85,
+   "font_size": 63.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 160,
+   "max_width_frac": 0.85,
+   "font_size": 66.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 240,
+   "max_width_frac": 0.85,
+   "font_size": 64.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 300,
+   "max_width_frac": 0.85,
+   "font_size": 64.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_size": 64.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_size": 63.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_size": 66.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 240,
+   "max_width_frac": 0.9,
+   "font_size": 64.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Bundesverfassungsgericht entscheidet heute",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_size": 64.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_size": 97.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_size": 93.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 240,
+   "max_width_frac": 0.5,
+   "font_size": 101.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_size": 91.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 90,
+   "max_width_frac": 0.85,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 120,
+   "max_width_frac": 0.85,
+   "font_size": 97.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 160,
+   "max_width_frac": 0.85,
+   "font_size": 93.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 240,
+   "max_width_frac": 0.85,
+   "font_size": 101.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 300,
+   "max_width_frac": 0.85,
+   "font_size": 91.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_size": 90.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_size": 97.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_size": 93.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 240,
+   "max_width_frac": 0.9,
+   "font_size": 101.0
+  },
+  {
+   "font_family": "Montserrat Bold",
+   "font_file": "Montserrat-Bold.ttf",
+   "text": "Üçüncü durak Yeldeğirmeni'nde.",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_size": 91.0
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "text": "see https://example.com/a-very-long-path-segment/a-very-long-path-segment/a-very-long-path-segment/a-very-long-path-segment/a-very-long-path-segment/a-very-long-path-segment/a-very-long-path-segment/a-very-long-path-segment/a-very-long-path-segment/a-very-long-path-segment/a-very-long-path-segment/a-very-long-path-segment/ now",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_size": 24.0
+  }
+ ]
+}

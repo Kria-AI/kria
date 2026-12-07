@@ -63,6 +63,17 @@ one corner, the ``small``/``picture`` sections and any clip's own corner, so it 
 ``set_speaker_frame`` without a selector ("keep me in the corner the whole time") is one corner
 for the whole video again: it clears the layouts per section.
 
+KRI-1658 (a lane made of bars, only while the sections gate is open). After KRI-1656 the iPhone
+editor writes timed windows with an ``own`` layout row in every gap and a media fill nothing
+shows. On such a lane (`is_bars_shaped`) the ops keep the editor's rules, with a port of
+``EditorSpeakerBackground+Bars.swift`` that shares ``tests/fixtures/background_bars.json`` with it:
+``set_background_sequence`` and ``retime_background_window`` take the ``own`` rows off the spans
+their windows cover; ``remove_background_window`` and a retime put ``own`` over the span a window
+gave up (the last picture removed removes the background); ``set_speaker_frame`` keeps the ``own``
+rows (every other layout row gives way to the one corner); ``set_background_color`` asks where
+the colour should go, because the fill is hidden. Any
+other lane, and every lane while the gate is closed, is handled exactly as before.
+
 All of them compile into the editor Save's ``speaker_background`` section. The Save
 (`generative_jobs._validate_speaker_background_section`, after
 `phone_speaker_background.pin_pool_visual_for_background`) stays the authority on what the
@@ -173,6 +184,16 @@ def _coerce_set_background_color(
         )
         state.reject(op=name, reason="invalid_value", detail=detail)
         state.invalid_value(detail)
+        return None
+    if (
+        isinstance(section, dict)
+        and section.get("fill_hidden") is True
+        and not getattr(state, "background_removed", False)
+    ):
+        # KRI-1658: a colour is the fill, and on a lane made of bars nothing shows the fill.
+        # Ask instead of changing what nobody sees. `remove_background` earlier in the same
+        # reply ("replace them all") leaves nothing over the colour, so then it applies.
+        state.selector_clarification = say(en=FILL_HIDDEN_QUESTION, tr=FILL_HIDDEN_QUESTION_TR)
         return None
     return {"op": name, "color": color}
 
@@ -337,6 +358,8 @@ def _coerce_remove_background(name: str, payload: dict, snapshot: dict, state: A
             detail="There is no background behind the speaker to remove",
         )
         return None
+    # KRI-1658: read by `set_background_color` later in the same reply.
+    state.background_removed = True
     return {"op": name}
 
 
@@ -750,6 +773,13 @@ def _op_set_background_color(state: Any, op: dict[str, Any]) -> None:
 
     document: dict[str, Any] = {"kind": "color", "color": str(op["color"])}
     working = _working_document(state)
+    if _bars_duration(state, working) is not None:
+        # KRI-1658: the fill is hidden under bars and her own take, so a colour would change
+        # nothing the creator can see. The parser asks first (`fill_hidden`); this refuses the
+        # same thing on a lane an earlier op of this reply made.
+        raise KriaEditorOpError(
+            "A plain colour has nowhere to show: your photos and videos cover the whole video"
+        )
     # A colour only changes the fill: the timed backgrounds play over it and the corner the
     # speaker sits in stays (KRI-1173).
     if isinstance(working, dict):
@@ -872,6 +902,17 @@ def _op_set_background_sequence(state: Any, op: dict[str, Any]) -> None:
     if isinstance(working, dict) and working.get("speaker_frame"):
         document["speaker_frame"] = dict(working["speaker_frame"])
     _keep_full_screen(document, working)
+    bars_duration = _bars_duration(state, working)
+    if bars_duration is not None:
+        # KRI-1658: on a lane made of bars the new pictures must not sit under her own take,
+        # and a span an old picture gave up shows her own take, never the hidden fill.
+        cover_with_own(
+            document,
+            _subtract_spans(_window_spans(document), _window_spans(working)),
+            bars_duration,
+        )
+        normalize_bars(document, bars_duration)
+        _check_bar_rows(document)
     if document == background_current(state.job, state.variant):
         raise KriaEditorOpError("Those backgrounds are already behind you")
     state.speaker_background = document
@@ -939,11 +980,25 @@ def _op_set_speaker_frame(state: Any, op: dict[str, Any]) -> None:
             "Put a photo or video behind you first, then I can place you small in a corner"
         )
     frame = dict(SPEAKER_FRAME_PRESETS[op["preset"]])
-    if working.get("speaker_frame") == frame and not working.get("layout_windows"):
+    # KRI-1658: on a lane made of bars the `own` rows are stretches with no picture behind her
+    # (a gap the creator trimmed in the editor, or a part the planner left as her own video), not
+    # a place she was put. They stay through a corner ask, also when she framed herself elsewhere
+    # in between (a `small` row): without them the gap would show her in the corner over the
+    # hidden fill. Every other layout row gives way to the one corner, as KRI-1558 decided.
+    kept = (
+        [row for row in _copy_layouts(working.get("layout_windows")) if row.get("layout") == "own"]
+        if _bars_duration(state, working) is not None
+        else []
+    )
+    if working.get("speaker_frame") == frame and len(kept) == len(
+        working.get("layout_windows") or ()
+    ):
         raise KriaEditorOpError("You're already there")
     # KRI-1558: one corner for the whole video replaces the layouts per section.
     rest = {key: value for key, value in working.items() if key != "layout_windows"}
     state.speaker_background = {**rest, "speaker_frame": frame}
+    if kept:
+        state.speaker_background["layout_windows"] = kept
     state.changed.add("speaker_background")
     state.summary = "Made you small in the corner"
 
@@ -1019,13 +1074,17 @@ def _op_remove_background(state: Any, op: dict[str, Any]) -> None:  # noqa: ARG0
 
     if state.speaker_background is None and background_current(state.job, state.variant) is None:
         raise KriaEditorOpError("There is no background behind you to remove")
+    _clear_background(state)
+    state.summary = "Removed the background behind you"
+
+
+def _clear_background(state: Any) -> None:
     for row in state.slots:
         if row.get("speaker_frame_override") is not None:
             row["speaker_frame_override"] = {"mode": "inherit"}
             state.changed.add("timeline")
     state.speaker_background = None
     state.changed.add("speaker_background")
-    state.summary = "Removed the background behind you"
 
 
 def _copy_layouts(windows: object) -> list[dict[str, Any]]:
@@ -1082,6 +1141,297 @@ def _merge_layouts(
         else:
             merged.append(dict(row))
     return merged
+
+
+# KRI-1658: a lane made of bars. A line-for-line port of `EditorSpeakerBackground+Bars.swift`
+# (KRI-1656) on the wire document, so the iPhone editor and chat agree on what a lane of windows,
+# `own` gaps and a hidden fill is and how an edit keeps it sound. Both sides answer the cases in
+# `tests/fixtures/background_bars.json` (`tests/agents/test_background_bars_parity.py` generates
+# it; `BackgroundBarsParityTests` runs the Swift helpers on it). Times are compared exactly as
+# the Swift does (same doubles, same epsilon, no rounding), so change both sides together.
+BAR_MIN_S = MIN_LAYOUT_S + 0.001
+_BAR_EPS = 1e-6
+Span = tuple[float, float]
+
+
+def _merged_spans(spans: list[Span]) -> list[Span]:
+    """Sorted, with overlapping and touching spans joined and empty ones dropped."""
+    result: list[Span] = []
+    for start, end in sorted((s for s in spans if s[1] - s[0] > _BAR_EPS), key=lambda s: s[0]):
+        if result and start <= result[-1][1] + _BAR_EPS:
+            result[-1] = (result[-1][0], max(result[-1][1], end))
+        else:
+            result.append((start, end))
+    return result
+
+
+def _subtract_spans(cuts: list[Span], spans: list[Span]) -> list[Span]:
+    """``spans`` with every part inside ``cuts`` removed."""
+    cuts = _merged_spans(cuts)
+    result: list[Span] = []
+    for span in spans:
+        pieces = [span]
+        for cut_start, cut_end in cuts:
+            kept: list[Span] = []
+            for start, end in pieces:
+                if cut_end <= start + _BAR_EPS or cut_start >= end - _BAR_EPS:
+                    kept.append((start, end))
+                    continue
+                if cut_start > start + _BAR_EPS:
+                    kept.append((start, cut_start))
+                if cut_end < end - _BAR_EPS:
+                    kept.append((cut_end, end))
+            pieces = kept
+        result.extend(pieces)
+    return [piece for piece in result if piece[1] - piece[0] > _BAR_EPS]
+
+
+def _rows(document: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    return [row for row in document.get(key) or () if isinstance(row, dict)]
+
+
+def _span(row: dict[str, Any]) -> Span:
+    return (float(row["start_s"]), float(row["end_s"]))
+
+
+def _window_spans(document: dict[str, Any]) -> list[Span]:
+    return [_span(row) for row in _rows(document, "windows")]
+
+
+def fill_spans(document: dict[str, Any], duration: float) -> list[Span]:
+    """Every span of ``0..duration`` no window, ``own`` row or full-screen window covers: where
+    the fill itself shows."""
+    if duration <= _BAR_EPS:
+        return []
+    covered = (
+        _window_spans(document)
+        + [_span(row) for row in _rows(document, "layout_windows") if row.get("layout") == "own"]
+        + [_span(row) for row in _rows(document, "full_screen_windows")]
+    )
+    return _subtract_spans(covered, [(0.0, duration)])
+
+
+def is_bars_shaped(document: object, duration: float) -> bool:
+    """True when the lane is made of bars only: windows (and ``own`` gaps) tile the video, so no
+    media fill of any real length shows by itself. A whole-video fill, a chat-made sequence with
+    a tail and a colour fill are not."""
+    if not isinstance(document, dict) or not document.get("media_id"):
+        return False
+    if not _rows(document, "windows") and not any(
+        row.get("layout") == "own" for row in _rows(document, "layout_windows")
+    ):
+        return False
+    return all(end - start < BAR_MIN_S for start, end in fill_spans(document, duration))
+
+
+def _set_rows(document: dict[str, Any], key: str, rows: list[dict[str, Any]]) -> None:
+    if rows:
+        document[key] = rows
+    else:
+        document.pop(key, None)
+
+
+def _set_layouts(document: dict[str, Any], rows: list[dict[str, Any]]) -> None:
+    """Replaces the layout rows: sorted, touching rows of one layout and frame joined, pieces
+    under the wire's half second dropped."""
+    merged: list[dict[str, Any]] = []
+    for row in sorted(rows, key=lambda r: float(r["start_s"])):
+        last = merged[-1] if merged else None
+        if (
+            last is not None
+            and abs(float(row["start_s"]) - float(last["end_s"])) <= _BAR_EPS
+            and row.get("layout") == last.get("layout")
+            and row.get("speaker_frame") == last.get("speaker_frame")
+        ):
+            last["end_s"] = row["end_s"]
+        else:
+            merged.append(dict(row))
+    _set_rows(
+        document,
+        "layout_windows",
+        [row for row in merged if float(row["end_s"]) - float(row["start_s"]) >= MIN_LAYOUT_S],
+    )
+
+
+def _pieces(row: dict[str, Any], cuts: list[Span]) -> list[dict[str, Any]]:
+    return [
+        {**row, "start_s": start, "end_s": end}
+        for start, end in _subtract_spans(cuts, [_span(row)])
+    ]
+
+
+def cover_with_own(document: dict[str, Any], spans: list[Span], duration: float) -> None:
+    """Her own take over ``spans`` (clipped to the edit): every layout row inside them gives way,
+    rows outside are kept. A span shorter than a bar is skipped (`_close_slivers` hands it to a
+    neighbour)."""
+    clipped = [
+        (start, end)
+        for start, end in ((max(0.0, s), min(duration, e)) for s, e in _merged_spans(spans))
+        if end - start >= MIN_LAYOUT_S
+    ]
+    if not clipped:
+        return
+    rows = [piece for row in _rows(document, "layout_windows") for piece in _pieces(row, clipped)]
+    rows += [{"start_s": start, "end_s": end, "layout": "own"} for start, end in clipped]
+    _set_layouts(document, rows)
+
+
+def uncover_own(document: dict[str, Any], spans: list[Span]) -> None:
+    """Takes ``own`` coverage off ``spans`` (rows of any other layout are untouched), so a
+    window placed there shows."""
+    layouts = _rows(document, "layout_windows")
+    if not spans or not any(row.get("layout") == "own" for row in layouts):
+        return
+    rows: list[dict[str, Any]] = []
+    for row in layouts:
+        rows.extend(_pieces(row, spans) if row.get("layout") == "own" else [dict(row)])
+    _set_layouts(document, rows)
+
+
+def _close_slivers(document: dict[str, Any], duration: float) -> None:
+    """Hands every media-fill gap too short to hold an ``own`` row to the bar next to it: the
+    previous window grows to the gap's end, else the next window grows back, else a neighbouring
+    ``own`` row does."""
+    if duration <= _BAR_EPS or not document.get("media_id"):
+        return
+    windows = [dict(row) for row in _rows(document, "windows")]
+    layouts = [dict(row) for row in _rows(document, "layout_windows")]
+    own = [row for row in layouts if row.get("layout") == "own"]
+    for start, end in fill_spans(document, duration):
+        if end - start >= MIN_LAYOUT_S:
+            continue
+        before = [row for row in windows if abs(float(row["end_s"]) - start) <= _BAR_EPS]
+        after = [row for row in windows if abs(float(row["start_s"]) - end) <= _BAR_EPS]
+        own_before = [row for row in own if abs(float(row["end_s"]) - start) <= _BAR_EPS]
+        own_after = [row for row in own if abs(float(row["start_s"]) - end) <= _BAR_EPS]
+        if before:
+            before[-1]["end_s"] = end
+        elif after:
+            after[0]["start_s"] = start
+        elif own_before:
+            own_before[0]["end_s"] = end
+        elif own_after:
+            own_after[0]["start_s"] = start
+    _set_rows(document, "windows", windows)
+    _set_layouts(document, layouts)
+
+
+def _keep_fill_behind_windows(document: dict[str, Any]) -> None:
+    """Keeps the hidden fill on something a bar still shows: while no window uses the fill's
+    media, the first window's media becomes the fill (no extra bytes to pin, nothing shows it)."""
+    windows = _rows(document, "windows")
+    if not document.get("media_id") or not windows:
+        return
+    if any(
+        row.get("media_id") == document["media_id"] and row.get("kind") == document.get("kind")
+        for row in windows
+    ):
+        return
+    first = windows[0]
+    document["media_id"], document["kind"] = first["media_id"], first["kind"]
+    document["source_start_s"] = first.get("source_start_s", 0.0)
+    document.pop("focus", None)
+
+
+def _clamp_to(document: dict[str, Any], duration: float) -> None:
+    """Trims every window and layout row to the edit's end (the Save refuses layout rows past
+    it)."""
+    if duration <= _BAR_EPS:
+        return
+    windows: list[dict[str, Any]] = []
+    for row in _rows(document, "windows"):
+        if float(row["start_s"]) >= duration:
+            continue
+        copy = {**row, "end_s": min(float(row["end_s"]), duration)}
+        if copy["end_s"] - float(copy["start_s"]) >= MIN_LAYOUT_S:
+            windows.append(copy)
+    _set_rows(document, "windows", windows)
+    _set_layouts(
+        document,
+        [
+            {**row, "end_s": min(float(row["end_s"]), duration)}
+            for row in _rows(document, "layout_windows")
+            if float(row["start_s"]) < duration
+        ],
+    )
+
+
+def normalize_bars(document: dict[str, Any], duration: float) -> None:
+    """The whole "bars mode" repair, run after every edit: windows are never hidden under
+    ``own``, slivers are closed, the hidden fill still has a bar behind it, and nothing runs past
+    the edit."""
+    _clamp_to(document, duration)
+    uncover_own(document, _window_spans(document))
+    _close_slivers(document, duration)
+    _keep_fill_behind_windows(document)
+
+
+def remove_bar(document: dict[str, Any], index: int, duration: float) -> dict[str, Any] | None:
+    """``document`` without its ``index``-th window (0-based), the freed span showing her own
+    take, as the editor's Remove does in bars mode. None when no bar is left to show: the
+    background goes, as "None" does in the editor."""
+    out = dict(document)
+    windows = [dict(row) for row in _rows(document, "windows")]
+    freed = _span(windows.pop(index))
+    _set_rows(out, "windows", windows)
+    cover_with_own(out, [freed], duration)
+    normalize_bars(out, duration)
+    if not _rows(out, "windows") and all(e - s < BAR_MIN_S for s, e in fill_spans(out, duration)):
+        return None
+    return out
+
+
+def retime_bar(
+    document: dict[str, Any], index: int, start: float, end: float, duration: float
+) -> dict[str, Any]:
+    """``document`` with its ``index``-th window (0-based) moved to ``start..end``: the span it
+    gave up shows her own take and the span it now covers does not, as a drag does in the editor."""
+    out = dict(document)
+    windows = [dict(row) for row in _rows(document, "windows")]
+    old = _span(windows[index])
+    windows[index]["start_s"], windows[index]["end_s"] = start, end
+    out["windows"] = windows
+    cover_with_own(out, _subtract_spans([(start, end)], [old]), duration)
+    normalize_bars(out, duration)
+    return out
+
+
+def _bars_duration(state: Any, working: object) -> float | None:
+    """The edit's length when ``working`` is a lane made of bars that chat must keep that way,
+    else None. None while the sections gate is closed (only that build draws ``own`` rows), so a
+    closed gate leaves every op exactly as it was."""
+    from app.services.kria_editor_ops import (  # noqa: PLC0415
+        background_duration_s,
+        background_sections_open,
+    )
+
+    if not isinstance(working, dict) or not background_sections_open(state.job, state.variant):
+        return None
+    duration = background_duration_s(state.variant)
+    if duration < MIN_LAYOUT_S or not is_bars_shaped(working, duration):
+        return None
+    return duration
+
+
+def _check_bar_rows(document: dict[str, Any]) -> None:
+    from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
+
+    if len(_rows(document, "layout_windows")) > MAX_LAYOUT_WINDOWS:
+        raise KriaEditorOpError("That's more changes of place than one video can hold")
+
+
+# What `set_background_color` asks on a lane made of bars (a `say()` pair, so the copy catalog
+# and its German file carry it).
+FILL_HIDDEN_QUESTION = (
+    "Your backgrounds are photos and videos placed on parts of the video, so a plain colour "
+    "has nowhere to show yet. Should the colour replace all of them for the whole video? For "
+    "just one part, pick the colour in the editor's Background tool at that spot."
+)
+FILL_HIDDEN_QUESTION_TR = (
+    "Arka planların videonun bölümlerine yerleştirilmiş fotoğraf ve videolar, bu yüzden düz "
+    "bir rengin görüneceği bir yer yok. Renk hepsinin yerine, tüm video boyunca mı gelsin? "
+    "Yalnızca bir bölüm için rengi düzenleyicideki Arka Plan aracında o noktada seç."
+)
 
 
 def _fill_and_kinds(working: object, ids: list[str], kinds: list[str]) -> dict[str, Any]:
@@ -1229,6 +1579,20 @@ def _op_remove_background_window(state: Any, op: dict[str, Any]) -> None:
     index = int(op["window_index"])
     if not 1 <= index <= len(windows):
         raise KriaEditorOpError("I couldn't find that picture")
+    bars_duration = _bars_duration(state, working)
+    if bars_duration is not None:
+        # KRI-1658: the span the picture gave up shows her own take (even over a planner row
+        # inside it), never the hidden fill; with no picture left the background goes.
+        document = remove_bar(working, index - 1, bars_duration)
+        if document is None:
+            _clear_background(state)
+            state.summary = "Took the last picture away, so nothing is behind you now"
+            return
+        _check_bar_rows(document)
+        state.speaker_background = document
+        state.changed.add("speaker_background")
+        state.summary = "Took that picture away"
+        return
     document = dict(working)
     rest = [dict(window) for i, window in enumerate(windows, start=1) if i != index]
     if rest:
@@ -1267,9 +1631,23 @@ def _op_retime_background_window(state: Any, op: dict[str, Any]) -> None:
         raise KriaEditorOpError("That would run over the next picture; move or remove it first")
     if abs(start - float(window["start_s"])) < 1e-6 and abs(end - float(window["end_s"])) < 1e-6:
         raise KriaEditorOpError("That picture already shows then")
-    window["start_s"], window["end_s"] = round(start, 3), round(end, 3)
-    document = dict(working)
-    document["windows"] = windows
+    bars_duration = _bars_duration(state, working)
+    if bars_duration is not None:
+        # KRI-1658: the span the picture gave up shows her own take and the span it now covers
+        # does not; a gap too short to show her is taken back by the picture next to it.
+        document = retime_bar(working, index - 1, round(start, 3), round(end, 3), bars_duration)
+        _check_bar_rows(document)
+        if document == working:
+            raise KriaEditorOpError(
+                "That would leave a gap shorter than half a second, which can't show your own "
+                "video. Move it by at least half a second, or right up to the next picture"
+            )
+        moved = document["windows"][index - 1]
+        start, end = float(moved["start_s"]), float(moved["end_s"])
+    else:
+        window["start_s"], window["end_s"] = round(start, 3), round(end, 3)
+        document = dict(working)
+        document["windows"] = windows
     state.speaker_background = document
     state.changed.add("speaker_background")
     state.summary = f"Moved that picture to {start:g}s-{end:g}s"

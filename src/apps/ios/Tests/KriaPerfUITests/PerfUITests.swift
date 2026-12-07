@@ -488,6 +488,59 @@ final class PerfUITests: XCTestCase {
         XCTAssertTrue(target.exists, "Chat 45 never appeared in the drawer after \(swipes) scrolls")
     }
 
+    // MARK: Interaction responsiveness
+
+    private func interactionMetrics(_ app: XCUIApplication, intervalName: String) -> [XCTMetric] {
+        var metrics: [XCTMetric] = [interval(intervalName), XCTCPUMetric(application: app)]
+        if #available(iOS 26, *) { metrics.append(XCTHitchMetric(application: app)) }
+        return metrics
+    }
+
+    func testSendToBubble() {
+        continueAfterFailure = false
+        let app = makeApp(reset: true, ["KRIA_CHAT_SEED_THREADS": "3", "KRIA_CHAT_DELTA_CARRY": "1"])
+        let measurement = options
+        measurement.invocationOptions = [.manuallyStart, .manuallyStop]
+        var book = CounterBook(measured: true)
+        measure(metrics: interactionMetrics(app, intervalName: "chat.send.toBubble"), options: measurement) {
+            app.launch()
+            waitForTranscript(app)
+            let composer = app.textFields["Message Kria"]
+            XCTAssertTrue(composer.waitForExistence(timeout: 10))
+            composer.tap()
+            let message = "Make the opening quicker and keep the last shot for a little longer."
+            composer.typeText(message)
+            let before = counters(app)
+            startMeasuring()
+            app.buttons["chat-send-message"].tap()
+            let bubble = transcriptRows(app).matching(NSPredicate(format: "label CONTAINS %@", message)).firstMatch
+            XCTAssertTrue(bubble.waitForExistence(timeout: 10))
+            stopMeasuring()
+            book.add(difference(counters(app), before))
+            // A lazy transcript can expose the bubble to accessibility yet leave the viewport
+            // blank when the reply replaces it. Check the actual action after measurement.
+            let confirm = app.buttons["Create this video"]
+            XCTAssertTrue(confirm.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            app.terminate()
+        }
+        book.report("testSendToBubble", prefixes: ["chat.", "timeline."], always: ["chat.scrollToEnd", "chat.rowBuilt"])
+    }
+
+    func testEditorToolSwitches() {
+        continueAfterFailure = false
+        let app = launchEditor(saveEditorEnvironment)
+        let text = app.buttons["native-editor-tool-text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10))
+        text.tap()
+        measure(metrics: interactionMetrics(app, intervalName: "editor.tool.toPanel"), options: options) {
+            for tool in ["captions", "visuals", "text"] {
+                let button = app.buttons["native-editor-tool-" + tool]
+                button.tap()
+                XCTAssertTrue(button.isSelected)
+            }
+        }
+    }
+
     // MARK: Scrolling
 
     /// Flicks a 200-message transcript, with plan blocks and a song question mixed in and an upload reporting

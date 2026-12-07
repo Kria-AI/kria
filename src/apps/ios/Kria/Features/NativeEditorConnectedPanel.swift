@@ -336,6 +336,8 @@ struct NativeEditorPanelTabs<Tab: Hashable & RawRepresentable>: View where Tab.R
     var isEnabled: ((Tab) -> Bool)?
     /// Display title; defaults to the raw value looked up as a localization key.
     var title: ((Tab) -> String)?
+    /// Space around intrinsic-width labels when the row scrolls horizontally.
+    var tabPadding: CGFloat = 0
 
     var body: some View {
         HStack(spacing: 2) {
@@ -348,6 +350,7 @@ struct NativeEditorPanelTabs<Tab: Hashable & RawRepresentable>: View where Tab.R
                         .minimumScaleFactor(0.75)
                         .foregroundStyle(value == selection ? KriaColor.ink : KriaColor.zinc)
                         .multilineTextAlignment(.center)
+                        .padding(.horizontal, tabPadding)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .background(value == selection ? KriaColor.paper : .clear, in: Capsule())
                         .contentShape(Capsule())

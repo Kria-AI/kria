@@ -4,12 +4,17 @@
 scene (KRI-1707), makes it into a video in Visuals (KRI-1706) and places it in the draft as a
 full-screen card (``scene_placement``). ``undo_scene`` takes the card out again.
 
-**One clock.** The words are the take's own transcript (``overlay_transcript``, written in the
-original take's time), and the card windows and the placement come from the edit a
-chat turn would see now (the saved Talking variant with the fresh draft head over it). The cards
-are on the video's time: ``scene_placement.clock`` moves them onto the take through the edit's
-cleanup cut and pauses, so every window here is on the take's clock. The caption cues are never
-read: after a cleanup cut they are on the cut clock.
+**One clock** (KRI-1773). Every second here is on the speech clock (``scene_placement.Clock``):
+the video's own seconds, with each pause folded to its point. The words are the take's own
+transcript (``overlay_transcript``, on the original take), moved onto it once in ``load_take``
+without the words the edit's cleanup cut removed (a removed pause, a repeat's first try); the card
+windows and the placement come from the edit a chat turn would see now (the saved Talking variant
+with the fresh draft head over it) and cross the pauses only. So a scene's passage is what the
+video plays under its card and its length is the card's. The caption cues are never read. A scene
+designed before the first video (KRI-1716) is on the clip's own seconds: placed after the video,
+its start crosses the cut once (`_onto_speech`). A scene made after it records ``clock: speech``
+on its ask; one in flight across the KRI-1773 deploy has none, and its take-clock window crosses
+the cut at both ends.
 
 **Spend.** Nothing is paid before the creator picks: proposing is the only call an open makes. A
 make polls before it pays: an operation already recorded for the attempt's ``event_id`` is
@@ -89,6 +94,7 @@ test_scene_frames_make.py``):
 
 from __future__ import annotations
 
+import math
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -109,14 +115,16 @@ from app.kria.scene_backend import (
     SceneSpec,
 )
 from app.models import GeneratedMediaOperation, PlanItemAsset
+from app.pipeline.scene_doc import MIN_RENDER_S
 from app.services import scene_placement
+from app.services.scene_duration import requested_seconds
 from app.services.scene_frame_check import FRAMES_FAILED, after_fail
 from app.services.scene_host import SceneHost, speaks
 from app.services.scene_ideas import SceneIdeas
 from app.services.scene_placement import BUSY, PlacementRefused, SegmentNotPossible
 
 if TYPE_CHECKING:
-    from app.agents.scene_designer import EarlierScene
+    from app.agents.scene_designer import EarlierScene, SceneEdit
 
 log = structlog.get_logger()
 
@@ -130,10 +138,11 @@ _PASSAGE_WORD_CHARS = 48
 
 @dataclass(frozen=True)
 class SceneTake:
-    """The take as the scene set sees it. ``words`` are ``{text, start_s, end_s}`` on the take
-    clock, ``occupied`` the windows of every card on that clock (a full-screen scene may overlap
-    none, on top of the video or full screen). ``job_id`` is None before the thread's first video
-    (KRI-1716): the words are then the clip's own understanding, with nothing to place onto."""
+    """The take as the scene set sees it. ``words`` are ``{text, start_s, end_s}`` the video plays,
+    on the speech clock (``clock``), ``occupied`` the windows of every card on that clock (a
+    full-screen scene may overlap none, on top of the video or full screen). ``job_id`` is None
+    before the thread's first video (KRI-1716): the words are then the clip's own understanding,
+    on its own seconds, with nothing to place onto (and no ``clock``)."""
 
     thread_id: uuid.UUID
     job_id: uuid.UUID | None
@@ -150,6 +159,8 @@ class SceneTake:
     # The edit's own look (KRI-1731, `scene_look`): her captions' face, ink and accent. None
     # (the default look) before the first video and on a Montage, which has no captions.
     look: Any = None
+    # KRI-1773: the edit's `scene_placement.Clock` after the first video (not on a Montage).
+    clock: Any = None
 
 
 def _in_flight(db, item_id: uuid.UUID) -> int:  # noqa: ANN001
@@ -173,7 +184,9 @@ def _in_flight(db, item_id: uuid.UUID) -> int:  # noqa: ANN001
     )
 
 
-def _montage_take(db, ed: Any, edit: dict[str, Any], language: str) -> SceneTake:  # noqa: ANN001
+def _montage_take(
+    db, ed: Any, edit: dict[str, Any], language: str, requested_s: float | None = None
+) -> SceneTake:  # noqa: ANN001
     """A Montage as the scene set sees it: no words and no cards to keep clear of; ``clip`` is
     where the next scene clip would start, its length ``L`` and whether ``L`` is whole beats of
     her song (`scene_clips`). ``no_room`` when every room is taken (by placed scenes and by the
@@ -199,6 +212,8 @@ def _montage_take(db, ed: Any, edit: dict[str, Any], language: str) -> SceneTake
         revision = _guided_v2_revision(ed.job, edit) or {}
         plan = clips.effective_plan(ed.job.assembly_plan or {}, ed.variant) or {}
         length, on_beats = clips.scene_length(at_s, clips.video_beats(ed.item, plan, revision))
+        if requested_s is not None:
+            length, on_beats = requested_s, on_beats and abs(length - requested_s) < 1e-6
         added = reserved + 1
         fits = clips.fits(
             slots=len(slots) + added,
@@ -231,11 +246,13 @@ def _take_s(job: Any, words: tuple[dict[str, Any], ...]) -> float:
     return last
 
 
-def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa: ANN001
-    """The words are the take's own transcript (``overlay_transcript``, the original take's time
-    the cards are on), never the caption cues: after a cleanup cut those are on the cut clock.
-    The Talking worker keeps each word under ``text``; `words_from_variant` reads the matcher's
-    ``word`` records and finds none there (KRI-1713).
+def load_take(
+    db, owner_id: uuid.UUID, item_id: uuid.UUID, *, requested_s: float | None = None
+) -> SceneTake:  # noqa: ANN001
+    """The words are the take's own transcript (``overlay_transcript``, on the original take),
+    never the caption cues, moved onto the speech clock without the words the cleanup cut removed
+    (KRI-1773). The Talking worker keeps each word under ``text``; `words_from_variant` reads the
+    matcher's ``word`` records and finds none there (KRI-1713).
     Before the thread's first video they are the one take's understanding (`take_before_video`).
     On a Voiceover edit they are her voiceover's words on the video's clock (`scene_host`)."""
     from app.kria.reply_language import thread_reply_language  # noqa: PLC0415
@@ -253,26 +270,27 @@ def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa
     base = scene_placement.projected(db, ed)
     edit = base.projected
     if ed.host == "montage":
-        return _montage_take(db, ed, edit, thread_reply_language(ed.thread) or "")
+        return _montage_take(db, ed, edit, thread_reply_language(ed.thread) or "", requested_s)
+    on_speech = scene_placement.clock(ed, edit)
     if ed.host == "voiceover":
         words, take_s = voiceover_take(ed.job.assembly_plan or {}, ed.variant)
     else:
-        words = tuple(
+        on_take = tuple(
             {"text": w["word"], "start_s": float(w["start_s"]), "end_s": float(w["end_s"])}
             for w in validated_words(edit.get("overlay_transcript"), key="text") or []
         )
-        take_s = _take_s(ed.job, words)
+        words = on_speech.words(on_take)
+        take_s = on_speech.speech(_take_s(ed.job, on_take))
     return SceneTake(
         thread_id=ed.thread.id,
         job_id=ed.job.id,
         language=thread_reply_language(ed.thread) or "",
         words=words,
         take_s=take_s,
-        occupied=tuple(
-            scene_placement.clock(ed, edit).taken_on_take(scene_placement.card_windows(edit))
-        ),
+        occupied=tuple(on_speech.taken(scene_placement.card_windows(edit))),
         host=ed.host,
         look=edit_look(edit, (base.prior_payload or {}).get("caption_meta")),
+        clock=on_speech,
     )
 
 
@@ -349,11 +367,17 @@ def _ctx(owner_id: uuid.UUID, item_id: uuid.UUID, job_id: uuid.UUID | None, requ
 
 
 def _passage(words: tuple[dict[str, Any], ...], start_s: float, length_s: float) -> list[Any]:
+    """The words under the window, each held inside it: a scene lasts as long as its passage
+    (`SceneDesignInput.duration_frames`), so it never runs past its card (KRI-1773)."""
     from app.agents.scene_designer import PassageWord  # noqa: PLC0415
 
     end_s = start_s + length_s
     return [
-        PassageWord(text=w["text"][:_PASSAGE_WORD_CHARS], start_s=w["start_s"], end_s=w["end_s"])
+        PassageWord(
+            text=w["text"][:_PASSAGE_WORD_CHARS],
+            start_s=max(w["start_s"], start_s),
+            end_s=min(w["end_s"], end_s),
+        )
         for w in words
         if w["text"].strip() and w["start_s"] < end_s and w["end_s"] > start_s
     ]
@@ -369,6 +393,7 @@ def _window(spec: SceneSpec, take: SceneTake, *, designed: bool) -> tuple[float,
 
     if designed and spec.start_s is not None and spec.length_s is not None:
         return spec.start_s, spec.length_s
+    explicit = spec.requested_s
     if take.host == "montage":
         return take.clip[:2] if isinstance(take.clip, tuple) else take.clip or "no_room"
     if spec.own:
@@ -376,23 +401,29 @@ def _window(spec: SceneSpec, take: SceneTake, *, designed: bool) -> tuple[float,
             # KRI-1731: the set booked it for this attempt, clear of every scene being made.
             return spec.start_s, spec.length_s
         room = free_window(
-            take.words, take_s=take.take_s, length_s=OWN_SCENE_S, occupied=take.occupied
+            take.words,
+            take_s=take.take_s,
+            length_s=explicit if explicit is not None else OWN_SCENE_S,
+            occupied=take.occupied,
+            exact=explicit is not None,
         )
         return room if room is not None else "no_room"
     room = scene_window(
         spec.quote,
         take.words,
         take_s=take.take_s,
-        length_s=spec.length_s or OWN_SCENE_S,
+        length_s=explicit if explicit is not None else spec.length_s or OWN_SCENE_S,
         occupied=take.occupied,
     )
+    if explicit is not None and not isinstance(room, str) and abs(room[1] - explicit) > 0.001:
+        return "no_room"
     if room == "not_said":
         return "passage_gone"
     return room if not isinstance(room, str) else "no_room"
 
 
 def _pause_at(spec: SceneSpec, take: SceneTake, owner_id: uuid.UUID) -> float | None:
-    """Where a ``segment`` idea pauses the take (KRI-1715), on the original take: the end of the
+    """Where a ``segment`` idea pauses the take (KRI-1715), on the speech clock: the end of the
     sentence that says its quote. None (it plays as a cover over its quote, as before) for a
     cover idea, an own prompt, a build that cannot show a paused take, or a take that no longer
     says the quote."""
@@ -407,6 +438,29 @@ def _pause_at(spec: SceneSpec, take: SceneTake, owner_id: uuid.UUID) -> float | 
     ):
         return None
     return pause_point(spec.quote, take.words, take_s=take.take_s)
+
+
+def _onto_speech(
+    window: tuple[float, float], take: SceneTake, first: GeneratedMediaOperation
+) -> tuple[float, float] | None:
+    """Where a cover whose window is not on the speech clock goes on it, or None for one designed
+    on it (its ask says ``clock: speech``). Its row keeps the window as it is until it is placed,
+    so a poll never moves it twice.
+
+    Designed before the first video (KRI-1716; its ask records no job), the window is on the
+    clip's own seconds: the start crosses the cleanup cut, and it keeps the length it was designed
+    at, capped at the next card, as the first render holds a scene's card (KRI-1511). Designed
+    after it by a release before KRI-1773 (a job and no clock), the window is on the take's own
+    seconds: both ends cross the cut, where that release placed a cover."""
+    ask = (first.request_metadata or {}).get("frame_check")
+    if take.clock is None or not isinstance(ask, dict) or ask.get("clock") == "speech":
+        return None
+    if ask.get("job_id") is not None:
+        start = take.clock.speech(window[0])
+        return start, take.clock.speech(window[0] + window[1]) - start
+    start = take.clock.speech(window[0])
+    cap = min((a for a, _ in take.occupied if a > start + 1e-6), default=math.inf)
+    return start, min(window[1], cap - start)
 
 
 class SceneSetBackend:
@@ -471,6 +525,7 @@ class SceneSetBackend:
         owner_id: uuid.UUID,
         item_id: uuid.UUID,
         taken: tuple[tuple[float, float], ...],
+        requested_s: float | None = None,
     ) -> tuple[float, float] | str | None:
         """An own prompt's window (KRI-1731): the first free sentence clear of every card and of
         ``taken``. Called by the set under its thread lock: it only reads the take (never that
@@ -485,7 +540,11 @@ class SceneSetBackend:
         if take.host == "montage":
             return None
         room = free_window(
-            take.words, take_s=take.take_s, length_s=OWN_SCENE_S, occupied=(*take.occupied, *taken)
+            take.words,
+            take_s=take.take_s,
+            length_s=requested_s if requested_s is not None else OWN_SCENE_S,
+            occupied=(*take.occupied, *taken),
+            exact=requested_s is not None,
         )
         return room if room is not None else "no_room"
 
@@ -522,7 +581,10 @@ class SceneSetBackend:
                     return SceneMade("failed", failure_code="scenes_unavailable")
                 if not scenes_left_today(db, owner_id):
                     return SceneMade("failed", failure_code="scene_limit_reached")
-            take = load_take(db, owner_id, item_id)
+            requested_s = spec.requested_s
+            if requested_s is not None and requested_s < MIN_RENDER_S and operation is None:
+                return SceneMade("failed", failure_code="no_room")
+            take = load_take(db, owner_id, item_id, requested_s=requested_s)
         if operation is None and take.host == "montage" and not scene_clips_available(owner_id):
             return SceneMade("failed", failure_code="scenes_unavailable")
         window = _window(spec, take, designed=operation is not None)
@@ -544,7 +606,14 @@ class SceneSetBackend:
             return self._settle(owner_id, item_id, renders, window, before_video=True)
         if take.host == "montage":
             return self._settle(owner_id, item_id, renders, window, clip=True)
-        return self._settle(owner_id, item_id, renders, window, _pause_at(spec, take, owner_id))
+        return self._settle(
+            owner_id,
+            item_id,
+            renders,
+            window,
+            _pause_at(spec, take, owner_id),
+            at=_onto_speech(window, take, renders[0]),
+        )
 
     def _design(
         self,
@@ -555,6 +624,7 @@ class SceneSetBackend:
         take: SceneTake,
         window: tuple[float, float],
         earlier: EarlierScene | None = None,
+        edit: SceneEdit | None = None,
     ) -> GeneratedMediaOperation | SceneMade:
         """The paid step, then the scene's operation. Runs with no row lock held. On a Montage
         (KRI-1717) the passage is her own prompt spread over the clip's length ``L``, so the scene
@@ -568,10 +638,14 @@ class SceneSetBackend:
         pictures, note = scene_pictures.allowed(owner_id, spec.pictures)
         prompt = spec.prompt[:600]
         montage = take.host == "montage"
+        # Preserve speech-based pacing for suggestions with no creator timing.
+        timed = montage or isinstance(spec, SceneChange) or spec.requested_s is not None
         design_input = SceneDesignInput(
             language=take.language or "en",
             prompt=prompt,
             prompt_is_hers=spec.prompt_by_creator,
+            window_start_s=(0.0 if montage else start_s) if timed else None,
+            window_length_s=length_s if timed else None,
             passage=(
                 prompt_passage(prompt, length_s)
                 if montage
@@ -579,6 +653,7 @@ class SceneSetBackend:
             ),
             pictures=pictures,
             earlier=earlier,
+            edit=edit,
             **({"look": take.look} if take.look is not None else {}),
         )
         if montage:
@@ -593,7 +668,7 @@ class SceneSetBackend:
             spec.prompt,
             spec.title,
             stage="first",
-            fallback=speaks(take.host),
+            fallback=speaks(take.host) and edit is None,
         )
 
     def _design_and_request(
@@ -644,19 +719,29 @@ class SceneSetBackend:
             note=note,
             transport=self._images,
         )
+        if design_input.edit is not None and placed.doc is not None:
+            from app.pipeline.scene_doc import SceneDoc  # noqa: PLC0415
+
+            if design_input.edit.issues(SceneDoc.model_validate(placed.doc), design_input.prompt):
+                return SceneMade("failed", failure_code="scene_not_designed")
         if placed.doc is None:
             return SceneMade("failed", failure_code="scene_not_designed")
         # A document already rendered and refused would fail the same way: skip to ``instead``.
         if instead is not None and _seen(placed.doc, refused):
             return instead()
         # A remake keeps Try again's earlier scene; every other request stores what it did before.
-        dropped = {"repair"} if design_input.earlier is not None else {"repair", "earlier"}
+        dropped = {"repair"}
+        if design_input.earlier is None:
+            dropped.add("earlier")
+        if design_input.edit is None:
+            dropped.add("edit")
         ask = FrameCheckAsk(
             stage=stage,
             idea=prompt[:600],
             language=design_input.language,
             job_id=job_id,
             design=design_input.model_dump(mode="json", exclude=dropped),
+            clock="speech" if job_id is not None else None,
         )
         return self._request(
             owner_id, item_id, event_id, prompt, title, placed.doc, placed.summary, ask
@@ -764,7 +849,7 @@ class SceneSetBackend:
         design_input = SceneDesignInput.model_validate(ask.design)
 
         def instead() -> GeneratedMediaOperation | SceneMade:
-            if not fallback:
+            if not fallback or design_input.edit is not None:
                 return _frames_refused(renders)
             return self._fallback(owner_id, item_id, event_id, renders, ask)
 
@@ -830,9 +915,11 @@ class SceneSetBackend:
         *,
         before_video: bool = False,
         clip: bool = False,
+        at: tuple[float, float] | None = None,
     ) -> SceneMade:
         """``clip`` (a Montage, KRI-1717): the scene becomes a clip of the sequence at the next
-        room, whole length, in one draft revision."""
+        room, whole length, in one draft revision. ``at``: where a cover goes on the speech clock
+        when ``window`` (kept on its row as it is) is not on it (`_onto_speech`)."""
         from app.services.scene_pictures import row_view  # noqa: PLC0415
 
         operation = renders[-1]
@@ -870,19 +957,23 @@ class SceneSetBackend:
                     except SegmentNotPossible:
                         log.info("scene_segment_placed_as_cover", item_id=str(item_id))
                 if placed is None:
+                    cover_s, cover_length = at or window
                     placed = scene_placement.place(
                         db,
                         owner_id,
                         item_id,
                         asset_id=operation.asset_id,
-                        start_s=start_s,
-                        end_s=start_s + length_s,
+                        start_s=cover_s,
+                        end_s=cover_s + cover_length,
                     )
             except PlacementRefused as exc:
                 db.rollback()
                 return SceneMade("failed", failure_code=exc.code, **made)
         if placed == BUSY:
             return SceneMade("making", **made)
+        if at is not None:
+            # Placed: from now on the row reads as the video plays it.
+            made.update(start_s=at[0], length_s=at[1])
         return SceneMade("ready", placement_id=placed, **made, **frames_outcome(renders))
 
     # -- change (KRI-1713) ----------------------------------------------------------------------
@@ -916,13 +1007,18 @@ class SceneSetBackend:
     ) -> SceneMade:
         """Poll before pay, as a make does. The words come from the card's window as the draft
         holds it now, so a card the creator moved gets a scene for its new passage."""
-        from app.agents.scene_designer import earlier_scene  # noqa: PLC0415
+        from app.agents.scene_designer import SceneEdit, earlier_scene, requests_transparency  # noqa: PLC0415
         from app.pipeline.scene_words import reword  # noqa: PLC0415
         from app.services.generated_scenes import (  # noqa: PLC0415
             generated_scenes_available,
             scenes_left_today,
         )
 
+        requested_s = (
+            requested_seconds(change.prompt)
+            if change.kind == "prompt" and change.prompt_by_creator
+            else None
+        )
         with sync_session() as db:
             operation = self._operation(db, owner_id, item_id, event_id)
             previous = db.get(GeneratedMediaOperation, change.from_operation_id)
@@ -943,8 +1039,30 @@ class SceneSetBackend:
                 if shown != from_path:
                     return SceneMade("failed", failure_code="scene_gone")
                 stored = dict(previous.scene_doc or {})
+                was_transparent = (stored.get("background") or {}).get("type") == "transparent"
+                if not change.alpha_supported and (
+                    (change.kind == "prompt" and requests_transparency(change.prompt))
+                    or was_transparent
+                ):
+                    return SceneMade("failed", failure_code="scene_update_required")
                 if change.kind != "words":
                     take = load_take(db, owner_id, item_id)
+                    if requested_s is not None:
+                        from app.services.scene_ideas import TAIL_FREE_S  # noqa: PLC0415
+
+                        proposed_end = start_s + requested_s
+                        if (
+                            requested_s < MIN_RENDER_S
+                            or proposed_end > take.take_s - TAIL_FREE_S + 0.001
+                            or any(
+                                a < proposed_end - 0.001
+                                and b > start_s + 0.001
+                                and (a, b) != (start_s, end_s)
+                                for a, b in take.occupied
+                            )
+                        ):
+                            return SceneMade("failed", failure_code="no_room")
+                        end_s = proposed_end
                 else:
                     take, job_id = (
                         None,
@@ -983,6 +1101,17 @@ class SceneSetBackend:
                     take,
                     (start_s, end_s - start_s),
                     earlier_scene(stored) if change.kind == "again" else None,
+                    edit=SceneEdit(
+                        previous_prompt=change.previous_prompt,
+                        previous_scene=stored,
+                        alpha_supported=change.alpha_supported,
+                    )
+                    if was_transparent
+                    or (
+                        change.kind == "prompt"
+                        and (change.prompt_by_creator or change.prompt != change.previous_prompt)
+                    )
+                    else None,
                 )
             if isinstance(designed, SceneMade):
                 return designed
@@ -1005,6 +1134,13 @@ class SceneSetBackend:
             return SceneMade("making", operation.id)
         with sync_session() as db:
             try:
+                previous_length_s = None
+                if requested_s is not None:
+                    before_start, before_end, shown = scene_placement.card_window(
+                        db, owner_id, item_id, card_id=change.card_id
+                    )
+                    if shown == from_path:
+                        previous_length_s = before_end - before_start
                 placed = scene_placement.replace(
                     db,
                     owner_id,
@@ -1012,13 +1148,21 @@ class SceneSetBackend:
                     card_id=change.card_id,
                     from_asset_id=from_asset_id,
                     to_asset_id=operation.asset_id,
+                    length_s=requested_s,
                 )
             except PlacementRefused as exc:
                 db.rollback()
                 return SceneMade("failed", operation.id, failure_code=exc.code)
         if placed == BUSY:
             return SceneMade("making", operation.id)
-        return SceneMade("ready", operation.id, placement_id=placed, **frames_outcome(renders))
+        return SceneMade(
+            "ready",
+            operation.id,
+            placement_id=placed,
+            length_s=requested_s,
+            previous_length_s=previous_length_s,
+            **frames_outcome(renders),
+        )
 
     def undo_change(
         self,
@@ -1028,6 +1172,7 @@ class SceneSetBackend:
         card_id: str,
         from_operation_id: uuid.UUID,
         to_operation_id: uuid.UUID,
+        restore_length_s: float | None = None,
     ) -> None:
         with sync_session() as db:
             assets = {
@@ -1049,6 +1194,7 @@ class SceneSetBackend:
                     card_id=card_id,
                     from_asset_id=assets[from_operation_id],
                     to_asset_id=assets[to_operation_id],
+                    length_s=restore_length_s,
                     undo=True,
                 )
             except PlacementRefused as exc:

@@ -30,6 +30,7 @@ from app.agents._schemas.text_animation_phases import (
     phases_patch,
 )
 from app.agents._schemas.text_element import _ALLOWED_EFFECTS, _ALLOWED_FONTS, _HEX_COLOR_RE
+from app.agents._schemas.visual_editor import animation_presets
 from app.agents._tool_calls import ToolExchange
 from app.agents.editor_ops_v2 import overlays as _v2_overlays
 from app.agents.editor_ops_v2 import text as _v2_text
@@ -186,7 +187,10 @@ log = structlog.get_logger()
 # snapshot offers the `scene` family, so every other prompt is byte-identical.
 # v141 (KRI-1730): SCENES FROM CHAT says the scene she names is made at once and the other ideas
 # wait for her pick (Emir, 2026-12-03), instead of "nothing is made before she picks".
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-03-v141"
+# v144 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
+# `own` gaps, a media fill nothing shows) and speaker_sections.txt says what the ops do on one,
+# including the colour question. Both only where the sections gate is open.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-06-v144"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -294,7 +298,17 @@ _TOOL_OPS = {"open_tool"}
 _EFFECT_OPS = {"add_camera_effect", "patch_camera_effect", "remove_camera_effect"}
 _TRANSITION_OPS = {"set_transition"}
 _VISUAL_OPS = {"set_visual_fade"}
-_VISUAL_MEDIA_OPS = {"remove_visual_media"}
+_VISUAL_REVIEWS = {"review_library_visuals", "request_visual_variation", "request_new_picture"}
+_VISUAL_MEDIA_OPS = {
+    "remove_visual_media",
+    "review_library_visuals",
+    "request_new_picture",
+    "reuse_visual",
+    "crop_visual",
+    "trim_visual",
+    "animate_visuals",
+    "request_visual_variation",
+}
 _SERVER_OPS = {"apply_speech_cut_candidate"}
 _MOTION_OPS = {"add_motion_block", "patch_motion_block", "remove_motion_block"}
 _BULK_OPS = {"add_unused_sources", "set_media_duration", "stack_images"}
@@ -409,6 +423,13 @@ _OP_REQUIRED: dict[str, frozenset[str]] = {
     "patch_camera_effect": frozenset({"camera_effect_index"}),
     "remove_camera_effect": frozenset({"camera_effect_index"}),
     "set_transition": frozenset({"boundary_index", "transition"}),
+    "reuse_visual": frozenset({"target_ids", "at_s"}),
+    "crop_visual": frozenset({"target_ids", "source_crop"}),
+    "trim_visual": frozenset({"target_ids", "source_start_s"}),
+    "animate_visuals": frozenset({"target_ids", "phase", "preset_id"}),
+    "request_visual_variation": frozenset({"target_ids"}),
+    "review_library_visuals": frozenset({"asset_ids"}),
+    "request_new_picture": frozenset({"prompt"}),
     "remove_visual_media": frozenset({"target_ids"}),
     "set_visual_fade": frozenset({"visual_block_index"}),
     "apply_speech_cut_candidate": frozenset({"candidate_id"}),
@@ -494,6 +515,13 @@ _OP_FIELDS: dict[str, frozenset[str]] = {
     ),
     "remove_camera_effect": frozenset({"camera_effect_index"}),
     "set_transition": frozenset({"boundary_index", "transition", "duration_s"}),
+    "reuse_visual": frozenset({"target_ids", "at_s"}),
+    "crop_visual": frozenset({"target_ids", "source_crop"}),
+    "trim_visual": frozenset({"target_ids", "source_start_s"}),
+    "animate_visuals": frozenset({"target_ids", "phase", "preset_id"}),
+    "request_visual_variation": frozenset({"target_ids", "prompt"}),
+    "review_library_visuals": frozenset({"asset_ids"}),
+    "request_new_picture": frozenset({"prompt"}),
     "remove_visual_media": frozenset({"target_ids"}),
     "set_visual_fade": frozenset({"visual_block_index", "transition_in", "transition_out"}),
     "apply_speech_cut_candidate": frozenset({"candidate_id"}),
@@ -665,6 +693,22 @@ _DIRECTOR_OPERATION_EXAMPLES: tuple[tuple[str, str], ...] = (
         '{"op":"patch_motion_block","motion_id":"motion_1","patch":{"params":{"text":"NEW HOOK"}}}',
     ),
     ("remove_motion_block", '{"op":"remove_motion_block","motion_id":"motion_1"}'),
+    ("request_new_picture", '{"op":"request_new_picture","prompt":"A harbor at sunrise"}'),
+    ("review_library_visuals", '{"op":"review_library_visuals","asset_ids":["photo_1"]}'),
+    (
+        "crop_visual",
+        '{"op":"crop_visual","target_ids":["media_1"],"source_crop":{"x":0.5,"y":0,"width":0.5,"height":1}}',
+    ),
+    ("trim_visual", '{"op":"trim_visual","target_ids":["media_1"],"source_start_s":2}'),
+    ("reuse_visual", '{"op":"reuse_visual","target_ids":["media_1"],"at_s":2}'),
+    (
+        "animate_visuals",
+        '{"op":"animate_visuals","target_ids":["media_1"],"phase":"entrance","preset_id":"fade"}',
+    ),
+    (
+        "request_visual_variation",
+        '{"op":"request_visual_variation","target_ids":["media_1"],"prompt":"Warm light"}',
+    ),
     ("remove_visual_media", '{"op":"remove_visual_media","target_ids":["media_1"]}'),
 )
 
@@ -1982,6 +2026,33 @@ def _format_snapshot(snapshot: dict) -> str:
                 f"{_context_row_suffix(block, component_context_enabled)}"
             )
 
+    if actions := snapshot.get("visual_media_actions"):
+        if pool := snapshot.get("visual_library"):
+            lines.append(
+                "Project visual library (copy asset ids): " + json.dumps(pool, ensure_ascii=False)
+            )
+        lines.append("visual_media_actions: " + ", ".join(actions))
+        if limits := snapshot.get("visual_trim_limits"):
+            lines.append(
+                "Trim changes only the source start. Latest allowed source start per video use: "
+                + json.dumps(limits)
+            )
+        if "crop_visual" in actions:
+            lines.append("Crop one use in normalized upright coordinates from the top left.")
+        lines.append(
+            "Eligible for prompt review (placement IDs): "
+            + ", ".join(snapshot.get("variation_targets", {}))
+        )
+        for row in (snapshot.get("visual_media") or []) + (snapshot.get("visual_cards") or []):
+            if row.get("title"):
+                lines.append(
+                    f"Placement {_field(row['id'])!r} shows {_field(row['title'], max_chars=80)!r}"
+                )
+        if cards := snapshot.get("visual_cards"):
+            lines.append(
+                "Picture cards: "
+                + json.dumps([{k: v for k, v in card.items() if k != "title"} for card in cards])
+            )
     visual_media = snapshot.get("visual_media")
     if isinstance(visual_media, list):
         lines.append("\nUPLOADED VISUAL MEDIA (stable IDs; photos/videos only, never text):")
@@ -2399,6 +2470,14 @@ def _format_snapshot(snapshot: dict) -> str:
                 )
             else:
                 lines.append("current: (none)")
+            if background.get("fill_hidden") is True:
+                # KRI-1658: a lane made of bars; printed only for one, so every other prompt
+                # is byte-identical.
+                lines.append(
+                    'fill_hidden: yes: nothing shows "current", it is only a placeholder. The '
+                    "backgrounds are the WINDOWS; where none shows, the speaker's own video "
+                    'plays (own in LAYOUT WINDOWS). Never call "current" the background.'
+                )
             if background.get("opening_removable") is True:
                 from app.agents.editor_ops_v2.background import is_opening  # noqa: PLC0415
 
@@ -2938,6 +3017,9 @@ class _ParseState:
         self.reorder_noop = False
         # The creator's message, for guards that need its wording (set by `parse`).
         self.utterance = ""
+        # KRI-1658: `remove_background` was accepted earlier in this reply, so a plain colour
+        # after it has nothing over it (read by `set_background_color`'s coercer).
+        self.background_removed = False
 
     def invalid_value(self, note: str | None = None) -> None:
         # Rejects the op being parsed, never the turn: the confidence gate reads only the
@@ -4526,6 +4608,15 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
             min_clip_s=f"{EDITOR_MIN_CLIP_S:g}",
         )
         prompt = _with_v2_fragments(prompt, input.variant_snapshot)
+        if input.variant_snapshot.get("visual_media_actions"):
+
+            def choices(phase: str) -> str:
+                *first, last = animation_presets(phase)
+                return ", ".join(first) + " or " + last
+
+            prompt += "\n\n" + load_prompt("edit_copilot_visual_uses").replace(
+                "$visual_edges", choices("entrance")
+            ).replace("$visual_loops", choices("loop"))
         prompt = _with_scope_fragment(prompt, input.variant_snapshot)
         prompt = _with_direction_fragment(prompt, input.variant_snapshot)
         if input.preview_only:
@@ -5154,8 +5245,10 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
         scene action (KRI-1730) is no draft edit, so the compiler never sees it."""
         from app.agents.editor_ops_v2.scene_chat import SERVER_ACTIONS  # noqa: PLC0415
 
-        actions = [op for op in ops if op.get("op") in SERVER_ACTIONS]
-        drafts = [op for op in ops if op.get("op") not in SERVER_ACTIONS]
+        actions = [
+            op for op in ops if op.get("op") in SERVER_ACTIONS or op.get("op") in _VISUAL_REVIEWS
+        ]
+        drafts = [op for op in ops if op not in actions]
         if not drafts:
             return ops
         try:
@@ -5481,10 +5574,27 @@ def _family_allowed(name: str, snapshot: dict) -> bool:
         and "text" in {str(x).strip().lower() for x in raw_allowed}
     ):
         return False
+    if name in _VISUAL_REVIEWS and (snapshot or {}).get("scope"):
+        return False
+    if name == "request_new_picture":
+        return name in (snapshot or {}).get("visual_media_actions", [])
+    if name == "review_library_visuals":
+        return (
+            isinstance(snapshot, dict)
+            and bool(snapshot.get("visual_library"))
+            and name in snapshot.get("visual_media_actions", [])
+        )
     if name in _VISUAL_MEDIA_OPS:
+        if name != "remove_visual_media" and name not in (snapshot or {}).get(
+            "visual_media_actions", []
+        ):
+            return False
         # Existing clients cannot stage this server-owned operation. Only the
         # explicit portable capability exposes it, including for old snapshots.
-        return isinstance(raw_allowed, list) and "visual_media" in raw_allowed
+        return isinstance(raw_allowed, list) and (
+            "visual_media" in raw_allowed
+            or (name != "remove_visual_media" and "overlay" in raw_allowed)
+        )
     if raw_allowed in (None, []):
         return not _component_context_enabled(snapshot)
     if not isinstance(raw_allowed, list):
@@ -6371,8 +6481,28 @@ def _coerce_payload(
     if v2_coerce is not None:
         return v2_coerce(name, out, snapshot, state)
 
-    if name == "remove_visual_media":
+    if name == "request_new_picture":
+        prompt = out.get("prompt")
+        if not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 1500:
+            state.invalid_value()
+            return None
+        return {"prompt": prompt.strip()}
+    if name == "review_library_visuals":
+        ids = out.get("asset_ids")
+        if (
+            not isinstance(ids, list)
+            or not 0 < len(ids) <= 20
+            or not all(isinstance(i, str) for i in ids)
+            or len(set(ids)) != len(ids)
+            or not set(ids) <= {a["id"] for a in snapshot.get("visual_library", [])}
+        ):
+            state.invalid_value()
+            return None
+        return {"asset_ids": ids}
+    if name in _VISUAL_MEDIA_OPS:
         targets = out.get("target_ids")
+        if name == "animate_visuals" and targets == ["all"]:
+            targets = snapshot.get("visual_animation_target_ids", [])
         if (
             not isinstance(targets, list)
             or not 1 <= len(targets) <= 100
@@ -6381,7 +6511,16 @@ def _coerce_payload(
         ):
             state.invalid_value()
             return None
-        rows = snapshot.get("visual_media")
+        rows = snapshot.get("visual_media") or []
+        if name != "remove_visual_media":
+            rows = [
+                *rows,
+                *(
+                    row
+                    for row in (snapshot.get("visual_cards") or [])
+                    if name != "animate_visuals" or row.get("can_animate")
+                ),
+            ]
         available = (
             {row.get("id") for row in rows if isinstance(row, dict)}
             if isinstance(rows, list)
@@ -6397,6 +6536,58 @@ def _coerce_payload(
                 ),
             )
             return None
+        if name in ("crop_visual", "trim_visual"):
+            if len(targets) != 1:
+                state.invalid_value()
+                return None
+            if name == "crop_visual":
+                from app.kria.recipes import NormalizedSourceCrop
+
+                try:
+                    rect = NormalizedSourceCrop.model_validate(out.get("source_crop"))
+                except ValueError:
+                    state.invalid_value()
+                    return None
+                return {"target_ids": targets, "source_crop": rect.model_dump()}
+            start = out.get("source_start_s")
+            if (
+                type(start) not in (int, float)
+                or not math.isfinite(start)
+                or start < 0
+                or targets[0] not in snapshot.get("visual_trim_limits", {})
+                or start > snapshot["visual_trim_limits"][targets[0]] + 1e-6
+            ):
+                state.invalid_value()
+                return None
+            return {"target_ids": targets, "source_start_s": start}
+        if name == "reuse_visual":
+            at = out.get("at_s")
+            if (
+                len(targets) != 1
+                or type(at) not in (float, int)
+                or not math.isfinite(at)
+                or not 0 <= at < snapshot.get("total_duration_s", 0)
+            ):
+                state.invalid_value()
+                return None
+            return {"target_ids": targets, "at_s": at}
+        if name == "animate_visuals":
+            phase, preset = out.get("phase"), out.get("preset_id")
+            if preset not in animation_presets(phase):
+                state.invalid_value()
+                return None
+            return {"target_ids": targets, "phase": phase, "preset_id": preset}
+        if name == "request_visual_variation":
+            prompt = out.get("prompt", "")
+            if (
+                len(targets) != 1
+                or targets[0] not in snapshot.get("variation_targets", {})
+                or not isinstance(prompt, str)
+                or len(prompt) > 1500
+            ):
+                state.invalid_value()
+                return None
+            return {"target_ids": targets, **({"prompt": prompt.strip()} if prompt.strip() else {})}
         return {"target_ids": list(targets)}
 
     if name in _BULK_OPS:

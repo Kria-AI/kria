@@ -2628,8 +2628,16 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Starting your chat…"].waitForExistence(timeout: 3))
         let field = app.textFields["Message Kria"].exists ? app.textFields["Message Kria"] : app.textViews["Message Kria"]
         XCTAssertTrue(field.waitForExistence(timeout: 3))
+        let menu = app.buttons["workspace-menu-toggle"]
+        let headerY = menu.frame.minY
         field.tap()
         field.typeText("draft before identity")
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists {
+            XCTAssertEqual(menu.frame.minY, headerY, accuracy: 1, "The keyboard must not push the header under the status bar")
+            XCTAssertLessThanOrEqual(app.buttons["chat-send-message"].frame.maxY, keyboard.frame.minY + 1)
+            attach(app, "Opening chat with the keyboard visible")
+        }
         XCTAssertTrue(app.staticTexts["Starting your chat…"].exists, "Typing occurred before the delayed create response")
         XCTAssertFalse(app.buttons["chat-send-message"].isEnabled, "Submission waits for the real thread")
         XCTAssertTrue(app.staticTexts["What are we making?"].waitForExistence(timeout: 30))
@@ -3065,18 +3073,98 @@ final class CreationUITests: XCTestCase {
         let review = app.buttons["suggestion-card-generated-review"]
         XCTAssertTrue(review.waitForExistence(timeout: 5))
         review.tap()
-        let use = app.buttons["generated-media-use"]
-        XCTAssertTrue(use.waitForExistence(timeout: 30), "the overlay review opens with the made image")
-        XCTAssertTrue(app.descendants(matching: .any)["overlay-row-1"].firstMatch.exists, "one made overlay, not a new request")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: use)], timeout: 15), .completed,
-                       "Use is enabled: the image is ready for the creator's yes")
-        keepScreenshot(app, "Generated image handed to the overlay review")
+        let save = app.buttons["generated-media-use"]
+        XCTAssertTrue(save.waitForExistence(timeout: 30))
+        XCTAssertEqual(save.label, "Save to Visuals", "This fixture's edit does not support visual blocks")
+        XCTAssertTrue(app.descendants(matching: .any)["overlay-row-1"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["visuals-place"].exists)
+        keepScreenshot(app, "Save an image when the edit cannot place it")
+    }
+
+    func testChatOpensANewPictureWithTheRequestedPrompt() {
+        let app = launchSuggestionCards("generated", nonce: "new-picture", extra: [
+            "KRIA_CHAT_EDITOR_OVERLAY_PLAN": "1", "KRIA_CHAT_NEW_PICTURE": "1", "KRIA_GENERATED_MEDIA": "1"
+        ], arguments: ["-reset-chat-drafts"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["Open editor"].waitForExistence(timeout: 30))
+        guard let composer = editorConversationComposer(in: app) else { return }
+        composer.tap()
+        composer.typeText("Make a picture of a harbor at sunrise.")
+        sendButton(in: app).tap()
+        let review = app.buttons["chat-review-visual-variation"]
+        XCTAssertTrue(review.waitForExistence(timeout: 15))
+        review.tap()
+        let submit = app.buttons["generated-media-submit"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 15))
+        XCTAssertTrue(submit.isEnabled, "The chat prompt is filled in before spending")
+        let prompt = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "A harbor at sunrise")).firstMatch
+        XCTAssertTrue(prompt.exists)
+        submit.tap()
+        let save = app.buttons["generated-media-use"]
+        XCTAssertTrue(save.waitForExistence(timeout: 20))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
+        save.tap()
+        let place = app.buttons["visuals-place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 15))
+        XCTAssertEqual(place.label, "Place 1 in video")
+    }
+
+    func testChatUsesTheRequestedUploadAndReturnsToItsTimelinePlacement() {
+        let app = launchSuggestionCards("generated", nonce: "library", extra: [
+            "KRIA_CHAT_EDITOR_OVERLAY_PLAN": "1", "KRIA_CHAT_LIBRARY_REQUEST": "1"
+        ], arguments: ["-reset-chat-drafts"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["Open editor"].waitForExistence(timeout: 30))
+        app.buttons["chat-attach"].firstMatch.tap()
+        app.buttons["attach-overlays"].tap()
+        let decoy = app.buttons["native-editor-add-visual-dock-decoy"]
+        XCTAssertTrue(decoy.waitForExistence(timeout: 15))
+        decoy.tap()
+        app.buttons["native-editor-visuals-done"].tap()
+        guard let composer = editorConversationComposer(in: app) else { return }
+        composer.tap()
+        composer.typeText("Use my harbor photo.")
+        sendButton(in: app).tap()
+        let review = app.buttons["chat-review-visual-variation"]
+        XCTAssertTrue(review.waitForExistence(timeout: 20))
+        review.tap()
+        let place = app.buttons["visuals-place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 20))
+        XCTAssertEqual(place.label, "Place 1 in video")
+        place.tap()
+        let row = app.buttons["native-editor-timeline-visual_block-5E700000-0000-4000-8000-000000000001"]
+        XCTAssertTrue(row.waitForExistence(timeout: 25), "The same editor opens with the requested upload on its timeline")
+        XCTAssertTrue(app.buttons["native-editor-save"].isEnabled)
+        XCTAssertFalse(app.buttons["generated-media-submit"].exists)
+    }
+
+    func testChatAndEditorOpenTheSameVisualLibraryAndImportControls() {
+        let app = launchSuggestionCards("generated", nonce: "v" + UUID().uuidString.prefix(6),
+            extra: ["KRIA_GENERATED_MEDIA": "1", "KRIA_CHAT_EDITOR_OVERLAY_PLAN": "1"], arguments: ["-reset-chat-drafts"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["Open editor"].waitForExistence(timeout: 30))
+        app.buttons["chat-attach"].firstMatch.tap()
+        app.buttons["attach-overlays"].tap()
+        let importButton = app.buttons["native-editor-import-visual"]
+        if app.buttons["visuals-add-sources"].waitForExistence(timeout: 5) { app.buttons["visuals-add-sources"].tap() }
+        XCTAssertTrue(importButton.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["native-editor-generate-media"].exists)
+        importButton.tap()
+        XCTAssertTrue(app.navigationBars["Add photo or video"].waitForExistence(timeout: 10))
+        app.navigationBars["Add photo or video"].buttons["Done"].tap()
+        app.buttons["native-editor-visuals-done"].tap()
+        app.buttons["Open editor"].tap()
+        app.buttons["native-editor-tool-visuals"].tap()
+        if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
+        XCTAssertTrue(importButton.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["native-editor-generate-media"].exists)
     }
 
     /// The same image, made from the editor's chat sheet: Review closes the sheet first and then opens the overlay review.
     func testGeneratedImageReviewOpensFromTheEditorsChatSheet() {
         let nonce = "k" + UUID().uuidString.prefix(6)
-        let app = launchSuggestionCards("generated", nonce: nonce, extra: ["KRIA_GENERATED_MEDIA": "1"], arguments: ["-reset-chat-drafts"])
+        let app = launchSuggestionCards("generated", nonce: nonce, extra: ["KRIA_GENERATED_MEDIA": "1", "KRIA_CHAT_EDITOR_OVERLAY_PLAN": "1"], arguments: ["-reset-chat-drafts"])
         defer { app.terminate() }
         XCTAssertTrue(app.buttons["suggestion-card-0"].waitForExistence(timeout: 30))
         let open = app.buttons["Open editor"]
@@ -3093,8 +3181,11 @@ final class CreationUITests: XCTestCase {
         let review = app.buttons.matching(identifier: "suggestion-card-generated-review")
         XCTAssertTrue(eventually(timeout: 5) { review.allElementsBoundByIndex.contains { $0.isHittable } })
         review.allElementsBoundByIndex.first(where: { $0.isHittable })?.tap()
-        XCTAssertTrue(app.buttons["generated-media-use"].waitForExistence(timeout: 30), "the overlay review opens over the editor")
-        keepScreenshot(app, "Generated image review opened from the editor's chat sheet")
+        let place = app.buttons["visuals-place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 30), "Review images opens Visuals over the editable video")
+        XCTAssertEqual(place.label, "Place 1 in video")
+        XCTAssertFalse(app.buttons["generated-media-submit"].exists)
+        keepScreenshot(app, "Chat picture selected in Visuals")
     }
 
     /// Long Turkish text with the dotted and dotless i at the largest accessibility text size: the exact hook text is
@@ -3979,7 +4070,18 @@ final class CreationUITests: XCTestCase {
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         return eventually(timeout: timeout) {
             if element.exists { return true }
-            if prompt.exists, prompt.buttons.count == 3 { prompt.buttons.element(boundBy: 1).tap() }
+            if prompt.exists {
+                // iOS can first ask to continue to the access choices, then ask for full or limited access.
+                let buttons = prompt.buttons.allElementsBoundByIndex
+                let full = buttons.first { $0.label.localizedCaseInsensitiveContains("full access") }
+                let next = buttons.first { ["Continue", "Allow", "Choose Access", "Select Access"].contains($0.label) }
+                if let action = full ?? next { action.tap() }
+                else if buttons.count == 3 { buttons[1].tap() }
+                else if buttons.count == 2, let action = buttons.first(where: {
+                    !$0.identifier.contains("deny") && !$0.label.localizedCaseInsensitiveContains("don’t allow")
+                    && !$0.label.localizedCaseInsensitiveContains("don't allow")
+                }) { action.tap() }
+            }
             return false
         }
     }

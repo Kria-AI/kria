@@ -10,7 +10,7 @@ import SwiftUI
 /// - Icon is a 44pt circle; `iconGlass` is its translucent twin for controls above photos and video.
 ///
 /// Disabled primary and secondary fall to `fill` with a zinc label (the reason belongs in
-/// `kriaDisabledReason`). Loading keeps the role fill, adds a spinner and ignores taps.
+/// `kriaDisabledReason`). Loading keeps the role fill, shows activity and ignores taps.
 struct KriaButtonStyle: ButtonStyle {
     enum Role { case primary, secondary, tertiary, tertiaryDestructive, destructive, ink, icon, iconGlass }
     enum Size {
@@ -34,24 +34,35 @@ struct KriaButtonStyle: ButtonStyle {
         let live = isEnabled || isLoading
         let label = labelColor(live: live)
         let isIcon = role == .icon || role == .iconGlass
-        return HStack(spacing: 8) {
-            if isLoading { KriaSpinner(size: 16, tint: label) }
-            configuration.label
-        }
-        .kriaType(.button)
-        .foregroundStyle(label)
-        .lineLimit(isIcon ? 1 : nil)
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, isIcon ? 0 : horizontalPadding)
-        .padding(.vertical, isIcon ? 0 : 8)
-        .frame(width: isIcon ? 44 : nil, height: isIcon ? 44 : nil)
-        .frame(maxWidth: fullWidth && !isIcon ? .infinity : nil, minHeight: isIcon ? 44 : size.height)
-        .background(fill(pressed: pressed, live: live), in: Capsule())
-        .contentShape(Capsule())
-        .opacity(role == .icon && !live ? 0.5 : 1)
-        .scaleEffect(pressed && !KriaMotion.isReduced(systemReduceMotion) ? 0.97 : 1)
-        .animation(.easeOut(duration: 0.12), value: pressed)
-        .allowsHitTesting(!isLoading)
+        return configuration.label
+            .opacity(isLoading && isIcon ? 0 : 1)
+            .overlay(alignment: .leading) {
+                if isLoading && !isIcon {
+                    KriaActivity(size: min(14, horizontalPadding - 4))
+                        .offset(x: -min(20, horizontalPadding - 1))
+                        .accessibilityHidden(true)
+                }
+            }
+            .kriaType(.button)
+            .foregroundStyle(label)
+            .lineLimit(isIcon ? 1 : nil)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, isIcon ? 0 : horizontalPadding)
+            .padding(.vertical, isIcon ? 0 : 8)
+            .frame(width: isIcon ? 44 : nil, height: isIcon ? 44 : nil)
+            .frame(maxWidth: fullWidth && !isIcon ? .infinity : nil, minHeight: isIcon ? 44 : size.height)
+            .background(fill(pressed: pressed, live: live), in: Capsule())
+            .overlay {
+                if isLoading && isIcon {
+                    KriaActivity(size: 18).accessibilityHidden(true)
+                }
+            }
+            .accessibilityValue("Loading…", isEnabled: isLoading)
+            .contentShape(Capsule())
+            .opacity(role == .icon && !live ? 0.5 : 1)
+            .scaleEffect(pressed && !KriaMotion.isReduced(systemReduceMotion) ? 0.97 : 1)
+            .animation(KriaMotion.press, value: pressed)
+            .allowsHitTesting(!isLoading)
     }
 
     private var horizontalPadding: CGFloat {
@@ -92,6 +103,20 @@ struct KriaButtonStyle: ButtonStyle {
         case .iconGlass:
             Color.white.opacity(pressed ? 0.4 : 0.28)
         }
+    }
+}
+
+/// Keeps the control's layout and hit target fixed while its label responds to touch.
+struct KriaControlPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let reduced = KriaMotion.isReduced(reduceMotion)
+        configuration.label
+            .animation(KriaMotion.press) { label in
+                label.scaleEffect(configuration.isPressed && !reduced ? 0.97 : 1)
+                    .opacity(configuration.isPressed && reduced ? 0.78 : 1)
+            }
     }
 }
 

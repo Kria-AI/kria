@@ -60,6 +60,7 @@ from pydantic import (
 
 from app.agents._schemas.visual_editor import VisualAnimation, VisualEditorStyle
 from app.kria.portable_visual import EDGE_BLEED_MAX_REACH, within_edge_bleed
+from app.kria.recipes import NormalizedSourceCrop
 from app.kria.render_assets import LibraryRenderAsset
 from app.pipeline.phone_guided_plan import UnsupportedPhonePlan
 from app.pipeline.silence_cut import CutPlan  # noqa: TCH001
@@ -169,6 +170,7 @@ class SubtitledOverlayCard(_LaneModel):
     # projection and a Save never carry it, so an edited card is today's whole-picture card.
     # Omitted from the dump while None, so every other card's row is byte-identical.
     strip: SubtitledCardStrip | None = None
+    source_crop: NormalizedSourceCrop | None = None
 
     @model_validator(mode="after")
     def _window(self) -> SubtitledOverlayCard:
@@ -206,6 +208,8 @@ class SubtitledOverlayCard(_LaneModel):
         # `kind`/`source_start_s` only appear once a card actually opts into
         # video, so a photo card's dump/DB row is byte-identical to before.
         payload = handler(self)
+        if self.source_crop is None:
+            payload.pop("source_crop", None)
         if self.kind == "image":
             payload.pop("kind", None)
             payload.pop("source_start_s", None)

@@ -1,6 +1,9 @@
 {
   "source": "German chat copy, AI-drafted 2026-11-10, needs review by a German speaker (docs/reviews/kri-1362-german-copy-review.md)",
   "messages": {
+    "Which picture would you like to change first?": "Welches Bild möchtest du zuerst ändern?",
+    "These visuals are ready to place.": "Du kannst diese Medien jetzt ins Video einfügen.",
+    "Review the prompt for this picture.": "Prüfe die Bildbeschreibung.",
     "I can't pull clips from the web into this edit. Upload the clips you want, or ask me to make a version using only what's already attached.": "Ich kann keine Clips aus dem Internet in diesen Schnitt einfügen. Lade die gewünschten Clips hoch oder bitte mich, nur das bereits hinzugefügte Material zu verwenden.",
     "Keep the title only": "Nur den Titel verwenden",
     "No title added.": "Kein Titel hinzugefügt.",
@@ -2325,11 +2328,31 @@
     "“{text}” doesn't fit in its place. Use shorter words.": "„{text}“ passt nicht an diese Stelle. Verwende kürzere Wörter.",
     "“{text}” is too long here. Use at most {limit} characters.": "„{text}“ ist hier zu lang. Verwende höchstens {limit} Zeichen.",
     "Working on scenes for that. They'll show up here.": "Ich arbeite an Szenen dafür. Sie erscheinen hier.",
-    "Making “{title}” again. The new version takes its place when it's ready.": "Ich erstelle „{title}“ neu. Die neue Version ersetzt sie, sobald sie fertig ist.",
     "Making “{title}” again with your idea. The new version takes its place when it's ready.": "Ich erstelle „{title}“ mit deiner Idee neu. Die neue Version ersetzt sie, sobald sie fertig ist.",
     "Changing the words on “{title}”. The new version takes its place when it's ready.": "Ich ändere den Text von „{title}“. Die neue Version ersetzt sie, sobald sie fertig ist.",
     "“{title}” is still being changed. Ask again once it's done.": "„{title}“ wird gerade noch geändert. Frag noch einmal, wenn das fertig ist.",
     "“{title}” plays as its own part of the video, so it can't be changed in place. Take it out and ask for a new scene.": "„{title}“ läuft als eigener Teil des Videos und lässt sich daher nicht an Ort und Stelle ändern. Nimm die Szene heraus und bitte um eine neue.",
-    "“{title}” is no longer in your video, so it can't be changed.": "„{title}“ ist nicht mehr in deinem Video und lässt sich daher nicht ändern."
+    "“{title}” is no longer in your video, so it can't be changed.": "„{title}“ ist nicht mehr in deinem Video und lässt sich daher nicht ändern.",
+    "How should the captions look?": "Wie sollen die Untertitel aussehen?",
+    "How should the shot labels look?": "Wie sollen die Szenenbeschriftungen aussehen?",
+    "You can leave this to Kria.": "Du kannst die Auswahl Kria überlassen.",
+    "How should the first two seconds open?": "Wie sollen die ersten zwei Sekunden aussehen?",
+    "Stack the first clips or play them in sequence.": "Zeige die ersten Clips übereinander oder nacheinander.",
+    "It started right here.": "Genau hier ging es los.",
+    "Outlined": "Mit Kontur",
+    "Soft white": "Sanftes Weiß",
+    "Selective emphasis": "Gezielte Betonung",
+    "Scattered words": "Verstreute Wörter",
+    "Stepped lines": "Stufenweise",
+    "Big emphasis": "Große Akzente",
+    "Around the speaker": "Um die Person herum",
+    "Butter yellow": "Buttergelb",
+    "Italic index": "Kursive Liste",
+    "Margin note": "Randnotiz",
+    "Small credit": "Kleine Bildunterschrift",
+    "Two panels": "Zwei Bilder",
+    "Three panels": "Drei Bilder",
+    "One at a time": "Nacheinander",
+    "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.": "Deine Hintergründe sind Fotos und Videos, die auf Teilen des Videos liegen, deshalb ist eine einfarbige Fläche noch nirgends zu sehen. Soll die Farbe alle für das ganze Video ersetzen? Für nur einen Teil wähle die Farbe im Editor im Hintergrund-Werkzeug an der Stelle aus."
   }
 }

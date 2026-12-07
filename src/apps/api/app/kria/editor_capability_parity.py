@@ -172,6 +172,13 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         reason="Chat can append ready, unused sources already in the edit's source pool. "
         "Only the native editor can pick and import new files from the iPhone Photos library.",
     ),
+    "visual_library_edits": _g(
+        "agent_ops",
+        "reuseLibraryVisual replaceVisualPicture setVisualAnimation",
+        ("reuse_visual", "request_visual_variation", "animate_visuals"),
+        reason="Chat addresses individual placements. Generating a variation opens review "
+        "on the sending phone.",
+    ),
     "clip_transition": _g(
         "agent_ops", "setClipTransition setTransitionAcrossVideo", ("set_transition",)
     ),
@@ -200,8 +207,15 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     "clip_crop": _g(
         "agent_ops",
         "setFootageCrop",
-        ("patch_slots",),
+        ("patch_slots", "crop_visual"),
         fields=("source_crop",),
+    ),
+    # KRI-1769: Trim slides which source seconds a placed uploaded video plays (`clip_trim_start_s`
+    # on a picture card, `trim_start_s` on a media visual block); its Timing stays put.
+    "visual_trim": _g(
+        "agent_ops",
+        "setFootageTrim",
+        ("trim_visual",),
     ),
     "clip_duplicate": _g(
         "agent_ops", "duplicateSelectedClip", ("duplicate_clip",), fields=("slot_index",)
@@ -409,7 +423,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         reason="Motion scenes have no phone render lane: validate_phone_pilot_recipe refuses "
         "them pending device parity and the authored phone compile refuses motion_scenes, so "
         "the motion block ops are not in the phone's op families. Picture blocks are placed, "
-        "timed and styled by hand; chat only removes one (remove_visual_media, clip_add_remove).",
+        "timed and styled by hand. Chat also reuses placements and changes an animation phase "
+        "(visual_library_edits).",
     ),
     "camera_effects": _g(
         "agent_unsupported",
@@ -445,8 +460,9 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "setSpeakerFrame clearSpeakerFrame "
         # KRI-1656: the editor's bars. Chat adds, recolours, retimes and removes the same lane
         # through set_background / set_background_sequence / set_background_color /
-        # retime_background_window / remove_background_window; making chat respect a lane made of
-        # bars (own gaps, hidden fill) is KRI-1658.
+        # retime_background_window / remove_background_window. KRI-1658: on a lane made of bars
+        # (own gaps, hidden fill) those ops keep the editor's rules, with a server port of
+        # `EditorSpeakerBackground+Bars.swift` both sides test on `background_bars.json`.
         "addSpeakerBackground replaceSpeakerBackground removeSpeakerBackgroundBar "
         "setSpeakerBackgroundColorFromPlayhead",
         (
@@ -514,7 +530,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     # image before it accepts the card (`generated_overlay_pool`).
     "generated_overlay_approval": _g(
         "agent_ops",
-        "applyOverlayProposal placeOverlayProposals",
+        "applyOverlayProposal placeOverlayProposals placeLibrarySelection",
         ("add_overlay",),
         fields=("asset_id",),
     ),
@@ -568,7 +584,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "operationCapability operationCapabilityReason readOnlyReason cropBlockedReason "
         "cropSourceFrame clipOrderThumbnail speedBlockedReason sourceWindowBlockedReason "
         "sourceWindowContext sourceWindowLength sourceWindowSlot sourceWindowExplainsOnTap "
-        "effectiveSourceRate "
+        "effectiveSourceRate footageSourceURL footageTrimBlockedReason footageTrimContext "
+        "isFootageTrimmed isTrimmableFootage "
         "canAdjustMotionSpeed "
         "motionRuntimeMismatchReason isMotionSceneReadOnly isSceneSegment isClipAudioOn clipVolume "
         "isCaptionUnitEdited "
@@ -577,7 +594,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "soundEffectPreviewURL visualLayerSelections visualRaw footageCrop footagePlaybackRate "
         "textElement textAnchor captionPosition captionStyleSize captionStill clipTilt "
         "tiltBlockedReason tiltBackdropIsMissing clipDim dimBlockedReason "
-        "canRotateVisual canStyleVisual speakerBackgroundFocus canEditSpeakerFrame "
+        "canRotateVisual canStyleVisual visualStyleNeedsOnTop speakerBackgroundFocus "
+        "canEditSpeakerFrame "
         "speakerEditingFrame speakerFrame speakerFrameRect speakerSelection speakerViewport "
         "usesScopedSpeakerFrame ownsTimingGesture",
         reason="Read-only queries the UI uses to decide what to offer.",

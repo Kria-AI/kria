@@ -1014,6 +1014,13 @@ def test_every_op_of_a_section_is_reachable_with_that_sections_families() -> Non
     for section, ops in plan_review.SECTION_OPS.items():
         snapshot = {
             "allowed_op_families": sorted(plan_review.SECTION_FAMILIES[section]),
+            # A supporting edit advertises these operations only for its actual placements.
+            "visual_media_actions": [
+                "reuse_visual",
+                "animate_visuals",
+                "crop_visual",
+                "trim_visual",
+            ],
             "editor_ops_version": 2,
             "label_facts": True,
         }

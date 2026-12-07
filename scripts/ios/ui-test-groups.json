@@ -40,6 +40,7 @@
     "NativeTalkingRangeUITests": "editor",
     "NativeTiltUITests": "editor",
     "NativeUpdateRequiredUITests": "projects",
+    "NativeVisualTrimUITests": "editor",
     "ObjectMarkUITests": "creation",
     "OverlayChatUITests": "creation",
     "OverlayEditVerifySpeakerUITests": "editor",
@@ -72,6 +73,9 @@
   },
   "also": {
     "CreationUITests/testChangedEditorPreviewRetainsOldPictureAndBlocksExportThenSupportsManualUndo": "editor",
+    "CreationUITests/testChatAndEditorOpenTheSameVisualLibraryAndImportControls": "editor",
+    "CreationUITests/testChatOpensANewPictureWithTheRequestedPrompt": "editor",
+    "CreationUITests/testChatUsesTheRequestedUploadAndReturnsToItsTimelinePlacement": "editor",
     "CreationUITests/testDiscardingChangesInAChatOpenedEditorKeepsThemOutOfTheNextEditorStateTurn": "editor",
     "CreationUITests/testDiscardingChangesInAChatOpenedEditorKeepsThemOutOfTheNextMessage": "editor",
     "CreationUITests/testEditorAIActivityCompletingLifecycleCapture": "editor",

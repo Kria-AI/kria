@@ -353,6 +353,8 @@ def realize(
         item_id=str(item_id),
         outcomes=[p.outcome for p in made],
     )
+    if missing and design_input.edit is not None:
+        return Placed(None, None)
     doc = drop_pictures(design.doc, missing, design_input) if missing else design.doc
     if doc is None:
         return Placed(None, None)
