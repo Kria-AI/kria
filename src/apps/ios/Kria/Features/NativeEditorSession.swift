@@ -238,9 +238,9 @@ enum EditorOpenIntent { case warm, open }
         /// The document the creator's unsaved edits were made against.
         let base: EditorDocument
         /// The render's own document: the new clean baseline.
-        let clean: EditorDocument
+        var clean: EditorDocument
         /// What the editor shows with no creator edits: `clean` plus any chat edit staged on it.
-        let latest: EditorDocument
+        var latest: EditorDocument
         let variant: [String: JSONValue]?
         let destination: (job: UUID?, variant: String?, item: String?)
         /// False when the target is a chat draft staged on the version already shown.
@@ -1201,6 +1201,9 @@ enum EditorOpenIntent { case warm, open }
     /// KRI-1737: the Talking hydration of the open preview, kept so a document that arrives later (a chat draft that adds
     /// or takes out a scene, a lane put back) pauses the take for its own scene rows. Cleared with `previewTalkingCutaways`.
     private var talkingHydration: ((EditorDocument) throws -> EditorDocument)?
+    /// KRI-1695: how the last preview filled in a Narrated edit's documents (clips seeded from the device recipe, each
+    /// slot's source span from the clips on this phone). Nil when it filled in none; dropped with the job.
+    private var narratedHydration: ((EditorDocument) throws -> EditorDocument)?
     private var sourcePreviewTask: Task<Void, Never>?
     private var sourcePreviewSequence = 0
     #if DEBUG
@@ -4114,6 +4117,7 @@ enum EditorOpenIntent { case warm, open }
         player = nil
         finishedRenderURL = nil; finishedRenderPlayer = nil; finishedRenderIsCurrent = true
         sourcePreview = nil; sourceCompiler = nil; sourcePool = nil; resolvedSources = nil; previewTalkingCutaways = []; talkingHydration = nil
+        narratedHydration = nil
         liveSongVolumeActive = false; previewBuiltDocument = nil
         sourcePreviewState = .idle; sourcePreviewGeneration = nil
         resolvedAudio.removeAll()
@@ -5029,6 +5033,12 @@ enum EditorOpenIntent { case warm, open }
                 redoStack = try redoStack.map { try NativeNarratedSourceTiming.hydrate($0, sources: sources) }
                 refreshDuration()
             }
+            // KRI-1695: the same fill-in, kept so a converge can give a newer cut the form these documents now have.
+            let narratedSeeds = phoneNarratedSeeds, narratedTiming = previewVariant["resolved_archetype"] == .string("narrated")
+            narratedHydration = narratedSeeds.isEmpty && !narratedTiming ? nil : { value in
+                let seeded = narratedSeeds.isEmpty ? value : NativePhoneNarratedSource.hydrate(value, seeds: narratedSeeds, sources: sources)
+                return narratedTiming ? try NativeNarratedSourceTiming.hydrate(seeded, sources: sources) : seeded
+            }
             guard let fonts = Bundle.main.url(forResource: "fonts", withExtension: nil) else {
                 throw NativeEditorRenderError.missingFont("bundled fonts")
             }
@@ -5079,7 +5089,7 @@ enum EditorOpenIntent { case warm, open }
 
     /// A preview the variant re-hydrates (a composite base video, phone talking-head lanes, Narrated timing) or that
     /// plays generation-owned audio (narration, the creator's song). A Save keeps no such preview (KRI-1678), and an
-    /// open never plays one from the phone: a newer cut can drop a Narrated edit's unsaved changes (KRI-1695).
+    /// open never plays one from the phone (left out while a newer cut dropped a Narrated edit's unsaved changes, KRI-1695).
     private func previewDependsOnMoreThanItsClips(pool: NativeEditorSourcePool) -> Bool {
         NativeEditorBaseSource(variant: previewVariant, document: document) != nil
             || NativePhoneTalkingSource.sourceIndices(variant: previewVariant, document: document, pool: pool,
@@ -10843,14 +10853,15 @@ enum EditorOpenIntent { case warm, open }
     /// caller owns the staleness fence (`editorOperationIdentity` after its last await); this runs synchronously.
     /// True when the latest version replaced some of the creator's edits.
     @discardableResult
-    private func applyConverged(_ target: ConvergeTarget) -> Bool {
-        let sameDestination = jobID == target.destination.job && variantKey == target.destination.variant
-            && itemID == target.destination.item
+    private func applyConverged(_ proposed: ConvergeTarget) -> Bool {
+        let sameDestination = jobID == proposed.destination.job && variantKey == proposed.destination.variant
+            && itemID == proposed.destination.item
         let replay = replayableEdits
         // The AI's staged lanes are replayed on the latest unless the latest brings its own head (which supersedes
         // them) or is another job or variant (lanes authored for this one). Whatever survives stays the AI's.
-        let replaysAssistant = replay?.owner == .assistant && target.stagedSections.isEmpty && sameDestination
+        let replaysAssistant = replay?.owner == .assistant && proposed.stagedSections.isEmpty && sameDestination
         let local: EditorDocument? = replay.flatMap { $0.owner == .creator || replaysAssistant ? $0.document : nil }
+        let target = local != nil && sameDestination ? withNarratedHydration(proposed) : proposed
         let before = document
         let converged: NativeEditorMerge.Converged
         if replaysAssistant {
@@ -10923,6 +10934,28 @@ enum EditorOpenIntent { case warm, open }
             showConvergeNotice(replaced: converged.replacedCreatorEdits, canUndo: pushedUndo)
         }
         return creatorReplayed && converged.replacedCreatorEdits
+    }
+
+    /// KRI-1695: a Narrated edit's documents carry what its preview filled in (clips seeded from the device recipe,
+    /// each slot's source span from the clips on this phone), and a newer cut arrives without it. Merged that way,
+    /// every slot reads as changed by the newer cut, the whole edit becomes one overlap and the newer cut replaces the
+    /// creator's edits. When the base carries exactly that fill-in, the newer cut gets it too before the merge; the
+    /// preview build then fills both in again from the new generation's clips. A fill-in that would move a slot's start
+    /// (the old clip's length no longer fits it, for example a clip number that now points at other footage) is left
+    /// out: the preview build could not move it back.
+    private func withNarratedHydration(_ target: ConvergeTarget) -> ConvergeTarget {
+        guard let hydrate = narratedHydration, (try? hydrate(target.base)) == target.base,
+              let clean = try? hydrate(target.clean), let latest = try? hydrate(target.latest),
+              Self.keepsSlotStarts(target.clean, clean), Self.keepsSlotStarts(target.latest, latest) else { return target }
+        var hydrated = target
+        hydrated.clean = clean
+        hydrated.latest = latest
+        return hydrated
+    }
+
+    private static func keepsSlotStarts(_ arrived: EditorDocument, _ filled: EditorDocument) -> Bool {
+        let starts = Dictionary(filled.clips.map { ($0.id, $0.inS) }, uniquingKeysWith: { first, _ in first })
+        return arrived.clips.allSatisfy { clip in starts[clip.id].map { $0 == clip.inS } ?? true }
     }
 
     private func showConvergeNotice(replaced: Bool, canUndo: Bool) {
