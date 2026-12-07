@@ -74,6 +74,7 @@ class _SliderReplay(ModelClient):
 
 async def _slider_turn(monkeypatch, replay, *, prepared=False, turns=None):
     from app.agents import _model_client
+    from app.kria.reply_language import reply_language_for
     from app.services import researched_text
     from app.services import slide_post_ai_prepared as ai
     from app.services.slide_post_chat_edit import SlidePostChatEditResponse
@@ -96,10 +97,13 @@ async def _slider_turn(monkeypatch, replay, *, prepared=False, turns=None):
         user_id=USER_ID,
         server_version=draft.version,
     )
-    if not prepared:
-        return draft, await run_slide_post_chat_edit(**kwargs)
-    with pytest.raises(ai.PreparedInput) as pending:
-        await run_slide_post_chat_edit(**kwargs, paid_execution=ai.PrepareAIExecution(uuid.uuid4()))
+    with reply_language_for("tr" if replay.topic == "Truva" else "en"):
+        if not prepared:
+            return draft, await run_slide_post_chat_edit(**kwargs)
+        with pytest.raises(ai.PreparedInput) as pending:
+            await run_slide_post_chat_edit(
+                **kwargs, paid_execution=ai.PrepareAIExecution(uuid.uuid4())
+            )
     assert not replay.calls
     stored = json.loads(
         json.dumps(ai.envelope("chat_edit", pending.value.snapshot), sort_keys=True)
@@ -146,6 +150,8 @@ async def test_slider_research_stages_cited_text(monkeypatch, ask, topic, fact, 
     )
     assert result.outcome == "edited", result.reply
     assert len(replay.calls) == 4
+    if topic == "Truva":
+        assert "Creator chat language: Turkish (tr)" in replay.calls[2]
     staged = SlidePostDraft.model_validate_json(result.draft.model_dump_json())
     assert staged.cover_index == draft.cover_index and staged.caption == draft.caption
     assert staged.slides[:1] + staged.slides[2:] == draft.slides[:1] + draft.slides[2:]

@@ -40,6 +40,7 @@ from app.agents.edit_copilot import (
 )
 from app.config import settings
 from app.kria.brief_binding import BriefBinding
+from app.kria.reply_language import agent_reply_language
 from app.schemas.slide_picture_direction import SlidePicture, SlidePictureDirection
 from app.schemas.slide_post import (
     MAX_SLIDE_TEXT_LENGTH,
@@ -992,6 +993,7 @@ async def run_slide_post_chat_edit(
     )
     agent_input = EditCopilotInput(
         utterance=message,
+        reply_language=agent_reply_language(None, message),
         prior_turns=turns[:12],
         variant_snapshot=snapshot,
     )
