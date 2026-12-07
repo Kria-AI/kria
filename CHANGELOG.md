@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.170.0] - 2026-12-07
+
+### Changed
+- Add editable caption rhythms and footage-aware editorial layouts on iPhone (#2724) <!-- release-pr: 2724 -->
+
 ## [0.91.169.0] - 2026-12-07
 
 ### Changed
