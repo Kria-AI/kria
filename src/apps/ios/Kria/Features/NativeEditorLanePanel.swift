@@ -1118,16 +1118,17 @@ struct NativeGestureScopeOffer: View {
     }
 
     var body: some View {
-        // One short line: the preview can be only ~160pt wide while a panel is open.
+        // The preview can be only ~160pt wide while a panel is open: a longer title takes a second line.
         HStack(spacing: 0) {
             Button {
                 session.finishGestureOffer(applyToAll: true)
             } label: {
                 Text(copy.title)
                     .font(KriaFont.body(12).weight(.semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.leading, 12).padding(.trailing, 2)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 12).padding(.trailing, 2).padding(.vertical, 4)
                     .frame(minHeight: 32)
             }
             .accessibilityLabel(copy.apply)

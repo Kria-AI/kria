@@ -594,6 +594,10 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertNotEqual(dragged["photo-a"], original["photo-a"])
         XCTAssertTrue(dragged["photo-a"]!.hasSuffix("*"), "the picture she moved is marked")
         for id in ["photo-b", "photo-c", "card-d", "photo-full"] { XCTAssertEqual(dragged[id], original[id], "the drag moves only its picture") }
+        // The button keeps a margin inside the picture, however narrow the preview is.
+        let video = app.descendants(matching: .any)["Video preview"].firstMatch.frame
+        XCTAssertGreaterThanOrEqual(offer.frame.minX, video.minX + 4)
+        XCTAssertLessThanOrEqual(app.buttons["Only this picture"].frame.maxX, video.maxX - 4)
         keepPictureShot(app.screenshot(), as: "apply-to-all-pictures-offer")
 
         offer.tap()
