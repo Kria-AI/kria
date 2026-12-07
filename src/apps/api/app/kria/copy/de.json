@@ -2332,6 +2332,26 @@
     "Changing the words on “{title}”. The new version takes its place when it's ready.": "Ich ändere den Text von „{title}“. Die neue Version ersetzt sie, sobald sie fertig ist.",
     "“{title}” is still being changed. Ask again once it's done.": "„{title}“ wird gerade noch geändert. Frag noch einmal, wenn das fertig ist.",
     "“{title}” plays as its own part of the video, so it can't be changed in place. Take it out and ask for a new scene.": "„{title}“ läuft als eigener Teil des Videos und lässt sich daher nicht an Ort und Stelle ändern. Nimm die Szene heraus und bitte um eine neue.",
-    "“{title}” is no longer in your video, so it can't be changed.": "„{title}“ ist nicht mehr in deinem Video und lässt sich daher nicht ändern."
+    "“{title}” is no longer in your video, so it can't be changed.": "„{title}“ ist nicht mehr in deinem Video und lässt sich daher nicht ändern.",
+    "How should the captions look?": "Wie sollen die Untertitel aussehen?",
+    "How should the shot labels look?": "Wie sollen die Szenenbeschriftungen aussehen?",
+    "You can leave this to Kria.": "Du kannst die Auswahl Kria überlassen.",
+    "How should the first two seconds open?": "Wie sollen die ersten zwei Sekunden aussehen?",
+    "Stack the first clips or play them in sequence.": "Zeige die ersten Clips übereinander oder nacheinander.",
+    "It started right here.": "Genau hier ging es los.",
+    "Outlined": "Mit Kontur",
+    "Soft white": "Sanftes Weiß",
+    "Selective emphasis": "Gezielte Betonung",
+    "Scattered words": "Verstreute Wörter",
+    "Stepped lines": "Stufenweise",
+    "Big emphasis": "Große Akzente",
+    "Around the speaker": "Um die Person herum",
+    "Butter yellow": "Buttergelb",
+    "Italic index": "Kursive Liste",
+    "Margin note": "Randnotiz",
+    "Small credit": "Kleine Bildunterschrift",
+    "Two panels": "Zwei Bilder",
+    "Three panels": "Drei Bilder",
+    "One at a time": "Nacheinander"
   }
 }

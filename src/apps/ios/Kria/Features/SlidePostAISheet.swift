@@ -36,6 +36,7 @@ struct SlidePostAISheet: View {
     let api: any KriaAPIClient
     let itemID: String?
     let chatEnabled: Bool
+    var layoutsEnabled = false
     let canRequestProposal: Bool
     let uploadGuidance: String?
     /// KRI-742: the server advertises `voice_dictation`.
@@ -81,6 +82,10 @@ struct SlidePostAISheet: View {
                     : String(localized: "Tell me about the post and I'll propose an arrangement, cover and caption.")
             ))
             .accessibilityIdentifier("slidepost-ai-empty")
+        }
+        if layoutsEnabled, session.selectedSlide?.kind == "image", session.proposal == nil, !session.isChatting {
+            SlideLayoutChoices(session: session)
+                .disabled(session.isBusy)
         }
         ForEach(session.chat) { message in bubble(message) }
         if (session.isProposing || session.proposal != nil), let request = session.proposalRequestText {

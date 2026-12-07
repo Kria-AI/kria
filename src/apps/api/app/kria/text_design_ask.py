@@ -108,7 +108,9 @@ def _sample_rows(design_id: str, hook: str, language: str | None) -> list[dict[s
     return rows
 
 
-def _compiled_layers(rows: list[dict[str, Any]]) -> tuple[list[dict], dict[str, str]]:
+def _compiled_layers(
+    rows: list[dict[str, Any]], *, requested: dict | None = None
+) -> tuple[list[dict], dict[str, str]]:
     """The rows resolved under the design stamp and compiled for the phone, as the render
     would: the layers (wire JSON) and each font asset's bundled file."""
     from app.agents._schemas.text_element import TextElement  # noqa: PLC0415
@@ -120,7 +122,7 @@ def _compiled_layers(rows: list[dict[str, Any]]) -> tuple[list[dict], dict[str, 
     from app.pipeline.portable_text_layout import compile_text_overlay  # noqa: PLC0415
 
     rows = [TextElement.model_validate(row).model_dump(mode="json") for row in rows]
-    rows = resolve_phone_text_style(rows, informative=True, shapes=True)
+    rows = resolve_phone_text_style(rows, requested=requested, informative=True, shapes=True)
     overlays = build_overlays_from_text_elements(
         [TextElement.model_validate(row) for row in rows],
         video_duration_s=_PREVIEW_WINDOW_S[1],

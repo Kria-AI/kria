@@ -476,6 +476,27 @@ def _cases() -> dict[str, tuple[str, list]]:
             },
             ChoiceCapability(creator_id="u", client_protocol=INTRO_STYLES_PROTOCOL, thread_id="t"),
         )
+    from app.services.client_protocol import EDITORIAL_LAYOUTS_PROTOCOL
+
+    with (
+        patch.object(settings, "editorial_layouts_enabled", True),
+        patch.object(settings, "editorial_layouts_user_ids", ["u"]),
+        patch.object(settings, "phone_text_styling_enabled", True),
+        patch.object(settings, "caption_legibility_enabled", True),
+        patch.object(settings, "ios_device_only_mode", True),
+        patch.object(settings, "phone_render_verified_features", ["splitScreen"]),
+    ):
+        cap = ChoiceCapability(
+            creator_id="u", client_protocol=EDITORIAL_LAYOUTS_PROTOCOL, thread_id="t"
+        )
+        shots = {"clip_assignments": _dated(2)}
+        add("caption_look", "caption_look", {"edit_format": "subtitled"}, _brief(), shots, cap)
+        montage = {
+            "edit_format": "montage",
+            "shot_labels": [{"media_id": "c00", "text": "İlk gün"}],
+        }
+        for kind in ("label_look", "picture_layout"):
+            add(kind, kind, montage, _brief(), shots, cap)
     return cases
 
 

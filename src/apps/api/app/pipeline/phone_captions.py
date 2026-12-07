@@ -896,6 +896,20 @@ def compile_caption_layers(
         )
         # The spoken captions keep their room; translated lines past the layer cap are dropped.
         resolved = [*resolved, *translated[: max(0, MAX_CAPTION_LAYERS - len(resolved))]]
+    if (
+        translation is None
+        and style != "word"
+        and not resolved_look.highlight_spoken_word
+        and resolved_look.line_overrides
+        and len(prepared) == len(resolved)
+    ):
+        from app.pipeline.scattered_captions import hold_ends
+
+        hidden = {c.get("id") for c in cues if c.get("hidden_spans")}
+        for index, end in hold_ends(
+            prepared, resolved_look.line_overrides, hidden, look=resolved_look, canvas=canvas
+        ).items():
+            resolved[index] = resolved[index].model_copy(update={"end": end})
     remember_caption_bounds(resolved, canvas=canvas)
     return resolved
 

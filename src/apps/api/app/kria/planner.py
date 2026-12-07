@@ -8702,6 +8702,14 @@ async def _gate_unresolved_choices(
                 media_snapshot=enriched_snapshot,
                 client_protocol=planned.client_protocol,
             )
+        elif candidate.kind == "picture_layout":
+            from app.kria.editorial_looks import with_panel_previews
+
+            question = with_panel_previews(question, resolution.question.effects)
+        elif candidate.kind in ("caption_look", "label_look"):
+            from app.kria.editorial_looks import with_look_previews
+
+            question = with_look_previews(question, enriched_snapshot, resolution.strategy)
         elif candidate.kind == CONFLICT_INTRO_LOOK:
             from app.kria.intro_look_ask import with_intro_previews  # noqa: PLC0415
 

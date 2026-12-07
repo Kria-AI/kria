@@ -192,6 +192,8 @@ PHOTO_OVERLAYS_PROTOCOL = 71
 
 SCENE_ALPHA_PROTOCOL = 72
 
+EDITORIAL_LAYOUTS_PROTOCOL = 73
+
 
 def caption_style_scope_supported() -> bool:
     protocol = current_client_protocol()

@@ -351,8 +351,8 @@ def stamp_creator_intro_look(job: Any) -> bool:
     (``creator_strategy.choice_answers``, put back from the binding at dispatch). The stamp is
     that one look (`intro_look_fit.creator_stamp`), written only when the gate still holds for
     the pinned text policy and the approving build, and the job is a
-    fresh generation. "Just the title", an unanswered question and an answer for another title
-    stamp nothing, so the render is today's. True when her answer decided the intro."""
+    fresh generation. "Just the title" keeps the plain title. Only an admitted editorial
+    account gets a fitted automatic pick when no decision matches this title."""
     from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
     from app.pipeline.phone_title_look import TITLE_LOOK_ASK_FIELD  # noqa: PLC0415
     from app.services.choice_questions import CONFLICT_INTRO_LOOK, intro_look_answer  # noqa: PLC0415
@@ -365,15 +365,20 @@ def stamp_creator_intro_look(job: Any) -> bool:
     binding = current.get("creator_brief_binding")
     thread_id = binding.get("thread_id") if isinstance(binding, Mapping) else None
     answers = strategy.get("choice_answers") if isinstance(strategy, Mapping) else None
-    if not thread_id or not any(
+    from app.config import settings
+
+    user_id = getattr(job, "user_id", None)
+    protocol = stamped_client_protocol(candidates.get("creator_client_protocol"))
+    automatic = settings.editorial_layouts_for(user_id, protocol)
+    if not thread_id or not isinstance(strategy, Mapping):
+        return False
+    if not automatic and not any(
         isinstance(row, Mapping) and row.get("kind") == CONFLICT_INTRO_LOOK
         for row in (answers if isinstance(answers, list) else ())
     ):
         return False
-    user_id = getattr(job, "user_id", None)
-    protocol = stamped_client_protocol(candidates.get("creator_client_protocol"))
     if not intro_look_open(user_id, protocol):
-        return True
+        return not automatic
     try:
         target = fit.look_target(
             creator_id=user_id,
@@ -388,6 +393,20 @@ def stamp_creator_intro_look(job: Any) -> bool:
         return False
     seed = fit.look_seed(thread_id, user_id, target.title)
     answer = intro_look_answer(strategy, title=target.title, seed=seed)
+    if answer is None and automatic:
+        from app.kria.editorial_looks import ordered_intros
+
+        looks = fit.fitted_intro_looks(
+            target.title,
+            seed,
+            language_of(target.title, None),
+            excluded_font_families(current.get(PHONE_TEXT_STYLE_FIELD)),
+            target.family,
+            target.canvas,
+        )
+        if looks:
+            preferred = ordered_intros(looks, target.family)[0]
+            answer = (preferred.key, preferred.detail())
     if answer is None:
         return False
     option, detail = answer

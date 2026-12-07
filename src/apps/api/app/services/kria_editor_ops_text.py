@@ -1450,6 +1450,10 @@ def add_text_v2(state: _DraftState, op: dict[str, Any]) -> None:
                 if key in source and source[key] is not None
             }
         )
+    if op.get("research") and not op.get("style_from"):
+        # A title's outline and entrance belong to the opening. Explicit patches still win.
+        row.pop("animation_phases", None)
+        row.update(effect="static", stroke_width=0)
     defaults = set(row)
     if source is not None and op.get("style_from") is not None:
         # She named the text to copy; an implicit copy of the title stays a default.

@@ -526,7 +526,6 @@ private struct NativeSelectedTextInspector: View {
 private struct NativeSelectedCaptionInspector: View {
     let selection: EditorSelection
     @ObservedObject var session: NativeEditorSession
-    @State private var style = "Sentence"
     @State private var content = ""
     @State private var start = 0.0
     @State private var end = 1.0
@@ -535,11 +534,6 @@ private struct NativeSelectedCaptionInspector: View {
     @State private var y = 0.82
     @State private var shadow = false
     @State private var stroke = 0.0
-    private let styles = ["Sentence", "Word"]
-    private static func styleTitle(_ value: String) -> String {
-        value == "Word" ? String(localized: "Word", comment: "Caption style: one word at a time") : String(localized: "Sentence", comment: "Caption style: a whole sentence at a time")
-    }
-
     private var cue: EditorCaptionCue? {
         session.document.captionCues.first(where: { $0.id == selection.id })
     }
@@ -570,11 +564,12 @@ private struct NativeSelectedCaptionInspector: View {
                 .disabled(!session.canEditCaptions)
                 .accessibilityIdentifier("native-editor-selected-caption-toggle")
 
-                Picker("Style", selection: $style) {
-                    ForEach(styles, id: \.self) { Text(Self.styleTitle($0)) }
+                Picker("Style", selection: Binding(
+                    get: { session.captionDisplay }, set: { session.setCaptionStyle($0.rawValue) }
+                )) {
+                    ForEach(session.availableCaptionDisplays, id: \.self) { Text(verbatim: $0.title).tag($0) }
                 }
                 .pickerStyle(.menu)
-                .onChange(of: style) { _, value in session.setCaptionStyle(value.lowercased()) }
                 .disabled(!session.canEditCaptions)
                 .accessibilityIdentifier("native-editor-selected-caption-style")
                 NativeFontPicker(
@@ -616,7 +611,6 @@ private struct NativeSelectedCaptionInspector: View {
             }
         }
         .onAppear {
-            style = session.draft.captions.style.capitalized
             content = cue?.text ?? ""
             start = cue?.startS ?? 0; end = cue?.endS ?? 1
             font = nativeString(session.document.captionMeta["font"]) ?? "Inter"
