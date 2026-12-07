@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.169.0] - 2026-12-07
+
+### Changed
+- Fix suggested photo placement by keeping the original spoken cue (KRI-1763) (#2723) <!-- release-pr: 2723 -->
+
 ## [0.91.168.0] - 2026-12-06
 
 ### Changed
