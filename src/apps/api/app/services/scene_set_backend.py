@@ -115,7 +115,9 @@ from app.kria.scene_backend import (
     SceneSpec,
 )
 from app.models import GeneratedMediaOperation, PlanItemAsset
+from app.pipeline.scene_doc import MIN_RENDER_S
 from app.services import scene_placement
+from app.services.scene_duration import requested_seconds
 from app.services.scene_frame_check import FRAMES_FAILED, after_fail
 from app.services.scene_host import SceneHost, speaks
 from app.services.scene_ideas import SceneIdeas
@@ -183,7 +185,9 @@ def _in_flight(db, item_id: uuid.UUID) -> int:  # noqa: ANN001
     )
 
 
-def _montage_take(db, ed: Any, edit: dict[str, Any], language: str) -> SceneTake:  # noqa: ANN001
+def _montage_take(
+    db, ed: Any, edit: dict[str, Any], language: str, requested_s: float | None = None
+) -> SceneTake:  # noqa: ANN001
     """A Montage as the scene set sees it: no words and no cards to keep clear of; ``clip`` is
     where the next scene clip would start, its length ``L`` and whether ``L`` is whole beats of
     her song (`scene_clips`). ``no_room`` when every room is taken (by placed scenes and by the
@@ -209,6 +213,8 @@ def _montage_take(db, ed: Any, edit: dict[str, Any], language: str) -> SceneTake
         revision = _guided_v2_revision(ed.job, edit) or {}
         plan = clips.effective_plan(ed.job.assembly_plan or {}, ed.variant) or {}
         length, on_beats = clips.scene_length(at_s, clips.video_beats(ed.item, plan, revision))
+        if requested_s is not None:
+            length, on_beats = requested_s, on_beats and abs(length - requested_s) < 1e-6
         added = reserved + 1
         fits = clips.fits(
             slots=len(slots) + added,
@@ -241,7 +247,9 @@ def _take_s(job: Any, words: tuple[dict[str, Any], ...]) -> float:
     return last
 
 
-def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa: ANN001
+def load_take(
+    db, owner_id: uuid.UUID, item_id: uuid.UUID, *, requested_s: float | None = None
+) -> SceneTake:  # noqa: ANN001
     """The words are the take's own transcript (``overlay_transcript``, on the original take),
     never the caption cues, moved onto the speech clock without the words the cleanup cut removed
     (KRI-1773). The Talking worker keeps each word under ``text``; `words_from_variant` reads the
@@ -263,7 +271,7 @@ def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa
     base = scene_placement.projected(db, ed)
     edit = base.projected
     if ed.host == "montage":
-        return _montage_take(db, ed, edit, thread_reply_language(ed.thread) or "")
+        return _montage_take(db, ed, edit, thread_reply_language(ed.thread) or "", requested_s)
     on_speech = scene_placement.clock(ed, edit)
     if ed.host == "voiceover":
         words, take_s = voiceover_take(ed.job.assembly_plan or {}, ed.variant)
@@ -386,6 +394,7 @@ def _window(spec: SceneSpec, take: SceneTake, *, designed: bool) -> tuple[float,
 
     if designed and spec.start_s is not None and spec.length_s is not None:
         return spec.start_s, spec.length_s
+    explicit = spec.requested_s
     if take.host == "montage":
         return take.clip[:2] if isinstance(take.clip, tuple) else take.clip or "no_room"
     if spec.own:
@@ -393,16 +402,22 @@ def _window(spec: SceneSpec, take: SceneTake, *, designed: bool) -> tuple[float,
             # KRI-1731: the set booked it for this attempt, clear of every scene being made.
             return spec.start_s, spec.length_s
         room = free_window(
-            take.words, take_s=take.take_s, length_s=OWN_SCENE_S, occupied=take.occupied
+            take.words,
+            take_s=take.take_s,
+            length_s=explicit if explicit is not None else OWN_SCENE_S,
+            occupied=take.occupied,
+            exact=explicit is not None,
         )
         return room if room is not None else "no_room"
     room = scene_window(
         spec.quote,
         take.words,
         take_s=take.take_s,
-        length_s=spec.length_s or OWN_SCENE_S,
+        length_s=explicit if explicit is not None else spec.length_s or OWN_SCENE_S,
         occupied=take.occupied,
     )
+    if explicit is not None and not isinstance(room, str) and abs(room[1] - explicit) > 0.001:
+        return "no_room"
     if room == "not_said":
         return "passage_gone"
     return room if not isinstance(room, str) else "no_room"
@@ -511,6 +526,7 @@ class SceneSetBackend:
         owner_id: uuid.UUID,
         item_id: uuid.UUID,
         taken: tuple[tuple[float, float], ...],
+        requested_s: float | None = None,
     ) -> tuple[float, float] | str | None:
         """An own prompt's window (KRI-1731): the first free sentence clear of every card and of
         ``taken``. Called by the set under its thread lock: it only reads the take (never that
@@ -525,7 +541,11 @@ class SceneSetBackend:
         if take.host == "montage":
             return None
         room = free_window(
-            take.words, take_s=take.take_s, length_s=OWN_SCENE_S, occupied=(*take.occupied, *taken)
+            take.words,
+            take_s=take.take_s,
+            length_s=requested_s if requested_s is not None else OWN_SCENE_S,
+            occupied=(*take.occupied, *taken),
+            exact=requested_s is not None,
         )
         return room if room is not None else "no_room"
 
@@ -564,7 +584,10 @@ class SceneSetBackend:
                     return SceneMade("failed", failure_code="scene_limit_reached")
                 if not has_room_sync(db, item_id):  # before the design is paid for (KRI-1727)
                     return SceneMade("failed", failure_code=VISUALS_FULL)
-            take = load_take(db, owner_id, item_id)
+            requested_s = spec.requested_s
+            if requested_s is not None and requested_s < MIN_RENDER_S and operation is None:
+                return SceneMade("failed", failure_code="no_room")
+            take = load_take(db, owner_id, item_id, requested_s=requested_s)
         if operation is None and take.host == "montage" and not scene_clips_available(owner_id):
             return SceneMade("failed", failure_code="scenes_unavailable")
         window = _window(spec, take, designed=operation is not None)
@@ -618,10 +641,14 @@ class SceneSetBackend:
         pictures, note = scene_pictures.allowed(owner_id, spec.pictures)
         prompt = spec.prompt[:600]
         montage = take.host == "montage"
+        # Preserve speech-based pacing for suggestions with no creator timing.
+        timed = montage or isinstance(spec, SceneChange) or spec.requested_s is not None
         design_input = SceneDesignInput(
             language=take.language or "en",
             prompt=prompt,
             prompt_is_hers=spec.prompt_by_creator,
+            window_start_s=(0.0 if montage else start_s) if timed else None,
+            window_length_s=length_s if timed else None,
             passage=(
                 prompt_passage(prompt, length_s)
                 if montage
@@ -990,6 +1017,11 @@ class SceneSetBackend:
             scenes_left_today,
         )
 
+        requested_s = (
+            requested_seconds(change.prompt)
+            if change.kind == "prompt" and change.prompt_by_creator
+            else None
+        )
         with sync_session() as db:
             operation = self._operation(db, owner_id, item_id, event_id)
             previous = db.get(GeneratedMediaOperation, change.from_operation_id)
@@ -1020,6 +1052,22 @@ class SceneSetBackend:
                     return SceneMade("failed", failure_code="scene_update_required")
                 if change.kind != "words":
                     take = load_take(db, owner_id, item_id)
+                    if requested_s is not None:
+                        from app.services.scene_ideas import TAIL_FREE_S  # noqa: PLC0415
+
+                        proposed_end = start_s + requested_s
+                        if (
+                            requested_s < MIN_RENDER_S
+                            or proposed_end > take.take_s - TAIL_FREE_S + 0.001
+                            or any(
+                                a < proposed_end - 0.001
+                                and b > start_s + 0.001
+                                and (a, b) != (start_s, end_s)
+                                for a, b in take.occupied
+                            )
+                        ):
+                            return SceneMade("failed", failure_code="no_room")
+                        end_s = proposed_end
                 else:
                     take, job_id = (
                         None,
@@ -1091,6 +1139,13 @@ class SceneSetBackend:
             return SceneMade("making", operation.id)
         with sync_session() as db:
             try:
+                previous_length_s = None
+                if requested_s is not None:
+                    before_start, before_end, shown = scene_placement.card_window(
+                        db, owner_id, item_id, card_id=change.card_id
+                    )
+                    if shown == from_path:
+                        previous_length_s = before_end - before_start
                 placed = scene_placement.replace(
                     db,
                     owner_id,
@@ -1098,13 +1153,21 @@ class SceneSetBackend:
                     card_id=change.card_id,
                     from_asset_id=from_asset_id,
                     to_asset_id=operation.asset_id,
+                    length_s=requested_s,
                 )
             except PlacementRefused as exc:
                 db.rollback()
                 return SceneMade("failed", operation.id, failure_code=exc.code)
         if placed == BUSY:
             return SceneMade("making", operation.id)
-        return SceneMade("ready", operation.id, placement_id=placed, **frames_outcome(renders))
+        return SceneMade(
+            "ready",
+            operation.id,
+            placement_id=placed,
+            length_s=requested_s,
+            previous_length_s=previous_length_s,
+            **frames_outcome(renders),
+        )
 
     def undo_change(
         self,
@@ -1114,6 +1177,7 @@ class SceneSetBackend:
         card_id: str,
         from_operation_id: uuid.UUID,
         to_operation_id: uuid.UUID,
+        restore_length_s: float | None = None,
     ) -> None:
         with sync_session() as db:
             assets = {
@@ -1135,6 +1199,7 @@ class SceneSetBackend:
                     card_id=card_id,
                     from_asset_id=assets[from_operation_id],
                     to_asset_id=assets[to_operation_id],
+                    length_s=restore_length_s,
                     undo=True,
                 )
             except PlacementRefused as exc:

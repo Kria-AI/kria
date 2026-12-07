@@ -202,7 +202,7 @@ def test_l3_switch_off_or_account_outside_the_list_makes_nothing(owner, monkeypa
     ("scene", "code"),
     [
         ({**FORMATION, "nodes": []}, "scene_check_failed"),
-        ({**FORMATION, "duration_frames": 241}, "scene_check_failed"),
+        ({**FORMATION, "duration_frames": 0}, "scene_check_failed"),
         (
             {
                 **FORMATION,

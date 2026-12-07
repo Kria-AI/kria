@@ -930,6 +930,8 @@ actor NativeEditorSourceResolver {
         // This session is private to the resolver, so a fixture can only reach it from here.
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-overlays") {
             configuration.protocolClasses = [GeneratedMediaImageFixtureProtocol.self]
+        } else if ProcessInfo.processInfo.environment["KRIA_CHAT_LIBRARY_REQUEST"] == "1" {
+            configuration.protocolClasses = [GeneratedMediaImageFixtureProtocol.self, PerfSourceURLProtocol.self]
         } else if PerfFixture.editorFixture || SceneChangeExportFixture.isEnabled { configuration.protocolClasses = [PerfSourceURLProtocol.self] }
         #endif
         return URLSession(configuration: configuration)

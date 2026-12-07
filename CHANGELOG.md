@@ -2,6 +2,51 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.174.0] - 2026-12-07
+
+### Fixed
+- fix(ios): an unsaved Narrated edit survives a newer cut (KRI-1695) (#2684) <!-- release-pr: 2684 -->
+
+## [0.91.173.0] - 2026-12-07
+
+### Fixed
+- fix(captions): Word by Word never switches a cue to the full sentence (KRI-1777) (#2713) <!-- release-pr: 2713 -->
+
+## [0.91.172.0] - 2026-12-07
+
+### Fixed
+- fix(captions): keep a very wide word inside the frame in full-line karaoke (KRI-1782) (#2718) <!-- release-pr: 2718 -->
+
+## [0.91.171.0] - 2026-12-07
+
+### Changed
+- test(ios): read each DurationTextPreservation frame in its own Vision pass (KRI-1697) (#2719) <!-- release-pr: 2719 -->
+
+## [0.91.170.0] - 2026-12-07
+
+### Changed
+- Add editable caption rhythms and footage-aware editorial layouts on iPhone (#2724) <!-- release-pr: 2724 -->
+
+## [0.91.169.0] - 2026-12-07
+
+### Changed
+- Fix suggested photo placement by keeping the original spoken cue (KRI-1763) (#2723) <!-- release-pr: 2723 -->
+
+## [0.91.168.0] - 2026-12-06
+
+### Changed
+- Honor requested animated overlay durations beyond eight seconds (KRI-1781) (#2722) <!-- release-pr: 2722 -->
+
+## [0.91.167.0] - 2026-12-06
+
+### Changed
+- Add a shared Visuals library and per-use editing to iPhone and chat (KRI-1754) (#2712) <!-- release-pr: 2712 -->
+
+## [0.91.166.0] - 2026-12-06
+
+### Changed
+- Show sent messages sooner and smooth editor transitions on iPhone (#2720) <!-- release-pr: 2720 -->
+
 ## [0.91.165.0] - 2026-12-06
 
 ### Changed

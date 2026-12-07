@@ -1264,6 +1264,13 @@ topic, never a link or file name>", "request_quote": "<the creator's exact words
 copied verbatim>"}}. Never write the facts or sources yourself: the server researches before
 approval. The topic goes ONLY inside `research`; a bare `topic` fact means nothing to the server
 and leaves the ask unresearched.
+A request to tell what happened at an identifiable public event in on-screen text also
+needs that typed research, even without the word "research". Include public participants,
+venue and date when established. Quote the exact request for the story. Use only creator
+context or unambiguous public signage to distinguish events. If the specific event is
+unclear, ask which one before claiming outcomes. A crowd or team colours alone cannot
+identify a fixture. Never search for private people, private gatherings, or ordinary
+requests for transcripts, styling, exact copy or a personal diary. Honour no-search asks.
 Record any requested processing, noise/wind removal, volume change, music or speech selection
 as a SEPARATE requirement with its complete description; never certify those changes with
 `source_unchanged`. Lowering or removing the engine/motor noise in the footage's own sound

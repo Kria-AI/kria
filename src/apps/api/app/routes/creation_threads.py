@@ -444,6 +444,7 @@ class CreationCapabilitiesOut(BaseModel):
     # KRI-647: pasted image stickers on slides. True only with the flag on AND a build declaring
     # X-Kria-Client-Protocol >= slide_post_sticker_min_client_protocol (a save carrying stickers
     # from an older build gets 426, unlike drawings).
+    slide_post_layouts: bool = False
     slide_post_stickers: bool = False
     # KRI-1138: tilt a slide's photo or video. True only with MEDIA_TILT_ENABLED on AND a build
     # declaring X-Kria-Client-Protocol >= media_tilt_min_client_protocol (28).
@@ -4554,6 +4555,8 @@ async def capabilities(
             and client_protocol is not None
             and client_protocol >= settings.slide_post_drawing_min_client_protocol
         ),
+        "slide_post_layouts": native_client
+        and settings.editorial_layouts_for(user.id, client_protocol),
         "slide_post_stickers": bool(
             settings.slide_post_stickers_enabled
             and client_protocol is not None

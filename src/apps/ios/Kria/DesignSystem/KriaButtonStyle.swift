@@ -61,7 +61,7 @@ struct KriaButtonStyle: ButtonStyle {
             .contentShape(Capsule())
             .opacity(role == .icon && !live ? 0.5 : 1)
             .scaleEffect(pressed && !KriaMotion.isReduced(systemReduceMotion) ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.12), value: pressed)
+            .animation(KriaMotion.press, value: pressed)
             .allowsHitTesting(!isLoading)
     }
 
@@ -103,6 +103,20 @@ struct KriaButtonStyle: ButtonStyle {
         case .iconGlass:
             Color.white.opacity(pressed ? 0.4 : 0.28)
         }
+    }
+}
+
+/// Keeps the control's layout and hit target fixed while its label responds to touch.
+struct KriaControlPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let reduced = KriaMotion.isReduced(reduceMotion)
+        configuration.label
+            .animation(KriaMotion.press) { label in
+                label.scaleEffect(configuration.isPressed && !reduced ? 0.97 : 1)
+                    .opacity(configuration.isPressed && reduced ? 0.78 : 1)
+            }
     }
 }
 

@@ -337,15 +337,6 @@ struct OverlayCard: Identifiable {
         screen = .making
     }
 
-    /// Redo and Try again: the same prompt in a new request, replacing only this overlay.
-    func redo(_ id: UUID) {
-        guard let card = card(id) else { return }
-        if card.remake != nil { return }
-        // A request still being made is paid for already: a second one would bill again and drop the first.
-        if card.generation?.phase == .making { return }
-        beginGeneration(id, slot: .main, prompt: card.generation?.prompt ?? card.trimmedPrompt)
-    }
-
     /// Start again: drops every made version that was not accepted and returns to the prompts that made them.
     func startAgain() {
         for index in cards.indices where !cards[index].accepted {
@@ -360,20 +351,26 @@ struct OverlayCard: Identifiable {
         persist()
     }
 
-    func retryFailed() {
-        for card in cards where card.generation?.phase == .failed { redo(card.id) }
-        setProblem = nil
+    func canRemake(_ id: UUID, prompt: String) -> Bool {
+        guard let card = card(id), let current = card.generation,
+              current.phase == .ready || current.phase == .failed,
+              card.remake?.phase != .making, prompt.count <= OverlayLimits.maxPrompt,
+              !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        let digest = GeneratedMediaDraft.digest(prompt)
+        return digest != GeneratedMediaDraft.digest(current.prompt) && digest != card.remake.map { GeneratedMediaDraft.digest($0.prompt) }
     }
 
     func remake(_ id: UUID, prompt: String) {
-        guard card(id) != nil, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        beginGeneration(id, slot: .remake, prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines))
-        screen = .remade(id)
-    }
-
-    func retryRemake(_ id: UUID) {
-        guard let prompt = card(id)?.remake?.prompt else { return }
-        beginGeneration(id, slot: .remake, prompt: prompt)
+        guard canRemake(id, prompt: prompt) else { return }
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if card(id)?.generation?.phase == .failed {
+            beginGeneration(id, slot: .main, prompt: text)
+            setProblem = nil
+            screen = .making
+        } else {
+            beginGeneration(id, slot: .remake, prompt: text)
+            screen = .remade(id)
+        }
     }
 
     func useRemake(_ id: UUID) {

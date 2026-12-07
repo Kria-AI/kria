@@ -671,6 +671,17 @@ def test_a_strip_card_opens_in_the_editor_as_todays_whole_picture_card(kind):
 
 
 @pytest.mark.parametrize("kind", ["image", "video"])
+@pytest.mark.parametrize("display", ["pip", "fullscreen"])
+def test_creator_crop_survives_editor_save_and_reopen(kind, display):
+    crop = {"x": 0.25, "y": 0.1, "width": 0.5, "height": 0.8}
+    recipe, visual = _card_recipe(kind, **_TODAY_CARD, source_crop=crop, display_mode=display)
+    saved, lanes, sections = _saved(recipe, visual)
+    assert sections[0]["source_crop"] == crop
+    assert lanes.overlays[0].source_crop.model_dump() == crop
+    assert _wire(saved) == _wire(recipe)
+
+
+@pytest.mark.parametrize("kind", ["image", "video"])
 def test_a_save_from_a_strip_card_is_the_flag_off_card(kind):
     from app.kria.recipes_v2 import EditRecipeV2
 

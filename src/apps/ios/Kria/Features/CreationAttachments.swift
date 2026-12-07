@@ -47,6 +47,7 @@ struct AttachmentSheet: View {
     /// CA-8: set when the chat can make overlays itself. The Generate tile then closes this sheet and asks there.
     var makeOverlaysInChat: (() -> Void)? = nil
     /// KRI-1759: set when the loaded edit can plan overlays. The sheet's "Let Kria decide" exists only then.
+    var chooseForVideo: ((Set<String>) -> Void)? = nil
     var letKriaDecideOverlays: (() -> Void)? = nil
     /// KRI-815: opened from a script card: the sheet starts on the voiceover step (any format) and shows this
     /// script to read while recording. Nil = the sheet as before.
@@ -126,6 +127,7 @@ struct AttachmentSheet: View {
         capabilitiesLoaded: Bool = true,
         makeOverlaysInChat: (() -> Void)? = nil,
         letKriaDecideOverlays: (() -> Void)? = nil,
+        chooseForVideo: ((Set<String>) -> Void)? = nil,
         voiceoverScript: VoiceoverScript? = nil,
         launch: AttachmentLaunch? = nil,
         origin: AttachmentOrigin = .addMedia,
@@ -144,6 +146,7 @@ struct AttachmentSheet: View {
         self.capabilities = capabilities
         self.capabilitiesLoaded = capabilitiesLoaded
         self.makeOverlaysInChat = makeOverlaysInChat
+        self.chooseForVideo = chooseForVideo
         self.letKriaDecideOverlays = letKriaDecideOverlays
         self.refresh = refresh
         // A script is for a recording: never on a Visuals-only (slide) project.
@@ -311,7 +314,7 @@ struct AttachmentSheet: View {
             }
             .sheet(isPresented: $showsOverlaySet) {
                 if let itemID {
-                    GeneratedOverlaysSheet(itemID: itemID, overlays: overlaySet, letKriaDecide: letKriaDecideOverlays) {
+                    GeneratedOverlaysSheet(itemID: itemID, overlays: overlaySet, letKriaDecide: letKriaDecideOverlays, chooseForVideo: chooseForVideo, reviewInEditor: launch == .generatedOverlays) {
                         await loadVisuals()
                         await refresh()
                     }

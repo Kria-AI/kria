@@ -22308,6 +22308,19 @@ def _build_slide_post_result(
         preview_segments: list[str] = []
         cover_local_path: str | None = None
         cover_kind: str = "image"
+        by_asset_id = {row["id"]: row for row in ordered_assets}
+
+        def download_photo(row: dict[str, Any]) -> str:
+            path = os.path.join(tmpdir, f"source_{row['id']}")
+            if not os.path.exists(path):
+                if row["gcs_generation"]:
+                    storage.download_generation_to_file(
+                        row["gcs_path"], path, generation=str(row["gcs_generation"])
+                    )
+                else:
+                    storage.download_to_file(row["gcs_path"], path)
+            return path
+
         for index, asset in enumerate(ordered_assets):
             kind = asset["kind"]
             ext = "jpg" if kind == "image" else "mp4"
@@ -22336,6 +22349,15 @@ def _build_slide_post_result(
                     for sid, row in stickers.items()
                 },
             )
+            layout = edits.layout if edits else None
+            panel_rows = (
+                [by_asset_id[str(panel.asset_id)] for panel in layout.panels] if layout else []
+            )
+            if panel_rows:
+                identities = [slide_revisions.source_identity(row) for row in panel_rows]
+                edits_digest = hashlib.sha256(
+                    "|".join([edits_digest, *identities]).encode()
+                ).hexdigest()
             # Image slides carry the decode-recipe version so a normalizer
             # fix rebuilds stale derivatives. Every slide carries the
             # watermark version, so a derivative cached before the watermark
@@ -22361,13 +22383,16 @@ def _build_slide_post_result(
                 # reorder/caption/cover edit re-encodes nothing.
                 storage.download_to_file(normalized_key, normalized_local)
             else:
-                source_local = os.path.join(tmpdir, f"src_{index:02d}")
-                if asset["gcs_generation"]:
-                    storage.download_generation_to_file(
-                        asset["gcs_path"], source_local, generation=str(asset["gcs_generation"])
+                if layout:
+                    source_local = os.path.join(tmpdir, f"panels_{index}.png")
+                    slide_build.compose_panels(
+                        [download_photo(row) for row in panel_rows],
+                        layout,
+                        export_canvas,
+                        source_local,
                     )
                 else:
-                    storage.download_to_file(asset["gcs_path"], source_local)
+                    source_local = download_photo(asset)
                 sticker_sources = _download_slide_sticker_sources(
                     stickers, tmpdir=tmpdir, slide_index=index, strict=strict_inputs
                 )

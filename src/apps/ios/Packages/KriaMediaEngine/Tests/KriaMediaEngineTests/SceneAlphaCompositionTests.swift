@@ -18,9 +18,9 @@ final class SceneAlphaCompositionTests: XCTestCase {
         })
         let recipe = EditRecipe(schemaVersion: 2, rendererVersion: "kria-ios-2", canvas: Canvas(width: 360, height: 640),
             assets: assets, tracks: [
-                TimelineTrack(id: "v", kind: .video, clips: [TimelineClip(id: "base", sourceAssetID: "base", sourceDuration: 9)]),
+                TimelineTrack(id: "v", kind: .video, clips: [TimelineClip(id: "base", sourceAssetID: "base", sourceDuration: 13)]),
                 TimelineTrack(id: "overlays", kind: .overlay, clips: [
-                    TimelineClip(id: "scene", sourceAssetID: "scene", sourceDuration: 8, timelineStart: 0.5, volume: 0, overlayPreserveAlpha: true)
+                    TimelineClip(id: "scene", sourceAssetID: "scene", sourceDuration: 12, timelineStart: 0.5, volume: 0, overlayPreserveAlpha: true)
                 ])
             ], assetManifest: manifest)
         try recipe.validate()
@@ -34,7 +34,7 @@ final class SceneAlphaCompositionTests: XCTestCase {
         for generator in [live, AVAssetImageGenerator(asset: AVURLAsset(url: output))] {
             generator.requestedTimeToleranceBefore = .zero
             generator.requestedTimeToleranceAfter = .zero
-            for time in [0.2, 0.7, 4.3, 4.8, 6.5, 8.3, 8.7, 0.7] {
+            for time in [0.2, 0.7, 4.3, 4.8, 6.5, 8.3, 8.7, 9.7, 12.3, 12.7, 0.7] {
                 let frame = try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
                 let image = CIImage(cgImage: frame, options: [.colorSpace: NSNull()])
                 func pixel(_ x: CGFloat, _ y: CGFloat) -> [UInt8] {
@@ -46,8 +46,8 @@ final class SceneAlphaCompositionTests: XCTestCase {
                 }
                 let expectedChannel = time < 4.5 ? 2 : 1
                 XCTAssertGreaterThan(pixel(0.1, 0.1)[expectedChannel], 180, "footage at \(time)")
-                if time > 0.5 && time < 8.5 {
-                    let x: CGFloat = time < 4.5 ? 0.25 : 0.75
+                if time > 0.5 && time < 12.5 {
+                    let x: CGFloat = time < 4.5 || time >= 9.5 ? 0.25 : 0.75
                     XCTAssertGreaterThan(pixel(x, 0.5)[0], 180, "animation at \(time)")
                     XCTAssertGreaterThan(pixel(1 - x, 0.5)[expectedChannel], 180, "clear opposite side at \(time)")
                 } else {

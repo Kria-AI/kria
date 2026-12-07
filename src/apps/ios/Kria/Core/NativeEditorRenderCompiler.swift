@@ -645,6 +645,8 @@ enum CaptionGuides {
             references[id] = RenderAssetReference(id: id, fingerprint: try RenderFingerprint(fingerprint), source: .original(mediaID: source.mediaID))
             urls[id] = source.url
             let editorStyle = try Self.visualEditorStyle(overlay.raw["editor_style"])
+            // A cropped phone card must use the same width and fit as its saved recipe.
+            let placedCrop = cardsFollowDeviceRecipe && overlay.raw["source_crop"]?.objectValue != nil
             let timedFade = document.phoneTimedCards.contains { $0.id == overlay.id } && overlay.raw["fade"]?.boolValue == true
             let fadeIn = timedFade || overlay.raw["entrance_token"] == .string("fade")
             let fadeOut = timedFade || overlay.raw["exit_token"] == .string("fade")
@@ -667,7 +669,7 @@ enum CaptionGuides {
                 positionX: (x * width).rounded(.toNearestOrEven) - width / 2,
                 positionY: (y * height).rounded(.toNearestOrEven) - height / 2)
             let window = item.end - item.start
-            let sourceStart = source.asset.duration == nil ? 0 : (overlay.raw["clip_trim_start_s"]?.numberValue ?? 0)
+            let sourceStart = source.asset.duration == nil ? 0 : ((overlay.raw["clip_trim_start_s"] ?? overlay.raw["source_start_s"])?.numberValue ?? 0)
             let sourceEnd = source.asset.duration.map { min($0, overlay.raw["clip_trim_end_s"]?.numberValue ?? $0) }
             let playbackRate = overlay.raw["playback_rate"]?.numberValue ?? 1
             guard playbackRate.isFinite, EditorLimits.playbackRate.contains(playbackRate) else { throw RecipeError.invalidTimeline }
@@ -684,13 +686,13 @@ enum CaptionGuides {
                 // through `overlayFadeIn`/`overlayFadeOut`, which scale its
                 // opacity and leave `transform` untouched; a styled card
                 // fades through its placement, one fade source per clip.
-                visualPlacement: editorStyle.map { VisualMediaPlacement(order: 0, contain: $0.fitMode == "contain", zoom: $0.zoom,
+                visualPlacement: (editorStyle != nil || placedCrop) ? VisualMediaPlacement(order: 0, contain: editorStyle?.fitMode == "contain", zoom: editorStyle?.zoom ?? 1,
                     widthFraction: fullscreen ? nil : overlay.raw["scale"]?.numberValue ?? 0.35, xFraction: x, yFraction: y,
-                    windowStart: item.start, windowEnd: item.end, fadeIn: fadeIn, fadeOut: fadeOut, editorStyle: $0) },
+                    windowStart: item.start, windowEnd: item.end, fadeIn: fadeIn, fadeOut: fadeOut, editorStyle: editorStyle) : nil,
                 overlayDissolveSeed: overlay.raw["exit_token"]?.stringValue == "dissolve-out" ? UInt32(211 + (document.previewMediaOverlays.firstIndex(where: { $0.id == overlay.id }) ?? 0) * 53) : nil,
                 sourceCrop: try Self.sourceCrop(overlay.raw["source_crop"]),
-                overlayFadeIn: editorStyle == nil && fadeIn ? true : nil,
-                overlayFadeOut: editorStyle == nil && fadeOut ? true : nil))
+                overlayFadeIn: editorStyle == nil && !placedCrop && fadeIn ? true : nil,
+                overlayFadeOut: editorStyle == nil && !placedCrop && fadeOut ? true : nil))
         }
         func registerFont(_ font: URL) throws -> String {
             let fontID = "font-\(font.lastPathComponent)"
@@ -909,6 +911,14 @@ enum CaptionGuides {
             // with its gate closed the server compiles no translated line, so neither does the preview.
             let translationTrack = document.capabilities["caption_translation"]?.languages == nil ? nil
                 : document.captionTranslation.flatMap { $0.enabled ? $0 : nil }
+            let holds: [String: Double] = wordStyle || explicitHighlight == true || translationTrack != nil
+                ? [:] : Self.scatteredCaptionEnds(renderedCues, overrides: appearance["line_overrides"]?.objectValue ?? [:]) { cue, size in
+                    guard captionAlignment == .center, cue.raw["font_family"]?.stringValue == nil,
+                          let width = try? AuthoredTextLayout.lineWidth(cue.text, style: defaultCaptionStyle, fontURL: font, size: size)
+                    else { return nil }
+                    let stroke = cue.raw["stroke_width"]?.numberValue ?? defaultCaptionStyle.strokeWidth
+                    return (width / 2 + stroke + 1) / Double(canvas.width)
+                }
             var translationFaces: [String: String] = [:]
             if let translationTrack {
                 var texts: [String: [String]] = [:]
@@ -962,7 +972,8 @@ enum CaptionGuides {
                     if spanCut { previousWordEnd = cueWordFloor }
                     for (partIndex, part) in parts.enumerated() {
                         let spanStart = max(captionSpan.0, part.start)
-                        let cueEnd = min(captionSpan.1, part.end)
+                        let spokenEnd = min(captionSpan.1, part.end)
+                        let cueEnd = spanCut || parts.count != 1 ? spokenEnd : min(total, holds[cue.id] ?? spokenEnd)
                         if cueEnd <= spanStart { continue }
                         let cue = part.cue
                         let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: cue.id), start: part.start, end: part.end)
@@ -1021,20 +1032,18 @@ enum CaptionGuides {
                             guard let first = starts.first, first < total else { continue }
                             // `Display: Word` with an explicit highlight setting shows ONE WORD AT A TIME. It is one layer per
                             // cue (`KaraokeContent.singleWord`), not one per word, so a long talk stays far under the engine's
-                            // text-layer cap and the preview builds quickly. A word too long to stay on one line falls back
-                            // to the cue's full-line karaoke layer.
+                            // text-layer cap and the preview builds quickly. KRI-1777: it never falls back to the full line;
+                            // a word too wide for the box is fitted on its own (`compileSingleWords`).
                             if wordStyle, let highlighted = explicitHighlight {
                                 let layerEnd = min(total, min(cueEnd, previousWordEnd))
-                                if layerEnd > first,
-                                   let singles = try AuthoredTextLayout.compileSingleWords(id: layerID, text: cue.text,
-                                       start: first, end: layerEnd, starts: starts.map { $0 - first },
-                                       highlight: highlighted ? try ink(meta["highlight_color"], fallback: "#C5F82A") : captionStyle.color,
-                                       style: captionStyle, fontURL: font, canvas: canvas) {
-                                    // A word-highlight line keeps its sweep; the phases move the whole line.
-                                    text.append(contentsOf: singles.map { Self.layer($0, phases: phases) })
-                                    continue
-                                }
                                 if layerEnd <= first { continue }
+                                let singles = try AuthoredTextLayout.compileSingleWords(id: layerID, text: cue.text,
+                                    start: first, end: layerEnd, starts: starts.map { $0 - first },
+                                    highlight: highlighted ? try ink(meta["highlight_color"], fallback: "#C5F82A") : captionStyle.color,
+                                    style: captionStyle, fontURL: font, canvas: canvas)
+                                // A word-highlight line keeps its sweep; the phases move the whole line.
+                                text.append(contentsOf: singles.map { Self.layer($0, phases: phases) })
+                                continue
                             }
                             text.append(Self.layer(try AuthoredTextLayout.compileHighlightedWords(id: layerID, text: cue.text,
                                 start: first, end: min(total, spanCut ? cueEnd : .infinity, explicitHighlight == nil ? previousWordEnd : min(cueEnd, previousWordEnd)), starts: starts.map { $0 - first },
@@ -1571,6 +1580,48 @@ enum CaptionGuides {
     static let captionBoxPadYEm = 0.18
     static let captionBoxRadiusEm = 0.35
     static let captionDimFactor = 0.65
+
+    /// Match scattered_captions.hold_ends. Keep timeline edits sequential and extend only the ink.
+    static func scatteredCaptionEnds(_ cues: [EditorCaptionCue], overrides: [String: JSONValue],
+                                      wordHalfWidth: (EditorCaptionCue, Double) -> Double? = { _, _ in nil }) -> [String: Double] {
+        var groups: [String: [Int]] = [:]
+        for (index, cue) in cues.enumerated() {
+            if let key = overrides[cue.id]?.objectValue?["scatter_group"]?.stringValue {
+                groups[key, default: []].append(index)
+            }
+        }
+        var ends: [String: Double] = [:]
+        for (key, indices) in groups {
+            guard (2...4).contains(indices.count), let first = indices.first, let last = indices.last,
+                  last - first + 1 == indices.count, cues[first].id == key,
+                  cues[last].endS - cues[first].startS <= 4 else { continue }
+            let baseline = overrides[key]?.objectValue?["position_y_frac"]?.numberValue
+            let sameRow = indices.allSatisfy { overrides[cues[$0].id]?.objectValue?["position_y_frac"]?.numberValue == baseline }
+            var rightEdge = 0.0
+            var placed: [(y: Double, size: Double)] = []
+            for i in indices {
+                let cue = cues[i]
+                guard cue.raw["hidden_spans"]?.arrayValue?.isEmpty != false,
+                      i == first || cue.startS - cues[i - 1].endS <= 0.45,
+                      let spot = overrides[cue.id]?.objectValue,
+                      let x = spot["position_x_frac"]?.numberValue,
+                      let y = spot["position_y_frac"]?.numberValue,
+                      let size = spot["size_px"]?.numberValue else { break }
+                if sameRow {
+                    guard cue.text.split(whereSeparator: \.isWhitespace).count == 1,
+                          let half = wordHalfWidth(cue, size), x - half >= rightEdge, x + half <= 1 else { break }
+                    rightEdge = x + half
+                } else if placed.contains(where: { abs($0.y - y) < 0.55 * ($0.size + size) / 1920 + 0.007 }) {
+                    break
+                }
+                placed.append((y, size))
+            }
+            guard placed.count == indices.count else { continue }
+            let end = last + 1 < cues.count ? min(cues[last].endS, cues[last + 1].startS) : cues[last].endS
+            for i in indices.dropLast() { ends[cues[i].id] = end }
+        }
+        return ends
+    }
 
     /// KRI-1344: the parts of a caption line's timeline window `[start, end]` outside its `hidden_spans`
     /// (`[[from, to], ...]`, seconds from the cue's own start, mapped onto the window like its words). Parts
