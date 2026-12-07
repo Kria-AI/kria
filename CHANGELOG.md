@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.173.0] - 2026-12-07
+
+### Fixed
+- fix(captions): Word by Word never switches a cue to the full sentence (KRI-1777) (#2713) <!-- release-pr: 2713 -->
+
 ## [0.91.172.0] - 2026-12-07
 
 ### Fixed
