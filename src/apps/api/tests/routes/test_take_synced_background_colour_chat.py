@@ -24,6 +24,15 @@ Failure modes pinned here:
  7. a photo or video asked for instead leaves the stretches behind;
  8. any of the above changes once the per-part layout gate (KRI-1558) is open, where a lane whose
     windows tile the video can be read as a lane made of bars (KRI-1658).
+
+After a Save and a reopen (Tadic's review of #2559 + #2563 + #2687, 2026-12-06):
+
+ 9. the Save keeps the colour, but the edit opened again (the lane rebuilt from the pinned phone
+    recipe alone) brings the movie's stretches back, or loses the photo;
+10. chat, on the reopened edit, still sees the movie or a lane made of bars, so the next ask
+    (a corner) puts the stretches back or asks where the colour should go;
+11. that second Save draws or pins the movie again;
+12. the check cannot tell: Saving the old result (the colour with the stretches kept) passes it.
 """
 
 from __future__ import annotations
@@ -41,6 +50,7 @@ from app.services.kria_editor_ops import compile_editor_ops
 from app.services.phone_speaker_background import background_pin_requests
 from tests.pipeline.test_phone_subtitled_plan import _pool_video_visual
 from tests.routes import test_phone_subtitled_editor_commit as editor_commit
+from tests.routes.test_background_bars_chat_ops import _reopened, editor_save
 from tests.routes.test_speaker_background_chat_ops import (
     PHOTO,
     _base,
@@ -51,7 +61,7 @@ from tests.routes.test_speaker_background_chat_ops import (
     _recipe,
     _snapshot,
 )
-from tests.routes.test_speaker_background_editor import _background, background_job
+from tests.routes.test_speaker_background_editor import _background, _variant, background_job
 
 # An 11.5 s take cut to the 10 s edit the harness compiles: silence at the head and at 4-5 s, so
 # the stretches tile the whole edit as they do on a real render.
@@ -232,6 +242,61 @@ def test_without_the_mark_on_this_video_every_window_stays(monkeypatch, all_cand
         (PHOTO.media_id, 4.5, 5.5),
         (MOVIE.media_id, 5.5, 10.0),
     ]
+
+
+def assert_the_colour_replaced_the_movie(job, colour: str = "#FFFFFF") -> None:
+    """The colour, with only the photo she placed on it, everywhere a Save leaves the background:
+    the saved lane, the lane the editor rebuilds when the edit is opened again, and what the phone
+    recipe draws."""
+    for where, lane in (
+        ("saved", _variant(job)["speaker_background"]),
+        ("reopened", _reopened(job)),
+    ):
+        assert (lane.get("kind"), lane.get("color")) == ("color", colour), (where, lane)
+        assert _windows(lane) == [(PHOTO.media_id, 4.5, 5.5)], f"the movie still shows ({where})"
+    layer = _recipe(job).speaker_background
+    assert layer.uses_color and layer.color == colour and layer.asset_id is None
+    assert [(w.asset_id, w.start, w.end) for w in layer.windows] == [
+        (f"visual-{PHOTO.media_id}", 4.5, 5.5)
+    ], "the movie still shows (phone recipe)"
+
+
+@pytest.mark.parametrize("sections", [False, True], ids=["sections_closed", "sections_open"])
+def test_the_colour_still_replaces_the_movie_after_a_save_a_reopen_and_another_ask(
+    monkeypatch, sections
+):
+    job = _job(monkeypatch, sections=sections)
+    # 1. Chat: "make the background white", then the real Save.
+    _snapshot_, compiled = _ask(job, {"op": "set_background_color", "color": "white"})
+    _commit(job, compiled)
+    # 2. Opened again: the colour, the photo, and no piece of the movie.
+    assert_the_colour_replaced_the_movie(job)
+    # 3. What chat sees on the reopened edit: a plain colour, not the movie nor a lane of bars.
+    snapshot, compiled = _ask(job, {"op": "set_speaker_frame", "preset": "small_bottom_right"})
+    background = snapshot["background"]
+    assert background["current"]["kind"] == "color", background["current"]
+    assert _windows(background) == [(PHOTO.media_id, 4.5, 5.5)]
+    assert "fill_hidden" not in background
+    # 4. A separate ask on the reopened edit, Saved: the movie stays gone, the corner is done.
+    assert compiled.payload.speaker_background.speaker_frame.x_fraction == 0.76
+    assert background_pin_requests(job, "subtitled", compiled.payload) == [
+        (PHOTO.media_id, "image")
+    ]
+    _commit(job, compiled)
+    assert_the_colour_replaced_the_movie(job)
+    assert _variant(job)["speaker_background"]["speaker_frame"]["x_fraction"] == 0.76
+
+
+def test_the_check_notices_a_save_that_kept_the_movie(monkeypatch):
+    """The negative control of the flow above: the colour Saved the way chat wrote it before this
+    fix (every window kept, the movie's stretches too) fails the same check."""
+    job = _job(monkeypatch)
+    opened = _reopened(job)
+    assert {w["media_id"] for w in opened["windows"]} == {MOVIE.media_id, PHOTO.media_id}
+    editor_save(job, {"kind": "color", "color": "#FFFFFF", "windows": opened["windows"]})
+    assert _windows(_variant(job)["speaker_background"]).count((PHOTO.media_id, 4.5, 5.5)) == 1
+    with pytest.raises(AssertionError, match="the movie still shows"):
+        assert_the_colour_replaced_the_movie(job)
 
 
 def test_a_photo_asked_instead_leaves_no_piece_of_the_movie(monkeypatch):

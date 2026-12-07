@@ -71,7 +71,8 @@ shows. On such a lane (`is_bars_shaped`) the ops keep the editor's rules, with a
 their windows cover; ``remove_background_window`` and a retime put ``own`` over the span a window
 gave up (the last picture removed removes the background); ``set_speaker_frame`` keeps the ``own``
 rows (every other layout row gives way to the one corner); ``set_background_color`` asks where
-the colour should go, because the fill is hidden. Any
+the colour should go, because the fill is hidden. The pieces of a paused background movie
+(KRI-1757, `shown_lane`) are its fill, not bars, so the shape is read without them. Any
 other lane, and every lane while the gate is closed, is handled exactly as before.
 
 All of them compile into the editor Save's ``speaker_background`` section. The Save
@@ -1408,7 +1409,7 @@ def _bars_duration(state: Any, working: object) -> float | None:
     if not isinstance(working, dict) or not background_sections_open(state.job, state.variant):
         return None
     duration = background_duration_s(state.variant)
-    if duration < MIN_LAYOUT_S or not is_bars_shaped(working, duration):
+    if duration < MIN_LAYOUT_S or not is_bars_shaped(shown_lane(state.job, working), duration):
         return None
     return duration
 

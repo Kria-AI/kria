@@ -452,7 +452,8 @@ Chat edits the same lane, so the background ops in `app/agents/editor_ops_v2/bac
 helpers above (`is_bars_shaped`, `cover_with_own`, `uncover_own`, `normalize_bars`, `remove_bar`, `retime_bar`). A lane is
 **made of bars** when its fill is a photo or video that shows nowhere for half a second or more: windows, `own` rows and
 full-screen windows cover the video. That is a shape, not a marker, so a planner's layout per part and a chat sequence that
-tiles the whole video count too; a fill alone, a sequence with a tail and a colour fill do not. The rules apply only while
+tiles the whole video count too; a fill alone, a sequence with a tail and a colour fill do not. The pieces of a paused
+background movie (KRI-1752) tile the video too but are its fill, so the shape is read without them (`shown_lane`, KRI-1757). The rules apply only while
 the sections gate is open (`background_sections_open`: only that build draws `own` rows) and are decided on the lane as
 the reply's earlier ops left it. On any other lane, and with the gate closed, every op writes exactly what it did before.
 
@@ -578,7 +579,8 @@ projection), `tests/services/test_phone_speaker_background_pin.py` and
 `tests/pipeline/test_speaker_background_take_sync.py` (span math, lane, strip),
 `tests/tasks/test_speaker_background_take_sync_worker.py` (worker, cuts, gate closed),
 `tests/kria/test_speaker_background_take_sync_plan.py` (state, manifest, repair, schema),
-`tests/routes/test_take_synced_background_colour_chat.py` (KRI-1757: a chat colour over the paused movie) and the `take_synced`
+`tests/routes/test_take_synced_background_colour_chat.py` (KRI-1757: a chat colour over the paused movie, also after a Save and a
+reopen) and the `take_synced`
 cases in `tests/integration/test_speaker_background_camera_pick_postgres.py`.
 
 ## Evidence
