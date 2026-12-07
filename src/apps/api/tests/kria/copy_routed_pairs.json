@@ -2,6 +2,11 @@
  "note": "KRI-1362/KRI-1408: (file, en, tr) pairs this branch adds (pairs) or stops saying (retired); see test_codemod_kept_every_en_tr_pair. KRI-1408 split sentences with English fragments into whole sentences per case, so German gets whole sentences.",
  "pairs": [
   [
+   "app/services/slide_post_research.py",
+   "I couldn't verify this. Which name, place or date should I check?",
+   "Bunu doğrulayamadım. Hangi adı, yeri veya tarihi araştırayım?"
+  ],
+  [
    "app/kria/planner.py",
    "Which picture would you like to change first?",
    "Önce hangi görseli değiştirmek istersin?"
@@ -4190,6 +4195,41 @@
    "app/services/job_failure_reasons.py",
    "Your background photo or video is still being prepared, so your video wasn't made yet. Your edit and footage are saved. Try again in a minute, or pick a different background.",
    "Arka plan fotoğrafın ya da videon hâlâ hazırlanıyor, bu yüzden videon henüz oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı. Bir dakika sonra tekrar dene ya da farklı bir arka plan seç."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "How should the captions look?",
+   "Altyazılar nasıl görünsün?"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "How should the shot labels look?",
+   "Plan yazıları nasıl görünsün?"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "You can leave this to Kria.",
+   "Seçimi Kria’ya bırakabilirsin."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "One at a time",
+   "Tek tek"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "How should the first two seconds open?",
+   "İlk iki saniye nasıl başlasın?"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Stack the first clips or play them in sequence.",
+   "İlk klipleri alt alta veya sırayla göster."
+  ],
+  [
+   "app/kria/editorial_looks.py",
+   "It started right here.",
+   "Her şey burada başladı."
   ]
  ],
  "retired": [

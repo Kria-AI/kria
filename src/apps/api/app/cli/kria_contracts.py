@@ -1315,6 +1315,8 @@ def _ts_type(schema: dict[str, Any]) -> str:
 _WEB_HIDDEN_FIELDS = {
     "SubmitTurnBody": ("suggestion", "research_selection"),
     "TurnCancelBody": ("steer", "only_if_queued"),
+    "EditorCaptionAppearance": ("rhythm", "rhythm_layout"),
+    "EditorCaptionLinePlacement": ("scatter_group",),
 }
 _WEB_HIDDEN_DEFS = frozenset({"SuggestionTapIn", "ResearchSelectionIn"})
 
@@ -1327,9 +1329,11 @@ def typescript_contract() -> str:
     for model in API_MODELS:
         schema = model.model_json_schema()
         definitions.update(schema.pop("$defs", {}))
-        for hidden in _WEB_HIDDEN_FIELDS.get(model.__name__, ()):
-            schema.get("properties", {}).pop(hidden, None)
         roots.append((model.__name__, schema))
+    # The phone editor also stores its display choices in nested draft models.
+    for name, schema in [*roots, *definitions.items()]:
+        for hidden in _WEB_HIDDEN_FIELDS.get(name, ()):
+            schema.get("properties", {}).pop(hidden, None)
     for hidden_def in _WEB_HIDDEN_DEFS:
         definitions.pop(hidden_def, None)
     rows = [

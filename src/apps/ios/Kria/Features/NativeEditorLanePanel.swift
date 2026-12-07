@@ -1,5 +1,82 @@
 import SwiftUI
 
+/// Paging the strip browses the choices without changing the video.
+private struct CaptionDisplayStrip: View {
+    let tabs: NativeEditorPanelTabs<CaptionDisplay>
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var position = ScrollPosition(edge: .leading)
+    @State private var pages = Pages()
+
+    private struct Pages: Equatable {
+        var earlier: CGFloat?
+        var more: CGFloat?
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            arrow(forward: false, destination: pages.earlier)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    tabs.fixedSize(horizontal: true, vertical: false)
+                }
+                .scrollIndicators(.hidden)
+                .scrollPosition($position)
+                .accessibilityIdentifier("native-editor-caption-display-strip")
+                .onScrollGeometryChange(for: Pages.self) { geometry in
+                    let width = geometry.visibleRect.width
+                    let end = max(0, geometry.contentSize.width - width)
+                    let x = min(end, max(0, geometry.visibleRect.minX))
+                    // Keep a little overlap so the next page has a familiar edge.
+                    let step = max(width - 44, width / 2)
+                    return Pages(earlier: x > 1 ? max(0, x - step) : nil,
+                                 more: end - x > 1 ? min(end, x + step) : nil)
+                } action: { _, value in
+                    pages = value
+                }
+                .onAppear { proxy.scrollTo(tabs.selection, anchor: .center) }
+                .onChange(of: tabs.selection) { _, value in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                        proxy.scrollTo(value, anchor: .center)
+                    }
+                }
+            }
+            arrow(forward: true, destination: pages.more)
+        }
+    }
+
+    private func arrow(forward: Bool, destination: CGFloat?) -> some View {
+        Button {
+            guard let destination else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                position.scrollTo(x: destination)
+            }
+        } label: {
+            Image(systemName: forward ? "chevron.forward" : "chevron.backward")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(KriaColor.ink)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(destination == nil ? 0.2 : 1)
+        .disabled(destination == nil)
+        .accessibilityLabel(forward ? String(localized: "Show later caption styles") : String(localized: "Show earlier caption styles"))
+        .accessibilityIdentifier(forward ? "native-editor-caption-display-more" : "native-editor-caption-display-earlier")
+    }
+}
+
+extension CaptionDisplay {
+    var title: String {
+        switch self {
+        case .word: String(localized: "Word", comment: "Caption style: one word at a time")
+        case .sentence: String(localized: "Sentence", comment: "Caption style: a whole sentence at a time")
+        case .alternating: String(localized: "Alternating")
+        case .steady: String(localized: "Steady")
+        case .frequent: String(localized: "Frequent")
+        }
+    }
+}
+
 /// The Paper inspector shell keeps the preview visible while controls scroll.
 struct NativeEditorLanePanel<Tab: Hashable & RawRepresentable, Content: View>: View where Tab.RawValue == String {
     @Environment(\.nativeEditorConnectedPanel) private var connected
@@ -687,23 +764,34 @@ struct NativeCaptionPanel: View {
         .disabled(!session.canEditCaptionMeta)
     }
 
-    private enum CaptionDisplay: String, CaseIterable { case sentence = "Sentence", word = "Word" }
-
     private var displayPicker: some View {
         let selection = Binding<CaptionDisplay>(
-            get: { meta["style"] == .string("word") ? .word : .sentence },
-            set: { value in
-                guard (meta["style"] == .string("word")) != (value == .word) else { return }
-                session.setCaptionDisplay(value == .word ? "word" : "sentence")
-            }
+            get: { session.captionDisplay },
+            // A saved rhythm can predate the current grouping rules.
+            set: { if $0.isMixed || $0 != session.captionDisplay { session.setCaptionDisplay($0.rawValue) } }
         )
-        let layout = stacksControls ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
-        return layout {
-            Text("Display").frame(width: stacksControls ? nil : 66, alignment: .leading)
-            NativeEditorPanelTabs(
-                tabs: CaptionDisplay.allCases, selection: selection, accessibilityPrefix: "native-editor-caption-display",
-                identifier: { "native-editor-caption-display-" + $0.rawValue.lowercased() }
-            )
+        let choices = session.availableCaptionDisplays
+        let tabs = NativeEditorPanelTabs(
+            tabs: choices, selection: selection, accessibilityPrefix: "native-editor-caption-display",
+            identifier: { "native-editor-caption-display-" + $0.rawValue },
+            title: { $0.title }, tabPadding: choices.count > 2 ? 9 : 0
+        )
+        let layout = stacksControls
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        return Group {
+            if choices.count > 2 {
+                ViewThatFits(in: .horizontal) {
+                    tabs.fixedSize(horizontal: true, vertical: false)
+                    CaptionDisplayStrip(tabs: tabs)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Display")
+            } else {
+                layout {
+                    Text("Display").frame(width: stacksControls ? nil : 66, alignment: .leading)
+                    tabs
+                }
+            }
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .disabled(!session.canEditCaptionAppearance)

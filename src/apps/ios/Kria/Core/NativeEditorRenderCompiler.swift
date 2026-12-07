@@ -854,8 +854,8 @@ enum CaptionGuides {
         if !document.captionCues.isEmpty && document.captionMeta["enabled"] != .bool(false) {
             let meta = document.captionMeta
             let talkingCaptionFrame = document.editFormat == "subtitled" || deviceCaptions
-            let captionFont = ["Inter": "Inter-Bold", "Fraunces": "Fraunces-Bold", "Space Grotesk": "SpaceGrotesk-Bold"]
-            let family = meta["font"]?.stringValue ?? "TikTok Sans"
+            let captionFont = Self.captionFont
+            let family = meta["font"]?.stringValue ?? Self.defaultCaptionFont
             // KRI-1192: like the cloud's `glyph_safe_overlays`, each requested family draws in ONE face that covers
             // the union of its cues' texts (`NativeGlyphFallback`: Greek, Cyrillic, Hangul and Arabic go to a
             // covering script face), so no letter borrows a system face and the face never flips cue by cue.
@@ -911,6 +911,14 @@ enum CaptionGuides {
             // with its gate closed the server compiles no translated line, so neither does the preview.
             let translationTrack = document.capabilities["caption_translation"]?.languages == nil ? nil
                 : document.captionTranslation.flatMap { $0.enabled ? $0 : nil }
+            let holds: [String: Double] = wordStyle || explicitHighlight == true || translationTrack != nil
+                ? [:] : Self.scatteredCaptionEnds(renderedCues, overrides: appearance["line_overrides"]?.objectValue ?? [:]) { cue, size in
+                    guard captionAlignment == .center, cue.raw["font_family"]?.stringValue == nil,
+                          let width = try? AuthoredTextLayout.lineWidth(cue.text, style: defaultCaptionStyle, fontURL: font, size: size)
+                    else { return nil }
+                    let stroke = cue.raw["stroke_width"]?.numberValue ?? defaultCaptionStyle.strokeWidth
+                    return (width / 2 + stroke + 1) / Double(canvas.width)
+                }
             var translationFaces: [String: String] = [:]
             if let translationTrack {
                 var texts: [String: [String]] = [:]
@@ -964,7 +972,8 @@ enum CaptionGuides {
                     if spanCut { previousWordEnd = cueWordFloor }
                     for (partIndex, part) in parts.enumerated() {
                         let spanStart = max(captionSpan.0, part.start)
-                        let cueEnd = min(captionSpan.1, part.end)
+                        let spokenEnd = min(captionSpan.1, part.end)
+                        let cueEnd = spanCut || parts.count != 1 ? spokenEnd : min(total, holds[cue.id] ?? spokenEnd)
                         if cueEnd <= spanStart { continue }
                         let cue = part.cue
                         let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: cue.id), start: part.start, end: part.end)
@@ -1023,20 +1032,18 @@ enum CaptionGuides {
                             guard let first = starts.first, first < total else { continue }
                             // `Display: Word` with an explicit highlight setting shows ONE WORD AT A TIME. It is one layer per
                             // cue (`KaraokeContent.singleWord`), not one per word, so a long talk stays far under the engine's
-                            // text-layer cap and the preview builds quickly. A word too long to stay on one line falls back
-                            // to the cue's full-line karaoke layer.
+                            // text-layer cap and the preview builds quickly. KRI-1777: it never falls back to the full line;
+                            // a word too wide for the box is fitted on its own (`compileSingleWords`).
                             if wordStyle, let highlighted = explicitHighlight {
                                 let layerEnd = min(total, min(cueEnd, previousWordEnd))
-                                if layerEnd > first,
-                                   let singles = try AuthoredTextLayout.compileSingleWords(id: layerID, text: cue.text,
-                                       start: first, end: layerEnd, starts: starts.map { $0 - first },
-                                       highlight: highlighted ? try ink(meta["highlight_color"], fallback: "#C5F82A") : captionStyle.color,
-                                       style: captionStyle, fontURL: font, canvas: canvas) {
-                                    // A word-highlight line keeps its sweep; the phases move the whole line.
-                                    text.append(contentsOf: singles.map { Self.layer($0, phases: phases) })
-                                    continue
-                                }
                                 if layerEnd <= first { continue }
+                                let singles = try AuthoredTextLayout.compileSingleWords(id: layerID, text: cue.text,
+                                    start: first, end: layerEnd, starts: starts.map { $0 - first },
+                                    highlight: highlighted ? try ink(meta["highlight_color"], fallback: "#C5F82A") : captionStyle.color,
+                                    style: captionStyle, fontURL: font, canvas: canvas)
+                                // A word-highlight line keeps its sweep; the phases move the whole line.
+                                text.append(contentsOf: singles.map { Self.layer($0, phases: phases) })
+                                continue
                             }
                             text.append(Self.layer(try AuthoredTextLayout.compileHighlightedWords(id: layerID, text: cue.text,
                                 start: first, end: min(total, spanCut ? cueEnd : .infinity, explicitHighlight == nil ? previousWordEnd : min(cueEnd, previousWordEnd)), starts: starts.map { $0 - first },
@@ -1567,12 +1574,140 @@ enum CaptionGuides {
         return (try? JSONDecoder().decode(TextAnimationPhases.self, from: data))?.canonical
     }
 
+    private static let defaultCaptionFont = "TikTok Sans"
+    private static let captionFont = ["Inter": "Inter-Bold", "Fraunces": "Fraunces-Bold", "Space Grotesk": "SpaceGrotesk-Bold"]
+
+    /// Older edits have speech timing but no frame analysis for placement.
+    /// Alternate between safe upper and lower bands and skip occupied shots.
+    func placeFrequentCaptions(in document: inout EditorDocument) {
+        let meta = document.captionMeta
+        var appearance = meta["appearance"]?.objectValue ?? [:]
+        var spots = appearance["line_overrides"]?.objectValue ?? [:]
+        guard appearance["highlight_spoken_word"] != .bool(true),
+              (appearance["alignment"]?.stringValue ?? "center") == "center",
+              appearance["rhythm_layout"]?.objectValue?.isEmpty != false,
+              !spots.values.contains(where: { $0.objectValue?["scatter_group"]?.stringValue != nil }) else { return }
+
+        let cues = document.captionCues
+        let canvas = Self.canvas(for: document)
+        let family = meta["font"]?.stringValue ?? Self.defaultCaptionFont
+        let face = glyphFallback.family(family, for: cues.map(\.text).joined(separator: " "))
+        guard let font = try? resolveFont(Self.captionFont[face] ?? face) else { return }
+        let style = AuthoredTextLayout.Style(fontAssetID: face, color: .init(red: 1, green: 1, blue: 1, alpha: 1),
+                                             fontVariations: fontInstances[face] ?? [:])
+        let width = Double(canvas.width), height = Double(canvas.height)
+        let maxWidth = min(0.66, appearance["max_width_frac"]?.numberValue ?? 0.68)
+        let safe = NativeTextBlockGeometry.safeRect
+        let baseline = appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? 0.72
+        var nextStart = 0.0
+        var reverse = false
+        for (index, first) in cues.enumerated() {
+            guard first.startS >= nextStart, first.raw["rhythm_source"] == .string(first.id) else { continue }
+            let run = cues[index...].prefix(while: { $0.raw["rhythm_source"] == .string(first.id) })
+            guard run.allSatisfy({ spots[$0.id] == nil && $0.raw["font_family"]?.stringValue == nil }) else { continue }
+            // Prefer a complete short phrase or a two-word lead-in. Leave quick
+            // multi-word pieces and the rest of a long sentence in the normal lane.
+            var group = Array(run.prefix(4).prefix(while: { $0.raw["words"]?.arrayValue?.count == 1 }))
+            guard group.count >= 2 else { continue }
+            if run.count > 4 && group.count == 4 {
+                group = Array(group.prefix(2))
+            }
+            guard let last = group.last, last.endS - first.startS <= 4, last.endS - last.startS >= 0.3 else { continue }
+            func overlaps(_ start: Double, _ end: Double) -> Bool { start < last.endS && end > first.startS }
+            guard !document.textElements.contains(where: { !$0.isCaption && overlaps($0.startS, $0.endS) }),
+                  !document.mediaOverlays.contains(where: { overlaps($0.startS, $0.endS) }),
+                  !document.visualBlocks.contains(where: { overlaps($0.startS, $0.endS) }),
+                  !document.motionScenes.contains(where: { overlaps($0.startS, $0.endS) }) else { continue }
+
+            // Match scattered_captions._compact_block. Measure each word in the
+            // actual face and reserve the whole stack before placing any of it.
+            // Give a figure or name priority. Avoid enlarging a trailing connector.
+            let number = group.firstIndex { $0.text.first?.isNumber == true }
+            let name = group.indices.last { group[$0].text.first?.isUppercase == true && $0 > 0 }
+            let focus = number ?? name ?? group.lastIndex { $0.text.filter(\.isLetter).count > 2 } ?? group.count - 1
+            var rows: [(size: Double, x: Double, offset: Double)] = []
+            for (i, word) in group.enumerated() {
+                guard let measured = try? AuthoredTextLayout.lineWidth(word.text, style: style, fontURL: font, size: 100),
+                      measured > 0 else { break }
+                let target = i == focus ? 122.0 : 70.0
+                let size = min(target, floor(100 * width * maxWidth / measured))
+                guard size >= 46 else { break }
+                let half = measured * size / (200 * width) + 0.018
+                let center = (i.isMultiple(of: 2) == reverse) ? 0.61 : 0.37
+                let x = min(safe.maxX - half, max(safe.minX + half, center))
+                let offset = rows.last.map { $0.offset + 0.55 * ($0.size + size) / height + 0.012 } ?? 0
+                rows.append((size, x, offset))
+            }
+            guard rows.count == group.count, let top = rows.first, let bottom = rows.last else { continue }
+            let low = safe.minY + 0.65 * top.size / height
+            let high = safe.maxY - 0.65 * bottom.size / height - bottom.offset
+            guard low <= high else { continue }
+            let oppositeBand = baseline > 0.5 ? 0.23 : 0.68
+            let centerY = reverse ? oppositeBand : baseline
+            let y = max(low, min(high, centerY - bottom.offset / 2))
+            for (i, row) in rows.enumerated() {
+                spots[group[i].id] = .object(["scatter_group": .string(first.id), "size_px": .number(row.size),
+                    "position_x_frac": .number(row.x), "position_y_frac": .number(y + row.offset)])
+                document.captionCues[index + i].raw["size_px"] = nil
+            }
+            // Give the viewer at least five seconds of ordinary speech between accents.
+            nextStart = last.endS + 5
+            reverse.toggle()
+        }
+        if nextStart > 0 {
+            appearance["line_overrides"] = .object(spots)
+            document.captionMeta["appearance"] = .object(appearance)
+        }
+    }
+
     /// Mirror the server constants `_CAPTION_BOX_PAD_X_EM`, `_CAPTION_BOX_PAD_Y_EM`, `_CAPTION_BOX_RADIUS_EM` and
     /// `_CAPTION_DIM_FACTOR` in `src/apps/api/app/pipeline/phone_captions.py` (em = the caption font size).
     static let captionBoxPadXEm = 0.40
     static let captionBoxPadYEm = 0.18
     static let captionBoxRadiusEm = 0.35
     static let captionDimFactor = 0.65
+
+    /// Match scattered_captions.hold_ends. Keep timeline edits sequential and extend only the ink.
+    static func scatteredCaptionEnds(_ cues: [EditorCaptionCue], overrides: [String: JSONValue],
+                                      wordHalfWidth: (EditorCaptionCue, Double) -> Double? = { _, _ in nil }) -> [String: Double] {
+        var groups: [String: [Int]] = [:]
+        for (index, cue) in cues.enumerated() {
+            if let key = overrides[cue.id]?.objectValue?["scatter_group"]?.stringValue {
+                groups[key, default: []].append(index)
+            }
+        }
+        var ends: [String: Double] = [:]
+        for (key, indices) in groups {
+            guard (2...4).contains(indices.count), let first = indices.first, let last = indices.last,
+                  last - first + 1 == indices.count, cues[first].id == key,
+                  cues[last].endS - cues[first].startS <= 4 else { continue }
+            let baseline = overrides[key]?.objectValue?["position_y_frac"]?.numberValue
+            let sameRow = indices.allSatisfy { overrides[cues[$0].id]?.objectValue?["position_y_frac"]?.numberValue == baseline }
+            var rightEdge = 0.0
+            var placed: [(y: Double, size: Double)] = []
+            for i in indices {
+                let cue = cues[i]
+                guard cue.raw["hidden_spans"]?.arrayValue?.isEmpty != false,
+                      i == first || cue.startS - cues[i - 1].endS <= 0.45,
+                      let spot = overrides[cue.id]?.objectValue,
+                      let x = spot["position_x_frac"]?.numberValue,
+                      let y = spot["position_y_frac"]?.numberValue,
+                      let size = spot["size_px"]?.numberValue else { break }
+                if sameRow {
+                    guard cue.text.split(whereSeparator: \.isWhitespace).count == 1,
+                          let half = wordHalfWidth(cue, size), x - half >= rightEdge, x + half <= 1 else { break }
+                    rightEdge = x + half
+                } else if placed.contains(where: { abs($0.y - y) < 0.55 * ($0.size + size) / 1920 + 0.007 }) {
+                    break
+                }
+                placed.append((y, size))
+            }
+            guard placed.count == indices.count else { continue }
+            let end = last + 1 < cues.count ? min(cues[last].endS, cues[last + 1].startS) : cues[last].endS
+            for i in indices.dropLast() { ends[cues[i].id] = end }
+        }
+        return ends
+    }
 
     /// KRI-1344: the parts of a caption line's timeline window `[start, end]` outside its `hidden_spans`
     /// (`[[from, to], ...]`, seconds from the cue's own start, mapped onto the window like its words). Parts

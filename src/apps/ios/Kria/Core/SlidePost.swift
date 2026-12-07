@@ -117,7 +117,7 @@ struct SlidePostTextElement: Codable, Equatable, Identifiable, Sendable {
         // on the source clears the target's value instead of leaving it behind.
         for key in Self.styleExtraKeys { extra[key] = nil }
         // `wrap_lines` belongs to the words, not the look: each text keeps its own line breaking.
-        for (key, value) in other.extra where key != Self.wrapLinesKey { extra[key] = value }
+        for (key, value) in other.extra where key != Self.wrapLinesKey && key != "research" { extra[key] = value }
     }
     static let wrapLinesKey = "wrap_lines"
     /// False once the creator has typed the text: only their own line breaks apply, exactly like the video
@@ -161,8 +161,9 @@ struct SlidePostEdits: Codable, Equatable, Sendable {
     /// KRI-460: pictures pasted onto the slide, bottom to top (the last one is on top). nil = none.
     var stickers: [SlidePostSticker]? = nil
     /// KRI-1138: the photo or video turned to any angle over a backdrop. nil = upright (and, on save, "clear any stored tilt").
+    var layout: SlideLayout? = nil
     var tilt: SlidePostTilt? = nil
-    enum CodingKeys: String, CodingKey { case text, texts, framing, fit, drawing, stickers, tilt; case lookPreset = "look_preset" }
+    enum CodingKeys: String, CodingKey { case text, texts, framing, fit, drawing, stickers, tilt, layout; case lookPreset = "look_preset" }
     init(text: SlidePostText? = nil, lookPreset: String = "none", texts: [SlidePostTextElement]? = nil, framing: SlidePostFraming? = nil, fit: SlidePostFit? = nil,
          drawing: SlidePostDrawing? = nil, stickers: [SlidePostSticker]? = nil, tilt: SlidePostTilt? = nil) {
         self.text = text; self.lookPreset = lookPreset; self.texts = texts; self.framing = framing; self.fit = fit; self.drawing = drawing; self.stickers = stickers
@@ -182,12 +183,13 @@ struct SlidePostEdits: Codable, Equatable, Sendable {
         // Strict for the same reason: a sticker this build cannot read must not silently vanish from the next save.
         stickers = try c.decodeIfPresent([SlidePostSticker].self, forKey: .stickers)
         // Strict as well (KRI-1138): a turn this build cannot read must not silently vanish from the next save.
+        layout = try c.decodeIfPresent(SlideLayout.self, forKey: .layout)
         tilt = try c.decodeIfPresent(SlidePostTilt.self, forKey: .tilt)
     }
     /// An empty list means the same as none, so a sticker that was added and removed again is not an unsaved change.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.text == rhs.text && lhs.lookPreset == rhs.lookPreset && lhs.texts == rhs.texts && lhs.framing == rhs.framing
-            && lhs.fit == rhs.fit && lhs.drawing == rhs.drawing && lhs.effectiveStickers == rhs.effectiveStickers && lhs.tilt == rhs.tilt
+            && lhs.fit == rhs.fit && lhs.drawing == rhs.drawing && lhs.effectiveStickers == rhs.effectiveStickers && lhs.tilt == rhs.tilt && lhs.layout == rhs.layout
     }
     /// Writes both shapes: `texts`, and the legacy `text` mirroring `texts[0]` (the server's own rule).
     func encode(to encoder: Encoder) throws {
@@ -214,6 +216,7 @@ struct SlidePostEdits: Codable, Equatable, Sendable {
         if let stickers { try c.encode(stickers, forKey: .stickers) }
         // And for the tilt (KRI-1138, protocol 28): a value sets it, `null` clears it, a missing key (a build below 28)
         // keeps what the server stored.
+        if let layout { try c.encode(layout, forKey: .layout) } else { try c.encodeNil(forKey: .layout) }
         if let tilt { try c.encode(tilt, forKey: .tilt) } else { try c.encodeNil(forKey: .tilt) }
     }
     /// What the editor shows: `texts`, or the legacy text lifted into one boxed element.
@@ -289,6 +292,50 @@ struct SlidePostSlide: Codable, Equatable, Identifiable, Sendable {
     var edits: SlidePostEdits? = nil
     enum CodingKeys: String, CodingKey { case id, kind, alt, edits; case assetID = "asset_id" }
 }
+struct SlideResearchSource: Identifiable {
+    struct Citation {
+        let originalText: String
+        let assetID: String
+        let sources: [ResearchCitation.Source]
+        let searchEntryHTML: String
+
+        init?(_ value: JSONValue?) {
+            guard let fields = value?.objectValue,
+                  let original = fields["original_text"]?.stringValue,
+                  let asset = fields["asset_id"]?.stringValue,
+                  let links = fields["sources"]?.arrayValue,
+                  let html = fields["search_entry_html"]?.stringValue else { return nil }
+            originalText = original
+            assetID = asset
+            searchEntryHTML = html
+            sources = links.compactMap { item in
+                guard let address = item.objectValue?["url"]?.stringValue,
+                      let url = ResearchCitation.publicURL(address) else { return nil }
+                let title = item.objectValue?["title"]?.stringValue ?? ""
+                return ResearchCitation.Source(title: title.isEmpty ? (url.host ?? address) : title, url: url)
+            }
+            if sources.isEmpty { return nil }
+        }
+    }
+
+    let id: String
+    let text: String
+    let citation: Citation
+    let matches: Bool
+}
+
+extension SlidePostDraft {
+    var researchSources: [SlideResearchSource] {
+        slides.flatMap { slide in
+            (slide.edits?.effectiveTexts ?? []).compactMap { text -> SlideResearchSource? in
+                guard let citation = SlideResearchSource.Citation(text.extra["research"]) else { return nil }
+                return SlideResearchSource(id: "\(slide.id)/\(text.id)", text: text.text, citation: citation,
+                    matches: text.text == citation.originalText && slide.assetID.caseInsensitiveCompare(citation.assetID) == .orderedSame)
+            }
+        }
+    }
+}
+
 struct SlidePostDraft: Codable, Equatable, Sendable {
     var schemaVersion: Int = 1
     var version: Int
@@ -365,6 +412,10 @@ struct SlidePostDraft: Codable, Equatable, Sendable {
                 }
             } else if let text = slide.edits?.text, text.content.isEmpty || text.content.count > 120 || !["top", "center", "bottom"].contains(text.position) {
                 return String(localized: "Slide text needs 1–120 characters and a top, center, or bottom position.")
+            }
+            if let layout = slide.edits?.layout,
+               slide.kind != "image" || !layout.valid(in: slides) {
+                return String(localized: "Choose a photo for each panel.")
             }
             if let look = slide.edits?.lookPreset, !Self.lookPresets.contains(look) { return String(localized: "Choose a supported look.") }
             if let drawing = slide.edits?.drawing, !drawing.isValid { return String(localized: "A drawing on one slide is too detailed. Clear it or draw less.") }
@@ -2244,6 +2295,12 @@ struct SlidePostRenderAcknowledgement {
         guard var value = draft, value.slides.count > 1 else { return }
         let coverID = value.slides[value.coverIndex].id
         value.slides.removeAll { $0.id == id }; value.coverIndex = value.slides.firstIndex { $0.id == coverID } ?? 0
+        let remaining = Set(value.slides.map(\.assetID))
+        for index in value.slides.indices {
+            if value.slides[index].edits?.layout?.panels.contains(where: { !remaining.contains($0.assetID) }) == true {
+                value.slides[index].edits?.layout = nil
+            }
+        }
         stageDraft(value)
         if selectedID == id { selectedID = value.slides.first?.id }
     }
@@ -2341,6 +2398,23 @@ struct SlidePostRenderAcknowledgement {
         var texts = edits.effectiveTexts
         guard texts.count < SlidePostEdits.maxTexts else { return nil }
         var element = SlidePostTextElement(text: text)
+        if let layout = edits.layout {
+            element.position = "custom"
+            element.xFrac = 0.5
+            element.maxWidthFrac = 0.86
+            element.fontFamily = texts.isEmpty ? "Instrument Serif Italic" : "DM Sans"
+            element.sizePx = texts.isEmpty ? 82 : 44
+            switch layout.kind {
+            case .feature:
+                element.yFrac = [0.64, 0.74, 0.82, 0.90][texts.count]
+                element.color = "#152C49"
+                element.shadowEnabled = false
+            case .triptych:
+                element.yFrac = [0.50, 0.58, 0.18, 0.82][texts.count]
+            case .pair:
+                element.yFrac = [0.25, 0.75, 0.35, 0.85][texts.count]
+            }
+        }
         element.extra[SlidePostTextElement.wrapLinesKey] = .bool(false)
         texts.append(element)
         edits.setTexts(texts)
@@ -2562,7 +2636,7 @@ struct SlidePostRenderAcknowledgement {
         guard var value = draft, let index = value.slides.firstIndex(where: { $0.id == slideID }),
               value.slides[index].kind == "image" else { return }
         var edits = value.slides[index].edits ?? SlidePostEdits()
-        guard edits.fit != fit else { return }
+        guard edits.layout == nil, edits.fit != fit else { return }
         edits.fit = fit
         value.slides[index].edits = edits
         stageDraft(value)
@@ -2573,7 +2647,7 @@ struct SlidePostRenderAcknowledgement {
         var changed = false
         for index in value.slides.indices where value.slides[index].kind == "image" {
             var edits = value.slides[index].edits ?? SlidePostEdits()
-            guard edits.fit != fit else { continue }
+            guard edits.layout == nil, edits.fit != fit else { continue }
             edits.fit = fit
             value.slides[index].edits = edits
             changed = true

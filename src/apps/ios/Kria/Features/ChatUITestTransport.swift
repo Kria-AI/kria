@@ -684,6 +684,7 @@ final class CreationChatFixture: @unchecked Sendable {
             // KRIA_SLIDE_POST_DRAWING (KRI-589): the Draw tool. The server only advertises it to protocol 7 builds.
             if ProcessInfo.processInfo.environment["KRIA_SLIDE_POST_DRAWING"] == "1" { capabilities["slide_post_drawing"] = true }
             // KRIA_SLIDE_POST_STICKERS (KRI-460): pasted pictures on slides. The server only advertises it to protocol 8 builds.
+            if ProcessInfo.processInfo.environment["KRIA_SLIDE_POST_LAYOUTS"] == "1" { capabilities["slide_post_layouts"] = true }
             if ProcessInfo.processInfo.environment["KRIA_SLIDE_POST_STICKERS"] == "1" { capabilities["slide_post_stickers"] = true }
             // KRIA_SLIDE_POST_TILT (KRI-1138): the Tilt tool. The server only advertises it to protocol 28 builds.
             if ProcessInfo.processInfo.environment["KRIA_SLIDE_POST_TILT"] == "1" { capabilities["slide_post_tilt"] = true }

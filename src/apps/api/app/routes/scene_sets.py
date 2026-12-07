@@ -124,8 +124,8 @@ async def _make(
         owner_id,
         set_id,
         scene_id,
-        choose_window=lambda item, taken: backend.choose_window(
-            owner_id=owner_id, item_id=item, taken=taken
+        choose_window=lambda item, taken, requested_s: backend.choose_window(
+            owner_id=owner_id, item_id=item, taken=taken, requested_s=requested_s
         ),
     )
     if done is not None:
@@ -286,6 +286,7 @@ async def undo_scene_change(
                 card_id=card_id,
                 from_operation_id=uuid.UUID(change["operation_id"]),
                 to_operation_id=uuid.UUID(change["from_operation_id"]),
+                restore_length_s=change.get("from_length_s"),
             )
         )
     except ChangeRefused as exc:

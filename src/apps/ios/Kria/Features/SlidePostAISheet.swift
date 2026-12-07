@@ -24,6 +24,38 @@ private struct SlidePostWrap: Layout {
     }
 }
 
+private struct SlideResearchSourcesView: View {
+    let rows: [SlideResearchSource]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(rows) { row in
+                    Section {
+                        Text(row.text).font(.headline)
+                        if !row.matches {
+                            Label("Text or footage changed. Recheck these sources.", systemImage: "info.circle")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            Text("Original: \(row.citation.originalText)").font(.subheadline)
+                        }
+                        ForEach(row.citation.sources) { source in
+                            Link(destination: source.url) { Label(source.title, systemImage: "arrow.up.right") }
+                        }
+                    }
+                }
+                ForEach(Array(Set(rows.map { $0.citation.searchEntryHTML })).sorted(), id: \.self) { html in
+                    Section("Search suggestions") {
+                        ResearchSearchAttribution(html: html).frame(height: 220)
+                    }
+                }
+            }
+            .navigationTitle("Sources")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+}
+
 /// The ONLY place the slide editor talks to Kria. The page keeps a single AI button (the editor's
 /// sparkles entry) that opens this sheet, and the sheet IS the video editor's Kria sheet: the same
 /// `ChatConversationScroll` + `ChatMessageRow` + `ThinkingRow` + `ChatComposer`, fed by the slide
@@ -36,12 +68,14 @@ struct SlidePostAISheet: View {
     let api: any KriaAPIClient
     let itemID: String?
     let chatEnabled: Bool
+    var layoutsEnabled = false
     let canRequestProposal: Bool
     let uploadGuidance: String?
     /// KRI-742: the server advertises `voice_dictation`.
     var dictationEnabled = false
     var reviewPicture: ((UUID, SlidePostPictureDirection, SlidePostPictureDirection.Target) -> Void)?
     @State private var dictation: DictationController?
+    @State private var showingSources = false
     @State private var prompt = ""
     @FocusState private var composerFocused: Bool
 
@@ -82,7 +116,19 @@ struct SlidePostAISheet: View {
             ))
             .accessibilityIdentifier("slidepost-ai-empty")
         }
+        if layoutsEnabled, session.selectedSlide?.kind == "image", session.proposal == nil, !session.isChatting {
+            SlideLayoutChoices(session: session)
+                .disabled(session.isBusy)
+        }
         ForEach(session.chat) { message in bubble(message) }
+        if let sources = session.draft?.researchSources, !sources.isEmpty {
+            Button { showingSources = true } label: {
+                Label("Sources", systemImage: "book")
+                    .frame(minHeight: 44)
+            }
+            .accessibilityIdentifier("slidepost-research-sources")
+            .sheet(isPresented: $showingSources) { SlideResearchSourcesView(rows: sources) }
+        }
         if (session.isProposing || session.proposal != nil), let request = session.proposalRequestText {
             ChatMessageRow(message: .init(id: "slidepost-proposal-request", role: .user, content: request))
         }

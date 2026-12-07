@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -509,7 +510,7 @@ def test_main_creator_prompt_flag_on_adds_open_vocabulary_clip_intents_section(
     assert "dish" in prompt
     assert "city" in prompt
     assert "dog" in prompt
-    assert "pub" not in prompt.casefold()
+    assert not re.search(r"\bpub\b", prompt.casefold())  # "public event" is unrelated.
     assert "talk to the camera" not in prompt.casefold()
 
 

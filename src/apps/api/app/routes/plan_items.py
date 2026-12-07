@@ -4934,6 +4934,18 @@ async def put_slide_post_draft(
     _validate_slide_ref_ownership(body.slides, owned_assets)
     _require_sticker_capable_client(body.slides, client_protocol)
     _require_tilt_capable_client(body.slides, client_protocol, current)
+    from app.services.client_protocol import EDITORIAL_LAYOUTS_PROTOCOL
+
+    existing_layout = any(s.edits and s.edits.layout for s in current.slides) if current else False
+    incoming_layout = any(s.edits and s.edits.layout for s in body.slides)
+    if (existing_layout or incoming_layout) and (client_protocol or 0) < EDITORIAL_LAYOUTS_PROTOCOL:
+        raise HTTPException(status_code=426, detail="Update Kria to edit this photo layout.")
+    if incoming_layout and not settings.editorial_layouts_for(user.id, client_protocol):
+        saved = {s.id: s.edits.layout for s in current.slides if s.edits} if current else {}
+        if any(
+            s.edits and s.edits.layout and s.edits.layout != saved.get(s.id) for s in body.slides
+        ):
+            raise HTTPException(status_code=403, detail="Photo layouts are unavailable.")
     platform_profile = coerce_platform_profile(_require_slide_post_profile(body.platform_profile))
     try:
         # Old clients omit `texts`; keep the stored rich text (KRI-299).
@@ -4963,6 +4975,7 @@ async def put_slide_post_draft(
         body.slides = merge_stored_edit_key(
             current, body.slides, "tilt", accept_incoming=settings.media_tilt_enabled
         )
+        body.slides = merge_stored_edit_key(current, body.slides, "layout", accept_incoming=True)
         await _validate_slide_stickers(item, user.id, current, body.slides, db)
         aspect = (
             body.aspect
@@ -5232,7 +5245,7 @@ def _backfill_slide_post_sizes(draft: SlidePostDraft, stored: SlidePostDraft) ->
         # Omitted keys (older app, web) mean "unchanged": backfill Fit and the
         # slide drawing (KRI-589) from the stored draft.
         fill: dict[str, object] = {}
-        for key in ("fit", "drawing", "stickers", "tilt"):
+        for key in ("fit", "drawing", "stickers", "tilt", "layout"):
             stored_value = getattr(old_edits, key) if old_edits is not None else None
             sent = ref.edits is not None and key in ref.edits.model_fields_set
             if not sent and stored_value is not None:
