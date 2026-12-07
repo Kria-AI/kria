@@ -578,7 +578,8 @@
         "src/apps/api/tests/pipeline/test_phone_caption_watermark_fixture.py",
         "src/apps/api/tests/kria/test_portable_text_layout.py",
         "src/apps/ios/Tests/KriaTests/CaptionWatermarkClearanceTests.swift",
-        "src/apps/ios/Tests/Fixtures/KRI548CaptionWatermark.json"
+        "src/apps/ios/Tests/Fixtures/KRI548CaptionWatermark.json",
+        "src/apps/api/tests/fixtures/kri1782_karaoke_fit.json"
       ]
     },
     {
