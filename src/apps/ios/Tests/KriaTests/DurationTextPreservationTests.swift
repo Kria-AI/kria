@@ -180,37 +180,22 @@ import KriaMediaEngine
         generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
         return try generator.copyCGImage(at: CMTime(seconds: seconds, preferredTimescale: 60_000), actualTime: nil)
     }
-    /// Reads each frame's text in one Vision pass. On the simulator an accurate pass costs
-    /// ~0.5 s on a full 1080x1920 frame and ~0.1 s on a small canvas, whatever it holds, so
-    /// each frame is cropped to its ink and the crops share one canvas, one tile per frame.
+    /// Reads each frame's text. On the simulator an accurate pass costs ~0.5 s on a full
+    /// 1080x1920 frame and ~0.1 s on a small image, whatever it holds, so each frame is
+    /// cropped to its ink first. Every crop gets a Vision pass of its own: on the iOS 27.2
+    /// simulator one pass over the preview and export crops stacked on one canvas read
+    /// "paper" as "daded" in the first and nothing in the second, though both frames drew
+    /// it correctly (KRI-1697).
     private func recognized(_ frames: CGImage...) throws -> [String] {
-        let tiles = try frames.map(inkCrop)
-        var spans: [Range<Int>?] = [], height = 0
-        for tile in tiles {
-            spans.append(tile.map { height..<height + $0.height })
-            if let tile { height += tile.height + 64 }
+        try frames.map { frame in
+            guard let crop = try inkCrop(frame) else { return "" }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate; request.usesLanguageCorrection = false
+            request.recognitionLanguages = ["en-US"]
+            try VNImageRequestHandler(cgImage: crop).perform([request])
+            return (request.results ?? []).map { $0.topCandidates(1).first?.string ?? "" }
+                .joined().lowercased().filter { !$0.isWhitespace }
         }
-        guard height > 0 else { return frames.map { _ in "" } }
-        let canvas = try XCTUnwrap(CGContext(data: nil, width: tiles.compactMap { $0?.width }.max() ?? 0, height: height,
-            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        canvas.setFillColor(gray: 0, alpha: 1); canvas.fill(CGRect(x: 0, y: 0, width: canvas.width, height: height))
-        for case let (tile?, span?) in zip(tiles, spans) {
-            canvas.draw(tile, in: CGRect(x: 0, y: height - span.upperBound, width: tile.width, height: tile.height))
-        }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate; request.usesLanguageCorrection = false
-        request.recognitionLanguages = ["en-US"]
-        try VNImageRequestHandler(cgImage: try XCTUnwrap(canvas.makeImage())).perform([request])
-        var readings = frames.map { _ in "" }
-        for line in request.results ?? [] {
-            let top = Double(height) * (1 - line.boundingBox.maxY), bottom = Double(height) * (1 - line.boundingBox.minY)
-            let index = try XCTUnwrap(spans.firstIndex { span in
-                span.map { Double($0.lowerBound) - 4 <= top && bottom <= Double($0.upperBound) + 4 } ?? false
-            }, "A recognized line must lie inside one frame's tile")
-            readings[index] += (line.topCandidates(1).first?.string ?? "").lowercased().filter { !$0.isWhitespace }
-        }
-        return readings
     }
     /// The bounding box of every non-black pixel, padded, so the crop holds everything the frame renders.
     private func inkCrop(_ image: CGImage) throws -> CGImage? {
