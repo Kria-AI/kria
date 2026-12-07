@@ -222,6 +222,10 @@ final class SceneChangeExportUITests: XCTestCase {
         XCTAssertTrue(waitFor(open, "enabled == true", timeout: 20))
         open.tap()
         XCTAssertTrue(element(app, "native-editor-preview").waitForExistence(timeout: 60), "Open lands in the editor")
+        XCTAssertTrue(element(app, "native-editor-scene-changes").waitForExistence(timeout: 15), "Open selects the placed scene")
+        XCTAssertFalse(app.buttons["visuals-scene-add"].exists, "A placed scene should not be added twice")
+        shot(app, "chat-scene-selected")
+        app.buttons["native-editor-visuals-done"].tap()
     }
 
     /// Save to Photos from the editor's export menu; the stub's evidence hook copies the file and the route it took.

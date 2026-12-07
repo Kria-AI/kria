@@ -94,13 +94,14 @@ final class OverlayChatUITests: XCTestCase {
     }
 
     /// A chat whose video is ready on this iPhone, so the editor can plan overlays from it.
-    private func launchReadyVideoChat(overlaySets: Bool, plansPicture: Bool = false, published: Bool = false) -> XCUIApplication {
+    private func launchReadyVideoChat(overlaySets: Bool, plansPicture: Bool = false, published: Bool = false, scenes: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat"]
         app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_CHAT_FIXTURE_MEDIA": "1", "KRIA_CHAT_PLAN_BLOCKS": "1",
                                  "KRIA_CHAT_DEVICE_RENDER": "ready", "KRIA_CHAT_PLAN_BLOCKS_DEVICE": "1", "KRIA_GENERATED_MEDIA": "1",
                                  "KRIA_CHAT_DEVICE_SYNC_FAILURE": "1", "KRIA_CHAT_EDITOR_OVERLAY_PLAN": "1", "UI_TEST_REDUCE_MOTION": "1"]
         if overlaySets { app.launchEnvironment["KRIA_CHAT_OVERLAY_SETS"] = "1" }
+        if scenes { app.launchEnvironment["KRIA_CHAT_SCENE_SETS"] = "1" }
         if plansPicture { app.launchEnvironment["KRIA_CHAT_OVERLAY_PLAN_PICTURE"] = planNonce }
         if published { app.launchEnvironment["KRIA_CHAT_DEVICE_PUBLISH_READY"] = "1" }
         app.launch()
@@ -121,6 +122,45 @@ final class OverlayChatUITests: XCTestCase {
         // A published video is the Ready result card; one still waiting for its sync only plays from this iPhone.
         XCTAssertTrue(app.buttons[published ? "Open editor" : "device-render-play"].waitForExistence(timeout: 60))
         return app
+    }
+
+    func testPreviewAnimatedOverlayBeforeAddingItInVisuals() throws {
+        continueAfterFailure = false
+        let app = launchReadyVideoChat(overlaySets: false, scenes: true)
+        app.buttons["workspace-mode-editor"].tap()
+        let visuals = app.buttons["native-editor-tool-visuals"]
+        XCTAssertTrue(visuals.waitForExistence(timeout: 30))
+        visuals.tap()
+        if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
+        let create = app.buttons["native-editor-generate-media"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        create.tap()
+        app.buttons["Animated scene"].tap()
+        let prompt = element(app, "visuals-scene-prompt")
+        let opened = prompt.waitForExistence(timeout: 6)
+        shot("Animated scene from Visuals")
+        XCTAssertTrue(opened, "Animated scene must keep its own prompt in Visuals")
+        prompt.tap()
+        prompt.typeText("Draw a rising sun")
+        app.buttons["visuals-scene-generate"].tap()
+        let add = app.buttons["visuals-scene-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 30))
+        shot("Preview before adding")
+        app.buttons["Close"].tap()
+        let saved = app.buttons["native-editor-add-visual-preview-scene"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 10), "Closing the preview keeps the scene available")
+        saved.tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        XCTAssertTrue(eventuallyEnabled(add))
+        add.tap()
+        XCTAssertTrue(app.buttons["visuals-reuse-at-time"].waitForExistence(timeout: 15))
+        shot("Placed scene selected in Visuals")
+        app.buttons["native-editor-visuals-done"].tap()
+        let undo = app.buttons["native-editor-undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        undo.tap()
+        visuals.tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 10), "Undo returns the scene to Available")
     }
 
     private func launchEditorChat(overlaySets: Bool) -> XCUIApplication {

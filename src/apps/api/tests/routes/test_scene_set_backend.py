@@ -623,3 +623,45 @@ def test_scene_duration_does_not_confuse_copy_or_cues_with_length(prompt, expect
     from app.services.scene_duration import requested_seconds
 
     assert requested_seconds(prompt) == expected
+
+
+@pytest.mark.parametrize("transparent", [True, False])
+async def test_visuals_generates_one_reusable_asset_without_placing_it(world, transparent):
+    from app.routes import scene_sets
+    from app.services.client_protocol import (
+        SCENE_ALPHA_PROTOCOL,
+        set_client_features,
+        set_client_protocol,
+    )
+    from tests.services.scene_harness import ink_renderer
+
+    set_client_protocol(SCENE_ALPHA_PROTOCOL)
+    set_client_features("sceneSets,sceneAlpha")
+    prompt = "Draw a sunrise" if transparent else "Draw a sunrise on a blue background"
+    answer = chain.scene_answer("Sunrise")
+    if transparent:
+        answer["scene"]["background"] = {"type": "transparent"}
+    else:
+        answer["background_request"] = "blue background"
+    world.replay.designs[prompt] = answer
+    body = scene_sets.ScenePreviewRequest(
+        item_id=world.item_id, client_event_id=uuid.uuid4(), prompt=prompt
+    )
+    before = chain.drafts(world)
+
+    async def preview(request=body):
+        return await chain.call(world, scene_sets.preview_scene, request)
+
+    assert (await preview()).state == "making"
+    assert (await preview()).state == "making"
+    assert chain.render_pending(world, render=ink_renderer() if transparent else None) == ["ready"]
+    ready = await preview()
+    assert ready.state == "ready"
+    assert ready.asset_id == chain.operations(world)[0].asset_id
+    assert (await preview()) == ready
+    assert world.replay.designed_prompts() == [prompt]
+    assert chain.drafts(world) == before
+    assert not chain.scene_cards(world)
+    with pytest.raises(HTTPException) as refused:
+        await preview(body.model_copy(update={"prompt": "Something different"}))
+    assert refused.value.status_code == 409
