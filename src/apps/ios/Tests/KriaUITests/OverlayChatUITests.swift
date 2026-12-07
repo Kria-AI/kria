@@ -146,6 +146,13 @@ final class OverlayChatUITests: XCTestCase {
         let add = app.buttons["visuals-scene-add"]
         XCTAssertTrue(add.waitForExistence(timeout: 30))
         shot("Preview before adding")
+        let start = app.sliders["Start time"]
+        start.adjust(toNormalizedSliderPosition: 1)
+        XCTAssertTrue(app.staticTexts["Choose a time with room for the whole animation."].waitForExistence(timeout: 8))
+        XCTAssertFalse(add.exists, "An animation cannot be cut off at the end of the video")
+        // The fixture runs for one second and the animation needs 0.8 seconds.
+        start.adjust(toNormalizedSliderPosition: 0.1)
+        XCTAssertTrue(add.waitForExistence(timeout: 15), "Moving earlier restores the preview")
         app.buttons["Close"].tap()
         let saved = app.buttons["native-editor-add-visual-preview-scene"]
         XCTAssertTrue(saved.waitForExistence(timeout: 10), "Closing the preview keeps the scene available")

@@ -249,6 +249,17 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         ("patch_slots",),
         fields=("source_audio_volume",),
     ),
+    "scene_preview_confirmation": _g(
+        "agent_unsupported",
+        "addScenePreview",
+        reason="Only the creator can confirm a preview on the phone. reuse_visual needs an "
+        "existing placement, and this scene is still in the library.",
+    ),
+    "scene_preview": _g(
+        "not_an_edit",
+        "buildScenePreview sceneAssetInLibrary",
+        reason="The phone plays a copy of the timeline until the creator taps Add to video.",
+    ),
     "montage_advisory_preview": _g(
         "not_an_edit",
         "buildMontageLayoutPreview canResizeMontageBoundary selectedSplitPanel",
