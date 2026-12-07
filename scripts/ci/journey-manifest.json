@@ -4673,6 +4673,9 @@
       "needs_native": true,
       "api_tests": "tests/kria/test_editor_capability_parity.py",
       "xctests": [
+        "KriaTests/ChatStagedHydratedProvenanceTests/testChangingSceneKeepsFiveMatchedPhotosAndTheirTimings",
+        "KriaTests/NativeOverlayCardStyleTests/testGeneratedVideoOverlayCanMoveResizeZoomAndRotateAfterReopening",
+        "KriaTests/SceneChangeTests/testLibraryNamesEachSceneVersionInCreationOrder",
         "KriaTests/SceneChangeTests/testAChangeIsReadAndAnUnreadableOneLeavesTheRowDrawn",
         "KriaTests/SceneChangeTests/testOnlyAPlacedReadySceneIsACard",
         "KriaTests/SceneChangeTests/testTheChangeBodyEncodesTheRoutesShape",
@@ -4691,7 +4694,7 @@
         "KriaTests/NativeEditorSessionTests/testANewlyPlacedSceneCardPlaysFromHerVisuals",
         "KriaUITests/SceneChatUITests/testEditPromptMakesANewVersionInTheSameCardAndUndoBringsTheEarlierSceneBack",
         "KriaUITests/SceneChatUITests/testTryAgainWhileAnotherChangeIsInFlightSaysSoAndThatChangeFinishesFirst",
-        "KriaUITests/SceneChatUITests/testEditWordsShowsATurkishRefusalAtItsWordAndAnEmptyWordIsRefusedToo",
+        "KriaUITests/SceneChatUITests/testEditWordsShowsATurkishRefusalThenSavesWithOneLineRemoved",
         "KriaUITests/SceneChatUITests/testWordsAnOlderSceneCannotEditSayWhyAndTryAgainStillWorks",
         "KriaUITests/SceneChatUITests/testAFailedChangeSaysWhyKeepsTheSceneAndAnotherCanStart",
         "KriaUITests/SceneChatUITests/testRelaunchingMidChangeFinishesThatChangeWithoutSendingAnother",

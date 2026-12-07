@@ -370,10 +370,21 @@ enum CreationMediaRole: String, Codable, CaseIterable, Sendable {
 struct CreationVisual: Codable, Sendable, Identifiable {
     var generationPrompt: String? = nil
     var generatedScene: Bool? = nil
+    var sceneVersion: Int? = nil
     var subject: String? = nil
     var userContext: String? = nil
 
+    fileprivate var sceneName: String {
+        for value in [userContext, subject] {
+            if let name = value?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+        }
+        return String(localized: "Scene")
+    }
+
     var displayName: String {
+        if generatedScene == true, let sceneVersion {
+            return "\(sceneName)_v\(sceneVersion)"
+        }
         if sourceFilename == "generated.png" {
             for value in [userContext, subject] {
                 if let name = value?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
@@ -428,6 +439,20 @@ struct CreationVisual: Codable, Sendable, Identifiable {
     }
 }
 struct CreationVisuals: Codable, Sendable {
+    // The API returns assets oldest first. Count before filtering out versions in use.
+    var versionedAssets: [CreationVisual] {
+        var versions: [String: Int] = [:]
+        return assets.map { asset in
+            guard asset.generatedScene == true else { return asset }
+            var scene = asset
+            let name = scene.sceneName
+            versions[name, default: 0] += 1
+            scene.sceneVersion = versions[name]
+            return scene
+        }
+    }
+
+
     let assets: [CreationVisual]
     let maxAssets: Int
     let occupiedAssets: Int?

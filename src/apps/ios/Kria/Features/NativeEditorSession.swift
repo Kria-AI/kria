@@ -7271,7 +7271,7 @@ enum EditorOpenIntent { case warm, open }
                 "pending": String(library.assets.filter { $0.status != "ready" }.count)
             ])
             #endif
-            visualLibrary = library.assets
+            visualLibrary = library.versionedAssets
             visualLibraryLimit = library.maxAssets
             var clock = visualPreparation
             clock.observe(library.assets, now: visualAutoRetryClock())
@@ -10849,6 +10849,45 @@ enum EditorOpenIntent { case warm, open }
             generation: cleanDocument.revision.baseGeneration)
     }
 
+    /// A regenerated scene is a file swap on the last server draft. Replaying the whole draft
+    /// against the saved render can treat the same unsaved card as two competing additions.
+    private func applyingVideoReplacement(_ target: ConvergeTarget, to local: EditorDocument) -> EditorDocument? {
+        guard !target.isNewVersion, target.stagedSections.contains(.mediaOverlays) else { return nil }
+        let previous = chatStagedDocument ?? target.base
+        guard target.stagedSections.subtracting([.mediaOverlays]).allSatisfy({
+            lanesEqual($0, previous, target.latest)
+        }) else { return nil }
+        let old = previous.mediaOverlays
+        let new = target.latest.mediaOverlays
+        guard old.count == new.count else { return nil }
+        let changed = old.indices.filter { old[$0] != new[$0] }
+        guard changed.count == 1, let index = changed.first else { return nil }
+        let from = old[index], to = new[index]
+        guard from.id == to.id, from.kind == "video", !from.isSceneSegment,
+              let path = from.raw["src_gcs_path"]?.stringValue,
+              let next = to.raw["src_gcs_path"]?.stringValue, next != path,
+              let slot = local.mediaOverlays.firstIndex(where: { $0.id == from.id }),
+              local.mediaOverlays[slot].raw["src_gcs_path"] == .string(path) else { return nil }
+
+        func swap(_ card: EditorTimedEffect) -> EditorTimedEffect {
+            var result = card
+            result.raw["src_gcs_path"] = .string(next)
+            result.raw["clip_trim_start_s"] = to.raw["clip_trim_start_s"]
+            if from.endS != to.endS {
+                result.endS = to.endS
+                result.raw["end_s"] = to.raw["end_s"]
+            }
+            return result
+        }
+        // Any other server-side edit, or a conflicting local retime, needs the normal merge.
+        guard swap(from) == to, from.endS == to.endS ||
+            (local.mediaOverlays[slot].startS == from.startS && local.mediaOverlays[slot].endS == from.endS)
+        else { return nil }
+        var result = local
+        result.mediaOverlays[slot] = swap(local.mediaOverlays[slot])
+        return result
+    }
+
     /// Always lands: the editor shows `target.latest` plus the creator's own edits that apply cleanly. The
     /// caller owns the staleness fence (`editorOperationIdentity` after its last await); this runs synchronously.
     /// True when the latest version replaced some of the creator's edits.
@@ -10864,7 +10903,9 @@ enum EditorOpenIntent { case warm, open }
         let target = local != nil && sameDestination ? withNarratedHydration(proposed) : proposed
         let before = document
         let converged: NativeEditorMerge.Converged
-        if replaysAssistant {
+        if sameDestination, let local, let updated = applyingVideoReplacement(target, to: local) {
+            converged = NativeEditorMerge.Converged(document: updated, undo: nil, replacedCreatorEdits: false)
+        } else if replaysAssistant {
             // Lane by lane: a lane the latest changed is the latest's (it may be a render of this very edit), and a
             // lane it left alone takes the AI's edit. No field-level merge, so nothing of the AI's half-survives.
             var replayed = target.latest
