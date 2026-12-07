@@ -655,6 +655,7 @@
     "I couldn't translate the captions into {language}, so there's no line in {language} under them.": "Altyazıların {language} çevirisini yapamadım, bu yüzden altlarında {language} satır yok.",
     "I couldn't turn that into a plan this time.": "Bu sefer bunu bir plana dönüştüremedim.",
     "I couldn't turn that request into a change to your draft. Try again.": "Bu isteği taslağında bir değişikliğe dönüştüremedim. Tekrar dene.",
+    "I couldn't verify this. Which name, place or date should I check?": "Bunu doğrulayamadım. Hangi adı, yeri veya tarihi araştırayım?",
     "I couldn't write a script from your clips right now. Ask me again, or record or import your own voiceover and I'll plan the edit around it.": "Şu anda kliplerinden bir metin yazamadım. Tekrar sor ya da kendi seslendirmeni kaydet veya içe aktar, düzenlemeyi ona göre planlayayım.",
     "I couldn't zoom into all of your recordings, so small text may stay small.": "Kayıtların hepsine yakınlaşamadım, küçük yazılar küçük kalabilir.",
     "I couldn't {action}: {why}.": "{action} mümkün olmadı: {why}.",

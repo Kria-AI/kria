@@ -1629,6 +1629,14 @@ enum CaptionDisplay: String, CaseIterable {
 
     var isMixed: Bool { self != .sentence && self != .word }
 
+    static func canRegroup(_ cues: [EditorCaptionCue], appearance: [String: JSONValue]) -> Bool {
+        let overrides = appearance["line_overrides"]?.objectValue ?? [:]
+        return cues.enumerated().contains { index, cue in
+            guard overrides[cue.id] == nil, let run = Run(index, cue) else { return false }
+            return run.cost <= 500 - cues.count
+        }
+    }
+
     func apply(to cues: inout [EditorCaptionCue], appearance: inout [String: JSONValue]) {
         let active = appearance["line_overrides"]?.objectValue ?? [:]
         let groups = active.filter { $0.value.objectValue?["scatter_group"]?.stringValue != nil }
@@ -1646,16 +1654,24 @@ enum CaptionDisplay: String, CaseIterable {
             let runs = selectRuns(lines, protected: protected)
             let result = lines.enumerated().flatMap { index, line -> [EditorCaptionCue] in
                 guard let run = runs[index] else { return [line] }
-                return run.pieces(line, build: layout[line.id + "-w1"] != nil)
+                return run.pieces(line, layout: layout)
             }
             guard result.count <= 500, Set(result.map(\.id)).count == result.count else { return }
             cues = result
             let ids = Set(cues.map(\.id))
-            layout = layout.filter { ids.contains($0.key) }
+            // A sparser rhythm may join a whole build back into one cue. Hide
+            // all its positions together, including the shared first id.
+            let missing = Set(layout.compactMap { id, spot in
+                ids.contains(id) ? nil : spot.objectValue?["scatter_group"]?.stringValue
+            })
+            let dormant = layout.filter { missing.contains($0.value.objectValue?["scatter_group"]?.stringValue ?? "") }
             if !layout.isEmpty || !active.isEmpty {
-                appearance["line_overrides"] = .object(layout.merging(ordinary) { _, edit in edit })
+                let visible = layout.filter { dormant[$0.key] == nil }
+                appearance["line_overrides"] = .object(visible.merging(ordinary) { _, edit in edit })
             }
-            if appearance["rhythm_layout"] != nil { appearance["rhythm_layout"] = .null }
+            if !dormant.isEmpty || appearance["rhythm_layout"] != nil {
+                appearance["rhythm_layout"] = dormant.isEmpty ? .null : .object(dormant)
+            }
             appearance["rhythm"] = .string(rawValue)
         } else {
             cues = lines
@@ -1717,10 +1733,15 @@ enum CaptionDisplay: String, CaseIterable {
         let gap = self == .steady ? 0.5 : 0.0
         for (index, cue) in cues.enumerated() {
             guard !protected.contains(cue.id), let run = Run(index, cue) else { continue }
-            if self != .alternating && !accents.contains(where: { near(cue.startS, cue.endS, $0, gap) }) {
+            // Leave a full phrase after a staggered highlight before another long run.
+            let longLine = cue.endS - cue.startS > 1.85 || run.words.count > 6
+            let followsAccent = index > 0 && protected.contains(cues[index - 1].id)
+            if self != .alternating && !(longLine && followsAccent)
+                && !accents.contains(where: { near(cue.startS, cue.endS, $0, gap) }) {
                 extras.append(run)
             }
-            if run.prefix == 0 && run.words.count <= 4 && !accents.contains(where: { near(cue.startS, cue.endS, $0, 1) }) {
+            if !longLine && run.words.count <= 4 && run.allSingles
+                && !accents.contains(where: { near(cue.startS, cue.endS, $0, 1) }) {
                 candidates.append(run)
             }
         }
@@ -1728,16 +1749,14 @@ enum CaptionDisplay: String, CaseIterable {
         var remaining = 500 - cues.count
         func add(_ run: Run, extra: Bool) {
             let cue = cues[run.index]
-            let cost = run.words.count - max(1, run.prefix)
-            let start = extra ? run.starts[run.prefix] : cue.startS
-            guard chosen[run.index] == nil, cost <= remaining,
-                  !chosen.keys.contains(where: { near(start, cue.endS, cues[$0], extra ? gap : 4) }) else { return }
+            guard chosen[run.index] == nil, run.cost <= remaining,
+                  !chosen.keys.contains(where: { near(cue.startS, cue.endS, cues[$0], extra ? gap : 4) }) else { return }
             chosen[run.index] = run
             chosen[run.index]?.extra = extra
-            remaining -= cost
+            remaining -= run.cost
         }
         for run in candidates.sorted(by: { $0.rank > $1.rank }) { add(run, extra: false) }
-        for run in extras.sorted(by: { $0.words.count - $0.prefix > $1.words.count - $1.prefix }) {
+        for run in extras.sorted(by: { $0.cost > $1.cost }) {
             add(run, extra: true)
         }
         return chosen
@@ -1747,14 +1766,15 @@ enum CaptionDisplay: String, CaseIterable {
         let index: Int
         let words: [JSONValue]
         let starts: [Double]
-        let prefix: Int
+        let offsets: [Int]
+        var cost: Int { offsets.count - 2 }
+        var allSingles: Bool { offsets.count == words.count + 1 }
         let rank: (Int, Int, Double)
         var extra = false
 
         init?(_ index: Int, _ cue: EditorCaptionCue) {
             let tokens = cue.text.split(whereSeparator: \.isWhitespace).map(String.init)
-            guard (2...6).contains(tokens.count), cue.id.count <= 154,
-                  (0.5...1.85).contains(cue.endS - cue.startS),
+            guard tokens.count >= 2, cue.id.count <= 154, cue.endS - cue.startS >= 0.5,
                   cue.raw["rhythm_source"]?.stringValue == nil, cue.raw["size_px"]?.numberValue == nil,
                   cue.raw["translation"]?.stringValue == nil, cue.raw["hidden_spans"]?.arrayValue?.isEmpty != false,
                   cue.raw["smart_keep_together"]?.arrayValue?.isEmpty != false, cue.raw["smart_word_ids"]?.arrayValue?.isEmpty != false,
@@ -1770,17 +1790,26 @@ enum CaptionDisplay: String, CaseIterable {
             }
             guard times[0] - cue.startS <= 0.08, cue.endS - previousEnd <= 0.4 else { return nil }
             let gaps = zip(times.dropFirst() + [cue.endS], times).map { $0 - $1 }
-            let prefix = (gaps.lastIndex(where: { !(0.195...0.85).contains($0) }) ?? -1) + 1
-            guard times.count - prefix >= 2, prefix == 0 || (prefix >= 2 && times[prefix] - cue.startS >= 0.30) else { return nil }
+            // Cut only on speech boundaries. A rushed ending stays with the
+            // preceding word, and a long hold stays inside a phrase.
+            var offsets = [0]
+            var groupStart = times[0]
+            for i in 1..<times.count {
+                guard times[i] - groupStart >= 0.195, cue.endS - times[i] >= 0.195,
+                      max(gaps[i - 1], gaps[i]) <= 0.85 else { continue }
+                offsets.append(i)
+                groupStart = times[i]
+            }
+            offsets.append(times.count)
+            guard zip(offsets, offsets.dropFirst()).filter({ $1 == $0 + 1 }).count >= 2 else { return nil }
             self.index = index
             self.words = words
             self.starts = times
-            self.prefix = prefix
+            self.offsets = offsets
             self.rank = (".!?,…".contains(cue.text.last ?? " ") ? 1 : 0, tokens.count >= 3 ? 1 : 0, gaps.min() ?? 0)
         }
 
-        func pieces(_ cue: EditorCaptionCue, build: Bool) -> [EditorCaptionCue] {
-            let offsets = [0] + Array(max(1, prefix)..<words.count) + [words.count]
+        func pieces(_ cue: EditorCaptionCue, layout: [String: JSONValue]) -> [EditorCaptionCue] {
             return (0..<(offsets.count - 1)).map { i in
                 var part = cue
                 let a = offsets[i], b = offsets[i + 1]
@@ -1792,7 +1821,7 @@ enum CaptionDisplay: String, CaseIterable {
                 part.text = slice.compactMap { $0.objectValue?["text"]?.stringValue }.joined(separator: " ")
                 part.startS = i == 0 ? cue.startS : starts[a]
                 part.endS = b == words.count ? cue.endS : starts[b]
-                if !build && (i > 0 || prefix == 0) {
+                if layout[part.id] == nil && b == a + 1 {
                     part.raw["size_px"] = .number(extra ? 72 : (b == words.count ? 92 : 78))
                 }
                 return part

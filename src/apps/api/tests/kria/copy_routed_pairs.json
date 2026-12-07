@@ -2,6 +2,11 @@
  "note": "KRI-1362/KRI-1408: (file, en, tr) pairs this branch adds (pairs) or stops saying (retired); see test_codemod_kept_every_en_tr_pair. KRI-1408 split sentences with English fragments into whole sentences per case, so German gets whole sentences.",
  "pairs": [
   [
+   "app/services/slide_post_research.py",
+   "I couldn't verify this. Which name, place or date should I check?",
+   "Bunu doğrulayamadım. Hangi adı, yeri veya tarihi araştırayım?"
+  ],
+  [
    "app/kria/planner.py",
    "Which picture would you like to change first?",
    "Önce hangi görseli değiştirmek istersin?"

@@ -525,17 +525,21 @@ enum NativeEditorUITestFixtures {
     /// One 4 s cut by default; `clipCount` more of the same cut make the video longer and change nothing else.
     static func captionVisuals(clipCount: Int) -> EditorDraft {
         var cue: [String: JSONValue] = ["id": .string("cue-paper"), "text": .string("One more game!"), "start_s": .number(0), "end_s": .number(2)]
-        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-timed-words") {
-            cue["end_s"] = .number(1.5)
+        let savedFrequent = ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-saved-frequent")
+        var meta: [String: JSONValue] = ["enabled": .bool(true), "style": .string("sentence")]
+        if savedFrequent { meta["appearance"] = .object(["rhythm": .string("frequent")]) }
+        if savedFrequent || ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-timed-words") {
+            let step = savedFrequent ? 0.8 : 0.5
+            cue["end_s"] = .number(3 * step)
             cue["words"] = .array(["One", "more", "game!"].enumerated().map { index, text in
-                .object(["text": .string(text), "start_s": .number(Double(index) / 2), "end_s": .number(Double(index + 1) / 2)])
+                .object(["text": .string(text), "start_s": .number(Double(index) * step), "end_s": .number(Double(index + 1) * step)])
             })
         }
         let clips = (0..<clipCount).map { clip($0, start: Double($0) * 4, duration: 4) }
         return draft(clips: clips, text: [], captions: true, music: false, sections: [
             "timeline_slots": slots(for: clips),
             "caption_cues": .array([.object(cue)]),
-            "caption_meta": .object(["enabled": .bool(true), "style": .string("sentence")]),
+            "caption_meta": .object(meta),
             "visual_blocks": .array([.object(["id": .string("paper-media"), "kind": .string("media"),
                 "version": .number(1), "start_s": .number(1), "end_s": .number(3), "media_kind": .string("video"),
                 "asset_id": .string("fixture"), "src_gcs_path": .string("fixture.mp4"), "source_duration_s": .number(4),
@@ -1480,12 +1484,13 @@ enum NativeEditorUITestCommitTransport {
 
     private final class FailOnce: @unchecked Sendable {
         private let lock = NSLock()
-        private var failed = false
+        private var callsBeforeFailure: Int
+        init(afterSuccessfulCalls count: Int = 0) { callsBeforeFailure = count }
+
         func takeFailure() -> Bool {
             lock.lock(); defer { lock.unlock() }
-            if failed { return false }
-            failed = true
-            return true
+            defer { callsBeforeFailure -= 1 }
+            return callsBeforeFailure == 0
         }
     }
 
@@ -1531,7 +1536,8 @@ enum NativeEditorUITestCommitTransport {
     }
 
     private final class CommitURLProtocol: URLProtocol, @unchecked Sendable {
-        static let capabilityFailures = FailOnce()
+        // Visuals preloads picture capabilities. Fail the generator's check, then allow its retry.
+        static let capabilityFailures = FailOnce(afterSuccessfulCalls: 1)
         static let setPictureFailures = FailOnce()
         static let registrationGate = RegistrationGate()
         private let responseLock = NSRecursiveLock()
@@ -1610,7 +1616,6 @@ enum NativeEditorUITestCommitTransport {
                     "source_id": .string(NativeEditorUITestCommitTransport.splitImportMediaID), "retryable": .bool(true)
                 ]))
             } else if url.path.hasSuffix("/capabilities"), ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-overlays") {
-                // KRIA_OVERLAY_CAPABILITY_FAIL_ONCE: the first account check of this launch fails, the retry succeeds.
                 if ProcessInfo.processInfo.environment["KRIA_OVERLAY_CAPABILITY_FAIL_ONCE"] == "1", Self.capabilityFailures.takeFailure() {
                     client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
                     return

@@ -854,8 +854,8 @@ enum CaptionGuides {
         if !document.captionCues.isEmpty && document.captionMeta["enabled"] != .bool(false) {
             let meta = document.captionMeta
             let talkingCaptionFrame = document.editFormat == "subtitled" || deviceCaptions
-            let captionFont = ["Inter": "Inter-Bold", "Fraunces": "Fraunces-Bold", "Space Grotesk": "SpaceGrotesk-Bold"]
-            let family = meta["font"]?.stringValue ?? "TikTok Sans"
+            let captionFont = Self.captionFont
+            let family = meta["font"]?.stringValue ?? Self.defaultCaptionFont
             // KRI-1192: like the cloud's `glyph_safe_overlays`, each requested family draws in ONE face that covers
             // the union of its cues' texts (`NativeGlyphFallback`: Greek, Cyrillic, Hangul and Arabic go to a
             // covering script face), so no letter borrows a system face and the face never flips cue by cue.
@@ -1572,6 +1572,92 @@ enum CaptionGuides {
     static func captionPhases(_ value: JSONValue?) -> TextAnimationPhases? {
         guard let object = value?.objectValue, let data = try? JSONEncoder().encode(object) else { return nil }
         return (try? JSONDecoder().decode(TextAnimationPhases.self, from: data))?.canonical
+    }
+
+    private static let defaultCaptionFont = "TikTok Sans"
+    private static let captionFont = ["Inter": "Inter-Bold", "Fraunces": "Fraunces-Bold", "Space Grotesk": "SpaceGrotesk-Bold"]
+
+    /// Older edits have speech timing but no frame analysis for placement.
+    /// Alternate between safe upper and lower bands and skip occupied shots.
+    func placeFrequentCaptions(in document: inout EditorDocument) {
+        let meta = document.captionMeta
+        var appearance = meta["appearance"]?.objectValue ?? [:]
+        var spots = appearance["line_overrides"]?.objectValue ?? [:]
+        guard appearance["highlight_spoken_word"] != .bool(true),
+              (appearance["alignment"]?.stringValue ?? "center") == "center",
+              appearance["rhythm_layout"]?.objectValue?.isEmpty != false,
+              !spots.values.contains(where: { $0.objectValue?["scatter_group"]?.stringValue != nil }) else { return }
+
+        let cues = document.captionCues
+        let canvas = Self.canvas(for: document)
+        let family = meta["font"]?.stringValue ?? Self.defaultCaptionFont
+        let face = glyphFallback.family(family, for: cues.map(\.text).joined(separator: " "))
+        guard let font = try? resolveFont(Self.captionFont[face] ?? face) else { return }
+        let style = AuthoredTextLayout.Style(fontAssetID: face, color: .init(red: 1, green: 1, blue: 1, alpha: 1),
+                                             fontVariations: fontInstances[face] ?? [:])
+        let width = Double(canvas.width), height = Double(canvas.height)
+        let maxWidth = min(0.66, appearance["max_width_frac"]?.numberValue ?? 0.68)
+        let safe = NativeTextBlockGeometry.safeRect
+        let baseline = appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? 0.72
+        var nextStart = 0.0
+        var reverse = false
+        for (index, first) in cues.enumerated() {
+            guard first.startS >= nextStart, first.raw["rhythm_source"] == .string(first.id) else { continue }
+            let run = cues[index...].prefix(while: { $0.raw["rhythm_source"] == .string(first.id) })
+            guard run.allSatisfy({ spots[$0.id] == nil && $0.raw["font_family"]?.stringValue == nil }) else { continue }
+            // Prefer a complete short phrase or a two-word lead-in. Leave quick
+            // multi-word pieces and the rest of a long sentence in the normal lane.
+            var group = Array(run.prefix(4).prefix(while: { $0.raw["words"]?.arrayValue?.count == 1 }))
+            guard group.count >= 2 else { continue }
+            if run.count > 4 && group.count == 4 {
+                group = Array(group.prefix(2))
+            }
+            guard let last = group.last, last.endS - first.startS <= 4, last.endS - last.startS >= 0.3 else { continue }
+            func overlaps(_ start: Double, _ end: Double) -> Bool { start < last.endS && end > first.startS }
+            guard !document.textElements.contains(where: { !$0.isCaption && overlaps($0.startS, $0.endS) }),
+                  !document.mediaOverlays.contains(where: { overlaps($0.startS, $0.endS) }),
+                  !document.visualBlocks.contains(where: { overlaps($0.startS, $0.endS) }),
+                  !document.motionScenes.contains(where: { overlaps($0.startS, $0.endS) }) else { continue }
+
+            // Match scattered_captions._compact_block. Measure each word in the
+            // actual face and reserve the whole stack before placing any of it.
+            // Give a figure or name priority. Avoid enlarging a trailing connector.
+            let number = group.firstIndex { $0.text.first?.isNumber == true }
+            let name = group.indices.last { group[$0].text.first?.isUppercase == true && $0 > 0 }
+            let focus = number ?? name ?? group.lastIndex { $0.text.filter(\.isLetter).count > 2 } ?? group.count - 1
+            var rows: [(size: Double, x: Double, offset: Double)] = []
+            for (i, word) in group.enumerated() {
+                guard let measured = try? AuthoredTextLayout.lineWidth(word.text, style: style, fontURL: font, size: 100),
+                      measured > 0 else { break }
+                let target = i == focus ? 122.0 : 70.0
+                let size = min(target, floor(100 * width * maxWidth / measured))
+                guard size >= 46 else { break }
+                let half = measured * size / (200 * width) + 0.018
+                let center = (i.isMultiple(of: 2) == reverse) ? 0.61 : 0.37
+                let x = min(safe.maxX - half, max(safe.minX + half, center))
+                let offset = rows.last.map { $0.offset + 0.55 * ($0.size + size) / height + 0.012 } ?? 0
+                rows.append((size, x, offset))
+            }
+            guard rows.count == group.count, let top = rows.first, let bottom = rows.last else { continue }
+            let low = safe.minY + 0.65 * top.size / height
+            let high = safe.maxY - 0.65 * bottom.size / height - bottom.offset
+            guard low <= high else { continue }
+            let oppositeBand = baseline > 0.5 ? 0.23 : 0.68
+            let centerY = reverse ? oppositeBand : baseline
+            let y = max(low, min(high, centerY - bottom.offset / 2))
+            for (i, row) in rows.enumerated() {
+                spots[group[i].id] = .object(["scatter_group": .string(first.id), "size_px": .number(row.size),
+                    "position_x_frac": .number(row.x), "position_y_frac": .number(y + row.offset)])
+                document.captionCues[index + i].raw["size_px"] = nil
+            }
+            // Give the viewer at least five seconds of ordinary speech between accents.
+            nextStart = last.endS + 5
+            reverse.toggle()
+        }
+        if nextStart > 0 {
+            appearance["line_overrides"] = .object(spots)
+            document.captionMeta["appearance"] = .object(appearance)
+        }
     }
 
     /// Mirror the server constants `_CAPTION_BOX_PAD_X_EM`, `_CAPTION_BOX_PAD_Y_EM`, `_CAPTION_BOX_RADIUS_EM` and
