@@ -10,7 +10,9 @@ from this module:
     `CaptionLineFitTests`;
   - ``documents``: whole Talking caption edits (canvas, alignment, box width, font, size, word
     times) and the caption layers this compiler draws for them, checked by the app's
-    `OneLineCaptionParityTests`, which compiles the same edit with the preview compiler.
+    `OneLineCaptionParityTests`, which compiles the same edit with the preview compiler; and
+    ``kri1570_layers``: the same edits as an app build from before KRI-1778 gets them (the
+    KRI-1570 rule its editor previews), pinned from main before this change.
 
 Ways this can fail, written before the code:
    1. a cue wider than its box at the chosen size is drawn on two or more rows;
@@ -28,6 +30,17 @@ Ways this can fail, written before the code:
    9. a box dragged off-centre keeps its full width and runs past the frame edge;
   10. the preview and the saved video split a cue differently;
   11. a landscape or square canvas is fitted with portrait numbers.
+
+The build gate (Tadic, #prs 2026-12-07: an older build previews the KRI-1570 rule, so it must
+not be saved the new pieces). Ways it can fail, written before the code:
+  12. an older build (a protocol below `CAPTION_PIECES_PROTOCOL`, a build of that number that
+      does not name `captionPieces`, or no build at all) gets the new pieces, so its shrunk-cue
+      preview and the saved video disagree;
+  13. the KRI-1570 output for an older build changes at all;
+  14. a build that previews pieces gets the KRI-1570 rule, so they disagree the other way;
+  15. a worker acting for a build (the first Talking plan, a chat edit's Save) cannot tell which
+      build it is for and groups for the wrong one;
+  16. the gate leaks: a bound build outlives its block, or one request's build reaches the next.
 
 Regenerate after a deliberate rule change, on macOS::
 
@@ -221,17 +234,38 @@ def _document_cases() -> list[dict[str, Any]]:
     return cases
 
 
-def _compiled_layers(case: dict[str, Any]) -> list[Any]:
-    from app.pipeline.phone_captions import caption_look_from_variant, compile_caption_layers
+def _new_build() -> tuple[int, tuple[str, ...]]:
+    from app.services.client_protocol import CAPTION_PIECES_FEATURE, CAPTION_PIECES_PROTOCOL
 
-    return compile_caption_layers(
-        case["cues"],
-        canvas_width=case["canvas"]["width"],
-        canvas_height=case["canvas"]["height"],
-        style="sentence",
-        look=caption_look_from_variant(_variant(case)),
-        single_line=True,
+    return CAPTION_PIECES_PROTOCOL, (CAPTION_PIECES_FEATURE,)
+
+
+def _old_build() -> tuple[int, tuple[str, ...]]:
+    protocol, features = _new_build()
+    return protocol - 1, features
+
+
+def _compiled_layers(
+    case: dict[str, Any], build: tuple[int | None, tuple[str, ...]] | None = None
+) -> list[Any]:
+    """The caption layers saved for ``case``, for the app build ``build`` (default: one that
+    previews one-row pieces; ``None`` protocol: no build)."""
+    from app.pipeline.phone_captions import (
+        caption_look_from_variant,
+        caption_preview_build,
+        compile_caption_layers,
     )
+
+    protocol, features = build if build is not None else _new_build()
+    with caption_preview_build(protocol, features):
+        return compile_caption_layers(
+            case["cues"],
+            canvas_width=case["canvas"]["width"],
+            canvas_height=case["canvas"]["height"],
+            style="sentence",
+            look=caption_look_from_variant(_variant(case)),
+            single_line=True,
+        )
 
 
 def _layer_summary(layer: Any) -> dict[str, Any]:
@@ -261,7 +295,13 @@ def build_fixture() -> dict[str, Any]:
             }
         )
     documents = [
-        {**case, "layers": [_layer_summary(layer) for layer in _compiled_layers(case)]}
+        {
+            **case,
+            "layers": [_layer_summary(layer) for layer in _compiled_layers(case)],
+            "kri1570_layers": [
+                _layer_summary(layer) for layer in _compiled_layers(case, _old_build())
+            ],
+        }
         for case in _document_cases()
     ]
     return {
@@ -411,6 +451,202 @@ def test_fixture_matches_the_caption_compiler(fresh: dict[str, Any]) -> None:
     if sys.platform == shared["generated_on"]:
         assert shared["pieces"] == fresh["pieces"]
         assert shared["documents"] == fresh["documents"]
+
+
+# --- The build gate (12)-(16) ------------------------------------------------------------------
+
+
+def _letters(layers: list[dict[str, Any]]) -> str:
+    return "".join(" ".join(layer["text"] for layer in layers).split())
+
+
+@pytest.mark.parametrize("case", _document_cases(), ids=lambda case: case["name"])
+def test_an_older_build_is_saved_todays_captions_unchanged(case: dict[str, Any]) -> None:
+    """(12), (13): a build before `CAPTION_PIECES_PROTOCOL`, a build of that number that does not
+    name `captionPieces` (another branch's), and no build at all are all saved the KRI-1570
+    layers, exactly as main drew them before this change (`kri1570_layers`, pinned on the
+    platform that generated the fixture; the words everywhere)."""
+    shared = json.loads(FIXTURE.read_text())
+    pinned = {doc["name"]: doc for doc in shared["documents"]}[case["name"]]["kri1570_layers"]
+    protocol, _features = _new_build()
+    for build in (_old_build(), (protocol, ("sceneSets",)), (None, ())):
+        got = [_layer_summary(layer) for layer in _compiled_layers(case, build)]
+        assert _letters(got) == _letters(pinned), (case["name"], build)
+        assert all(layer["rows"] == 1 for layer in got), (case["name"], build)
+        if sys.platform == shared["generated_on"]:
+            assert got == pinned, (case["name"], build)
+
+
+def test_the_two_rules_differ_on_these_edits() -> None:
+    """Negative control for (12)-(14): on most of these edits the KRI-1570 layers and the pieces
+    differ (the old rule shrinks a whole cue, the new one keeps the size), so a gate that always
+    picks one rule fails the test above or the saved-video test."""
+    cases = _document_cases()
+    differ = [
+        case["name"]
+        for case in cases
+        if [_layer_summary(x) for x in _compiled_layers(case)]
+        != [_layer_summary(x) for x in _compiled_layers(case, _old_build())]
+    ]
+    assert len(differ) >= len(cases) - 2, differ
+    # The old rule's signature: one shrunk size for the whole long English cue.
+    case = next(c for c in cases if c["name"] == "portrait-tiktok-120-center")
+    old = [x for x in _compiled_layers(case, _old_build()) if 3.0 <= x.start < 9.0]
+    new = [x for x in _compiled_layers(case) if 3.0 <= x.start < 9.0]
+    assert len({x.runs[0].font_size for x in old}) == 1 and old[0].runs[0].font_size < 120
+    assert all(x.runs[0].font_size == 120 for x in new if len(x.runs) > 1)
+
+
+def test_only_a_build_that_previews_pieces_gets_them() -> None:
+    """(12), (14), (16) as the request middleware records the calling build
+    (`X-Kria-Client-Protocol` / `X-Kria-Client-Features`), and a worker's bound build."""
+    from app.pipeline.phone_captions import caption_preview_build, one_row_caption_pieces
+    from app.services.client_protocol import (
+        clear_request_context,
+        set_client_features,
+        set_client_protocol,
+    )
+
+    protocol, (feature,) = _new_build()
+    assert one_row_caption_pieces() is False, "a worker acting for no build: KRI-1570"
+    for header_protocol, header_features, expected in [
+        (None, None, False),  # no app build (the web, a script)
+        (protocol - 1, feature, False),  # an older build
+        (protocol, "sceneSets,sceneAlpha", False),  # the same number from another branch
+        (protocol, f"sceneSets,{feature}", True),
+        (protocol + 7, feature, True),
+    ]:
+        set_client_protocol(header_protocol)
+        set_client_features(header_features)
+        try:
+            assert one_row_caption_pieces() is expected, (header_protocol, header_features)
+            # A worker's bound build decides inside its block, and only there.
+            with caption_preview_build(protocol - 1, [feature]):
+                assert one_row_caption_pieces() is False
+            with caption_preview_build(protocol, [feature]):
+                assert one_row_caption_pieces() is True
+            assert one_row_caption_pieces() is expected
+        finally:
+            clear_request_context()
+    assert one_row_caption_pieces() is False, "one request's build must not reach the next"
+
+
+def test_a_talking_save_is_grouped_as_the_calling_build_previews_it(monkeypatch) -> None:
+    """(12)-(14) through the editor's Save (`prepare_editor_commit` -> the phone Talking recipe):
+    an older build is saved one shrunk size per cue, a build that previews pieces is saved
+    pieces at the chosen size."""
+    from app.services.client_protocol import (
+        clear_request_context,
+        set_client_features,
+        set_client_protocol,
+    )
+    from app.services.device_render import device_status
+    from tests.routes.test_phone_subtitled_editor_commit import phone_job, save
+
+    protocol, (feature,) = _new_build()
+    cue = {"text": _EN, "start_s": 0.0, "end_s": 6.0}
+    saved: dict[str, list[Any]] = {}
+    for name, header in {
+        "older": (protocol - 1, feature),
+        "same-number-other-branch": (protocol, "sceneSets"),
+        "pieces": (protocol, feature),
+    }.items():
+        job = phone_job(monkeypatch)
+        set_client_protocol(header[0])
+        set_client_features(header[1])
+        try:
+            save(job, caption_cues=[cue])
+        finally:
+            clear_request_context()
+        layers = device_status(job, "subtitled").request.recipe.text_layers
+        saved[name] = [x for x in layers if x.id.startswith("caption")]
+        texts = " ".join(" ".join(run.text for run in x.runs) for x in saved[name])
+        assert texts.split() == _EN.split(), name
+        assert all(len({round(r.baseline_y, 2) for r in x.runs}) == 1 for x in saved[name]), name
+    summary = {
+        name: [(" ".join(r.text for r in x.runs), x.runs[0].font_size) for x in layers]
+        for name, layers in saved.items()
+    }
+    assert summary["older"] == summary["same-number-other-branch"]
+    old_sizes = {size for _text, size in summary["older"]}
+    assert len(old_sizes) == 1, "KRI-1570: one size for the whole cue"
+    chosen = max(size for _text, size in summary["pieces"])
+    assert old_sizes.pop() < chosen, "the old rule shrinks the cue; the negative control"
+    assert all(size == chosen for text, size in summary["pieces"] if " " in text)
+    assert len(summary["pieces"]) > len(summary["older"])
+
+
+@pytest.mark.parametrize(
+    ("stamp", "expected"),
+    [
+        ({}, False),
+        ({"creator_client_protocol": "old", "creator_client_features": ["captionPieces"]}, False),
+        ({"creator_client_protocol": "new", "creator_client_features": ["sceneSets"]}, False),
+        ({"creator_client_protocol": "new", "creator_client_features": ["captionPieces"]}, True),
+    ],
+    ids=["unstamped", "older-build", "other-branch", "pieces-build"],
+)
+def test_the_first_talking_plan_is_grouped_for_the_approving_build(
+    monkeypatch, stamp: dict[str, Any], expected: bool
+) -> None:
+    """(15), (16): the phone Talking job runs for the build stamped on the Job when it was
+    approved (`creator_client_protocol` / `creator_client_features`), through the real dispatch."""
+    from app.pipeline.phone_captions import one_row_caption_pieces
+    from app.tasks import generative_build as gb
+    from tests.tasks.test_route_shadow_dispatch import _phone
+
+    protocol, _features = _new_build()
+    numbers = {"old": protocol - 1, "new": protocol}
+    harness = _phone(monkeypatch, edit_format="subtitled", clips=1)
+    harness.job.all_candidates.update(
+        {
+            key: numbers.get(value, value) if isinstance(value, str) else value
+            for key, value in stamp.items()
+        }
+    )
+    seen: list[bool] = []
+    monkeypatch.setattr(
+        gb, "_run_phone_subtitled_job", lambda *_a, **_k: seen.append(one_row_caption_pieces())
+    )
+    harness.run()
+    assert seen == [expected]
+    assert one_row_caption_pieces() is False
+
+
+def test_a_chat_edit_save_is_grouped_for_the_approving_build() -> None:
+    """(15): a chat edit is saved by the approval worker (`_claim_approval_dispatch`), which has
+    no request: its `prepare_editor_commit` runs inside `caption_preview_build` bound to the build
+    recorded on the approval. (The approval runs themselves are Postgres tests, run in CI.)"""
+    import ast
+    import inspect
+    import textwrap
+
+    from app.tasks import kria_runtime
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(kria_runtime._claim_approval_dispatch)))
+
+    def named(node: ast.AST, name: str) -> bool:
+        return isinstance(node, ast.Call) and getattr(node.func, "id", None) == name
+
+    saves = [node for node in ast.walk(tree) if named(node, "prepare_editor_commit")]
+    bound = [
+        item.context_expr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.With)
+        for item in node.items
+        if named(item.context_expr, "caption_preview_build")
+    ]
+    assert saves and bound
+    inside = {
+        id(node)
+        for block in ast.walk(tree)
+        if isinstance(block, ast.With)
+        and any(named(item.context_expr, "caption_preview_build") for item in block.items)
+        for node in ast.walk(block)
+    }
+    assert all(id(call) in inside for call in saves)
+    source = ast.unparse(bound[0])
+    assert "APPROVAL_CLIENT_PROTOCOL_FIELD" in source and "APPROVAL_CLIENT_FEATURES_FIELD" in source
 
 
 if __name__ == "__main__":  # pragma: no cover - regeneration entry point

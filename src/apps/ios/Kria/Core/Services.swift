@@ -1535,7 +1535,9 @@ enum KriaClientProtocolContract {
     /// 71 (KRI-1763): offers real photos for a plan row that carries `photo_subject`.
     /// 72 composites transparent scenes from synchronized color and mask tracks.
     /// 73 supports editorial layout choices, mixed caption rhythms and multi-panel slides.
-    static let version = 73
+    /// 74 (KRI-1778): previews a Talking caption in one-row pieces at the creator's size (`CaptionLineFit`), so the server
+    /// saves the same pieces (a build that also names `captionPieces`); older builds keep the whole cue shrunk to fit.
+    static let version = 74
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
@@ -1543,8 +1545,9 @@ enum KriaClientProtocolContract {
     /// `sceneSets` (KRI-1711) is the chat card, not a renderer: the server sends `scene_set` events only to a build naming it.
     /// `sceneSegments` (KRI-1737): this editor previews a take paused for a scene and locks the scene's row, so the server
     /// may place a scene as its own part of the video.
+    /// `captionPieces` (KRI-1778): this editor previews Talking captions in one-row pieces, so the server saves them so too.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
-                                     "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop"]
+                                     "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop", "captionPieces"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }

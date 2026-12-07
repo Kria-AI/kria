@@ -39,7 +39,9 @@ the cloud burn carries no mark and never calls this module.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -761,7 +763,9 @@ def compile_caption_layers(
             and resolved_look.highlight_spoken_word is not None
         )
     ):
-        prepared = _fit_single_line_cues(prepared, resolved_look, canvas=canvas)
+        # KRI-1778: the saved video groups a cue as the app build that previews it does.
+        fit = _fit_single_line_cues if one_row_caption_pieces() else _fit_kri1570_single_line_cues
+        prepared = fit(prepared, resolved_look, canvas=canvas)
     if len(prepared) > MAX_CAPTION_LAYERS:
         raise UnsupportedPhonePlan(
             f"{len(prepared)} caption cues would exceed the phone recipe's "
@@ -2052,6 +2056,65 @@ def caption_font_assets(layers: list[PortableTextLayer]) -> dict[str, RenderAsse
     return assets
 
 
+# --- Which one-row rule (KRI-1778) ---------------------------------------------
+#
+# The iPhone editor previews a Talking caption with its own copy of the one-row rule
+# (`NativeEditorRenderCompiler.captionParts`). A build from before KRI-1778 previews the
+# KRI-1570 rule (words grouped at 44 px, then the whole cue shrunk to fit), so the saved video
+# keeps that rule for it, byte for byte (`_fit_kri1570_single_line_cues`). A build that declares
+# `CAPTION_PIECES_PROTOCOL` and names `captionPieces` previews `single_line_pieces` and gets
+# them (Tadic, #prs 2026-12-07). The build is the one this compile is for: a worker acting for
+# an app build binds it with `caption_preview_build` (the first Talking plan: the approving
+# build stamped on the Job; a chat edit: the approving build on its approval), and an HTTP
+# request is the calling build (`X-Kria-Client-Protocol` / `X-Kria-Client-Features`). No build
+# (scripts, other workers, the web): the KRI-1570 rule, as before.
+
+_CAPTION_PREVIEW_BUILD: ContextVar[tuple[int | None, frozenset[str]] | None] = ContextVar(
+    "kria_caption_preview_build", default=None
+)
+
+
+@contextmanager
+def caption_preview_build(protocol: int | None, features: object = ()) -> Iterator[None]:
+    """Group one-row captions, inside this block, for the app build ``protocol`` that names
+    ``features`` (a stored list or the header's comma-separated value)."""
+    from app.services.client_protocol import parse_client_features
+
+    token = _CAPTION_PREVIEW_BUILD.set((protocol, parse_client_features(features)))
+    try:
+        yield
+    finally:
+        _CAPTION_PREVIEW_BUILD.reset(token)
+
+
+def caption_pieces_for(protocol: int | None, features: frozenset[str]) -> bool:
+    """Does the app build ``protocol`` naming ``features`` preview one-row caption pieces?"""
+    from app.services.client_protocol import CAPTION_PIECES_FEATURE, CAPTION_PIECES_PROTOCOL
+
+    return bool(
+        isinstance(protocol, int)
+        and not isinstance(protocol, bool)
+        and protocol >= CAPTION_PIECES_PROTOCOL
+        and CAPTION_PIECES_FEATURE in features
+    )
+
+
+def one_row_caption_pieces() -> bool:
+    """Does a one-row compile now use `single_line_pieces` (else the KRI-1570 rule)?"""
+    from app.services.client_protocol import (
+        current_client_features,
+        current_client_protocol,
+        in_http_request,
+    )
+
+    bound = _CAPTION_PREVIEW_BUILD.get()
+    if bound is not None:
+        return caption_pieces_for(*bound)
+    if in_http_request():
+        return caption_pieces_for(current_client_protocol(), current_client_features())
+    return False
+
+
 # KRI-1778: an automatic caption shown one row at a time keeps the creator's size. Only a single
 # word too wide for the box on its own is drawn smaller, never below this; a word still too wide
 # here is split between letters. Mirrored by the iOS `CaptionLineFit.minimumSize`.
@@ -2234,6 +2297,146 @@ def _fit_single_line_cues(cues: list[dict], look: PhoneCaptionLook, *, canvas: A
                     for index, word in enumerate(shown)
                 ]
             result.append(entry)
+    return result
+
+
+def _fit_kri1570_single_line_cues(
+    cues: list[dict], look: PhoneCaptionLook, *, canvas: Any
+) -> list[dict]:
+    """KRI-1570, kept byte for byte for app builds before KRI-1778 (`one_row_caption_pieces`):
+    fit each spoken cue to one row; split long ones on their word times."""
+    import math
+
+    from app.pipeline import text_overlay_skia as cloud
+    from app.pipeline.text_fit import break_wide_run
+
+    result: list[dict] = []
+    for cue in cues:
+        overlay = _base_overlay(cue, look)
+        typeface = cloud._resolve_typeface_for_overlay(overlay).typeface
+        words = str(cue["text"]).split()
+        if not words:
+            result.append(cue)
+            continue
+        requested = float(overlay["text_size_px"])
+        stroke = float(overlay.get("outline_px") or 0)
+        anchor_x = float(overlay.get("position_x_frac", 0.5)) * canvas.width
+        width_limit = cloud._overlay_max_width_px(overlay, canvas)
+        mark = watermark_keepout_rect(canvas.width, canvas.height)
+        anchor_y = float(overlay.get("position_y_frac", 0.5)) * canvas.height
+        if anchor_y + requested >= mark[1] and anchor_y - requested <= mark[3]:
+            left = mark[2] + 2 * stroke
+            minimum_width = canvas.width * 0.2
+            if look.text_anchor == "left":
+                anchor_x = min(max(anchor_x, left), canvas.width * 0.97 - minimum_width)
+                width_limit = min(width_limit, canvas.width * 0.97 - anchor_x)
+            elif look.text_anchor == "right":
+                anchor_x = max(anchor_x, left + minimum_width)
+                width_limit = min(width_limit, anchor_x - left)
+            else:
+                anchor_x = max(anchor_x, left + minimum_width / 2)
+                width_limit = min(width_limit, 2 * (anchor_x - left))
+        width_limit = max(1.0, width_limit - 2 * stroke)
+        floor = min(requested, 44.0)
+        shaped = cloud._auto_shape(typeface, cue["text"], bool(overlay.get("shape_text")))
+        measured: dict[tuple[str, float], float] = {}
+
+        def width(text: str, size: float) -> float:
+            key = (text, size)
+            if key not in measured:
+                font = _caption_font(typeface, size)
+                measured[key] = cloud._measure_line(
+                    font, text, cloud._overlay_letter_spacing_px(overlay, size), shape_text=shaped
+                )
+            return measured[key]
+
+        groups: list[list[str]] = []
+        current: list[str] = []
+        if width(" ".join(words), floor) <= width_limit:
+            groups = [words]
+        else:
+            for word in words:
+                if current and width(" ".join([*current, word]), floor) > width_limit:
+                    groups.append(current)
+                    current = []
+                if width(word, floor) > width_limit:
+                    fragments = break_wide_run(word, lambda part: width(part, floor), width_limit)
+                    groups.extend([[fragment] for fragment in fragments[:-1]])
+                    current = fragments[-1:]
+                else:
+                    current.append(word)
+            if current:
+                groups.append(current)
+        words = [word for group in groups for word in group]
+        word_rows = cue.get("words") or []
+        timed = len(word_rows) == len(words) and all(
+            str(row.get("text") or "").strip() == word
+            for row, word in zip(word_rows, words, strict=True)
+        )
+        start, end = float(cue["start_s"]), float(cue["end_s"])
+        boundaries = []
+        offset = 0
+        for group in groups[:-1]:
+            offset += len(group)
+            if timed:
+                boundaries.append(_finite(word_rows[offset].get("start_s"), start))
+        if timed and any(
+            a >= b for a, b in zip([start, *boundaries], [*boundaries, end], strict=True)
+        ):
+            timed = False
+        # Keep a single size throughout one cue so splitting a line does not make
+        # the captions visibly jump between sizes as the speaker talks.
+        size = requested
+        widest = max(width(" ".join(group), size) for group in groups)
+        while size > 24 and widest > width_limit:
+            size = max(24, min(size - 1, math.floor(size * width_limit / widest)))
+            widest = max(width(" ".join(group), size) for group in groups)
+        cursor = 0
+        for group in groups:
+            next_cursor = cursor + len(group)
+            piece_start = (
+                start
+                if cursor == 0
+                else (
+                    float(word_rows[cursor]["start_s"])
+                    if timed
+                    else start + (end - start) * cursor / len(words)
+                )
+            )
+            piece_end = (
+                end
+                if next_cursor == len(words)
+                else (
+                    float(word_rows[next_cursor]["start_s"])
+                    if timed
+                    else start + (end - start) * next_cursor / len(words)
+                )
+            )
+            text = " ".join(group)
+            piece = {
+                **cue,
+                "text": text,
+                "start_s": piece_start,
+                "end_s": piece_end,
+                "_single_line_size": size,
+                "_single_line_width": (width_limit + 2 * stroke) / canvas.width,
+                "_single_line_x": anchor_x / canvas.width,
+                "_single_line_continuation": cursor > 0,
+                "_single_line_has_next": next_cursor < len(words),
+            }
+            if timed:
+                piece["words"] = word_rows[cursor:next_cursor]
+            elif len(groups) > 1 and word_rows:
+                piece["words"] = [
+                    {
+                        "text": word,
+                        "start_s": piece_start + (piece_end - piece_start) * index / len(group),
+                        "end_s": piece_start + (piece_end - piece_start) * (index + 1) / len(group),
+                    }
+                    for index, word in enumerate(group)
+                ]
+            result.append(piece)
+            cursor = next_cursor
     return result
 
 

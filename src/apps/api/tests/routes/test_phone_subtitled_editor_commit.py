@@ -420,9 +420,8 @@ def test_caption_cues_save_updates_text_and_bumps_revision(monkeypatch):
     assert variant["render_status"] == "awaiting_device"
     assert variant["caption_cues"] == new_cues
 
-    # KRI-1778: a line wider than its box is shown in one-row pieces, one after another.
     layer_texts = [run.text for layer in new.recipe.text_layers for run in layer.runs]
-    assert "Updated caption text" in " ".join(layer_texts)
+    assert "Updated caption text" in layer_texts
 
 
 def test_caption_meta_save_applies_every_field_to_the_compiled_recipe(monkeypatch):

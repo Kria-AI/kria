@@ -33,6 +33,28 @@ Linear: KRI-1778 (reported by Emir Erben, 2026-12-06).
 Before this change (KRI-1570) words were grouped at min(size, 44 px) and the whole cue was then shrunk
 to fit, down to 24 px, so a creator's 120 px caption could be drawn at 58 px.
 
+## Which app builds get it (Tadic, #prs 2026-12-07)
+
+An app build from before this change previews the KRI-1570 rule, so the saved video must keep that
+rule for it or Save would show different pieces than the preview. The server groups one-row
+captions with the new rule only for a build that declares `CAPTION_PIECES_PROTOCOL` (74, from
+`scripts/bump-protocol.py caption-pieces`) **and** names `captionPieces` in
+`X-Kria-Client-Features` (a build of the same number from another branch has no new preview).
+Every other build, and work for no build, gets `_fit_kri1570_single_line_cues`, main's function
+kept byte for byte.
+
+Which build a compile is for:
+- an editor Save (HTTP): the calling build's headers;
+- the first Talking plan (`_run_phone_subtitled_job`): the approving build stamped on the Job
+  (`creator_client_protocol` / `creator_client_features`);
+- a chat edit's Save (`_claim_approval_dispatch`): the build recorded on the approval.
+
+Proof the mismatch was real: on the fixture's 7 Talking edits the KRI-1570 layers and the new
+pieces differ (e.g. the 120 px centred edit: the old rule saves 7 layers with the long cues
+shrunk to 47-49 px; the new rule saves 17 one-row pieces, every multi-word one at 120 px). Proof the old output is unchanged: the old-build output equals
+main's own `compile_caption_layers` in 141 of 141 comparisons (7 edits x 3 kinds of old build,
+plus the `_WIDE_CAPTIONS` corpus at 4 sizes, 5 heights, 3 alignments, compared as full layer dumps).
+
 ## Ways it can fail (written before the code)
 
 1. A piece measured to fit still wraps to a second row in the layout.
@@ -44,6 +66,12 @@ to fit, down to 24 px, so a creator's 120 px caption could be drawn at 58 px.
 7. The preview and the saved video time a piece differently, so captions jump on Save.
 8. A landscape or square canvas, a side alignment or a dragged box is fitted with the portrait centre box.
 9. A caption beside the Kria mark runs under it.
+10. An older build (below protocol 74, a 74 build without `captionPieces`, or no build) is saved
+    the new pieces, so its preview and the saved video disagree.
+11. The KRI-1570 output for an older build changes at all.
+12. A build that previews pieces is saved the KRI-1570 rule.
+13. A worker acting for a build (first Talking plan, chat edit) groups for the wrong build.
+14. A bound build outlives its block, or one request's build reaches the next.
 
 ## Evidence
 
@@ -58,6 +86,11 @@ to fit, down to 24 px, so a creator's 120 px caption could be drawn at 58 px.
   whole.
 - `KriaTests.OneLineCaptionParityTests` (CI only): the editor preview compiles the same pieces, sizes and
   times as the saved video for every document.
+- Build gate, same server test module: an older build is saved `kri1570_layers` (pinned from main);
+  the two rules differ on these edits (negative control); the header matrix (no build, 73, 74
+  without the feature, 74 with it); a Talking Save from each kind of build through
+  `prepare_editor_commit`; the first Talking plan through the real dispatch for each Job stamp; a
+  structural check that the chat-edit Save runs inside `caption_preview_build`.
 
 ## Not covered here
 

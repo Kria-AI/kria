@@ -1192,6 +1192,80 @@
           "start_s": 14.5,
           "end_s": 15.0
         }
+      ],
+      "kri1570_layers": [
+        {
+          "id": "caption-0",
+          "text": "İstanbul'daki yeni oyuncuyla",
+          "rows": 1,
+          "size_px": 49.0,
+          "start_s": 0.0,
+          "end_s": 1.5
+        },
+        {
+          "id": "caption-1",
+          "text": "ilgileniyor.",
+          "rows": 1,
+          "size_px": 49.0,
+          "start_s": 1.5,
+          "end_s": 2.0
+        },
+        {
+          "id": "caption-2",
+          "text": "The extraordinarily",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 3.0,
+          "end_s": 3.8
+        },
+        {
+          "id": "caption-3",
+          "text": "complicated football transfer",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 3.8,
+          "end_s": 5.0
+        },
+        {
+          "id": "caption-4",
+          "text": "discussion needs a much",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 5.0,
+          "end_s": 6.6
+        },
+        {
+          "id": "caption-5",
+          "text": "longer caption",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 6.6,
+          "end_s": 7.4
+        },
+        {
+          "id": "caption-6",
+          "text": "Kardeşlerimizleyken bile çok",
+          "rows": 1,
+          "size_px": 48.0,
+          "start_s": 9.0,
+          "end_s": 10.5
+        },
+        {
+          "id": "caption-7",
+          "text": "gülüyorduk, değil mi?",
+          "rows": 1,
+          "size_px": 48.0,
+          "start_s": 10.5,
+          "end_s": 12.0
+        },
+        {
+          "id": "caption-8",
+          "text": "Hi! Are you ready?",
+          "rows": 1,
+          "size_px": 74.0,
+          "start_s": 13.0,
+          "end_s": 15.0
+        }
       ]
     },
     {
@@ -1477,6 +1551,64 @@
           "rows": 1,
           "size_px": 120.0,
           "start_s": 14.5,
+          "end_s": 15.0
+        }
+      ],
+      "kri1570_layers": [
+        {
+          "id": "caption-0",
+          "text": "İstanbul'daki yeni oyuncuyla ilgileniyor.",
+          "rows": 1,
+          "size_px": 49.0,
+          "start_s": 0.0,
+          "end_s": 2.0
+        },
+        {
+          "id": "caption-1",
+          "text": "The extraordinarily complicated football",
+          "rows": 1,
+          "size_px": 48.0,
+          "start_s": 3.0,
+          "end_s": 4.6
+        },
+        {
+          "id": "caption-2",
+          "text": "transfer discussion needs a much longer",
+          "rows": 1,
+          "size_px": 48.0,
+          "start_s": 4.6,
+          "end_s": 7.0
+        },
+        {
+          "id": "caption-3",
+          "text": "caption",
+          "rows": 1,
+          "size_px": 48.0,
+          "start_s": 7.0,
+          "end_s": 7.4
+        },
+        {
+          "id": "caption-4",
+          "text": "Kardeşlerimizleyken bile çok gülüyorduk,",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 9.0,
+          "end_s": 11.0
+        },
+        {
+          "id": "caption-5",
+          "text": "değil mi?",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 11.0,
+          "end_s": 12.0
+        },
+        {
+          "id": "caption-6",
+          "text": "Hi! Are you ready?",
+          "rows": 1,
+          "size_px": 104.0,
+          "start_s": 13.0,
           "end_s": 15.0
         }
       ]
@@ -1822,6 +1954,128 @@
           "start_s": 14.5,
           "end_s": 15.0
         }
+      ],
+      "kri1570_layers": [
+        {
+          "id": "caption-0",
+          "text": "İstanbul'daki yeni",
+          "rows": 1,
+          "size_px": 48.0,
+          "start_s": 0.0,
+          "end_s": 1.0
+        },
+        {
+          "id": "caption-1",
+          "text": "oyuncuyla",
+          "rows": 1,
+          "size_px": 48.0,
+          "start_s": 1.0,
+          "end_s": 1.5
+        },
+        {
+          "id": "caption-2",
+          "text": "ilgileniyor.",
+          "rows": 1,
+          "size_px": 48.0,
+          "start_s": 1.5,
+          "end_s": 2.0
+        },
+        {
+          "id": "caption-3",
+          "text": "The",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 3.0,
+          "end_s": 3.4
+        },
+        {
+          "id": "caption-4",
+          "text": "extraordinarily",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 3.4,
+          "end_s": 3.8
+        },
+        {
+          "id": "caption-5",
+          "text": "complicated",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 3.8,
+          "end_s": 4.2
+        },
+        {
+          "id": "caption-6",
+          "text": "football transfer",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 4.2,
+          "end_s": 5.0
+        },
+        {
+          "id": "caption-7",
+          "text": "discussion needs",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 5.0,
+          "end_s": 5.8
+        },
+        {
+          "id": "caption-8",
+          "text": "a much longer",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 5.8,
+          "end_s": 7.0
+        },
+        {
+          "id": "caption-9",
+          "text": "caption",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 7.0,
+          "end_s": 7.4
+        },
+        {
+          "id": "caption-10",
+          "text": "Kardeşlerimizleyk",
+          "rows": 1,
+          "size_px": 45.0,
+          "start_s": 9.0,
+          "end_s": 9.4286
+        },
+        {
+          "id": "caption-11",
+          "text": "en bile çok",
+          "rows": 1,
+          "size_px": 45.0,
+          "start_s": 9.4286,
+          "end_s": 10.7143
+        },
+        {
+          "id": "caption-12",
+          "text": "gülüyorduk, değil",
+          "rows": 1,
+          "size_px": 45.0,
+          "start_s": 10.7143,
+          "end_s": 11.5714
+        },
+        {
+          "id": "caption-13",
+          "text": "mi?",
+          "rows": 1,
+          "size_px": 45.0,
+          "start_s": 11.5714,
+          "end_s": 12.0
+        },
+        {
+          "id": "caption-14",
+          "text": "Hi! Are you ready?",
+          "rows": 1,
+          "size_px": 45.0,
+          "start_s": 13.0,
+          "end_s": 15.0
+        }
       ]
     },
     {
@@ -2157,6 +2411,80 @@
           "start_s": 14.5,
           "end_s": 15.0
         }
+      ],
+      "kri1570_layers": [
+        {
+          "id": "caption-0",
+          "text": "İstanbul'daki yeni",
+          "rows": 1,
+          "size_px": 56.0,
+          "start_s": 0.0,
+          "end_s": 1.0
+        },
+        {
+          "id": "caption-1",
+          "text": "oyuncuyla ilgileniyor.",
+          "rows": 1,
+          "size_px": 56.0,
+          "start_s": 1.0,
+          "end_s": 2.0
+        },
+        {
+          "id": "caption-2",
+          "text": "The extraordinarily",
+          "rows": 1,
+          "size_px": 44.0,
+          "start_s": 3.0,
+          "end_s": 3.8
+        },
+        {
+          "id": "caption-3",
+          "text": "complicated football",
+          "rows": 1,
+          "size_px": 44.0,
+          "start_s": 3.8,
+          "end_s": 4.6
+        },
+        {
+          "id": "caption-4",
+          "text": "transfer discussion needs a",
+          "rows": 1,
+          "size_px": 44.0,
+          "start_s": 4.6,
+          "end_s": 6.2
+        },
+        {
+          "id": "caption-5",
+          "text": "much longer caption",
+          "rows": 1,
+          "size_px": 44.0,
+          "start_s": 6.2,
+          "end_s": 7.4
+        },
+        {
+          "id": "caption-6",
+          "text": "Kardeşlerimizleyken bile",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 9.0,
+          "end_s": 10.0
+        },
+        {
+          "id": "caption-7",
+          "text": "çok gülüyorduk, değil mi?",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 10.0,
+          "end_s": 12.0
+        },
+        {
+          "id": "caption-8",
+          "text": "Hi! Are you ready?",
+          "rows": 1,
+          "size_px": 66.0,
+          "start_s": 13.0,
+          "end_s": 15.0
+        }
       ]
     },
     {
@@ -2374,6 +2702,48 @@
         },
         {
           "id": "caption-8",
+          "text": "Hi! Are you ready?",
+          "rows": 1,
+          "size_px": 120.0,
+          "start_s": 13.0,
+          "end_s": 15.0
+        }
+      ],
+      "kri1570_layers": [
+        {
+          "id": "caption-0",
+          "text": "İstanbul'daki yeni oyuncuyla ilgileniyor.",
+          "rows": 1,
+          "size_px": 89.0,
+          "start_s": 0.0,
+          "end_s": 2.0
+        },
+        {
+          "id": "caption-1",
+          "text": "The extraordinarily complicated football transfer discussion needs a much",
+          "rows": 1,
+          "size_px": 46.0,
+          "start_s": 3.0,
+          "end_s": 6.6
+        },
+        {
+          "id": "caption-2",
+          "text": "longer caption",
+          "rows": 1,
+          "size_px": 46.0,
+          "start_s": 6.6,
+          "end_s": 7.4
+        },
+        {
+          "id": "caption-3",
+          "text": "Kardeşlerimizleyken bile çok gülüyorduk, değil mi?",
+          "rows": 1,
+          "size_px": 68.0,
+          "start_s": 9.0,
+          "end_s": 12.0
+        },
+        {
+          "id": "caption-4",
           "text": "Hi! Are you ready?",
           "rows": 1,
           "size_px": 120.0,
@@ -2689,6 +3059,88 @@
           "rows": 1,
           "size_px": 96.0,
           "start_s": 14.5,
+          "end_s": 15.0
+        }
+      ],
+      "kri1570_layers": [
+        {
+          "id": "caption-0",
+          "text": "İstanbul'daki yeni",
+          "rows": 1,
+          "size_px": 53.0,
+          "start_s": 0.0,
+          "end_s": 1.0
+        },
+        {
+          "id": "caption-1",
+          "text": "oyuncuyla ilgileniyor.",
+          "rows": 1,
+          "size_px": 53.0,
+          "start_s": 1.0,
+          "end_s": 2.0
+        },
+        {
+          "id": "caption-2",
+          "text": "The extraordinarily",
+          "rows": 1,
+          "size_px": 44.0,
+          "start_s": 3.0,
+          "end_s": 3.8
+        },
+        {
+          "id": "caption-3",
+          "text": "complicated football",
+          "rows": 1,
+          "size_px": 44.0,
+          "start_s": 3.8,
+          "end_s": 4.6
+        },
+        {
+          "id": "caption-4",
+          "text": "transfer discussion needs",
+          "rows": 1,
+          "size_px": 44.0,
+          "start_s": 4.6,
+          "end_s": 5.8
+        },
+        {
+          "id": "caption-5",
+          "text": "a much longer caption",
+          "rows": 1,
+          "size_px": 44.0,
+          "start_s": 5.8,
+          "end_s": 7.4
+        },
+        {
+          "id": "caption-6",
+          "text": "Kardeşlerimizleyken bile",
+          "rows": 1,
+          "size_px": 46.0,
+          "start_s": 9.0,
+          "end_s": 10.0
+        },
+        {
+          "id": "caption-7",
+          "text": "çok gülüyorduk, değil",
+          "rows": 1,
+          "size_px": 46.0,
+          "start_s": 10.0,
+          "end_s": 11.5
+        },
+        {
+          "id": "caption-8",
+          "text": "mi?",
+          "rows": 1,
+          "size_px": 46.0,
+          "start_s": 11.5,
+          "end_s": 12.0
+        },
+        {
+          "id": "caption-9",
+          "text": "Hi! Are you ready?",
+          "rows": 1,
+          "size_px": 62.0,
+          "start_s": 13.0,
           "end_s": 15.0
         }
       ]
@@ -3016,6 +3468,64 @@
           "rows": 1,
           "size_px": 96.0,
           "start_s": 14.5,
+          "end_s": 15.0
+        }
+      ],
+      "kri1570_layers": [
+        {
+          "id": "caption-0",
+          "text": "İstanbul'daki yeni oyuncuyla ilgileniyor.",
+          "rows": 1,
+          "size_px": 49.0,
+          "start_s": 0.0,
+          "end_s": 2.0
+        },
+        {
+          "id": "caption-1",
+          "text": "The extraordinarily complicated football",
+          "rows": 1,
+          "size_px": 48.0,
+          "start_s": 3.0,
+          "end_s": 4.6
+        },
+        {
+          "id": "caption-2",
+          "text": "transfer discussion needs a much longer",
+          "rows": 1,
+          "size_px": 48.0,
+          "start_s": 4.6,
+          "end_s": 7.0
+        },
+        {
+          "id": "caption-3",
+          "text": "caption",
+          "rows": 1,
+          "size_px": 48.0,
+          "start_s": 7.0,
+          "end_s": 7.4
+        },
+        {
+          "id": "caption-4",
+          "text": "Kardeşlerimizleyken bile çok gülüyorduk,",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 9.0,
+          "end_s": 11.0
+        },
+        {
+          "id": "caption-5",
+          "text": "değil mi?",
+          "rows": 1,
+          "size_px": 47.0,
+          "start_s": 11.0,
+          "end_s": 12.0
+        },
+        {
+          "id": "caption-6",
+          "text": "Hi! Are you ready?",
+          "rows": 1,
+          "size_px": 96.0,
+          "start_s": 13.0,
           "end_s": 15.0
         }
       ]
