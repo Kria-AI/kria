@@ -97,10 +97,10 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     # KRI-1394: one line (`line_overrides[<cue id>]`) or every line, as writeCaptionStyle writes
     # it. A line is addressed by cue id, so captions kept as text rows (no cue list) are not
-    # offered the family. finishCaptionGesture's "apply to all" is the same op with all: true.
+    # offered the family. finishGestureOffer's caption "apply to all" is the same op with all: true.
     "caption_style_scope": _g(
         "agent_ops",
-        "setCaptionGesturePosition setCaptionGestureSize finishCaptionGesture "
+        "setCaptionGesturePosition setCaptionGestureSize finishGestureOffer "
         "setCaptionStyleSize placeCaptions",
         ("patch_caption_line",),
         fields=("cue_id", "all", "size_px", "position_x_frac", "position_y_frac"),
@@ -248,6 +248,13 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "setClipVolume",
         ("patch_slots",),
         fields=("source_audio_volume",),
+    ),
+    # KRI-1784: finishGestureOffer also gives every picture one picture's place; chat does that
+    # with set_visual_media_layout.
+    "picture_placement_queries": _g(
+        "not_an_edit",
+        "clampedCardY pictureCenterY",
+        reason="Read-only geometry the preview uses to place a card and the apply-to-all button.",
     ),
     "montage_advisory_preview": _g(
         "not_an_edit",
