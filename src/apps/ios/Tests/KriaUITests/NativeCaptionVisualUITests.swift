@@ -361,6 +361,22 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(summary.isHittable, "the summary sits at the top of the library")
     }
 
+    // Older edits can have Frequent selected with a whole long line still on screen.
+    func testTappingSavedFrequentRebuildsTheCaptionRows() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-caption-visuals", "-ui-testing-editor-saved-frequent"]
+        app.launch()
+        let captions = app.buttons["native-editor-tool-captions"]
+        XCTAssertTrue(captions.waitForExistence(timeout: 20))
+        captions.tap()
+        app.buttons["native-editor-captions-tab-Style"].tap()
+        let frequent = app.buttons["native-editor-caption-display-frequent"]
+        waitUntil("Saved Frequent is in view") { frequent.isSelected && frequent.isHittable }
+        frequent.tap()
+        app.buttons["native-editor-captions-tab-Edit captions"].tap()
+        XCTAssertTrue(app.buttons["native-editor-caption-row-cue-paper-w1"].waitForExistence(timeout: 5))
+    }
+
     func testTimedCaptionDisplayChoices() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-caption-visuals", "-ui-testing-editor-timed-words"]
