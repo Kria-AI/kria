@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.175.0] - 2026-12-07
+
+### Fixed
+- Fix Frequent caption placement and timing on existing iPhone edits (#2725) <!-- release-pr: 2725 -->
+
 ## [0.91.174.0] - 2026-12-07
 
 ### Fixed
