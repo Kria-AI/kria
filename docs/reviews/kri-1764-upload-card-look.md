@@ -28,3 +28,29 @@ Ways it can go wrong:
    composite is written to a record nobody reads.
 9. No-background take (negative control): the card must still get the raw-frame thumbnail as before.
 10. The background feature is off (take.speakerBackground == nil): unchanged.
+
+## Review follow-up (Tadic, Dec 6), written before the change
+
+Ask: reproduce a slow upload with a photo and with a video background and confirm the card never flashes raw
+footage; check that the thumbnail wait doesn't delay ordinary uploads.
+
+Found while reading the code: the attach step waited for *any* row picture still being made, so an ordinary clip
+(no background) whose own frame was slow to decode held its attach until that frame was written. Before KRI-1764
+an ordinary attach never waited: it read a frame itself when the early one wasn't there yet.
+
+Ways it can go wrong:
+11. An ordinary upload's attach waits for its early frame (slow decode of a large or odd file), so the clip lands in
+    Footage late, or never if the decode hangs. Only a drawn picture may be waited for.
+12. The fix for 11 also stops waiting for a drawn picture: the clip then gets a poster read from the raw file and the
+    late picture lands on a row nobody reads (8 again).
+13. During a slow upload (bytes still going up) the card shows the raw frame at some point: when the row first
+    appears, when the picture is drawn, when the staged copy is made, or when the clip attaches and its poster is
+    handed over. Every state the card is told to re-read must be the composite or the placeholder.
+14. A test of 13 that could not see a raw frame proves nothing: the same slow upload with no drawn picture must show
+    the raw frame to the same observer (control).
+15. A video background is not covered by the slow-upload check, only a photo.
+
+What a simulator test cannot cover: real network speed (the upload request is held open instead), a real person in
+front of the camera (a fixed speaker mask stands in for Vision), real iPhone camera files (synthetic H.264 movies),
+and the pixels SwiftUI puts on screen (the test reads the file the card reads, each time the card is told to re-read
+it). Those stay in the iPhone pass.

@@ -325,6 +325,9 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Where a Photos pick's thumbnail comes from at the tap: the picker's own image cache, keyed by asset identifier.
     /// The upload bench swaps the source; whatever it yields goes through the same write as a real pick.
     var pickThumbnails: @MainActor (String) -> AsyncStream<UIImage> = { GalleryThumbnailLoader.shared.images(assetIdentifier: $0) }
+    /// Writes the frame an uploading clip's row shows, read from its file; true when one was written. A seam so tests can
+    /// hold it, the way a slow decode would.
+    var saveFileFrame: @MainActor (URL, UUID) async -> Bool = { await CreationMediaPreview.saveEarly(localURL: $0, recordID: $1) }
     /// Re-runs the intake of a clip that never got an upload record because the server stayed busy
     /// (nothing for `retryUpload(recordID:)` to find). Keyed by the failure's id; only honored while
     /// that failure is still listed.
@@ -673,7 +676,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         earlyPreviewTasks[recordID] = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { earlyPreviewTasks[recordID] = nil }
-            if await CreationMediaPreview.saveEarly(localURL: file, recordID: recordID) { previewVersion += 1 }
+            if await saveFileFrame(file, recordID) { previewVersion += 1 }
         }
     }
 
@@ -1933,10 +1936,11 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         reportFailure(id: record.id, projectID: record.projectID, role: record.role, filename: record.filename, message: message, cause: .uploadFailed)
     }
 
-    /// Hands the row's thumbnail to the attached clip. A picture still being made is waited for first (KRI-1764: a drawn
-    /// picture would otherwise land on a row nobody reads, and the clip would get a frame of the file instead).
+    /// Hands the row's thumbnail to the attached clip. A drawn picture still being made is waited for first (KRI-1764: it
+    /// would otherwise land on a row nobody reads, and the clip would get a frame of the file instead). An ordinary clip
+    /// never waits for its frame: `finalize` reads one itself when the early one isn't there yet, as before.
     private func finalizePreview(of record: UploadRecoveryRecord, mediaID: String) async {
-        await earlyPreviewTasks[record.id]?.value
+        if drawnPreviewIDs.contains(record.id) { await earlyPreviewTasks[record.id]?.value }
         await CreationMediaPreview.finalize(recordID: record.id, localURL: URL(fileURLWithPath: record.localFilePath), mediaID: mediaID)
         drawnPreviewIDs.remove(record.id)
         previewVersion += 1

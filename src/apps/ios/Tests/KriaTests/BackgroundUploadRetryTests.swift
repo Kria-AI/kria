@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import KriaMediaEngine
 import XCTest
 import UIKit
@@ -2383,6 +2384,247 @@ extension BackgroundUploadRetryTests {
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(entry)) as? [String: Any]
         XCTAssertNil(json?["drawnPreview"], "an ordinary upload saves no flag")
         XCTAssertNil(try JSONDecoder().decode(PreparingUpload.self, from: JSONEncoder().encode(entry)).drawnPreview)
+    }
+}
+
+// MARK: A slow upload of a take (KRI-1764 review)
+
+/// Review ask: reproduce a slow upload with a photo and with a video background and confirm the card never flashes raw
+/// footage; check that waiting for the picture doesn't delay ordinary uploads. Failure modes 11-15 in
+/// `docs/reviews/kri-1764-upload-card-look.md`, written before this code. A slow connection is the upload request held
+/// open at the server; the picture is drawn by the real `TalkingTakeLook` from synthetic movies, with a fixed speaker mask
+/// in place of Vision; the card is the file it reads, looked at every time it is told to re-read (`previewVersion`).
+extension BackgroundUploadRetryTests {
+    private enum Backdrop { case photo, video, noBackground }
+
+    /// A portrait take of a speaker (red, top half) in front of the room (blue, bottom half), filmed over `backdrop`. It
+    /// lives where camera takes do (app-owned, not tmp), so staging links it instead of moving it away from the drawing.
+    private func filmedTake(_ backdrop: Backdrop) async throws -> (take: URL, look: TalkingTakeLook.Source?, background: TalkingLookFixture.RGB) {
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appending(path: "KriaTestTakes-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let take = try await TalkingLookFixture.movie(in: folder, width: 96, height: 160) { _, y, _, h in y < h / 2 ? .red : .blue }
+        switch backdrop {
+        case .photo:
+            let photo = try TalkingLookFixture.png(in: folder, width: 36, height: 64) { _, _, _, _ in .green }
+            return (take, TalkingTakeLook.Source(take: take, background: photo, kind: .image), .green)
+        case .video:
+            let video = try await TalkingLookFixture.movie(in: folder, width: 96, height: 160) { _, _, _, _ in .magenta }
+            return (take, TalkingTakeLook.Source(take: take, background: video, kind: .video), .magenta)
+        case .noBackground:
+            return (take, nil, .green)
+        }
+    }
+
+    private func takeCoordinator(_ server: SlowTakeServer) -> BackgroundUploadCoordinator {
+        let key = "kria.test.take-card.\(UUID().uuidString)"
+        let project = BackgroundUploadCoordinator.projectDirectory(server.projectID).root
+        addTeardownBlock {
+            for suffix in ["", ".preparing", ".photo-selection"] { UserDefaults.standard.removeObject(forKey: key + suffix) }
+            try? FileManager.default.removeItem(at: project)
+        }
+        let configuration = UploadRetryProtocol.configuration()
+        let api = KriaAPI(baseURL: URL(string: "https://uploads.test")!, tokenStore: NativeEditorMemoryTokenStore(), session: URLSession(configuration: configuration))
+        return BackgroundUploadCoordinator(api: api, defaultsKey: key, sessionConfiguration: configuration, backgroundActivity: RecordingBackgroundActivityAssertion())
+    }
+
+    private func useTake(_ file: URL, on coordinator: BackgroundUploadCoordinator, projectID: UUID, id: UUID,
+                         drawnPreview: (@Sendable () async -> Data?)?) async -> Bool {
+        await coordinator.enqueue(fileURL: file, projectID: projectID, source: .files, consentGiven: true,
+                                  purpose: .cloudRenderSource, role: .clip, recordID: id, drawnPreview: drawnPreview)
+    }
+
+    private func forgetPoster() { try? FileManager.default.removeItem(at: CreationMediaPreview.url(mediaID: SlowTakeServer.mediaID)) }
+
+    /// Use take over a connection slow enough that the bytes are still going up while the card is looked at, then the
+    /// upload finishes and the clip attaches. Returns the row's look mid-upload, the clip's poster, and every look the card
+    /// had in between.
+    private func slowUpload(_ backdrop: Backdrop) async throws -> (midUpload: CardLook, poster: CardLook, all: [CardLook]) {
+        let filmed = try await filmedTake(backdrop)
+        let server = SlowTakeServer(projectID: UUID())
+        let coordinator = takeCoordinator(server)
+        let id = UUID()
+        forgetPoster()
+        let watcher = CardWatcher(coordinator, recordID: id, background: filmed.background)
+        defer {
+            watcher.stop()
+            CreationMediaPreview.discard(recordID: id)
+            forgetPoster()
+        }
+        var drawn: (@Sendable () async -> Data?)?
+        if let look = filmed.look {
+            // The camera's own drawing (`CreationAttachments.recordedLook`), the speaker being the top half of the frame.
+            drawn = { await TalkingTakeLook.jpegData(look, segmenter: FixedSegmenter { _, y, _, h in y < h / 2 ? 255 : 0 }) }
+        }
+
+        let accepted = await useTake(filmed.take, on: coordinator, projectID: server.projectID, id: id, drawnPreview: drawn)
+        XCTAssertTrue(accepted)
+        let uploading = await waitUntil(timeout: .seconds(30)) { !server.heldUploads.isEmpty }
+        XCTAssertTrue(uploading, "the take's bytes are on their way, held at the server")
+        await coordinator.finishEarlyPreviewForTesting(recordID: id)
+        XCTAssertTrue(coordinator.records.contains { $0.id == id }, "still uploading while the card is looked at")
+        let midUpload = CardLook(CreationMediaPreview.url(recordID: id), background: filmed.background)
+
+        server.releaseUploads()
+        let attached = await waitUntil(timeout: .seconds(30)) { coordinator.records.isEmpty }
+        XCTAssertTrue(attached, "the upload finished and the clip attached")
+        XCTAssertEqual(server.attaches, 1)
+        let poster = CardLook(CreationMediaPreview.url(mediaID: SlowTakeServer.mediaID), background: filmed.background)
+        watcher.look()
+        return (midUpload, poster, watcher.seen)
+    }
+
+    func testASlowUploadOfATakeOverAPhotoNeverShowsTheRawFrame() async throws {
+        let upload = try await slowUpload(.photo)
+
+        XCTAssertEqual(upload.midUpload, .composite, "mid-upload the card shows the speaker over the photo")
+        XCTAssertEqual(upload.poster, .composite, "and the attached clip keeps that picture")
+        XCTAssertEqual(upload.all.filter { $0 != .placeholder && $0 != .composite }, [], "never the raw frame, at any re-read: \(upload.all)")
+    }
+
+    func testASlowUploadOfATakeOverAVideoNeverShowsTheRawFrame() async throws {
+        let upload = try await slowUpload(.video)
+
+        XCTAssertEqual(upload.midUpload, .composite, "mid-upload the card shows the speaker over the video's frame")
+        XCTAssertEqual(upload.poster, .composite, "and the attached clip keeps that picture")
+        XCTAssertEqual(upload.all.filter { $0 != .placeholder && $0 != .composite }, [], "never the raw frame, at any re-read: \(upload.all)")
+    }
+
+    /// The control for the two above: the same slow upload of a take with no background shows its raw frame to the same
+    /// watcher, so they could see one.
+    func testTheSameSlowUploadOfATakeWithNoBackgroundShowsItsOwnFrame() async throws {
+        let upload = try await slowUpload(.noBackground)
+
+        XCTAssertEqual(upload.midUpload, .rawFrame, "an ordinary take's card shows a frame of its own file, as before")
+        XCTAssertEqual(upload.poster, .rawFrame)
+        XCTAssertTrue(upload.all.contains(.rawFrame), "the watcher sees it: \(upload.all)")
+    }
+
+    /// Holding the card's picture must not hold an ordinary upload: a clip with no drawn picture whose own frame is still
+    /// being read (a slow decode) finishes uploading and attaches anyway.
+    func testAnOrdinaryUploadAttachesWhileItsFrameIsStillBeingRead() async throws {
+        let server = SlowTakeServer(projectID: UUID())
+        server.holdUploads = false
+        let coordinator = takeCoordinator(server)
+        let gate = DrawGate()
+        coordinator.saveFileFrame = { _, _ in await gate.wait(); return false }
+        let id = UUID()
+        let file = FileManager.default.temporaryDirectory.appending(path: "clip-\(UUID().uuidString).mov")
+        try Data("an ordinary clip".utf8).write(to: file)
+        forgetPoster()
+        defer { gate.open(); CreationMediaPreview.discard(recordID: id); forgetPoster(); try? FileManager.default.removeItem(at: file) }
+
+        let accepted = await useTake(file, on: coordinator, projectID: server.projectID, id: id, drawnPreview: nil)
+        XCTAssertTrue(accepted)
+        let attached = await waitUntil(timeout: .seconds(30)) { coordinator.records.isEmpty }
+
+        XCTAssertTrue(attached, "attached while its frame is still being read")
+        XCTAssertEqual(server.attaches, 1)
+    }
+
+    /// The control for the one above, so it can see a wait: a take whose drawn picture is still being made is uploaded
+    /// and posted, then waits for its picture before it leaves the row, and the clip's poster is that picture.
+    func testATakeWhoseDrawnPictureIsStillBeingMadeWaitsForItBeforeAttaching() async throws {
+        let server = SlowTakeServer(projectID: UUID())
+        server.holdUploads = false
+        let coordinator = takeCoordinator(server)
+        let gate = DrawGate()
+        let picture = Data("the speaker over the background".utf8)
+        let id = UUID()
+        let file = FileManager.default.temporaryDirectory.appending(path: "take-\(UUID().uuidString).mov")
+        try Data("a take".utf8).write(to: file)
+        forgetPoster()
+        defer { gate.open(); CreationMediaPreview.discard(recordID: id); forgetPoster(); try? FileManager.default.removeItem(at: file) }
+
+        let accepted = await useTake(file, on: coordinator, projectID: server.projectID, id: id, drawnPreview: { await gate.wait(); return picture })
+        XCTAssertTrue(accepted)
+        let posted = await waitUntil(timeout: .seconds(30)) { server.attaches == 1 }
+        XCTAssertTrue(posted, "uploaded, and the attach reached the server")
+        XCTAssertTrue(coordinator.records.contains { $0.id == id }, "the clip waits for its picture")
+
+        gate.open()
+        let attached = await waitUntil(timeout: .seconds(30)) { coordinator.records.isEmpty }
+        XCTAssertTrue(attached)
+        XCTAssertEqual(try Data(contentsOf: CreationMediaPreview.url(mediaID: SlowTakeServer.mediaID)), picture,
+                       "the poster is the drawn picture, not a frame read from the file")
+    }
+}
+
+/// What an upload card shows. The take is a speaker (red) in front of the room (blue); below the speaker, the drawn
+/// picture shows the background instead of the room.
+private enum CardLook: Equatable {
+    case placeholder, composite, rawFrame, other(String)
+
+    @MainActor init(_ file: URL, background: TalkingLookFixture.RGB) {
+        guard let data = try? Data(contentsOf: file) else { self = .placeholder; return }
+        guard let image = UIImage(data: data)?.cgImage else { self = .other("not a picture"); return }
+        let belowTheSpeaker = TalkingLookFixture.color(of: image, 0.5, 0.8)
+        if belowTheSpeaker.isClose(to: .blue) { self = .rawFrame }
+        else if belowTheSpeaker.isClose(to: background) { self = .composite }
+        else { self = .other(belowTheSpeaker.description) }
+    }
+}
+
+/// Looks at a take's card every time the coordinator tells cards to re-read their picture (`previewVersion`): the row's
+/// picture while it uploads, and the clip's poster once attached. Every write is followed by that signal on the main
+/// actor before anything else runs there, so no state the card could show is missed.
+@MainActor private final class CardWatcher {
+    private let recordID: UUID
+    private let background: TalkingLookFixture.RGB
+    private(set) var seen: [CardLook] = []
+    private var subscription: AnyCancellable?
+
+    init(_ coordinator: BackgroundUploadCoordinator, recordID: UUID, background: TalkingLookFixture.RGB) {
+        self.recordID = recordID
+        self.background = background
+        subscription = coordinator.$previewVersion.sink { [weak self] _ in self?.look() }
+    }
+
+    func look() {
+        seen.append(CardLook(CreationMediaPreview.url(recordID: recordID), background: background))
+        seen.append(CardLook(CreationMediaPreview.url(mediaID: SlowTakeServer.mediaID), background: background))
+    }
+
+    func stop() { subscription = nil }
+}
+
+/// A server for one take: reserves it, holds every upload (PUT) while `holdUploads` (a slow connection: the bytes are
+/// still going up) until `releaseUploads()`, then attaches it.
+@MainActor private final class SlowTakeServer {
+    static let mediaID = "talk-take"
+    let projectID: UUID
+    var holdUploads = true
+    private(set) var heldUploads: [UploadRetryProtocol] = []
+    private(set) var attaches = 0
+
+    init(projectID: UUID) {
+        self.projectID = projectID
+        UploadRetryProtocol.handler = { [weak self] transport in
+            guard let self else { return }
+            let path = transport.request.url?.path ?? ""
+            if transport.request.httpMethod == "PUT" {
+                if self.holdUploads { self.heldUploads.append(transport) } else { transport.finish(200, Data()) }
+                return
+            }
+            if path.hasSuffix("/upload-urls") { transport.finish(200, SlowTakeServer.reservation); return }
+            if path.hasSuffix("/media") { self.attaches += 1 }
+            transport.finish(200, self.thread())   // the attach, and any read of the project
+        }
+    }
+
+    func releaseUploads() {
+        holdUploads = false
+        let held = heldUploads
+        heldUploads = []
+        for transport in held { transport.finish(200, Data()) }
+    }
+
+    private static let reservation = Data(#"[{"media_id":"talk-take","upload_url":"https://uploads.test/put","gcs_path":"users/u/take.mp4","content_type":"video/mp4","upload_headers":{}}]"#.utf8)
+
+    private func thread() -> Data {
+        let media = attaches > 0 ? #"{"media_id":"talk-take","filename":"take.mov","kind":"video"}"# : ""
+        return Data(#"{"id":"\#(projectID.uuidString)","title":"t","status":"draft","revision":1,"runtime_version":2,"updated_at":"2026-09-09T12:00:00Z","events":[],"state":{"media":[\#(media)]}}"#.utf8)
     }
 }
 

@@ -135,14 +135,50 @@ final class TalkingTakeLookTests: XCTestCase {
 
     // MARK: Helpers
 
-    private struct RGB { let r: UInt8, g: UInt8, b: UInt8
+    private typealias RGB = TalkingLookFixture.RGB
+
+    private func png(width: Int, height: Int, _ color: @Sendable (Int, Int, Int, Int) -> RGB) throws -> URL {
+        try TalkingLookFixture.png(in: root, width: width, height: height, color)
+    }
+
+    private func movie(width: Int, height: Int, transform: CGAffineTransform = .identity,
+                       _ color: @Sendable (Int, Int, Int, Int) -> RGB) async throws -> URL {
+        try await TalkingLookFixture.movie(in: root, width: width, height: height, transform: transform, color)
+    }
+
+    private func assertColor(_ image: CGImage, _ fx: Double, _ fy: Double, _ expected: RGB, _ message: String,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        let got = TalkingLookFixture.color(of: image, fx, fy)
+        XCTAssertTrue(got.isClose(to: expected), "\(message): got \(got), want \(expected)", file: file, line: line)
+    }
+
+    private func attach(_ jpeg: Data, _ name: String) {
+        let attachment = XCTAttachment(data: jpeg, uniformTypeIdentifier: "public.jpeg")
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+
+/// Pictures and movies of plain colours for the KRI-1764 tests, drawn with row 0 at the top. The upload-card tests in
+/// `BackgroundUploadRetryTests` use them too.
+enum TalkingLookFixture {
+    struct RGB: Equatable, CustomStringConvertible {
+        let r: UInt8, g: UInt8, b: UInt8
         static let red = RGB(r: 255, g: 0, b: 0), green = RGB(r: 0, g: 255, b: 0), blue = RGB(r: 0, g: 0, b: 255)
         static let yellow = RGB(r: 255, g: 255, b: 0), magenta = RGB(r: 255, g: 0, b: 255)
+
+        /// Within JPEG and colour-conversion error of `other`.
+        func isClose(to other: RGB) -> Bool {
+            abs(Int(r) - Int(other.r)) < 60 && abs(Int(g) - Int(other.g)) < 60 && abs(Int(b) - Int(other.b)) < 60
+        }
+
+        var description: String { "(\(r), \(g), \(b))" }
     }
 
     /// Draws `color(x, y, width, height)` with row 0 at the top.
-    private func pixels(width: Int, height: Int, into base: UnsafeMutableRawPointer, rowBytes: Int, bgra: Bool,
-                        _ color: (Int, Int, Int, Int) -> RGB) {
+    private static func pixels(width: Int, height: Int, into base: UnsafeMutableRawPointer, rowBytes: Int, bgra: Bool,
+                               _ color: (Int, Int, Int, Int) -> RGB) {
         for y in 0..<height {
             let row = base.advanced(by: y * rowBytes).assumingMemoryBound(to: UInt8.self)
             for x in 0..<width {
@@ -152,7 +188,7 @@ final class TalkingTakeLookTests: XCTestCase {
         }
     }
 
-    private func png(width: Int, height: Int, _ color: (Int, Int, Int, Int) -> RGB) throws -> URL {
+    static func png(in root: URL, width: Int, height: Int, _ color: @Sendable (Int, Int, Int, Int) -> RGB) throws -> URL {
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -163,8 +199,8 @@ final class TalkingTakeLookTests: XCTestCase {
     }
 
     /// One second of a still picture, encoded at `width`x`height` with `transform` as the track's display transform.
-    private func movie(width: Int, height: Int, transform: CGAffineTransform = .identity,
-                       _ color: (Int, Int, Int, Int) -> RGB) async throws -> URL {
+    static func movie(in root: URL, width: Int, height: Int, transform: CGAffineTransform = .identity,
+                      _ color: @Sendable (Int, Int, Int, Int) -> RGB) async throws -> URL {
         let url = root.appendingPathComponent("\(UUID().uuidString).mov")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -192,8 +228,7 @@ final class TalkingTakeLookTests: XCTestCase {
     }
 
     /// The colour at a point given as fractions of the picture, `y` from the top.
-    private func assertColor(_ image: CGImage, _ fx: Double, _ fy: Double, _ expected: RGB, _ message: String,
-                             file: StaticString = #filePath, line: UInt = #line) {
+    static func color(of image: CGImage, _ fx: Double, _ fy: Double) -> RGB {
         var rgba = [UInt8](repeating: 0, count: 4)
         let x = Double(image.width) * fx, y = Double(image.height) * fy
         rgba.withUnsafeMutableBytes { bytes in
@@ -202,22 +237,13 @@ final class TalkingTakeLookTests: XCTestCase {
             // CGContext is y-up: move the wanted point (y from the top) onto the single pixel.
             context.draw(image, in: CGRect(x: -x, y: -(Double(image.height) - y), width: Double(image.width), height: Double(image.height)))
         }
-        let got = (Int(rgba[0]), Int(rgba[1]), Int(rgba[2]))
-        let want = (Int(expected.r), Int(expected.g), Int(expected.b))
-        let close = abs(got.0 - want.0) < 60 && abs(got.1 - want.1) < 60 && abs(got.2 - want.2) < 60
-        XCTAssertTrue(close, "\(message): got \(got), want \(want)", file: file, line: line)
-    }
-
-    private func attach(_ jpeg: Data, _ name: String) {
-        let attachment = XCTAttachment(data: jpeg, uniformTypeIdentifier: "public.jpeg")
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        return RGB(r: rgba[0], g: rgba[1], b: rgba[2])
     }
 }
 
 /// A mask of `value(x, y, width, height)`, row 0 at the top, the same type Vision answers. Remembers the frame it was given.
-private final class FixedSegmenter: PersonSegmenting, @unchecked Sendable {
+/// Stands in for Vision in the upload-card tests too.
+final class FixedSegmenter: PersonSegmenting, @unchecked Sendable {
     private let value: @Sendable (Int, Int, Int, Int) -> UInt8
     private(set) var lastFrameSize: CGSize?
     init(_ value: @escaping @Sendable (Int, Int, Int, Int) -> UInt8) { self.value = value }
