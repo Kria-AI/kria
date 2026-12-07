@@ -188,6 +188,11 @@ def _visual_blocks_from_snapshot(snapshot: dict) -> list[dict]:
                 "asset_id": row["id"],
                 "src_gcs_path": f"users/eval/visual-{row['id']}.mp4",
             }
+            | {
+                key: row[key]
+                for key in ("display_mode", "x_frac", "y_frac", "scale", "layout_edited")
+                if key in row
+            }
         )
     return blocks
 
