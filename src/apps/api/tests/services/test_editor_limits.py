@@ -31,7 +31,7 @@ def test_limit_loader_rejects_boolean_values(
 ) -> None:
     limits = tmp_path / "motion-limits.json"
     limits.write_text(
-        '{"motion_fps":true,"timeline_max_slots":120,"motion_max_instances":12,'
+        '{"motion_fps":true,"timeline_max_slots":120,"timeline_max_seconds":240,"motion_max_instances":12,'
         '"motion_max_instance_seconds":8,"motion_max_active_seconds":12,'
         '"motion_max_concurrent_complexity":8,'
         '"motion_max_complexity_multiplier":4}'

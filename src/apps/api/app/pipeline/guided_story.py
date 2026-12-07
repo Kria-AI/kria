@@ -2152,7 +2152,7 @@ def _base_text_elements(
                 stroke_width=0,
                 shadow_enabled=True,
                 shadow_style="standard",
-                effect=policy["text_effect"],
+                effect="static" if snapshot.static_beat_text else policy["text_effect"],
                 alignment="center",
                 line_spacing=1.08,
                 max_width_frac=0.76,

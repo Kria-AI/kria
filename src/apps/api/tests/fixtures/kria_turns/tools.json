@@ -1466,6 +1466,39 @@
               "default": null,
               "title": "Position Y Frac"
             },
+            "rhythm": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "alternating",
+                    "steady",
+                    "frequent"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rhythm"
+            },
+            "rhythm_layout": {
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/EditorCaptionLinePlacement"
+                  },
+                  "maxProperties": 500,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rhythm Layout"
+            },
             "shadow_color": {
               "anyOf": [
                 {
@@ -1538,6 +1571,20 @@
               ],
               "default": null,
               "title": "Position Y Frac"
+            },
+            "scatter_group": {
+              "anyOf": [
+                {
+                  "maxLength": 160,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Scatter Group"
             },
             "size_px": {
               "anyOf": [

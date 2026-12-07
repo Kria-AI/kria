@@ -646,9 +646,13 @@ struct NativeOverlayGenerationPanel: View {
         work = Task { @MainActor in
             defer { busy = false; batch = .idle }
             do {
+                let scope = session.overlayPlanScope
                 let fellBack = try await OverlayBatch.place(placements, plan: plan, session: session, made: made, importPhoto: { [session] row, photo in
-                    // `style` is set whenever a photo is picked: Place asks first.
-                    try await OverlayBatch.importPhoto(row, photo, style: style ?? .card, lifter: lifter, session: session, api: api)
+                    let imported = try await OverlayBatch.importPhoto(row, photo, style: style ?? .card, lifter: lifter, session: session, api: api)
+                    if let scope {
+                        VisualSpeechHint.remember(row, asset: imported.assetID, plan: plan, account: accountID, scope: scope)
+                    }
+                    return imported
                 })
                 OverlayBatch.forgetRequests(of: rows, itemID: itemID, accountID: accountID)
                 try? recordApplied()

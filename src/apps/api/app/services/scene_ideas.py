@@ -54,6 +54,7 @@ from app.pipeline.phone_talking_cutaways import (
 )
 from app.pipeline.phone_talking_insert_topics import Sentence, split_sentences
 from app.pipeline.scene_doc import MAX_SCENE_S
+from app.services.scene_duration import requested_seconds
 from app.text_fold import word_key
 
 MAX_IDEAS = 4
@@ -68,6 +69,7 @@ _SPLIT_EPS = 1e-6
 SkipReason = Literal["no_speech", "too_short", "too_long", "no_room"]
 DropReason = Literal[
     "unknown_sentence",
+    "no_room",
     "no_quote",
     "incomplete",
     "not_said",
@@ -114,6 +116,7 @@ class SceneIdea:
     sentence: int
     # Her request names this scene (KRI-1716): checked first, so the cap never drops it.
     asked: bool = False
+    requested_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -335,13 +338,14 @@ def free_window(
     take_s: float,
     length_s: float,
     occupied: Sequence[tuple[float, float]] = (),
+    exact: bool = False,
 ) -> tuple[float, float] | None:
     """The first sentence a scene could cover now, for a prompt of the creator's own: it names no
     passage, so it takes the earliest one that keeps the hook, the tail and every card clear."""
     sentences, _ = _timeline(words, take_s)
     for sentence in sentences:
         room = _room_cover(sentence.start_s, sentence.end_s, length_s, take_s, sorted(occupied))
-        if not isinstance(room, str):
+        if not isinstance(room, str) and (not exact or abs(room[1] - length_s) <= _EPS):
             return room
     return None
 
@@ -442,7 +446,7 @@ def propose_scene_ideas(
     if isinstance(scene_input, str):
         return SceneIdeas(skipped=scene_input)
     answer = (run_agent or _default_runner(ctx))(scene_input)
-    return _check(answer, words, take_s, windows, segments)
+    return _check(answer, words, take_s, windows, segments, requested_seconds(request))
 
 
 def _clashes(start: float, end: float, claimed: Sequence[tuple[float, float]]) -> bool:
@@ -463,6 +467,7 @@ def _check(
     take_s: float,
     occupied: Sequence[tuple[float, float]],
     segments: bool = True,
+    requested_s: float | None = None,
 ) -> SceneIdeas:
     sentences, stream = _timeline(words, take_s)
     by_id = {s.index: s for s in sentences}
@@ -497,7 +502,16 @@ def _check(
         mode = idea.mode if segments else "cover"
         # A segment is designed from this window too (the make's `scene_window`), and pauses
         # the take for as long.
-        placed = _room_quote(first.start_s, last.end_s, idea.length_s, take_s, occupied)
+        explicit = requested_s if idea.asked else None
+        length = explicit if explicit is not None else idea.length_s
+        placed = _room_quote(first.start_s, last.end_s, length, take_s, occupied)
+        if (
+            explicit is not None
+            and not isinstance(placed, str)
+            and abs(placed[1] - explicit) > _EPS
+        ):
+            drop("no_room", idea)
+            continue
         if mode == "segment" and not isinstance(placed, str):
             placed = _room_segment(sentence.end_s, placed[1], take_s, occupied)
         if isinstance(placed, str):
@@ -525,6 +539,7 @@ def _check(
                 length_s=length,
                 sentence=idea.sentence,
                 asked=idea.asked,
+                requested_s=explicit,
             )
         )
     return SceneIdeas(ideas=tuple(kept), dropped=tuple(dropped))

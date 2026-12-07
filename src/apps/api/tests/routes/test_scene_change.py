@@ -710,3 +710,25 @@ async def test_c16_a_scene_playing_as_its_own_part_is_refused_before_anything_is
     assert len(chain.operations(world)) == operations
     assert chain.drafts(world) == revisions
     assert _segment_row(world, segment.placement_id) == row
+
+
+async def test_explicit_duration_resizes_the_card_and_undo_restores_it(world):
+    _, (scene,) = await cc.placed(world, picks=[(0, None)])
+    before = cc.card(world, scene.placement_id)
+    prompt = "Make the overlay 12 seconds long"
+    world.replay.designs[prompt] = chain.scene_answer("3 wins", facts=[WON_3])
+    change_id = uuid.uuid4()
+    view = await cc.changed(
+        world,
+        scene.placement_id,
+        change_id,
+        kind="prompt",
+        operation_id=scene.operation_id,
+        prompt=prompt,
+    )
+    assert cc.by_card(view, scene.placement_id).length_s == 12
+    card = cc.card(world, scene.placement_id)
+    assert card["end_s"] == pytest.approx(before["start_s"] + 12)
+    assert world.replay.designer_payloads[-1]["scene"]["duration_frames"] == 360
+    await cc.undo_change(world, scene.placement_id, change_id)
+    assert cc.card(world, scene.placement_id)["end_s"] == before["end_s"]

@@ -58,6 +58,7 @@ struct SlidePostWorkspaceView: View {
     /// KRI-647: the Paste tool only takes dock room while there is something to paste. Asking whether the
     /// pasteboard holds text or a picture does not trigger the "Allow Paste" prompt; reading it would.
     @State private var clipboardHasContent = false
+    @State private var showsLayout = false
     @State private var showsSize = false
     @State private var pictureDraft: GeneratedMediaDraft?
     @State private var pictureSlideID: String?
@@ -181,6 +182,9 @@ struct SlidePostWorkspaceView: View {
                 }, allowsNewGeneration: pictureContextValid, allowsUse: pictureContextValid)
             }
         }
+        .sheet(isPresented: $showsLayout) {
+            SlideLayoutEditor(session: session)
+        }
         .sheet(isPresented: $showsSize) {
             SlidePostSizeSheet(session: session, onDone: { showsSize = false })
                 .presentationDetents([.medium, .large])
@@ -194,6 +198,7 @@ struct SlidePostWorkspaceView: View {
             SlidePostAISheet(
                 session: session, api: model.api, itemID: itemID,
                 chatEnabled: sheet.chatEnabled,
+                layoutsEnabled: effectiveCapabilities?.slidePostLayouts == true,
                 canRequestProposal: canRequestProposal,
                 uploadGuidance: proposalGuidance,
                 dictationEnabled: effectiveCapabilities?.voiceDictationEnabled == true,
@@ -268,7 +273,10 @@ struct SlidePostWorkspaceView: View {
         let slideTilt = session.selectedSlide.flatMap { SlidePostFraming.effectiveTilt(for: $0) }
         let playerKey = "\(session.selectedID ?? "")|\(asset?.id ?? "")|\(profile)|\(aspect ?? "")|\(preset)|\(videoRetry)"
         return ZStack {
-            if let asset, let url = previewURL {
+            if let layout = session.selectedSlide?.edits?.layout {
+                SlideLayoutPreview(layout: layout, assets: session.state?.assets ?? [], canvas: slideCanvas,
+                                   preset: preset, onExpired: { await refresh() })
+            } else if let asset, let url = previewURL {
                 if asset.kind == "video" {
                     // The poster is the cached thumbnail, so the frame is never blank while the player spins up.
                     SlidePostCachedImage(assetID: asset.id, variant: .preview, url: asset.previewMediaURL, onExpired: { await refresh() }, showsLoading: false,
@@ -751,12 +759,18 @@ struct SlidePostWorkspaceView: View {
         let slide = session.selectedSlide
         let hasTexts = !(slide?.edits?.effectiveTexts.isEmpty ?? true)
         return VStack(spacing: 8) {
+            if (effectiveCapabilities?.slidePostLayouts == true || slide?.edits?.layout != nil), slide?.kind == "image" {
+                Button { showsLayout = true } label: {
+                    Label("Photo layout", systemImage: "rectangle.split.3x1")
+                        .font(KriaFont.body(14)).frame(minHeight: 36)
+                }.accessibilityIdentifier("slidepost-layout")
+            }
             slideStrip(draft)
             SlidePostToolBar(
                 mode: mode, canCover: slide != nil, canRemove: draft.slides.count > 1 && slide != nil,
                 canDuplicateText: hasTexts && (slide?.edits?.effectiveTexts.count ?? 0) < SlidePostEdits.maxTexts,
-                showsCrop: framingOn && slide?.kind == "image", onCrop: { session.selectedTextID = nil; mode = .crop },
-                showsTilt: tiltOn, onTilt: { session.selectedTextID = nil; mode = .tilt },
+                showsCrop: framingOn && slide?.kind == "image" && slide?.edits?.layout == nil, onCrop: { session.selectedTextID = nil; mode = .crop },
+                showsTilt: tiltOn && slide?.edits?.layout == nil, onTilt: { session.selectedTextID = nil; mode = .tilt },
                 showsSize: sizesOn, onSize: { session.selectedTextID = nil; showsSize = true },
                 showsDraw: drawingOn, onDraw: beginDrawing,
                 canClearDrawing: slide?.edits?.drawing != nil, onClearDrawing: { if let id = slide?.id { session.clearDrawing(slideID: id) } },

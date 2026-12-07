@@ -352,10 +352,16 @@ final class OverlayChatUITests: XCTestCase {
         let overlays = app.buttons["attach-overlays"]
         XCTAssertTrue(overlays.waitForExistence(timeout: 5))
         overlays.tap()
-        let generate = app.buttons["generate-image"]
+        let add = app.buttons["visuals-add-sources"]
+        let generate = app.buttons["native-editor-generate-media"]
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in add.exists || generate.exists }, object: app
+        )], timeout: 20) == .completed)
+        if !generate.exists { add.tap() }
         XCTAssertTrue(generate.waitForExistence(timeout: 10))
         XCTAssertTrue(eventuallyEnabled(generate))
         generate.tap()
+        if app.buttons["Picture"].waitForExistence(timeout: 2) { app.buttons["Picture"].tap() }
     }
 
     /// The editor's Generate media panel, on Let Kria choose, with the plan already there and nothing made yet.
@@ -442,12 +448,22 @@ final class OverlayChatUITests: XCTestCase {
         app.buttons["overlay-compose-make"].tap()
         XCTAssertTrue(app.staticTexts["Overlays ready"].waitForExistence(timeout: 30))
         app.buttons["overlay-review"].tap()
-        let remove = app.buttons["overlay-remove-1"]
-        XCTAssertTrue(remove.waitForExistence(timeout: 20))
-        remove.tap()
-        let decide = app.buttons["overlay-choice-decide"]
-        XCTAssertTrue(decide.waitForExistence(timeout: 10), "an emptied set asks how to start again")
-        decide.tap()
+        let library = app.buttons["native-editor-visuals-done"]
+        XCTAssertTrue(library.waitForExistence(timeout: 20), "Review opens the editor’s shared Visuals library")
+        let place = app.buttons["visuals-place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 10))
+        XCTAssertEqual(place.label, "Place 1 in video", "the reviewed picture is selected without placing it")
+        shot("kri1759-reviewed-visual")
+        if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
+        let generate = app.buttons["native-editor-generate-media"]
+        XCTAssertTrue(generate.waitForExistence(timeout: 10))
+        generate.tap()
+        let choose = app.buttons["overlay-generation-mode-automatic"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 10))
+        choose.tap()
+        let preview = app.buttons["overlay-generation-plan"]
+        XCTAssertTrue(eventuallyEnabled(preview))
+        preview.tap()
         assertKriaChoosesInTheEditor(app, plan: 1)
     }
 

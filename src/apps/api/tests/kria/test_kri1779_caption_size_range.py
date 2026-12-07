@@ -218,11 +218,10 @@ def _overhang_px(font: str, size: int, style: str, y_frac: float) -> float:
     return worst
 
 
-# The highlighted full-line sweep (style "word") gets its own fit, the iPhone's, in KRI-1782
-# (#2718), which this change merges after; add "word" here once that is on main.
+# "word" is the highlighted full-line sweep, fitted by its own rule, the iPhone's (KRI-1782).
 @pytest.mark.parametrize("font", ["Anybody", "TikTok Sans", "Montserrat"])
 @pytest.mark.parametrize("size", [200, CAPTION_SIZE_MAX_PX])
-@pytest.mark.parametrize("style", ["sentence"])
+@pytest.mark.parametrize("style", ["sentence", "word"])
 def test_a_long_word_past_the_earlier_top_stays_inside_the_frame(
     font: str, size: int, style: str
 ) -> None:

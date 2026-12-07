@@ -365,6 +365,55 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(summary.isHittable, "the summary sits at the top of the library")
     }
 
+    func testTimedCaptionDisplayChoices() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-caption-visuals", "-ui-testing-editor-timed-words"]
+        app.launch()
+        let captions = app.buttons["native-editor-tool-captions"]
+        XCTAssertTrue(captions.waitForExistence(timeout: 20))
+        captions.tap()
+        app.buttons["native-editor-captions-tab-Style"].tap()
+        let strip = app.scrollViews["native-editor-caption-display-strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 4))
+        func choice(_ mode: String) -> XCUIElement { app.buttons["native-editor-caption-display-" + mode] }
+        func select(_ mode: String) {
+            let button = choice(mode)
+            waitUntil(mode + " is visible") { button.isHittable }
+            XCTAssertEqual(button.frame.midY, strip.frame.midY, accuracy: 2)
+            button.tap()
+            waitUntil(mode) { button.isSelected }
+        }
+        let earlier = app.buttons["native-editor-caption-display-earlier"]
+        let more = app.buttons["native-editor-caption-display-more"]
+        func capture(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        waitUntil("More choices to the right") { more.isEnabled && !earlier.isEnabled }
+        capture("Sentence selected")
+        more.tap()
+        waitUntil("Reveal Frequent without selecting it") {
+            choice("frequent").isHittable && choice("sentence").isSelected && earlier.isEnabled
+        }
+        earlier.tap()
+        waitUntil("Back at Sentence") { !earlier.isEnabled && choice("sentence").isHittable }
+        select("word")
+        select("alternating")
+        strip.swipeLeft()
+        select("steady")
+        select("frequent")
+        app.buttons["native-editor-captions-tab-Edit captions"].tap()
+        app.buttons["native-editor-captions-tab-Style"].tap()
+        waitUntil("Frequent is visible on reopen") { choice("frequent").isHittable && choice("frequent").isSelected }
+        waitUntil("More choices to the left") { earlier.isEnabled && !more.isEnabled }
+        capture("Frequent selected")
+        strip.swipeRight()
+        waitUntil("Swipe reveals first options") { more.isEnabled && !earlier.isEnabled }
+        select("sentence")
+    }
+
     func testCaptionSwitchesAndDisplayAtLargestTextSize() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-caption-visuals", "-ui-testing-editor-source-text"]

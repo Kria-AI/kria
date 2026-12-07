@@ -194,9 +194,11 @@ PHOTO_OVERLAYS_PROTOCOL = 71
 
 SCENE_ALPHA_PROTOCOL = 72
 
+EDITORIAL_LAYOUTS_PROTOCOL = 73
+
 # KRI-1779: the first build whose caption size slider and pinch go up to `CAPTION_SIZE_MAX_PX`.
 # Chat sizes captions past `CAPTION_SIZE_EARLIER_MAX_PX` only for it (`chat_caption_size_max_px`).
-LARGE_CAPTION_SIZE_PROTOCOL = 73
+LARGE_CAPTION_SIZE_PROTOCOL = 74
 
 
 def chat_caption_size_max_px() -> int:

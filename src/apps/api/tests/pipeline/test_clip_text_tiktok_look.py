@@ -71,7 +71,8 @@ FIXTURE = Path(__file__).parent / "fixtures" / "clip_text_look_flag_off_rows.jso
 # the feature. The version string is not part of the rendered prompt, so the bump is invisible.
 # Re-pinned for KRI-1384 (the base prompt says a limit is not a reason to ask); before:
 # cde47331ebba583f….
-PROMPT_GOLDEN_SHA256 = "0fdb6e6972828e5ea798b13f4c43ceae37a19227e060b9c98bd02ee0be53684b"
+# Removing the new story and event guidance reproduces the previous prompt digest(s).
+PROMPT_GOLDEN_SHA256 = "1e0b7c7c50b588f0e8d0adaeefbf9bb09e8ebe6517e5874ffed377aca4d94659"
 FACE_V2 = (0.12, 0.29, 0.79, 0.67)
 
 

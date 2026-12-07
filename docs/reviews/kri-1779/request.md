@@ -32,18 +32,17 @@ back to the old top. Coordinate with Word by Word (KRI-1777) and single-line cap
   cue sized past 160 only, so every size the editor offered before compiles as it did. The iPhone preview's fit
   (`AuthoredTextFit`) already shrinks to the fit size with no step cap.
 - Highlighted words over a full line (`style="word"` without one-word mode, the server's karaoke sweep
-  `_compile_karaoke_overlay`) never shrinks on `main`: a word wider than the box is drawn at full size, already past
-  the frame edge at 140-160 px (TikTok Sans 138 px at 160, Anybody 471 px), while the iPhone preview shrinks the
-  whole cue (`compileHighlightedWords`). KRI-1782 (#2718) gives the server that same rule at every size; on its
-  branch nothing in the corpus below passes the edge up to 240 px in TikTok Sans, Montserrat, Anybody and Inter.
-  This PR leaves the sweep to it (a second shrink here would make the saved video smaller than the preview) and
-  merges after it.
+  `_compile_karaoke_overlay`) never shrank before KRI-1782: a word wider than the box was drawn at full size,
+  already past the frame edge at 140-160 px (TikTok Sans 138 px at 160, Anybody 471 px), while the iPhone preview
+  shrinks the whole cue (`compileHighlightedWords`). KRI-1782 (#2718, on `main`) gives the server that same rule at every size;
+  nothing in the corpus below passes the edge up to 240 px in TikTok Sans, Montserrat, Anybody and Inter.
+  This PR leaves the sweep to it (a second shrink here would make the saved video smaller than the preview).
 - Word by Word (one word on screen at a time): KRI-1777 (#2713) fits an over-wide word alone, tested 36-300 px on both
-  sides; on that branch the corpus below overhangs 0 px at 120-240 in all three fonts. This PR merges after it and
-  leaves one-word cues to it.
+  sides; the corpus below overhangs 0 px at 120-240 in all three fonts. It is on `main`; this PR leaves
+  one-word cues to it.
 - Checked by `test_a_long_word_past_the_earlier_top_stays_inside_the_frame` (Anybody, TikTok Sans and Montserrat;
-  200 and 240; sentence; 0 px past the edge), `test_the_long_word_fit_leaves_earlier_sizes_alone` and
-  `test_the_long_word_fit_leaves_the_highlighted_sweep_to_its_own_fit`.
+  200 and 240; sentence and the highlighted full-line sweep; 0 px past the edge),
+  `test_the_long_word_fit_leaves_earlier_sizes_alone` and `test_the_long_word_fit_leaves_the_highlighted_sweep_to_its_own_fit`.
 
 ## Measured (PIL, 1080-wide canvas, centre caption box 920 px)
 
@@ -54,8 +53,8 @@ Largest size at which one word still fits the box:
 | Anybody Expanded ExtraBold | 527 | 377 | 221 | 156 | 116 |
 | TikTok Sans Bold | | | 336 | 222 | 173 |
 
-Server compile on main, widest overhang past the frame edge in px (sentence style plus `style="word"` without one-word
-mode; all of it is the highlighted full-line sweep except Anybody at 240, 22 px, sentence):
+Server compile before KRI-1782, widest overhang past the frame edge in px (sentence style plus `style="word"` without
+one-word mode; all of it is the highlighted full-line sweep except Anybody at 240, 22 px, sentence):
 
 | Size | 120 | 140 | 160 | 180 | 200 | 220 | 240 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -77,7 +76,7 @@ mode; all of it is the highlighted full-line sweep except Anybody at 240, 22 px,
 7. KRI-1703 left guide: at 240 with a 12 px outline the server's mark pass moves a left caption off its guide, so
    the preview and the saved video differ.
 8. Bigger captions ink under the Kria mark.
-9. Word by Word at 240 falls back to full sentences (KRI-1777, #2713; merge order).
+9. Word by Word at 240 falls back to full sentences (KRI-1777, #2713, on `main`).
 10. Pinch cannot pass 160 (its range read the old top).
 11. A long word in a sentence caption sized past 160 runs past the frame edge: the renderer's shrink stops after
     six steps.

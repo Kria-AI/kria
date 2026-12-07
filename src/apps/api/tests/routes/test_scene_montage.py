@@ -894,4 +894,13 @@ def test_l_snaps_to_whole_beat_intervals_from_the_nearest_beat():
     assert snapped and length == pytest.approx(round(6 * BEAT * 30) / 30)
     assert math.isclose(length * 30, round(length * 30))
     assert scene_length(0.0, [0.0, 5.5]) == (5.5, True)
-    assert scene_length(0.0, [0.5, 9.0]) == (3.0, False), "no span within 2 to 8 s"
+    assert scene_length(0.0, [0.5, 9.0]) == (8.5, True)
+
+
+async def test_custom_montage_clip_honors_duration_instead_of_default(world):
+    prompt = PROMPTS[0] + " for 12.5 seconds"
+    world.replay.designs[prompt] = world.replay.designs[PROMPTS[0]]
+    set_id, picked = await _picked(world, prompt)
+    made = await _made(world, set_id, picked[0].id)
+    assert made.state == "ready" and made.length_s == 12.5
+    assert world.replay.designer_payloads[0]["scene"]["duration_frames"] == 375
