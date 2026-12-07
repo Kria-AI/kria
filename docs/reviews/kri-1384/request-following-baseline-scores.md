@@ -13,7 +13,7 @@ Share of creator requirements the finished edit actually met (strict: `partial` 
 | Conversation threads | 31 | 77 | 52 | 7 | 18 | 68% | 13 |
 | Per-action set | 45 | 45 | 39 | 0 | 6 | 87% | 1 |
 
-Threads measured from recordings: 76. Threads awaiting recordings (not in the KPI): 4.
+Threads measured from recordings: 76. Threads awaiting recordings (not in the KPI): 6.
 
 ## Provenance
 
@@ -97,6 +97,8 @@ Threads measured from recordings: 76. Threads awaiting recordings (not in the KP
 | action_text_timing | Keep the title on screen for the first four seconds. | reaches | ['set_text_timing'] | met | parser accepted ['set_text_timing'] |
 | action_video_shape | Don't crop my landscape clips, I want to see the whole frame. | reaches | ['set_video_shape'] | met | parser accepted ['set_video_shape'] |
 | action_visual_blocks_and_motion | Add a motion title card at the start. | blocked at parse | no op | unmet | blocked on the phone (add_motion_block: I can't change that on this edit yet.); model emitted no op |
+| action_visual_library_edits__reuse | Use the first picture again at five seconds. | reaches | no op | unrecorded |  |
+| action_visual_trim | Start the placed movie two seconds into its source. | reaches | no op | unrecorded |  |
 
 ## east_run (prod_capture)
 

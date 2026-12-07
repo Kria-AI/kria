@@ -456,11 +456,13 @@ def build_generative_job(
     # non-narrated / pre-feature jobs keep their exact all_candidates shape.
     if voiceover_bed_level is not None:
         all_candidates["voiceover_bed_level"] = max(0.0, min(1.0, float(voiceover_bed_level)))
-    # Narrated caption style ("word" → word-by-word; anything else ignored so the
-    # render defaults to sentence captions). Omitted when absent so non-narrated /
-    # pre-feature jobs keep their exact all_candidates shape.
-    if voiceover_caption_style == "word":
-        all_candidates["voiceover_caption_style"] = "word"
+    # Voiceover needs to distinguish an explicit Sentence selection from automatic
+    # captions. The renderer still uses sentence cues for all three mixed rhythms.
+    if voiceover_caption_style == "word" or (
+        voiceover_caption_style == "sentence"
+        and all_candidates["edit_format"] in NARRATED_EDIT_FORMATS
+    ):
+        all_candidates["voiceover_caption_style"] = voiceover_caption_style
     persona_ctx = _build_persona_context(
         tone=persona_tone,
         pillars=persona_pillars,

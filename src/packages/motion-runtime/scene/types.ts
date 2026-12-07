@@ -6,6 +6,7 @@ export type Track = number | number[];
 export type MatrixTrack = Affine | Affine[];
 
 export type SceneBackground =
+  | { type: "transparent" }
   | { type: "solid"; color: Hex }
   | { type: "gradient"; colors: Hex[]; angle: number }
   | { type: "picture"; asset_id: string; dim: number; zoom: number }

@@ -17,8 +17,9 @@ this module's rule:
 * a Save that posts a card on one pins it first (`pin_generated_overlays_for_commit`), because
   ``phone_subtitled_editor._overlays_from_sections`` accepts only a visual the job has pinned.
 
-Any other pool visual stays refused there, as before. With both switches off every function
-here is a no-op, so a chat turn and a Save are what they were.
+The suggestion pool stays empty when both switches are off. An explicit Visuals save can
+also pin an owned, accepted picture version when image generation is enabled for that account.
+This does not add the version to chat suggestions.
 """
 
 from __future__ import annotations
@@ -64,14 +65,26 @@ def enabled_for(variant: dict[str, Any] | None, user_id: object) -> bool:
     )
 
 
+def _library_image_save(user_id: object) -> bool:
+    from app.services.client_protocol import current_client_features, current_client_protocol
+    from app.services.generated_media import generated_images_available
+
+    return "visualLibraryEditing" in current_client_features() and generated_images_available(
+        user_id, current_client_protocol()
+    )
+
+
 def pins_for(variant: dict[str, Any] | None, user_id: object) -> bool:
     """May a Save of ``variant`` pin the generated media its cards show: a Talking edit's
     pool as above, and a Voiceover edit's scenes (KRI-1717). Chat's own pool stays Talking."""
     from app.services.scene_host import scene_host  # noqa: PLC0415
 
-    return enabled_for(variant, user_id) or bool(
-        scene_host(variant) == "voiceover" and generated_scenes_available(user_id)
-    )
+    return (
+        bool(
+            variant and is_phone_subtitled_editor_variant(variant) and _library_image_save(user_id)
+        )
+        or enabled_for(variant, user_id)
+    ) or bool(scene_host(variant) == "voiceover" and generated_scenes_available(user_id))
 
 
 def _statement(  # noqa: ANN202
@@ -80,14 +93,17 @@ def _statement(  # noqa: ANN202
     *,
     ids: Collection[uuid.UUID] = (),
     paths: Collection[str] = (),
+    library_save: bool = False,
 ):
     """The newest ``MAX_POOL_ROWS`` rows chat may place; with ``ids`` or ``paths``, exactly those
     rows however old, for a card that already shows one (a Save, a changed scene's Undo)."""
     kinds = []
-    if settings.kria_suggestion_generated_overlay_enabled:
+    if settings.kria_suggestion_generated_overlay_enabled or (
+        library_save and paths and _library_image_save(user_id)
+    ):
         kinds.append(
             and_(
-                GeneratedMediaOperation.capability == "image",
+                GeneratedMediaOperation.capability.in_(("image", "image_edit")),
                 GeneratedMediaOperation.request_metadata["accepted"].astext == "true",
                 PlanItemAsset.kind == "image",
             )
@@ -138,9 +154,14 @@ def _rows(assets: Any) -> list[dict[str, Any]]:
 
 
 async def load_pool(
-    db: AsyncSession, item_id: uuid.UUID, user_id: uuid.UUID, *, paths: Collection[str] = ()
+    db: AsyncSession,
+    item_id: uuid.UUID,
+    user_id: uuid.UUID,
+    *,
+    paths: Collection[str] = (),
+    library_save: bool = False,
 ) -> list[dict]:
-    statement = _statement(item_id, user_id, paths=paths)
+    statement = _statement(item_id, user_id, paths=paths, library_save=library_save)
     if statement is None:
         return []
     async with db.begin_nested():
@@ -155,8 +176,9 @@ def load_pool_sync(
     *,
     ids: Collection[uuid.UUID] = (),
     paths: Collection[str] = (),
+    library_save: bool = False,
 ) -> list[dict]:
-    statement = _statement(item_id, user_id, ids=ids, paths=paths)
+    statement = _statement(item_id, user_id, ids=ids, paths=paths, library_save=library_save)
     return [] if statement is None else _rows(db.execute(statement).scalars().all())
 
 
@@ -164,6 +186,13 @@ def pool_by_asset_id(rows: list[dict]) -> dict[str, PoolAsset]:
     return {
         row["id"]: PoolAsset(row["gcs_path"], row["kind"], row.get("duration_s")) for row in rows
     }
+
+
+def _library_image_variant(job: Any, variant_id: str) -> bool:
+    from app.routes.generative_jobs import _find_variant
+
+    variant = _find_variant(job, variant_id)
+    return bool(variant and is_phone_subtitled_editor_variant(variant))
 
 
 def _unpinned_posted_paths(job: Any, variant_id: str, payload: Any) -> set[str]:
@@ -198,7 +227,13 @@ async def pin_generated_overlays_for_commit(
     paths = _unpinned_posted_paths(job, variant_id, payload)
     if not paths:
         return
-    for row in await load_pool(db, plan_item_id, job.user_id, paths=paths):
+    for row in await load_pool(
+        db,
+        plan_item_id,
+        job.user_id,
+        paths=paths,
+        library_save=_library_image_variant(job, variant_id),
+    ):
         if row["gcs_path"] in paths and pinned_visual(job.assembly_plan or {}, row["id"]) is None:
             await pin_pool_visual_for_background(
                 db,
@@ -221,7 +256,13 @@ def pin_generated_overlays_for_commit_sync(
     paths = _unpinned_posted_paths(job, variant_id, payload)
     if not paths:
         return
-    for row in load_pool_sync(db, plan_item_id, job.user_id, paths=paths):
+    for row in load_pool_sync(
+        db,
+        plan_item_id,
+        job.user_id,
+        paths=paths,
+        library_save=_library_image_variant(job, variant_id),
+    ):
         if row["gcs_path"] in paths and pinned_visual(job.assembly_plan or {}, row["id"]) is None:
             pin_pool_visual_for_background_sync(
                 db,

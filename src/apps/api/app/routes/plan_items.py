@@ -4934,6 +4934,18 @@ async def put_slide_post_draft(
     _validate_slide_ref_ownership(body.slides, owned_assets)
     _require_sticker_capable_client(body.slides, client_protocol)
     _require_tilt_capable_client(body.slides, client_protocol, current)
+    from app.services.client_protocol import EDITORIAL_LAYOUTS_PROTOCOL
+
+    existing_layout = any(s.edits and s.edits.layout for s in current.slides) if current else False
+    incoming_layout = any(s.edits and s.edits.layout for s in body.slides)
+    if (existing_layout or incoming_layout) and (client_protocol or 0) < EDITORIAL_LAYOUTS_PROTOCOL:
+        raise HTTPException(status_code=426, detail="Update Kria to edit this photo layout.")
+    if incoming_layout and not settings.editorial_layouts_for(user.id, client_protocol):
+        saved = {s.id: s.edits.layout for s in current.slides if s.edits} if current else {}
+        if any(
+            s.edits and s.edits.layout and s.edits.layout != saved.get(s.id) for s in body.slides
+        ):
+            raise HTTPException(status_code=403, detail="Photo layouts are unavailable.")
     platform_profile = coerce_platform_profile(_require_slide_post_profile(body.platform_profile))
     try:
         # Old clients omit `texts`; keep the stored rich text (KRI-299).
@@ -4963,6 +4975,7 @@ async def put_slide_post_draft(
         body.slides = merge_stored_edit_key(
             current, body.slides, "tilt", accept_incoming=settings.media_tilt_enabled
         )
+        body.slides = merge_stored_edit_key(current, body.slides, "layout", accept_incoming=True)
         await _validate_slide_stickers(item, user.id, current, body.slides, db)
         aspect = (
             body.aspect
@@ -5232,7 +5245,7 @@ def _backfill_slide_post_sizes(draft: SlidePostDraft, stored: SlidePostDraft) ->
         # Omitted keys (older app, web) mean "unchanged": backfill Fit and the
         # slide drawing (KRI-589) from the stored draft.
         fill: dict[str, object] = {}
-        for key in ("fit", "drawing", "stickers", "tilt"):
+        for key in ("fit", "drawing", "stickers", "tilt", "layout"):
             stored_value = getattr(old_edits, key) if old_edits is not None else None
             sent = ref.edits is not None and key in ref.edits.model_fields_set
             if not sent and stored_value is not None:
@@ -10006,6 +10019,8 @@ async def _delete_verified_pool_upload(
 
 
 class PoolAssetOut(BaseModel):
+    generation_prompt: str | None = None
+    generated_scene: bool = False
     generation: str | None = None
     library_asset_id: uuid.UUID | None = None
     library_source_id: uuid.UUID | None = None
@@ -10185,7 +10200,13 @@ def _asset_out(asset: PlanItemAsset, *, deduped: bool = False) -> PoolAssetOut:
         if media_status == "pending"
         else "failed"
     )
+    from app.services.generated_image_grounding import is_generated  # noqa: PLC0415
+    from app.services.generated_scenes import is_generated_scene  # noqa: PLC0415
+
+    prompt = analysis.get("generation_prompt")
     return PoolAssetOut(
+        generation_prompt=prompt if is_generated(analysis) and isinstance(prompt, str) else None,
+        generated_scene=is_generated_scene(analysis),
         generation=str(asset.gcs_generation) if asset.gcs_generation else None,
         library_asset_id=getattr(asset, "library_asset_id", None),
         library_source_id=getattr(asset, "library_source_id", None),
@@ -11078,8 +11099,37 @@ async def list_pool_assets(
         reservations.append(
             PoolReservationCapacity(reservation_id=str(row.id), release_at=release_at)
         )
+    # Keep the full editing prompt private to the library. Only the short grounding
+    # description belongs in analysis, which also feeds placement and telemetry.
+    from app.models import GeneratedMediaOperation
+    from app.services.generated_image_grounding import is_generated
+
+    generated = [a.id for a in assets if a.kind == "image" and is_generated(a.analysis)]
+    prompts = (
+        dict(
+            (
+                await db.execute(
+                    select(
+                        GeneratedMediaOperation.asset_id,
+                        GeneratedMediaOperation.request_metadata["creator_prompt"].astext,
+                    ).where(
+                        GeneratedMediaOperation.user_id == user.id,
+                        GeneratedMediaOperation.plan_item_id == item.id,
+                        GeneratedMediaOperation.capability == "image",
+                        GeneratedMediaOperation.asset_id.in_(generated),
+                    )
+                )
+            ).all()
+        )
+        if generated
+        else {}
+    )
+    results = [_asset_out(a) for a in assets]
+    for asset, result in zip(assets, results, strict=True):
+        if prompt := prompts.get(asset.id):
+            result.generation_prompt = prompt
     return PoolAssetsResponse(
-        assets=[_asset_out(a) for a in assets],
+        assets=results,
         occupied_assets=len(capacity_rows),
         active_reservations=reservations,
     )

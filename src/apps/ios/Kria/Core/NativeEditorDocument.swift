@@ -1622,3 +1622,210 @@ extension JSONValue {
 private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
 }
+
+/// The three mixed displays use ordinary sentence cues with a different number of timed word runs.
+enum CaptionDisplay: String, CaseIterable {
+    case sentence, word, alternating, steady, frequent
+
+    var isMixed: Bool { self != .sentence && self != .word }
+
+    static func canRegroup(_ cues: [EditorCaptionCue], appearance: [String: JSONValue]) -> Bool {
+        let overrides = appearance["line_overrides"]?.objectValue ?? [:]
+        return cues.enumerated().contains { index, cue in
+            guard overrides[cue.id] == nil, let run = Run(index, cue) else { return false }
+            return run.cost <= 500 - cues.count
+        }
+    }
+
+    func apply(to cues: inout [EditorCaptionCue], appearance: inout [String: JSONValue]) {
+        let active = appearance["line_overrides"]?.objectValue ?? [:]
+        let groups = active.filter { $0.value.objectValue?["scatter_group"]?.stringValue != nil }
+        let ordinary = active.filter { groups[$0.key] == nil }
+        var layout = appearance["rhythm_layout"]?.objectValue ?? [:]
+        layout.merge(groups) { _, current in current }
+        let lines = Self.joinRuns(cues, protected: Set(ordinary.keys))
+        if isMixed {
+            // A build shares its source id with the first word. Keep its measured
+            // coordinates, but exclude only staggered highlights from run selection.
+            let protected = Set(layout.keys.filter { id in
+                guard let group = layout[id]?.objectValue?["scatter_group"]?.stringValue else { return false }
+                return layout[group + "-w1"] == nil
+            }).union(ordinary.keys)
+            let runs = selectRuns(lines, protected: protected)
+            let result = lines.enumerated().flatMap { index, line -> [EditorCaptionCue] in
+                guard let run = runs[index] else { return [line] }
+                return run.pieces(line, layout: layout)
+            }
+            guard result.count <= 500, Set(result.map(\.id)).count == result.count else { return }
+            cues = result
+            let ids = Set(cues.map(\.id))
+            // A sparser rhythm may join a whole build back into one cue. Hide
+            // all its positions together, including the shared first id.
+            let missing = Set(layout.compactMap { id, spot in
+                ids.contains(id) ? nil : spot.objectValue?["scatter_group"]?.stringValue
+            })
+            let dormant = layout.filter { missing.contains($0.value.objectValue?["scatter_group"]?.stringValue ?? "") }
+            if !layout.isEmpty || !active.isEmpty {
+                let visible = layout.filter { dormant[$0.key] == nil }
+                appearance["line_overrides"] = .object(visible.merging(ordinary) { _, edit in edit })
+            }
+            if !dormant.isEmpty || appearance["rhythm_layout"] != nil {
+                appearance["rhythm_layout"] = dormant.isEmpty ? .null : .object(dormant)
+            }
+            appearance["rhythm"] = .string(rawValue)
+        } else {
+            cues = lines
+            if !groups.isEmpty {
+                appearance["rhythm_layout"] = .object(layout)
+                appearance["line_overrides"] = .object(ordinary)
+            }
+            appearance["rhythm"] = .null
+        }
+    }
+
+    // Never join unrelated words, or discard a manual cut, timing, translation or style edit.
+    private static func joinRuns(_ cues: [EditorCaptionCue], protected: Set<String>) -> [EditorCaptionCue] {
+        var result: [EditorCaptionCue] = []
+        var i = 0
+        while i < cues.count {
+            var first = cues[i]
+            guard first.raw["rhythm_source"]?.stringValue == first.id else {
+                result.append(first)
+                i += 1
+                continue
+            }
+            let start = i
+            repeat { i += 1 } while i < cues.count && cues[i].raw["rhythm_source"] == .string(first.id)
+            let siblings = cues[start..<i]
+            let ignored = Set(["id", "words", "text", "start_s", "end_s", "size_px"])
+            let shared = first.raw.filter { !ignored.contains($0.key) }
+            guard siblings.count > 1, siblings.enumerated().allSatisfy({ offset, cue in
+                let size = cue.raw["size_px"]?.numberValue
+                return cue.id == (offset == 0 ? first.id : "\(first.id)-w\(offset)")
+                    && !protected.contains(cue.id)
+                    && (size == nil || size == 72 || size == 78 || size == 92)
+                    && cue.raw.filter({ !ignored.contains($0.key) }) == shared
+                    && cue.raw["words"]?.arrayValue?.compactMap({ $0.objectValue?["text"]?.stringValue }).joined(separator: " ") == cue.text
+                    && (offset == 0 || cues[start + offset - 1].endS == cue.startS)
+            }) else {
+                result.append(contentsOf: siblings)
+                continue
+            }
+            first.raw["words"] = .array(siblings.flatMap { $0.raw["words"]?.arrayValue ?? [] })
+            first.raw["rhythm_source"] = nil
+            first.raw["size_px"] = nil
+            first.text = siblings.map(\.text).joined(separator: " ")
+            first.endS = cues[i - 1].endS
+            result.append(first)
+        }
+        return result
+    }
+
+    // Keep in sync with scattered_captions.word_beats. The first pass selects
+    // the same emphases in every mode. Extra runs only change the standard lane.
+    private func selectRuns(_ cues: [EditorCaptionCue], protected: Set<String>) -> [Int: Run] {
+        let accents = cues.filter { protected.contains($0.id) }
+        func near(_ start: Double, _ end: Double, _ other: EditorCaptionCue, _ gap: Double) -> Bool {
+            start < other.endS + gap && end > other.startS - gap
+        }
+        var candidates: [Run] = []
+        var extras: [Run] = []
+        let gap = self == .steady ? 0.5 : 0.0
+        for (index, cue) in cues.enumerated() {
+            guard !protected.contains(cue.id), let run = Run(index, cue) else { continue }
+            // Leave a full phrase after a staggered highlight before another long run.
+            let longLine = cue.endS - cue.startS > 1.85 || run.words.count > 6
+            let followsAccent = index > 0 && protected.contains(cues[index - 1].id)
+            if self != .alternating && !(longLine && followsAccent)
+                && !accents.contains(where: { near(cue.startS, cue.endS, $0, gap) }) {
+                extras.append(run)
+            }
+            if !longLine && run.words.count <= 4 && run.allSingles
+                && !accents.contains(where: { near(cue.startS, cue.endS, $0, 1) }) {
+                candidates.append(run)
+            }
+        }
+        var chosen: [Int: Run] = [:]
+        var remaining = 500 - cues.count
+        func add(_ run: Run, extra: Bool) {
+            let cue = cues[run.index]
+            guard chosen[run.index] == nil, run.cost <= remaining,
+                  !chosen.keys.contains(where: { near(cue.startS, cue.endS, cues[$0], extra ? gap : 4) }) else { return }
+            chosen[run.index] = run
+            chosen[run.index]?.extra = extra
+            remaining -= run.cost
+        }
+        for run in candidates.sorted(by: { $0.rank > $1.rank }) { add(run, extra: false) }
+        for run in extras.sorted(by: { $0.cost > $1.cost }) {
+            add(run, extra: true)
+        }
+        return chosen
+    }
+
+    private struct Run {
+        let index: Int
+        let words: [JSONValue]
+        let starts: [Double]
+        let offsets: [Int]
+        var cost: Int { offsets.count - 2 }
+        var allSingles: Bool { offsets.count == words.count + 1 }
+        let rank: (Int, Int, Double)
+        var extra = false
+
+        init?(_ index: Int, _ cue: EditorCaptionCue) {
+            let tokens = cue.text.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard tokens.count >= 2, cue.id.count <= 154, cue.endS - cue.startS >= 0.5,
+                  cue.raw["rhythm_source"]?.stringValue == nil, cue.raw["size_px"]?.numberValue == nil,
+                  cue.raw["translation"]?.stringValue == nil, cue.raw["hidden_spans"]?.arrayValue?.isEmpty != false,
+                  cue.raw["smart_keep_together"]?.arrayValue?.isEmpty != false, cue.raw["smart_word_ids"]?.arrayValue?.isEmpty != false,
+                  let words = cue.raw["words"]?.arrayValue, words.count == tokens.count else { return nil }
+            var times: [Double] = []
+            var previousEnd = cue.startS
+            for (word, token) in zip(words, tokens) {
+                guard let data = word.objectValue, data["text"] == .string(token),
+                      let a = data["start_s"]?.numberValue, let b = data["end_s"]?.numberValue,
+                      a < b, b <= cue.endS, (0...0.35).contains(a - previousEnd) else { return nil }
+                times.append(a)
+                previousEnd = b
+            }
+            guard times[0] - cue.startS <= 0.08, cue.endS - previousEnd <= 0.4 else { return nil }
+            let gaps = zip(times.dropFirst() + [cue.endS], times).map { $0 - $1 }
+            // Cut only on speech boundaries. A rushed ending stays with the
+            // preceding word, and a long hold stays inside a phrase.
+            var offsets = [0]
+            var groupStart = times[0]
+            for i in 1..<times.count {
+                guard times[i] - groupStart >= 0.195, cue.endS - times[i] >= 0.195,
+                      max(gaps[i - 1], gaps[i]) <= 0.85 else { continue }
+                offsets.append(i)
+                groupStart = times[i]
+            }
+            offsets.append(times.count)
+            guard zip(offsets, offsets.dropFirst()).filter({ $1 == $0 + 1 }).count >= 2 else { return nil }
+            self.index = index
+            self.words = words
+            self.starts = times
+            self.offsets = offsets
+            self.rank = (".!?,…".contains(cue.text.last ?? " ") ? 1 : 0, tokens.count >= 3 ? 1 : 0, gaps.min() ?? 0)
+        }
+
+        func pieces(_ cue: EditorCaptionCue, layout: [String: JSONValue]) -> [EditorCaptionCue] {
+            return (0..<(offsets.count - 1)).map { i in
+                var part = cue
+                let a = offsets[i], b = offsets[i + 1]
+                let slice = words[a..<b]
+                if i > 0 { part.id += "-w\(i)" }
+                part.raw["id"] = .string(part.id)
+                part.raw["words"] = .array(Array(slice))
+                part.raw["rhythm_source"] = .string(cue.id)
+                part.text = slice.compactMap { $0.objectValue?["text"]?.stringValue }.joined(separator: " ")
+                part.startS = i == 0 ? cue.startS : starts[a]
+                part.endS = b == words.count ? cue.endS : starts[b]
+                if layout[part.id] == nil && b == a + 1 {
+                    part.raw["size_px"] = .number(extra ? 72 : (b == words.count ? 92 : 78))
+                }
+                return part
+            }
+        }
+    }
+}

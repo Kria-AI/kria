@@ -37,11 +37,19 @@ it.
 All lengths are design units on a 1080x1920 canvas, whatever size the frames
 are rendered at. Frames are integers at 30 fps.
 
-- `duration_frames`: 60 to 240 (2 to 8 seconds).
+- `duration_frames`: at least 60 frames. The upper bound is the shared editor timeline in seconds multiplied by 30 fps.
 - `background`: one of `solid` (`color`), `gradient` (2 to 4 `colors`, `angle`
-  in degrees), `picture` (`asset_id`, `dim`, `zoom`) or `field` (a moving
+  in degrees), `picture` (`asset_id`, `dim`, `zoom`), `transparent` or `field` (a moving
   `dots` or `grid` pattern: `color`, `ink`, `ink_opacity`, `speed`).
 - `nodes`: drawn in order, back to front. At least one.
+
+Transparent scenes draw letters directly over the footage. The compiler removes text
+backings after expanding groups and parts, including any supplied by the designer.
+The server stores two synchronized H.264 tracks in one
+`.scene-alpha.mp4` file. The first holds color and the second holds opacity. The iPhone
+uses the mask in preview and export so footage shows through. This requires protocol 72
+and the `sceneAlpha` feature. Run `src/apps/api/.venv/bin/python scripts/ios/verify-scene-alpha.py`
+on macOS to check both paths against moving graphics and a changing background.
 
 Every node has an `id`, a centre (`x`, `y`), `scale`, `rotation` (degrees),
 `opacity`, `draw` (0 to 1) and optional `keyframes`. `keyframes` maps a
@@ -164,7 +172,8 @@ Each case has one declared verdict. `make verify-scenes` runs every one.
 | Exactly 96 primitives | accept and render |
 | 97 primitives | refuse (`too_many_nodes`) |
 | 8 seconds (240 frames) | accept; the MP4 has exactly 240 frames |
-| 241 frames | refuse (`invalid`) |
+| 12 seconds (360 frames) | render all 360 frames |
+| One frame past the editor timeline | refuse (`invalid`) |
 | Overlapping keyframes (one property, one frame, twice) | repair (`keyframe_duplicate`): the last key wins |
 | Keyframes out of order | repair (`keyframe_order`) |
 | A keyframe past the end | refuse (`keyframe_out_of_range`) |
@@ -196,6 +205,11 @@ a failure-list case deviates from the table above, a control passes, or a
 
 A prompt and the creator's spoken passage become a checked `SceneDoc`. The scene set's backend
 (`app/services/scene_set_backend.py`, KRI-1723) calls it for each picked scene.
+Claude Opus 5.5 designs new scenes, prompt edits, retries and repairs at medium effort.
+Changing only the words skips the designer. The scene proposer and frame checker choose
+their models separately. Configure `ANTHROPIC_API_KEY` on services that design scenes.
+With cost control enabled, design calls count against `AI_ANTHROPIC_MONTHLY_BUDGET_USD`
+and live comparisons also need `AI_ANTHROPIC_EVALUATION_BUDGET_USD`.
 
 ```python
 design_scene(
@@ -206,8 +220,8 @@ design_scene(
 ```
 
 - **Input.** `SceneDesignInput(language, prompt, passage=[PassageWord(text, start_s, end_s)],
-  facts=[str], look=SceneLook(font, ink, accent, background))`. The passage's span is the
-  scene's length (60 to 240 frames); the server owns `duration_frames`. The prompt is the idea
+  facts=[str], look=SceneLook(font, ink, accent, background))`. The server sets `duration_frames` from the booked window,
+  including silence. Older requests fall back to the passage span. The prompt is the idea
   she picked or wrote, so its figures count as hers. `earlier` (Try again only, KRI-1713) is the
   scene she is replacing, built by `earlier_scene(stored_doc)`. It adds a `try_again` key (a fixed
   ask for a clearly different scene, with the earlier background type and node kinds) and
@@ -272,7 +286,7 @@ English and ten Turkish) through the real loop once per arm and draws three stil
 with the real renderer (measure-only). The board (`index.html`, `montage.png`) shows the arms as
 letters in a random order per passage; `key.json` is sealed by its sha256 on the page. Live mode
 needs `AI_COST_CONTROL_ENABLED=true` with a migrated ledger database (tests/evals/README.md), and
-the OpenAI and Anthropic budgets for the Sol and Sonnet arms. The ledger stops a run at its
+the OpenAI and Anthropic budgets for the Sol, Opus and Sonnet arms. The ledger stops a run at its
 approved cap; arms run per passage, so a stop leaves at most one row incomplete, and `score`
 leaves out every row where an arm errored. `--arms` takes registered models only.
 
@@ -466,10 +480,10 @@ draft), `add_scene_clip` in `app/agents/editor_ops_v2/scene_segments.py` (the op
   outcome or a frame-check fallback would print her instruction on screen, so on a Montage they fail
   the make (`scene_not_designed`, `scene_frames_failed`) and never render (`scene_host.speaks`).
   This is also true when a remake is identical to the render that failed.
-- **Length.** `L` is 3 s. When she has a background song with a ready analysis of its generation,
+- **Length.** A stated scene duration wins, rounded to the nearest frame. Otherwise
+  `L` defaults to 3 s. With a background song and a ready analysis of its generation,
   `L` comes from the song's beats on the video clock (`beats_s` minus the song's start in the edit;
-  her moved start wins over the plan's). It is the span of whole beat intervals nearest 3 s within 2
-  to 4 s, from the beat nearest the insertion point, in whole frames. The song keeps its start and
+  her moved start wins over the plan's). It is the span of whole beat intervals nearest 3 s that fits the timeline, from the beat nearest the insertion point, in whole frames. The song keeps its start and
   re-windows to the longer video, so every later cut moves by `L` and a cut that was on a beat stays
   on one. An insertion point within a frame of its beat (a snapped cut, or an earlier scene's frame
   rounding) is taken up into `L`. The scene then ends on the beat and the rounding never adds up

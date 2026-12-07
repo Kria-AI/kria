@@ -20,7 +20,7 @@ Failure list (written before the code; each row is a test below):
   M3  a transition at the insert point is forced to a hard cut on both sides; the video then
       grows by the scene's length plus the overlap that transition had (surfaced: not ``L``).
   M4  a beat-synced background song (on-beat and off-beat song start): ``L`` is whole beat
-      intervals, nearest 3 s within 2 to 4 s, in whole frames, recorded as snapped; every later
+      intervals, nearest 3 s within 2 to 8 s, in whole frames, recorded as snapped; every later
       cut stays on a beat (within one frame); the song keeps its start and plays on under the
       silent scene, not ducked.
   M5  no song: ``L`` is 3 s, not snapped (M1).
@@ -893,4 +893,14 @@ def test_l_snaps_to_whole_beat_intervals_from_the_nearest_beat():
     length, snapped = scene_length(0.1, [0.25 + k * BEAT for k in range(40)])
     assert snapped and length == pytest.approx(round(6 * BEAT * 30) / 30)
     assert math.isclose(length * 30, round(length * 30))
-    assert scene_length(0.0, [0.5, 9.0]) == (3.0, False), "no span within 2 to 4 s"
+    assert scene_length(0.0, [0.0, 5.5]) == (5.5, True)
+    assert scene_length(0.0, [0.5, 9.0]) == (8.5, True)
+
+
+async def test_custom_montage_clip_honors_duration_instead_of_default(world):
+    prompt = PROMPTS[0] + " for 12.5 seconds"
+    world.replay.designs[prompt] = world.replay.designs[PROMPTS[0]]
+    set_id, picked = await _picked(world, prompt)
+    made = await _made(world, set_id, picked[0].id)
+    assert made.state == "ready" and made.length_s == 12.5
+    assert world.replay.designer_payloads[0]["scene"]["duration_frames"] == 375

@@ -405,6 +405,14 @@
       "source": "default",
       "value": []
     },
+    "editorial_layouts_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "editorial_layouts_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "editorial_sequence_enabled": {
       "source": "default",
       "value": true

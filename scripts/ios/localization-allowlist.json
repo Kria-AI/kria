@@ -122,6 +122,8 @@
   "Core/Services.swift\t\\r\\n--\\(boundary)\\r\\nContent-Disposition: form-data; name=\\\"locale_hint\\\"\\r\\n\\r\\n": 1,
   "Core/Services.swift\tmultipart/form-data; boundary=\\(boundary)": 1,
   "Core/Services.swift\topenid email profile": 1,
+  "Core/SlidePost.swift\tDM Sans": 1,
+  "Core/SlidePost.swift\tInstrument Serif Italic": 1,
   "Core/SlidePost.swift\tInvalid slide drawing": 1,
   "Core/SlidePost.swift\tYour text": 1,
   "Core/SlidePostMerge.swift\tThe selected cover was removed. Choose a cover before saving.": 1,

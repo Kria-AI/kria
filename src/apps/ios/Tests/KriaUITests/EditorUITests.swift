@@ -211,8 +211,8 @@ final class EditorUITests: XCTestCase {
         app.buttons["native-editor-captions-done"].tap()
 
         app.buttons["native-editor-tool-visuals"].tap()
-        XCTAssertTrue(app.staticTexts["Add visual"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["Your added photos and videos"].exists)
+        XCTAssertTrue(app.staticTexts["Visuals"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["native-editor-import-visual"].waitForExistence(timeout: 3))
     }
 
     /// Opening a finished render through the real load path (the chat's "Open editor" card against the perf

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import math
 import re
-import unicodedata
 import uuid
 from dataclasses import dataclass
 from typing import Literal
@@ -32,6 +31,7 @@ from app.agents.overlay_generation import (
 )
 from app.config import settings
 from app.services.client_protocol import DENSE_OVERLAY_PLAN_PROTOCOL, PHOTO_OVERLAYS_PROTOCOL
+from app.text_fold import same_spoken_words, spoken_words
 
 PhotoKind = Literal["person", "place"]
 # What a plan does about named real people and places: offer their real photos, leave invented
@@ -130,7 +130,12 @@ def _spread(rows: list, limit: int) -> list:
 
 
 def _tokens(value: str) -> list[str]:
-    return re.findall(r"\w+", unicodedata.normalize("NFKC", value).casefold().replace("\u0307", ""))
+    """Spoken words as compared across transcripts, captions and model quotes.
+
+    Compare them with ``same_spoken_words`` (KRI-1721): "Işık", "ışık" and "IŞIK" are one
+    word, as are "İstanbul" and "istanbul", but "kıl" (hair) and "kil" (clay) are two.
+    """
+    return spoken_words(value)
 
 
 def _words(cue: dict) -> list[dict]:
@@ -152,29 +157,53 @@ def _words(cue: dict) -> list[dict]:
     return result
 
 
+def _timing(words: list[dict]) -> tuple[tuple[float, float], ...]:
+    return tuple((w["start_s"], w["end_s"]) for w in words)
+
+
+def _said(words: list[dict]) -> list[str]:
+    return _tokens(" ".join(w["quote"] for w in words))
+
+
 def speech_evidence(original: list[dict], current: list[dict]) -> list[dict]:
-    originals = {
-        tuple((tuple(_tokens(w["quote"])), w["start_s"], w["end_s"]) for w in _words(row))
-        for row in original
-        if _words(row)
-    }
+    """Current caption cues that still show what the transcript says, as speech evidence.
+
+    A cue counts only when its word records sit at the transcript's timings and its words
+    and shown text are the transcript's words, differing at most in case. A capital "I"
+    matches either i, so each is compared with the transcript itself, never only with the
+    other: said "kıl", saved "KIL", shown "kil" is refused (KRI-1721). The evidence keeps
+    the transcript's words, so a spoken trigger is matched against what was said.
+    """
+    transcript: dict[tuple[tuple[float, float], ...], list[list[dict]]] = {}
+    for row in original:
+        if words := _words(row):
+            transcript.setdefault(_timing(words), []).append(words)
     evidence = []
     for cue in current:
         words = _words(cue)
-        text = str(cue.get("text") or "")
-        identity = tuple((tuple(_tokens(w["quote"])), w["start_s"], w["end_s"]) for w in words)
-        if not words or identity not in originals:
+        if not words:
             continue
-        if _tokens(" ".join(w["quote"] for w in words)) != _tokens(text):
+        saved = [_tokens(w["quote"]) for w in words]
+        shown = _tokens(str(cue.get("text") or ""))
+        heard = next(
+            (
+                spoken
+                for spoken in transcript.get(_timing(words), ())
+                if all(map(same_spoken_words, saved, (_tokens(w["quote"]) for w in spoken)))
+                and same_spoken_words(shown, _said(spoken))
+            ),
+            None,
+        )
+        if heard is None or not same_spoken_words(shown, _said(words)):
             continue
         evidence.append(
             dict(
                 kind="speech",
                 reference_id=f"speech-{len(evidence)}",
-                quote=text[:500],
+                quote=str(cue.get("text") or "")[:500],
                 start_s=words[0]["start_s"],
                 end_s=words[-1]["end_s"],
-                words=words,
+                words=heard,
             )
         )
     return evidence
@@ -343,7 +372,7 @@ def _speech_start(fact: dict, quote: str) -> float:
     matches = [
         stream[i][1]
         for i in range(len(stream) - len(wanted) + 1)
-        if wanted and [t for t, _ in stream[i : i + len(wanted)]] == wanted
+        if wanted and same_spoken_words([t for t, _ in stream[i : i + len(wanted)]], wanted)
     ]
     if len(matches) != 1:
         raise ValueError(
@@ -579,7 +608,9 @@ def materialize_overlays(
             if reference.kind == "visual":
                 if not (fact["start_s"] <= start < row.end_s <= fact["end_s"]):
                     raise ValueError("The suggestion extends beyond the pictured source moment.")
-                if reference.quote and _tokens(reference.quote) != _tokens(fact["quote"]):
+                if reference.quote and not same_spoken_words(
+                    _tokens(reference.quote), _tokens(fact["quote"])
+                ):
                     raise ValueError(
                         "The suggestion names a visual moment not supported by the source."
                     )
@@ -878,6 +909,7 @@ def plan_context(
     *,
     locale: str | None = None,
     max_overlays: int = LEGACY_PLANNED_OVERLAYS,
+    library_placement: bool = False,
 ) -> OverlayPlanInput:
     from app.kria.api_schemas import EditorStateIn, EditorStateLanes
     from app.kria.reply_language import resolve_reply_language
@@ -941,10 +973,24 @@ def plan_context(
     evidence = speech_evidence(originals, current) if speech_timing_holds else []
     if not evidence and speech_timing_holds:
         evidence = saved_transcript_evidence(variant, clock, duration)
+    source_muted = any(s.get("muted") or s.get("source_audio_volume") == 0 for s in slots)
+    if (
+        library_placement
+        and not has_separate_narration(variant)
+        and (not speech_timing_holds or source_muted)
+    ):
+        from app.services.visual_library_placement import project_speech
+
+        saved_slots = editor_deletion_timeline(job, variant) or saved_snapshot["slots"]
+        old = overlay_clock(saved_slots, variant.get("carousel_moment"))
+        original_speech = saved_transcript_evidence(
+            variant, old, old.base_duration
+        ) or speech_evidence(originals, originals)
+        evidence = project_speech(original_speech, old.windows, clock.windows)
     narration = (job.all_candidates or {}).get("voiceover_gcs_path") or getattr(
         item, "voiceover_gcs_path", None
     )
-    if not evidence and has_separate_narration(variant) and narration:
+    if not evidence and has_separate_narration(variant) and narration and not library_placement:
         evidence = voiceover_speech_evidence(narration, clock, duration)
     evidence.extend(
         explicit_time_evidence(
@@ -1034,23 +1080,10 @@ def _log_outcome(body, context, raw, overlays, notices, refused: str = "") -> No
     )
 
 
-def generate_overlay_plan(
-    db,
-    *,
-    owner_id,
-    item_id,
-    body: OverlayPlanRequest,
-    ctx,
-    agent=None,
-    locale: str | None = None,
-    max_overlays: int = LEGACY_PLANNED_OVERLAYS,
-    photos: bool = False,
-):
-    from app.agents._model_client import default_client
-    from app.models import Job, PlanItemAsset
+def owned_edit(db, owner_id, item_id, body):
+    from app.models import Job
     from app.routes.generative_jobs import variant_render_baseline
     from app.services.generated_media import owned_item
-    from app.services.kria_editor_ops import _seen_text
 
     item = owned_item(db, owner_id, item_id)
     if item.current_job_id != body.job_id:
@@ -1070,6 +1103,26 @@ def generate_overlay_plan(
         raise ValueError("Variant not found")
     if body.base_generation != variant_render_baseline(variant):
         raise ValueError("The editor snapshot is stale")
+    return job, variant, item
+
+
+def generate_overlay_plan(
+    db,
+    *,
+    owner_id,
+    item_id,
+    body: OverlayPlanRequest,
+    ctx,
+    agent=None,
+    locale: str | None = None,
+    max_overlays: int = LEGACY_PLANNED_OVERLAYS,
+    photos: bool = False,
+):
+    from app.agents._model_client import default_client
+    from app.models import PlanItemAsset
+    from app.services.kria_editor_ops import _seen_text
+
+    job, variant, item = owned_edit(db, owner_id, item_id, body)
     pool = db.scalars(
         select(PlanItemAsset)
         .where(
