@@ -4,7 +4,9 @@ Placing uploaded pictures (UPLOADED VISUAL MEDIA only; this replaces nothing abo
 - set_visual_media_layout: {"op":"set_visual_media_layout","target_ids":["media_2"],"x_frac":0.22,"y_frac":0.18,"scale":0.25}
 
 Use it to move or resize uploaded pictures. Send ONE operation for any number of pictures:
-"all": true for all / the visuals / them / the rest, or "target_ids" for named ones. Never both.
+"all": true for all / the visuals / them, or "target_ids" for named ones. Never both. "the rest" /
+"the others" leaves some out: with "copy_from" use "all": true; with a typed spot or size list only
+the others in "target_ids".
 Give EITHER "copy_from" (take another picture's position and size) OR any of "x_frac", "y_frac",
 "scale". x_frac/y_frac are the picture's centre as a fraction of the frame; scale is its width as
 a fraction of the frame. Send only what the creator asked to change: a size request keeps
