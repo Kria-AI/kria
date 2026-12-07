@@ -10,6 +10,7 @@
 //   comp2       per-row geometry probes that correct the scroll offset when the reading row moves
 //   vstack      an eager VStack for everything
 //   hybrid      lazy history + eager newest rows (the fix)
+//   block       one LazyVStack: lazy history rows, then the newest rows as one lazy child (an eager VStack inside it)
 // `-rows N` sets the number of short rows; the Documents/scroll.log lists offsets, content heights, card moves and
 // which short rows were built. Run: xcodegen && xcodebuild -project ScrollRepro.xcodeproj -scheme ScrollRepro
 //   -destination 'platform=iOS Simulator,name=iPhone 17' test   (see ReproUITests for the steps)
@@ -18,10 +19,14 @@ import SwiftUI
 
 @main
 struct ReproApp: App {
-    var body: some Scene { WindowGroup { RootView() } }
+    var body: some Scene {
+        WindowGroup {
+            if UserDefaults.standard.string(forKey: "scenario") != nil { AppRoot() } else { RootView() }
+        }
+    }
 }
 
-enum Variant: String { case main, fixed, ids, anchor, vstack, split, noposition, comp, comp2, hybrid }
+enum Variant: String { case main, fixed, ids, anchor, vstack, split, noposition, comp, comp2, hybrid, block }
 
 enum ScrollLog {
     static let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("scroll.log")
@@ -311,6 +316,12 @@ struct ChatScroll<Head: View, Tail: View, Content: View>: View {
                 LazyVStack(alignment: .leading, spacing: 20) { head() }.scrollTargetLayout()
                 tail()
             }
+        case .block:
+            LazyVStack(alignment: .leading, spacing: 20) {
+                head()
+                VStack(alignment: .leading, spacing: 20) { tail() }
+            }
+            .scrollTargetLayout()
         }
     }
 

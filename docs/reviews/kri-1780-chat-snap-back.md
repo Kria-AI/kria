@@ -85,6 +85,36 @@ outside the history), the lazy history as one target, and each newest row as its
 no target layout of its own. Not checked locally (the Mac's disk rules out local UI-test builds); the full UI
 regression on the new head is the check.
 
+## Follow-up: the second full UI regression (run 47690600435, head d66e7e56a)
+
+Against main's nightly 47722149821 (4175fcc3d) the PR fixed 11 tests that fail 3 of 3 on main. Two cases failed
+because of the PR; the other failures also fail on main or are flaky there.
+
+- `CreationUITests.testIncomingResponseDoesNotPullReaderFromScrolledHistory`: the reader's row still moved 80 pt.
+  The standalone repro (`docs/reviews/kri-1780/repro`, `AppChat.swift`, scenario `reader`) shows it for every layout
+  that puts the lazy history inside an outer stack: one target layout around everything (the PR), target layout on
+  the history only, the video type row inside the history, nested target layouts. Each moves the row 49-64 pt when
+  the video type row goes away; main's single lazy stack keeps it in place. The lazy stack only holds a reader's row
+  when it is the scroll view's own content.
+- `SceneChatUITests.testTurkishLongTitlesARightToLeftQuoteAndTheLargestTextKeepTheActionsOnTheCard` (main never gets
+  past "Not now", line 356): Save was not hittable at line 364. The recording shows the prompt editor taking focus as
+  it opens; at Accessibility XXXL the keyboard leaves a strip about 190 pt tall, the chat scrolls to its end (Save at
+  the top of the strip), then the system scrolls the focused field into view, its top first, and Save and Cancel go
+  under the composer. The repro's editor keeps Save in view in every layout, so it does not show this.
+
+Change:
+
+- The newest rows are one child of the lazy stack, an eager `VStack` inside it; the lazy stack is the scroll view's
+  content and its only scroll-target layout again. In the repro this keeps the reader's row in place (as main), and
+  the original case still reaches Make (`ReproUITests.testBlock`, `testSendBlock`).
+- The composer's jump back to a question: the scroll position cannot name a row inside the newest rows' block, and
+  places an undrawn older row by its guesses. It now goes through the block for a newest row and by the scroll
+  position for an older one, then a `ScrollViewReader` pass puts the drawn row at the top (`testJumpBlockApp`, both
+  orders).
+- The scene prompt field does not take focus on opening at the accessibility text sizes; a tap types. The
+  Turkish test taps the field after checking Save, so it reads the same. This part rests on the recording, not on
+  the repro; the full UI regression on the new head is its check.
+
 ## Gaps
 
 - A card taller than the screen that is more than 8 rows back in the history is still a lazy row and can still jump

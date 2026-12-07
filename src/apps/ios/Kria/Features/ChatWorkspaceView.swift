@@ -2015,7 +2015,7 @@ private struct CreationWorkspaceView: View {
     private func jumpToQuestion() {
         guard let id = composerAnswering else { return }
         composerFocused = false
-        questionJump = ChatQuestionJump(messageID: id)
+        questionJump = ChatQuestionJump(messageID: id, isNewest: conversationRows.latest.contains { $0.entry.id == id })
     }
 
     /// KRI-1560: the pencil beside a title Kria wrote from the creator's words. The words go in the composer
@@ -2591,7 +2591,7 @@ private struct CreationWorkspaceView: View {
         let rows = conversationRows
         let fold = askFold
         let echoes = choiceAnswerEchoIDs
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }, hasOlderRows: !rows.history.isEmpty) {
+        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
             conversationLeading
         } content: {
             conversationHistory(rows.history, fold: fold, echoes: echoes)
@@ -2699,7 +2699,7 @@ private struct CreationWorkspaceView: View {
         let rows = conversationRows
         let fold = askFold
         let echoes = choiceAnswerEchoIDs
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }, hasOlderRows: !rows.history.isEmpty) {
+        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
             conversationLeading
         } content: {
             conversationHistory(rows.history, fold: fold, echoes: echoes)

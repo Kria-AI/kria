@@ -49,4 +49,6 @@ final class ReproUITests: XCTestCase {
     func testComp() { run("comp") }
     func testComp2() { run("comp2") }
     func testHybrid() { run("hybrid") }
+    func testBlock() { run("block") }
+    func testSendBlock() { send("block") }
 }
