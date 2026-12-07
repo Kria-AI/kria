@@ -576,9 +576,11 @@
         "src/apps/api/app/pipeline/portable_text_layout.py",
         "src/apps/api/tests/pipeline/test_phone_captions.py",
         "src/apps/api/tests/pipeline/test_phone_caption_watermark_fixture.py",
+        "src/apps/api/tests/fixtures/kri1777_single_word_fit.json",
         "src/apps/api/tests/kria/test_portable_text_layout.py",
         "src/apps/ios/Tests/KriaTests/CaptionWatermarkClearanceTests.swift",
-        "src/apps/ios/Tests/Fixtures/KRI548CaptionWatermark.json"
+        "src/apps/ios/Tests/Fixtures/KRI548CaptionWatermark.json",
+        "src/apps/api/tests/fixtures/kri1782_karaoke_fit.json"
       ]
     },
     {
@@ -1571,12 +1573,15 @@
         "KriaUITests/CreationUITests/testFinishedEditLearningChatAcceptAndDismiss",
         "KriaUITests/WhatsNewUITests/testGuideOpensFromSettingsShowsNewestFirstAndTryItReachesTextPreferences"
       ],
-      "api_tests": "tests/pipeline/test_phone_text_fit_never_fails.py tests/pipeline/test_caption_legibility.py tests/pipeline/test_tahini_narrated_text.py tests/integration/test_finished_style_learning.py tests/kria/test_kri1024_flag_emoji_title.py tests/kria/test_kri1024_phone_text_glyphs_postgres.py",
+      "api_tests": "tests/pipeline/test_phone_text_fit_never_fails.py tests/pipeline/test_caption_legibility.py tests/pipeline/test_caption_space.py tests/pipeline/test_scattered_captions.py tests/kria/test_editorial_layouts.py tests/pipeline/test_story_context.py tests/pipeline/test_tahini_narrated_text.py tests/integration/test_finished_style_learning.py tests/kria/test_kri1024_flag_emoji_title.py tests/kria/test_kri1024_phone_text_glyphs_postgres.py",
       "paths": [
         "scripts/ios/phone-text-style-e2e.py",
         "src/apps/api/app/agents/creator_memory_extractor.py",
         "src/apps/api/app/agents/phone_typography.py",
         "src/apps/api/app/config.py",
+        "src/apps/api/app/kria/editorial_looks.py",
+        "src/apps/api/app/pipeline/caption_space.py",
+        "src/apps/api/app/pipeline/scattered_captions.py",
         "src/apps/api/app/pipeline/caption_legibility.py",
         "src/apps/api/app/pipeline/generative_overlays.py",
         "src/apps/api/app/pipeline/phone_captions.py",
@@ -1612,6 +1617,10 @@
         "src/apps/api/tests/pipeline/test_phone_text_style.py",
         "src/apps/api/tests/pipeline/test_phone_text_fit_never_fails.py",
         "src/apps/api/tests/pipeline/test_caption_legibility.py",
+        "src/apps/api/tests/pipeline/test_caption_space.py",
+        "src/apps/api/tests/pipeline/test_scattered_captions.py",
+        "src/apps/api/tests/kria/test_editorial_layouts.py",
+        "src/apps/api/tests/pipeline/test_story_context.py",
         "src/apps/api/tests/fixtures/phone_text_fit/job_07efa44c.json",
         "src/apps/api/tests/fixtures/phone_giant_title.json",
         "src/apps/api/tests/pipeline/test_tahini_narrated_text.py",

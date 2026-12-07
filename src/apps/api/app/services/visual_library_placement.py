@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from uuid import NAMESPACE_URL, uuid5
 
-from app.agents._runtime import AgentError
+from app.agents._runtime import SUCCESS_OUTCOMES, AgentError
 from app.agents.overlay_placement import MAX_PLACEMENT_ASSETS
 from app.services.overlay_generation import PlannedOverlay, _speech_start, _tokens
 from app.services.passage_placement import PlacementCandidate
@@ -104,9 +106,15 @@ def match_visuals(
             start + min(length, 2.5),
             insertion if insertion is not None and insertion > start else duration,
         )
-        for a, b in intervals:
+        # An existing title can clear partway through the first spoken word.
+        # Keep the original end and never carry the cue into the next word.
+        word_end = next((w["end_s"] for w in fact.get("words", []) if w["start_s"] == start), start)
+        for a, b in sorted(intervals):
             if a <= start < b:
-                end = start
+                if b >= word_end:
+                    end = start
+                    break
+                start = b
             elif start < a < end:
                 end = a
         # Two close spoken cues can share the available time. Only shorten a row
@@ -190,6 +198,70 @@ def match_visuals(
     if len(rows) >= capacity:
         reasons = {id: "full" if reason == "no_match" else reason for id, reason in reasons.items()}
     return sorted(rows, key=lambda r: r.start_s), reasons
+
+
+def recover_photo_anchors(db, item_id, job_id, pool, anchors):
+    """Older photo imports kept the suggested name and content hash, but lost the quote."""
+    from sqlalchemy import select
+
+    from app.agents.overlay_generation import OverlayGenerationAgent
+    from app.models import AgentRun
+    from app.services.overlay_generation import PHOTO_KINDS, photo_subject_name
+
+    result = dict(anchors)
+    missing = {}
+    for asset in pool:
+        key = str(asset.id)
+        if asset.kind != "image" or key in result or (asset.analysis or {}).get("spoken_anchor"):
+            continue
+        match = re.fullmatch(
+            r"(.{1,80}) [0-9a-f]{12}[.](?:jpg|png)",
+            unicodedata.normalize("NFC", asset.source_filename or ""),
+        )
+        if match and asset.created_at:
+            missing[key] = (match[1], asset.created_at)
+    if not missing:
+        return result
+
+    plans = db.execute(
+        select(AgentRun.created_at, AgentRun.output_json)
+        .where(
+            AgentRun.plan_item_id == item_id,
+            AgentRun.job_id == job_id,
+            AgentRun.agent_name == OverlayGenerationAgent.spec.name,
+            AgentRun.outcome.in_(SUCCESS_OUTCOMES),
+            AgentRun.created_at <= max(at for _, at in missing.values()),
+        )
+        .order_by(AgentRun.created_at.desc())
+        .limit(24)
+    ).all()
+    for key, (name, uploaded) in missing.items():
+        plan = next((output for at, output in plans if at <= uploaded), None)
+        if not isinstance(plan, dict) or not isinstance(plan.get("overlays"), list):
+            continue
+        rows = [
+            row
+            for row in plan["overlays"]
+            if isinstance(row, dict)
+            and row.get("kind") == "image"
+            and isinstance(row.get("depicts"), str)
+            and row["depicts"] in PHOTO_KINDS
+            and isinstance(row.get("title"), str)
+            and unicodedata.normalize("NFC", photo_subject_name(row["title"])) == name
+        ]
+        if len(rows) != 1 or not isinstance(rows[0].get("evidence"), list):
+            continue
+        quotes = {
+            ref["quote"]
+            for ref in rows[0]["evidence"]
+            if isinstance(ref, dict)
+            and ref.get("kind") == "speech"
+            and isinstance(ref.get("quote"), str)
+            and ref["quote"].strip()
+        }
+        if len(quotes) == 1:
+            result[key] = quotes.pop()
+    return result
 
 
 def library_plan(db, owner_id, item_id, body, ctx, *, allow_semantic):
@@ -296,7 +368,9 @@ def library_plan(db, owner_id, item_id, body, ctx, *, allow_semantic):
         [id for id in ids if id not in existing],
         assets,
         speech,
-        anchors={str(k): v for k, v in body.spoken_anchors.items()},
+        anchors=recover_photo_anchors(
+            db, item_id, job.id, pool, {str(k): v for k, v in body.spoken_anchors.items()}
+        ),
         duration=context.duration_s,
         insertion=context.insertion_base,
         occupied=occupied,

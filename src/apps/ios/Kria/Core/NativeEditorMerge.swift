@@ -288,7 +288,8 @@ enum NativeEditorMerge {
         return sections
     }
 
-    /// A trim cannot invalidate wording/font changes to the same existing rows.
+    /// A trim cannot invalidate wording/font changes to the same existing rows, nor the
+    /// line wrapping that typing turns off (`updateTextContent`, KRI-1695).
     /// Unknown fields, timing, source identity, insertion, deletion and order remain
     /// coupled. The exception deliberately recognizes a small authored vocabulary.
     private static func independentTextEdit(_ changed: State, from base: State) -> Bool {
@@ -303,7 +304,7 @@ enum NativeEditorMerge {
               sameOtherFields,
               case .array(let before)? = base.sections["text_elements"],
               case .array(let after)? = changed.sections["text_elements"], before.count == after.count else { return false }
-        let allowed: Set<String> = ["text", "font_family", "font_size_px"]
+        let allowed: Set<String> = ["text", "font_family", "font_size_px", "wrap_lines"]
         var ids = Set<String>()
         return zip(before, after).allSatisfy { old, new in
             guard let a = old.objectValue, let b = new.objectValue,
@@ -313,14 +314,29 @@ enum NativeEditorMerge {
         }
     }
 
+    /// The `ios_editor` mirror repeats each slot's timing on its clip rows, so a trim moves those too (KRI-1695).
+    private static func withoutMirroredClipTiming(_ sections: [String: JSONValue]) -> [String: JSONValue] {
+        guard var mirror = sections["ios_editor"]?.objectValue, case .array(let rows)? = mirror["clips"] else { return sections }
+        mirror["clips"] = .array(rows.map { row in
+            guard var fields = row.objectValue else { return row }
+            for key in ["start", "end", "trim_in", "trim_out"] { fields.removeValue(forKey: key) }
+            return .object(fields)
+        })
+        var result = sections
+        result["ios_editor"] = .object(mirror)
+        return result
+    }
+
     private static func hasOnlyStableTimelineTrim(_ changed: State, from base: State) -> Bool {
         guard changed.editorState == base.editorState, changed.deletions == base.deletions,
               changed.userSong == base.userSong,
-              changed.sections.filter({ $0.key != "timeline_slots" }) == base.sections.filter({ $0.key != "timeline_slots" }),
+              withoutMirroredClipTiming(changed.sections).filter({ $0.key != "timeline_slots" })
+                == withoutMirroredClipTiming(base.sections).filter({ $0.key != "timeline_slots" }),
               case .array(let before)? = base.sections["timeline_slots"],
               case .array(let after)? = changed.sections["timeline_slots"],
               !before.isEmpty, before.count == after.count else { return false }
-        let trim: Set<String> = ["in_s", "duration_s", "duration_beats"]
+        // A Narrated preview fills in the source span each slot plays from its start and length (KRI-1695).
+        let trim: Set<String> = ["in_s", "duration_s", "duration_beats", "native_source_span_s"]
         func stableFields(_ fields: [String: JSONValue]) -> [String: JSONValue] {
             var result = fields.filter { !trim.contains($0.key) }
             // Editing serializes these schema defaults even when the original

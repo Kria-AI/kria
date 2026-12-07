@@ -14,17 +14,17 @@ final class SingleWordCaptionTests: XCTestCase {
 
     private struct Fixture { var directory: URL; var urls: [String: URL]; var assets: [MediaAsset]; var manifest: RenderAssetManifest; var font: URL }
 
-    @MainActor private func fixture() async throws -> Fixture {
+    @MainActor private func fixture(fontFile: String = "Inter-Regular.ttf", size: (Int, Int)? = nil) async throws -> Fixture {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let speaker = try await SolidVideoFixture.make(directory: directory, name: "speaker", color: CGColor(red: 0, green: 0, blue: 0.4, alpha: 1), seconds: 3, size: (width, height))
+        let speaker = try await SolidVideoFixture.make(directory: directory, name: "speaker", color: CGColor(red: 0, green: 0, blue: 0.4, alpha: 1), seconds: 3, size: size ?? (width, height))
         let root = try XCTUnwrap(#filePath.range(of: "/src/apps/ios/"))
-        let font = URL(fileURLWithPath: String(#filePath[..<root.lowerBound])).appendingPathComponent("src/apps/api/assets/fonts/Inter-Regular.ttf")
+        let font = URL(fileURLWithPath: String(#filePath[..<root.lowerBound])).appendingPathComponent("src/apps/api/assets/fonts/" + fontFile)
         let urls = ["speaker": speaker, "font": font]
         let assets = try urls.sorted(by: { $0.key < $1.key }).map { MediaAsset(id: $0.key, relativePath: $0.key, fingerprint: try SHA256Fingerprinter().fingerprint(file: $0.value)) }
         let references = try assets.map { asset in
             RenderAssetReference(id: asset.id, fingerprint: try RenderFingerprint(asset.fingerprint!),
-                source: asset.id == "font" ? .library(catalog: .font, catalogID: "Inter-Regular.ttf", generation: asset.fingerprint!.hex) : .original(mediaID: asset.id))
+                source: asset.id == "font" ? .library(catalog: .font, catalogID: fontFile, generation: asset.fingerprint!.hex) : .original(mediaID: asset.id))
         }
         return Fixture(directory: directory, urls: urls, assets: assets, manifest: RenderAssetManifest(assets: references), font: font)
     }
@@ -103,6 +103,56 @@ final class SingleWordCaptionTests: XCTestCase {
             style: style(f, color: yellow), fontURL: f.font, canvas: canvas))
         let lineFrame = try await frames(try recipe(f, text: [line]), f, at: [1.0])[0]
         XCTAssertGreaterThan(inkCount(lineFrame), shown[1] * 2 - 1)
+    }
+
+    /// KRI-1777: a cue holding a word wider than the caption box (Anybody, the report's face) exports one word at a
+    /// time: the wide word alone, smaller and inside the frame, never the whole line.
+    @MainActor func testAWordWiderThanTheBoxExportsAloneAndInsideTheFrame() async throws {
+        let size = (540, 960)
+        let f = try await fixture(fontFile: "Anybody-ExpandedExtraBold.ttf", size: size)
+        defer { try? FileManager.default.removeItem(at: f.directory) }
+        let canvas = Canvas(width: size.0, height: size.1)
+        let white = TextInk(red: 1, green: 1, blue: 1, alpha: 1)
+        let style = AuthoredTextLayout.Style(fontAssetID: "font", size: 60, widthFraction: 0.9, xFraction: 0.5, yFraction: 0.5,
+                                             color: white, strokeWidth: 2)
+        let layers = try AuthoredTextLayout.compileSingleWords(id: "cue", text: "a unbelievable it", start: 0.25, end: 2.75,
+            starts: [0, 0.75, 1.75], highlight: white, style: style, fontURL: f.font, canvas: canvas)
+        XCTAssertEqual(layers.count, 1)
+        XCTAssertEqual(layers[0].runs.map(\.fontSize).map { $0 < 60 }, [false, true, false], "only the wide word is smaller")
+        let r = EditRecipe(schemaVersion: 2, rendererVersion: "kria-ios-2", canvas: canvas, assets: f.assets,
+            tracks: [TimelineTrack(id: "video", kind: .video, clips: [TimelineClip(id: "clip", sourceAssetID: "speaker", sourceDuration: 3)])],
+            audio: AudioMixRecipe(originalVolume: 1), assetManifest: f.manifest, textLayers: layers)
+        try r.validate()
+        let output = f.directory.appendingPathComponent("wide.mp4")
+        let checkpoint = try await AVFoundationLocalExporter(
+            stateStore: FileExportStateStore(directory: f.directory.appendingPathComponent("state")), branding: .none)
+            .export(recipe: r, assetURLs: f.urls, outputURL: output)
+        XCTAssertEqual(checkpoint.status, .completed)
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: output))
+        generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+        /// The bright caption ink's left and right edge in the frame, nil when there is none.
+        func inkSpan(at time: Double) async throws -> (Int, Int)? {
+            let image = try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
+            var bytes = [UInt8](repeating: 0, count: size.0 * size.1 * 4)
+            let context = try XCTUnwrap(CGContext(data: &bytes, width: size.0, height: size.1, bitsPerComponent: 8, bytesPerRow: size.0 * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: size.0, height: size.1))
+            let columns = (0..<size.0).filter { x in (0..<size.1).contains { y in
+                let i = (y * size.0 + x) * 4
+                return bytes[i] > 150 && bytes[i + 1] > 120
+            } }
+            return columns.first.map { ($0, columns.last!) }
+        }
+        let spans = [try await inkSpan(at: 0.6), try await inkSpan(at: 1.5), try await inkSpan(at: 2.4)]
+        let first = try XCTUnwrap(spans[0], "the first word is on screen")
+        let wide = try XCTUnwrap(spans[1], "the wide word is on screen")
+        let last = try XCTUnwrap(spans[2], "the last word is on screen")
+        XCTAssertLessThan(first.1 - first.0, 80, "one short word, not the line")
+        XCTAssertLessThan(last.1 - last.0, 120, "one short word, not the line")
+        XCTAssertGreaterThan(wide.1 - wide.0, 300, "the long word")
+        XCTAssertLessThanOrEqual(wide.1 - wide.0, Int(0.9 * Double(size.0)) + 4, "fitted to the box")
+        XCTAssertGreaterThan(wide.0, 0, "inside the frame")
+        XCTAssertLessThan(wide.1, size.0 - 1, "inside the frame")
     }
 
     /// The live preview (same compositor) shows the same single word and survives an in-place text update.

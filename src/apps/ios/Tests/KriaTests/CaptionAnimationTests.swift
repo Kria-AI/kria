@@ -171,7 +171,7 @@ import CoreImage
 
     // MARK: Session: scope, capability, undo, Save, reload
 
-    private func loaded(capability: Bool = true, storedDefault: [String: JSONValue]? = nil,
+    private func loaded(archetype: String = "subtitled", capability: Bool = true, storedDefault: [String: JSONValue]? = nil,
                         storedOverride: [String: JSONValue]? = nil,
                         storedTextMotion: [String: JSONValue]? = nil,
                         storedAppearance: [String: JSONValue]? = nil,
@@ -190,7 +190,7 @@ import CoreImage
         }
         var variant: [String: JSONValue] = [
             "render_destination": .string("device"),
-            "resolved_archetype": .string("subtitled"),
+            "resolved_archetype": .string(archetype),
             "caption_cues": .array([
                 .object(["id": .string("cue-1"), "text": .string("Simit ve cay"), "start_s": .number(0), "end_s": .number(1)]),
                 .object(["id": .string("cue-2"), "text": .string("Fiyatlar uygun"), "start_s": .number(1), "end_s": .number(2)]
@@ -741,6 +741,63 @@ import CoreImage
         let request = try XCTUnwrap(fake.lastRequest)
         XCTAssertNil(request.captionMeta?["appearance"]?.objectValue?["animation_phases"])
         XCTAssertEqual(request.captionMeta?["animation_phases"]?.objectValue?["entrance"], .string("echoStack"))
+    }
+
+    // Failure modes: switching loses words, rewrites timing, leaves generated size
+    // on Sentence, or saves a different selection from the one shown in the picker.
+    func testVoiceoverOpensOnFrequentAndSavesTheNewRhythm() async throws {
+        let tokens = ["First", "we", "pack"]
+        var overrides: [String: [String: JSONValue]] = [:]
+        let rows = tokens.enumerated().map { i, text in
+            let id = i == 0 ? "line" : "line-w" + String(i)
+            overrides[id] = [
+                "rhythm_source": .string("line"), "size_px": .number(i == 2 ? 92 : 78),
+                "start_s": .number(Double(i) / 2), "end_s": .number(Double(i + 1) / 2),
+                "words": .array([.object(["text": .string(text), "start_s": .number(Double(i) / 2),
+                                          "end_s": .number(Double(i + 1) / 2)])])
+            ]
+            return (id: id, text: text)
+        }
+        let (session, fake) = await loaded(archetype: "narrated", storedAppearance: ["rhythm": .string("frequent")],
+                                           storedCueOverrides: overrides, storedCues: rows)
+        XCTAssertEqual(session.captionDisplay, .frequent)
+        XCTAssertEqual(session.availableCaptionDisplays, [.sentence, .word, .alternating, .steady, .frequent])
+        session.setCaptionDisplay("sentence")
+        XCTAssertEqual(session.document.captionCues.map { $0.text }, ["First we pack"])
+        session.setCaptionDisplay("steady")
+        XCTAssertEqual(session.captionDisplay, .steady)
+        await session.save()
+        let request = try XCTUnwrap(fake.lastRequest)
+        XCTAssertEqual(request.captionMeta?["appearance"]?.objectValue?["rhythm"], .string("steady"))
+        XCTAssertEqual(request.captionCues?.compactMap { $0.objectValue?["text"]?.stringValue }, tokens)
+        XCTAssertEqual(request.captionCues?.last?.objectValue?["end_s"], .number(1.5))
+    }
+
+    func testCaptionRhythmSwitchIsReversibleAndSaved() async throws {
+        let words = ["Simit", "ve", "cay"].enumerated().map { i, token in
+            JSONValue.object(["text": .string(token), "start_s": .number(Double(i)/3), "end_s": .number(Double(i+1)/3)])
+        }
+        let (session, fake) = await loaded(storedCueOverrides: ["cue-1": ["words": .array(words)]])
+        let before = session.document.captionCues
+        XCTAssertEqual(session.captionDisplay, .sentence)
+        session.setCaptionDisplay("frequent")
+        XCTAssertEqual(session.captionDisplay, .frequent)
+        XCTAssertEqual(session.document.captionCues.map { $0.text }, ["Simit", "ve", "cay", "Fiyatlar uygun"])
+        session.undo()
+        XCTAssertEqual(session.document.captionCues, before)
+        session.redo()
+        session.setCaptionDisplay("sentence")
+        XCTAssertEqual(session.document.captionCues.map { $0.text }, before.map { $0.text })
+        XCTAssertEqual(session.document.captionCues[0].raw["words"], .array(words))
+        for value in ["word", "alternating", "steady", "frequent"] {
+            session.setCaptionDisplay(value)
+            XCTAssertEqual(session.captionDisplay.rawValue, value)
+            XCTAssertEqual(session.document.captionCues.map { $0.text }.joined(separator: " "), "Simit ve cay Fiyatlar uygun")
+        }
+        await session.save()
+        let request = try XCTUnwrap(fake.lastRequest)
+        XCTAssertEqual(request.captionMeta?["appearance"]?.objectValue?["rhythm"], .string("frequent"))
+        XCTAssertEqual(request.captionCues?.count, 4)
     }
 
     func testSwitchingDisplayOrHighlightKeepsTheChosenAnimation() async throws {

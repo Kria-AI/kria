@@ -555,6 +555,7 @@ def replace(
     card_id: str,
     from_asset_id: uuid.UUID,
     to_asset_id: uuid.UUID,
+    length_s: float | None = None,
     undo: bool = False,
 ) -> str | Literal["busy"]:
     """The card ``card_id`` shows ``to_asset_id`` instead of ``from_asset_id`` in its own window
@@ -587,8 +588,17 @@ def replace(
     if thread_busy(db, ed.thread.id):
         db.rollback()
         return BUSY
-    op = {"op": "replace_overlay_media", "overlay_index": index, "asset_id": str(to_asset_id)}
-    payload = _compile(ed, base, [op], pool)
+    ops = [{"op": "replace_overlay_media", "overlay_index": index, "asset_id": str(to_asset_id)}]
+    if length_s is not None:
+        start = float(base.projected["media_overlays"][index]["start_s"])
+        ops.append(
+            {
+                "op": "patch_overlay",
+                "overlay_index": index,
+                "patch": {"end_s": round(start + length_s, 3)},
+            }
+        )
+    payload = _compile(ed, base, ops, pool)
     label = (
         _thread_say(ed.thread, en="Brought back the earlier scene", tr="Önceki sahne geri geldi")
         if undo

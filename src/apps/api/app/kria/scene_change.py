@@ -511,6 +511,9 @@ async def finish_change(
         return _view(set_id, rec)
     if made.state == "ready" and row["state"] == "ready":
         change.update(state="ready", operation_id=operation, error_code=None)
+        if made.length_s is not None:
+            change["from_length_s"] = made.previous_length_s or row["length_s"]
+            row["length_s"] = made.length_s
         row.update(
             operation_id=operation,
             prompt=change["prompt"],
@@ -577,6 +580,8 @@ async def finish_undo_change(
         await db.rollback()
         return view
     change["state"] = "undone"
+    if "from_length_s" in change:
+        row["length_s"] = change["from_length_s"]
     frames, codes = change.get("from_frames") or [None, []]
     row.update(
         operation_id=change["from_operation_id"],

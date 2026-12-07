@@ -4192,6 +4192,41 @@
    "Arka plan fotoğrafın ya da videon hâlâ hazırlanıyor, bu yüzden videon henüz oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı. Bir dakika sonra tekrar dene ya da farklı bir arka plan seç."
   ],
   [
+   "app/services/choice_questions.py",
+   "How should the captions look?",
+   "Altyazılar nasıl görünsün?"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "How should the shot labels look?",
+   "Plan yazıları nasıl görünsün?"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "You can leave this to Kria.",
+   "Seçimi Kria’ya bırakabilirsin."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "One at a time",
+   "Tek tek"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "How should the first two seconds open?",
+   "İlk iki saniye nasıl başlasın?"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Stack the first clips or play them in sequence.",
+   "İlk klipleri alt alta veya sırayla göster."
+  ],
+  [
+   "app/kria/editorial_looks.py",
+   "It started right here.",
+   "Her şey burada başladı."
+  ],
+  [
    "app/agents/editor_ops_v2/background.py",
    "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.",
    "Arka planların videonun bölümlerine yerleştirilmiş fotoğraf ve videolar, bu yüzden düz bir rengin görüneceği bir yer yok. Renk hepsinin yerine, tüm video boyunca mı gelsin? Yalnızca bir bölüm için rengi düzenleyicideki Arka Plan aracında o noktada seç."

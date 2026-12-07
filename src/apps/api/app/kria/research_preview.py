@@ -207,7 +207,17 @@ def analysis_basis(
         planned = None
     slots = None
     if planned is not None and planned is not MontagePreflightSkip.OTHER_WRITER:
-        _texts, slots = _lanes(compile_proposal_execution_plan(planned[0].snapshot))
+        snapshot = planned[0].snapshot
+        _texts, slots = _lanes(compile_proposal_execution_plan(snapshot))
+        if len(slots) == 1:
+            from app.services.creation_text_composition import _footage_context
+
+            # One upload can have several different caption windows without a cut moving.
+            context = _footage_context(snapshot, slots)[0]["analysis_only_not_copy"]
+            if context.get("overlapping_moments"):
+                slots[0]["moment_digest"] = hashlib.sha256(
+                    json.dumps(context["overlapping_moments"], sort_keys=True).encode()
+                ).hexdigest()
     return {"visuals": [_visual_identity(row) for row in rows], "slots": slots}
 
 

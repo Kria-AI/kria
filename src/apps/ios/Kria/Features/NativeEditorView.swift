@@ -1510,8 +1510,6 @@ private struct NativeTextEditSheet: View {
 
 private struct NativeCaptionsInspector: View {
     @ObservedObject var session: NativeEditorSession
-    @State private var style = "Sentence"
-    private let styles = ["Sentence", "Word"]
 
     var body: some View {
         Form {
@@ -1526,9 +1524,12 @@ private struct NativeCaptionsInspector: View {
                 Text("Captions stay synchronized to the cut. Toggle them on to preview the readable version.")
             }
             Section("Style") {
-                Picker("Caption style", selection: $style) { ForEach(styles, id: \.self) { name in Text(name == "Word" ? String(localized: "Word", comment: "Caption style: one word at a time") : String(localized: "Sentence", comment: "Caption style: a sentence at a time")) } }
-                    .pickerStyle(.menu)
-                    .onChange(of: style) { _, newValue in session.setCaptionStyle(newValue.lowercased()) }
+                Picker("Caption style", selection: Binding(
+                    get: { session.captionDisplay }, set: { session.setCaptionStyle($0.rawValue) }
+                )) {
+                    ForEach(session.availableCaptionDisplays, id: \.self) { Text(verbatim: $0.title).tag($0) }
+                }
+                .pickerStyle(.menu)
                     .disabled(!session.canEditCaptionMeta)
                     .accessibilityIdentifier("native-editor-caption-style")
             }
@@ -1536,7 +1537,6 @@ private struct NativeCaptionsInspector: View {
                 Section { Label("This video has no caption-safe render base, so caption changes are unavailable.", systemImage: "lock") }
             }
         }
-        .onAppear { style = session.draft.captions.style.capitalized }
     }
 }
 

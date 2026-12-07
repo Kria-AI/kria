@@ -155,3 +155,81 @@ def test_native_request_matches_saved_assets_on_current_cut_without_generation(m
     assert [r["asset_id"] for r in place()["overlays"]] == [IDS[1]]
     payload["base_generation"] = "superseded"
     assert client.post(url, json=payload).status_code == 409
+
+
+def test_reuse_suggested_photos_keeps_the_original_spoken_line_across_a_recut():
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from app.services.visual_library_placement import recover_photo_anchors
+
+    uploaded = datetime.now(UTC)
+    names = ["Aylin Güneş", "Deniz Kaya", "Elif Demir"]
+    photos = [
+        SimpleNamespace(
+            id=id,
+            kind="image",
+            created_at=uploaded,
+            source_filename=f"{name} abcdef123456.jpg",
+            analysis={"subject": "player in jersey"},
+        )
+        for id, name in zip(IDS, names, strict=True)
+    ]
+
+    def photo(title, quote):
+        return dict(
+            kind="image",
+            depicts="real_person",
+            title=title,
+            evidence=[dict(kind="speech", quote=quote)],
+        )
+
+    db = Mock()
+    db.execute.return_value.all.return_value = [
+        (uploaded + timedelta(minutes=1), {"overlays": [photo("Aylin Güneş", "next shot")]}),
+        (
+            uploaded - timedelta(minutes=1),
+            {
+                "overlays": [
+                    photo("Aylin Güneş", "Aylin"),
+                    photo("Deniz Kaya", "Deniz"),
+                    photo("Elif Demir", "Elif"),
+                    photo("Elif Demir", "another line"),
+                ]
+            },
+        ),
+    ]
+    hints = recover_photo_anchors(db, UUID(int=5), UUID(int=6), photos, {})
+    assert hints == {IDS[0]: "Aylin", IDS[1]: "Deniz"}
+    assert (
+        recover_photo_anchors(db, UUID(int=5), UUID(int=6), photos, {IDS[0]: "next shot"})[IDS[0]]
+        == "next shot"
+    )
+    photos[0].source_filename = "Aylin Güneş.jpg"
+    assert not recover_photo_anchors(db, UUID(int=5), UUID(int=6), photos[:1], {})
+    assets = [dict(id=a.id, kind=a.kind, analysis=a.analysis) for a in photos]
+    facts = [cue("Aylin passes", 2), cue("Deniz scores", 8)]
+
+    def place(speech, occupied=()):
+        return match_visuals(
+            IDS,
+            assets,
+            speech,
+            anchors=hints,
+            duration=12,
+            occupied=occupied,
+            capacity=20,
+            semantic=None,
+        )
+
+    rows, reasons = place(project_speech(facts, [slot(0, 0, 12)], [slot(1, 0, 11)]))
+    assert [(row.asset_id, row.start_s) for row in rows] == [(IDS[0], 1), (IDS[1], 7)]
+    assert reasons == {IDS[2]: "no_match"}
+    # A title clears while the player name is still audible. Never move past the word.
+    shifted, _ = place(facts, [(0, 2.06), (0, 2.06)])
+    assert [(r.asset_id, r.start_s) for r in shifted] == [(IDS[0], 2.06), (IDS[1], 8)]
+    assert place(facts, [(1, 2.3)])[1][IDS[0]] == "occupied"
+    assert place(facts, [(1, 3)])[1][IDS[0]] == "occupied"
+    assert place(facts + [cue("Aylin again", 9)])[1][IDS[0]] == "no_match"
+    assert place(facts[1:])[1][IDS[0]] == "no_match"

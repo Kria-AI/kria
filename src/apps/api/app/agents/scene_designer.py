@@ -297,8 +297,12 @@ class SceneDesignInput(_Model):
     # it: a line the idea proposer wrote would otherwise ground the figures it invented itself.
     prompt: str = Field(min_length=1, max_length=600)
     prompt_is_hers: bool = True
-    # The words the scene covers, with times in the take. Its span is the scene's length.
-    passage: list[PassageWord] = Field(default_factory=list, max_length=400)
+    # Passage timing is the fallback for older requests without a placement window.
+    # At most one distinct word start per frame can be displayed on the timeline.
+    passage: list[PassageWord] = Field(default_factory=list, max_length=sd.MAX_SCENE_FRAMES)
+    # The placement includes pauses and silence before or after the spoken words.
+    window_start_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    window_length_s: float | None = Field(default=None, gt=0, le=sd.MAX_SCENE_S)
     # Research facts she kept (KRI-1708); the only other source of on-screen facts.
     facts: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(
         default_factory=list, max_length=8
@@ -315,16 +319,18 @@ class SceneDesignInput(_Model):
         return " ".join(word.text.strip() for word in self.passage)
 
     def duration_frames(self) -> int:
-        if not self.passage:
-            return sd.MIN_SCENE_FRAMES
-        span = self.passage[-1].end_s - self.passage[0].start_s
-        return max(sd.MIN_SCENE_FRAMES, min(sd.MAX_SCENE_FRAMES, round(span * sd.SCENE_FPS)))
+        span = self.window_length_s
+        if span is None:
+            if not self.passage:
+                return sd.MIN_SCENE_FRAMES
+            span = self.passage[-1].end_s - self.passage[0].start_s
+        return max(sd.MIN_SCENE_FRAMES, round(span * sd.SCENE_FPS))
 
     def word_frames(self) -> list[tuple[str, int]]:
-        """Each word with the scene frame it is said on (frame 0 is the passage's first word)."""
+        """Each word's frame relative to the start of the selected window."""
         if not self.passage:
             return []
-        start = self.passage[0].start_s
+        start = self.window_start_s if self.window_start_s is not None else self.passage[0].start_s
         return [
             (word.text.strip(), max(0, round((word.start_s - start) * sd.SCENE_FPS)))
             for word in self.passage
@@ -420,12 +426,21 @@ def _field_spec(prop: dict[str, Any]) -> str:
     return text
 
 
-@lru_cache(maxsize=1)
-def catalogue() -> dict[str, Any]:
+# Keep the original short-scene vocabulary stable for recorded prompts. Longer
+# scenes expose the full timeline range for keyframes, paths and counters.
+_SHORT_CATALOGUE_FRAMES = 240
+
+
+@lru_cache(maxsize=2)
+def catalogue(frame_limit: int = sd.MAX_SCENE_FRAMES) -> dict[str, Any]:
     """Node, part and background fields from the scene schema itself, so the prompt cannot drift
     from what the checker accepts. Pictures are offered apart (`picture_offer`), only to a scene
     whose creator agreed to them."""
     defs = sd.SceneDoc.model_json_schema()["$defs"]
+    for definition in defs.values():
+        for field, spec in definition.get("properties", {}).items():
+            if field in {"frame", "start_frame", "count_frames", "draw_frames"}:
+                spec["maximum"] = min(frame_limit, spec["maximum"])
     common = defs["RectNode"]["properties"]
     out: dict[str, Any] = {
         "every node": {name: _field_spec(common[name]) for name in _COMMON[1:-1]}
@@ -581,7 +596,11 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
             "scene": {"duration_frames": input.duration_frames(), "fps": sd.SCENE_FPS},
             "limits": limits(),
             "look": input.look.model_dump() | {"fonts": [rules.menu_font(input.look.font)]},
-            "catalogue": catalogue(),
+            "catalogue": catalogue(
+                _SHORT_CATALOGUE_FRAMES
+                if input.duration_frames() <= _SHORT_CATALOGUE_FRAMES
+                else sd.MAX_SCENE_FRAMES
+            ),
             "examples": examples_for(input.language),
             # KRI-1731: a line Kria wrote is not a source; told so, the model never cites it.
             "prompt_by": "creator" if input.prompt_is_hers else "kria",
@@ -685,7 +704,7 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
                 sd.SceneIssue(
                     "duration_set",
                     "scene.duration_frames",
-                    f"the scene lasts {input.duration_frames()} frames, the passage's length",
+                    f"the selected window lasts {input.duration_frames()} frames",
                 )
             )
             work["duration_frames"] = input.duration_frames()
