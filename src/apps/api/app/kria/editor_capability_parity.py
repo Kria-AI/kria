@@ -576,7 +576,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "retainAdmittedPreview "
         "adoptLatestJob adoptActiveJobFromThread switchToLatestJob keepEditingCurrentJob "
         "synchronizePromptRevision resumeRefreshSync refreshDeviceRender retryRender "
-        "retryDeviceRender retryPreview retryPreviewRefresh rebaseCleanDraft "
+        "retryDeviceRender retryPreview resumeFailedPreview retryPreviewRefresh rebaseCleanDraft "
         "applyPreviewVariant exportEditorState exportEditorStateSyncingDraft "
         "exportDisplayedSourcePreview exportSavedRecipe prepareVideoDownloadRoute handingOff "
         "videoDownloadRoute showDeviceOutput useDeviceRendering "
