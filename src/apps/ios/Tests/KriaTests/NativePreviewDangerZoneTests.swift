@@ -12,9 +12,9 @@ import XCTest
 final class NativePreviewDangerZoneTests: XCTestCase {
     private let canvas = CGSize(width: 1000, height: 2000)
 
-    /// Organic playback measured on 2026-12-08 with the 1080x1920 grid post, in video fractions: Instagram
-    /// Reels on an iPhone 14 and TikTok on an iPhone 15, one-line description each. Both apps fill the
-    /// screen's height and crop 4.3% off each side.
+    /// Measured on 2026-12-08 with the 1080x1920 grid post, in video fractions: organic playback of Instagram
+    /// Reels on an iPhone 14 and TikTok on an iPhone 15, one-line description each (both crop 4.3% off each
+    /// side), and Instagram's share preview on an iPhone 13 Pro (3.0% off each side).
     private static let coveredOnDecember8: [(String, CGRect)] = [
         ("screen crop, left", CGRect(x: 0, y: 0, width: 0.043, height: 1)),
         ("screen crop, right", CGRect(x: 0.957, y: 0, width: 0.043, height: 1)),
@@ -24,6 +24,9 @@ final class NativePreviewDangerZoneTests: XCTestCase {
         ("Reels buttons", CGRect(x: 0.857, y: 0.632, width: 0.143, height: 0.368)),
         ("TikTok name and description", CGRect(x: 0, y: 0.931, width: 0.835, height: 0.069)),
         ("Reels name, sound and description", CGRect(x: 0, y: 0.888, width: 0.857, height: 0.112)),
+        ("Instagram preview header, iPhone 13 Pro", CGRect(x: 0, y: 0, width: 1, height: 0.122)),
+        ("Instagram preview buttons, iPhone 13 Pro", CGRect(x: 0.862, y: 0.623, width: 0.138, height: 0.377)),
+        ("Instagram preview name, sound and caption, iPhone 13 Pro", CGRect(x: 0, y: 0.891, width: 0.862, height: 0.109)),
     ]
 
     func testGuideKeepsClearOfWhatTheAppsCovered() {
