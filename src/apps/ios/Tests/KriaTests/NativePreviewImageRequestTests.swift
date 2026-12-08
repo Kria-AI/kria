@@ -96,36 +96,60 @@ final class NativePreviewImageRequestTests: XCTestCase {
         catch { XCTAssertTrue(error is CancellationError) }
     }
 
+    /// A drag renders on lanes of its own (KRI-1788). Failure modes: a continuous stream of input never shows a
+    /// finished frame; after a reversal a late frame from the old direction moves the picture away from the finger;
+    /// on release a late drag frame replaces the exact still, or the still lands somewhere other than the finger.
     func testContinuousScrubPublishesProgressAndSettlesAtTheReversedTarget() async throws {
-        var pending: [CheckedContinuation<NativePreviewFrame, Error>] = []
-        var requests: [Double] = []
-        let starts = (0..<4).map { expectation(description: "requested frame \($0)") }
-        let session = NativeEditorSession(previewFrameRenderer: { _, time in
-            requests.append(time.seconds)
-            return try await withCheckedThrowingContinuation { continuation in
-                pending.append(continuation)
-                starts[requests.count - 1].fulfill()
-            }
+        var pending: [(time: Double, exact: Bool, continuation: CheckedContinuation<NativePreviewFrame, Error>)] = []
+        var requests: [String] = []
+        let session = NativeEditorSession(previewFrameRenderer: { generator, time in
+            // A drag lane renders at 640 on the long side, the exact still at 1280.
+            let exact = max(generator.maximumSize.width, generator.maximumSize.height) > 640
+            requests.append("\(exact ? "exact" : "lane") \(time.seconds)")
+            return try await withCheckedThrowingContinuation { pending.append((time.seconds, exact, $0)) }
         })
+        func requested(_ time: Double, exact: Bool = false) async -> Bool {
+            for _ in 0..<500 {
+                if pending.contains(where: { abs($0.time - time) < 1e-9 && $0.exact == exact }) { return true }
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+            return false
+        }
+        func finish(_ time: Double, exact: Bool = false) async throws {
+            let index = try XCTUnwrap(pending.firstIndex { abs($0.time - time) < 1e-9 && $0.exact == exact })
+            pending.remove(at: index).continuation.resume(returning: frame(time))
+            for _ in 0..<5 { await Task.yield() }
+        }
         installPlayer(in: session)
+        // Three samples in one burst: no speed is measured yet, so each lane takes the finger's own frame.
         session.scrub(to: 1)
-        await fulfillment(of: [starts[0]], timeout: 2)
         session.scrub(to: 1.1)
         session.scrub(to: 1.2)
-        try XCTUnwrap(pending.first).resume(returning: frame(1))
-        await fulfillment(of: [starts[1]], timeout: 2)
+        let bothRequested = await requested(1)
+        let secondRequested = await requested(1.1)
+        XCTAssertTrue(bothRequested && secondRequested, "Both lanes start on the drag")
+        try await finish(1)
         XCTAssertEqual(session.scrubPreviewTime, 1, "A continuous stream of input must still show progress")
+        let latestRequested = await requested(1.2)
+        XCTAssertTrue(latestRequested, "A free lane moves on to the finger")
         session.scrub(to: 0.8)
-        pending[1].resume(returning: frame(1.2))
-        await fulfillment(of: [starts[2]], timeout: 2)
+        let reversedRequested = await requested(0.8)
+        XCTAssertTrue(reversedRequested, "A reversal renders the finger's frame without waiting for the old direction")
+        try await finish(1.2)
+        try await finish(1.1)
         XCTAssertEqual(session.scrubPreviewTime, 1, "Do not advance after a reversal")
+        XCTAssertTrue(pending.filter { !$0.exact && $0.time != 0.8 }.allSatisfy { $0.time < 0.8 },
+                      "Every other render after the reversal runs ahead of the finger in the new direction")
         session.finishScrubbing()
-        await fulfillment(of: [starts[3]], timeout: 2)
-        pending[3].resume(returning: frame(0.8))
+        let exactRequested = await requested(0.8, exact: true)
+        XCTAssertTrue(exactRequested)
+        try await finish(0.8, exact: true)
         await session.finishScrubFramesForTesting()
-        pending[2].resume(returning: frame(0.81))
-        await Task.yield()
-        XCTAssertEqual(requests, [1, 1.2, 0.8, 0.8])
+        XCTAssertEqual(session.scrubPreviewTime, 0.8)
+        // Late drag frames, including the finger's own, never replace the exact still.
+        while let late = pending.first { try await finish(late.time, exact: late.exact) }
+        XCTAssertEqual(Array(requests.prefix(3)), ["lane 1.0", "lane 1.1", "lane 1.2"])
+        XCTAssertEqual(requests.filter { $0.hasPrefix("exact") }, ["exact 0.8"])
         XCTAssertEqual(session.scrubPreviewTime, 0.8)
         XCTAssertEqual(session.currentTime, 0.8)
     }

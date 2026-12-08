@@ -1,0 +1,284 @@
+import AVFoundation
+import Combine
+import KriaMediaEngine
+import SwiftUI
+import XCTest
+@testable import Kria
+
+/// KRI-1788, live preview during a timeline drag. Failure modes written down before the change:
+/// - The shown frame trails the finger by a full decode (or more) on every step of a continuous drag.
+/// - On a reversal the preview finishes the obsolete direction's decode first, so it pauses, or shows a frame
+///   from the old direction (a backward jump away from the finger).
+/// - A late frame for an earlier position replaces a newer one.
+/// - Letting go at a cut settles on the neighbouring clip, or on a frame one step off.
+/// - Thumbnail decoding running at the same time starves the preview's decodes.
+///
+/// The edit is real: draft slots compiled by `NativeEditorRenderCompiler`, played through `LivePreviewComposition`
+/// (the editor's compositor), scrubbed through `NativeEditorSession.scrub(to:)` with the production frame renderer.
+/// Every shown frame is identified from its pixels, never from the timestamp the session reports.
+@MainActor
+final class TimelineScrubFollowTests: XCTestCase {
+    private var subscriptions: Set<AnyCancellable> = []
+
+    func testPreviewFollowsDragsAndReversalsAndSettlesOnTheCutFrame() async throws {
+        let spec = TimelineBenchmarkMedia.Spec.current
+        let bench = ProcessInfo.processInfo.environment["KRIA_TIMELINE_BENCH"] == "1"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("kri1788-scrub-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let count = bench ? 6 : 3
+        var urls: [URL] = []
+        for index in 0..<count {
+            let url = directory.appendingPathComponent("clip-\(index).mp4")
+            try await TimelineBenchmarkMedia.writeVideo(to: url, clip: index, spec: spec)
+            urls.append(url)
+        }
+        let slot = spec.seconds - 1
+        let fps = Double(spec.fps)
+
+        var reports: [[String: Any]] = []
+        for thumbnails in [false, true] {
+            let rig = try await Rig.make(urls: urls, slot: slot)
+            var lane: TimelineBenchHost?
+            let laneModel = TimelineBenchLaneModel()
+            if thumbnails {
+                await KriaSourceFilmstripLoader.shared.resetForTesting()
+                let clips = urls.enumerated().map { index, url in
+                    let start = Double(index) * slot
+                    return TimelineBenchClip(start: start, end: start + slot, window: TimelineSourceWindow(
+                        url: url, start: start, end: start + slot, sourceStart: 0, span: slot, rate: 1))
+                }
+                lane = TimelineBenchHost(TimelineBenchLane(model: laneModel, clips: clips, geometry: TimelineBenchGeometry()))
+            }
+            defer { lane?.close() }
+            let trace = try await drive(rig: rig, slot: slot, fps: fps) { laneModel.time = $0 }
+            var report = trace.report(fps: fps, framesPerSlot: Int((slot * fps).rounded()))
+            report["thumbnails_loading"] = thumbnails
+            report["media"] = "\(spec.width)x\(spec.height) \(spec.hevc ? "hevc" : "h264") x\(count), gop \(spec.keyFrameInterval)"
+            reports.append(report)
+
+            XCTAssertEqual(trace.settled, trace.expected, "Letting go just after the cut must show that exact frame")
+            XCTAssertEqual(report["stale_jumps"] as? Int, 0, "A frame must never move the preview away from the finger")
+            XCTAssertEqual(report["reversal_halves_without_update"] as? Int, 0,
+                           "Every leg of a rapid back-and-forth must show at least one new frame")
+            if ProcessInfo.processInfo.environment["KRIA_TIMELINE_GATE"] == "1" {
+                XCTAssertLessThanOrEqual(report["input_to_frame_p95_ms"] as? Double ?? .infinity, 50)
+            }
+        }
+        let json = try JSONSerialization.data(withJSONObject: reports, options: [.sortedKeys])
+        print("KRI1788-SCRUB " + String(decoding: json, as: UTF8.self))
+        let attachment = XCTAttachment(data: json, uniformTypeIdentifier: "public.json")
+        attachment.name = "kri1788-scrub"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    // MARK: - Gesture
+
+    private struct Segment { let from: Double; let to: Double; let seconds: Double; var phase = "" }
+
+    private func drive(rig: Rig, slot: Double, fps: Double, scroll: (Double) -> Void) async throws -> Trace {
+        let cut1 = slot, cut2 = 2 * slot
+        let release = cut2 + 2.25 / fps
+        // A slow drag across a cut, a flick, a rapid back-and-forth, a slow drag back over the next cut, then a quick
+        // turn onto a known frame just after it.
+        var segments = [Segment(from: cut1 - 1.2, to: cut1 + 1.2, seconds: 2.0, phase: "slow_drag"),
+                        Segment(from: cut1 + 1.2, to: cut2 + 1.0, seconds: 0.35, phase: "flick")]
+        let pivot = cut2 + 1.0
+        for half in 0..<6 {
+            let up = half.isMultiple(of: 2)
+            let from = half == 0 ? pivot : (up ? pivot - 0.4 : pivot + 0.4)
+            segments.append(Segment(from: from, to: up ? pivot + 0.4 : pivot - 0.4, seconds: half == 0 ? 0.1 : 0.2,
+                                    phase: "back_and_forth"))
+        }
+        segments.append(Segment(from: pivot - 0.4, to: cut2 - 0.6, seconds: 1.4, phase: "slow_back"))
+        segments.append(Segment(from: cut2 - 0.6, to: release, seconds: 0.25, phase: "quick_turn"))
+
+        var trace = Trace(expected: .init(clip: 2, frame: 2))
+        let clock = ContinuousClock(), began = clock.now
+        func now() -> Double { (clock.now - began) / .seconds(1) }
+        rig.session.$scrubPreviewFrame.sink { image in
+            guard let cgImage = image?.cgImage else { return }
+            trace.shown.append((now(), TimelineBenchmarkMedia.identity(of: cgImage)))
+        }.store(in: &subscriptions)
+        defer { subscriptions.removeAll() }
+
+        // Start from a settled frame before the cut, the way a creator starts a drag from a paused edit.
+        rig.session.seek(to: segments[0].from)
+        await rig.session.finishScrubFramesForTesting()
+        scroll(segments[0].from)
+        trace.shown.removeAll()
+        trace.start = now()
+        for (index, segment) in segments.enumerated() {
+            let segmentStart = now()
+            if index > 0 {
+                let previous = segments[index - 1]
+                let before = previous.to - previous.from, after = segment.to - segment.from
+                if before * after < 0 { trace.reversals.append((segmentStart, after > 0 ? 1 : -1)) }
+            }
+            while true {
+                let progress = min(1, (now() - segmentStart) / segment.seconds)
+                let position = segment.from + (segment.to - segment.from) * progress
+                trace.inputs.append((now(), position, segment.phase))
+                scroll(position)
+                rig.session.scrub(to: position)
+                if progress >= 1 { break }
+                try await Task.sleep(for: .microseconds(16_667))
+            }
+        }
+        trace.release = now()
+        rig.session.finishScrubbing()
+        let deadline = now() + 3
+        while now() < deadline, trace.shown.last?.identity != trace.expected || now() < trace.release + 0.5 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        await rig.session.finishScrubFramesForTesting()
+        trace.settled = rig.session.scrubPreviewFrame?.cgImage.flatMap(TimelineBenchmarkMedia.identity)
+        return trace
+    }
+
+    // MARK: - Measurements
+
+    private struct Trace {
+        typealias Identity = TimelineBenchmarkMedia.Identity
+        let expected: Identity
+        var start = 0.0
+        var release = 0.0
+        var inputs: [(time: Double, position: Double, phase: String)] = []
+        var shown: [(time: Double, identity: Identity?)] = []
+        var reversals: [(time: Double, direction: Int)] = []
+        var settled: Identity?
+
+        func report(fps: Double, framesPerSlot: Int) -> [String: Any] {
+            func timelineFrame(_ identity: Identity?) -> Int? { identity.map { $0.clip * framesPerSlot + $0.frame } }
+            func fingerFrame(_ position: Double) -> Int { Int((position * fps + 1e-6).rounded(.down)) }
+            let gesture = shown.filter { $0.time <= release }
+            // What is on screen at a moment: the newest frame published at or before it.
+            func display(at time: Double) -> Int? {
+                var last: Int?
+                for event in gesture where event.time <= time { last = timelineFrame(event.identity) ?? last }
+                return last
+            }
+            func finger(at time: Double) -> Int {
+                var position = inputs.first?.position ?? 0
+                for input in inputs where input.time <= time { position = input.position }
+                return fingerFrame(position)
+            }
+
+            // 1. Input to frame: from each finger sample until the screen shows a frame the finger has been on since.
+            var latencies: [Double] = []
+            var behind = 0
+            for (index, input) in inputs.enumerated() {
+                var low = fingerFrame(input.position), high = low
+                if display(at: input.time) == low { latencies.append(0); continue }
+                var caught: Double?
+                var cursor = index
+                for event in gesture where event.time > input.time {
+                    while cursor + 1 < inputs.count, inputs[cursor + 1].time <= event.time {
+                        cursor += 1
+                        let frame = fingerFrame(inputs[cursor].position)
+                        low = min(low, frame); high = max(high, frame)
+                    }
+                    if let frame = timelineFrame(event.identity), frame >= low, frame <= high { caught = event.time; break }
+                }
+                if let caught { latencies.append(caught - input.time) } else { behind += 1; latencies.append(release - input.time) }
+            }
+
+            // 2. Longest visible stall and stale jumps, sampled every 2 ms.
+            var stall = 0.0, stallStart: Double?, lastShown: Int?, time = start
+            var stale = 0
+            var previousShown: Int?
+            for event in gesture {
+                guard let frame = timelineFrame(event.identity) else { continue }
+                if let previousShown {
+                    let target = finger(at: event.time)
+                    if abs(frame - target) > abs(previousShown - target) + 1 { stale += 1 }
+                }
+                previousShown = frame
+            }
+            while time <= release {
+                let shownFrame = display(at: time), target = finger(at: time)
+                if shownFrame != lastShown { stallStart = nil; lastShown = shownFrame }
+                if shownFrame != target {
+                    if stallStart == nil { stallStart = time }
+                    stall = max(stall, time - (stallStart ?? time))
+                } else { stallStart = nil }
+                time += 0.002
+            }
+
+            // 3. Reversals: time until the preview moves in the new direction, and legs with no new frame at all.
+            var reversalLatencies: [Double] = []
+            var silentHalves = 0
+            for (index, reversal) in reversals.enumerated() {
+                let origin = display(at: reversal.time)
+                let next = index + 1 < reversals.count ? reversals[index + 1].time : release
+                let moved = gesture.first { event in
+                    guard event.time > reversal.time, let frame = timelineFrame(event.identity), let origin else { return false }
+                    return (frame - origin) * reversal.direction > 0
+                }
+                if let moved { reversalLatencies.append(moved.time - reversal.time) }
+                if !gesture.contains(where: { $0.time > reversal.time && $0.time <= next }) { silentHalves += 1 }
+            }
+
+            // Where the slow inputs are: the 95th percentile of each part of the gesture.
+            var phases: [String: Double] = [:]
+            for phase in Set(inputs.map(\.phase)) {
+                let values = inputs.indices.filter { inputs[$0].phase == phase }.map { latencies[$0] }
+                phases[phase] = (TimelineBenchStats.percentile(values, 0.95) * 1000).rounded()
+            }
+            let settle = shown.first { $0.time >= release && $0.identity == expected }.map { $0.time - release }
+            let unreadable = shown.filter { $0.identity == nil }.count
+            return [
+                "inputs": inputs.count,
+                "frames_shown": gesture.count,
+                "updates_per_s": Double(gesture.count) / max(0.001, release - start),
+                "input_to_frame_p50_ms": latencies.isEmpty ? 0 : TimelineBenchStats.percentile(latencies, 0.5) * 1000,
+                "input_to_frame_p95_ms": latencies.isEmpty ? 0 : TimelineBenchStats.percentile(latencies, 0.95) * 1000,
+                "input_to_frame_max_ms": (latencies.max() ?? 0) * 1000,
+                "input_to_frame_p95_ms_by_phase": phases,
+                "inputs_never_caught": behind,
+                "longest_stall_ms": stall * 1000,
+                "stale_jumps": stale,
+                "reversal_to_new_direction_ms": reversalLatencies.map { Int($0 * 1000) },
+                "reversal_halves_without_update": silentHalves,
+                "release_to_exact_frame_ms": settle.map { $0 * 1000 } ?? -1,
+                "settled": settled?.description ?? "unreadable",
+                "unreadable_frames": unreadable,
+            ]
+        }
+    }
+
+    // MARK: - Edit
+
+    @MainActor
+    private struct Rig {
+        let session: NativeEditorSession
+        let preview: LivePreviewComposition
+
+        static func make(urls: [URL], slot: Double) async throws -> Rig {
+            var slots: [JSONValue] = []
+            var sources: [Int: ResolvedEditorSource] = [:]
+            for (index, url) in urls.enumerated() {
+                let duration = try await AVURLAsset(url: url).load(.duration).seconds
+                slots.append(.object(["slot_id": .string("slot-\(index)"), "clip_index": .number(Double(index)),
+                    "in_s": .number(0), "duration_s": .number(slot), "source_duration_s": .number(duration)]))
+                sources[index] = ResolvedEditorSource(clipIndex: index, mediaID: "source-\(index)",
+                    asset: MediaAsset(id: "source-\(index)", relativePath: url.lastPathComponent,
+                        fingerprint: try SHA256Fingerprinter().fingerprint(file: url), duration: duration), url: url)
+            }
+            let saved = DraftSnapshot(draftID: "kri1788", itemID: "kri1788", variantKey: "guided_story",
+                draftRevision: 0, snapshotHash: "", etag: "", baseJobID: nil, baseGenerationID: nil,
+                snapshot: ["editor_payload": .object(["sections": .object(["timeline_slots": .array(slots)])])],
+                canUndo: false, createdAt: .now)
+            let session = NativeEditorSession(draft: saved.editorDraft(projectID: UUID()))
+            let compiler = try NativeEditorRenderCompiler(fontDirectory:
+                XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+            let program = try compiler.compile(document: session.document, clips: session.timelineClips,
+                items: session.timelineItems, sources: sources)
+            let preview = try await LivePreviewComposition(recipe: program.recipe, assetURLs: program.assetURLs)
+            session.duration = TimelineMath.totalDuration(of: program.recipe)
+            session.player = AVPlayer(playerItem: preview.preview.playerItem)
+            return Rig(session: session, preview: preview)
+        }
+    }
+}

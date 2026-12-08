@@ -2858,6 +2858,8 @@ struct NativeMiniStrip: View {
     private func filmstrip(width: CGFloat, playheadX: CGFloat, viewportGlobalRange: ClosedRange<CGFloat>) -> some View {
         let cleanupJoinSet = cleanupJoins
         let visibleFootage = visibleClips(playheadX: playheadX)
+        let artworkFootage = visibleClips(playheadX: playheadX,
+            margin: NativeTimelineArtwork.prefetchMargin(viewportWidth: viewportWidth))
         return ZStack(alignment: .topLeading) {
             Canvas { context, size in
                 let joins = clipReorder == nil ? cleanupJoinSet : []
@@ -2900,7 +2902,8 @@ struct NativeMiniStrip: View {
             .frame(height: filmstripContentHeight)
             .allowsHitTesting(false)
 
-            ForEach(visibleFootage, id: \.element.id) { index, clip in
+            // Artwork mounts a little past the screen edges so its tiles decode before they scroll in (KRI-1788).
+            ForEach(artworkFootage, id: \.element.id) { index, clip in
                 let frame = displayClipFrame(clip, index: index, playheadX: playheadX)
                 let key = EditorSelection(kind: .clip, id: clip.id.uuidString)
                 let joinedLeft = clipReorder == nil && cleanupJoinSet.contains(index)
@@ -3549,12 +3552,12 @@ struct NativeMiniStrip: View {
         onOpenSplitAdd?(gap.sectionID, gap.panel)
     }
 
-    private func visibleClips(playheadX: CGFloat) -> [(offset: Int, element: EditorClip)] {
+    private func visibleClips(playheadX: CGFloat, margin: CGFloat = 0) -> [(offset: Int, element: EditorClip)] {
         let indexed = Array(clips.enumerated())
         guard viewportWidth > 0 else { return indexed }
         return indexed.filter { _, clip in
             let frame = clipFrame(clip, playheadX: playheadX)
-            return frame.maxX >= 0 && frame.minX <= viewportWidth || session.selectedClipID == clip.id
+            return frame.maxX >= -margin && frame.minX <= viewportWidth + margin || session.selectedClipID == clip.id
         }
     }
 
