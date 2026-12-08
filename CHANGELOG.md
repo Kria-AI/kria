@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.183.0] - 2026-12-08
+
+### Fixed
+- fix(ios): recover editable previews during interrupted Talking saves (KRI-1772) (#2735) <!-- release-pr: 2735 -->
+
 ## [0.91.182.0] - 2026-12-08
 
 ### Changed
