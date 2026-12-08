@@ -1598,6 +1598,8 @@ enum CaptionGuides {
         let width = Double(canvas.width), height = Double(canvas.height)
         let maxWidth = min(0.66, appearance["max_width_frac"]?.numberValue ?? 0.68)
         let safe = NativeTextBlockGeometry.safeRect
+        // A stack's height is known only after its words are sized, so keep every stack clear of the buttons.
+        let rightEdge = NativeTextBlockGeometry.buttonColumn.minX
         let baseline = appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? 0.72
         var nextStart = 0.0
         var reverse = false
@@ -1634,7 +1636,7 @@ enum CaptionGuides {
                 guard size >= 46 else { break }
                 let half = measured * size / (200 * width) + 0.018
                 let center = (i.isMultiple(of: 2) == reverse) ? 0.61 : 0.37
-                let x = min(safe.maxX - half, max(safe.minX + half, center))
+                let x = min(rightEdge - half, max(safe.minX + half, center))
                 let offset = rows.last.map { $0.offset + 0.55 * ($0.size + size) / height + 0.012 } ?? 0
                 rows.append((size, x, offset))
             }
