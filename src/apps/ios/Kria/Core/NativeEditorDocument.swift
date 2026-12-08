@@ -1031,6 +1031,9 @@ struct EditorDocument: Equatable, Sendable {
     /// interpret.
     private var rawRoot: [String: JSONValue]
     private var rawSections: [String: JSONValue]
+    var usesShapedCaptionLayout: Bool {
+        (rawSections["phone_text_style"] ?? rawRoot["phone_text_style"])?.objectValue?["version"]?.numberValue == 1
+    }
     private var sectionPresence: [EditorSection: EditorPresence]
     private var loadedState: LoadedState?
 
