@@ -245,6 +245,7 @@ struct RootView: View {
         #endif
         .onChange(of: auth.localStorageIdentity) { previous, current in
             model.adoptLibraryOwner()
+            model.adoptProjectsOwner()
             if previous != nil, previous != current { Task { await model.deviceRenders.stopAll() } }
         }
     }
