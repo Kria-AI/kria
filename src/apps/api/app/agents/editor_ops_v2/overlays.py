@@ -383,8 +383,7 @@ def _op_replace_overlay_media(state: Any, op: dict[str, Any]) -> None:
     if card.get("src_gcs_path") == asset.gcs_path:
         raise KriaEditorOpError("That card already shows it")
     if asset.kind == "scene":
-        if (card.get("display_mode") or "pip") != "fullscreen":
-            raise KriaEditorOpError("A scene always plays full screen -- it can't sit on top")
+        # An existing scene may have been resized and placed over the take in the editor.
         card.update(kind="video", src_gcs_path=asset.gcs_path, clip_trim_start_s=0.0)
     else:
         card.update(kind="image", src_gcs_path=asset.gcs_path)
