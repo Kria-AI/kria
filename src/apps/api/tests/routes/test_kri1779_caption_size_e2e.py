@@ -53,9 +53,9 @@ from app.config import settings
 from app.database import sync_engine, sync_session
 from app.main import app
 from app.models import ContentPlan, Job, Persona, PlanItem, User
+from app.pipeline.phone_captions import SINGLE_LINE_MIN_PX
 from app.routes import generative_jobs as gj
 from app.services import client_protocol
-from app.pipeline.phone_captions import SINGLE_LINE_MIN_PX
 from app.services.client_protocol import (
     CAPTION_PIECES_FEATURE,
     EDITORIAL_LAYOUTS_PROTOCOL,
@@ -195,7 +195,7 @@ def make(request):
 
 
 def _headers(build: int | None) -> dict[str, str]:
-    """What ``build`` sends. The new build also names `captionPieces` (KRI-1778), as the app does."""
+    """What ``build`` sends. The new build also names `captionPieces` (KRI-1778), like the app."""
     if build is None:
         return {}
     headers = {"X-Kria-Client-Protocol": str(build)}
