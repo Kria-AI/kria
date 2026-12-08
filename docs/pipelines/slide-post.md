@@ -648,6 +648,55 @@ separate. This section is slide posts only.
 
 ## Chat editing (KRI-301, flag `slide_post_chat_edit_enabled`, default off)
 
+### Photo routing and recovery
+
+The media in the draft or proposal determines the provider. An image-only post uses
+OpenAI for still analysis, composition, editing, web search, writing and review.
+Composition, editing, writing and review may fall back to Claude once after a
+confirmed transient failure. A post containing video keeps its existing route.
+Still analysis uses a separate library cache key for the photo model and prompt.
+Existing descriptions remain usable without another paid analysis.
+
+The writer considers every requested photo and can leave a photo clear for quality.
+Personal posts default to short, direct copy in the creator's voice. Photo captions
+share the post's existing font or default to DM Sans. Size, placement and contrast
+can adapt without changing families. In the photo chat sheet, the creator can
+preview a font and apply it across the post as one undoable edit. Before the
+first text exists, the choice is stored with the local draft and applied when
+the first manual or AI text arrives. Earlier sourced lines
+are eligible for restyling only while both the wording and photo identity match.
+Style edits preserve citations. Direct source links need no search suggestion HTML.
+The source list comes from search annotations filtered to primary institutions.
+Only the public topic goes to search.
+
+On devices with generated images and stickers enabled, Suggest stickers adds an
+editable request to the composer. An explicit sticker request can let the model
+choose up to four undecorated photos. Named slide targets still have to match.
+Suggestions carry a shared art direction, subject, slide and source identity,
+and an optional corner for placement. Review and generation use the existing
+transparent OpenAI image workflow. Sending chat alone never buys an image.
+Acceptance adds a movable sticker in a single undo step. Older replies without
+a corner retain the centred placement.
+
+| Observation | Safe response |
+| --- | --- |
+| Queued with complete original input | The outbox can deliver the unclaimed request. GET only observes. |
+| Source, ownership, version or executor changed before claim | Reject the stale request and keep the draft. |
+| Confirmed outage after fallback, truncated answer or exhausted schema retries | Return a completed failure. Only an explicit retry of the matching failure creates a new ID. |
+| Refusal, budget limit or definitive rejection | Return a final failure without automatic retry. |
+| Missing citations, ambiguous subject or unsupported claim | Ask for clarification and leave the draft untouched. |
+| Lost response, provider timeout, worker death or unknown billing status | Keep the original claim. Check the original ID and accept a matching late result. |
+| Older unknown chat with both original copilot attempts proven released | GET can report a retryable failure without changing the permanent claim. Missing or mismatched evidence leaves the result unresolved. |
+
+The 120-second observation threshold alone never authorizes another call. The
+worker shares 115 seconds across editing and research to leave time to persist
+the result. The direct chat route shares 40 seconds. See
+`tests/services/test_slider_photo_ai.py`, `tests/evals/test_slide_research.py`,
+`tests/routes/test_slide_post_ai_requests_postgres.py` and
+`SlidePostAIRecoveryTests.swift` for the replay and crash scenarios.
+
+### Direct route
+
 **Requires `slide_post_rich_text_enabled` too:** chat edits round-trip styled
 `SlideEdits.texts`, so with rich text off the route 404s and the
 `slide_post_chat_edit` capability is false (both flags needed). Limits: 20/min per IP

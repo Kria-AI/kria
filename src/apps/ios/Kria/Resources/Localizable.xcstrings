@@ -1,6 +1,108 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "One die-cut sticker on a transparent background. Keep the full shape inside the frame." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein konturgeschnittener Sticker auf transparentem Hintergrund. Die ganze Form soll ins Bild passen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Şeffaf arka plan üzerinde tek bir kontur kesimli çıkartma. Şeklin tamamı çerçevenin içinde kalsın."
+          }
+        }
+      }
+    },
+    "Which font for all slides?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welche Schrift für alle Folien?"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tüm slaytlarda hangi yazı tipi olsun?"
+          }
+        }
+      }
+    },
+    "Choose a font" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schrift wählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yazı tipi seç"
+          }
+        }
+      }
+    },
+    "Suggest stickers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sticker vorschlagen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çıkartma öner"
+          }
+        }
+      }
+    },
+    "Suggest stickers that fit these photos." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schlage passende Sticker für diese Fotos vor."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu fotoğraflara uygun çıkartmalar öner."
+          }
+        }
+      }
+    },
+    "Review sticker for slide %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sticker für Folie %lld prüfen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld. slaytın çıkartmasını incele"
+          }
+        }
+      }
+    },
     "Describe your animation" : {
       "localizations" : {
         "de" : {
