@@ -97,10 +97,10 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     # KRI-1394: one line (`line_overrides[<cue id>]`) or every line, as writeCaptionStyle writes
     # it. A line is addressed by cue id, so captions kept as text rows (no cue list) are not
-    # offered the family. finishCaptionGesture's "apply to all" is the same op with all: true.
+    # offered the family. finishGestureOffer's caption "apply to all" is the same op with all: true.
     "caption_style_scope": _g(
         "agent_ops",
-        "setCaptionGesturePosition setCaptionGestureSize finishCaptionGesture "
+        "setCaptionGesturePosition setCaptionGestureSize finishGestureOffer "
         "setCaptionStyleSize placeCaptions",
         ("patch_caption_line",),
         fields=("cue_id", "all", "size_px", "position_x_frac", "position_y_frac"),
@@ -248,6 +248,13 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "setClipVolume",
         ("patch_slots",),
         fields=("source_audio_volume",),
+    ),
+    # KRI-1784: finishGestureOffer also gives every picture one picture's place; chat does that
+    # with set_visual_media_layout.
+    "picture_placement_queries": _g(
+        "not_an_edit",
+        "clampedCardY pictureCenterY",
+        reason="Read-only geometry the preview uses to place a card and the apply-to-all button.",
     ),
     "montage_advisory_preview": _g(
         "not_an_edit",
@@ -415,15 +422,23 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         ("set_layer_order",),
         fields=("layer", "z", "direction"),
     ),
+    # KRI-1784: where an uploaded picture on top of the video sits and how big it is.
+    "visual_picture_layout": _g(
+        "agent_ops",
+        "setVisualBlockOverlayLayout",
+        ("set_visual_media_layout",),
+        fields=("x_frac", "y_frac", "scale"),
+    ),
     "visual_blocks_and_motion": _g(
         "agent_unsupported",
         "addMotionComposition removeVisualBlock setVisualBlockDisplayMode "
-        "setVisualBlockOverlayLayout setVisualBlockPreset setVisualBlockTiming "
-        "setVisualBlockTransform setVisualEditorStyle setVisualTiming setMotionSceneTiming",
+        "setVisualBlockPreset setVisualBlockTiming setVisualBlockTransform "
+        "setVisualEditorStyle setVisualTiming setMotionSceneTiming",
         reason="Motion scenes have no phone render lane: validate_phone_pilot_recipe refuses "
         "them pending device parity and the authored phone compile refuses motion_scenes, so "
-        "the motion block ops are not in the phone's op families. Picture blocks are placed, "
-        "timed and styled by hand. Chat also reuses placements and changes an animation phase "
+        "the motion block ops are not in the phone's op families. A picture block's full-screen "
+        "or on-top mode, timing and styling are set by hand. Chat does place and size pictures "
+        "on top (visual_picture_layout), and reuses placements and changes an animation phase "
         "(visual_library_edits).",
     ),
     "camera_effects": _g(
