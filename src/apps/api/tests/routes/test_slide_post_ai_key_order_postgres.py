@@ -55,7 +55,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.agents.edit_copilot import EditCopilotAgent, EditCopilotInput
+from app.agents.edit_copilot import EditCopilotInput
 from app.config import settings
 from app.database import sync_session
 from app.models import PlanItem, SlidePostAIRequest
@@ -94,7 +94,9 @@ def model(monkeypatch: pytest.MonkeyPatch) -> list[EditCopilotInput]:
             return super().run(agent_input, ctx)
 
     monkeypatch.setattr("app.agents._model_client.default_client", lambda: object())
-    monkeypatch.setattr("app.services.slide_post_chat_edit.EditCopilotAgent", Recording)
+    monkeypatch.setattr(
+        "app.services.slide_post_chat_edit.chat_agent", lambda client, draft: Recording(client)
+    )
     return inputs
 
 
@@ -261,7 +263,9 @@ def test_second_chat_edit_reaches_the_model_after_the_jsonb_round_trip(
     assert prepared["manifest"] == executor_manifest("chat_edit", prepared["snapshot"])
 
     # F4: the model got exactly the prompt the pin names.
-    prompt = EditCopilotAgent(None).render_prompt(model[-1])
+    from app.services.slide_post_agents import PhotoCopilot
+
+    prompt = PhotoCopilot(None).render_prompt(model[-1])
     assert hashlib.sha256(prompt.encode()).hexdigest() == prepared["manifest"]["prompt_digest"]
 
     # F5: only the lake moved.

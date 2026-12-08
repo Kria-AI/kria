@@ -112,7 +112,11 @@ _SPECS = (
         "openai",
         ("low", "medium", "high", "xhigh"),
         ("xhigh", "high", "medium", "low"),
-        TokenPrice(_r("2", "10", ".10"), long_context=(272_000, _r("4", "15", ".20"))),
+        TokenPrice(
+            _r("2", "10", ".10"),
+            long_context=(272_000, _r("4", "15", ".20")),
+            grounded_search_usd=Decimal(".01"),
+        ),
         supports_media=False,
         supports_tools=True,
     ),

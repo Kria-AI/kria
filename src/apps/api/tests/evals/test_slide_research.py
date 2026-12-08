@@ -26,6 +26,8 @@ class _SliderReplay(ModelClient):
         self.url = url
         self.approved = True
         self.calls = []
+        self.models = []
+        self.reservations = []
         self.answer = {
             "lines": [
                 {
@@ -46,23 +48,31 @@ class _SliderReplay(ModelClient):
 
     def invoke(self, *, prompt, **kwargs):
         from app.agents._runtime import ModelInvocation
-        from app.services.researched_text import evidence_from_response
+        from app.agents._tool_calls import ToolAnswer, ToolCall
+        from app.agents.model_registry import SOL
 
         self.calls.append(prompt)
+        self.models.append(kwargs["model"])
+        assert kwargs["model"] == SOL
         if len(self.calls) == 1:
-            value = self.first
-        elif prompt.startswith("Research this public topic"):
-            assert self.topic in prompt
-            assert "private family note" not in prompt
-            ns = SimpleNamespace
-            grounding = ns(
-                web_search_queries=[self.topic],
-                grounding_chunks=[ns(web=ns(uri=self.url, title="Official source"))],
-                grounding_supports=[ns(segment=ns(text=self.fact), grounding_chunk_indices=[0])],
-                search_entry_point=ns(rendered_content="<div>Search attribution</div>"),
+            assert kwargs["tool_request"]
+            reply = next(t for t in kwargs["tool_request"].tools if t.name == "reply")
+            assert "research_request" in reply.parameters["properties"]
+            assert "negative space" in kwargs["tool_request"].system
+            calls = [
+                ToolCall(
+                    id=str(i), name=op["op"], arguments={k: v for k, v in op.items() if k != "op"}
+                )
+                for i, op in enumerate(self.first["ops"])
+            ]
+            calls.append(
+                ToolCall(
+                    id="reply",
+                    name="reply",
+                    arguments={k: v for k, v in self.first.items() if k != "ops"},
+                )
             )
-            response = ns(candidates=[ns(grounding_metadata=grounding)])
-            return ModelInvocation(raw_text=evidence_from_response(response).model_dump_json())
+            return ModelInvocation(raw_text=ToolAnswer(provider="openai", calls=calls).envelope())
         elif len(self.calls) == 3:
             assert self.fact in prompt and "Search attribution" not in prompt
             value = self.answer
@@ -71,16 +81,52 @@ class _SliderReplay(ModelClient):
             value = {"approved": self.approved, "reason": "Evidence comparison"}
         return ModelInvocation(raw_text=json.dumps(value, ensure_ascii=False))
 
+    def search(self, *, input, model, **options):
+        from app.agents.model_registry import SOL
 
-async def _slider_turn(monkeypatch, replay, *, prepared=False, turns=None):
+        assert self.topic in input and "private family note" not in input
+        assert model == SOL and not options["store"] and options["max_tool_calls"] == 3
+        self.calls.append(input)
+        self.models.append(model)
+        ns = SimpleNamespace
+        text = self.fact + " [source]"
+        ref = ns(
+            type="url_citation",
+            start_index=len(self.fact) + 1,
+            end_index=len(text),
+            url=self.url,
+            title="Official source",
+        )
+        part = ns(type="output_text", text=text, annotations=[ref] if self.url else [])
+        return ns(
+            model=model,
+            status="completed",
+            id="replay",
+            usage=ns(input_tokens=100, output_tokens=50, input_tokens_details=None),
+            output=[ns(type="web_search_call"), ns(type="message", content=[part])],
+        )
+
+
+def _install_replay(monkeypatch, replay):
     from app.agents import _model_client
+    from app.services.slide_post_search import SlideSearchClient
+
+    monkeypatch.setattr(_model_client, "default_client", lambda: replay)
+    monkeypatch.setattr(
+        "app.services.ai_cost_control.reserve_paid_call", replay.reservations.append
+    )
+    transport = SimpleNamespace(responses=SimpleNamespace(create=replay.search))
+    monkeypatch.setattr(
+        SlideSearchClient, "_get", lambda self: SimpleNamespace(with_options=lambda **kw: transport)
+    )
+
+
+async def _slider_turn(monkeypatch, replay, *, prepared=False, turns=None, previous=None):
     from app.kria.reply_language import reply_language_for
-    from app.services import researched_text
     from app.services import slide_post_ai_prepared as ai
     from app.services.slide_post_chat_edit import SlidePostChatEditResponse
 
-    monkeypatch.setattr(_model_client, "default_client", lambda: replay)
-    monkeypatch.setattr(researched_text, "GroundedGeminiClient", lambda: replay)
+    _install_replay(monkeypatch, replay)
     assets = [_asset() for _ in range(11)]
     assets[1].analysis = {"description": "A gallery or gathering. private family note"}
     draft = _draft(
@@ -89,6 +135,10 @@ async def _slider_turn(monkeypatch, replay, *, prepared=False, turns=None):
         cover_index=2,
         edits={0: SlideEdits(texts=[_text("mine", "My title")])},
     )
+    if previous:
+        draft = previous
+        for asset, slide in zip(assets, draft.slides, strict=True):
+            asset.id = slide.asset_id
     kwargs = dict(
         draft=draft,
         assets_by_id=_by_id(assets),
@@ -150,6 +200,12 @@ async def test_slider_research_stages_cited_text(monkeypatch, ask, topic, fact, 
     )
     assert result.outcome == "edited", result.reply
     assert len(replay.calls) == 4
+    assert [r.price_version for r in replay.reservations] == [
+        None,
+        "openai-sol-search-2026-12-08.v1",
+        None,
+        None,
+    ]
     if topic == "Truva":
         assert "Creator chat language: Turkish (tr)" in replay.calls[2]
     staged = SlidePostDraft.model_validate_json(result.draft.model_dump_json())
@@ -159,12 +215,23 @@ async def test_slider_research_stages_cited_text(monkeypatch, ask, topic, fact, 
     assert line.text == fact and line.position == "top"
     assert line.research.original_text == fact and line.research.sources[0].url == url
     assert line.research.asset_id == draft.slides[1].asset_id
-    assert "Search attribution" in line.research.search_entry_html
+    assert line.research.search_entry_html == ""
+    assert line.font_family == draft.slides[0].edits.effective_texts()[0].font_family
+    assert line.size_px == 60
 
 
 @pytest.mark.parametrize(
     "bad",
-    ["question", "unsupported", "number", "unknown", "duplicate", "wrong subject", "missing fact"],
+    [
+        "question",
+        "unsupported",
+        "uncited",
+        "number",
+        "unknown",
+        "duplicate",
+        "wrong subject",
+        "missing fact",
+    ],
 )
 async def test_slider_research_refuses_unproven_edits(monkeypatch, bad):
     replay = _SliderReplay(
@@ -178,6 +245,8 @@ async def test_slider_research_refuses_unproven_edits(monkeypatch, bad):
         replay.answer = {"question": "Which museum hosted the exhibition?"}
     elif bad == "unsupported":
         replay.url = "https://unverified.example/blog"
+    elif bad == "uncited":
+        replay.url = None
     elif bad == "number":
         row["text"] = "Turner painted 125 landscapes"
     elif bad == "unknown":
@@ -198,6 +267,112 @@ async def test_slider_research_refuses_unproven_edits(monkeypatch, bad):
         assert len(replay.calls) == 4
     if bad == "unsupported":
         assert len(replay.calls) == 2
+
+
+@pytest.mark.parametrize("leave_clear", [False, True])
+async def test_follow_up_extends_four_lines_without_rewriting_them(monkeypatch, leave_clear):
+    from app.services.slide_post_chat_edit import _bars_and_meta
+
+    topic = "Fenerbahçe Shakhtar fixture"
+    facts = [
+        "The teams arrived",
+        "The players warmed up",
+        "Kickoff",
+        "The first chance",
+        "An early save",
+        "Half time",
+        "A substitution",
+        "The winner",
+        "Stoppage time",
+        "Final whistle",
+        "The supporters stayed",
+    ]
+
+    def replay(ask):
+        return _SliderReplay(ask, topic, ". ".join(facts), "https://uefa.com/replay")
+
+    def line(i):
+        return dict(
+            slide_id=f"s{i}",
+            text=facts[i],
+            evidence_ids=["fact-0"],
+            position="bottom",
+            style="detail",
+            alignment="left",
+        )
+
+    first = replay("Add information about the game")
+    old = [1, 3, 7, 9]
+    first.answer = {"lines": [line(i) for i in old]}
+    _, initial = await _slider_turn(monkeypatch, first, prepared=True)
+    draft = initial.draft
+    draft.slides[0].edits = None
+    _, meta = _bars_and_meta(draft)
+    follow = replay("I want a text on each photo. Make them smaller and nicer")
+    follow.answer = {
+        "smaller": True,
+        "restyles": [
+            dict(bar_id=k, style="italic", position="top", alignment="right", ink="butter")
+            for k in meta
+        ],
+        "lines": [line(i) for i in range(10 if leave_clear else 11) if i not in old],
+        "skipped": ["s10"] if leave_clear else [],
+    }
+    _, result = await _slider_turn(
+        monkeypatch,
+        follow,
+        prepared=True,
+        previous=draft,
+        turns=[{"role": "user", "content": first.ask}],
+    )
+    assert result.outcome == "edited", result.reply
+    for i, slide in enumerate(result.draft.slides):
+        if leave_clear and i == 10:
+            assert slide == draft.slides[i]
+            continue
+        (el,) = slide.edits.effective_texts()
+        assert el.text == facts[i] and el.size_px < 44
+        if i in old:
+            assert el.research == draft.slides[i].edits.effective_texts()[0].research
+            assert (el.position, el.color) == ("top", "#FFE79B")
+        else:
+            assert el.alignment == "left"
+        assert el.font_family == draft.slides[1].edits.effective_texts()[0].font_family
+
+
+@pytest.mark.parametrize("existing", [None, "Fraunces"])
+async def test_photo_captions_share_one_font_across_partial_and_conflicting_styles(
+    monkeypatch, existing
+):
+    replay = _SliderReplay("Write short captions for photos two to four", "", "", "")
+    draft = _draft(
+        [_asset() for _ in range(11)],
+        edits={0: SlideEdits(texts=[_text("mine", "My title", font_family=existing)])}
+        if existing
+        else {},
+    )
+    replay.first = {
+        "intent": "edit",
+        "reply": "Added",
+        "confidence": 1,
+        "ops": [
+            dict(op="add_text", slide_id=f"s{i}", text=text, start_s=i, end_s=i + 1, patch=patch)
+            for i, (text, patch) in enumerate(
+                [
+                    ("In London", {"font_family": "Patrick Hand", "size_px": 42}),
+                    ("Fener played Shakhtar", {"font_family": "Instrument Serif"}),
+                    ("We won", {"alignment": "right"}),
+                ],
+                1,
+            )
+        ],
+    }
+    _, result = await _slider_turn(monkeypatch, replay, previous=draft, prepared=True)
+    assert result.outcome == "edited", result.reply
+    assert result.draft.slides[0] == draft.slides[0]
+    lines = [s.edits.effective_texts()[0] for s in result.draft.slides[1:4]]
+    assert {el.font_family for el in lines} == {existing or "DM Sans"}
+    assert lines[0].size_px == 42 and lines[2].alignment == "right"
 
 
 async def test_slider_literal_text_never_searches(monkeypatch):

@@ -38,7 +38,9 @@ def paid(monkeypatch):
             return super().run(value, ctx)
 
     monkeypatch.setattr("app.agents._model_client.default_client", lambda: object())
-    monkeypatch.setattr("app.services.slide_post_chat_edit.EditCopilotAgent", Fake)
+    monkeypatch.setattr(
+        "app.services.slide_post_chat_edit.chat_agent", lambda client, draft: Fake(client)
+    )
     return calls
 
 
@@ -211,13 +213,71 @@ def test_real_strict_service_preserves_unknown_instead_of_legacy_fallback(
             paid.append(ctx.request_id)
             raise ProviderOutcomeUnknownError("provider result unverified")
 
-    monkeypatch.setattr("app.services.slide_post_chat_edit.EditCopilotAgent", Unknown)
+    monkeypatch.setattr(
+        "app.services.slide_post_chat_edit.chat_agent", lambda client, draft: Unknown(client)
+    )
     body = payload(seeded)
     response = client.post(path(seeded), json=body)
     assert response.status_code == 200 and response.json()["status"] == "unknown", response.text
     assert response.json()["result"] is None
     assert client.post(path(seeded), json=body).json()["status"] == "unknown"
     assert len(paid) == 1
+
+
+def test_only_two_proven_releases_can_resolve_the_old_failure(client, seeded, paid, monkeypatch):
+    from copy import deepcopy
+    from datetime import timedelta
+
+    from app.agents._runtime import ProviderOutcomeUnknownError, RunContext
+    from app.agents.model_registry import JSON_COPILOT_MODEL
+    from app.models import AiCostReservation
+    from app.services.ai_cost_control import logical_call_id
+
+    class Lost:
+        def run(self, value, ctx):
+            paid.append(ctx.request_id)
+            raise ProviderOutcomeUnknownError("missing response")
+
+    monkeypatch.setattr("app.services.slide_post_chat_edit.chat_agent", lambda *_: Lost())
+    body = payload(seeded)
+    observed = path(seeded) + "/" + body["client_request_id"]
+    assert client.post(path(seeded), json=body).json()["status"] == "unknown"
+    with sync_session() as db:
+        row = db.get(SlidePostAIRequest, uuid.UUID(body["client_request_id"]))
+        original = deepcopy(row.prepared_input)
+        spec = original["manifest"]["spec"]
+        spec.update(model=JSON_COPILOT_MODEL, max_attempts=2, fallback_models=[])
+        row.prepared_input = row.resolved_input = original
+        ctx = RunContext(**original["snapshot"]["context"])
+        for attempt in (1, 2):
+            key = logical_call_id(
+                feature=spec["name"], model=spec["model"], prompt="", ctx=ctx, attempt=attempt
+            )
+            attempt_row = AiCostReservation(
+                creator_id=row.owner_id,
+                idempotency_key=key,
+                environment="development",
+                usage_purpose="production",
+                feature=spec["name"],
+                requested_model=spec["model"],
+                status="released" if attempt == 1 else "unknown",
+                estimated_cost_usd=0.1,
+                price_version="test",
+                period_start=row.claimed_at,
+                provider_started_at=row.claimed_at,
+                expires_at=row.claimed_at + timedelta(hours=1),
+            )
+            db.add(attempt_row)
+        db.commit()
+        assert client.get(observed).json()["status"] == "unknown"
+        attempt_row.status = "released"
+        db.commit()
+        reply = client.get(observed).json()
+        assert reply["status"] == "completed" and reply["result"]["retryable"]
+        assert reply["result"]["outcome"] == "failed"
+        assert client.get(observed).json() == reply and len(paid) == 1
+        db.refresh(row)
+        assert row.status == "unknown" and row.result is None
 
 
 def test_rollout_off_preserves_existing_result_observation(client, seeded, paid, monkeypatch):

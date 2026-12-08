@@ -415,7 +415,10 @@ def test_partial_effective_input_with_valid_manifest_never_pays_or_enters_sweep(
                 ids = [m.id for m in value.media]
                 return SlidePostComposerOutput(order=ids, cover_id=ids[0], caption="fake")
 
-        monkeypatch.setattr("app.services.slide_post_compose.SlidePostComposerAgent", FakeComposer)
+        monkeypatch.setattr(
+            "app.services.slide_post_compose.composer_agent",
+            lambda client, data: FakeComposer(client),
+        )
     with sync_session() as db:
         row = db.get(SlidePostAIRequest, key)
         prepared = copy.deepcopy(row.prepared_input)
@@ -495,7 +498,10 @@ def test_intact_captured_original_delivers_once_for_each_kind(
                 ids = [m.id for m in value.media]
                 return SlidePostComposerOutput(order=ids, cover_id=ids[0], caption="fake proposal")
 
-        monkeypatch.setattr("app.services.slide_post_compose.SlidePostComposerAgent", FakeComposer)
+        monkeypatch.setattr(
+            "app.services.slide_post_compose.composer_agent",
+            lambda client, data: FakeComposer(client),
+        )
     with sync_session() as db:
         original = copy.deepcopy(db.get(SlidePostAIRequest, key).prepared_input)
     published = []
