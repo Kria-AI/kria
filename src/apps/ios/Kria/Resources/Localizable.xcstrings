@@ -7830,6 +7830,22 @@
         }
       }
     },
+    "Apply to all pictures" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Auf alle Bilder anwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tüm görsellere uygula"
+          }
+        }
+      }
+    },
     "Apply to all translated lines" : {
       "localizations" : {
         "de" : {
@@ -27687,6 +27703,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Yalnızca bu konu aranır. Kliplerin ve yönün gizli kalır."
+          }
+        }
+      }
+    },
+    "Only this picture" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nur dieses Bild"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yalnızca bu görsel"
           }
         }
       }

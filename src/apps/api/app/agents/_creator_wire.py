@@ -396,6 +396,7 @@ def _copilot_operations(tilt: dict | None = None):
             "caption",
             "card_id",
             "clip_id",
+            "copy_from",
             "criterion",
             "cue_id",
             "direction",

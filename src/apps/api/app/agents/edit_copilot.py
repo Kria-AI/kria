@@ -187,7 +187,11 @@ log = structlog.get_logger()
 # snapshot offers the `scene` family, so every other prompt is byte-identical.
 # v141 (KRI-1730): SCENES FROM CHAT says the scene she names is made at once and the other ideas
 # wait for her pick (Emir, 2026-12-03), instead of "nothing is made before she picks".
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-06-v143"
+# v144 (KRI-1784): UPLOADED VISUAL MEDIA rows show pos / scale / display / moved_by_you, and
+# set_visual_media_layout places or sizes them in bulk (prompts/edit_copilot_ops/visual_layout.txt),
+# printed only where the snapshot offers the `visual_media` family, so every other prompt is
+# byte-identical.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-07-v144"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -1270,6 +1274,18 @@ def _context_row_suffix(row: object, enabled: bool) -> str:
     )
 
 
+def _picture_placement_suffix(row: dict) -> str:
+    """Where one uploaded picture sits; empty for a snapshot that does not say."""
+    if "display_mode" not in row:
+        return ""
+    out = ""
+    if "x_frac" in row:
+        spot = ",".join(f"{_as_float(row.get(key)):.3g}" for key in ("x_frac", "y_frac"))
+        out = f" pos=({spot}) scale={_as_float(row.get('scale')):.3g}"
+    out += f" display={'overlay' if row['display_mode'] == 'overlay' else 'fullscreen'}"
+    return out + (" moved_by_you" if row.get("layout_edited") else "")
+
+
 def _component_rows(rows: object, legacy_limit: int, enabled: bool) -> list:
     if not isinstance(rows, list):
         return []
@@ -2061,6 +2077,7 @@ def _format_snapshot(snapshot: dict) -> str:
                     f"id={_field(row.get('id'), max_chars=160)!r} "
                     f"media_kind={_field(row.get('media_kind'), max_chars=30)!r} "
                     f"time={_fmt_range(_as_float(row.get('start_s')), _as_float(row.get('end_s')))}"
+                    f"{_picture_placement_suffix(row)}"
                 )
 
     motion = snapshot.get("motion")
