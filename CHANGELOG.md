@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.187.0] - 2026-12-08
+
+### Fixed
+- fix(testflight): recover from Apple build lookup failures before upload (KRI-1597) (#2739) <!-- release-pr: 2739 -->
+
 ## [0.91.186.0] - 2026-12-08
 
 ### Fixed
