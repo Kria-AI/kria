@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.179.0] - 2026-12-08
+
+### Changed
+- feat(ios): apply one picture's placement to all pictures (#2728) <!-- release-pr: 2728 -->
+
+## [0.91.178.0] - 2026-12-08
+
+### Changed
+- test(scenes): a long sentence keeps its whole scene, cutaways stay 4 s (KRI-1781) (#2717) <!-- release-pr: 2717 -->
+
+## [0.91.177.0] - 2026-12-08
+
+### Changed
+- feat(kria): place and size uploaded pictures from chat (#2727) <!-- release-pr: 2727 -->
+
 ## [0.91.176.0] - 2026-12-07
 
 ### Fixed

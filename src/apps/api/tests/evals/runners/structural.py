@@ -2107,6 +2107,7 @@ def check_edit_copilot(output: Any) -> list[str]:
 _EDITOR_OPS_COMPILABLE_NAMES = frozenset(
     {
         "remove_visual_media",
+        "set_visual_media_layout",
         "edit_text",
         "patch_text_style",
         "set_text_timing",
@@ -2152,6 +2153,7 @@ _EDITOR_OPS_COMPILABLE_NAMES = frozenset(
 _EDITOR_OPS_NO_TIMELINE_NAMES = frozenset(
     {
         "remove_visual_media",
+        "set_visual_media_layout",
         "edit_text",
         "patch_text_style",
         "set_text_timing",
