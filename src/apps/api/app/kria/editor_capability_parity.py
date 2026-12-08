@@ -573,7 +573,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "loadForEditorOpen setObserversVisible "
         "openOrWarm claimWarm cancelWarm releaseWarmForMemoryPressure "
         "beginPreviewPresentation endPreviewPresentation previewFrameWasShown "
-        "retainAdmittedPreview "
+        "retainAdmittedPreview prepareCaptionDisplays clearCaptionDisplays "
         "adoptLatestJob adoptActiveJobFromThread switchToLatestJob keepEditingCurrentJob "
         "synchronizePromptRevision resumeRefreshSync refreshDeviceRender retryRender "
         "retryDeviceRender retryPreview retryPreviewRefresh rebaseCleanDraft "
