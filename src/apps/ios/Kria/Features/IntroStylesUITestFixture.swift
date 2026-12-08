@@ -22,6 +22,10 @@ enum IntroStylesUITestFixture {
     /// KRI-1787: how long the route takes to answer (network plus server work), `KRIA_EDITOR_INTRO_STYLES_LATENCY_MS`.
     static var latency: TimeInterval { (Double(env["KRIA_EDITOR_INTRO_STYLES_LATENCY_MS"] ?? "") ?? 0) / 1000 }
 
+    /// KRI-1787: `KRIA_EDITOR_INTRO_STYLES_PREFETCH=0` turns the editor's fetch-ahead off, so a test's open is cold however
+    /// long the simulator takes to reach the tap.
+    static var prefetchOff: Bool { isEnabled && env["KRIA_EDITOR_INTRO_STYLES_PREFETCH"] == "0" }
+
     private static let failures = NSLock()
     nonisolated(unsafe) private static var failed = 0
 

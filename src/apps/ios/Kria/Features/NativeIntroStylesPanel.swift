@@ -66,7 +66,7 @@ struct NativeIntroStylesPanel: View {
         if let offer = session.introStylesCurrentOffer {
             strip(offer)
         } else {
-            switch session.introStylesPanelState {
+            switch session.introStylesState {
             case .idle where !session.canOfferIntroStyles:
                 unavailableLine(nil)
             case .idle, .loading, .ready:

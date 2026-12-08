@@ -225,9 +225,11 @@ final class IntroStylesUITests: XCTestCase {
         let capture = FileManager.default.temporaryDirectory.appendingPathComponent("kri1787-commits-\(UUID().uuidString).jsonl")
         let requests = FileManager.default.temporaryDirectory.appendingPathComponent("kri1787-requests-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: capture); try? FileManager.default.removeItem(at: requests) }
-        // The route answers 12 s after it is asked (under the 20 s request timeout): XCUITest needs ~6 s from the editor
-        // showing to the panel being checked, so a shorter wait lets the prefetch answer first and the open is not cold.
+        // No fetch-ahead, so the open is cold however long the simulator takes to reach the tap; the route answers 12 s
+        // after the tap (under the 20 s request timeout), well after the placeholders are checked. Joining a prefetch
+        // already out: `NativeEditorSessionTests.testAnOpenWhileThePrefetchIsOutJoinsItAndAsksOnce`.
         let app = launch(capture: capture, environment: ["KRIA_EDITOR_INTRO_STYLES_LATENCY_MS": "12000",
+                                                         "KRIA_EDITOR_INTRO_STYLES_PREFETCH": "0",
                                                          "KRIA_EDITOR_INTRO_STYLES_REQUESTS": requests.path])
         XCTAssertTrue(element(app, "native-editor-preview").waitForExistence(timeout: 30))
         openPanel(app)
@@ -235,7 +237,7 @@ final class IntroStylesUITests: XCTestCase {
         attach(app, "Intro styles, cold open placeholders")
         XCTAssertTrue(app.buttons["intro-style-option-none"].waitForExistence(timeout: 30), "the looks arrive")
         XCTAssertFalse(element(app, "intro-styles-loading").exists, "the looks replace the placeholders")
-        XCTAssertEqual(introRequests(requests).count, 1, "the open asks once (a prefetch already out is joined, not repeated)")
+        XCTAssertEqual(introRequests(requests).count, 1, "the open asks once")
         app.terminate()
     }
 

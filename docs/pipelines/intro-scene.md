@@ -268,12 +268,15 @@ and the generated iOS fixture `src/apps/ios/Tests/Fixtures/KRI1633IntroStyles.js
 (`KRI1633_REGENERATE=1 pytest tests/pipeline/test_intro_styles_ios_fixture.py`).
 
 **Opening fast (KRI-1787, iPhone).** The editor asks the route before she taps "Try intro styles": 1.5 s
-after it finishes opening, and 0.25 s after the Text tool shows the entry, at most once per title and
+after it finishes opening or after an edit, and 0.25 s after the Text tool shows the entry (the trigger is
+the session's `documentChangeCount`, so a redraw never walks the text rows), at most once per title and
 at most once every 10 s (the route allows 10 a minute per address), never while a request is out. A
-prefetch publishes nothing and forgets a failure (a 409 never reloads the editor); the panel asks
-again when it opens and shows its own failure with the retry line. Answers live in `IntroStylesStore`
-(`Core/IntroStylesStore.swift`) keyed by account, item, variant, `base_generation` and the title rows
-(ids, words, window), ten minutes at most, emptied on sign-out; each look's still lives in
+prefetch publishes nothing but a 404 (the entry goes at once) and forgets a failure (a 409 never reloads
+the editor); the panel asks again when it opens and shows its own failure with the retry line. Offers
+live in `IntroStylesStore` (`Core/IntroStylesStore.swift`) keyed by account, item, variant,
+`base_generation` and the title rows (ids, words, window), ten minutes at most, emptied on sign-out;
+"nothing fits" is never kept (a photo she adds to her cards can change it), so every open asks again
+for it. Each look's still lives in
 `IntroStylePreviewStore`, reused only for an option equal to the one it was drawn for. So the panel's
 first frame is the looks (drawn) when the answer is in, else placeholder tiles the size of the looks
 that fill in place; "nothing fits" and the retry line stay distinct. The request times out after 20 s.

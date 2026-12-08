@@ -61,21 +61,15 @@ extension NativeEditorSession {
         introStylesScope.map { $0 + "\u{5}" + context }
     }
 
-    /// The answer the phone already has for the title on screen (a prefetch, or an earlier open).
-    func storedIntroStyles(context: String? = nil) -> IntroStylesOffer.Parsed? {
-        introStylesStoreKey(context ?? introStylesContext()).flatMap { IntroStylesStore.shared.answer(for: $0) }
-    }
-
-    /// What the panel shows when there is no offer for the title on screen: a stored "nothing to offer" at once,
-    /// else the request's own state.
-    var introStylesPanelState: IntroStylesState {
-        if case .unavailable(let reason)? = storedIntroStyles() { return .unavailable(reason: reason) }
-        return introStylesState
+    /// The looks the phone already has for the title on screen (a prefetch, or an earlier open).
+    func storedIntroStyles(context: String? = nil) -> IntroStylesOffer? {
+        introStylesStoreKey(context ?? introStylesContext()).flatMap { IntroStylesStore.shared.offer(for: $0) }
     }
 
     /// KRI-1787: fetches the looks before she taps "Try intro styles", and draws their stills, quietly: nothing on screen
     /// changes, and a failure is forgotten (the panel asks again, and says so, when it opens). Asks the route at most
-    /// once per title and at most every `introStylesPrefetchInterval` seconds; never while a request is out.
+    /// once per title (whatever the answer: "nothing fits" is not kept, and the editor calls this after every edit) and
+    /// at most every `introStylesPrefetchInterval` seconds; never while a request is out.
     /// Returns the work it started (drawing stills, or the request then the stills), nil when there was nothing to do.
     @discardableResult
     func prepareIntroStyles(projectID: UUID?) -> Task<Void, Never>? {
@@ -84,12 +78,14 @@ extension NativeEditorSession {
         if let offer = introStylesCurrentOffer {
             return Task { await IntroStylePreviewStore.shared.prepare(offer, scope: scope, projectID: projectID) }
         }
-        guard storedIntroStyles(context: context) == nil, introStylesLoadContext == nil else { return nil }
+        guard let key = introStylesStoreKey(context), introStylesPrefetchedKey != key, introStylesLoadContext == nil
+        else { return nil }
         if let last = introStylesLastPrefetch, Date().timeIntervalSince(last) < Self.introStylesPrefetchInterval { return nil }
         introStylesLastPrefetch = Date()
+        introStylesPrefetchedKey = key
         return Task {
             await requestIntroStyles(context: context, shown: false)
-            if case .offer(let offer)? = storedIntroStyles(context: context) {
+            if let offer = storedIntroStyles(context: context) {
                 await IntroStylePreviewStore.shared.prepare(offer, scope: scope, projectID: projectID)
             }
         }
@@ -108,7 +104,7 @@ extension NativeEditorSession {
         if !force {
             if case .ready = introStylesState, introStylesOfferContext == context { return }
             if let stored = storedIntroStyles(context: context) {
-                show(stored, for: context)
+                show(.offer(stored), for: context)
                 return
             }
             if introStylesLoadContext == context {
@@ -150,8 +146,8 @@ extension NativeEditorSession {
         do {
             let response = try await Perf.measureAsync("introStyles.fetch") { try await transport(request) }
             let answer = IntroStylesOffer.parse(response.json)
-            // Kept for the title it was built for, whatever is on screen now.
-            if let key { IntroStylesStore.shared.store(answer, for: key) }
+            // Kept for the title it was built for, whatever is on screen now. "Nothing fits" is not kept: the next open asks.
+            if let key, case .offer(let offer) = answer { IntroStylesStore.shared.store(offer, for: key) }
             guard introStylesLoadID == id else { return }
             introStylesLoadContext = nil
             guard introStylesLoadShown, introStylesContext() == context else { return }
@@ -186,8 +182,7 @@ extension NativeEditorSession {
     var introStylesCurrentOffer: IntroStylesOffer? {
         let context = introStylesContext()
         if case .ready(let offer) = introStylesState, introStylesOfferContext == context { return offer }
-        if case .offer(let offer)? = storedIntroStyles(context: context) { return offer }
-        return nil
+        return storedIntroStyles(context: context)
     }
 
     /// The option whose rows are the title right now (a pick, or the title as it was when no pick has happened), and

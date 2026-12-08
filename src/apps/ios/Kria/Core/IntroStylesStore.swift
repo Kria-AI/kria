@@ -3,11 +3,13 @@ import UIKit
 
 /// KRI-1787: the intro-style looks this iPhone already has, so "Try intro styles" opens on them instead of an empty picker.
 ///
-/// An answer is the route's (`IntroStylesOffer.parse`) for ONE title: the key is the account, the item and variant, the
+/// An offer is the route's (`IntroStylesOffer.parse`) for ONE title: the key is the account, the item and variant, the
 /// saved edit the editor loaded (`base_generation`) and her title rows as they are now (words, ids and window). Anything
-/// else gets its own answer, so a changed title, another edit, another video or another account never shows these
-/// looks. The route stores nothing and is deterministic for that key; an answer is kept ten minutes at most, a bound on
-/// what the key does not see (a photo added to her card pool, a server switch). Sign-out empties it.
+/// else gets its own offer, so a changed title, another edit, another video or another account never shows these
+/// looks. The route stores nothing and is deterministic for that key; an offer is kept ten minutes at most, a bound on
+/// what the key does not see (a photo added to her card pool, a server switch). Only offers are kept: "nothing fits"
+/// can change with what the key does not see (a photo she adds to her cards), so the panel asks again on every open.
+/// Sign-out empties it.
 @MainActor
 final class IntroStylesStore {
     static let shared = IntroStylesStore()
@@ -16,7 +18,7 @@ final class IntroStylesStore {
     static let capacity = 8
 
     private struct Entry {
-        let answer: IntroStylesOffer.Parsed
+        let offer: IntroStylesOffer
         let stored: Date
     }
 
@@ -27,19 +29,19 @@ final class IntroStylesStore {
 
     init(now: @escaping () -> Date = Date.init) { self.now = now }
 
-    /// The answer for `key` while it is fresh.
-    func answer(for key: String) -> IntroStylesOffer.Parsed? {
+    /// The offer for `key` while it is fresh.
+    func offer(for key: String) -> IntroStylesOffer? {
         guard let entry = entries[key] else { return nil }
         guard now().timeIntervalSince(entry.stored) < Self.lifetime else {
             remove(key)
             return nil
         }
-        return entry.answer
+        return entry.offer
     }
 
-    func store(_ answer: IntroStylesOffer.Parsed, for key: String) {
+    func store(_ offer: IntroStylesOffer, for key: String) {
         remove(key)
-        entries[key] = Entry(answer: answer, stored: now())
+        entries[key] = Entry(offer: offer, stored: now())
         order.append(key)
         while order.count > Self.capacity { remove(order[0]) }
     }
@@ -129,9 +131,10 @@ final class IntroStylePreviewStore {
     }
 }
 
-/// KRI-1787: what the editor's prefetch waits on: the title the looks are for, and whether the "Try intro styles" entry
-/// is on screen (then the looks are fetched sooner).
+/// KRI-1787: what the editor's prefetch waits on: the editor's last document change (an edit, maybe to the title; the
+/// session decides whether there is a title to fetch for), and whether the "Try intro styles" entry is on screen (then
+/// the looks are fetched sooner). Two integers, so an editor redraw never walks her text rows to build it.
 struct IntroStylesPrefetch: Equatable {
-    let context: String
+    let documentChange: Int
     let entryOnScreen: Bool
 }

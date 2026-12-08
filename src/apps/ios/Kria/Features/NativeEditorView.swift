@@ -1013,10 +1013,15 @@ struct NativeEditorView: View {
         changePanel(to: .text(id))
     }
 
-    /// KRI-1787: when to fetch the looks ahead of the tap. Nil while the editor is opening or the title has none.
+    /// KRI-1787: when to fetch the looks ahead of the tap: once the editor has opened, again after each edit (the session
+    /// asks only for a title it has not asked for), sooner when the Text tool shows the entry. Nil while the editor is
+    /// opening. Read on every redraw, so it is built from counters, never from her text rows.
     private var introStylesPrefetch: IntroStylesPrefetch? {
-        guard !session.isLoadingEditor, session.loadState == .loaded, session.canOfferIntroStyles else { return nil }
-        return IntroStylesPrefetch(context: session.introStylesContext(), entryOnScreen: panel == .textCreation)
+        guard !session.isLoadingEditor, session.loadState == .loaded else { return nil }
+        #if DEBUG
+        if IntroStylesUITestFixture.prefetchOff { return nil }
+        #endif
+        return IntroStylesPrefetch(documentChange: session.documentChangeCount, entryOnScreen: panel == .textCreation)
     }
 
     /// KRI-1633: "Try intro styles". Leaves the new-text draft (as opening a text row does) so the swap is its own undo step.

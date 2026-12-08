@@ -31,6 +31,9 @@ So the wait was not the server's work: it was the request starting late and the 
   tiles the size of a look and its name, and the looks fill them in place.
 - "Nothing fits" and the retry line stay distinct; a prefetch never shows its own failure (the panel asks again
   and shows that one), and a 409 from a prefetch never reloads the editor. The request times out after 20 s.
+- After the PR's self-review: only offers are kept ("nothing fits" can change with a photo she adds to her cards, so
+  every open asks again); a prefetch's 404 takes the entry away at once; the prefetch follows the editor's document
+  change counter instead of reading her text rows on every redraw, and asks once per title whatever the answer.
 - The route is the same deterministic offer builder; no model call was added.
 
 ## Numbers (iOS Simulator, iPhone 17e, iOS 26.5, `-O` builds, 8 runs each, interleaved)
@@ -73,8 +76,9 @@ covered by `testAColdOpenShowsPlaceholdersAtOnceAndTheLooksFillThemIn` below, no
 
 - `testAPreparedOpenShowsDrawnLooksOnItsFirstFrameAndAsksTheRouteOnce`: after the prefetch, the panel's
   first frame has the looks, the route was asked once, and a pick saves the right rows.
-- `testAColdOpenShowsPlaceholdersAtOnceAndTheLooksFillThemIn`: with a 12 s route, the panel shows the
-  placeholders at once, then the looks in their place.
+- `testAColdOpenShowsPlaceholdersAtOnceAndTheLooksFillThemIn`: with the fetch-ahead off
+  (`KRIA_EDITOR_INTRO_STYLES_PREFETCH=0`, so the open is cold however slow the simulator is) and a 12 s route, the
+  panel shows the placeholders at once, then the looks in their place.
 - `testOfflineShowsTheRetryLineAndRetryLoadsTheLooks`: offline, the retry line (not the placeholders, not
   "nothing fits") shows; retry brings the looks.
 
@@ -82,7 +86,10 @@ Unit (`NativeEditorSessionTests`, failure list P1–P5 written before the tests)
 `testPreparedIntroStylesAreKeptForTheirTitleEditAndAccountOnly` (a changed title, a newer saved edit or another
 account never sees the kept looks), `testAFailedPrefetchIsQuietAndTheOpenAsksAgainShowsItsFailureAndRetries` (a
 prefetch failure stays quiet, a 409 never reloads, at most one prefetch every 10 s),
-`testAPickFromPreparedLooksAppliesThatLooksRowsAndStaysShown`.
+`testAPickFromPreparedLooksAppliesThatLooksRowsAndStaysShown`. From the self-review (P6–P9):
+`testAPrefetchThatHearsTheRouteIsOffTakesTheEntryAwayAtOnce`, `testNothingFitsIsNeverKeptSoEveryOpenAsksAgain`,
+`testThePrefetchAsksOncePerTitleEvenWhenNothingFits`, `testAnOpenWhileThePrefetchIsOutJoinsItAndAsksOnce`. These ran
+only in CI: the Mac's disk was too full for a local build when they were added.
 
 ## Not measured
 
