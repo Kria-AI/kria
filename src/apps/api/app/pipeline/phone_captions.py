@@ -290,6 +290,7 @@ class PhoneCaptionLook:
     # It wins over ``animation_phases`` (the appearance default) and keeps the karaoke
     # sweep. None keeps today's fade-in / karaoke timing.
     default_animation_phases: dict | None = None
+    mixed_rhythm: bool = False
     line_overrides: dict | None = None
     # Qendresa item 12 (the caption shape). ``box_color`` draws every caption in a rounded box of
     # that colour (never karaoke: the device paints a karaoke layer's box once per word).
@@ -515,6 +516,7 @@ def caption_look_from_variant(variant: dict) -> PhoneCaptionLook:
         single_word=_single_word_enabled(variant),
         default_animation_phases=_phases_or_none(variant.get("caption_animation_phases")),
         line_overrides=editor_style.get("line_overrides"),
+        mixed_rhythm=editor_style.get("rhythm") in ("alternating", "steady", "frequent"),
         frame_budget_frac=_frame_budget_or_none(variant.get("caption_frame_budget_frac")),
         **_caption_shape_fields(variant),
         **_caption_translation_fields(variant),
@@ -755,7 +757,7 @@ def compile_caption_layers(
     from app.services.phone_rollout import caption_row_budget_enabled
 
     if (
-        single_line
+        (single_line or (resolved_look.mixed_rhythm and one_row_caption_pieces()))
         and caption_row_budget_enabled()
         and not (
             resolved_look.single_word
@@ -916,7 +918,14 @@ def compile_caption_layers(
 
         hidden = {c.get("id") for c in cues if c.get("hidden_spans")}
         for index, end in hold_ends(
-            prepared, resolved_look.line_overrides, hidden, look=resolved_look, canvas=canvas
+            prepared,
+            resolved_look.line_overrides,
+            hidden,
+            look=resolved_look,
+            canvas=canvas,
+            ordinary_y=resolved_look.position_y_frac
+            if resolved_look.mixed_rhythm and one_row_caption_pieces()
+            else None,
         ).items():
             resolved[index] = resolved[index].model_copy(update={"end": end})
     remember_caption_bounds(resolved, canvas=canvas)

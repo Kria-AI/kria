@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 import KriaMediaEngine
 import AVFoundation
@@ -867,6 +868,92 @@ import CoreImage
         XCTAssertGreaterThan(try value("first", "position_y_frac"), 0.5)
         XCTAssertLessThan(try value("second-w2", "position_y_frac"), 0.4)
         XCTAssertGreaterThan(try value("second-w1", "size_px"), try value("second-w2", "size_px"))
+    }
+
+    func testSavedStackCannotHoldAcrossTheOrdinaryLine() throws {
+        let spots = ["cue-0": 0.68, "cue-1": 0.76].mapValues { y in
+            JSONValue.object(["scatter_group": .string("cue-0"), "size_px": .number(70),
+                              "position_x_frac": .number(0.5), "position_y_frac": .number(y)])
+        }
+        for (lane, end) in [(0.72, 1.0), (0.3, 2.0)] {
+            let appearance: JSONValue = .object(["rhythm": .string("frequent"), "position_y_frac": .number(lane),
+                                                  "line_overrides": .object(spots)])
+            let layers = try cueLayers(meta: ["appearance": appearance], cuePhases: [nil, nil])
+            XCTAssertEqual(layers.first?.end, end)
+        }
+    }
+
+    // Long phrases must build away from the ordinary line even without short sentences.
+    func testMixedRhythmsShowStaggeredInkOutsideTheCaptionLane() async throws {
+        let tokens = ["We", "walk", "by", "the", "water", "today"]
+        let rows = (0..<9).map { ("line\($0)", tokens.joined(separator: " ")) }
+        var raw: [String: [String: JSONValue]] = [:]
+        for (i, row) in rows.enumerated() {
+            let start = Double(i) * 2.25
+            raw[row.0] = ["start_s": .number(start), "end_s": .number(start + 2.25),
+                          "words": .array(tokens.enumerated().map { j, word in
+                .object(["text": .string(word), "start_s": .number(start + Double(j) * 0.375),
+                         "end_s": .number(start + Double(j + 1) * 0.375)])
+            })]
+        }
+        let appearance: [String: JSONValue] = ["position_y_frac": .number(0.82), "max_width_frac": .number(0.56),
+                                               "rhythm": .string("frequent")]
+        let (session, _) = await loaded(storedAppearance: appearance, storedSize: 59, storedCueOverrides: raw, storedCues: rows)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let base = root.appendingPathComponent("background.png")
+        let context = CIContext()
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        try context.writePNGRepresentation(of: CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 1080, height: 1920)),
+                                           to: base, format: .RGBA8, colorSpace: space)
+        let asset = MediaAsset(id: "still", relativePath: "background.png", fingerprint: try SHA256Fingerprinter().fingerprint(file: base),
+                               duration: 3, naturalSize: MediaSize(width: 1080, height: 1920))
+        let source = ResolvedEditorSource(clipIndex: 0, mediaID: "still", asset: asset, url: base)
+        let clip = EditorClip(id: UUID(), assetID: UUID(), sourceClipIndex: 0, start: 0, end: 3, trimIn: 0, trimOut: 3, sourceDuration: 3, slotID: "slot")
+        var counts: [Int] = []
+        for mode in ["alternating", "steady", "frequent", "alternating"] {
+            session.setCaptionDisplay(mode)
+            let cues = session.document.captionCues
+            XCTAssertEqual(cues.map(\.text).joined(separator: " "), rows.map { $0.1 }.joined(separator: " "))
+            counts.append(Set(cues.compactMap { $0.raw["rhythm_source"]?.stringValue }).count)
+            XCTAssertFalse(lineOverrides(session).isEmpty, mode)
+            let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 3)],
+                                          captionMeta: session.document.captionMeta, captionCues: cues)
+            let items = cues.map { NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: $0.id), start: $0.startS, end: $0.endS) }
+            let program = try compiler().compile(document: document, clips: [clip], items: items, sources: [0: source], deviceCaptions: true)
+            let preview = try await AVPlayerPreviewComposer(branding: .none).makePreview(recipe: program.recipe, assetURLs: program.assetURLs)
+            let generator = AVAssetImageGenerator(asset: preview.playerItem.asset)
+            generator.videoComposition = preview.playerItem.videoComposition
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+            generator.maximumSize = CGSize(width: 270, height: 480)
+            var heights: [Int] = []
+            for time in [0.3, 0.7, 1.0] {
+                let image = try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
+                let shot = XCTAttachment(image: UIImage(cgImage: image))
+                shot.name = "\(mode) at \(time)"
+                shot.lifetime = .keepAlways
+                add(shot)
+                var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+                context.render(CIImage(cgImage: image), toBitmap: &bytes, rowBytes: image.width * 4,
+                               bounds: CGRect(x: 0, y: 0, width: image.width, height: image.height), format: .RGBA8, colorSpace: space)
+                let ink = stride(from: 0, to: bytes.count, by: 4).filter { bytes[$0] > 150 }.map { $0 / 4 / image.width }
+                let top = try XCTUnwrap(ink.min())
+                let bottom = try XCTUnwrap(ink.max())
+                heights.append(bottom - top)
+                if time < 0.8 {
+                    XCTAssertLessThan(Double(bottom) / Double(image.height), 0.75, mode)
+                } else {
+                    XCTAssertGreaterThan(Double(top) / Double(image.height), 0.75, mode)
+                    XCTAssertLessThan(bottom - top, image.height / 18, mode)
+                }
+            }
+            XCTAssertGreaterThan(heights[1], heights[0] + 8, mode)
+        }
+        XCTAssertLessThan(counts[0], counts[1])
+        XCTAssertLessThan(counts[1], counts[2])
+        XCTAssertEqual(counts.first, counts.last)
     }
 
     func testFrequentIsUnavailableWhenEveryTimedLineIsProtected() async {

@@ -15,6 +15,8 @@ public struct LivePreviewExportSnapshot: Sendable {
 /// Owns a source composition across editor changes. Text-only updates replace
 /// immutable compositor instructions without reloading or seeking source tracks.
 @MainActor public final class LivePreviewComposition {
+    private let textStoreOwner = UUID()
+
     public private(set) var recipe: EditRecipe
     public let preview: PreviewComposition
     private let branding: KriaBranding.Options
@@ -295,22 +297,25 @@ public struct LivePreviewExportSnapshot: Sendable {
     /// The caption store an in-place update needs, laid out off the main actor (KRI-1735). Laying out every layer
     /// and painting the caption on screen took about 200 ms on the main actor for 65 karaoke cues, and every cue
     /// changes when "Highlight spoken word" flips. Nil when the update will not be in place, when no text layer
-    /// changed (the update reuses the store as it is), or when the build fails (the update then fails the same way).
+    /// changed and no store exists, or when the build fails.
     public func prepareTextUpdate(recipe next: EditRecipe, assetURLs nextURLs: [String: URL]? = nil,
                                   branding nextBranding: KriaBranding.Options? = nil) async throws -> PreparedTextUpdate? {
         let urls = nextURLs ?? assetURLs
-        guard next.textLayers != recipe.textLayers,
-              case .instructions(let patch) = PreviewUpdatePlan.make(
+        guard case .instructions(let patch) = PreviewUpdatePlan.make(
                   old: source, new: PreviewSource(recipe: next, assetURLs: urls, branding: nextBranding ?? branding), built: built),
               let first = patch.instructions.first else { return nil }
         let inputs = TextStoreInputs(first: first, canvas: patch.composition.renderSize)
+        if next.textLayers == recipe.textLayers, urls == assetURLs {
+            guard let store = inputs.previous else { return nil }
+            return PreparedTextUpdate(owner: textStoreOwner, store: store, assetURLs: urls, inputs: inputs)
+        }
         let time = preview.playerItem.currentTime().seconds
         do {
             let store = try await EngineSignpost.measureAsync("editor.edit.textStore") {
                 try await NativeTextLayerStore.make(layers: next.textLayers, assetURLs: urls, canvas: inputs.canvas,
                                                     maxBitmapBytes: inputs.maxBitmapBytes, reusing: inputs.previous, primedAt: time)
             }
-            return PreparedTextUpdate(store: store, assetURLs: urls, inputs: inputs)
+            return PreparedTextUpdate(owner: textStoreOwner, store: store, assetURLs: urls, inputs: inputs)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -330,13 +335,14 @@ public struct LivePreviewExportSnapshot: Sendable {
         }
 
         func matches(_ other: TextStoreInputs) -> Bool {
-            previous === other.previous && maxBitmapBytes == other.maxBitmapBytes && canvas == other.canvas
+            maxBitmapBytes == other.maxBitmapBytes && canvas == other.canvas
         }
     }
 
     /// A caption store built by `prepareTextUpdate`. `update` adopts it only if the composition it was built against
     /// is still the one being updated and it was built for exactly the layers and fonts being applied.
     public struct PreparedTextUpdate: @unchecked Sendable {
+        fileprivate let owner: UUID
         fileprivate let store: NativeTextLayerStore
         fileprivate let assetURLs: [String: URL]
         fileprivate let inputs: TextStoreInputs
@@ -344,6 +350,35 @@ public struct LivePreviewExportSnapshot: Sendable {
 
     private func apply(_ patch: PreviewInstructionPatch, recipe next: EditRecipe, assetURLs urls: [String: URL],
                        prepared: PreparedTextUpdate?, onPlaybackFrame: (@Sendable (Double) -> Void)?) throws {
+        let (replacement, playbackRevision) = try composition(patch, recipe: next, urls: urls, prepared: prepared)
+        let playbackCompositor = preview.playerItem.customVideoCompositor as? RecipeVideoCompositor
+        // Publish only after every layer validates successfully. Never touch
+        // `audioMix` here (see `PreviewUpdatePlan.make`).
+        if let onPlaybackFrame {
+            playbackCompositor?.playbackFrameReceipt.arm(revision: playbackRevision, callback: onPlaybackFrame)
+        } else {
+            playbackCompositor?.playbackFrameReceipt.cancel()
+        }
+        preview.playerItem.videoComposition = replacement
+        self.playbackRevision = playbackRevision
+        assetURLs = urls
+        recipe = next
+    }
+
+    /// A paused frame can be drawn before the rest of a long caption track is ready.
+    /// Never install this partial composition on the player or expose it to export.
+    public func stillComposition(textLayers: [PortableTextLayer]) throws -> AVVideoComposition {
+        var next = recipe
+        next.textLayers = textLayers
+        guard case .instructions(let patch) = PreviewUpdatePlan.make(old: source,
+            new: PreviewSource(recipe: next, assetURLs: assetURLs, branding: branding), built: built) else {
+            throw MediaEngineError.exportFailed
+        }
+        return try composition(patch, recipe: next, urls: assetURLs, prepared: nil).0
+    }
+
+    private func composition(_ patch: PreviewInstructionPatch, recipe next: EditRecipe, urls: [String: URL],
+                             prepared: PreparedTextUpdate?) throws -> (AVVideoComposition, UUID) {
         let current = patch.composition
         let replacement = current.mutableCopy() as! AVMutableVideoComposition
         let instructions = patch.instructions
@@ -352,7 +387,7 @@ public struct LivePreviewExportSnapshot: Sendable {
         var painted = previous.filter { $0.portable == nil }
         let inputs = TextStoreInputs(first: first, canvas: current.renderSize)
         let textStore: NativeTextLayerStore
-        if let prepared, prepared.assetURLs == urls, prepared.inputs.matches(inputs), prepared.store.layers == next.textLayers {
+        if let prepared, prepared.owner == textStoreOwner, prepared.assetURLs == urls, prepared.inputs.matches(inputs), prepared.store.layers == next.textLayers {
             textStore = prepared.store
         } else {
             textStore = try EngineSignpost.measure("editor.edit.textStore") {
@@ -362,8 +397,12 @@ public struct LivePreviewExportSnapshot: Sendable {
                 return store
             }
         }
+        let prior = Dictionary(uniqueKeysWithValues: previous.compactMap { layer in
+            layer.portable.map { ($0.id, layer) }
+        })
         painted += next.textLayers.map { layer in
-            previous.first(where: { $0.portable == layer }) ?? RecipeTextLayer.deferred(layer)
+            if let existing = prior[layer.id], existing.portable == layer { return existing }
+            return RecipeTextLayer.deferred(layer)
         }
         let overlayOrders = AVPlayerPreviewComposer.overlayOrders(in: next)
         let nextClips = Dictionary(uniqueKeysWithValues: next.tracks.flatMap(\.clips).map { ($0.id, $0) })
@@ -416,7 +455,6 @@ public struct LivePreviewExportSnapshot: Sendable {
         // Keep the live matte (and its warmed segmenter) across a text-only edit; drop it when no layer asks any more.
         let subjectMatte = next.textLayers.contains(where: { $0.behindSubject == true }) ? (first.subjectMatte ?? NativeSubjectMatte()) : nil
         let playbackRevision = UUID()
-        let playbackCompositor = preview.playerItem.customVideoCompositor as? RecipeVideoCompositor
         replacement.instructions = RecipeInstructionTiming.tiledRanges(total: total, layers: layers).map { range, active in
             RecipeVideoInstruction(timeRange: range, layers: active, text: painted, canvas: current.renderSize,
                 cameraPulses: next.cameraPulses, motionScenes: motion, textStore: textStore, drawings: drawings, subjectMatte: subjectMatte,
@@ -426,17 +464,7 @@ public struct LivePreviewExportSnapshot: Sendable {
                 fullScreenWindows: first.fullScreenWindows, layoutWindows: first.layoutWindows, playbackRevision: playbackRevision,
                 colorMoments: ColorMomentProgram(recipe: next, total: total))
         }
-        // Publish only after every layer validates successfully. Never touch
-        // `audioMix` here (see `PreviewUpdatePlan.make`).
-        if let onPlaybackFrame {
-            playbackCompositor?.playbackFrameReceipt.arm(revision: playbackRevision, callback: onPlaybackFrame)
-        } else {
-            playbackCompositor?.playbackFrameReceipt.cancel()
-        }
-        preview.playerItem.videoComposition = replacement
-        self.playbackRevision = playbackRevision
-        assetURLs = urls
-        recipe = next
+        return (replacement, playbackRevision)
     }
 }
 

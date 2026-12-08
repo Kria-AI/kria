@@ -135,6 +135,7 @@ enum EditorOpenIntent { case warm, open }
             // item, which the creator sees as a hitch. State that is not in the document (a staged chat draft, the
             // pending text) schedules its own rebuild through its own explicit call, not through this observer.
             guard document != oldValue else { return }
+            if let options = captionDisplays, !options.contains(document) { clearCaptionDisplays() }
             if let receipt = visualPlacementReceipt, receipt.result != document { visualPlacementReceipt = nil }
             if let offer = pendingGestureOffer, document != offer.result { pendingGestureOffer = nil }
             // A card or speaker still cut before this change shows the old scene; the next gesture waits for a fresh one.
@@ -147,6 +148,8 @@ enum EditorOpenIntent { case warm, open }
             }
             if let section = pendingDividerLayout, sourcePreviewSettled, previewBuiltDocument == oldValue,
                !splitDragRefusedInPlace, applyDividerPreview(section) { return }
+            if let options = captionDisplays, let choice = options.choices[captionDisplay], choice.document == document,
+               let built = previewBuiltDocument, options.contains(built), applyCaptionPreview(choice) { return }
             scheduleSourcePreviewUpdate()
         }
     }
@@ -5630,6 +5633,15 @@ enum EditorOpenIntent { case warm, open }
         defer { if !awaitingFrame { abandonPreviewWork(workTicket) } }
         let baseline = document
         let pending = pendingText
+        if let options = captionDisplays, let choice = options.choices[captionDisplay],
+           choice.document == baseline, let work = choice.work, let built = previewBuiltDocument, options.contains(built) {
+            await work.value
+            guard !Task.isCancelled, workTicket == currentPreviewWork, document == baseline else { return }
+            if captionDisplays === options, applyCaptionPreview(choice, pending: workTicket) {
+                awaitingFrame = true
+                return
+            }
+        }
         var snapshot = baseline
         var items = timelineItems
         let clips = timelineClips
@@ -9500,23 +9512,165 @@ enum EditorOpenIntent { case warm, open }
         appearance["line_overrides"] = .object(overrides)
     }
 
-    /// Opening a new display mode explicitly decouples display and highlighting.
+    @MainActor private final class CaptionChoice {
+        init(document: EditorDocument) { self.document = document }
+        var work: Task<Void, Never>?
+        var still: (time: Double, image: UIImage)?
+        weak var preview: LivePreviewComposition?
+        let document: EditorDocument
+        var layers: [PortableTextLayer]?
+        var prepared: LivePreviewComposition.PreparedTextUpdate?
+    }
+
+    /// Every choice starts from the same edit, so rapid taps cannot accumulate
+    /// splits. Any other document change discards all of these derived frames.
+    @MainActor private final class CaptionDisplays {
+        let original: EditorDocument
+        var choices: [CaptionDisplay: CaptionChoice] = [:]
+
+        init(_ original: EditorDocument) { self.original = original }
+
+        func contains(_ value: EditorDocument) -> Bool {
+            original == value || choices.values.contains { $0.document == value }
+        }
+    }
+
+    private var captionDisplays: CaptionDisplays?
+
+    func clearCaptionDisplays() {
+        captionDisplays?.choices.values.forEach { $0.work?.cancel() }
+        captionDisplays = nil
+    }
+
+    private func applyingDisplay(_ display: CaptionDisplay, to original: EditorDocument) -> EditorDocument {
+        var next = original
+        var appearance = next.captionMeta["appearance"]?.objectValue ?? [:]
+        if display.isMixed || appearance["rhythm"]?.stringValue != nil {
+            display.apply(to: &next.captionCues, appearance: &appearance)
+        }
+        if appearance["highlight_spoken_word"] == nil { appearance["highlight_spoken_word"] = .bool(false) }
+        if display == .word { Self.keepTextMotion(&appearance, in: &next.captionMeta, canKeep: offersCaptionAnimation) }
+        next.captionMeta["appearance"] = .object(appearance)
+        next.captionMeta["style"] = .string(display == .word ? "word" : "sentence")
+        if display.isMixed {
+            if textMeasurer == nil, sourceCompiler == nil, let fonts = Bundle.main.url(forResource: "fonts", withExtension: nil) {
+                textMeasurer = try? NativeEditorRenderCompiler(fontDirectory: fonts)
+            }
+            (sourceCompiler ?? textMeasurer)?.placeMixedCaptions(in: &next)
+        }
+        return next
+    }
+
+    func prepareCaptionDisplays() async {
+        let modes = availableCaptionDisplays.filter(\.isMixed)
+        guard modes.count == CaptionDisplay.allCases.filter(\.isMixed).count, canEditCaptionLines else { return }
+        clearCaptionDisplays()
+        let options = CaptionDisplays(document)
+        captionDisplays = options
+        for mode in modes {
+            await Task.yield()
+            guard !Task.isCancelled, captionDisplays === options else { return }
+            var next = applyingDisplay(mode, to: options.original)
+            if !next.clips.isEmpty { next.editorState = "renderable" }
+            NativeSpeechTimelineProjection.acknowledgeCaptionEdits(&next, from: options.original)
+            options.choices[mode] = CaptionChoice(document: next)
+        }
+        guard let preview = sourcePreview, let compiler = sourceCompiler, sourcePreviewSettled,
+              previewBuiltDocument == document, pendingText == nil else { return }
+        let snapshot = preview.exportSnapshot()
+        let total = TimelineMath.totalDuration(of: snapshot.recipe)
+        let projection = timelineProjection
+        let time = isPlaying ? nil : currentTime
+        for choice in options.choices.values {
+            choice.preview = preview
+            let next = choice.document
+            let items = next.captionCues.map { cue in
+                let range = projection.projectBaseInterval(start: cue.startS, end: cue.endS)
+                return NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: cue.id),
+                                                start: range.start, end: range.end)
+            }
+            choice.work = Task { [weak self, rendersOnDevice, previewFrameRenderer] in
+                var recipe = snapshot.recipe
+                recipe.textLayers.removeAll { $0.id.hasPrefix("caption-") }
+                // The picker can show the current frame while the remaining cues lay out.
+                if let time, !Task.isCancelled,
+                   let visible = try? await compiler.previewCaptionLayers(document: next, items: items, total: total,
+                        snapshot: snapshot, deviceCaptions: rendersOnDevice, at: time),
+                   !Task.isCancelled, let composition = try? preview.stillComposition(textLayers: recipe.textLayers + visible) {
+                    let generator = AVAssetImageGenerator(asset: preview.preview.playerItem.asset)
+                    generator.videoComposition = composition
+                    generator.requestedTimeToleranceBefore = .zero
+                    generator.requestedTimeToleranceAfter = .zero
+                    generator.maximumSize = CGSize(width: 720, height: 1280)
+                    if let frame = try? await previewFrameRenderer(generator, CMTime(seconds: time, preferredTimescale: 600)),
+                       !Task.isCancelled {
+                        choice.still = (time, UIImage(cgImage: frame.image))
+                        if let self, self.document == next, self.previewBuiltDocument != next {
+                            self.showCaptionStill(choice)
+                        }
+                    }
+                }
+                guard !Task.isCancelled,
+                      let layers = try? await compiler.previewCaptionLayers(document: next, items: items, total: total,
+                          snapshot: snapshot, deviceCaptions: rendersOnDevice), !Task.isCancelled else { return }
+                recipe.textLayers += layers
+                guard let prepared = try? await preview.prepareTextUpdate(recipe: recipe), !Task.isCancelled else { return }
+                choice.layers = layers
+                choice.prepared = prepared
+            }
+        }
+        for choice in options.choices.values { await choice.work?.value }
+    }
+
+    private func showCaptionStill(_ choice: CaptionChoice) {
+        guard !isPlaying, let still = choice.still, currentTime == still.time,
+              let preview = choice.preview, preview === sourcePreview, retainedPreview == nil,
+              pendingText == nil, player?.currentItem === preview.preview.playerItem else { return }
+        cancelScrubFrames(clearImage: false)
+        scrubPreviewTime = still.time
+        scrubPreviewFrame = still.image
+    }
+
+    private func applyCaptionPreview(_ choice: CaptionChoice, pending: NativeEditorPreviewWork? = nil) -> Bool {
+        showCaptionStill(choice)
+        guard let layers = choice.layers, let prepared = choice.prepared, let preview = sourcePreview,
+              choice.preview === preview, retainedPreview == nil, pendingText == nil,
+              player?.currentItem === preview.preview.playerItem,
+              preview.recipe.audio.speechWindows.isEmpty else { return false }
+        let snapshot = preview.exportSnapshot()
+        var recipe = snapshot.recipe
+        recipe.textLayers.removeAll { $0.id.hasPrefix("caption-") }
+        recipe.textLayers += layers
+        let program = NativeEditorRenderProgram(recipe: recipe, assetURLs: snapshot.assetURLs)
+        let ticket: NativeEditorPreviewWork
+        if let pending {
+            ticket = pending
+        } else {
+            sourcePreviewTask?.cancel()
+            sourcePreviewSequence += 1
+            ticket = beginPreviewWork()
+        }
+        guard updatePreviewInPlace(preview, program: program, ticket: ticket, prepared: prepared) else { return false }
+        previewBuiltDocument = document
+        sourcePreviewSettledSequence = sourcePreviewSequence
+        previewDisplayTicket = ticket
+        previewWork.waitForFrame(ticket)
+        if !isPlaying { positionPreview(to: currentTime) }
+        prepareInteractionLayers()
+        startPendingPlaybackIfPossible()
+        return true
+    }
+
     func setCaptionDisplay(_ style: String) {
         guard canEditCaptionAppearance, let display = CaptionDisplay(rawValue: style),
               availableCaptionDisplays.contains(display) else { return }
         let regroup = display.isMixed || captionDisplay.isMixed
         guard !regroup || canEditCaptionLines else { return }
-        if display == .frequent, textMeasurer == nil, let fonts = Bundle.main.url(forResource: "fonts", withExtension: nil) {
-            textMeasurer = try? NativeEditorRenderCompiler(fontDirectory: fonts)
-        }
+        let next = captionDisplays?.choices[display]?.document
+            ?? applyingDisplay(display, to: captionDisplays?.original ?? document)
         transactDocument(sections: regroup ? [.captionMeta, .captions] : [.captionMeta]) {
-            var appearance = $0.captionMeta["appearance"]?.objectValue ?? [:]
-            if regroup { display.apply(to: &$0.captionCues, appearance: &appearance) }
-            if appearance["highlight_spoken_word"] == nil { appearance["highlight_spoken_word"] = .bool(false) }
-            if style == "word" { Self.keepTextMotion(&appearance, in: &$0.captionMeta, canKeep: offersCaptionAnimation) }
-            $0.captionMeta["appearance"] = .object(appearance)
-            $0.captionMeta["style"] = .string(display == .word ? "word" : "sentence")
-            if display == .frequent { textMeasurer?.placeFrequentCaptions(in: &$0) }
+            $0.captionCues = next.captionCues
+            $0.captionMeta = next.captionMeta
         }
     }
 
