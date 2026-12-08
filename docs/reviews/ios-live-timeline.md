@@ -93,6 +93,8 @@ Reproduce (the `-only-testing` filters go to `xcodebuild test`; set `TEST_RUNNER
 
 Each test prints one JSON line (`KRI1788-SCRUB`, `KRI1788-THUMBS`) and attaches it to the result bundle. `TEST_RUNNER_KRIA_TIMELINE_GATE=1` also asserts the 50 ms p95.
 
+The scrub test first measures what one reversal costs the machine: a lane-sized render cancelled mid-decode, then a render elsewhere on the same generator. A back-and-forth leg must show a new frame only if it lasts at least two of these. On this Mac the cut-off is 82–85 ms, so all six 200 ms legs are checked. A GitHub macOS runner took about a second for the first turn after the flick, which no scheduling can beat. The frame-identity rules apply everywhere: no frame moves away from the finger, and release lands on the exact frame.
+
 ### Not measured
 
 No physical iPhone was available. Phone decode speed, hardware HEVC, thermal state and display scanout are unmeasured. A phone check should compare this build with build 2213, side by side, on the same project.

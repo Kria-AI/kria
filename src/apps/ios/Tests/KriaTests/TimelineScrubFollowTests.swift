@@ -51,8 +51,9 @@ final class TimelineScrubFollowTests: XCTestCase {
                 lane = TimelineBenchHost(TimelineBenchLane(model: laneModel, clips: clips, geometry: TimelineBenchGeometry()))
             }
             defer { lane?.close() }
+            let turnCost = try await reversalRenderSeconds(rig: rig, fps: fps)
             let trace = try await drive(rig: rig, slot: slot, fps: fps) { laneModel.time = $0 }
-            var report = trace.report(fps: fps, framesPerSlot: Int((slot * fps).rounded()))
+            var report = trace.report(fps: fps, framesPerSlot: Int((slot * fps).rounded()), legFloor: 2 * turnCost)
             report["thumbnails_loading"] = thumbnails
             report["media"] = "\(spec.width)x\(spec.height) \(spec.hevc ? "hevc" : "h264") x\(count), gop \(spec.keyFrameInterval)"
             reports.append(report)
@@ -60,7 +61,7 @@ final class TimelineScrubFollowTests: XCTestCase {
             XCTAssertEqual(trace.settled, trace.expected, "Letting go just after the cut must show that exact frame")
             XCTAssertEqual(report["stale_jumps"] as? Int, 0, "A frame must never move the preview away from the finger")
             XCTAssertEqual(report["reversal_halves_without_update"] as? Int, 0,
-                           "Every leg of a rapid back-and-forth must show at least one new frame")
+                           "Every leg of a rapid back-and-forth that outlasts two turn renders must show a new frame")
             if ProcessInfo.processInfo.environment["KRIA_TIMELINE_GATE"] == "1" {
                 XCTAssertLessThanOrEqual(report["input_to_frame_p95_ms"] as? Double ?? .infinity, 50)
             }
@@ -139,6 +140,40 @@ final class TimelineScrubFollowTests: XCTestCase {
 
     // MARK: - Measurements
 
+    /// What a reversal costs this machine before any design can show the new direction: a lane-sized render
+    /// cancelled mid-decode (the old direction's frame), then a render elsewhere on the same generator. A leg shorter
+    /// than two of these cannot show a new frame however lanes are scheduled; a CI runner without hardware decode
+    /// measured about a second for the first turn after a flick, a Mac simulator tens of milliseconds.
+    private func reversalRenderSeconds(rig: Rig, fps: Double) async throws -> Double {
+        let item = try XCTUnwrap(rig.session.player?.currentItem)
+        let composition = try XCTUnwrap(item.videoComposition)
+        let generator = AVAssetImageGenerator(asset: item.asset)
+        generator.videoComposition = composition
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        generator.maximumSize = CGSize(width: 360, height: 640)
+        let duration = try await item.asset.load(.duration).seconds
+        func time(_ fraction: Double) -> CMTime {
+            CMTime(value: CMTimeValue((duration * fraction * fps).rounded(.down)), timescale: CMTimeScale(fps))
+        }
+        let clock = ContinuousClock()
+        var samples: [Double] = []
+        for step in 0..<5 {
+            // Mid-GOP spots on different clips, so neither render reuses the other's decode.
+            let abandoned = Task { @MainActor in
+                try await NativePreviewImageRequest.render(generator: generator, time: time((Double(step) + 0.45) / 5))
+            }
+            try await Task.sleep(for: .milliseconds(5))
+            abandoned.cancel()
+            let began = clock.now
+            let elsewhere = ((Double(step) + 0.45) / 5 + 0.4).truncatingRemainder(dividingBy: 1)
+            _ = try await NativePreviewImageRequest.render(generator: generator, time: time(elsewhere))
+            samples.append((clock.now - began) / .seconds(1))
+            _ = await abandoned.result
+        }
+        return TimelineBenchStats.percentile(samples, 0.5)
+    }
+
     private struct Trace {
         typealias Identity = TimelineBenchmarkMedia.Identity
         let expected: Identity
@@ -149,7 +184,7 @@ final class TimelineScrubFollowTests: XCTestCase {
         var reversals: [(time: Double, direction: Int)] = []
         var settled: Identity?
 
-        func report(fps: Double, framesPerSlot: Int) -> [String: Any] {
+        func report(fps: Double, framesPerSlot: Int, legFloor: Double) -> [String: Any] {
             func timelineFrame(_ identity: Identity?) -> Int? { identity.map { $0.clip * framesPerSlot + $0.frame } }
             func fingerFrame(_ position: Double) -> Int { Int((position * fps + 1e-6).rounded(.down)) }
             let gesture = shown.filter { $0.time <= release }
@@ -208,7 +243,7 @@ final class TimelineScrubFollowTests: XCTestCase {
 
             // 3. Reversals: time until the preview moves in the new direction, and legs with no new frame at all.
             var reversalLatencies: [Double] = []
-            var silentHalves = 0
+            var silentHalves = 0, silentShortHalves = 0, checkedHalves = 0
             for (index, reversal) in reversals.enumerated() {
                 let origin = display(at: reversal.time)
                 let next = index + 1 < reversals.count ? reversals[index + 1].time : release
@@ -217,7 +252,11 @@ final class TimelineScrubFollowTests: XCTestCase {
                     return (frame - origin) * reversal.direction > 0
                 }
                 if let moved { reversalLatencies.append(moved.time - reversal.time) }
-                if !gesture.contains(where: { $0.time > reversal.time && $0.time <= next }) { silentHalves += 1 }
+                let silent = !gesture.contains(where: { $0.time > reversal.time && $0.time <= next })
+                if next - reversal.time >= legFloor {
+                    checkedHalves += 1
+                    if silent { silentHalves += 1 }
+                } else if silent { silentShortHalves += 1 }
             }
 
             // Where the slow inputs are: the 95th percentile of each part of the gesture.
@@ -241,6 +280,9 @@ final class TimelineScrubFollowTests: XCTestCase {
                 "stale_jumps": stale,
                 "reversal_to_new_direction_ms": reversalLatencies.map { Int($0 * 1000) },
                 "reversal_halves_without_update": silentHalves,
+                "reversal_halves_checked": checkedHalves,
+                "reversal_halves_too_short_without_update": silentShortHalves,
+                "reversal_leg_floor_ms": Int(legFloor * 1000),
                 "release_to_exact_frame_ms": settle.map { $0 * 1000 } ?? -1,
                 "settled": settled?.description ?? "unreadable",
                 "unreadable_frames": unreadable,
