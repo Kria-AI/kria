@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.188.0] - 2026-12-08
+
+### Fixed
+- fix(testflight): read Fastlane color codes with the runner’s GitHub CLI (KRI-1597) (#2740) <!-- release-pr: 2740 -->
+
 ## [0.91.187.0] - 2026-12-08
 
 ### Fixed
