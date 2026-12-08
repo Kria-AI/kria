@@ -143,8 +143,11 @@ def slide_post_prepared() -> dict:
 
     recorder = Recorder()
     _model_client.default_client = lambda: recorder
+    draft, _ = _slide_draft()
     snapshot = {
         "context": {},
+        "baseline": draft.model_dump(mode="json"),
+        "server_version": draft.version,
         "agent_input": {"utterance": "make the caption shorter", "variant_snapshot": {}},
     }
     try:
