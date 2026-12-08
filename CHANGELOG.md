@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.184.0] - 2026-12-08
+
+### Changed
+- feat(slider): choose one font and voice, review stickers and recover failed photo edits (#2734) <!-- release-pr: 2734 -->
+
 ## [0.91.183.0] - 2026-12-08
 
 ### Fixed
