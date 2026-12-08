@@ -12563,6 +12563,10 @@ enum EditorOpenIntent { case warm, open }
     /// AVFoundation refusing the composition for the moment, not a problem with the edit itself:
     /// building the same document again can work.
     static func isTransientSourcePreviewFailure(_ error: Error) -> Bool {
+        // With no connection, show the usable fallback immediately. Reconnect or a new draft
+        // triggers a fresh read without spending the quiet retry on an identical offline request.
+        if case APIError.offline = error { return false }
+        if (error as? URLError)?.code == .notConnectedToInternet { return false }
         if case NativeEditorPlaybackFailure.liveItem = error { return true }
         if case .transient = refreshFailure(error) { return true }
         if case let APIError.requestFailed(status, _) = error, status == 401 || status == 403 { return true }

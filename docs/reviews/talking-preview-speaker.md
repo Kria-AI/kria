@@ -23,6 +23,6 @@ The status response now accepts a pending, syncing or interrupted recipe only wh
 
 ### Local evidence
 
-The focused API, speaker-background, Save and capability parity selection passed 185 tests. The simulator passed 166 native cases and four recovery UI cases. The separate caption approval and Save UI journey also passed. A separately signed fixture app on an iPhone 13 Pro passed the interrupted Save, clean reopen, title edit and Save, inserted clip, and playable export cases.
+The focused API, speaker-background, Save and capability parity selection passed 185 tests. The simulator passed 166 native cases and four recovery UI cases. The separate caption approval and Save UI journey also passed. A separately signed fixture app on an iPhone 13 Pro passed all 166 selected tests, including interrupted Save, clean reopen, title editing and Save, inserted clips, backgrounds and playable export. The broader simulator run then found that an offline retry delayed the fallback. The revised editor waits for reconnection or a fresh draft in that case.
 
 The fixture uses short generated cuts and bundled videos. These checks do not establish that the original production edit looks and sounds correct. Reopen it after rollout, compare the speaker, cuts, background, inserted footage and captions, then edit, save, reopen and inspect the exported movie. No production changes were made.
