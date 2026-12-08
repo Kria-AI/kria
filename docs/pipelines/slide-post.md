@@ -658,7 +658,10 @@ Still analysis uses a separate library cache key for the photo model and prompt.
 Existing descriptions remain usable without another paid analysis.
 
 The writer considers every requested photo and can leave a photo clear for quality.
-Personal posts default to short, direct copy in the creator's voice. Photo captions
+Personal posts default to short, direct copy in the creator's voice. The photo
+chat sheet offers direct, dry, minimal, personal and playful writing. Selecting
+a voice inserts an editable line. Changing it replaces an intact preset and
+keeps the creator's own text. Only Send submits the request. Photo captions
 share the post's existing font or default to DM Sans. Size, placement and contrast
 can adapt without changing families. In the photo chat sheet, the creator can
 preview a font and apply it across the post as one undoable edit. Before the

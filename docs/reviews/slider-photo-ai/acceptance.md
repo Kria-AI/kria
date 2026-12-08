@@ -5,6 +5,9 @@ reduce the type size, and keep one preferred font. They wanted direct writing
 and sticker art that fits the subject. Keep photos and private chat out of
 the repository.
 
+- Offer five writing styles as editable suggestions. Switching styles must
+  preserve the creator's instructions and sticker request, avoid conflicting
+  presets, and make no AI call until the creator sends the message.
 - Offer six distinct, selectable quick fonts plus the full font library.
   Changing fonts preserves text, artwork and placement. Undo restores the
   previous look in one step. The first caption also honours a font picked

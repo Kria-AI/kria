@@ -125,6 +125,20 @@ import XCTest
         return session
     }
 
+    func testVoiceSuggestionsReplaceOnlyTheUneditedSuggestion() {
+        let voices = SlidePostAISheet.voices
+        XCTAssertEqual(Set(voices.map(\.request)).count, 5)
+        let original = "Her fotoğrafa yazı ekle."
+        let first = SlidePostAISheet.choosingVoice(voices[0].request, in: original)
+        XCTAssertEqual(first, original + "\n" + voices[0].request)
+        let stickers = "Suggest stickers that fit these photos."
+        let changed = SlidePostAISheet.choosingVoice(voices[1].request, in: first + "\n" + stickers)
+        XCTAssertEqual(changed, [original, stickers, voices[1].request].joined(separator: "\n"))
+        XCTAssertEqual(SlidePostAISheet.choosingVoice(voices[1].request, in: changed), changed)
+        let edited = first + " Especially the last one."
+        XCTAssertTrue(SlidePostAISheet.choosingVoice(voices[2].request, in: edited).hasPrefix(edited))
+    }
+
     func testEveryQuickFontIsSelectableAndCanRenderAcrossThePost() throws {
         let session = session()
         session.addText(slideID: "s1", text: "İstanbul")

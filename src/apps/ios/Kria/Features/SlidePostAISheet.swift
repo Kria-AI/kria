@@ -63,6 +63,27 @@ private struct SlideResearchSourcesView: View {
 /// behind the sheet (unsaved, undoable); with it off (or not loaded) a message asks Kria to propose an
 /// arrangement, shown inline with Apply and Undo.
 struct SlidePostAISheet: View {
+    static let voices: [(name: String, request: String)] = [
+        (String(localized: "Direct"),
+         String(localized: "Keep it short and direct, like I’m texting a friend.")),
+        (String(localized: "Dry humour"),
+         String(localized: "Use dry humour. Let the little details carry the joke.")),
+        (String(localized: "Minimal"),
+         String(localized: "Use just a few words per photo. Leave out the obvious.")),
+        (String(localized: "Personal note"),
+         String(localized: "Write it like a note to myself. Stick to what I’ve shared.")),
+        (String(localized: "Playful"),
+         String(localized: "Make it playful, like a running joke in the group chat."))
+    ]
+
+    static func choosingVoice(_ request: String, in prompt: String) -> String {
+        let lines = prompt.components(separatedBy: "\n").filter { line in
+            !voices.contains { $0.request == line }
+        }
+        let text = lines.joined(separator: "\n")
+        return text.isEmpty ? request : text + "\n" + request
+    }
+
     static let quickFonts = [
         "Anton", "Instrument Serif Italic", "Permanent Marker",
         "Shrikhand", "Space Grotesk", "Bungee"
@@ -129,6 +150,25 @@ struct SlidePostAISheet: View {
         if chatEnabled, session.proposal == nil, !session.isChatting,
            let slides = session.draft?.slides, !slides.isEmpty, slides.allSatisfy({ $0.kind == "image" }) {
             VStack(alignment: .leading, spacing: 8) {
+                Text("How should it sound?").font(KriaFont.body(15).weight(.semibold))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Self.voices, id: \.request) { voice in
+                            let selected = prompt.components(separatedBy: "\n").contains(voice.request)
+                            Button {
+                                prompt = Self.choosingVoice(voice.request, in: prompt)
+                                composerFocused = true
+                            } label: {
+                                Text(voice.name).font(KriaFont.body(15).weight(.medium))
+                                    .foregroundStyle(KriaColor.ink)
+                                    .padding(.horizontal, 13).frame(minHeight: 44)
+                                    .background(selected ? KriaColor.sage : KriaColor.softZinc, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                }
                 Text("Which font for all slides?").font(KriaFont.body(15).weight(.semibold))
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
