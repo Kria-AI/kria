@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.178.0] - 2026-12-08
+
+### Changed
+- test(scenes): a long sentence keeps its whole scene, cutaways stay 4 s (KRI-1781) (#2717) <!-- release-pr: 2717 -->
+
 ## [0.91.177.0] - 2026-12-08
 
 ### Changed
