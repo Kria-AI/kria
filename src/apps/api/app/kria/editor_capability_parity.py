@@ -415,15 +415,23 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         ("set_layer_order",),
         fields=("layer", "z", "direction"),
     ),
+    # KRI-1784: where an uploaded picture on top of the video sits and how big it is.
+    "visual_picture_layout": _g(
+        "agent_ops",
+        "setVisualBlockOverlayLayout",
+        ("set_visual_media_layout",),
+        fields=("x_frac", "y_frac", "scale"),
+    ),
     "visual_blocks_and_motion": _g(
         "agent_unsupported",
         "addMotionComposition removeVisualBlock setVisualBlockDisplayMode "
-        "setVisualBlockOverlayLayout setVisualBlockPreset setVisualBlockTiming "
-        "setVisualBlockTransform setVisualEditorStyle setVisualTiming setMotionSceneTiming",
+        "setVisualBlockPreset setVisualBlockTiming setVisualBlockTransform "
+        "setVisualEditorStyle setVisualTiming setMotionSceneTiming",
         reason="Motion scenes have no phone render lane: validate_phone_pilot_recipe refuses "
         "them pending device parity and the authored phone compile refuses motion_scenes, so "
-        "the motion block ops are not in the phone's op families. Picture blocks are placed, "
-        "timed and styled by hand. Chat also reuses placements and changes an animation phase "
+        "the motion block ops are not in the phone's op families. A picture block's full-screen "
+        "or on-top mode, timing and styling are set by hand. Chat does place and size pictures "
+        "on top (visual_picture_layout), and reuses placements and changes an animation phase "
         "(visual_library_edits).",
     ),
     "camera_effects": _g(

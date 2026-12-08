@@ -273,6 +273,30 @@ def _stacked_pictures(variant: dict[str, Any]) -> None:
     ]
 
 
+def _hand_placed_pictures(variant: dict[str, Any]) -> None:
+    """Five photos on top of the video; the creator dragged the first one."""
+    spots = ((0.5, 0.19, 0.24), (0.41, 0.16, 0.22), (0.58, 0.2, 0.23), (0.47, 0.18, 0.26))
+    variant["visual_blocks"] = [
+        {
+            "id": f"photo-{index}",
+            "kind": "media",
+            "origin": "user",
+            "media_kind": "image",
+            "asset_id": f"photo-{index}",
+            "src_gcs_path": f"{SOURCE_PREFIX}photo-{index}.jpg",
+            "display_mode": "overlay",
+            "x_frac": x,
+            "y_frac": y,
+            "scale": scale,
+            "start_s": index * 3.0,
+            "end_s": index * 3.0 + 2.0,
+            "z": index,
+        }
+        for index, (x, y, scale) in enumerate((*spots, (0.53, 0.17, 0.25)), start=1)
+    ]
+    variant["visual_blocks"][0]["layout_edited"] = True
+
+
 def _placed_sfx(variant: dict[str, Any]) -> None:
     variant["sound_effects"] = [{"id": "s1", "effect_id": "whoosh_01", "at_s": 1.0, "gain": 1.0}]
 
@@ -748,6 +772,25 @@ SCENARIOS: list[Scenario] = [
         note="Phone edits gained this op in KRI-1394.",
     ),
     Scenario(
+        "visual_picture_layout",
+        "Place the visuals where I placed the first one, with the same size",
+        [{"op": "set_visual_media_layout"}],
+        [{"op": "set_visual_media_layout", "all": True, "copy_from": "photo-1"}],
+        variant=_hand_placed_pictures,
+        caps={"visual_blocks": True},
+        note="Phone edits gained this op in KRI-1784.",
+    ),
+    Scenario(
+        "visual_picture_layout",
+        "Place them all top left",
+        [{"op": "set_visual_media_layout"}],
+        [{"op": "set_visual_media_layout", "all": True, "x_frac": 0.22, "y_frac": 0.18}],
+        suffix="top_left",
+        variant=_hand_placed_pictures,
+        caps={"visual_blocks": True},
+        note="Phone edits gained this op in KRI-1784.",
+    ),
+    Scenario(
         "visual_blocks_and_motion",
         "Add a motion title card at the start.",
         [{"op": "add_motion_block"}],
@@ -1191,6 +1234,12 @@ PHONE_OP_PROBES: list[Scenario] = [
         pool_assets=_GEN_ASSET,
     ),
     _probe("media_overlays", {"op": "remove_overlay", "overlay_index": 0}, variant=_cards),
+    _probe(
+        "visual_picture_layout",
+        {"op": "set_visual_media_layout", "target_ids": ["photo-2"], "scale": 0.4},
+        variant=_hand_placed_pictures,
+        caps={"visual_blocks": True},
+    ),
     _probe(
         "layer_order",
         {"op": "set_layer_order", "layer": "photo-2", "z": 0},
