@@ -183,12 +183,7 @@ struct NativeVideoPreview: View {
         // KRI-1616: a card hanging past the side of the frame keeps its centre, so the handle sits on it.
         let across = session.mediaOverlayXRange(overlay.raw)
         let x = nativeRawNumber(overlay.raw, "x_frac").map { min(max($0, across.lowerBound), across.upperBound) } ?? Double(raw.x)
-        return CGPoint(x: x, y: clampedCardY(raw.y, raw: overlay.raw))
-    }
-
-    private func clampedCardY(_ y: CGFloat, raw: [String: JSONValue]) -> CGFloat {
-        guard session.rendersOnDevice, raw["display_mode"]?.stringValue != "fullscreen", raw["caption_clear"] != .bool(true) else { return y }
-        return min(y, CGFloat(NativeEditorRenderCompiler.deviceCardMaxYFraction))
+        return CGPoint(x: x, y: session.clampedCardY(raw.y, raw: overlay.raw))
     }
 
     private func makeLaneObjects() -> [NativeEditorPreviewObject] {
@@ -307,7 +302,25 @@ struct NativeVideoPreview: View {
         let captionStillReady = session.selection.map { selection in
             selection.kind == .captionCue && textFrame?.caption == session.captionStill(id: selection.id) && timeMatches
         } ?? false
-        return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewClockTime:\(clock.currentTime);dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
+        return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewClockTime:\(clock.currentTime);\(uiTestingPictureLayouts)dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
+    }
+
+    /// `id=x,y,scale` per picture, `*` after one the creator placed by hand; only for the picture-placement fixture.
+    private var uiTestingPictureLayouts: String {
+        guard ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-picture-trio") else { return "" }
+        let rows = session.document.visualBlocks.map { ($0.id, $0.raw) } + session.document.mediaOverlays.map { ($0.id, $0.raw) }
+        return "pictures:" + rows.map { id, raw in
+            let layout = ["x_frac", "y_frac", "scale"].map { String(format: "%.3f", raw[$0]?.numberValue ?? -1) }
+            return "\(id)=\(layout.joined(separator: ","))\(raw["layout_edited"] == .bool(true) ? "*" : "")"
+        }.joined(separator: "|") + ";"
+    }
+
+    private func gestureOfferObjectY(_ offer: NativeGestureOffer) -> CGFloat {
+        switch offer.kind {
+        case .caption: session.captionPosition(id: offer.id).y
+        case .captionTranslation: session.captionTranslationPosition(id: offer.id).y
+        case .picture: session.pictureCenterY(id: offer.id)
+        }
     }
 
     private func refreshObjects() {
@@ -834,7 +847,7 @@ struct NativeVideoPreview: View {
             }
             if object.item.kind == .mediaOverlay,
                let raw = session.mediaOverlay(id: object.item.id)?.raw {
-                landed.y = clampedCardY(landed.y, raw: raw)
+                landed.y = session.clampedCardY(landed.y, raw: raw)
                 // KRI-1616: past the side of the frame a drag carries on to the engine's bound, where the card stops.
                 let across = session.mediaOverlayXRange(raw)
                 let free = Double(baseline.x + value.translation.width / size.width)
@@ -986,7 +999,7 @@ struct NativeVideoPreview: View {
         case .mediaOverlay:
             return { point in
                 let raw = session.mediaOverlay(id: object.item.id)?.raw ?? [:]
-                session.setMediaOverlayPosition(id: object.item.id, x: point.x, y: clampedCardY(point.y, raw: raw))
+                session.setMediaOverlayPosition(id: object.item.id, x: point.x, y: session.clampedCardY(point.y, raw: raw))
             }
         case .visualBlock:
             return { point in session.setVisualBlockOverlayLayout(id: object.item.id, x: point.x, y: point.y) }
@@ -1290,13 +1303,12 @@ struct NativeVideoPreview: View {
             .allowsHitTesting(false)
             .animation(KriaMotion.fade, value: session.showsEditApplied)
 
-            if let captionID = session.captionGestureOfferID, !session.isDirectManipulating, !session.isPlaying {
-                // On the half of the picture away from the caption, so it never covers the next grab.
-                let translation = session.captionGestureOfferIsTranslation
-                NativeCaptionScopeOffer(session: session, captionID: captionID, translation: translation)
+            if let offer = session.gestureOffer, !session.isDirectManipulating, !session.isPlaying {
+                // On the half of the picture away from the object, so it never covers the next grab.
+                NativeGestureScopeOffer(session: session, offer: offer)
                     .padding(10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
-                           alignment: (translation ? session.captionTranslationPosition(id: captionID) : session.captionPosition(id: captionID)).y > 0.5 ? .top : .bottom)
+                           alignment: gestureOfferObjectY(offer) > 0.5 ? .top : .bottom)
                     .transition(.opacity)
             }
 
