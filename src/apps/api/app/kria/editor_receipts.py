@@ -1126,9 +1126,6 @@ def bind_editor_turn(
     declines = {req.id: _unmet_reason(req, unmet) for req in reqs}
     if complete:
         shapes = {rid: _opening_text_is_title(shape, rows, real) for rid, shape in shapes.items()}
-        if len(reqs) == 1 and declines[reqs[0].id] is None:
-            # KRI-1783: what the copilot declined of a turn's only ask is part of that ask.
-            declines[reqs[0].id] = _declined_parts(unmet)
     verdicts_by_req: dict[str, list[_Verdict]] = {}
     # KRI-1563: a title the turn added (or removed, for "no title") settles a title ask the
     # checker left open, and its change is that ask's alone.
@@ -1208,6 +1205,10 @@ def bind_editor_turn(
         by_diff.add(req.id)
     if not complete:
         return EditorBinding(out, named, [e for e in real if id(e) not in claimed])
+    if len(reqs) == 1 and declines[reqs[0].id] is None:
+        # KRI-1783: on the rescue path only, what the copilot declined of a turn's only ask is
+        # part of that ask (a met ask keeps "Done" beside a note it could not match).
+        declines[reqs[0].id] = _declined_parts(unmet)
     out = _credit_kind_lanes(reqs, shapes, out, named, origins, real, declines, by_diff, live)
     covered = _covered_by((e for proof in named.values() for e in proof), origins)
     return EditorBinding(out, named, _leftovers(real, covered))
@@ -1233,25 +1234,40 @@ def _opening_text_is_title(
     return replace(shape, target_group="text", target_row_ids=frozenset(texts))
 
 
-def _rescue_lanes(req: BriefRequirement, shape: AskShape) -> frozenset[str]:
-    """KRI-1783: the lanes whose changes an ask the diff found nothing for still owns.
+# KRI-1783: where a named place or size can land beside a text's (never a crossfade or a look).
+_GEOMETRY_LANES: Alts = _alts(
+    ("media_overlays", ["added", "changed"]),
+    ("speaker_background", ["speaker_frame", "layout", "full_screen"]),
+    ("caption_meta", ["y_frac", "size_px", "appearance"]),
+)
+
+
+def _rescue_lanes(req: BriefRequirement, shape: AskShape) -> Alts:
+    """KRI-1783: the (lane, fields) whose changes an ask the diff found nothing for still owns.
 
     Read from the brief's own fields (the ask's ``kind``), never from new word lists (KRI-667).
-    An ask with no named dimension owns what changed on its kind's lanes (the line lists it,
-    never "Done"). An ask whose named dimension the binder judges on texts only, while its words
-    name no text ("place overlays", "make it bigger"), was judged on texts by assumption: it owns
-    its kind's other lanes. Any other named dimension that did not change is a miss that stands
-    ("make the title bigger" on a move, "make the music louder" on a font).
+    An ask with no named dimension owns what changed on its kind's lanes and fields (the line
+    lists it, never "Done"); a text ask's restyle counts only when it targets a title or label.
+    An ask whose named dimension the binder judges on texts only, while its words name no text
+    ("place overlays", "make it bigger"), was judged on texts by assumption: it owns its kind's
+    other lanes, and only their geometry when it names a place, size or level. Any other named
+    dimension that did not change is a miss that stands ("make the title bigger" on a move,
+    "make the music louder" on a font).
     """
     if req.literal:
-        return frozenset()  # words were asked for: a look change never answers them
-    lanes = {lane for lane, _fields in _KIND_LANES.get(req.kind, ())}
+        return ()  # words were asked for: a look change never answers them
+    alts = _KIND_LANES.get(req.kind, ())
     if not shape.cued:
-        return frozenset(lanes)
+        if not shape.target_group:
+            return alts
+        return tuple((lane, frozenset() if lane == "text" else fields) for lane, fields in alts)
     judged = {lane for group in shape.groups for lane, _fields in group.alts}
-    if judged <= {"text"} and not _TEXT_NOUN.search(words(req.description)):
-        return frozenset(lanes - {"text", "title"})
-    return frozenset()
+    if not judged <= {"text"} or _TEXT_NOUN.search(words(req.description)):
+        return ()
+    lanes = {lane for lane, _fields in alts} - {"text", "title"}
+    if shape.destination or shape.size_dir is not None or shape.level_dir is not None:
+        return tuple((lane, fields) for lane, fields in _GEOMETRY_LANES if lane in lanes)
+    return tuple((lane, fields) for lane, fields in alts if lane in lanes)
 
 
 def _credit_kind_lanes(
@@ -1285,10 +1301,10 @@ def _credit_kind_lanes(
             result.append(receipt)
             continue
         shape = shapes[rid]
-        lanes = _rescue_lanes(req, shape)
+        lanes = _Group(req.kind, _rescue_lanes(req, shape))
         credited: list[DiffEntry] = []
         for entry, source in free:
-            if entry.lane not in lanes or id(entry) in taken:
+            if id(entry) in taken or not _fits(lanes, entry):
                 continue
             narrowed, why = _judge(entry, shape)
             if narrowed is None or why != "matched":

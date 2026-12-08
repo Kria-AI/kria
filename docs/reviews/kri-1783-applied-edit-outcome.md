@@ -61,17 +61,27 @@ its "still being applied" / retry states are covered by `SavedIntroPreviewTests`
 ## Fix
 
 - On the ask ledger path (`KRIA_ASK_LEDGER_ENABLED`, on), an ask the diff found nothing for owns
-  the leftover changes on its kind's lanes (the brief's `kind`, no new word lists per KRI-667).
-  A cued ask keeps that only when its cue was judged on texts by assumption (its words name no
-  text). The receipt is `partial`: "Have a look" (unchecked) or "Partly" with the decline.
-- On a draft with no title row and no title target, a title ask is judged on the texts.
-- What the copilot declined of a turn's only ask is named on that ask's line.
-- `outcome_lead(changed=...)`: the editor lead counts the "Also changed" line.
+  the leftover changes on its kind's lanes and fields (the brief's `kind`, no new word lists per
+  KRI-667); a `text` ask's restyle counts only when it targets a title or label. A cued ask keeps
+  that only when its cue was judged on texts by assumption (its words name no text), and when it
+  names a place, size or level only on the lanes that carry one (picture cards, the speaker's
+  frame, caption place/size). The receipt is `partial`: "Have a look" (unchecked) or "Partly"
+  with the decline.
+- On a draft with exactly one text, no title row and no title target, a title ask is judged on
+  that text.
+- On that rescue path, what the copilot declined of a turn's only ask is named on its line; an
+  ask the diff met keeps "Done" beside a decline it cannot match by words.
+- `outcome_lead(changed=...)`: the editor lead counts the "Also changed" line. This is not behind
+  the ledger flag: the runtime passes the extras on both branches.
 
 ## Known gaps
 
 - An ask whose kind names another object (pictures asked as a `text` ask) keeps "Couldn't",
-  with the pictures under "Also changed"; only its lead changes.
+  with the pictures under "Also changed"; only its lead changes. So does a style ask typed
+  `text` with no title word ("Add an intro style" as `text`; the replay types it `style`, the
+  brief rows are not in the trace).
+- A rescued ask that names a place or size is not checked for the direction: an overlay moved
+  to the bottom for "move it to the top" reads "Have a look", never "Done".
 - A cued ask on another object's lane ("same font as the title" read as a reference, 2c93ac38)
   is unchanged.
 - With several asks, a decline that shares no words with any of them is still dropped.

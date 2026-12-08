@@ -357,7 +357,7 @@
       "requirements": [
         {
           "id": "r2",
-          "kind": "text",
+          "kind": "style",
           "description": "Add an intro style"
         }
       ],

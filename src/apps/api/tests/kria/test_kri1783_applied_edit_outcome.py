@@ -36,6 +36,10 @@ Failure modes, written before the code:
    keeps "Couldn't" with the pictures under "Also changed", but the lead no longer says
    "I couldn't do that." over a draft that changed.
 9. The Turkish reply keeps the English structure.
+10. Red control (review): a text ask naming no title ("add a welcome text") whose turn
+    only restyled a text did not add one: it stays "Couldn't", never "Have a look".
+11. Red control (review): an ask naming a place ("move it to the top") judged on texts by
+    assumption is never answered by a change that has no place (a caption entrance).
 """
 
 from __future__ import annotations
@@ -125,3 +129,24 @@ def test_a_title_ask_on_two_untitled_texts_never_credits_the_other_one(monkeypat
     (receipt,) = result.receipts.values()
     assert receipt.status == "not_possible", result.reply
     assert "Couldn't: make the title bigger" in result.reply, result.reply
+
+
+def test_a_text_ask_naming_no_title_is_never_answered_by_a_restyle(monkeypatch) -> None:
+    case = copy.deepcopy(_BY_ID["title-intro-style-tr"])
+    case["language"] = "en"
+    case["requirements"][0].update(kind="text", description="add a welcome text")
+    result = run_case(case, monkeypatch)
+    (receipt,) = result.receipts.values()
+    assert receipt.status == "not_possible", result.reply
+    assert "Couldn't: add a welcome text" in result.reply, result.reply
+
+
+def test_a_named_place_is_never_answered_by_a_change_with_no_place(monkeypatch) -> None:
+    case = copy.deepcopy(_BY_ID["place-overlays-en"])
+    case["requirements"][0].update(kind="style", description="move it to the top")
+    case["ops"] = [{"op": "set_caption_meta", "patch": {"animation_phases": {"entrance": "pop"}}}]
+    case["unmet_requests"] = []
+    result = run_case(case, monkeypatch)
+    (receipt,) = result.receipts.values()
+    assert receipt.status == "not_possible", result.reply
+    assert "Couldn't: move it to the top" in result.reply, result.reply

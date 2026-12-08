@@ -26,11 +26,14 @@ import asyncio
 import copy
 import json
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.agents._model_client import ModelClient
 from app.agents.edit_copilot import EditCopilotAgent, EditCopilotInput
@@ -45,12 +48,53 @@ from app.models import (
     CreationThreadEvent,
     CreatorAgentSession,
     CreatorEditDraft,
+    Job,
     PlanItem,
 )
 from app.tasks.kria_runtime import run_kria_turn
 from tests.kria.test_creative_brief import _MANIFEST
-from tests.kria.test_kri1365_last_ready_edit_postgres import FIXTURE, _head, _job, session_factory
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
+
+# The KRI-1365 ready edit (its draft, clips and paths), read here so a change to that test's
+# helpers never silently changes this journey's draft.
+FIXTURE = json.loads(
+    (Path(__file__).parents[1] / "fixtures/kria_replay/kri1365_edit_route/fixture.json").read_text()
+)
+session_factory = async_sessionmaker(
+    create_async_engine(settings.asyncpg_database_url, poolclass=NullPool), expire_on_commit=False
+)
+
+
+def _job(user_id, item_id, *, status, variants):  # noqa: ANN001, ANN202
+    job_id = uuid.uuid4()
+    variant_rows = copy.deepcopy(variants)
+    for variant in variant_rows:
+        for slot in variant["ai_timeline"]["slots"]:
+            slot["source_gcs_path"] = slot["source_gcs_path"].replace(
+                FIXTURE["ids"]["ready_job_id"], str(job_id)
+            )
+    return Job(
+        id=job_id,
+        user_id=user_id,
+        status=status,
+        mode="generative",
+        raw_storage_path="",
+        selected_platforms=["tiktok"],
+        content_plan_item_id=item_id,
+        content_plan_ownership_epoch=0,
+        all_candidates={"clip_paths": [clip["gcs_path"] for clip in FIXTURE["clips"]]},
+        assembly_plan={"variants": variant_rows},
+    )
+
+
+def _head(thread_id):  # noqa: ANN001, ANN202
+    with sync_session() as db:
+        return db.scalar(
+            select(CreatorEditDraft).where(
+                CreatorEditDraft.thread_id == thread_id, CreatorEditDraft.is_head.is_(True)
+            )
+        )
+
 
 OPENING = {
     "id": "kria-opening",
