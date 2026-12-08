@@ -76,6 +76,15 @@ final class GeneratedMediaImageFixtureProtocol: URLProtocol, @unchecked Sendable
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "generated-media-image.invalid" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
+        if let url = request.url, url.lastPathComponent == "scene.mp4",
+           let resource = Bundle.main.url(forResource: "montage", withExtension: "mp4"),
+           let data = try? Data(contentsOf: resource),
+           let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "video/mp4"]) {
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         // KRI-1763: a photo this run uploaded comes back as the bytes it sent.
         if let url = request.url, url.pathComponents.dropFirst().first == "photo-upload" {
             guard let data = OverlayPhotoFixture.uploaded(url.lastPathComponent),
@@ -757,7 +766,7 @@ final class CreationChatFixture: @unchecked Sendable {
             if HeldDraftReplayFixture.isEnabled || DesignPickerUITestFixture.isEnabled { capabilities["choice_questions"] = true }
             if OverlaySetUITestFixture.isEnabled { capabilities["overlay_sets"] = true }
             // `KRIA_CHAT_SCENE_SETS_CAPABILITY=0`: the events arrive but the server does not offer the card.
-            if SceneSetUITestFixture.isEnabled, ProcessInfo.processInfo.environment["KRIA_CHAT_SCENE_SETS_CAPABILITY"] != "0" { capabilities["scene_sets"] = true }
+            if SceneSetUITestFixture.isEnabled, ProcessInfo.processInfo.environment["KRIA_CHAT_SCENE_SETS_CAPABILITY"] != "0" { capabilities["scene_sets"] = true; capabilities["scene_previews"] = true }
             // A server that still advertises the removed place-hint capability: the app must ignore it.
             if ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_SCREEN_RECORDING"] == "1" { capabilities["upload_place_hint"] = true }
             // KRIA_CHAT_VOICEOVER_SCRIPT (KRI-815): "1" = server advertises voiceover_script_cards; "legacy" = it still
@@ -866,7 +875,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 ]
                 if ProcessInfo.processInfo.environment["KRIA_CHAT_EDITOR_OVERLAY_PLAN"] == "1" {
                     variant["editor_revision_number"] = 1
-                    variant["editor_capabilities"] = ["visual_blocks": ["editable": true], "text_elements": ["editable": true],
+                    variant["editor_capabilities"] = ["media_overlays": ["editable": SceneSetUITestFixture.isEnabled], "visual_blocks": ["editable": true], "text_elements": ["editable": true],
                         "phone_editor_media": ["enabled": true, "source_registration": true, "visual_kinds": ["image"]]]
                 }
                 return response(["variants": [variant]])
@@ -892,6 +901,18 @@ final class CreationChatFixture: @unchecked Sendable {
         }
         if parts.first == "plan-items", parts.count >= 2, ProcessInfo.processInfo.environment["KRIA_SLIDE_POST_FIXTURE"] == "1" {
             return slideResponse(request, itemID: parts[1], parts: parts, body: body)
+        }
+        if SceneSetUITestFixture.isEnabled, ProcessInfo.processInfo.environment["KRIA_CHAT_EDITOR_OVERLAY_PLAN"] == "1" {
+            if parts.last == "scene-previews", body["prompt"] as? String == "Draw a rising sun" {
+                generatedMediaOperations["preview-scene"] = ["state": "ready", "asset_id": "preview-scene"]
+                return response(["state": "ready", "asset_id": "preview-scene"])
+            }
+            if parts.first == "plan-items", parts.last == "assets" {
+                let scene: [String: Any] = ["id": "preview-scene", "kind": "video", "status": "ready",
+                    "duration_s": 0.8, "generated_scene": true, "source_filename": "scene.mp4",
+                    "gcs_path": "fixture/scene.mp4", "source_url": "https://generated-media-image.invalid/scene.mp4"]
+                return response(["assets": generatedMediaOperations["preview-scene"] == nil ? [] : [scene], "max_assets": 10])
+            }
         }
         if ProcessInfo.processInfo.environment["KRIA_CHAT_LIBRARY_REQUEST"] == "1", parts.first == "plan-items" {
             if parts.last == "assets" {

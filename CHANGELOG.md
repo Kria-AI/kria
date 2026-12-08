@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.181.0] - 2026-12-08
+
+### Changed
+- feat(ios): keep the preview moving while scrubbing and show timeline filmstrips (#2731) <!-- release-pr: 2731 -->
+
+## [0.91.180.0] - 2026-12-08
+
+### Changed
+- fix(visuals): preview animated scenes in the iPhone editor before adding them (#2730) <!-- release-pr: 2730 -->
+
 ## [0.91.179.0] - 2026-12-08
 
 ### Changed

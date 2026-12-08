@@ -244,6 +244,8 @@ protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeC
     func overlayPlan(itemID: String, body: OverlayPlanRequest) async throws -> OverlayPlan
     /// KRI-1763: real photos of a named person or place. Empty when none were found.
     func photoOptions(itemID: String, name: String, kind: PhotoSubject.Kind) async throws -> OverlayPhotoOptions
+    func previewScene(threadID: UUID, request: ScenePreviewRequest) async throws -> ScenePreviewResult
+    func sceneAsset(itemID: String, operationID: String) async throws -> ScenePreviewResult
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation
     func generatedNarrationScript(itemID: String) async throws -> GeneratedNarrationScript
     func generateMedia(itemID: String, body: GeneratedMediaRequest) async throws -> GeneratedMediaOperation
@@ -449,6 +451,8 @@ extension KriaAPIClient {
     func sceneWords(threadID: UUID, cardID: String) async throws -> SceneWords { throw APIError.unsupported }
     func changeScene(threadID: UUID, cardID: String, changeID: String, body: SceneChangeBody?) async throws -> SceneSet { throw APIError.unsupported }
     func undoSceneChange(threadID: UUID, cardID: String, changeID: String) async throws -> SceneSet { throw APIError.unsupported }
+    func previewScene(threadID: UUID, request: ScenePreviewRequest) async throws -> ScenePreviewResult { throw APIError.unsupported }
+    func sceneAsset(itemID: String, operationID: String) async throws -> ScenePreviewResult { throw APIError.unsupported }
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation { throw APIError.unsupported }
 
     func generatedNarrationScript(itemID: String) async throws -> GeneratedNarrationScript { throw APIError.unsupported }
@@ -1825,6 +1829,14 @@ struct KriaAPI: KriaAPIClient {
     }
     func undoSceneChange(threadID: UUID, cardID: String, changeID: String) async throws -> SceneSet {
         try await sceneRequest(path: "creation-threads/\(threadID.uuidString)/scene-cards/\(cardID)/changes/\(changeID)/undo", body: nil)
+    }
+    func previewScene(threadID: UUID, request body: ScenePreviewRequest) async throws -> ScenePreviewResult {
+        try await request(path: "creation-threads/\(threadID.uuidString)/scene-previews", method: "POST",
+                          bodyData: JSONEncoder().encode(body), decode: ScenePreviewResult.self, timeoutInterval: 180)
+    }
+    func sceneAsset(itemID: String, operationID: String) async throws -> ScenePreviewResult {
+        try await request(path: "plan-items/\(itemID)/generated-media/\(operationID)", method: "GET",
+                          bodyData: nil, decode: ScenePreviewResult.self)
     }
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation {
         try await request(path: "plan-items/\(itemID)/generated-media/by-event/\(clientEventID)", method: "GET", bodyData: nil, decode: GeneratedMediaOperation.self)

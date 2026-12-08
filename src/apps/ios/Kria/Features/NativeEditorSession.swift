@@ -165,6 +165,7 @@ enum EditorOpenIntent { case warm, open }
     /// KRI-1759: chat's "Let Kria decide" asks the editor for Add visual's "Let Kria choose". The panel clears it.
     let visualPanelDrafts = NativeEditorPanelDrafts()
     @Published var wantsKriaOverlayChoice = false
+    @Published var sceneToOpen: SceneSet.Scene?
     var reviewLibraryItemID: String?
     var hasReviewLibrarySelection: Bool { reviewLibraryIDs != nil && reviewLibraryItemID == visualItemID }
     @Published var reviewLibraryIDs: Set<String>? = nil
@@ -563,8 +564,16 @@ enum EditorOpenIntent { case warm, open }
     private weak var scrubFramePlayerItem: AVPlayerItem?
     private var scrubFrameComposition: AVVideoComposition?
     private var scrubFrameTask: Task<Void, Never>?
-    private var pendingScrubFrameTime: TimeInterval?
+    private struct ScrubRequest {
+        let time: TimeInterval
+        let directionRevision: Int
+        let requestedAt = ContinuousClock.now
+    }
+    private var pendingScrub: ScrubRequest?
     private var scrubFrameGeneration = 0
+    private var interactiveScrub = false
+    private var scrubForward: Bool?
+    private var scrubReversal = 0
     /// KRI-95: measures the real editor's scrub-to-visible-frame latency.
     /// `MetricsCollector.record` is a lock + array append — cheap at the rate
     /// scrub gestures actually happen — so, matching how `MediaDiagnosticView`
@@ -6041,7 +6050,22 @@ enum EditorOpenIntent { case warm, open }
         positionPreview(to: time)
     }
 
-    private func positionPreview(to time: TimeInterval) {
+    func scrub(to time: TimeInterval) {
+        invalidatePreviewResumeIntent()
+        if time != currentTime {
+            let forward = time > currentTime
+            if interactiveScrub, let scrubForward, forward != scrubForward { scrubReversal += 1 }
+            self.scrubForward = forward
+        }
+        positionPreview(to: time, interactive: true)
+    }
+
+    func finishScrubbing() {
+        guard interactiveScrub else { return }
+        positionPreview(to: currentTime)
+    }
+
+    private func positionPreview(to time: TimeInterval, interactive: Bool = false) {
         // A timeline gesture owns the clock. Continuing playback can advance
         // the displayed frame between finger samples and race the next seek.
         if isPlaying || (player?.rate ?? 0) != 0 {
@@ -6055,7 +6079,7 @@ enum EditorOpenIntent { case warm, open }
         // only render what it has compiled until the rebuild lands.
         let clamped = min(max(0, time), max(0, timelineScrubDuration))
         currentTime = clamped
-        if requestScrubFrame(at: clamped) {
+        if requestScrubFrame(at: clamped, interactive: interactive) {
             seekRecoveryTask?.cancel()
             seekSequence += 1
             seekInFlight = false
@@ -6070,51 +6094,56 @@ enum EditorOpenIntent { case warm, open }
     /// the still from the same immutable composition instead; AVPlayer remains
     /// responsible for continuous playback. Keep one render in flight and
     /// coalesce finger events into the latest requested position.
-    private func requestScrubFrame(at time: TimeInterval) -> Bool {
+    private func requestScrubFrame(at time: TimeInterval, interactive: Bool = false) -> Bool {
         guard let item = player?.currentItem, let composition = item.videoComposition else { return false }
-        if scrubFramePlayerItem !== item || scrubFrameComposition !== composition {
+        if scrubFramePlayerItem !== item || scrubFrameComposition !== composition || interactiveScrub != interactive {
             cancelScrubFrames(clearImage: false)
             let generator = AVAssetImageGenerator(asset: item.asset)
             generator.videoComposition = composition
             generator.requestedTimeToleranceBefore = .zero
             generator.requestedTimeToleranceAfter = .zero
+            interactiveScrub = interactive
+            let longSide: CGFloat = interactive ? 640 : 1280
+            let shortSide: CGFloat = interactive ? 360 : 720
             generator.maximumSize = composition.renderSize.width > composition.renderSize.height
-                ? CGSize(width: 1280, height: 720) : CGSize(width: 720, height: 1280)
+                ? CGSize(width: longSide, height: shortSide) : CGSize(width: shortSide, height: longSide)
             scrubFrameGenerator = generator
             scrubFramePlayerItem = item
             scrubFrameComposition = composition
         }
-        playbackSeekTarget = min(time, max(0, playbackDuration - 1.0 / 600))
-        pendingScrubFrameTime = playbackSeekTarget
-        // Coalescing finger events (above) means only the latest requested
-        // position ever becomes visible, so re-arming on every call and
-        // measuring from the last one read is the correct "time to the frame
-        // the user actually sees," not an average across dropped intermediates.
-        seekLatencyMeter.request()
+        let target = min(time, max(0, playbackDuration - 1.0 / 600))
+        playbackSeekTarget = target
+        pendingScrub = ScrubRequest(time: target, directionRevision: scrubReversal)
         guard scrubFrameTask == nil, let generator = scrubFrameGenerator else { return true }
         let generation = scrubFrameGeneration
         let frameTicket = currentPreviewWork
         scrubFrameTask = Task { @MainActor [weak self, generator] in
-            while !Task.isCancelled, let target = self?.pendingScrubFrameTime {
-                self?.pendingScrubFrameTime = nil
+            while !Task.isCancelled, let request = self?.pendingScrub {
+                self?.pendingScrub = nil
                 do {
                     guard let renderer = self?.previewFrameRenderer else { return }
-                    let frame = try await renderer(generator, CMTime(seconds: target, preferredTimescale: 600))
+                    let frame = try await renderer(generator, CMTime(seconds: request.time, preferredTimescale: 600))
                     guard !Task.isCancelled, let self, self.scrubFrameGeneration == generation else { return }
-                    if self.pendingScrubFrameTime != nil { continue }
+                    // A drag can outpace every decode. Show each completed step in the current
+                    // direction, but only let the final exact seek acknowledge a pending edit.
+                    guard request.directionRevision == self.scrubReversal else { continue }
+                    if !interactive, self.pendingScrub != nil { continue }
                     self.scrubPreviewTime = frame.actualTime.seconds
                     self.scrubPreviewFrame = UIImage(cgImage: frame.image)
-                    self.acceptInPlaceFrame(frameTicket, item: item, composition: composition, isStill: true)
-                    self.prepareInteractionLayers()
+                    self.seekLatencyMeter.request(at: request.requestedAt)
                     if let elapsed = self.seekLatencyMeter.visible() {
                         self.previewInstrumentation.record(MetricEvent(name: .seekLatency, value: elapsed))
+                    }
+                    if !interactive {
+                        self.acceptInPlaceFrame(frameTicket, item: item, composition: composition, isStill: true)
+                        self.prepareInteractionLayers()
                     }
                 } catch {
                     guard !Task.isCancelled, let self, self.scrubFrameGeneration == generation else { return }
                     #if DEBUG
                     NativePreviewDiagnostics.failure("scrub-frame-failure", error: error)
                     #endif
-                    if self.pendingScrubFrameTime == nil {
+                    if !interactive, self.pendingScrub == nil {
                         if self.inPlacePreviewFrame?.ticket == frameTicket, frameTicket == self.currentPreviewWork {
                             self.failSourcePreview(error)
                         } else {
@@ -6132,13 +6161,14 @@ enum EditorOpenIntent { case warm, open }
 
     private func cancelScrubFrames(clearImage: Bool = true) {
         playbackHandoffInFlight = false
+        interactiveScrub = false
         scrubFrameGeneration += 1
         scrubFrameTask?.cancel()
         scrubFrameTask = nil
         scrubFrameGenerator = nil
         scrubFramePlayerItem = nil
         scrubFrameComposition = nil
-        pendingScrubFrameTime = nil
+        pendingScrub = nil
         if clearImage {
             scrubPreviewFrame = nil
             scrubPreviewTime = nil
@@ -6541,6 +6571,13 @@ enum EditorOpenIntent { case warm, open }
                 current.insert(current.remove(at: source), at: target)
             }
         }
+    }
+
+    func timelineContent(items: [NativeEditorTimelineItem]) -> NativeTimelineContent {
+        let live = sourcePreview.flatMap { player?.currentItem === $0.preview.playerItem ? $0.exportSnapshot() : nil }
+        let rendered = finishedRenderIsCurrent ? (playableDeviceOutputURL ?? finishedRenderURL) : nil
+        return NativeTimelineContent(session: self, snapshot: live, rendered: rendered,
+                                     sources: resolvedSources ?? [:], items: items)
     }
 
     func clipOrderThumbnail(id: String) async -> UIImage? {
@@ -8242,30 +8279,80 @@ enum EditorOpenIntent { case warm, open }
         return elements.count + blocks.count
     }
 
+    private func sceneCard(_ asset: CreationVisual, at time: Double) throws -> EditorTimedEffect {
+        guard !isSaving, !isAddingVisual, canEdit(.mediaOverlays), asset.generatedScene == true,
+              asset.status == "ready", asset.kind == "video", let path = asset.gcsPath,
+              let length = asset.durationS, length.isFinite, length >= 0.3
+        else { throw APIError.invalidResponse }
+        guard let window = NativeVisualAuthoring.window(at: time, duration: duration, projection: timelineProjection,
+                                                         preferred: length, minimum: 0.3),
+              window.end - window.start >= length - 0.000_001,
+              !document.previewMediaOverlays.contains(where: { $0.startS < window.end && $0.endS > window.start })
+        else { throw ScenePreviewError.occupied }
+        let z = 1 + (document.mediaOverlays.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0)
+        return EditorTimedEffect(id: UUID().uuidString, startS: window.start, endS: window.end, kind: "video", raw: [
+            "kind": .string("video"), "src_gcs_path": .string(path), "clip_trim_start_s": .number(0),
+            "display_mode": .string("fullscreen"), "position": .string("custom"), "x_frac": .number(0.5),
+            "y_frac": .number(0.4), "scale": .number(0.35), "z": .number(z)])
+    }
+
+    private func prepareSceneSource(_ asset: CreationVisual) async throws {
+        guard let path = asset.gcsPath else { throw APIError.invalidResponse }
+        if cardMediaByPath[path] != nil { return }
+        guard let url = asset.originalMediaURL, let resolver = sourceResolver,
+              let scope = overlayPlanScope else { throw APIError.unsupported }
+        let revision = try overlayDocumentFingerprint()
+        isAddingVisual = true
+        defer { isAddingVisual = false }
+        var source = try await resolver.resolveMedia(id: asset.id, url: url,
+            generation: asset.sourceGeneration ?? document.revision.baseGeneration)
+        guard !Task.isCancelled, scope == overlayPlanScope,
+              try revision == overlayDocumentFingerprint() else { throw APIError.conflict }
+        source.preserveAlpha = path.hasSuffix(".scene-alpha.mp4")
+        cardMediaByPath[path] = source
+    }
+
+    func sceneAssetInLibrary(_ id: String) async throws -> CreationVisual {
+        while visualLibraryLoading { try await Task.sleep(for: .milliseconds(80)) }
+        if !visualLibrary.contains(where: { $0.id == id }) { await refreshVisualLibrary() }
+        try Task.checkCancellation()
+        guard let asset = visualLibrary.first(where: { $0.id == id && $0.generatedScene == true })
+        else { throw APIError.invalidResponse }
+        return asset
+    }
+
+    func buildScenePreview(_ asset: CreationVisual, at time: Double) async throws -> NativeScenePreview {
+        let card = try sceneCard(asset, at: time)
+        try await prepareSceneSource(asset)
+        let baseline = document
+        guard let scope = overlayPlanScope else { throw APIError.conflict }
+        var snapshot = baseline
+        snapshot.mediaOverlays.append(card)
+        let range = timelineProjection.projectBaseInterval(start: card.startS, end: card.endS)
+        let item = NativeEditorTimelineItem(selection: .init(kind: .mediaOverlay, id: card.id),
+            start: range.start, end: range.end, zIndex: Int(card.raw["z"]?.numberValue ?? 0), sourceIndex: baseline.mediaOverlays.count)
+        let composition = try await candidatePreview(snapshot, adding: item)
+        guard scope == overlayPlanScope else { throw APIError.conflict }
+        return NativeScenePreview(baseline: baseline, scope: scope, card: card, composition: composition, start: range.start, end: range.end)
+    }
+
+    func addScenePreview(_ preview: NativeScenePreview) throws {
+        guard preview.scope == overlayPlanScope, preview.baseline == document else { throw APIError.conflict }
+        try insertScene(preview.card)
+    }
+
+    private func insertScene(_ card: EditorTimedEffect) throws {
+        guard !isSaving, canEdit(.mediaOverlays), cardMediaByPath[Self.cardPath(card)] != nil,
+              transactDocument(sections: [.mediaOverlays], { $0.mediaOverlays.append(card) })
+        else { throw APIError.conflict }
+        select(.init(kind: .mediaOverlay, id: card.id))
+    }
+
     func reuseLibraryVisual(_ asset: CreationVisual, at time: Double) async throws {
         if asset.generatedScene == true {
-            // A reused scene is its own full-screen cutaway. It never inserts another pause in the take.
-            guard !isSaving, !isAddingVisual, canEdit(.mediaOverlays), asset.status == "ready", asset.kind == "video",
-                  let path = asset.gcsPath, let url = asset.originalMediaURL, let resolver = sourceResolver,
-                  let scope = overlayPlanScope, let length = asset.durationS,
-                  let w = NativeVisualAuthoring.window(at: time, duration: duration, projection: timelineProjection, preferred: length, minimum: 0.3),
-                  !document.previewMediaOverlays.contains(where: { $0.startS < w.end && $0.endS > w.start })
-            else { throw APIError.unsupported }
-            let revision = try overlayDocumentFingerprint()
-            isAddingVisual = true
-            defer { isAddingVisual = false }
-            let source = try await resolver.resolveMedia(id: asset.id, url: url, generation: document.revision.baseGeneration)
-            guard !Task.isCancelled, !isSaving, canEdit(.mediaOverlays), scope == overlayPlanScope,
-                  try revision == overlayDocumentFingerprint() else { throw APIError.conflict }
-            let id = UUID().uuidString
-            let z = 1 + (document.mediaOverlays.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0)
-            let card = EditorTimedEffect(id: id, startS: w.start, endS: w.end, kind: "video", raw: [
-                "kind": .string("video"), "src_gcs_path": .string(path), "clip_trim_start_s": .number(0),
-                "display_mode": .string("fullscreen"), "position": .string("custom"), "x_frac": .number(0.5),
-                "y_frac": .number(0.4), "scale": .number(0.35), "z": .number(z)])
-            cardMediaByPath[path] = source
-            transactDocument(section: .mediaOverlays) { $0.mediaOverlays.append(card) }
-            select(.init(kind: .mediaOverlay, id: id))
+            let card = try sceneCard(asset, at: time)
+            try await prepareSceneSource(asset)
+            try insertScene(card)
             return
         }
         guard !isSaving, !isAddingVisual, canAuthorVisuals,
@@ -13464,21 +13551,28 @@ extension NativeEditorSession {
 
     func buildMontageLayoutPreview(_ proposal: NativeMontageLayoutProposal) async throws -> NativeMontageLayoutPreview {
         let baseline = document
+        let photos = Set(baseline.clips.filter { isStillSlot($0) }.compactMap(\.id))
+        guard canEditSplitScreen, let candidate = proposal.candidate(in: baseline, photoSlots: photos) else {
+            throw RecipeError.invalidTimeline
+        }
+        let composition = try await candidatePreview(candidate.document)
+        return NativeMontageLayoutPreview(baseline: baseline, candidate: candidate, composition: composition)
+    }
+
+    private func candidatePreview(_ candidate: EditorDocument, adding item: NativeEditorTimelineItem? = nil) async throws -> LivePreviewComposition {
+        let baseline = document
         let sequence = sourcePreviewSequence
         let owner = api?.mediaLibraryOwner
         let branding = exportBranding
-        let photos = Set(baseline.clips.filter { isStillSlot($0) }.compactMap(\.id))
-        guard canEditSplitScreen, sourcePreviewState == .ready, sourcePreviewSettled, !isSaving, pendingText == nil,
-              let compiler = sourceCompiler, let sources = resolvedSources,
-              let candidate = proposal.candidate(in: baseline, photoSlots: photos) else {
-            throw RecipeError.invalidTimeline
-        }
+        guard sourcePreviewState == .ready, sourcePreviewSettled, !isSaving, pendingText == nil,
+              let compiler = sourceCompiler, let sources = resolvedSources else { throw RecipeError.invalidTimeline }
         pausePlayback()
-        var snapshot = candidate.document
+        var snapshot = candidate
         let projection = NativeEditorInteraction.timelineProjection(slots: snapshot.clips, carousel: snapshot.carouselMoment,
                                                                     splitSections: snapshot.splitScreenSections)
         let clips = projectedClips(snapshot, through: projection)
-        let items = timelineItems.filter { $0.kind != .clip }
+        var items = timelineItems.filter { $0.kind != .clip }
+        if let item { items.append(item) }
         var audio = try await preparePreviewAudio(document: snapshot, sequence: sequence)
         let songRemoved = userSongRemoved
         if songRemoved {
@@ -13486,6 +13580,7 @@ extension NativeEditorSession {
             snapshot.mix.removeValue(forKey: "original_level")
         }
         let media = try await preparePreviewMedia(document: snapshot, sequence: sequence)
+        if let item, media["overlay:" + item.id] == nil { throw APIError.invalidResponse }
         try Task.checkCancellation()
         guard document == baseline, owner == api?.mediaLibraryOwner, sequence == sourcePreviewSequence else {
             throw RecipeError.invalidTimeline
@@ -13501,7 +13596,7 @@ extension NativeEditorSession {
         guard document == baseline, owner == api?.mediaLibraryOwner, sequence == sourcePreviewSequence else {
             throw RecipeError.invalidTimeline
         }
-        return NativeMontageLayoutPreview(baseline: baseline, candidate: candidate, composition: composition)
+        return composition
     }
 
     @discardableResult func applyMontageLayout(_ preview: NativeMontageLayoutPreview, start: Double) -> Bool {
