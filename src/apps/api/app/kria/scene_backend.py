@@ -117,6 +117,12 @@ class SceneBackend(Protocol):
         ``ScenesNotOffered`` when the item cannot take a scene."""
         ...
 
+    def preview_scene(
+        self, *, owner_id: uuid.UUID, item_id: uuid.UUID, prompt: str, event_id: uuid.UUID
+    ) -> SceneMade:
+        """Design and render a library asset without writing a draft."""
+        ...
+
     def make_scene(
         self, *, owner_id: uuid.UUID, item_id: uuid.UUID, spec: SceneSpec, event_id: uuid.UUID
     ) -> SceneMade:

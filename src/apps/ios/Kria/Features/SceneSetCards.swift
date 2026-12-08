@@ -7,7 +7,7 @@ struct SceneSetRow: View {
     let current: SceneSet
     let phase: AskPhase<String>
     @ObservedObject var coordinator: SceneSetCoordinator
-    let open: () -> Void
+    let open: (SceneSet.Scene) -> Void
     /// Brings the end of the chat into view, so the open prompt's Save sits above the keyboard and the composer.
     let revealEditor: () -> Void
 
@@ -403,7 +403,7 @@ private struct SceneEditorCard: View {
 private struct SceneStatusCard: View {
     let current: SceneSet
     @ObservedObject var coordinator: SceneSetCoordinator
-    let open: () -> Void
+    let open: (SceneSet.Scene) -> Void
 
     private var picked: [SceneSet.Scene] { current.picked }
     private var title: String {
@@ -538,7 +538,7 @@ private struct SceneProgressRow: View {
     let index: Int
     let canUndo: Bool
     @ObservedObject var coordinator: SceneSetCoordinator
-    let open: () -> Void
+    let open: (SceneSet.Scene) -> Void
     @State private var showsWords = false
 
     private var isRetrying: Bool { coordinator.isRetrying(set: setID, scene: scene.id) }
@@ -643,7 +643,7 @@ private struct SceneProgressRow: View {
                     SceneChangeMenu(title: scene.title, card: card, identifier: "scene-change-\(index)", coordinator: coordinator,
                                     showsWords: $showsWords)
                 }
-                Button("Open", action: open)
+                Button("Open") { open(scene) }
                     .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
                     .accessibilityIdentifier("scene-open-\(index)")
                 // After a change, Undo brings the earlier scene back; with none to take back it takes the scene out.

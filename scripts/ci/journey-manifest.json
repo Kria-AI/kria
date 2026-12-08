@@ -1247,6 +1247,8 @@
       "needs_native": false,
       "api_tests": "tests/routes/test_scene_set_backend.py tests/kria/test_scene_set_render_ready_postgres.py",
       "paths": [
+        "src/apps/api/app/services/scene_set_backend.py",
+        "src/apps/api/tests/routes/test_scene_set_backend.py",
         "scripts/kria/score_kri1723_scene_set.py",
         "src/apps/api/tests/fixtures/kria_replay/kri1723_scene_set/",
         "src/apps/api/tests/kria/scene_set_chain.py"
@@ -4622,6 +4624,7 @@
       "needs_native": true,
       "api_tests": "tests/routes/test_scene_thread_events.py",
       "xctests": [
+        "KriaUITests/OverlayChatUITests/testPreviewAnimatedOverlayBeforeAddingItInVisuals",
         "KriaTests/SceneSetTests/testDecodesTheServerShape",
         "KriaTests/SceneSetTests/testAnUnknownVersionPhaseOrRowStateDrawsNothing",
         "KriaTests/SceneSetTests/testAFailedRowThatMayHaveBeenPaidForCannotBeRetried",
@@ -4663,6 +4666,7 @@
         "src/apps/ios/Kria/Core/SceneSetThread.swift",
         "src/apps/ios/Kria/Core/SceneSetCoordinator.swift",
         "src/apps/ios/Kria/Features/SceneSetCards.swift",
+        "src/apps/ios/Kria/Features/VisualSceneSheet.swift",
         "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift",
         "src/apps/ios/Tests/KriaTests/SceneSetTests.swift",
         "src/apps/ios/Tests/KriaUITests/SceneChatUITests.swift"

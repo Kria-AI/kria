@@ -2089,6 +2089,11 @@
             "title": "Runtime Versions",
             "type": "array"
           },
+          "scene_previews": {
+            "default": false,
+            "title": "Scene Previews",
+            "type": "boolean"
+          },
           "scene_sets": {
             "default": false,
             "title": "Scene Sets",

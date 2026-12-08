@@ -162,6 +162,7 @@ enum EditorOpenIntent { case warm, open }
     /// KRI-1759: chat's "Let Kria decide" asks the editor for Add visual's "Let Kria choose". The panel clears it.
     let visualPanelDrafts = NativeEditorPanelDrafts()
     @Published var wantsKriaOverlayChoice = false
+    @Published var sceneToOpen: SceneSet.Scene?
     var reviewLibraryItemID: String?
     var hasReviewLibrarySelection: Bool { reviewLibraryIDs != nil && reviewLibraryItemID == visualItemID }
     @Published var reviewLibraryIDs: Set<String>? = nil
@@ -8230,30 +8231,80 @@ enum EditorOpenIntent { case warm, open }
         return elements.count + blocks.count
     }
 
+    private func sceneCard(_ asset: CreationVisual, at time: Double) throws -> EditorTimedEffect {
+        guard !isSaving, !isAddingVisual, canEdit(.mediaOverlays), asset.generatedScene == true,
+              asset.status == "ready", asset.kind == "video", let path = asset.gcsPath,
+              let length = asset.durationS, length.isFinite, length >= 0.3
+        else { throw APIError.invalidResponse }
+        guard let window = NativeVisualAuthoring.window(at: time, duration: duration, projection: timelineProjection,
+                                                         preferred: length, minimum: 0.3),
+              window.end - window.start >= length - 0.000_001,
+              !document.previewMediaOverlays.contains(where: { $0.startS < window.end && $0.endS > window.start })
+        else { throw ScenePreviewError.occupied }
+        let z = 1 + (document.mediaOverlays.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0)
+        return EditorTimedEffect(id: UUID().uuidString, startS: window.start, endS: window.end, kind: "video", raw: [
+            "kind": .string("video"), "src_gcs_path": .string(path), "clip_trim_start_s": .number(0),
+            "display_mode": .string("fullscreen"), "position": .string("custom"), "x_frac": .number(0.5),
+            "y_frac": .number(0.4), "scale": .number(0.35), "z": .number(z)])
+    }
+
+    private func prepareSceneSource(_ asset: CreationVisual) async throws {
+        guard let path = asset.gcsPath else { throw APIError.invalidResponse }
+        if cardMediaByPath[path] != nil { return }
+        guard let url = asset.originalMediaURL, let resolver = sourceResolver,
+              let scope = overlayPlanScope else { throw APIError.unsupported }
+        let revision = try overlayDocumentFingerprint()
+        isAddingVisual = true
+        defer { isAddingVisual = false }
+        var source = try await resolver.resolveMedia(id: asset.id, url: url,
+            generation: asset.sourceGeneration ?? document.revision.baseGeneration)
+        guard !Task.isCancelled, scope == overlayPlanScope,
+              try revision == overlayDocumentFingerprint() else { throw APIError.conflict }
+        source.preserveAlpha = path.hasSuffix(".scene-alpha.mp4")
+        cardMediaByPath[path] = source
+    }
+
+    func sceneAssetInLibrary(_ id: String) async throws -> CreationVisual {
+        while visualLibraryLoading { try await Task.sleep(for: .milliseconds(80)) }
+        if !visualLibrary.contains(where: { $0.id == id }) { await refreshVisualLibrary() }
+        try Task.checkCancellation()
+        guard let asset = visualLibrary.first(where: { $0.id == id && $0.generatedScene == true })
+        else { throw APIError.invalidResponse }
+        return asset
+    }
+
+    func buildScenePreview(_ asset: CreationVisual, at time: Double) async throws -> NativeScenePreview {
+        let card = try sceneCard(asset, at: time)
+        try await prepareSceneSource(asset)
+        let baseline = document
+        guard let scope = overlayPlanScope else { throw APIError.conflict }
+        var snapshot = baseline
+        snapshot.mediaOverlays.append(card)
+        let range = timelineProjection.projectBaseInterval(start: card.startS, end: card.endS)
+        let item = NativeEditorTimelineItem(selection: .init(kind: .mediaOverlay, id: card.id),
+            start: range.start, end: range.end, zIndex: Int(card.raw["z"]?.numberValue ?? 0), sourceIndex: baseline.mediaOverlays.count)
+        let composition = try await candidatePreview(snapshot, adding: item)
+        guard scope == overlayPlanScope else { throw APIError.conflict }
+        return NativeScenePreview(baseline: baseline, scope: scope, card: card, composition: composition, start: range.start, end: range.end)
+    }
+
+    func addScenePreview(_ preview: NativeScenePreview) throws {
+        guard preview.scope == overlayPlanScope, preview.baseline == document else { throw APIError.conflict }
+        try insertScene(preview.card)
+    }
+
+    private func insertScene(_ card: EditorTimedEffect) throws {
+        guard !isSaving, canEdit(.mediaOverlays), cardMediaByPath[Self.cardPath(card)] != nil,
+              transactDocument(sections: [.mediaOverlays], { $0.mediaOverlays.append(card) })
+        else { throw APIError.conflict }
+        select(.init(kind: .mediaOverlay, id: card.id))
+    }
+
     func reuseLibraryVisual(_ asset: CreationVisual, at time: Double) async throws {
         if asset.generatedScene == true {
-            // A reused scene is its own full-screen cutaway. It never inserts another pause in the take.
-            guard !isSaving, !isAddingVisual, canEdit(.mediaOverlays), asset.status == "ready", asset.kind == "video",
-                  let path = asset.gcsPath, let url = asset.originalMediaURL, let resolver = sourceResolver,
-                  let scope = overlayPlanScope, let length = asset.durationS,
-                  let w = NativeVisualAuthoring.window(at: time, duration: duration, projection: timelineProjection, preferred: length, minimum: 0.3),
-                  !document.previewMediaOverlays.contains(where: { $0.startS < w.end && $0.endS > w.start })
-            else { throw APIError.unsupported }
-            let revision = try overlayDocumentFingerprint()
-            isAddingVisual = true
-            defer { isAddingVisual = false }
-            let source = try await resolver.resolveMedia(id: asset.id, url: url, generation: document.revision.baseGeneration)
-            guard !Task.isCancelled, !isSaving, canEdit(.mediaOverlays), scope == overlayPlanScope,
-                  try revision == overlayDocumentFingerprint() else { throw APIError.conflict }
-            let id = UUID().uuidString
-            let z = 1 + (document.mediaOverlays.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0)
-            let card = EditorTimedEffect(id: id, startS: w.start, endS: w.end, kind: "video", raw: [
-                "kind": .string("video"), "src_gcs_path": .string(path), "clip_trim_start_s": .number(0),
-                "display_mode": .string("fullscreen"), "position": .string("custom"), "x_frac": .number(0.5),
-                "y_frac": .number(0.4), "scale": .number(0.35), "z": .number(z)])
-            cardMediaByPath[path] = source
-            transactDocument(section: .mediaOverlays) { $0.mediaOverlays.append(card) }
-            select(.init(kind: .mediaOverlay, id: id))
+            let card = try sceneCard(asset, at: time)
+            try await prepareSceneSource(asset)
+            try insertScene(card)
             return
         }
         guard !isSaving, !isAddingVisual, canAuthorVisuals,
@@ -13310,21 +13361,28 @@ extension NativeEditorSession {
 
     func buildMontageLayoutPreview(_ proposal: NativeMontageLayoutProposal) async throws -> NativeMontageLayoutPreview {
         let baseline = document
+        let photos = Set(baseline.clips.filter { isStillSlot($0) }.compactMap(\.id))
+        guard canEditSplitScreen, let candidate = proposal.candidate(in: baseline, photoSlots: photos) else {
+            throw RecipeError.invalidTimeline
+        }
+        let composition = try await candidatePreview(candidate.document)
+        return NativeMontageLayoutPreview(baseline: baseline, candidate: candidate, composition: composition)
+    }
+
+    private func candidatePreview(_ candidate: EditorDocument, adding item: NativeEditorTimelineItem? = nil) async throws -> LivePreviewComposition {
+        let baseline = document
         let sequence = sourcePreviewSequence
         let owner = api?.mediaLibraryOwner
         let branding = exportBranding
-        let photos = Set(baseline.clips.filter { isStillSlot($0) }.compactMap(\.id))
-        guard canEditSplitScreen, sourcePreviewState == .ready, sourcePreviewSettled, !isSaving, pendingText == nil,
-              let compiler = sourceCompiler, let sources = resolvedSources,
-              let candidate = proposal.candidate(in: baseline, photoSlots: photos) else {
-            throw RecipeError.invalidTimeline
-        }
+        guard sourcePreviewState == .ready, sourcePreviewSettled, !isSaving, pendingText == nil,
+              let compiler = sourceCompiler, let sources = resolvedSources else { throw RecipeError.invalidTimeline }
         pausePlayback()
-        var snapshot = candidate.document
+        var snapshot = candidate
         let projection = NativeEditorInteraction.timelineProjection(slots: snapshot.clips, carousel: snapshot.carouselMoment,
                                                                     splitSections: snapshot.splitScreenSections)
         let clips = projectedClips(snapshot, through: projection)
-        let items = timelineItems.filter { $0.kind != .clip }
+        var items = timelineItems.filter { $0.kind != .clip }
+        if let item { items.append(item) }
         var audio = try await preparePreviewAudio(document: snapshot, sequence: sequence)
         let songRemoved = userSongRemoved
         if songRemoved {
@@ -13332,6 +13390,7 @@ extension NativeEditorSession {
             snapshot.mix.removeValue(forKey: "original_level")
         }
         let media = try await preparePreviewMedia(document: snapshot, sequence: sequence)
+        if let item, media["overlay:" + item.id] == nil { throw APIError.invalidResponse }
         try Task.checkCancellation()
         guard document == baseline, owner == api?.mediaLibraryOwner, sequence == sourcePreviewSequence else {
             throw RecipeError.invalidTimeline
@@ -13347,7 +13406,7 @@ extension NativeEditorSession {
         guard document == baseline, owner == api?.mediaLibraryOwner, sequence == sourcePreviewSequence else {
             throw RecipeError.invalidTimeline
         }
-        return NativeMontageLayoutPreview(baseline: baseline, candidate: candidate, composition: composition)
+        return composition
     }
 
     @discardableResult func applyMontageLayout(_ preview: NativeMontageLayoutPreview, start: Double) -> Bool {

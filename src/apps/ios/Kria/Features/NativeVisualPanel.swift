@@ -16,7 +16,10 @@ struct NativeVisualPanel: View {
     @ObservedObject var panelDrafts: NativeEditorPanelDrafts
     var sceneSets: SceneSetCoordinator? = nil
     var chatRequest: [String: JSONValue]? = nil
-    var composeScene: (() -> Void)? = nil
+    @State private var sceneSheet: VisualSceneSheet.Target?
+    private var canCreateScene: Bool {
+        pictureCapabilities?.scenePreviews == true && session.canEdit(.mediaOverlays) && session.overlayPlanScope != nil
+    }
     var composePicture: (() -> Void)? = nil
     var onPlaced: (() -> Void)? = nil
     let onDone: () -> Void
@@ -257,7 +260,18 @@ struct NativeVisualPanel: View {
             if canCreatePicture {
                 Button("Picture") { createPicture() }
             }
-            if let composeScene { Button("Animated scene") { composeScene() } }
+            if canCreateScene { Button("Animated scene") { showScene() } }
+        }
+        .sheet(item: $sceneSheet) { target in
+            VisualSceneSheet(session: session, target: target) {
+                sceneSheet = nil
+                tab = .edit
+                onPlaced?()
+            }
+        }
+        .task(id: session.sceneToOpen) {
+            guard let scene = session.sceneToOpen else { return }
+            await openChatScene(scene)
         }
         .sheet(item: $newPicture) { draft in
             if let itemID = session.visualItemID {
@@ -468,6 +482,45 @@ struct NativeVisualPanel: View {
 
     private var canCreatePicture: Bool { session.canGenerateOverlayPlan || pictureCapabilities?.generatedImages == true }
 
+    private func showScene(_ assetID: String? = nil) {
+        guard let scope = session.overlayPlanScope, let item = session.visualItemID else { return }
+        session.pausePlayback()
+        inVideo = false
+        sceneSheet = .init(threadID: projectID, itemID: item, scope: scope, assetID: assetID,
+                           account: auth.localStorageIdentity, start: session.currentTime)
+    }
+
+    private func openChatScene(_ scene: SceneSet.Scene) async {
+        guard let scope = session.overlayPlanScope, let itemID = session.visualItemID else { return }
+        defer { if session.sceneToOpen == scene && !Task.isCancelled { session.sceneToOpen = nil } }
+        await session.synchronizePromptRevision()
+        guard !Task.isCancelled, session.overlayPlanScope == scope else { return }
+        if let placement = scene.placementID,
+           let item = session.timelineItems.first(where: { $0.id == placement }) {
+            session.select(item)
+            return
+        }
+        guard let operation = scene.operationID, let api = session.overlayGenerationAPI else {
+            session.visualError = String(localized: "This visual is unavailable.")
+            return
+        }
+        do {
+            let response = try await api.sceneAsset(itemID: itemID, operationID: operation)
+            guard let assetID = response.assetID, response.state == .ready else { throw APIError.invalidResponse }
+            _ = try await session.sceneAssetInLibrary(assetID)
+            guard session.overlayPlanScope == scope, !Task.isCancelled else { return }
+            if let existing = placedItems.first(where: { self.assetID($0) == assetID }) {
+                session.select(existing)
+            } else if session.canEdit(.mediaOverlays) {
+                showScene(assetID)
+            } else {
+                session.visualError = String(localized: "This visual is unavailable.")
+            }
+        } catch {
+            if !Task.isCancelled { session.visualError = String(localized: "Couldn’t open this visual. Try again.") }
+        }
+    }
+
     private func createPicture() {
         if let composePicture { composePicture(); return }
         if session.canGenerateOverlayPlan { showsGenerator = true; return }
@@ -487,10 +540,10 @@ struct NativeVisualPanel: View {
         NativeEditorDestinationRow(title: String(localized: "From Photos or Files"), identifier: "native-editor-import-visual") {
             importBaseline = Set(session.visualLibrary.map(\.id)); adding = false; showsImporter = true
         }.disabled(!session.canImportVisuals)
-        if canCreatePicture || composeScene != nil {
+        if canCreatePicture || canCreateScene {
             NativeEditorDestinationRow(title: String(localized: "Create with Kria"), identifier: "native-editor-generate-media") {
                 adding = false
-                if composeScene == nil { createPicture() } else { choosingCreation = true }
+                if canCreateScene { choosingCreation = true } else { createPicture() }
             }
         }
     }
@@ -567,6 +620,7 @@ struct NativeVisualPanel: View {
         VStack {
             let selected = picks.contains(asset.id)
             Button {
+                if asset.generatedScene == true { showScene(asset.id); return }
                 manualAssetID = nil
                 if selected { picks.remove(asset.id) } else { picks.insert(asset.id) }
                 placementError = nil
