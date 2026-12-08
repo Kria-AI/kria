@@ -181,8 +181,14 @@ def _photo_defaults(output, draft):
     ops = []
     for op in output.ops:
         if op.get("op") == "add_text" and not op.get("style_from"):
+            target = op.get("slide_id")
             cover = (
-                op.get("start_s") == draft.cover_index and op.get("end_s") == draft.cover_index + 1
+                target == draft.slides[draft.cover_index].id
+                if target
+                else (
+                    op.get("start_s") == draft.cover_index
+                    and op.get("end_s") == draft.cover_index + 1
+                )
             )
             look = Presentation(
                 style="headline" if cover else "detail", position="bottom", alignment="left"

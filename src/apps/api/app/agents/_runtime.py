@@ -517,6 +517,7 @@ class Agent(ABC, Generic[InputT, OutputT]):
 
     response_json: ClassVar[bool] = True
     max_output_tokens: ClassVar[int | None] = None
+    tool_price_version: ClassVar[str | None] = None
 
     def __init__(self, model_client: ModelClient) -> None:
         self.client = model_client
@@ -1002,6 +1003,7 @@ class Agent(ABC, Generic[InputT, OutputT]):
                         ),
                         model=model,
                         estimated_cost_usd=estimated_cost + self.spec.max_tool_cost_usd,
+                        price_version=self.tool_price_version if model == self.spec.model else None,
                         provider=provider,
                         ctx=ctx,
                         cached_behavior_available=bool(
@@ -1147,7 +1149,11 @@ class Agent(ABC, Generic[InputT, OutputT]):
                     ),
                 )
                 stats.settled_cost_usd += metered_cost
-                stats.price_version = stats.price_version or price_version_for_model(model)
+                stats.price_version = (
+                    stats.price_version
+                    or (self.tool_price_version if model == self.spec.model else None)
+                    or price_version_for_model(model)
+                )
 
             stats.tokens_in += inv.tokens_in
             stats.tokens_out += inv.tokens_out

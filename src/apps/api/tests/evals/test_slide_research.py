@@ -27,6 +27,7 @@ class _SliderReplay(ModelClient):
         self.approved = True
         self.calls = []
         self.models = []
+        self.reservations = []
         self.answer = {
             "lines": [
                 {
@@ -111,7 +112,9 @@ def _install_replay(monkeypatch, replay):
     from app.services.slide_post_search import SlideSearchClient
 
     monkeypatch.setattr(_model_client, "default_client", lambda: replay)
-    monkeypatch.setattr("app.services.ai_cost_control.reserve_paid_call", lambda request: None)
+    monkeypatch.setattr(
+        "app.services.ai_cost_control.reserve_paid_call", replay.reservations.append
+    )
     transport = SimpleNamespace(responses=SimpleNamespace(create=replay.search))
     monkeypatch.setattr(
         SlideSearchClient, "_get", lambda self: SimpleNamespace(with_options=lambda **kw: transport)
@@ -197,6 +200,12 @@ async def test_slider_research_stages_cited_text(monkeypatch, ask, topic, fact, 
     )
     assert result.outcome == "edited", result.reply
     assert len(replay.calls) == 4
+    assert [r.price_version for r in replay.reservations] == [
+        None,
+        "openai-sol-search-2026-12-08.v1",
+        None,
+        None,
+    ]
     if topic == "Truva":
         assert "Creator chat language: Turkish (tr)" in replay.calls[2]
     staged = SlidePostDraft.model_validate_json(result.draft.model_dump_json())

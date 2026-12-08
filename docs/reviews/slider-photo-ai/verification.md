@@ -14,6 +14,8 @@ key-order regression (KRI-1742) remains covered. No live request was resubmitted
 | A transient outage triggers endless polling | Exercise a confirmed failure on both providers, a rejection, and a successful Claude fallback. Only confirmed transient failures can use fallback. |
 | A delayed response causes another charge | Replay unknown outcomes and incomplete legacy records. Only two matching released attempts on the original legacy request can resolve that specific failure. |
 | Routing changes for video | Compare composition and chat on image-only and mixed drafts. |
+| Reordering changes the type size | Use the same targeted photo with its old and new positions. Both edits must have identical styling. |
+| Search charges affect other model calls | Only the public search request gets the tool tariff. Compare the ledger, review qualification and model comparison records for ordinary calls. |
 | A suggestion becomes an unwanted image | Reject negated requests, unknown sources and mismatched slide targets. Generation and placement require review. |
 | Font changes or voice switches erase user work | Exercise a font choice before typing, an existing post with stickers, undo, and an edited prompt with a sticker request. |
 
@@ -37,6 +39,9 @@ and local test fixtures are excluded from Git.
   between captions, faces and stickers. This comparison keeps some photos
   clear. The separate eleven-caption follow-up is covered by offline replay.
 - English, German and Turkish localization checks and the scan passed.
+- The first CI run exposed two regressions in cover sizing and pricing
+  records. After the fixes, all 104 tests in the eight affected modules below
+  passed locally, including the five cases that failed in CI.
 
 ### Repeatable checks
 
@@ -59,6 +64,12 @@ bash scripts/check-api.sh test \
   tests/routes/test_slide_post_ai_legacy_pending_postgres.py -q --tb=short --disable-warnings --timeout=180
 python3 scripts/ios/localization.py check
 python3 scripts/ios/localization.py scan
+bash scripts/check-api.sh test tests/evals/test_slide_research.py \
+  tests/routes/test_slide_post_stable_target_postgres.py \
+  tests/services/test_text_provider_ledger.py tests/agents/test_comparison_workflow.py \
+  tests/integration/test_intent_review_qualification_postgres.py \
+  tests/routes/test_slide_post_research_postgres.py tests/services/test_slider_photo_ai.py \
+  tests/services/test_ai_cost_control.py --timeout=180
 ```
 
 Build for testing on an iPhone simulator and run the KriaTests suites

@@ -97,6 +97,7 @@ class SlideSearchClient(OpenAITextClient):
 
 
 class SlideSearchAgent(GroundedResearchAgent):
+    tool_price_version = "openai-sol-search-2026-12-08.v1"
     spec = replace(
         GroundedResearchAgent.spec,
         model=SOL,
