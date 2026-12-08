@@ -10,6 +10,40 @@ from tests.services.test_slide_post_chat_edit import _asset, _by_id, _draft
 REQUEST = "Make coordinated watercolor pictures for slide 2 and slide 3."
 
 
+@pytest.mark.parametrize(
+    "message,allowed",
+    [
+        ("Suggest stickers that fit these photos.", True),
+        ("Generate stickers based on what fits.", True),
+        ("Bu fotoğraflara uygun çıkartmalar öner.", True),
+        ("Schlage passende Sticker für diese Fotos vor.", True),
+        ("Do not generate stickers.", False),
+        ("Suggest stickers for slide 1.", False),
+        ("Move the sticker to the left.", False),
+        ("Make the sticker smaller.", False),
+    ],
+)
+def test_sticker_ideas_are_bound_to_reviewable_photos(message, allowed):
+    from app.schemas.slide_picture_direction import parse_picture_direction
+
+    assets = [_asset(), _asset()]
+    draft = _draft(assets)
+    snapshot = build_slide_post_snapshot(draft, _by_id(assets), picture_direction_enabled=True)
+    raw = {
+        "request_quote": message,
+        "style": "Navy and yellow screenprint",
+        "slides": [{"slide_id": "s1", "subject": "A flying canary", "corner": "top_right"}],
+    }
+    direction = parse_picture_direction(raw, message, snapshot)
+    assert bool(direction) is allowed
+    if allowed:
+        assert direction.slides[0].corner == "top_right"
+        snapshot["slots"][1]["has_stickers"] = True
+        assert parse_picture_direction(raw, message, snapshot) is None
+        raw["slides"][0]["slide_id"] = "unknown"
+        assert parse_picture_direction(raw, message, snapshot) is None
+
+
 def parse(snapshot, *, request=REQUEST, style="Limited cobalt palette", ops=None):
     agent = EditCopilotAgent(ModelClient())
     document = EditCopilotInput(utterance=request, variant_snapshot=snapshot)

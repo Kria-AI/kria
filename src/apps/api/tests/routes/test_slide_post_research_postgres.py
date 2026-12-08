@@ -4,11 +4,9 @@ A reply alone isn't success. Check the stored slide identity and attribution bef
 and after a second, unrelated turn. Replay only provider transport and the broker.
 """
 
-from app.agents import _model_client
 from app.config import settings
 from app.schemas.slide_post import SlidePostDraft
-from app.services import researched_text
-from tests.evals.test_slide_research import _SliderReplay
+from tests.evals.test_slide_research import _install_replay, _SliderReplay
 from tests.routes.test_slide_post_ai_key_order_postgres import (  # noqa: F401
     _chat,
     _flags,
@@ -32,8 +30,7 @@ def test_research_survives_slider_request_delivery_and_save(client, photos_only,
         "The Moon's gravity contributes to the tides",
         "https://oceanservice.noaa.gov/replay",
     )
-    monkeypatch.setattr(_model_client, "default_client", lambda: replay)
-    monkeypatch.setattr(researched_text, "GroundedGeminiClient", lambda: replay)
+    _install_replay(monkeypatch, replay)
     original = _stored(photos_only)
     _, receipt = _chat(client, photos_only, replay.ask, expected_version=1)
     assert receipt["status"] == "completed"

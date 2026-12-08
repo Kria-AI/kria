@@ -191,7 +191,9 @@ async def test_proposal_uses_agent_cover_asset_when_client_slide_id_is_custom(
             )
 
     monkeypatch.setattr("app.agents._model_client.default_client", lambda: object())
-    monkeypatch.setattr("app.services.slide_post_compose.SlidePostComposerAgent", Agent)
+    monkeypatch.setattr(
+        "app.services.slide_post_compose.composer_agent", lambda client, data: Agent(client)
+    )
     result = await propose_slide_post_draft(
         item=_item(),
         assets=assets,

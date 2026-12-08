@@ -195,6 +195,10 @@ class TerminalError(AgentError):
     """Exhausted retries and fallbacks. Caller decides graceful degradation."""
 
 
+class ProviderRequestRejectedError(TerminalError):
+    """The provider returned a definitive non-retryable HTTP rejection."""
+
+
 class TerminalSchemaError(TerminalError):
     """Schema retries exhausted, distinct from provider/control-plane failures."""
 
@@ -336,6 +340,8 @@ class AgentSpec:
     schema_retry_limit: int = 1
     # Non-token provider tools (e.g. one grounded search prompt), reserved upfront.
     max_tool_cost_usd: float = 0.0
+    # Durable Slider requests can switch providers only after a confirmed transient failure.
+    fallback_on_terminal_error: bool = True
     # Opt-in only; never silently fall back to JSON-only when rejected.
     response_schema: dict[str, Any] | None = None
     # KRI-1037: a provider DEADLINE (not a transport error) is answered by a lighter call
@@ -782,6 +788,7 @@ class Agent(ABC, Generic[InputT, OutputT]):
                     continue
                 if (
                     next_model is not None
+                    and self.spec.fallback_on_terminal_error
                     and provider_of(next_model) != provider_of(model)
                     and self._has_lighter_rung_budget(ctx, required=False)
                 ):
