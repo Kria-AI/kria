@@ -90,6 +90,9 @@ struct NativeVideoPreview: View {
     /// session has no device-render identity to relink against, in which case
     /// the missing-originals state explains itself without offering the action.
     private let onFindOriginals: (() -> Void)?
+    private let onCorrectPreview: ((NativeEditorTool) -> Void)?
+    private let onReviewInChat: (() -> Void)?
+    @State private var slowPreview = false
     private let loadingProject: ProjectSummary?
     private let onAddClip: ((AddClipLaunch) -> Void)?
     /// Last time a drag or pinch changed on the canvas. A drag that also
@@ -145,11 +148,13 @@ struct NativeVideoPreview: View {
     @State private var textAlignmentHaptic = UISelectionFeedbackGenerator()
     @State private var splitPanelPick: NativeSplitPanelPick?
 
-    init(session: NativeEditorSession, loadingProject: ProjectSummary? = nil, onEmptyTap: (() -> Void)? = nil, onFindOriginals: (() -> Void)? = nil, onAddClip: ((AddClipLaunch) -> Void)? = nil) {
+    init(session: NativeEditorSession, loadingProject: ProjectSummary? = nil, onEmptyTap: (() -> Void)? = nil, onFindOriginals: (() -> Void)? = nil, onCorrectPreview: ((NativeEditorTool) -> Void)? = nil, onReviewInChat: (() -> Void)? = nil, onAddClip: ((AddClipLaunch) -> Void)? = nil) {
         self.session = session
         self.loadingProject = loadingProject
         self.onEmptyTap = onEmptyTap
         self.onFindOriginals = onFindOriginals
+        self.onCorrectPreview = onCorrectPreview
+        self.onReviewInChat = onReviewInChat
         self.onAddClip = onAddClip
         _clock = ObservedObject(wrappedValue: session.playbackClock)
     }
@@ -1047,6 +1052,30 @@ struct NativeVideoPreview: View {
         }
     }
 
+    @ViewBuilder private var previewRecoveryActions: some View {
+        if session.canUndo, !session.previewRecovery.canRebuild {
+            Button("Undo") { session.undo() }
+                .accessibilityIdentifier("native-editor-preview-undo")
+        }
+        switch session.previewRecovery {
+        case .retry, .refreshSources:
+            Button("Retry") { Task { await session.retryPreview() } }
+                .accessibilityIdentifier("native-editor-retry-source-preview")
+        case .updateApp:
+            Link("Update Kria", destination: KriaUpdateLink.destination)
+        case .editText, .editCaptions, .correctTimeline:
+            if session.previewRecovery == .editText, session.canEdit(.text), let onCorrectPreview {
+                Button("Edit text") { onCorrectPreview(.text) }
+            } else if session.previewRecovery != .correctTimeline, session.canEditCaptionMeta, let onCorrectPreview {
+                Button("Edit captions") { onCorrectPreview(.captions) }
+            } else if !session.canUndo, let onReviewInChat {
+                Button("Review in chat", action: onReviewInChat)
+            }
+        case .relink:
+            EmptyView()
+        }
+    }
+
     var body: some View {
         let displayTicket = session.admissiblePreviewDisplayTicket
         ZStack(alignment: .topLeading) {
@@ -1106,7 +1135,12 @@ struct NativeVideoPreview: View {
                                     .multilineTextAlignment(.center)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .accessibilityIdentifier("native-editor-previous-preview-status")
-                                if previous.status != .updating {
+                                if session.sourcePreviewState == .originalsUnavailable {
+                                    originalsUnavailableBody(textStyle: KriaFont.body(12))
+                                } else if case .failed(let message) = session.sourcePreviewState, !session.previewRecovery.canRebuild {
+                                    Text(message).font(KriaFont.body(12))
+                                    previewRecoveryActions
+                                } else if previous.status != .updating {
                                     Button("Retry preview") { Task { await session.retryPreview() } }
                                         .foregroundStyle(.white).frame(minHeight: 44)
                                         .accessibilityIdentifier("native-editor-previous-preview-retry")
@@ -1144,7 +1178,7 @@ struct NativeVideoPreview: View {
                     Text("Preview unavailable").font(KriaFont.body(14).weight(.semibold))
                     Text(message).font(KriaFont.body(12)).multilineTextAlignment(.center)
                         .padding(.horizontal, 16)
-                    Button("Retry") { Task { await session.retryPreview() } }
+                    previewRecoveryActions
                 }
                 .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if session.sourcePreviewState == .originalsUnavailable {
@@ -1371,11 +1405,8 @@ struct NativeVideoPreview: View {
                     if case .failed(let message) = session.sourcePreviewState {
                         Text(message)
                             .font(KriaFont.body(11))
-                        if session.fallbackOffersRetry {
-                            Button("Retry") { Task { await session.retryPreview() } }
-                                .accessibilityIdentifier("native-editor-retry-source-preview")
-                                .font(KriaFont.body(11).weight(.semibold))
-                        }
+                        previewRecoveryActions
+                            .font(KriaFont.body(12).weight(.semibold))
                     } else {
                         originalsUnavailableBody(textStyle: KriaFont.body(11), alignment: .leading)
                     }
@@ -1390,6 +1421,22 @@ struct NativeVideoPreview: View {
                 .accessibilityIdentifier("native-editor-preview-fallback")
             }
 
+        }
+        .overlay(alignment: .bottom) {
+            if slowPreview, session.sourcePreviewState == .preparing, !session.isShowingPreviousPreview {
+                Button("Retry preview") {
+                    slowPreview = false
+                    Task { await session.retryPreview() }
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(8)
+            }
+        }
+        .task(id: session.previewPreparationID) {
+            slowPreview = false
+            guard session.previewPreparationID != nil else { return }
+            try? await Task.sleep(for: session.retainedPreviewPreparationBound)
+            if !Task.isCancelled { slowPreview = true }
         }
         .aspectRatio(session.previewAspectRatio, contentMode: .fit)
         .frame(maxWidth: .infinity)

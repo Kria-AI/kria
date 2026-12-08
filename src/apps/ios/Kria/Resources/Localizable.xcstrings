@@ -45162,18 +45162,18 @@
         }
       }
     },
-    "This edit’s video can’t be previewed on iPhone yet." : {
+    "Kria couldn’t match the video to this edit. Retry to refresh the clips." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das Video dieses Edits lässt sich auf dem iPhone noch nicht in der Vorschau zeigen."
+            "value" : "Kria konnte diesem Schnitt kein Video zuordnen. Versuche es erneut, um die Clips zu aktualisieren."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu düzenlemenin videosu henüz iPhone’da önizlenemiyor."
+            "value" : "Kria bu düzenlemeyle eşleşen videoyu bulamadı. Klipleri yenilemek için tekrar dene."
           }
         }
       }
