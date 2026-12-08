@@ -13,7 +13,10 @@ releases stay in commit order.
 ### Uploaded source provenance
 
 The duplicate gate reads checkout's full commit output and Fastlane's actual
-binary-transfer confirmation from retained release logs. GitHub workflow
+binary-transfer confirmation from each attempt's original release job log. The
+formatted run log can stop at a long Xcode line before reaching Fastlane.
+Read the job log by its exact Actions job ID and use the runner's checkout
+and Fastlane command boundaries to identify the relevant output. GitHub workflow
 `headSha` identifies the workflow revision, which can differ from the dispatched
 `head_sha`; it is never used as binary provenance. The policy helper is loaded
 from the workflow revision so an older tested checkout need not contain it. A green workflow, skipped
@@ -31,6 +34,16 @@ while `gate` waited leaves `release` cancelled with no steps and no runner
 fields; it is excluded only when exactly one `gate` job in that attempt ended
 `cancelled`, `failure`, `skipped` or `timed_out`, because `release` cannot
 start without a successful gate.
+
+Fastlane reads the latest build number before it can upload. On an Apple
+server error (5xx) it retries only that read, up to three attempts with 5 and
+10 seconds between them. A failed lookup still fails the release. On later
+runs the verifier can establish that no upload started when one checkout,
+the action sequence, the complete matching failure summary and the runner's
+exit record all confirm the lane stopped at the lookup. This also covers
+older single-attempt lanes. A started upload without a receipt, conflicting
+evidence or a partial summary still blocks the next release. Never retry
+the distribution call after an uncertain response.
 
 A cancelled job with no steps is excluded only when the raw Actions job record
 also explicitly reports zero runner and runner-group IDs and empty assignment

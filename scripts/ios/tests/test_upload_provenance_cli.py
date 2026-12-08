@@ -51,14 +51,20 @@ class ProvenanceCLITests(unittest.TestCase):
         from pathlib import Path
         f = json.loads(Path(os.environ['FIXTURE']).read_text())
         a = sys.argv
-        if a[1] == 'api': print(json.dumps(f['raw_responses'][a[2]]))
+        if a[1] == 'api' and a[2].endswith('/logs'):
+            assert a[2].startswith('repos/fixture/repo/actions/jobs/')
+            job = int(a[2].split('/')[-2])
+            value = f['logs'][str(job - 100)]
+            if value is None: sys.exit('log not found')
+            print(value)
+        elif a[1] == 'api': print(json.dumps(f['raw_responses'][a[2]]))
         elif a[1:3] == ['run','list']: print(json.dumps(f['runs']))
-        elif '--log' in a: print(f['logs'][a[3]]) if f['logs'][a[3]] is not None else sys.exit('log not found: 22')
+        elif '--log' in a: sys.exit('formatted run logs can truncate at 64 KiB')
         elif f.get('cut_job') and a[3] == '2': print(json.dumps({'jobs':[f['cut_job']]}))
         elif f['jobless'] and a[3] == '2' and a[a.index('--attempt')+1] == str(f.get('empty_attempt',1)): print(json.dumps({'jobs':[]}))
         elif f.get('run2_jobs') and a[3] == '2': print(json.dumps({'jobs': f['run2_jobs']}))
         elif f['unallocated'] and a[3] == '2': print(json.dumps({'jobs':[{'databaseId':22,'name':'release','conclusion':'cancelled','completedAt':'2','steps':[]}]}))
-        else: print(json.dumps({'jobs': f.get('job_override') or [{'name':'release','conclusion': f.get('job_conclusion','success'),'completedAt':a[3], 'steps':f['steps']}]}))
+        else: print(json.dumps({'jobs': f.get('job_override') or [{'databaseId':100+int(a[3]),'name':'release','conclusion': f.get('job_conclusion','success'),'completedAt':a[3], 'steps':f['steps']}]}))
         """)
             )
             cli.chmod(0o755)
@@ -66,9 +72,12 @@ class ProvenanceCLITests(unittest.TestCase):
             def logs(sha):
                 return "\n".join(
                     [
-                        "release\tRun actions/checkout@v4\t2026-10-21T19:58:25Z [command]/usr/bin/git log -1 --format=%H",
-                        f"release\tRun actions/checkout@v4\t2026-10-21T19:58:26Z {sha}",
-                        "release\tUpload and distribute to external TestFlight\t2026-10-21T20:00:00Z [20:00:00]: Successfully uploaded the new binary to App Store Connect",
+                        "2026-10-21T19:58:24Z ##[group]Run actions/checkout@v4",
+                        "2026-10-21T19:58:25Z [command]/usr/bin/git log -1 --format=%H",
+                        f"2026-10-21T19:58:26Z {sha}",
+                        "2026-10-21T19:59:00Z " + "x" * 65710,
+                        "2026-10-21T19:59:59Z ##[group]Run BUNDLE_GEMFILE=fastlane/Gemfile bundle _2.7.2_ exec fastlane ios testflight",
+                        "2026-10-21T20:00:00Z [20:00:00]: Successfully uploaded the new binary to App Store Connect",
                     ]
                 )
 
