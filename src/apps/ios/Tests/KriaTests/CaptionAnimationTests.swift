@@ -608,17 +608,17 @@ import CoreImage
         session.beginDirectManipulation()
         for value in [0.4, 0.45, 0.5] {
             session.setCaptionGesturePosition(id: "cue-1", position: CGPoint(x: 0.5, y: value))
-            XCTAssertNil(session.captionGestureOfferID)
+            XCTAssertNil(session.gestureOffer?.id)
         }
         session.setCaptionGestureSize(id: "cue-1", size: 150)
         session.endDirectManipulation()
         // Released: this caption has the change, the others not yet; "all" is only offered.
-        XCTAssertEqual(session.captionGestureOfferID, "cue-1")
+        XCTAssertEqual(session.gestureOffer?.id, "cue-1")
         XCTAssertEqual(session.captionStyleSize(.line("cue-1")), 150)
         XCTAssertEqual(session.captionStyleSize(.line("cue-2")), 120)
         XCTAssertEqual(session.undoHistoryCount, undoBefore + 1)
-        session.finishCaptionGesture(applyToAll: true)
-        XCTAssertNil(session.captionGestureOfferID)
+        session.finishGestureOffer(applyToAll: true)
+        XCTAssertNil(session.gestureOffer?.id)
         XCTAssertEqual(session.captionStyleSize(.line("cue-1")), 150)
         XCTAssertEqual(session.captionStyleSize(.line("cue-2")), 150)
         XCTAssertEqual(session.undoHistoryCount, undoBefore + 1)
@@ -641,7 +641,7 @@ import CoreImage
         session.beginDirectManipulation()
         session.setCaptionGesturePosition(id: "cue-1", position: CGPoint(x: 0.5, y: 0.4))
         session.endDirectManipulation()
-        session.finishCaptionGesture(applyToAll: true)
+        session.finishGestureOffer(applyToAll: true)
         for id in ["cue-1", "cue-2"] {
             XCTAssertEqual(session.captionPosition(id: id), CGPoint(x: 0.5, y: 0.4))
             let cue = try XCTUnwrap(session.document.captionCues.first { $0.id == id })

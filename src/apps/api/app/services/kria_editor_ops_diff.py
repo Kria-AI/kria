@@ -921,7 +921,11 @@ def diff_compiled_state(
 
         entries.extend(
             _by_id_entries(
-                "visual_media", "picture", _visual_media_rows(job, variant), state.visual_blocks
+                "visual_media",
+                "picture",
+                _visual_media_rows(job, variant),
+                state.visual_blocks,
+                ignore=frozenset({"layout_edited"}),
             )
         )
     return EditorDiff(entries=tuple(entries), live_text_count=live_text, unavailable=failed)

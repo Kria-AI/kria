@@ -368,6 +368,7 @@ def test_visual_media_snapshot_exposes_only_safe_removable_media(monkeypatch):
             "start_s": 0.0,
             "end_s": 2.0,
             "origin": "user",
+            "display_mode": "fullscreen",
         }
     ]
     assert "users/" not in json.dumps(snapshot)

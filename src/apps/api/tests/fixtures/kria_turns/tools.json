@@ -3762,6 +3762,18 @@
               "title": "Kind",
               "type": "string"
             },
+            "layout_edited": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Layout Edited"
+            },
             "media_kind": {
               "enum": [
                 "image",

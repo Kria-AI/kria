@@ -8205,6 +8205,12 @@
             "title": "Kind",
             "type": "string"
           },
+          "layout_edited": {
+            "default": null,
+            "nullable": true,
+            "title": "Layout Edited",
+            "type": "boolean"
+          },
           "media_kind": {
             "enum": [
               "image",

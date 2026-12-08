@@ -2382,12 +2382,15 @@ def build_editor_snapshot(
             snapshot["editor_capabilities"] = advertised
             snapshot["captions"]["meta"]["animation_phases"] = caption_default_phases(variant)
     if "visual_media" in snapshot["allowed_op_families"]:
+        from app.agents.editor_ops_v2.visual_layout import placement_fields  # noqa: PLC0415
+
         snapshot["visual_media"] = [
             {
                 key: row[key]
                 for key in ("id", "media_kind", "start_s", "end_s", "origin")
                 if key in row
             }
+            | placement_fields(row)
             for row in _removable_visual_media(job, variant)
         ]
     from app.services.client_protocol import current_client_features
@@ -3483,6 +3486,7 @@ def _op_edit_visual_uses(state: _DraftState, op: dict[str, Any]) -> None:
             end = min(duration, at + new["end_s"] - new["start_s"])
             key = f"{state.base_generation}:{state.variant.get('variant_id')}:{new['id']}:{at:.6f}"
             new.update(id=str(uuid.uuid5(uuid.NAMESPACE_URL, key)), start_s=at, end_s=end)
+            new.pop("layout_edited", None)
             if not cards:
                 new["timing_mode"] = "manual"
             if any(row["id"] == new["id"] for row in lane):

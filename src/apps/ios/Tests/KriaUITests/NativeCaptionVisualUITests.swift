@@ -589,4 +589,99 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(app.buttons["visuals-add-sources"].exists || app.buttons["native-editor-import-visual"].waitForExistence(timeout: 5), "media category (the only device category) still renders")
         XCTAssertFalse(app.buttons["Transitions"].exists)
     }
+
+    // MARK: KRI-1784, one hand-placed picture places the rest
+
+    func testDraggingOnePictureOffersTheSamePlaceForAllAndOneUndoTakesItBack() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-picture-trio"]
+        app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launch()
+        let preview = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND value CONTAINS %@", "native-editor-preview", "pictures:"
+        )).firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 30))
+        func picture(_ id: String) -> XCUIElement { app.descendants(matching: .any)["native-editor-preview-visual_block-\(id)"].firstMatch }
+        XCTAssertTrue(picture("photo-a").waitForExistence(timeout: 10))
+        let original = pictureLayouts(preview)
+        XCTAssertEqual(original.count, 5)
+
+        dragPicture(picture("photo-a"), on: preview, to: CGVector(dx: 0.62, dy: 0.3))
+        let offer = app.buttons["Apply to all pictures"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 5))
+        let dragged = pictureLayouts(preview)
+        XCTAssertNotEqual(dragged["photo-a"], original["photo-a"])
+        XCTAssertTrue(dragged["photo-a"]!.hasSuffix("*"), "the picture she moved is marked")
+        for id in ["photo-b", "photo-c", "card-d", "photo-full"] { XCTAssertEqual(dragged[id], original[id], "the drag moves only its picture") }
+        // The button keeps a margin inside the picture, however narrow the preview is.
+        let video = app.descendants(matching: .any)["Video preview"].firstMatch.frame
+        XCTAssertGreaterThanOrEqual(offer.frame.minX, video.minX + 4)
+        XCTAssertLessThanOrEqual(app.buttons["Only this picture"].frame.maxX, video.maxX - 4)
+        keepPictureShot(app.screenshot(), as: "apply-to-all-pictures-offer")
+
+        offer.tap()
+        XCTAssertTrue(offer.waitForNonExistence(timeout: 5))
+        let applied = pictureLayouts(preview)
+        let placed = String(dragged["photo-a"]!.dropLast())
+        XCTAssertEqual(applied["photo-a"], dragged["photo-a"])
+        for id in ["photo-b", "photo-c", "card-d"] { XCTAssertEqual(applied[id], placed, "\(id) takes the place and size, without the hand-edit mark") }
+        XCTAssertEqual(applied["photo-full"], original["photo-full"], "a full-screen picture has no place to copy")
+        let source = picture("photo-a").frame
+        for id in ["photo-b", "photo-c"] {
+            XCTAssertEqual(picture(id).frame.midX, source.midX, accuracy: 1)
+            XCTAssertEqual(picture(id).frame.midY, source.midY, accuracy: 1)
+        }
+        // Two sizes before (0.24 and 0.4). Compared with each other: the dragged picture still shows its drop outline.
+        XCTAssertEqual(picture("photo-b").frame.width, picture("photo-c").frame.width, accuracy: 1)
+        keepPictureShot(app.screenshot(), as: "apply-to-all-pictures-applied")
+
+        app.buttons["native-editor-undo"].tap()
+        XCTAssertEqual(pictureLayouts(preview), original, "one Undo returns every picture")
+        XCTAssertFalse(offer.exists)
+    }
+
+    func testChoosingAnotherPictureDropsTheOfferAndMarksNothing() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-picture-trio"]
+        app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launch()
+        let preview = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND value CONTAINS %@", "native-editor-preview", "pictures:"
+        )).firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 30))
+        func picture(_ id: String) -> XCUIElement { app.descendants(matching: .any)["native-editor-preview-visual_block-\(id)"].firstMatch }
+        XCTAssertTrue(picture("photo-a").waitForExistence(timeout: 10))
+
+        dragPicture(picture("photo-a"), on: preview, to: CGVector(dx: 0.62, dy: 0.2))
+        let offer = app.buttons["Apply to all pictures"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 5))
+        let dragged = pictureLayouts(preview)
+        picture("photo-c").tap()
+        XCTAssertTrue(offer.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(pictureLayouts(preview), dragged, "looking at a picture is not moving it")
+    }
+
+    private func dragPicture(_ element: XCUIElement, on preview: XCUIElement, to destination: CGVector) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: preview.coordinate(withNormalizedOffset: destination),
+                   withVelocity: 100, thenHoldForDuration: 0.1)
+    }
+
+    private func pictureLayouts(_ preview: XCUIElement) -> [String: String] {
+        let value = preview.value as? String ?? ""
+        let rows = value.components(separatedBy: "pictures:").last?.components(separatedBy: ";").first ?? ""
+        return Dictionary(uniqueKeysWithValues: rows.components(separatedBy: "|").compactMap { row in
+            let parts = row.components(separatedBy: "=")
+            return parts.count == 2 ? (parts[0], parts[1]) : nil
+        })
+    }
+
+    private func keepPictureShot(_ screenshot: XCUIScreenshot, as name: String) {
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
 }

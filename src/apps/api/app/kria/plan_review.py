@@ -107,6 +107,7 @@ SECTION_OPS: dict[str, frozenset[str]] = {
             "set_overlay_display",
             "set_layer_order",
             "remove_visual_media",
+            "set_visual_media_layout",
             "reuse_visual",
             "animate_visuals",
             "crop_visual",
