@@ -1216,17 +1216,21 @@ def bind_editor_turn(
 def _opening_text_is_title(
     shape: AskShape, rows: Sequence[TextStyleRow], real: Sequence[DiffEntry]
 ) -> AskShape:
-    """KRI-1783: on a draft with no title row, "the title" is its opening text.
+    """KRI-1783: on a draft whose one text is not classified a title, "the title" is that text.
 
     ``classify`` never makes a text chat wrote (``kria-…``) a title, so "turn the title into an
-    intro style" that restyled the one opening text read "Nothing changed for this". Where no
-    row and no changed target is a title, a title ask is judged on the texts (never a label).
+    intro style" that restyled the one opening text read "Nothing changed for this". Only where
+    no row and no changed target is a title AND exactly one non-label text is live: with two,
+    a change to the other one must never read "Done" for "the title".
     """
-    if shape.target_group != "title" or not rows or any(row.kind == "title" for row in rows):
+    if shape.target_group != "title" or any(row.kind == "title" for row in rows):
+        return shape
+    texts = [row.id for row in rows if row.kind != "label"]
+    if len(texts) != 1:
         return shape
     if any(t.kind == "title" for e in real if e.lane == "text" for t in e.targets):
         return shape
-    return replace(shape, target_group="text")
+    return replace(shape, target_group="text", target_row_ids=frozenset(texts))
 
 
 def _rescue_lanes(req: BriefRequirement, shape: AskShape) -> frozenset[str]:

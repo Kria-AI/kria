@@ -103,3 +103,25 @@ def test_red_controls_still_read_couldnt(monkeypatch) -> None:
         (receipt,) = result.receipts.values()
         assert receipt.status == "not_possible", (case_id, result.reply)
         assert "Couldn't" in result.reply, result.reply
+
+
+def test_a_title_ask_on_two_untitled_texts_never_credits_the_other_one(monkeypatch) -> None:
+    # Red control for the title relaxation: with two chat-written texts, "the title" is not
+    # whichever one changed.
+    case = copy.deepcopy(_BY_ID["title-intro-style-en"])
+    rows = case["variant"]["text_elements"]
+    rows.append({**rows[0], "id": "kria-mid", "text": "Second synthetic line", "start_s": 5.0})
+    case["requirements"][0]["description"] = "make the title bigger"
+    case["ops"] = [
+        {
+            "op": "patch_text",
+            "selector": {"ids": ["kria-mid"]},
+            "target_ids": ["kria-mid"],
+            "expected_count": 1,
+            "patch": {"size_px": 160.0},
+        }
+    ]
+    result = run_case(case, monkeypatch)
+    (receipt,) = result.receipts.values()
+    assert receipt.status == "not_possible", result.reply
+    assert "Couldn't: make the title bigger" in result.reply, result.reply
