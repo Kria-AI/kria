@@ -584,7 +584,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     "playback_and_selection": _g(
         "not_an_edit",
-        "togglePlayback pausePlayback seek select selectClip selectSplitPanel cycleSelection "
+        "togglePlayback pausePlayback seek scrub finishScrubbing "
+        "select selectClip selectSplitPanel cycleSelection "
         "selectedObject inspectorSelection inspectorRoute previewSelectionBounds timelineTime "
         "timelineX "
         "beginTransaction endTransaction beginEditTransaction endEditTransaction "
@@ -596,7 +597,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "not_an_edit",
         "canEdit canEditCaptionAnimation canEditOperation capability capabilityReason "
         "operationCapability operationCapabilityReason readOnlyReason cropBlockedReason "
-        "cropSourceFrame clipOrderThumbnail speedBlockedReason sourceWindowBlockedReason "
+        "cropSourceFrame clipOrderThumbnail timelineContent "
+        "speedBlockedReason sourceWindowBlockedReason "
         "sourceWindowContext sourceWindowLength sourceWindowSlot sourceWindowExplainsOnTap "
         "effectiveSourceRate footageSourceURL footageTrimBlockedReason footageTrimContext "
         "isFootageTrimmed isTrimmableFootage "
