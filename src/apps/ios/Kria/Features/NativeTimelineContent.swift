@@ -43,12 +43,18 @@ struct NativeTimelineContent {
             let raw = session.visualRaw(item.selection)
             let compiled = clip.flatMap(segment)
             guard let url = session.footageSourceURL(for: item.selection) ?? compiled?.url else { return nil }
-            let start = raw?["trim_start_s"]?.numberValue ?? raw?["clip_trim_start_s"]?.numberValue
-                ?? raw?["source_start_s"]?.numberValue ?? compiled?.sourceStart ?? 0
-            let rate = raw?["playback_rate"]?.numberValue ?? compiled?.rate ?? 1
-            let end = raw?["trim_end_s"]?.numberValue ?? raw?["clip_trim_end_s"]?.numberValue
-                ?? raw?["source_duration_s"]?.numberValue
-            let span = end.map { max(0, $0 - start) } ?? compiled?.span ?? (item.end - item.start) * rate
+            func firstNumber(_ keys: String...) -> Double? {
+                for key in keys {
+                    if let value = raw?[key]?.numberValue { return value }
+                }
+                return nil
+            }
+            let sourceStart = firstNumber("trim_start_s", "clip_trim_start_s", "source_start_s")
+            let start: Double = sourceStart ?? compiled?.sourceStart ?? 0
+            let rate: Double = firstNumber("playback_rate") ?? compiled?.rate ?? 1
+            let end = firstNumber("trim_end_s", "clip_trim_end_s", "source_duration_s")
+            let defaultSpan = compiled?.span ?? (item.end - item.start) * rate
+            let span = end.map { max(0, $0 - start) } ?? defaultSpan
             return TimelineSourceWindow(url: url, start: item.start, end: item.end, sourceStart: start, span: span, rate: rate)
         }
         func renderedSegment(_ start: Double, _ end: Double) -> TimelineSourceWindow? {
