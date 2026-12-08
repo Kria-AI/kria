@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.186.0] - 2026-12-08
+
+### Fixed
+- Fix generated scene edits so matched visuals and overlay placement stay in place (KRI-1713) (#2726) <!-- release-pr: 2726 -->
+
 ## [0.91.185.0] - 2026-12-08
 
 ### Fixed
