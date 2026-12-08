@@ -281,12 +281,20 @@ import CoreImage
                     ])])
                 ])
             ], cuePhases: [nil, nil])
-            let renderedSize = try XCTUnwrap(layers[0].runs.first?.fontSize)
-            XCTAssertLessThanOrEqual(renderedSize, size, "A long line may shrink to stay on one row")
-            if size < 160 { XCTAssertEqual(renderedSize, size) }
-            XCTAssertEqual(layers[1].runs.first?.fontSize, 78)
-            XCTAssertEqual(layers[0].anchorY, 576, accuracy: 0.01)
-            XCTAssertEqual(layers[1].anchorY, 1152, accuracy: 0.01)
+            // KRI-1778: a line too wide for one row at its size is shown in one-row pieces at that size, not shrunk.
+            func pieces(_ cue: String) -> [PortableTextLayer] {
+                layers.filter { $0.id == "caption-\(cue)" || $0.id.hasPrefix("caption-\(cue)-") }
+            }
+            let first = pieces("cue-0"), second = pieces("cue-1")
+            XCTAssertEqual(first.map { $0.runs.map(\.text).joined(separator: " ") }.joined(separator: " "), "Line 0 words")
+            XCTAssertEqual(second.map { $0.runs.map(\.text).joined(separator: " ") }, ["Line 1 words"])
+            for layer in first {
+                XCTAssertEqual(layer.runs.first?.fontSize, size, "\(size): the chosen size reaches every piece")
+                XCTAssertEqual(Set(layer.runs.map(\.baselineY)).count, 1, "\(size): one row")
+                XCTAssertEqual(layer.anchorY, 576, accuracy: 0.01)
+            }
+            XCTAssertEqual(second.first?.runs.first?.fontSize, 78)
+            XCTAssertEqual(try XCTUnwrap(second.first?.anchorY), 1152, accuracy: 0.01)
         }
     }
 

@@ -1893,10 +1893,15 @@ enum CaptionGuides {
         let style: AuthoredTextLayout.Style
     }
 
-    /// The same word-boundary and font-fit rule used by the phone recipe compiler.
+    /// KRI-1778: a Talking caption cue shown one row at a time, exactly as the phone recipe compiler shows it in the
+    /// saved video (`phone_captions._fit_single_line_cues`): `CaptionLineFit.pieces` at the creator's size, in the
+    /// caption box kept inside the frame (`AuthoredTextFit.safeWidth`, the room from the anchor to the frame edge) and
+    /// clear of the Kria mark. Ordinary pieces keep the chosen size; only a word too wide on its own is drawn smaller.
+    /// A piece starts when its first word is spoken (a piece of one split word, at its share of that word's time);
+    /// without word times, or with times out of order, the cue's time is shared out by word.
     private static func captionParts(_ cue: EditorCaptionCue, start: Double, end: Double,
                                      style: AuthoredTextLayout.Style, font: URL, canvas: Canvas) throws -> [CaptionPart] {
-        var words = cue.text.split(whereSeparator: \.isWhitespace).map(String.init)
+        let words = cue.text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }
         var fitted = style
         let width = Double(canvas.width), height = Double(canvas.height)
@@ -1918,44 +1923,15 @@ enum CaptionGuides {
                 limit = min(limit, 2 * (x - left))
             }
         }
+        limit = min(limit, AuthoredTextFit.safeWidth(canvasWidth: width, xFraction: x / width, alignment: fitted.alignment.rawValue))
         limit = max(1, limit - 2 * stroke)
         fitted.xFraction = x / width
-        fitted.widthFraction = (limit + 2 * stroke) / width
-        let floor = min(fitted.size, 44)
-        func measure(_ words: [String], size: Double) throws -> Double {
-            try AuthoredTextLayout.lineWidth(words.joined(separator: " "), style: fitted, fontURL: font, size: size)
+        // The layout box never narrows below the engine's 0.2 floor (the server's `resolve_max_width_frac`); every
+        // piece already measures within `limit`, so the wider box never wraps it.
+        fitted.widthFraction = max(0.2, (limit + 2 * stroke) / width)
+        let pieces = try CaptionLineFit.pieces(words: words, size: fitted.size, limit: limit) { text, size in
+            try AuthoredTextLayout.lineWidth(text, style: fitted, fontURL: font, size: size)
         }
-        var groups: [[String]] = [], current: [String] = []
-        if try measure(words, size: floor) <= limit {
-            groups = [words]
-        } else {
-            for word in words {
-                if !current.isEmpty {
-                    if try measure(current + [word], size: floor) > limit {
-                        groups.append(current); current = []
-                    }
-                }
-                if try measure([word], size: floor) > limit {
-                    var fragments: [String] = [], fragment = ""
-                    for cluster in word {
-                        let candidate = fragment + String(cluster)
-                        if !fragment.isEmpty, try measure([candidate], size: floor) > limit {
-                            fragments.append(fragment)
-                            fragment = String(cluster)
-                        } else {
-                            fragment = candidate
-                        }
-                    }
-                    if !fragment.isEmpty { fragments.append(fragment) }
-                    groups.append(contentsOf: fragments.dropLast().map { [$0] })
-                    current = fragments.suffix(1).map { $0 }
-                } else {
-                    current.append(word)
-                }
-            }
-            if !current.isEmpty { groups.append(current) }
-        }
-        words = groups.flatMap { $0 }
         let values: [JSONValue]
         if case .array(let stored) = cue.raw["words"] { values = stored } else { values = [] }
         let rows = values.compactMap(\.objectValue)
@@ -1963,45 +1939,41 @@ enum CaptionGuides {
             $0.0["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) == $0.1
         }
         let sourceStart = cue.startS, sourceEnd = cue.endS
-        var boundaries: [Double] = [], offset = 0
-        for group in groups.dropLast() {
-            offset += group.count
-            if timed { boundaries.append(rows[offset]["start_s"]?.numberValue ?? sourceStart) }
+        func time(_ place: CaptionLineFit.Place, timed: Bool) -> Double {
+            guard place.word < words.count else { return sourceEnd }
+            let begin: Double, finish: Double
+            if timed {
+                begin = rows[place.word]["start_s"]?.numberValue ?? sourceStart
+                finish = rows[place.word]["end_s"]?.numberValue ?? begin
+            } else {
+                begin = sourceStart + (sourceEnd - sourceStart) * Double(place.word) / Double(words.count)
+                finish = sourceStart + (sourceEnd - sourceStart) * Double(place.word + 1) / Double(words.count)
+            }
+            return begin + (finish - begin) * place.share
         }
-        if timed {
-            let edges = [sourceStart] + boundaries + [sourceEnd]
-            timed = edges.allSatisfy(\.isFinite) && zip(edges, edges.dropFirst()).allSatisfy { $0.0 < $0.1 }
+        var bounds = [sourceStart] + pieces.dropFirst().map { time($0.start, timed: timed) } + [sourceEnd]
+        if timed && !(bounds.allSatisfy(\.isFinite) && zip(bounds, bounds.dropFirst()).allSatisfy { $0.0 < $0.1 }) {
+            timed = false
+            bounds = [sourceStart] + pieces.dropFirst().map { time($0.start, timed: false) } + [sourceEnd]
         }
         let scale = (end - start) / max(0.01, sourceEnd - sourceStart)
-        // All pieces of a cue use one size, so the line does not jump between sizes.
-        var size = fitted.size
-        var widest = try groups.map { try measure($0, size: size) }.max() ?? 0
-        while size > 24 && widest > limit {
-            size = max(24, min(size - 1, (size * limit / widest).rounded(.down)))
-            widest = try groups.map { try measure($0, size: size) }.max() ?? 0
-        }
-        var result: [CaptionPart] = [], cursor = 0
-        for group in groups {
-            let next = cursor + group.count
-            let first = cursor == 0 ? sourceStart : (timed ? rows[cursor]["start_s"]?.numberValue ?? sourceStart : sourceStart + (sourceEnd - sourceStart) * Double(cursor) / Double(words.count))
-            let last = next == words.count ? sourceEnd : (timed ? rows[next]["start_s"]?.numberValue ?? sourceEnd : sourceStart + (sourceEnd - sourceStart) * Double(next) / Double(words.count))
+        return pieces.enumerated().map { number, piece in
+            let first = bounds[number], last = bounds[number + 1]
             var part = cue
-            part.text = group.joined(separator: " "); part.startS = first; part.endS = last
-            if groups.count > 1 {
-                if timed { part.raw["words"] = .array(Array(values[cursor..<next])) }
-                else if !values.isEmpty {
-                    part.raw["words"] = .array(group.enumerated().map { index, word in .object([
-                        "text": .string(word), "start_s": .number(first + (last - first) * Double(index) / Double(group.count)),
-                        "end_s": .number(first + (last - first) * Double(index + 1) / Double(group.count))]) })
-                }
+            part.text = piece.text; part.startS = first; part.endS = last
+            if timed && piece.isWholeWords {
+                if pieces.count > 1 { part.raw["words"] = .array(rows[piece.start.word..<piece.end.word].map(JSONValue.object)) }
+            } else if pieces.count > 1 && !values.isEmpty {
+                let shown = piece.text.split(whereSeparator: \.isWhitespace).map(String.init)
+                part.raw["words"] = .array(shown.enumerated().map { index, word in .object([
+                    "text": .string(word), "start_s": .number(first + (last - first) * Double(index) / Double(shown.count)),
+                    "end_s": .number(first + (last - first) * Double(index + 1) / Double(shown.count))]) })
             }
             var partStyle = fitted
-            partStyle.size = size
-            result.append(CaptionPart(cue: part, start: start + (first - sourceStart) * scale,
-                                      end: start + (last - sourceStart) * scale, style: partStyle))
-            cursor = next
+            partStyle.size = piece.size
+            return CaptionPart(cue: part, start: start + (first - sourceStart) * scale,
+                               end: start + (last - sourceStart) * scale, style: partStyle)
         }
-        return result
     }
 
     /// KRI-1501: the translated line for one cue: one row in plain fill + stroke (no shadow, the spoken stroke colour),

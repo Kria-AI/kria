@@ -3032,9 +3032,21 @@ def _run_generative_job_impl(
                         else "subtitled",
                         "phone_dispatch",
                     )
-                    _run_phone_subtitled_job(
-                        job_id, phone_snapshot, candidates, ownership_epoch=ownership_epoch
+                    from app.pipeline.phone_captions import (  # noqa: PLC0415
+                        caption_preview_build,
                     )
+                    from app.services.phone_rollout import (  # noqa: PLC0415
+                        stamped_client_protocol,
+                    )
+
+                    # KRI-1778: captions are grouped as the approving build previews them.
+                    with caption_preview_build(
+                        stamped_client_protocol(candidates.get("creator_client_protocol")),
+                        candidates.get("creator_client_features"),
+                    ):
+                        _run_phone_subtitled_job(
+                            job_id, phone_snapshot, candidates, ownership_epoch=ownership_epoch
+                        )
                 elif declared_format in NARRATED_EDIT_FORMATS and has_voiceover_candidate:
                     _shadow_route(
                         job_id, phone_snapshot, candidates, "phone", "narrated", "phone_dispatch"
