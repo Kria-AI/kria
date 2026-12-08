@@ -1612,7 +1612,11 @@ enum NativeEditorUITestCommitTransport {
             }
             if let reply = IntroStylesUITestFixture.respond(request) {
                 let http = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
-                deliver(http, body: reply.data)
+                // KRI-1787: the route's network and server time (`KRIA_EDITOR_INTRO_STYLES_LATENCY_MS`, default none).
+                let latency = IntroStylesUITestFixture.latency
+                guard latency > 0 else { deliver(http, body: reply.data); return }
+                let data = reply.data
+                DispatchQueue.global().asyncAfter(deadline: .now() + latency) { [weak self] in self?.deliver(http, body: data) }
                 return
             }
             let splitImport = ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-split-import")

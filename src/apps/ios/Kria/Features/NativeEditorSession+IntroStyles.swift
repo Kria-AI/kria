@@ -68,7 +68,7 @@ extension NativeEditorSession {
         introStylesLoadContext = context
         introStylesState = .loading
         do {
-            let response = try await transport(request)
+            let response = try await Perf.measureAsync("introStyles.fetch") { try await transport(request) }
             guard introStylesLoadContext == context, introStylesContext() == context else { return }
             switch IntroStylesOffer.parse(response.json) {
             case .offer(let offer):

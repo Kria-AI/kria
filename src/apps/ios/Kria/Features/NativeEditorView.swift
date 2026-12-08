@@ -1009,6 +1009,8 @@ struct NativeEditorView: View {
     /// KRI-1633: "Try intro styles". Leaves the new-text draft (as opening a text row does) so the swap is its own undo step.
     private func openIntroStyles() {
         guard session.canOfferIntroStyles else { return }
+        // KRI-1787: tap to the panel's first frame, to the first look she can pick, and to every tile drawn.
+        NativeIntroStylesPanel.beginOpenIntervals()
         session.cancelTextCreation()
         withAnimation(shouldReduceMotion ? nil : KriaMotion.panel) {
             panelExpansion = max(panelExpansion, 0.55)

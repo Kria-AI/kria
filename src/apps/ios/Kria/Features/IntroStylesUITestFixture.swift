@@ -19,6 +19,9 @@ enum IntroStylesUITestFixture {
 
     static var isEnabled: Bool { args.contains("-ui-testing-editor-intro-styles") && env["KRIA_EDITOR_INTRO_STYLES"] == "1" }
 
+    /// KRI-1787: how long the route takes to answer (network plus server work), `KRIA_EDITOR_INTRO_STYLES_LATENCY_MS`.
+    static var latency: TimeInterval { (Double(env["KRIA_EDITOR_INTRO_STYLES_LATENCY_MS"] ?? "") ?? 0) / 1000 }
+
     /// The suffix of the `editor_*` / `offer_*` blocks this launch uses.
     static var block: String {
         if args.contains("-ui-testing-editor-intro-styles-tr") { return "montage_tr" }

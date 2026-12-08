@@ -10,6 +10,23 @@ struct NativeIntroStylesPanel: View {
     @Environment(\.nativeEditorConnectedPanel) private var connected
 
     static let tile = CGSize(width: 108, height: 192)
+    /// The tiles whose still is drawn (or that have none to draw), for `introStyles.toAllPreviews`.
+    @State private var drawn: Set<String> = []
+
+    /// KRI-1787 intervals (`Perf`, read by `PerfUITests.testIntroStyles*` and `bench-device.sh`): from the tap on "Try
+    /// intro styles" to the panel's first frame, to the first frame with a look she can pick, and to every tile drawn.
+    static func beginOpenIntervals() {
+        Perf.begin("introStyles.toFirstFrame")
+        Perf.begin("introStyles.toFirstStyle")
+        Perf.begin("introStyles.toAllPreviews")
+    }
+
+    /// The panel closed before a milestone was reached: that open measured nothing more.
+    static func abandonOpenIntervals() {
+        Perf.abandon("introStyles.toFirstFrame")
+        Perf.abandon("introStyles.toFirstStyle")
+        Perf.abandon("introStyles.toAllPreviews")
+    }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -39,6 +56,8 @@ struct NativeIntroStylesPanel: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("native-editor-intro-styles-panel")
         .task(id: session.introStylesContext()) { await session.loadIntroStyles() }
+        .onAppear { Perf.endOpenOnNextFrame("introStyles.toFirstFrame") }
+        .onDisappear { Self.abandonOpenIntervals() }
     }
 
     @ViewBuilder private var content: some View {
@@ -100,7 +119,8 @@ struct NativeIntroStylesPanel: View {
             HStack(alignment: .top, spacing: 10) {
                 ForEach(Array(options.enumerated()), id: \.element.key) { index, option in
                     IntroStyleTile(option: option, name: IntroStyleLabels.name(forKey: option.key, position: index + 1),
-                                   selected: selected == option.key, projectID: projectID) {
+                                   selected: selected == option.key, projectID: projectID,
+                                   onDrawn: { drew(option.key, of: options) }) {
                         session.applyIntroStyle(option)
                     }
                     .disabled(!enabled)
@@ -109,6 +129,14 @@ struct NativeIntroStylesPanel: View {
             .padding(.top, 8)
         }
         .accessibilityIdentifier("intro-styles-strip")
+        .onAppear { Perf.endOpenOnNextFrame("introStyles.toFirstStyle") }
+    }
+}
+
+extension NativeIntroStylesPanel {
+    fileprivate func drew(_ key: String, of options: [IntroStylesOffer.Option]) {
+        drawn.insert(key)
+        if options.allSatisfy({ drawn.contains($0.key) }) { Perf.endOpenOnNextFrame("introStyles.toAllPreviews") }
     }
 }
 
@@ -119,6 +147,7 @@ private struct IntroStyleTile: View {
     let name: String
     let selected: Bool
     let projectID: UUID?
+    let onDrawn: () -> Void
     let select: () -> Void
     @State private var rendered: DesignPreviewRenderer.Rendered?
     @State private var finished = false
@@ -157,9 +186,12 @@ private struct IntroStyleTile: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("intro-style-option-\(option.key)")
         .task(id: option.key) {
-            guard let preview = option.preview else { finished = true; return }
-            rendered = await DesignPreviewRenderer.render(preview, projectID: projectID, cards: option.previewCards)
+            guard let preview = option.preview else { finished = true; onDrawn(); return }
+            rendered = await Perf.measureAsync("introStyles.preview", option.key) {
+                await DesignPreviewRenderer.render(preview, projectID: projectID, cards: option.previewCards)
+            }
             finished = true
+            onDrawn()
         }
     }
 
