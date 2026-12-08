@@ -46,6 +46,42 @@ def command(*args):
         time.sleep(5 * attempt)
 
 
+def failed_build_lookup(lines):
+    """Match a complete Fastlane lane that ended in the read before distribution."""
+    events = []
+    for line in lines:
+        message = re.sub(r"^\[\d{2}:\d{2}:\d{2}\]: ", "", line)
+        if match := re.fullmatch(r"--- Step: (.+) ---", message):
+            events.append(("step", match[1]))
+        elif re.fullmatch(r"\|\s*fastlane summary\s*\|", line):
+            events.append("summary")
+        elif match := re.fullmatch(r"\|\s*(\d+|💥)\s*\|\s*([^|]+?)\s*\|\s*\d+\s*\|", line):
+            events.append(match.groups())
+        elif message == "fastlane finished with errors":
+            events.append("failed")
+        elif line == "##[error]Process completed with exit code 1.":
+            events.append("exit")
+        elif "upload_to_testflight" in line or "Uploading binary" in line:
+            return False
+
+    # Require both the action starts and the terminal summary. A missing
+    # transfer receipt alone cannot distinguish a failed lookup from a lost ack.
+    for reads in (1, 2, 3):
+        if events == [
+            ("step", "default_platform"),
+            ("step", "app_store_connect_api_key"),
+            *([("step", "app_store_build_number")] * reads),
+            "summary",
+            ("1", "default_platform"),
+            ("2", "app_store_connect_api_key"),
+            *([("💥", "app_store_build_number")] * reads),
+            "failed",
+            "exit",
+        ]:
+            return True
+    return False
+
+
 def uploaded_source(attempt, log):
     steps = {step["name"]: step["conclusion"] for step in attempt["steps"]}
     if steps.get(UPLOAD) == "skipped":
@@ -55,6 +91,7 @@ def uploaded_source(attempt, log):
     if steps.get(ARCHIVE) != "success":
         raise ProvenanceError(f"Run {attempt['id']}: upload without a verified archive")
     checkout = set()
+    upload_lines = []
     transferred = False
     duplicate = False
     previous_step = previous_body = runner_step = ""
@@ -87,6 +124,7 @@ def uploaded_source(attempt, log):
         ):
             checkout.add(body)
         if step == UPLOAD:
+            upload_lines.append(body)
             transferred |= bool(
                 re.fullmatch(
                     r"\[\d{2}:\d{2}:\d{2}\]: Successfully uploaded the new binary to App Store Connect",
@@ -101,6 +139,15 @@ def uploaded_source(attempt, log):
             )
         previous_step, previous_body = step, body
     if duplicate and not transferred and steps[UPLOAD] == "success":
+        return None
+    if (
+        steps[UPLOAD] == "failure"
+        and len(steps) == len(attempt["steps"])
+        and len(checkout) == 1
+        and not transferred
+        and not duplicate
+        and failed_build_lookup(upload_lines)
+    ):
         return None
     if not transferred or duplicate or len(checkout) != 1:
         raise ProvenanceError(

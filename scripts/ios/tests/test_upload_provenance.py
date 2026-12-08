@@ -73,6 +73,50 @@ class ProvenanceReadRetryTests(unittest.TestCase):
 
 
 class ProvenanceTests(unittest.TestCase):
+    def test_failed_read_is_not_an_upload_only_with_complete_fastlane_evidence(self):
+        failed = attempt(2, "b", upload="failure")
+        prefix = f"release\t{p.UPLOAD}\t2026-12-08T15:03:02Z "
+
+        def evidence(reads=1):
+            actions = ["default_platform", "app_store_connect_api_key"] + [
+                "app_store_build_number"
+            ] * reads
+            lines = [
+                *(f"[15:02:47]: --- Step: {name} ---" for name in actions),
+                "[15:03:02]: Server error got 500",
+                "| fastlane summary |",
+                "| 1 | default_platform | 0 |",
+                "| 2 | app_store_connect_api_key | 0 |",
+                *(["| 💥 | \x1b[31mapp_store_build_number\x1b[0m | 15 |"] * reads),
+                "[15:03:02]: fastlane finished with errors",
+                "##[error]Process completed with exit code 1.",
+            ]
+            return log(uploaded=False) + "\n" + "\n".join(prefix + line for line in lines)
+
+        for reads in (1, 3):
+            history = {1: log(), 2: evidence(reads)}
+            self.assertEqual(p.latest_source([attempt(1, "a"), failed], history.get), OLD)
+        proof = evidence()
+        for bad in (
+            proof.split("\n", 2)[2],
+            proof.rsplit("\n", 1)[0],
+            proof.replace("💥", "3"),
+            proof.replace("fastlane finished with errors", "finished"),
+            proof.replace("fastlane summary", "summary"),
+            proof.replace("app_store_build_number ---", "upload_to_testflight ---"),
+            proof + "\n" + prefix + "[15:03:02]: --- Step: upload_to_testflight ---",
+            proof + "\n" + prefix + "| 4 | upload_to_testflight | 10 |",
+            proof + "\n" + log(HEAD, uploaded=False),
+            proof + "\n" + proof,
+        ):
+            with self.subTest(bad=bad), self.assertRaises(p.ProvenanceError):
+                p.uploaded_source(failed, bad)
+        for outcome in ("success", "cancelled", "timed_out"):
+            with self.assertRaises(p.ProvenanceError):
+                p.uploaded_source(attempt(2, "b", upload=outcome), proof)
+        # A transfer receipt still protects the checked-out source.
+        self.assertEqual(p.uploaded_source(failed, proof + "\n" + log()), OLD)
+
     def test_reruns_preserve_previous_attempts_including_current_run(self):
         runs = [
             {"databaseId": 1, "status": "completed", "attempt": 2},

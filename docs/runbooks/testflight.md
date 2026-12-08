@@ -32,6 +32,16 @@ fields; it is excluded only when exactly one `gate` job in that attempt ended
 `cancelled`, `failure`, `skipped` or `timed_out`, because `release` cannot
 start without a successful gate.
 
+Fastlane reads the latest build number before it can upload. On an Apple
+server error (5xx) it retries only that read, up to three attempts with 5 and
+10 seconds between them. A failed lookup still fails the release. On later
+runs the verifier can establish that no upload started when one checkout,
+the action sequence, the complete matching failure summary and the runner's
+exit record all confirm the lane stopped at the lookup. This also covers
+older single-attempt lanes. A started upload without a receipt, conflicting
+evidence or a partial summary still blocks the next release. Never retry
+the distribution call after an uncertain response.
+
 A cancelled job with no steps is excluded only when the raw Actions job record
 also explicitly reports zero runner and runner-group IDs and empty assignment
 names. Missing assignment fields stay unknown. This uses existing `actions: read`
