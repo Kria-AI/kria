@@ -275,3 +275,55 @@ def test_frequent_is_the_automatic_phone_default(monkeypatch):
         explicit = {"requested": {}, "preferences": {}}
         apply_looks(explicit, dict(strategy, caption_style=key))
         assert "caption_placement" not in explicit
+
+
+@pytest.mark.parametrize("rhythm", ["alternating", "steady", "frequent"])
+def test_mixed_voiceover_saves_sequential_pieces_at_the_chosen_size(rhythm):
+    from app.pipeline.phone_captions import caption_preview_build
+    from app.services.client_protocol import CAPTION_PIECES_FEATURE, CAPTION_PIECES_PROTOCOL
+
+    text = "Take a long walk along the water this evening"
+    cue = {"id": "normal", "text": text, "start_s": 0, "end_s": 4}
+    look = caption_look_from_variant(
+        {
+            "caption_size_px": 88,
+            "caption_editor_style": {
+                "rhythm": rhythm,
+                "max_width_frac": 0.56,
+                "highlight_spoken_word": False,
+            },
+        }
+    )
+    with caption_preview_build(CAPTION_PIECES_PROTOCOL, [CAPTION_PIECES_FEATURE]):
+        layers = compile_caption_layers([cue], look=look, canvas_width=1080, canvas_height=1920)
+    assert len(layers) >= 2
+    assert all(len({r.baseline_y for r in layer.runs}) == 1 for layer in layers)
+    assert all(a.end <= b.start for a, b in zip(layers, layers[1:]))
+    assert " ".join(r.text for layer in layers for r in layer.runs).split() == text.split()
+
+
+def test_saved_mixed_stack_crossing_the_normal_lane_displays_sequentially():
+    from app.pipeline.phone_captions import caption_preview_build
+    from app.services.client_protocol import CAPTION_PIECES_FEATURE, CAPTION_PIECES_PROTOCOL
+
+    cues = [
+        dict(id="a", text="This", start_s=0, end_s=0.5),
+        dict(id="b", text="park", start_s=0.5, end_s=1),
+    ]
+    spots = {
+        key: dict(scatter_group="a", position_x_frac=0.5, position_y_frac=y, size_px=70)
+        for key, y in (("a", 0.68), ("b", 0.76))
+    }
+    with caption_preview_build(CAPTION_PIECES_PROTOCOL, [CAPTION_PIECES_FEATURE]):
+        for lane, expected_end in ((0.72, 0.5), (0.3, 1.0)):
+            look = caption_look_from_variant(
+                {
+                    "caption_editor_style": {
+                        "rhythm": "frequent",
+                        "position_y_frac": lane,
+                        "line_overrides": spots,
+                    }
+                }
+            )
+            layers = compile_caption_layers(cues, look=look, **KWARGS)
+            assert layers[0].end == expected_end

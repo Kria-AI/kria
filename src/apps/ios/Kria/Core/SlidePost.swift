@@ -325,6 +325,15 @@ struct SlideResearchSource: Identifiable {
 }
 
 extension SlidePostDraft {
+    mutating func applyPostFont(_ family: String) {
+        for index in slides.indices {
+            guard var edits = slides[index].edits, !edits.effectiveTexts.isEmpty else { continue }
+            var lines = edits.effectiveTexts
+            for i in lines.indices { lines[i].fontFamily = family }
+            edits.setTexts(lines)
+            slides[index].edits = edits
+        }
+    }
     var researchSources: [SlideResearchSource] {
         slides.flatMap { slide in
             (slide.edits?.effectiveTexts ?? []).compactMap { text -> SlideResearchSource? in
@@ -638,17 +647,22 @@ struct SlidePostChatTurn: Codable, Equatable, Sendable {
 }
 
 struct SlidePostPictureDirection: Codable, Equatable, Sendable {
+    enum Corner: String, Codable, Sendable {
+        case topLeft = "top_left", topRight = "top_right", bottomLeft = "bottom_left", bottomRight = "bottom_right"
+    }
+
     struct Target: Codable, Equatable, Identifiable, Sendable {
         let slideID: String
         let sourceAssetID: String
         let subject: String
+        var corner: Corner? = nil
         var id: String { slideID }
         func matches(_ slide: SlidePostSlide) -> Bool {
             slide.id == slideID && slide.assetID.caseInsensitiveCompare(sourceAssetID) == .orderedSame
         }
 
         enum CodingKeys: String, CodingKey {
-            case slideID = "slide_id", sourceAssetID = "source_asset_id", subject
+            case slideID = "slide_id", sourceAssetID = "source_asset_id", subject, corner
         }
     }
 
@@ -692,6 +706,7 @@ struct SlidePostChatEditRequest: Encodable, Sendable {
 struct SlidePostChatEditResponse: Decodable, Equatable, Sendable {
     enum Outcome: String, Decodable, Sendable { case edited, clarification, unsupported, noEffect = "no_effect", failed }
     let outcome: Outcome
+    var retryable = false
     let reply: String
     let draft: SlidePostDraft?
     let baseVersion: Int
@@ -699,12 +714,13 @@ struct SlidePostChatEditResponse: Decodable, Equatable, Sendable {
     var suggestions: [String] = []
     var pictureDirection: SlidePostPictureDirection?
     enum CodingKeys: String, CodingKey {
-        case outcome, reply, draft, changes, suggestions
+        case outcome, reply, draft, changes, suggestions, retryable
         case baseVersion = "base_version", pictureDirection = "picture_direction"
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         outcome = try c.decode(Outcome.self, forKey: .outcome); reply = try c.decode(String.self, forKey: .reply)
+        retryable = try c.decodeIfPresent(Bool.self, forKey: .retryable) ?? false
         draft = try c.decodeIfPresent(SlidePostDraft.self, forKey: .draft); baseVersion = try c.decode(Int.self, forKey: .baseVersion)
         changes = try c.decodeIfPresent([String].self, forKey: .changes) ?? []
         suggestions = try c.decodeIfPresent([String].self, forKey: .suggestions) ?? []
@@ -724,6 +740,7 @@ struct SlidePostChatMessage: Codable, Equatable, Identifiable, Sendable {
     var changes: [String] = []
     /// Set on a failed send: the message to resend with Retry.
     var retryText: String? = nil
+    var failedOperationID: UUID?
     /// Completed provider-marked summaries are part of the local transcript;
     /// streaming and failed attempts are deliberately never persisted.
     var thoughts: [KriaThoughtSummary] = []
@@ -739,7 +756,7 @@ struct SlidePostChatMessage: Codable, Equatable, Identifiable, Sendable {
         if text.range(of: #"^\d+ photos? (has|have) no location\.?$"#, options: .regularExpression) != nil { return true }
         return text.hasPrefix("Animation and spacing aren't available on slides")
     }
-    enum CodingKeys: String, CodingKey { case id, role, text, changes, retryText, thoughts, pictureDirection }
+    enum CodingKeys: String, CodingKey { case id, role, text, changes, retryText, failedOperationID, thoughts, pictureDirection }
     init(id: UUID = UUID(), role: String, text: String, changes: [String] = [], retryText: String? = nil, thoughts: [KriaThoughtSummary] = [], pictureDirection: SlidePostPictureDirection? = nil) {
         self.id = id; self.role = role; self.text = text; self.changes = changes; self.retryText = retryText; self.thoughts = thoughts; self.pictureDirection = pictureDirection
     }
@@ -750,6 +767,7 @@ struct SlidePostChatMessage: Codable, Equatable, Identifiable, Sendable {
         text = try values.decode(String.self, forKey: .text)
         changes = try values.decodeIfPresent([String].self, forKey: .changes) ?? []
         retryText = try values.decodeIfPresent(String.self, forKey: .retryText)
+        failedOperationID = try values.decodeIfPresent(UUID.self, forKey: .failedOperationID)
         thoughts = try values.decodeIfPresent([KriaThoughtSummary].self, forKey: .thoughts) ?? []
         let direction = try? values.decodeIfPresent(SlidePostPictureDirection.self, forKey: .pictureDirection)
         pictureDirection = direction?.isValid == true ? direction : nil
@@ -858,6 +876,24 @@ struct SlidePostRenderAcknowledgement {
     @Published var proposal: SlidePostProposal? { didSet { persist() } }
     @Published var selectedID: String? { didSet { persist(); if oldValue != selectedID { selectedStickerID = nil } } }
     @Published var instruction = "" { didSet { persist() } }
+    @Published private var firstTextFont: String?
+
+    var postFont: String? {
+        let families = Set(draft?.slides.flatMap { $0.edits?.effectiveTexts.map(\.fontFamily) ?? [] } ?? [])
+        return families.isEmpty ? firstTextFont : (families.count == 1 ? families.first : nil)
+    }
+
+    func choosePostFont(_ family: String) {
+        guard !isChatting, !isBusy, var value = draft,
+              NativeFontCatalog.shared.pickerFonts.contains(family) else { return }
+        if !value.slides.contains(where: { $0.edits?.effectiveTexts.isEmpty == false }) {
+            firstTextFont = family
+            persist()
+            return
+        }
+        value.applyPostFont(family)
+        stageDraft(value)
+    }
     @Published private(set) var isBusy = false
     /// The Kria thread for this post (chat-edit turns). Persisted with the rest of the local state.
     @Published private(set) var chat: [SlidePostChatMessage] = [] { didSet { persist() } }
@@ -1306,7 +1342,11 @@ struct SlidePostRenderAcknowledgement {
     }
     @discardableResult
     private func stageAIChat(_ value: SlidePostChatEditResponse, record: SlidePostAIRecord) -> Bool {
-        guard value.outcome == .edited, let proposed = value.draft else { return false }
+        guard value.outcome == .edited, var proposed = value.draft else { return false }
+        if let firstTextFont, let baseline = record.baseline,
+           !baseline.slides.contains(where: { $0.edits?.effectiveTexts.isEmpty == false }) {
+            proposed.applyPostFont(firstTextFont)
+        }
         if let current = draft, let original = record.baseline,
            // An independent caption still describes the original media. Source replacement
            // requires review of that paid result, even when the JSON fields do not conflict.
@@ -1481,7 +1521,7 @@ struct SlidePostRenderAcknowledgement {
                     stageAIChat(value, record: record)
                     if case let .object(input) = record.input, let message = input["message"]?.stringValue,
                        let failed = chat.lastIndex(where: { $0.retryText == message }) { chat.remove(at: failed) }
-                    chat.append(.init(role: "assistant", text: value.reply, changes: value.changes, pictureDirection: value.pictureDirection))
+                    appendChatResult(value, record: record)
                 }
                 try markAIDelivered(record)
             } catch is CancellationError { return } catch {
@@ -1957,13 +1997,24 @@ struct SlidePostRenderAcknowledgement {
         restoring = true
         defer { do { try markAIDelivered(completedRecord) } catch { self.error = String(localized: "The AI result is visible but could not be stored. Keep this post open.") } }
         guard result.outcome == .edited, let proposed = result.draft else {
-            chat.append(.init(role: "assistant", text: result.reply, changes: result.changes, thoughts: completedThoughts(), pictureDirection: result.pictureDirection)); return false
+            appendChatResult(result, record: completedRecord, thoughts: completedThoughts())
+            return false
         }
         let didStage = stageAIChat(result, record: completedRecord)
         if let selectedID, let staged = draft, !staged.slides.contains(where: { $0.id == selectedID }) { self.selectedID = staged.slides.first?.id }
         selectedTextID = nil
         chat.append(.init(role: "assistant", text: result.reply, changes: result.changes, thoughts: completedThoughts(), pictureDirection: result.pictureDirection))
         return didStage
+    }
+    private func appendChatResult(_ result: SlidePostChatEditResponse, record: SlidePostAIRecord,
+                                  thoughts: [KriaThoughtSummary] = []) {
+        var bubble = SlidePostChatMessage(role: "assistant", text: result.reply, changes: result.changes,
+                                          thoughts: thoughts, pictureDirection: result.pictureDirection)
+        if result.outcome == .failed, result.retryable, case let .object(input) = record.input {
+            bubble.retryText = input["message"]?.stringValue
+            bubble.failedOperationID = record.operationID
+        }
+        chat.append(bubble)
     }
     private func completedThoughts() -> [KriaThoughtSummary] {
         defer { liveThoughtSummaries = [] }
@@ -2023,11 +2074,24 @@ struct SlidePostRenderAcknowledgement {
         return Array(turns.suffix(Self.maxChatTurns))
     }
 
-    /// Retry a failed send: drops the failure bubble and the user bubble it answered, then resends.
+    /// Only a delivered failure for this exact operation permits another paid submission.
     func retryChat(api: any KriaAPIClient, itemID: String, bubble: SlidePostChatMessage) async {
-        guard let text = bubble.retryText, let at = chat.firstIndex(where: { $0.id == bubble.id }), canChat(message: text) else { return }
-        _ = at
-        await checkAIResult(api: api, itemID: itemID)
+        guard let text = bubble.retryText, chat.last?.id == bubble.id, canChat(message: text) else { return }
+        guard let failedID = bubble.failedOperationID else {
+            await checkAIResult(api: api, itemID: itemID)
+            return
+        }
+        guard let scope = try? submissionScope(api, itemID), scope == loadedSubmissionScope,
+              let projectID = state?.aiProjectID,
+              let record = try? aiJournal.load(scope: scope, projectID: projectID, kind: .chatEdit),
+              record.delivered, record.operationID == failedID, record.receipt?.status == .completed,
+              case let .object(result)? = record.receipt?.result,
+              result["outcome"] == .string("failed"), result["retryable"] == .bool(true),
+              case let .object(input) = record.input, input["message"] == .string(text) else { return }
+        chat.removeLast()
+        if chat.last?.isUser == true, chat.last?.text == text { chat.removeLast() }
+        await chatEdit(api: api, itemID: itemID, message: text,
+                       requestsPictureDirection: input["picture_direction_version"] == .number(1))
     }
     func checkAIResult(api: any KriaAPIClient, itemID: String) async {
         await recoverAI(api: api, itemID: itemID, explicit: true)
@@ -2371,7 +2435,7 @@ struct SlidePostRenderAcknowledgement {
         }
         seenAssetIDs = (seenAssetIDs ?? []).union([assetID])
         persist()
-        return addSticker(slideID: slideID, assetID: assetID)
+        return addSticker(slideID: slideID, assetID: assetID, corner: reviewedTarget?.corner)
     }
     private func markPoolSeen() {
         guard let ids = state?.assets.map(\.id) else { return }
@@ -2402,7 +2466,7 @@ struct SlidePostRenderAcknowledgement {
             element.position = "custom"
             element.xFrac = 0.5
             element.maxWidthFrac = 0.86
-            element.fontFamily = texts.isEmpty ? "Instrument Serif Italic" : "DM Sans"
+            element.fontFamily = postFont ?? "DM Sans"
             element.sizePx = texts.isEmpty ? 82 : 44
             switch layout.kind {
             case .feature:
@@ -2415,6 +2479,7 @@ struct SlidePostRenderAcknowledgement {
                 element.yFrac = [0.25, 0.75, 0.35, 0.85][texts.count]
             }
         }
+        if let postFont { element.fontFamily = postFont }
         element.extra[SlidePostTextElement.wrapLinesKey] = .bool(false)
         texts.append(element)
         edits.setTexts(texts)
@@ -2667,12 +2732,19 @@ struct SlidePostRenderAcknowledgement {
     /// Puts a pasted picture on the slide (centre, 40% of its width, upright), on top, and selects it. Nil when the
     /// slide is gone, it already holds the maximum, or a save is in flight.
     @discardableResult
-    func addSticker(slideID: String, assetID: String) -> String? {
+    func addSticker(slideID: String, assetID: String, corner: SlidePostPictureDirection.Corner? = nil) -> String? {
         guard var value = draft, let index = value.slides.firstIndex(where: { $0.id == slideID }) else { return nil }
         var edits = value.slides[index].edits ?? SlidePostEdits()
         var stickers = edits.effectiveStickers
         guard stickers.count < SlidePostEdits.maxStickers else { return nil }
-        let sticker = SlidePostSticker(assetID: assetID)
+        var sticker = SlidePostSticker(assetID: assetID)
+        if let corner {
+            let right = corner == .topRight || corner == .bottomRight
+            sticker.xFrac = right ? 0.80 : 0.20
+            sticker.yFrac = corner == .topLeft || corner == .topRight ? 0.18 : 0.82
+            sticker.widthFrac = 0.24
+            sticker.rotationDeg = right ? 7 : -7
+        }
         stickers.append(sticker)
         edits.stickers = stickers
         value.slides[index].edits = edits
@@ -2787,7 +2859,7 @@ struct SlidePostRenderAcknowledgement {
         if invalidate { mutationGeneration += 1 }
         aiRecoveryTask?.cancel(); aiRecoveryTask = nil; aiRecoveryToken = UUID()
         restoring = true
-        draft = nil; proposal = nil; chat = []; instruction = ""; selectedID = nil
+        draft = nil; proposal = nil; chat = []; instruction = ""; selectedID = nil; firstTextFont = nil
         proposalThoughtSummaries = []; proposalRequestText = nil; liveThoughtSummaries = []
         baselineDraft = nil; proposalBaselineDraft = nil; proposalUsesCurrentBaseline = false
         baseVersion = 0; undoDraft = nil; undoStack = []; redoStack = []; lastCoalesceKey = nil
@@ -2813,6 +2885,7 @@ struct SlidePostRenderAcknowledgement {
         var proposalUsesCurrentBaseline: Bool? = nil
         var seenAssets: [String]? = nil
         var stickerUploadNames: [String]? = nil
+        var firstTextFont: String? = nil
     }
     private func persist() {
         guard !restoring else { return }
@@ -2822,7 +2895,7 @@ struct SlidePostRenderAcknowledgement {
     private func persistDurably() throws {
         guard let identity = localIdentity else { return }
         let trusted = identity.projectID != nil
-        let local = LocalState(identity: identity, appliedAIOperations: trusted ? appliedAIOperations : [], draft: draft, proposal: trusted ? proposal : nil, selectedID: selectedID, instruction: instruction, baseVersion: baseVersion, baselineDraft: baselineDraft, proposalBaselineDraft: trusted ? proposalBaselineDraft : nil, chat: trusted ? Array(chat.suffix(Self.maxPersistedChat)) : [], proposalThoughtSummaries: trusted ? proposalThoughtSummaries.filter { $0.status == .completed && $0.hasText } : [], proposalRequestText: trusted ? proposalRequestText : nil, proposalUsesCurrentBaseline: trusted ? proposalUsesCurrentBaseline : false, seenAssets: seenAssetIDs.map { Array($0).sorted() }, stickerUploadNames: Array(stickerUploadNames).sorted())
+        let local = LocalState(identity: identity, appliedAIOperations: trusted ? appliedAIOperations : [], draft: draft, proposal: trusted ? proposal : nil, selectedID: selectedID, instruction: instruction, baseVersion: baseVersion, baselineDraft: baselineDraft, proposalBaselineDraft: trusted ? proposalBaselineDraft : nil, chat: trusted ? Array(chat.suffix(Self.maxPersistedChat)) : [], proposalThoughtSummaries: trusted ? proposalThoughtSummaries.filter { $0.status == .completed && $0.hasText } : [], proposalRequestText: trusted ? proposalRequestText : nil, proposalUsesCurrentBaseline: trusted ? proposalUsesCurrentBaseline : false, seenAssets: seenAssetIDs.map { Array($0).sorted() }, stickerUploadNames: Array(stickerUploadNames).sorted(), firstTextFont: firstTextFont)
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(local)
         guard data != lastLocalData else { return }
@@ -2830,6 +2903,7 @@ struct SlidePostRenderAcknowledgement {
         lastLocalData = data
     }
     private func restore() {
+        firstTextFont = nil
         hasConflict = false; conflictRemote = nil; saveAfterConflict = false
         proposalBaselineDraft = nil; proposalUsesCurrentBaseline = false
         guard let identity = localIdentity,
@@ -2843,6 +2917,7 @@ struct SlidePostRenderAcknowledgement {
         }
         lastLocalData = data
         appliedAIOperations = local.appliedAIOperations
+        firstTextFont = local.firstTextFont
         draft = local.draft; proposal = local.proposal; selectedID = local.selectedID; instruction = local.instruction; baseVersion = local.baseVersion; baselineDraft = local.baselineDraft
         proposalBaselineDraft = local.proposalBaselineDraft
         proposalUsesCurrentBaseline = local.proposalUsesCurrentBaseline ?? false

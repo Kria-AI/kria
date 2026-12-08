@@ -373,12 +373,12 @@ struct NativeEditorView: View {
                 session.setObserversVisible(phase == .active)
                 if phase == .active {
                     Task { await session.resumeEditorImports() }
-                    Task { await session.resumeRefreshSync() }
+                    Task { await session.resumeRefreshSync(); await session.resumeFailedPreview() }
                 }
             }
             // A refresh waiting out its backoff runs as soon as the connection is back.
             .onReceive(NetworkReachability.shared.$isOnline.removeDuplicates()) { online in
-                if online { Task { await session.resumeRefreshSync() } }
+                if online { Task { await session.resumeRefreshSync(); await session.resumeFailedPreview() } }
             }
             .onAppear { session.beginPreviewPresentation() }
             .onDisappear {
@@ -472,6 +472,8 @@ struct NativeEditorView: View {
             NativeVideoPreview(
                 session: session, loadingProject: project, onEmptyTap: handleEmptyPreviewTap,
                 onFindOriginals: { showsOriginalsRecovery = true },
+                onCorrectPreview: { if panel?.tool != $0 { selectTool($0) } },
+                onReviewInChat: { reviewRetryInChat() },
                 onAddClip: { emptyAddClip = $0 }
             )
                 .frame(width: previewHeight * session.previewAspectRatio, height: previewHeight)

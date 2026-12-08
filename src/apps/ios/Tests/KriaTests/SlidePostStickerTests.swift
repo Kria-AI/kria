@@ -125,6 +125,55 @@ import XCTest
         return session
     }
 
+    func testVoiceSuggestionsReplaceOnlyTheUneditedSuggestion() {
+        let voices = SlidePostAISheet.voices
+        XCTAssertEqual(Set(voices.map(\.request)).count, 5)
+        let original = "Her fotoğrafa yazı ekle."
+        let first = SlidePostAISheet.choosingVoice(voices[0].request, in: original)
+        XCTAssertEqual(first, original + "\n" + voices[0].request)
+        let stickers = "Suggest stickers that fit these photos."
+        let changed = SlidePostAISheet.choosingVoice(voices[1].request, in: first + "\n" + stickers)
+        XCTAssertEqual(changed, [original, stickers, voices[1].request].joined(separator: "\n"))
+        XCTAssertEqual(SlidePostAISheet.choosingVoice(voices[1].request, in: changed), changed)
+        let edited = first + " Especially the last one."
+        XCTAssertTrue(SlidePostAISheet.choosingVoice(voices[2].request, in: edited).hasPrefix(edited))
+    }
+
+    func testEveryQuickFontIsSelectableAndCanRenderAcrossThePost() throws {
+        let session = session()
+        session.addText(slideID: "s1", text: "İstanbul")
+        session.addText(slideID: "s2", text: "London")
+        let fonts = SlidePostAISheet.quickFonts
+        XCTAssertEqual(Set(fonts).count, 6)
+        for font in fonts {
+            XCTAssertNotNil(NativeFontCatalog.shared.ctFont(font, size: 32))
+            session.choosePostFont(font)
+            let lines = try XCTUnwrap(session.draft).slides.flatMap { $0.edits?.effectiveTexts ?? [] }
+            XCTAssertEqual(lines.map(\.fontFamily), [font, font])
+            XCTAssertEqual(lines.map(\.text), ["İstanbul", "London"])
+        }
+    }
+
+    func testSliderFontChoicePreservesWordsAndArtworkAcrossSlides() throws {
+        let session = session()
+        session.choosePostFont("Anton")
+        session.addText(slideID: "s1", text: "Fener")
+        session.addText(slideID: "s2", text: "London")
+        session.addSticker(slideID: "s2", assetID: "scarf")
+        let before = try XCTUnwrap(session.draft)
+        XCTAssertEqual(before.slides[0].edits?.effectiveTexts.first?.fontFamily, "Anton")
+        session.choosePostFont("Permanent Marker")
+        let after = try XCTUnwrap(session.draft)
+        let lines = after.slides.flatMap { $0.edits?.effectiveTexts ?? [] }
+        XCTAssertEqual(lines.map(\.text), ["Fener", "London"])
+        XCTAssertEqual(lines.map(\.fontFamily), ["Permanent Marker", "Permanent Marker"])
+        XCTAssertEqual(after.slides[1].edits?.stickers, before.slides[1].edits?.stickers)
+        XCTAssertNil(after.slides[2].edits)
+        session.undoEdit()
+        XCTAssertEqual(session.draft, before)
+        XCTAssertEqual(session.postFont, "Anton")
+    }
+
     func testAddingAStickerSelectsItAndIsOneUndoStep() {
         let session = session()
         let id = session.addSticker(slideID: "s1", assetID: "pic")
@@ -289,7 +338,7 @@ import XCTest
         await refresh(session, assets: [asset(first), asset(second)], draft: originalDraft)
         XCTAssertEqual(session.appendNewlyReadyAssets(), 0)
         let before = try XCTUnwrap(session.draft)
-        let target = SlidePostPictureDirection.Target(slideID: "s2", sourceAssetID: second, subject: "Stage")
+        let target = SlidePostPictureDirection.Target(slideID: "s2", sourceAssetID: second, subject: "Stage", corner: .topRight)
         let stale = SlidePostPictureDirection.Target(slideID: "s2", sourceAssetID: first, subject: "Wrong source")
         session.beginPictureGeneration()
         await refresh(session, assets: [asset(first), asset(second), asset("gen", name: "generated.png")], draft: session.draft)
@@ -301,7 +350,15 @@ import XCTest
         XCTAssertEqual(session.draft?.coverIndex, before.coverIndex)
         XCTAssertEqual(session.draft?.slides[0].edits, before.slides[0].edits)
         XCTAssertEqual(session.draft?.slides[1].edits?.effectiveStickers.map(\.assetID), ["gen"])
+        let placed = try XCTUnwrap(session.draft?.slides[1].edits?.effectiveStickers.first)
+        XCTAssertGreaterThan(placed.xFrac, 0.7)
+        XCTAssertLessThan(placed.yFrac, 0.3)
+        XCTAssertLessThan(placed.widthFrac, 0.3)
         XCTAssertEqual(session.selectedStickerID, accepted)
+        session.undoEdit()
+        XCTAssertEqual(session.draft?.slides, before.slides)
+        session.redoEdit()
+        XCTAssertEqual(session.draft?.slides[1].edits?.effectiveStickers.first, placed)
     }
 
     func testAnAbandonedGeneratedPictureStaysOutOfThePostAfterTheSheetCloses() async throws {

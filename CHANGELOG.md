@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.185.0] - 2026-12-08
+
+### Fixed
+- fix(ios): preview caption rhythms at the current playhead (KRI-1570, KRI-1778) (#2733) <!-- release-pr: 2733 -->
+
+## [0.91.184.0] - 2026-12-08
+
+### Changed
+- feat(slider): choose one font and voice, review stickers and recover failed photo edits (#2734) <!-- release-pr: 2734 -->
+
+## [0.91.183.0] - 2026-12-08
+
+### Fixed
+- fix(ios): recover editable previews during interrupted Talking saves (KRI-1772) (#2735) <!-- release-pr: 2735 -->
+
+## [0.91.182.0] - 2026-12-08
+
+### Changed
+- fix(ios): key the chat list cache by account, clear it on sign-out (KRI-1687) (#2698) <!-- release-pr: 2698 -->
+
 ## [0.91.181.0] - 2026-12-08
 
 ### Changed

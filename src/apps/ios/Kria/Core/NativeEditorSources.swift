@@ -511,8 +511,9 @@ enum NativePhoneTalkingSource {
         guard case .array(let rows)? = receipt.objectValue?["speaker_media_ids"], !rows.isEmpty else { return nil }
         var indices: [Int] = []
         for row in rows {
-            guard let mediaID = row.stringValue,
-                  let clip = pool.clips.first(where: { $0.nativeSource?.mediaID == mediaID }),
+            guard let mediaID = row.stringValue, !mediaID.isEmpty else { return nil }
+            let matches = pool.clips.filter { $0.nativeSource?.mediaID == mediaID }
+            guard matches.count == 1, let clip = matches.first, clip.kind != "image",
                   !indices.contains(clip.clipIndex) else { return nil }
             indices.append(clip.clipIndex)
         }

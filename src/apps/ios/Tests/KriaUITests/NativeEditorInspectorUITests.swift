@@ -2270,14 +2270,13 @@ final class NativeEditorInspectorUITests: XCTestCase {
                        "Fallback video is playback-only; canvas objects cannot be selected or manipulated")
     }
 
-    /// KRI-281: a permanent failure (no video track) rebuilds identically, so Try again must not loop.
-    func testPermanentSourceFailureHidesTryAgain() {
+    func testMissingVideoTrackOffersRecovery() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-source-failure-permanent"]
         app.launch()
 
-        XCTAssertTrue(app.staticTexts["Showing your last finished video"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["native-editor-retry-source-preview"].exists)
+        XCTAssertTrue(app.buttons["native-editor-retry-source-preview"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["native-editor-retry-source-preview"].isHittable)
     }
 
     /// KRI-211: a project made on another device has no originals here. Retry cannot fix that, so
