@@ -24,7 +24,7 @@ from __future__ import annotations
 import functools
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.agents._schemas.text_animation_phases import TEXT_ANIMATION_VOCAB, edge_alias_pattern
@@ -944,6 +944,20 @@ def _unmet_reason(req: BriefRequirement, unmet: Sequence[Mapping[str, str]]) -> 
     return None
 
 
+def _declined_parts(unmet: Sequence[Mapping[str, str]]) -> str | None:
+    """KRI-1783: every part the copilot declined, each by its own words ("Place the stadium
+    overlay: there's no clear moment for it"). For a turn's only ask, whose parts these are
+    whether or not they share its words: a dropped decline made a partial success read whole."""
+    notes: list[str] = []
+    for item in unmet:
+        request = str(item.get("request") or "").strip().rstrip(".")
+        reason = str(item.get("reason") or "").strip().rstrip(".")
+        note = f"{request}: {reason}" if request and reason else request or reason
+        if note:
+            notes.append(note)
+    return "; ".join(dict.fromkeys(notes)) or None
+
+
 def _phrases(
     entries: Iterable[DiffEntry], live_text_count: int, limit: int | None = 3
 ) -> list[str]:
@@ -1109,6 +1123,12 @@ def bind_editor_turn(
     real = diff.real()
     claimed: set[int] = set()
     shapes = {req.id: ask_shape(req, rows, live) for req in reqs}
+    declines = {req.id: _unmet_reason(req, unmet) for req in reqs}
+    if complete:
+        shapes = {rid: _opening_text_is_title(shape, rows, real) for rid, shape in shapes.items()}
+        if len(reqs) == 1 and declines[reqs[0].id] is None:
+            # KRI-1783: what the copilot declined of a turn's only ask is part of that ask.
+            declines[reqs[0].id] = _declined_parts(unmet)
     verdicts_by_req: dict[str, list[_Verdict]] = {}
     # KRI-1563: a title the turn added (or removed, for "no title") settles a title ask the
     # checker left open, and its change is that ask's alone.
@@ -1146,6 +1166,7 @@ def bind_editor_turn(
     out: list[RequirementReceipt] = []
     named: dict[str, list[DiffEntry]] = {}
     origins: dict[int, DiffEntry] = {}
+    by_diff: set[str] = set()  # the asks ``_bind_by_diff`` decided
     for verdicts in verdicts_by_req.values():
         for verdict in verdicts:
             origins.update(verdict.origin)
@@ -1168,7 +1189,7 @@ def bind_editor_turn(
             out.append(base)
             named[req.id] = matched if base.status == "met" else []
             continue
-        declined = _unmet_reason(req, unmet)
+        declined = declines[req.id]
         if is_judged(req, base) and base.verification == "checked":
             # A value check decided it. Say what changed alongside a hit, keep a miss.
             if base.status == "met" and matched:
@@ -1184,10 +1205,107 @@ def bind_editor_turn(
         )
         out.append(receipt)
         named[req.id] = proof
+        by_diff.add(req.id)
     if not complete:
         return EditorBinding(out, named, [e for e in real if id(e) not in claimed])
+    out = _credit_kind_lanes(reqs, shapes, out, named, origins, real, declines, by_diff, live)
     covered = _covered_by((e for proof in named.values() for e in proof), origins)
     return EditorBinding(out, named, _leftovers(real, covered))
+
+
+def _opening_text_is_title(
+    shape: AskShape, rows: Sequence[TextStyleRow], real: Sequence[DiffEntry]
+) -> AskShape:
+    """KRI-1783: on a draft with no title row, "the title" is its opening text.
+
+    ``classify`` never makes a text chat wrote (``kria-…``) a title, so "turn the title into an
+    intro style" that restyled the one opening text read "Nothing changed for this". Where no
+    row and no changed target is a title, a title ask is judged on the texts (never a label).
+    """
+    if shape.target_group != "title" or not rows or any(row.kind == "title" for row in rows):
+        return shape
+    if any(t.kind == "title" for e in real if e.lane == "text" for t in e.targets):
+        return shape
+    return replace(shape, target_group="text")
+
+
+def _rescue_lanes(req: BriefRequirement, shape: AskShape) -> frozenset[str]:
+    """KRI-1783: the lanes whose changes an ask the diff found nothing for still owns.
+
+    Read from the brief's own fields (the ask's ``kind``), never from new word lists (KRI-667).
+    An ask with no named dimension owns what changed on its kind's lanes (the line lists it,
+    never "Done"). An ask whose named dimension the binder judges on texts only, while its words
+    name no text ("place overlays", "make it bigger"), was judged on texts by assumption: it owns
+    its kind's other lanes. Any other named dimension that did not change is a miss that stands
+    ("make the title bigger" on a move, "make the music louder" on a font).
+    """
+    if req.literal:
+        return frozenset()  # words were asked for: a look change never answers them
+    lanes = {lane for lane, _fields in _KIND_LANES.get(req.kind, ())}
+    if not shape.cued:
+        return frozenset(lanes)
+    judged = {lane for group in shape.groups for lane, _fields in group.alts}
+    if judged <= {"text"} and not _TEXT_NOUN.search(words(req.description)):
+        return frozenset(lanes - {"text", "title"})
+    return frozenset()
+
+
+def _credit_kind_lanes(
+    reqs: Sequence[BriefRequirement],
+    shapes: Mapping[str, AskShape],
+    out: list[RequirementReceipt],
+    named: dict[str, list[DiffEntry]],
+    origins: dict[int, DiffEntry],
+    real: Sequence[DiffEntry],
+    declines: Mapping[str, str | None],
+    by_diff: set[str],
+    live: int,
+) -> list[RequirementReceipt]:
+    """KRI-1783: an ask the diff found nothing for still owns the changes made on its lanes.
+
+    "Place overlays" was judged only as a text move ("place"), so the two pictures the turn
+    placed read "Couldn't ... Nothing changed for this" beside "Also changed: Added 2 pictures".
+    A change no line names, on a lane ``_rescue_lanes`` gives the ask and on its asked targets,
+    is that ask's: its line says what changed ("Have a look"), or that and what the copilot
+    declined ("Partly"). The receipt is never "Done": nothing checked the change is the one meant.
+    """
+    covered = _covered_by((e for proof in named.values() for e in proof), origins)
+    free = [(entry, source) for source in real for entry in _leftovers([source], covered)]
+    by_id = {req.id: req for req in reqs}
+    taken: set[int] = set()
+    result: list[RequirementReceipt] = []
+    for receipt in out:
+        rid = receipt.requirement_id
+        req = by_id.get(rid)
+        if req is None or rid not in by_diff or receipt.status != "not_possible" or named[rid]:
+            result.append(receipt)
+            continue
+        shape = shapes[rid]
+        lanes = _rescue_lanes(req, shape)
+        credited: list[DiffEntry] = []
+        for entry, source in free:
+            if entry.lane not in lanes or id(entry) in taken:
+                continue
+            narrowed, why = _judge(entry, shape)
+            if narrowed is None or why != "matched":
+                continue
+            taken.add(id(entry))
+            origins[id(narrowed)] = source
+            credited.append(narrowed)
+        if not credited:
+            result.append(receipt)
+            continue
+        changed = "; ".join(_phrases(credited, live, None))
+        declined = declines.get(rid)
+        update = {
+            "status": "partial",
+            "verification": "checked" if declined else "unchecked",
+            "stage": "applied",
+        }
+        reason = f"{changed}; {declined}" if declined else changed
+        result.append(receipt.model_copy(update=update).with_reason(reason))
+        named[rid] = credited
+    return result
 
 
 def _title_source(entry: DiffEntry, real: Sequence[DiffEntry]) -> DiffEntry:
@@ -1387,12 +1505,14 @@ def receipt_lead(
     *,
     notices: Sequence[str] = (),
     notes: str | None = None,
+    also_changed: Sequence[str] = (),
 ) -> str:
     """The one short line above an editor turn's receipt rows (KRI-739).
 
     The rows carry each ask's outcome and reason, so the lead only says how the turn went. The
     server's own notices and notes (time zone, a limit) follow it. The full prose stays in the
-    event's ``content`` for the web chat and older apps.
+    event's ``content`` for the web chat and older apps. ``also_changed`` is the turn's "Also
+    changed" line: a draft that changed never leads with "I couldn't do that." (KRI-1783).
     """
     if not receipts:
         return ""
@@ -1402,6 +1522,7 @@ def receipt_lead(
         completed=sum(r.status == "met" and r.verification == "checked" for r in receipts),
         partial=any(r.status == "partial" and r.verification == "checked" for r in receipts),
         unchecked=any(r.verification == "unchecked" for r in receipts),
+        changed=bool(also_changed),
     )
     parts = [lead, *notices, (notes or "").strip()]
     text = " ".join(part for part in parts if part)

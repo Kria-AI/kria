@@ -24,8 +24,9 @@ import pytest
 from app.kria.ask_ledger import AskLedger, editor_ledger, no_op_ledger, no_op_reply
 from app.kria.brief import BriefRequirement
 from app.kria.brief_checks import build_receipts, plan_facts_from_editor_payload
-from app.kria.editor_receipts import reply_from_editor_receipts
+from app.kria.editor_receipts import receipt_lead, reply_from_editor_receipts
 from app.kria.reply_language import reply_language_for
+from app.services.generated_overlay_pool import PoolAsset
 from app.services.kria_editor_ops import compile_editor_ops
 
 FIXTURE = (
@@ -64,8 +65,8 @@ TEXT_ROWS = [
 ]
 
 
-def load_cases() -> list[dict[str, Any]]:
-    return json.loads(FIXTURE.read_text(encoding="utf-8"))["cases"]
+def load_cases(fixture: Path = FIXTURE) -> list[dict[str, Any]]:
+    return json.loads(fixture.read_text(encoding="utf-8"))["cases"]
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,8 @@ class CaseResult:
     reply: str
     ledger: AskLedger
     receipts: dict[str, Any]
+    # The line the chat shows above the receipt rows (`reply_lead` on the draft event).
+    lead: str = ""
 
 
 def _reqs(case: dict[str, Any]) -> list[BriefRequirement]:
@@ -153,7 +156,11 @@ def run_case(case: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> CaseResul
                 **copy.deepcopy(case.get("variant") or {}),
             }
             ops = copy.deepcopy(case["ops"])
-        compiled = compile_editor_ops(job, variant, ops)
+        pool = {
+            key: PoolAsset(gcs_path=row["gcs_path"], kind=row["kind"])
+            for key, row in (case.get("pool_assets") or {}).items()
+        }
+        compiled = compile_editor_ops(job, variant, ops, pool_assets=pool or None)
         payload = compiled.payload.model_dump(mode="json", exclude_none=True)
         facts = plan_facts_from_editor_payload(
             payload, compiled.text_diff or None, compiled.changes
@@ -164,7 +171,11 @@ def run_case(case: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> CaseResul
         rows = facts.text_styles or ()
         ledger = editor_ledger(reqs, receipts, compiled.diff, rows, unmet=unmet)
         reply = reply_from_editor_receipts(reqs, list(ledger.receipts), unbound=ledger.extras)
-    return CaseResult(case["id"], reply, ledger, {r.requirement_id: r for r in ledger.receipts})
+        # As the runtime builds `reply_lead` for an editor turn (`kria_runtime`).
+        lead = receipt_lead(list(ledger.receipts), also_changed=ledger.extras)
+    return CaseResult(
+        case["id"], reply, ledger, {r.requirement_id: r for r in ledger.receipts}, lead
+    )
 
 
 def check_case(case: dict[str, Any], result: CaseResult) -> list[str]:
@@ -201,6 +212,11 @@ def check_case(case: dict[str, Any], result: CaseResult) -> list[str]:
         for text in texts:
             if text in line:
                 problems.append(f"{rid} line still says {text!r}: {line!r}")
+    if "lead" in expect and result.lead != expect["lead"]:
+        problems.append(f"lead {result.lead!r}, expected {expect['lead']!r}")
+    for text in expect.get("lead_lacks") or ():
+        if text.casefold() in result.lead.casefold():
+            problems.append(f"lead still says {text!r}: {result.lead!r}")
     owners = {change.key: list(change.owners) for change in result.ledger.changes}
     for key, want in (expect.get("changes") or {}).items():
         # The op applied (its change is in the diff) and is named under the asks it served.
