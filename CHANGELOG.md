@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.182.0] - 2026-12-08
+
+### Changed
+- fix(ios): key the chat list cache by account, clear it on sign-out (KRI-1687) (#2698) <!-- release-pr: 2698 -->
+
 ## [0.91.181.0] - 2026-12-08
 
 ### Changed
