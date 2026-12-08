@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.179.0] - 2026-12-08
+
+### Changed
+- feat(ios): apply one picture's placement to all pictures (#2728) <!-- release-pr: 2728 -->
+
 ## [0.91.178.0] - 2026-12-08
 
 ### Changed
