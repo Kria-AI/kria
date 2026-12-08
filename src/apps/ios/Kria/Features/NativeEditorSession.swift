@@ -561,8 +561,16 @@ enum EditorOpenIntent { case warm, open }
     private weak var scrubFramePlayerItem: AVPlayerItem?
     private var scrubFrameComposition: AVVideoComposition?
     private var scrubFrameTask: Task<Void, Never>?
-    private var pendingScrubFrameTime: TimeInterval?
+    private struct ScrubRequest {
+        let time: TimeInterval
+        let directionRevision: Int
+        let requestedAt = ContinuousClock.now
+    }
+    private var pendingScrub: ScrubRequest?
     private var scrubFrameGeneration = 0
+    private var interactiveScrub = false
+    private var scrubForward: Bool?
+    private var scrubReversal = 0
     /// KRI-95: measures the real editor's scrub-to-visible-frame latency.
     /// `MetricsCollector.record` is a lock + array append — cheap at the rate
     /// scrub gestures actually happen — so, matching how `MediaDiagnosticView`
@@ -6030,7 +6038,22 @@ enum EditorOpenIntent { case warm, open }
         positionPreview(to: time)
     }
 
-    private func positionPreview(to time: TimeInterval) {
+    func scrub(to time: TimeInterval) {
+        invalidatePreviewResumeIntent()
+        if time != currentTime {
+            let forward = time > currentTime
+            if interactiveScrub, let scrubForward, forward != scrubForward { scrubReversal += 1 }
+            self.scrubForward = forward
+        }
+        positionPreview(to: time, interactive: true)
+    }
+
+    func finishScrubbing() {
+        guard interactiveScrub else { return }
+        positionPreview(to: currentTime)
+    }
+
+    private func positionPreview(to time: TimeInterval, interactive: Bool = false) {
         // A timeline gesture owns the clock. Continuing playback can advance
         // the displayed frame between finger samples and race the next seek.
         if isPlaying || (player?.rate ?? 0) != 0 {
@@ -6044,7 +6067,7 @@ enum EditorOpenIntent { case warm, open }
         // only render what it has compiled until the rebuild lands.
         let clamped = min(max(0, time), max(0, timelineScrubDuration))
         currentTime = clamped
-        if requestScrubFrame(at: clamped) {
+        if requestScrubFrame(at: clamped, interactive: interactive) {
             seekRecoveryTask?.cancel()
             seekSequence += 1
             seekInFlight = false
@@ -6059,51 +6082,56 @@ enum EditorOpenIntent { case warm, open }
     /// the still from the same immutable composition instead; AVPlayer remains
     /// responsible for continuous playback. Keep one render in flight and
     /// coalesce finger events into the latest requested position.
-    private func requestScrubFrame(at time: TimeInterval) -> Bool {
+    private func requestScrubFrame(at time: TimeInterval, interactive: Bool = false) -> Bool {
         guard let item = player?.currentItem, let composition = item.videoComposition else { return false }
-        if scrubFramePlayerItem !== item || scrubFrameComposition !== composition {
+        if scrubFramePlayerItem !== item || scrubFrameComposition !== composition || interactiveScrub != interactive {
             cancelScrubFrames(clearImage: false)
             let generator = AVAssetImageGenerator(asset: item.asset)
             generator.videoComposition = composition
             generator.requestedTimeToleranceBefore = .zero
             generator.requestedTimeToleranceAfter = .zero
+            interactiveScrub = interactive
+            let longSide: CGFloat = interactive ? 640 : 1280
+            let shortSide: CGFloat = interactive ? 360 : 720
             generator.maximumSize = composition.renderSize.width > composition.renderSize.height
-                ? CGSize(width: 1280, height: 720) : CGSize(width: 720, height: 1280)
+                ? CGSize(width: longSide, height: shortSide) : CGSize(width: shortSide, height: longSide)
             scrubFrameGenerator = generator
             scrubFramePlayerItem = item
             scrubFrameComposition = composition
         }
-        playbackSeekTarget = min(time, max(0, playbackDuration - 1.0 / 600))
-        pendingScrubFrameTime = playbackSeekTarget
-        // Coalescing finger events (above) means only the latest requested
-        // position ever becomes visible, so re-arming on every call and
-        // measuring from the last one read is the correct "time to the frame
-        // the user actually sees," not an average across dropped intermediates.
-        seekLatencyMeter.request()
+        let target = min(time, max(0, playbackDuration - 1.0 / 600))
+        playbackSeekTarget = target
+        pendingScrub = ScrubRequest(time: target, directionRevision: scrubReversal)
         guard scrubFrameTask == nil, let generator = scrubFrameGenerator else { return true }
         let generation = scrubFrameGeneration
         let frameTicket = currentPreviewWork
         scrubFrameTask = Task { @MainActor [weak self, generator] in
-            while !Task.isCancelled, let target = self?.pendingScrubFrameTime {
-                self?.pendingScrubFrameTime = nil
+            while !Task.isCancelled, let request = self?.pendingScrub {
+                self?.pendingScrub = nil
                 do {
                     guard let renderer = self?.previewFrameRenderer else { return }
-                    let frame = try await renderer(generator, CMTime(seconds: target, preferredTimescale: 600))
+                    let frame = try await renderer(generator, CMTime(seconds: request.time, preferredTimescale: 600))
                     guard !Task.isCancelled, let self, self.scrubFrameGeneration == generation else { return }
-                    if self.pendingScrubFrameTime != nil { continue }
+                    // A drag can outpace every decode. Show each completed step in the current
+                    // direction, but only let the final exact seek acknowledge a pending edit.
+                    guard request.directionRevision == self.scrubReversal else { continue }
+                    if !interactive, self.pendingScrub != nil { continue }
                     self.scrubPreviewTime = frame.actualTime.seconds
                     self.scrubPreviewFrame = UIImage(cgImage: frame.image)
-                    self.acceptInPlaceFrame(frameTicket, item: item, composition: composition, isStill: true)
-                    self.prepareInteractionLayers()
+                    self.seekLatencyMeter.request(at: request.requestedAt)
                     if let elapsed = self.seekLatencyMeter.visible() {
                         self.previewInstrumentation.record(MetricEvent(name: .seekLatency, value: elapsed))
+                    }
+                    if !interactive {
+                        self.acceptInPlaceFrame(frameTicket, item: item, composition: composition, isStill: true)
+                        self.prepareInteractionLayers()
                     }
                 } catch {
                     guard !Task.isCancelled, let self, self.scrubFrameGeneration == generation else { return }
                     #if DEBUG
                     NativePreviewDiagnostics.failure("scrub-frame-failure", error: error)
                     #endif
-                    if self.pendingScrubFrameTime == nil {
+                    if !interactive, self.pendingScrub == nil {
                         if self.inPlacePreviewFrame?.ticket == frameTicket, frameTicket == self.currentPreviewWork {
                             self.failSourcePreview(error)
                         } else {
@@ -6121,13 +6149,14 @@ enum EditorOpenIntent { case warm, open }
 
     private func cancelScrubFrames(clearImage: Bool = true) {
         playbackHandoffInFlight = false
+        interactiveScrub = false
         scrubFrameGeneration += 1
         scrubFrameTask?.cancel()
         scrubFrameTask = nil
         scrubFrameGenerator = nil
         scrubFramePlayerItem = nil
         scrubFrameComposition = nil
-        pendingScrubFrameTime = nil
+        pendingScrub = nil
         if clearImage {
             scrubPreviewFrame = nil
             scrubPreviewTime = nil
@@ -6530,6 +6559,13 @@ enum EditorOpenIntent { case warm, open }
                 current.insert(current.remove(at: source), at: target)
             }
         }
+    }
+
+    func timelineContent(items: [NativeEditorTimelineItem]) -> NativeTimelineContent {
+        let live = sourcePreview.flatMap { player?.currentItem === $0.preview.playerItem ? $0.exportSnapshot() : nil }
+        let rendered = finishedRenderIsCurrent ? (playableDeviceOutputURL ?? finishedRenderURL) : nil
+        return NativeTimelineContent(session: self, snapshot: live, rendered: rendered,
+                                     sources: resolvedSources ?? [:], items: items)
     }
 
     func clipOrderThumbnail(id: String) async -> UIImage? {

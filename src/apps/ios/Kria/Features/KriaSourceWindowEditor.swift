@@ -15,6 +15,78 @@ import UIKit
 actor KriaSourceFilmstripLoader {
     static let shared = KriaSourceFilmstripLoader()
 
+    struct Sample: Hashable, Sendable {
+        let url: URL
+        let tick: Int64
+        let loopStart: Double?
+
+        init(url: URL, time: Double, loopStart: Double?) {
+            self.url = url
+            self.tick = CMTime(seconds: time, preferredTimescale: 600).value
+            self.loopStart = loopStart
+        }
+    }
+
+    private var thumbnails: [Sample: UIImage] = [:]
+    private var samples: [Sample] = []
+    private var generators: [URL: AVAssetImageGenerator] = [:]
+    private var stills: [URL: Bool] = [:]
+    private var durations: [URL: Double] = [:]
+    private var decoding = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    /// Limit timeline work to one decoder. The live preview always has its own generator.
+    func thumbnail(_ request: Sample) async -> UIImage? {
+        if let hit = thumbnails[request] { return hit }
+        if decoding { await withCheckedContinuation { waiters.append($0) } }
+        decoding = true
+        defer {
+            if waiters.isEmpty { decoding = false } else { waiters.removeFirst().resume() }
+        }
+        guard !Task.isCancelled else { return nil }
+        let url = request.url
+        if stills.count > 64 { stills.removeAll(); durations.removeAll() }
+        let still = stills[url] ?? NativeDownloadedMedia.isStillImage(url)
+        stills[url] = still
+        var seconds = still ? 0 : Double(request.tick) / 600
+        if !still, let start = request.loopStart {
+            if durations[url] == nil { durations[url] = await duration(of: url) }
+            guard let duration = durations[url], duration > start else { return nil }
+            seconds = start + (seconds - start).truncatingRemainder(dividingBy: duration - start)
+        }
+        let key = Sample(url: url, time: seconds, loopStart: nil)
+        if let hit = thumbnails[key] { return hit }
+        let image: UIImage
+        if still {
+            guard let photo = KriaCropFrameLoader.photo(at: url, maxPixel: 192) else { return nil }
+            image = photo
+        } else {
+            let generator: AVAssetImageGenerator
+            if let existing = generators[url] {
+                generator = existing
+            } else {
+                generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 192, height: 192)
+                generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 30)
+                generator.requestedTimeToleranceAfter = .zero
+                if generators.count >= 4, let oldest = generators.keys.first { generators[oldest] = nil }
+                generators[url] = generator
+            }
+            let frame: CGImage? = await withCheckedContinuation { continuation in
+                generator.generateCGImageAsynchronously(for: CMTime(value: key.tick, timescale: 600)) { image, _, _ in
+                    continuation.resume(returning: image)
+                }
+            }
+            guard let frame else { return nil }
+            image = UIImage(cgImage: frame)
+        }
+        thumbnails[key] = image
+        samples.append(key)
+        if samples.count > 192 { thumbnails[samples.removeFirst()] = nil }
+        return image
+    }
+
     private struct Key: Hashable { let url: URL; let count: Int; let height: Int }
     private var cache: [Key: [UIImage?]] = [:]
     private var order: [Key] = []
