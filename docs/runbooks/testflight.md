@@ -13,7 +13,10 @@ releases stay in commit order.
 ### Uploaded source provenance
 
 The duplicate gate reads checkout's full commit output and Fastlane's actual
-binary-transfer confirmation from retained release logs. GitHub workflow
+binary-transfer confirmation from each attempt's original release job log. The
+formatted run log can stop at a long Xcode line before reaching Fastlane.
+Read the job log by its exact Actions job ID and use the runner's checkout
+and Fastlane command boundaries to identify the relevant output. GitHub workflow
 `headSha` identifies the workflow revision, which can differ from the dispatched
 `head_sha`; it is never used as binary provenance. The policy helper is loaded
 from the workflow revision so an older tested checkout need not contain it. A green workflow, skipped

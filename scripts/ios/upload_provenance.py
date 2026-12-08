@@ -94,31 +94,22 @@ def uploaded_source(attempt, log):
     upload_lines = []
     transferred = False
     duplicate = False
-    previous_step = previous_body = runner_step = ""
+    previous_body = step = ""
     for line in log.splitlines():
-        fields = ANSI.sub("", line).split("\t", 2)
-        if len(fields) != 3:
-            continue
-        job, step, timestamped = fields
-        if job != "release":
-            continue
-        body = timestamped.split(" ", 1)[-1].strip()
-        # gh occasionally loses step labels in older log archives. Recover only
-        # exact runner command boundaries, never arbitrary text or workflow SHA.
+        # The original job log has runner timestamps and command boundaries.
+        # Only checkout and the pinned Fastlane command can supply evidence.
+        body = ANSI.sub("", line).partition(" ")[2].strip()
         if body.startswith("##[group]Run "):
-            runner_step = ""
+            step = ""
             if re.fullmatch(r"##\[group\]Run actions/checkout@v[0-9]+", body):
-                runner_step = body.removeprefix("##[group]")
+                step = body.removeprefix("##[group]")
             elif re.fullmatch(
                 r"##\[group\]Run BUNDLE_GEMFILE=fastlane/Gemfile bundle _[0-9.]+_ exec fastlane ios testflight",
                 body,
             ):
-                runner_step = UPLOAD
-        if step == "UNKNOWN STEP":
-            step = runner_step
+                step = UPLOAD
         if (
             step.startswith("Run actions/checkout@")
-            and step == previous_step
             and previous_body.endswith("git log -1 --format=%H")
             and SHA.fullmatch(body)
         ):
@@ -137,7 +128,7 @@ def uploaded_source(attempt, log):
                     body,
                 )
             )
-        previous_step, previous_body = step, body
+        previous_body = body
     if duplicate and not transferred and steps[UPLOAD] == "success":
         return None
     if (
@@ -162,7 +153,7 @@ def sources(attempts, read_log):
         steps = {step["name"]: step["conclusion"] for step in attempt["steps"]}
         if steps.get(UPLOAD) == "skipped":
             continue
-        source = uploaded_source(attempt, read_log(attempt["id"]))
+        source = uploaded_source(attempt, read_log(attempt["job_id"]))
         if source:
             result.append(source)
     if not result:
@@ -393,15 +384,17 @@ def main():
         attempts.append(
             dict(
                 id=(run_id, attempt_number),
+                job_id=job["databaseId"],
                 completedAt=job["completedAt"],
                 steps=job["steps"],
             )
         )
+    # gh run view --log can silently truncate before the transfer receipt
+    # on long Xcode lines. Use the release job from this exact attempt.
+    repo = os.environ["GITHUB_REPOSITORY"]
     uploaded = sources(
         attempts,
-        lambda key: command(
-            "gh", "run", "view", str(key[0]), "--attempt", str(key[1]), "--log"
-        ),
+        lambda job_id: command("gh", "api", f"repos/{repo}/actions/jobs/{job_id}/logs"),
     )
     head = os.environ["HEAD_SHA"]
     base = None

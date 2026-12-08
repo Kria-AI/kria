@@ -22,14 +22,23 @@ HEAD = "90067edbc3fc7fd1efb5c591e6f0084045028176"
 WORKFLOW = "110e8719" + "0" * 32
 
 
+CHECKOUT_START = "2026-10-21T19:58:24Z ##[group]Run actions/checkout@v4"
+UPLOAD_START = (
+    "2026-10-21T20:00:00Z ##[group]Run BUNDLE_GEMFILE=fastlane/Gemfile "
+    "bundle _2.7.2_ exec fastlane ios testflight"
+)
+
+
 def log(sha=OLD, uploaded=True):
     lines = [
-        "release\tRun actions/checkout@v4\t2026-10-21T19:58:25Z [command]/opt/homebrew/bin/git log -1 --format=%H",
-        f"release\tRun actions/checkout@v4\t2026-10-21T19:58:26Z {sha}",
+        CHECKOUT_START,
+        "2026-10-21T19:58:25Z [command]/opt/homebrew/bin/git log -1 --format=%H",
+        f"2026-10-21T19:58:26Z {sha}",
+        UPLOAD_START,
     ]
     if uploaded:
         lines.append(
-            "release\tUpload and distribute to external TestFlight\t2026-10-21T20:10:24Z [20:10:24]: Successfully uploaded the new binary to App Store Connect"
+            "2026-10-21T20:10:24Z [20:10:24]: Successfully uploaded the new binary to App Store Connect"
         )
     return "\n".join(lines)
 
@@ -37,6 +46,7 @@ def log(sha=OLD, uploaded=True):
 def attempt(id, end, upload="success", archive="success"):
     return {
         "id": id,
+        "job_id": id,
         "completedAt": end,
         "steps": [
             {"name": p.ARCHIVE, "conclusion": archive},
@@ -75,7 +85,7 @@ class ProvenanceReadRetryTests(unittest.TestCase):
 class ProvenanceTests(unittest.TestCase):
     def test_failed_read_is_not_an_upload_only_with_complete_fastlane_evidence(self):
         failed = attempt(2, "b", upload="failure")
-        prefix = f"release\t{p.UPLOAD}\t2026-12-08T15:03:02Z "
+        prefix = "2026-12-08T15:03:02Z "
 
         def evidence(reads=1):
             actions = ["default_platform", "app_store_connect_api_key"] + [
@@ -98,7 +108,7 @@ class ProvenanceTests(unittest.TestCase):
             self.assertEqual(p.latest_source([attempt(1, "a"), failed], history.get), OLD)
         proof = evidence()
         for bad in (
-            proof.split("\n", 2)[2],
+            proof.split("\n", 3)[3],
             proof.rsplit("\n", 1)[0],
             proof.replace("💥", "3"),
             proof.replace("fastlane finished with errors", "finished"),
@@ -127,26 +137,13 @@ class ProvenanceTests(unittest.TestCase):
         with self.assertRaises(p.ProvenanceError):
             p.history_attempts(runs, "99")
 
-    def test_legacy_unknown_step_requires_runner_command_boundaries(self):
-        evidence = (
-            log()
-            .replace("Run actions/checkout@v4", "UNKNOWN STEP")
-            .replace(p.UPLOAD, "UNKNOWN STEP")
-        )
+    def test_job_log_requires_exact_runner_command_boundaries(self):
+        for boundary in (CHECKOUT_START, UPLOAD_START):
+            with self.subTest(boundary=boundary), self.assertRaises(p.ProvenanceError):
+                p.latest_source([attempt(1, "a")], lambda _: log().replace(boundary, ""))
+        unrelated = "2026-10-21T20:00:01Z ##[group]Run another command"
         with self.assertRaises(p.ProvenanceError):
-            p.latest_source([attempt(1, "a")], lambda _: evidence)
-        lines = evidence.splitlines()
-        lines.insert(
-            0,
-            "release\tUNKNOWN STEP\t2026-10-21T19:58:24Z ##[group]Run actions/checkout@v4",
-        )
-        lines.insert(
-            3,
-            "release\tUNKNOWN STEP\t2026-10-21T20:00:00Z ##[group]Run BUNDLE_GEMFILE=fastlane/Gemfile bundle _2.7.2_ exec fastlane ios testflight",
-        )
-        self.assertEqual(
-            p.latest_source([attempt(1, "a")], lambda _: "\n".join(lines)), OLD
-        )
+            p.uploaded_source(attempt(1, "a"), log().replace(UPLOAD_START, UPLOAD_START + "\n" + unrelated))
 
     def test_unallocated_runner_requires_complete_raw_assignment_metadata(self):
         # Raw Actions metadata for 39443830702/1. GitHub's check annotation
@@ -295,9 +292,7 @@ class ProvenanceTests(unittest.TestCase):
         logs = {
             1: log(),
             2: log(HEAD, False)
-            + "\nrelease\t"
-            + p.UPLOAD
-            + "\t2026-10-21T20:20:00Z [20:20:00]: TestFlight already has build 1671 for 0.1.0; skipping duplicate upload 1670.",
+            + "\n2026-10-21T20:20:00Z [20:20:00]: TestFlight already has build 1671 for 0.1.0; skipping duplicate upload 1670.",
         }
         self.assertEqual(
             p.latest_source([attempt(2, "b"), attempt(1, "a")], logs.__getitem__), OLD
