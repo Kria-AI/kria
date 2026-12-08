@@ -392,9 +392,15 @@ def main():
     # gh run view --log can silently truncate before the transfer receipt
     # on long Xcode lines. Use the release job from this exact attempt.
     repo = os.environ["GITHUB_REPOSITORY"]
+    # Newer gh versions reject Fastlane's colour codes even in a captured
+    # pipe. Opt in only for job logs, which we parse without printing.
+    flag = "--allow-escape-sequences"
+    log_flags = [flag] if flag in command("gh", "api", "--help") else []
     uploaded = sources(
         attempts,
-        lambda job_id: command("gh", "api", f"repos/{repo}/actions/jobs/{job_id}/logs"),
+        lambda job_id: command(
+            "gh", "api", f"repos/{repo}/actions/jobs/{job_id}/logs", *log_flags
+        ),
     )
     head = os.environ["HEAD_SHA"]
     base = None

@@ -51,7 +51,10 @@ class ProvenanceCLITests(unittest.TestCase):
         from pathlib import Path
         f = json.loads(Path(os.environ['FIXTURE']).read_text())
         a = sys.argv
-        if a[1] == 'api' and a[2].endswith('/logs'):
+        if a[1:] == ['api', '--help']:
+            print('  --allow-escape-sequences[=true|false]  Allow printing terminal escape sequences' if f['protected'] else 'gh api')
+        elif a[1] == 'api' and a[2].endswith('/logs'):
+            assert ('--allow-escape-sequences' in a) == f['protected'], 'CLI log flag mismatch'
             assert a[2].startswith('repos/fixture/repo/actions/jobs/')
             job = int(a[2].split('/')[-2])
             value = f['logs'][str(job - 100)]
@@ -77,7 +80,7 @@ class ProvenanceCLITests(unittest.TestCase):
                         f"2026-10-21T19:58:26Z {sha}",
                         "2026-10-21T19:59:00Z " + "x" * 65710,
                         "2026-10-21T19:59:59Z ##[group]Run BUNDLE_GEMFILE=fastlane/Gemfile bundle _2.7.2_ exec fastlane ios testflight",
-                        "2026-10-21T20:00:00Z [20:00:00]: Successfully uploaded the new binary to App Store Connect",
+                        "2026-10-21T20:00:00Z [20:00:00]: \x1b[32mSuccessfully uploaded the new binary to App Store Connect\x1b[0m",
                     ]
                 )
 
@@ -111,6 +114,7 @@ class ProvenanceCLITests(unittest.TestCase):
             )
             for name, sources, expected in [
                 ("incident", [old], old + " false"),
+                ("legacy CLI without ANSI flag", [old], old + " false"),
                 ("true duplicate", [head], head + " true"),
                 ("out of order", [head, old], head + " true"),
                 ("unknown", ["unknown"], None),
@@ -170,6 +174,7 @@ class ProvenanceCLITests(unittest.TestCase):
                     str(i): None if sha is None else logs(sha)
                     for i, sha in enumerate(sources, 1)
                 }
+                data["protected"] = not name.startswith("legacy CLI")
                 data["unallocated"] = name.startswith("unallocated")
                 data["raw_job"] = {
                     "status": "completed",
