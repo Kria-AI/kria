@@ -23,8 +23,8 @@ back to the old top. Coordinate with Word by Word (KRI-1777) and single-line cap
 
 ## Fit of a single unusually long word
 
-- Talking (one row, `single_line=True`): KRI-1778 (#2715) shrinks an over-wide word alone with no step cap, down to
-  24 px, then breaks it; measured 0 px past the edge at 160-240 on that branch.
+- Talking (one row, `single_line=True`): KRI-1778's caption pieces (on main since #2733) shrink an over-wide word
+  alone with no step cap, down to 24 px, then break it; measured 0 px past the edge at 160-240 on #2715's branch.
 - Sentence captions over several rows: the line shrinks to fit the caption box. The renderer's shrink
   (`text_overlay_skia._shrink_to_fit`) stops after six x0.85 steps, about 38% of the asked size, so on `main` at 240
   Anybody Expanded's "Yeldeğirmeni'nde." stops at 89 px where it needs about 73 px and runs 22 px past each edge.
@@ -90,6 +90,10 @@ Where each is checked: see the PR's Evidence section.
 Ask: verify that build 2207 (client protocol `EDITORIAL_LAYOUTS_PROTOCOL`, 73) still caps chat at 160 px and that
 the new build's (`LARGE_CAPTION_SIZE_PROTOCOL`) 240 px survives preview, Save/reopen and export.
 
+The new build is the one the app ships: `LARGE_CAPTION_SIZE_PROTOCOL` (75 since #2733 took 74 for KRI-1778's
+`CAPTION_PIECES_PROTOCOL`), and it also names `captionPieces`, so a Talking cue too wide for one row is shown in
+one-row pieces at the size asked. Build 2207 names no `captionPieces` and keeps KRI-1570 (the whole cue shrunk).
+
 Failure modes, written before the tests (`tests/routes/test_kri1779_caption_size_e2e.py`, real routes and
 PostgreSQL; `CaptionAnimationTests.testTheLargestCaptionSizeSurvivesPreviewSaveAndReopen`, iPhone, CI only):
 
@@ -101,7 +105,8 @@ PostgreSQL; `CaptionAnimationTests.testTheLargestCaptionSizeSurvivesPreviewSaveA
 - F4 the edit the editor reloads (`GET /generative-jobs/{id}/status`) or the next chat turn no longer says 240.
 - F5 the recipe the phone exports (`GET /me/jobs/{id}/device-render`) draws a caption that fits one row at 240
   smaller than 240.
-- F6 a Talking row too wide for one line at 240 is drawn above the pick, on two rows, or loses a word.
+- F6 a Talking cue too wide for one row at 240 loses a word, puts a piece on two rows, draws a piece that fits
+  at 240 smaller, or draws any piece above the pick.
 - F7 a size offered before (78) changes on its way to the export.
 - F8 the checks cannot fail. Negative controls: with the phone compile's top back at 160 the export check reads 160;
   with the chat gate opened at build 2207's protocol, 2207's draft reads 240.
@@ -111,11 +116,13 @@ Measured (local PostgreSQL, cues "Hey" and "Hello everyone", chat asked for 240)
 
 | Sender | Chat draft | Reopened | Next chat turn | Export "Hey" | Export "Hello everyone" |
 | --- | --- | --- | --- | --- | --- |
-| Build 2207 (protocol 73) | 160 | 160 | 160 | 160 | 92 (one row) |
-| No build named | 160 | 160 | 160 | 160 | 92 (one row) |
-| New build | 240 | 240 | 240 | 240 | 92 (one row) |
-| New build, editor Save 240 | | 240 | 240 | 240 | 92 (one row) |
-| New build, editor Save 78 | | 78 | | 78 | 78 |
+| Build 2207 (protocol 73) | 160 | 160 | 160 | 160 | 92, one row (KRI-1570) |
+| No build named | 160 | 160 | 160 | 160 | 92, one row (KRI-1570) |
+| New build (75 + `captionPieces`) | 240 | 240 | 240 | 240 | pieces: "Hello" 240, "everyone" 148 |
+| New build, editor Save 240 | | 240 | 240 | 240 | pieces: "Hello" 240, "everyone" 148 |
+| New build, editor Save 78 | | 78 | 78 | 78 | 78, one piece |
 
-"Hello everyone" does not fit one row at 160 either, so it is drawn at its one-row size (KRI-1570), the same rule
-the iPhone preview uses (`testTalkingCaptionsFitOneRowWithEachFont`).
+"Hello everyone" does not fit one row at 160 either. Build 2207 draws the whole cue at its one-row size (KRI-1570),
+the rule its preview uses (`testTalkingCaptionsFitOneRowWithEachFont`). The new build shows it as two pieces at the
+size asked, and "everyone" alone is too wide at 240, so only that word is drawn smaller (KRI-1778, the rule the
+iPhone's `CaptionLineFit` previews).

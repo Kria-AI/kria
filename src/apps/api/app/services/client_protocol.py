@@ -39,6 +39,9 @@ SCENE_SEGMENTS_FEATURE = "sceneSegments"
 # KRI-1717: a build that shows a generated scene as a clip of a Montage at its own length, muted
 # and locked like a segment row.
 SCENE_CLIPS_FEATURE = "sceneClips"
+# KRI-1778 (Tadic, #prs 2026-12-07): a build whose editor previews a Talking caption in one-row
+# pieces at the creator's size (`CaptionLineFit`), so the server may save the same pieces.
+CAPTION_PIECES_FEATURE = "captionPieces"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26
@@ -196,9 +199,14 @@ SCENE_ALPHA_PROTOCOL = 72
 
 EDITORIAL_LAYOUTS_PROTOCOL = 73
 
+# KRI-1778: the first build whose editor previews Talking captions in one-row pieces at the
+# creator's size. Older builds preview the KRI-1570 rule (a whole cue shrunk to fit), so the
+# server keeps that rule for them (`phone_captions.one_row_caption_pieces`).
+CAPTION_PIECES_PROTOCOL = 74
+
 # KRI-1779: the first build whose caption size slider and pinch go up to `CAPTION_SIZE_MAX_PX`.
 # Chat sizes captions past `CAPTION_SIZE_EARLIER_MAX_PX` only for it (`chat_caption_size_max_px`).
-LARGE_CAPTION_SIZE_PROTOCOL = 74
+LARGE_CAPTION_SIZE_PROTOCOL = 75
 
 
 def chat_caption_size_max_px() -> int:

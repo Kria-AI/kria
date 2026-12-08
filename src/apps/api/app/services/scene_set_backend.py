@@ -548,6 +548,66 @@ class SceneSetBackend:
         )
         return room if room is not None else "no_room"
 
+    def preview_scene(
+        self, *, owner_id: uuid.UUID, item_id: uuid.UUID, prompt: str, event_id: uuid.UUID
+    ) -> SceneMade:
+        from app.agents.scene_designer import SceneDesignInput
+        from app.pipeline.scene_doc import MAX_SCENE_S
+        from app.services.generated_scenes import scenes_left_today
+        from app.services.scene_clips import prompt_passage
+
+        with sync_session() as db:
+            operation = self._operation(db, owner_id, item_id, event_id)
+            if operation is not None and operation.request_metadata.get("prompt") != prompt:
+                return SceneMade("failed", failure_code="idempotency_conflict")
+            if operation is None:
+                if not scenes_left_today(db, owner_id):
+                    return SceneMade("failed", failure_code="scene_limit_reached")
+                try:
+                    take = load_take(db, owner_id, item_id)
+                except PlacementRefused as exc:
+                    return SceneMade("failed", failure_code=exc.code)
+                if take.job_id is None:
+                    return SceneMade("failed", failure_code="scenes_unavailable")
+        if operation is None:
+            duration = requested_seconds(prompt)
+            if duration is None:
+                duration = min(OWN_SCENE_S, take.take_s)
+            if not MIN_RENDER_S <= duration <= min(take.take_s, MAX_SCENE_S):
+                return SceneMade("failed", failure_code="invalid_duration")
+            design = SceneDesignInput(
+                language=take.language or "en",
+                prompt=prompt,
+                overlay_preview=True,
+                window_start_s=0,
+                window_length_s=duration,
+                passage=prompt_passage(prompt, duration),
+                **({"look": take.look} if take.look is not None else {}),
+            )
+            operation = self._design_and_request(
+                owner_id,
+                item_id,
+                event_id,
+                take.job_id,
+                design,
+                None,
+                prompt,
+                prompt[:80],
+                stage="first",
+                fallback=False,
+            )
+            if isinstance(operation, SceneMade):
+                return operation
+        renders = self._follow(owner_id, item_id, event_id, operation, fallback=False)
+        if isinstance(renders, SceneMade):
+            return renders
+        final = renders[-1]
+        if final.state == "failed":
+            return SceneMade("failed", final.id, failure_code=final.failure_code)
+        if final.state == "ready" and final.asset_id is not None:
+            return SceneMade("ready", final.id)
+        return SceneMade("making", final.id)
+
     def make_scene(
         self, *, owner_id: uuid.UUID, item_id: uuid.UUID, spec: SceneSpec, event_id: uuid.UUID
     ) -> SceneMade:
@@ -731,6 +791,8 @@ class SceneSetBackend:
             return instead()
         # A remake keeps Try again's earlier scene; every other request stores what it did before.
         dropped = {"repair"}
+        if not design_input.overlay_preview:
+            dropped.add("overlay_preview")
         if design_input.earlier is None:
             dropped.add("earlier")
         if design_input.edit is None:

@@ -11,8 +11,10 @@ then the staged edit is saved through the route like the phone saves an approved
 
 The iPhone preview compiles captions itself; its side of the round trip (240 px drawn, saved and
 reopened) is `CaptionAnimationTests.testTheLargestCaptionSizeSurvivesPreviewSaveAndReopen`
-(KriaTests, CI only). Talking captions stay on one row in the preview and the export alike
-(KRI-1570): a row too wide at the size asked is drawn smaller there, never above the pick.
+(KriaTests, CI only). Talking captions are shown one row at a time in the preview and the export
+alike. The new build also names `captionPieces` (KRI-1778), as the app does, so a cue too wide for
+one row is shown in one-row pieces at the size asked, and only a word too wide on its own is drawn
+smaller. Older builds keep KRI-1570 (the whole cue shrunk to one row).
 
 Failure modes, written before the tests:
   F1  build 2207 (or a message that names no build) asks chat for 240: the draft, the Save, the
@@ -24,8 +26,8 @@ Failure modes, written before the tests:
       turn's snapshot no longer says 240.
   F5  export: the recipe the phone renders (`GET /me/jobs/{id}/device-render`) draws a caption
       that fits one row at 240 smaller than 240.
-  F6  a row too wide for one line at 240 is drawn above the pick, on more than one row, or loses
-      a word.
+  F6  a cue too wide for one row at 240 loses a word, puts a piece on more than one row, draws a
+      piece that fits at 240 smaller, or draws any piece above the pick.
   F7  a size the editor offered before (78) changes on its way to the export.
   F8  the checks above cannot fail: they pass with the bug they guard put back. Negative controls:
       with the phone compile's top back at 160 the export check reads 160, and with the chat gate
@@ -53,7 +55,9 @@ from app.main import app
 from app.models import ContentPlan, Job, Persona, PlanItem, User
 from app.routes import generative_jobs as gj
 from app.services import client_protocol
+from app.pipeline.phone_captions import SINGLE_LINE_MIN_PX
 from app.services.client_protocol import (
+    CAPTION_PIECES_FEATURE,
     EDITORIAL_LAYOUTS_PROTOCOL,
     LARGE_CAPTION_SIZE_PROTOCOL,
     bind_sending_build,
@@ -77,7 +81,8 @@ pytest.importorskip("skia")
 BUILD_2207 = EDITORIAL_LAYOUTS_PROTOCOL
 NEW_BUILD = LARGE_CAPTION_SIZE_PROTOCOL
 VARIANT = "subtitled"
-# "Hey" fits one row at the top size; "Hello everyone" needs a smaller size to stay on one row.
+# "Hey" fits one row at the top size. "Hello everyone" does not: the new build shows "Hello", then
+# "everyone", which is too wide on its own at 240.
 SHORT, LONG = "Hey", "Hello everyone"
 CUES = [
     {"text": SHORT, "start_s": 0.0, "end_s": 1.5},
@@ -190,7 +195,13 @@ def make(request):
 
 
 def _headers(build: int | None) -> dict[str, str]:
-    return {} if build is None else {"X-Kria-Client-Protocol": str(build)}
+    """What ``build`` sends. The new build also names `captionPieces` (KRI-1778), as the app does."""
+    if build is None:
+        return {}
+    headers = {"X-Kria-Client-Protocol": str(build)}
+    if build >= NEW_BUILD:
+        headers["X-Kria-Client-Features"] = CAPTION_PIECES_FEATURE
+    return headers
 
 
 def _save(client: TestClient, seeded: Seeded, body: dict[str, Any], build: int | None) -> None:
@@ -308,10 +319,15 @@ def test_the_new_build_editor_save_of_240_survives_reopen_and_export(make):
     assert _next_turn_size(seeded, NEW_BUILD) == CAPTION_SIZE_MAX_PX
     drawn = _exported(client, seeded)
     assert {run["font_size"] for run in drawn[SHORT]} == {CAPTION_SIZE_MAX_PX}
-    # F6: every word kept (the key is the cue's words in order), on one row, below the pick.
-    long_runs = drawn[LONG]
-    assert len({round(run["baseline_y"], 3) for run in long_runs}) == 1
-    assert all(run["font_size"] < CAPTION_SIZE_MAX_PX for run in long_runs)
+    # F6: every word kept, in order, in one-row pieces (a piece's key is its words); the piece
+    # that fits stays at 240, and the word too wide on its own is drawn smaller, never above.
+    pieces = [key for key in drawn if key != SHORT]
+    assert pieces == LONG.split()
+    for piece in pieces:
+        assert len({round(run["baseline_y"], 3) for run in drawn[piece]}) == 1
+    assert {run["font_size"] for run in drawn["Hello"]} == {CAPTION_SIZE_MAX_PX}
+    [everyone] = {run["font_size"] for run in drawn["everyone"]}
+    assert SINGLE_LINE_MIN_PX <= everyone < CAPTION_SIZE_MAX_PX
 
     _save(client, seeded, {"caption_meta": {"size_px": 78}}, NEW_BUILD)
     assert _reopened_size(client, seeded) == 78

@@ -4684,6 +4684,9 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 confidence=0.9,
                 reply="Research is needed before these explanations can be prepared.",
                 research_request=request,
+                picture_direction=parse_picture_direction(
+                    data.get("picture_direction"), input.utterance, input.variant_snapshot
+                ),
             )
 
         # A standalone explicit photo duration is bound to its named lane even when the

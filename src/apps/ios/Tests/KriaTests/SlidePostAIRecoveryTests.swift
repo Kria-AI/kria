@@ -239,7 +239,9 @@ private actor AIRecoveryAPI: KriaAPIClient {
             kind: body.kind, inputDigest: "fake-provider-original", input: body.input, status: .completed,
             result: body.kind == .propose
                 ? .object(["draft": encoded, "base_version": .number(Double(state.draft?.version ?? 0)), "fallback_used": .bool(false), "summary": .string("AI proposal")])
-                : .object(["outcome": .string(change == "noop" ? "no_effect" : change == "failed" ? "failed" : "edited"), "reply": .string("updated"), "base_version": .number(Double(state.draft?.version ?? 0)), "draft": encoded]))
+                : .object(["outcome": .string(change == "noop" ? "no_effect" : ["failed", "retryable"].contains(change) ? "failed" : "edited"),
+                           "retryable": .bool(change == "retryable"), "reply": .string("updated"),
+                           "base_version": .number(Double(state.draft?.version ?? 0)), "draft": encoded]))
         if successful { return receipt! }
         throw URLError(.networkConnectionLost)
     }
@@ -705,6 +707,27 @@ extension SlidePostAISessionRecoveryTests {
             _ = await value.chatEdit(api: h.api, itemID: itemID, message: "a new explicit instruction")
             let after = await h.api.counts(); XCTAssertEqual(after.posts, 2)
             XCTAssertNotEqual(try h.journal.load(scope: h.scope, projectID: projectID, kind: .chatEdit)?.operationID, operation)
+        }
+    }
+
+    func testConfirmedProviderFailureCanRetryOnceWithFreshIdentity() async throws {
+        for immediate in [true, false] {
+            let h = AIHarness(state: remote()); defer { h.clean() }
+            await h.api.configure(successful: immediate, change: "retryable")
+            let value = h.session(); await value.refresh(api: h.api, itemID: itemID)
+            _ = await value.chatEdit(api: h.api, itemID: itemID, message: "caption")
+            if !immediate { h.advance(); await value.checkAIResult(api: h.api, itemID: itemID) }
+            let bubble = try XCTUnwrap(value.chat.last)
+            XCTAssertEqual(bubble.retryText, "caption")
+            XCTAssertFalse(value.canCheckAIResult)
+            let first = try XCTUnwrap(h.journal.load(scope: h.scope, projectID: projectID, kind: .chatEdit))
+            await h.api.configure(successful: true)
+            await value.retryChat(api: h.api, itemID: itemID, bubble: bubble)
+            await value.retryChat(api: h.api, itemID: itemID, bubble: bubble)
+            let counts = await h.api.counts()
+            XCTAssertEqual(counts.posts, 2)
+            XCTAssertEqual(value.draft?.caption, "AI caption")
+            XCTAssertNotEqual(try h.journal.load(scope: h.scope, projectID: projectID, kind: .chatEdit)?.operationID, first.operationID)
         }
     }
 

@@ -99,7 +99,7 @@ final class NativeEditorSourcesTests: XCTestCase {
         XCTAssertNil(NativeDownloadedMedia.fileExtension(sourceURL: remote, response: response))
     }
 
-    func testEditorSoundEffectsDecodesTheCatalogEnvelope() async throws {
+    @MainActor func testEditorSoundEffectsDecodesTheCatalogEnvelope() async throws {
         defer { NativeEditorURLProtocol.handler = nil }
         NativeEditorURLProtocol.handler = { request in
             XCTAssertEqual(request.url?.path, "/sound-effects")
@@ -121,7 +121,7 @@ final class NativeEditorSourcesTests: XCTestCase {
         XCTAssertNil(effects[1].category)
     }
 
-    func testSourcePoolUsesConcreteTransportThroughProtocol() async throws {
+    @MainActor func testSourcePoolUsesConcreteTransportThroughProtocol() async throws {
         defer { NativeEditorURLProtocol.handler = nil }
         let job = UUID()
         NativeEditorURLProtocol.handler = { request in
@@ -840,7 +840,7 @@ final class NativeEditorSourcesTests: XCTestCase {
         } catch SourceAssetError.missingOriginal("analysis-proxy-3") { }
     }
 
-    func testEditorSourceRegistrationUsesVariantScopedEndpointAndSnakeCaseBody() async throws {
+    @MainActor func testEditorSourceRegistrationUsesVariantScopedEndpointAndSnakeCaseBody() async throws {
         defer { NativeEditorURLProtocol.handler = nil }
         let target = EditorSourceRegistrationTarget(itemID: "plan-item", variantID: "song_text", clientImportID: UUID(),
             baseGeneration: "render-12", guidedRevisionNumber: 5, sourceKind: .footage)
@@ -918,8 +918,8 @@ final class NativeEditorSourcesTests: XCTestCase {
         }
         let cloud: [String: JSONValue] = ["resolved_archetype": .string("narrated"), "render_destination": .string("cloud")]
         XCTAssertFalse(NativePhoneNarratedSource.applies(variant: cloud, document: EditorDocument()))
-        XCTAssertTrue(NativeEditorSession.isPermanentSourcePreviewFailure(NativeEditorRenderError.missingVideoTrack))
-        XCTAssertFalse(NativeEditorSession.isPermanentSourcePreviewFailure(APIError.invalidResponse))
+        XCTAssertEqual(NativePreviewRecovery(NativeEditorRenderError.missingVideoTrack), .refreshSources)
+        XCTAssertEqual(NativePreviewRecovery(APIError.invalidResponse), .retry)
     }
 
     func testIdentityCacheKeepsUnchangedObjectsAcrossSavesAndFetchesChangedBytesOnce() async throws {

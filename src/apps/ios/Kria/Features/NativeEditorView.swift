@@ -12,7 +12,6 @@ struct NativeEditorView: View {
     private let conversationActivity: NativeEditorAIActivity?
     /// The chat's scene sets (KRI-1713): a selected card that is a made scene can be changed from here. Nil when the
     /// editor was opened without its chat.
-    private let composeScene: (() -> Void)?
     private let sceneSets: SceneSetCoordinator?
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -92,12 +91,10 @@ struct NativeEditorView: View {
         conversationActivity: NativeEditorAIActivity? = nil,
         conversation: (() -> AnyView)? = nil,
         sceneSets: SceneSetCoordinator? = nil,
-        composeScene: (() -> Void)? = nil,
         onBack: @escaping () -> Void
     ) {
         self.project = project
         self.libraryJobID = libraryJobID
-        self.composeScene = composeScene
         self.sceneSets = sceneSets
         self.onBack = onBack
         self.conversation = conversation
@@ -198,7 +195,7 @@ struct NativeEditorView: View {
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: session.selectionRequest) { _, _ in routeSelection() }
-        .onChange(of: (session.wantsKriaOverlayChoice || session.hasReviewLibrarySelection) && session.loadState == .loaded, initial: true) { _, wanted in
+        .onChange(of: (session.wantsKriaOverlayChoice || session.hasReviewLibrarySelection || session.sceneToOpen != nil) && session.loadState == .loaded, initial: true) { _, wanted in
             guard wanted else { return }
             changePanel(to: .visuals)
             session.select(nil)
@@ -376,12 +373,12 @@ struct NativeEditorView: View {
                 session.setObserversVisible(phase == .active)
                 if phase == .active {
                     Task { await session.resumeEditorImports() }
-                    Task { await session.resumeRefreshSync() }
+                    Task { await session.resumeRefreshSync(); await session.resumeFailedPreview() }
                 }
             }
             // A refresh waiting out its backoff runs as soon as the connection is back.
             .onReceive(NetworkReachability.shared.$isOnline.removeDuplicates()) { online in
-                if online { Task { await session.resumeRefreshSync() } }
+                if online { Task { await session.resumeRefreshSync(); await session.resumeFailedPreview() } }
             }
             .onAppear { session.beginPreviewPresentation() }
             .onDisappear {
@@ -475,6 +472,8 @@ struct NativeEditorView: View {
             NativeVideoPreview(
                 session: session, loadingProject: project, onEmptyTap: handleEmptyPreviewTap,
                 onFindOriginals: { showsOriginalsRecovery = true },
+                onCorrectPreview: { if panel?.tool != $0 { selectTool($0) } },
+                onReviewInChat: { reviewRetryInChat() },
                 onAddClip: { emptyAddClip = $0 }
             )
                 .frame(width: previewHeight * session.previewAspectRatio, height: previewHeight)
@@ -844,8 +843,7 @@ struct NativeEditorView: View {
         case .translation:
             NativeCaptionTranslationPanel(session: session) { changePanel(to: nil) }
         case .visuals:
-            NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: session.visualPanelDrafts, sceneSets: sceneSets,
-                composeScene: composeScene.map { compose in { changePanel(to: nil); compose(); showsConversation = true } }) { changePanel(to: nil) }
+            NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: session.visualPanelDrafts, sceneSets: sceneSets) { changePanel(to: nil) }
         case .background:
             NativeBackgroundPanel(session: session, uploads: model.uploads, projectID: project.id) { changePanel(to: nil) }
         case .speaker:

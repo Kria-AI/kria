@@ -262,6 +262,7 @@ struct NativeCaptionPanel: View {
                 }
             }
         }
+        .task(id: session.hasSourcePreview) { await session.prepareCaptionDisplays() }
         .onChange(of: editingCueID) { _, new in
             // Cleared from outside (tool change, reload): close the open line once.
             if new == nil, lineOpen { session.endCaptionLineEdit(); lineOpen = false; loopingCueID = nil }
@@ -295,6 +296,7 @@ struct NativeCaptionPanel: View {
         }
         .onDisappear {
             panelLifecycle?.unregister(owner: lifecycleOwner)
+            session.clearCaptionDisplays()
             if lineOpen { session.endCaptionLineEdit(); lineOpen = false }
         }
     }

@@ -669,7 +669,7 @@ def _row_fits(group, spots, look, canvas):
     return True
 
 
-def hold_ends(cues, overrides, hidden, *, look=None, canvas=None):
+def hold_ends(cues, overrides, hidden, *, look=None, canvas=None, ordinary_y=None):
     """Recheck saved groups after edits. Never carry a phrase across a cut or collision."""
     groups = {}
     skipped = {(overrides.get(k) or {}).get("scatter_group") for k in hidden}
@@ -706,6 +706,12 @@ def hold_ends(cues, overrides, hidden, *, look=None, canvas=None):
             for b in spots[n + 1 :]
         ):
             continue
+        elif ordinary_y is not None:
+            # Older edits can have a whole stack centred on the ordinary line.
+            top = min(s["position_y_frac"] - 0.65 * s["size_px"] / canvas.height for s in spots)
+            bottom = max(s["position_y_frac"] + 0.65 * s["size_px"] / canvas.height for s in spots)
+            if top <= ordinary_y <= bottom:
+                continue
         for k in indices[:-1]:
             ends[k] = group[-1]["end_s"]
     return ends
