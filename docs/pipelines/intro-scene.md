@@ -267,6 +267,19 @@ eight negative controls (N7: captions that repeat her words; N8: "none" rebuilt 
 and the generated iOS fixture `src/apps/ios/Tests/Fixtures/KRI1633IntroStyles.json`
 (`KRI1633_REGENERATE=1 pytest tests/pipeline/test_intro_styles_ios_fixture.py`).
 
+**Opening fast (KRI-1787, iPhone).** The editor asks the route before she taps "Try intro styles": 1.5 s
+after it finishes opening, and 0.25 s after the Text tool shows the entry, at most once per title and
+at most once every 10 s (the route allows 10 a minute per address), never while a request is out. A
+prefetch publishes nothing and forgets a failure (a 409 never reloads the editor); the panel asks
+again when it opens and shows its own failure with the retry line. Answers live in `IntroStylesStore`
+(`Core/IntroStylesStore.swift`) keyed by account, item, variant, `base_generation` and the title rows
+(ids, words, window), ten minutes at most, emptied on sign-out; each look's still lives in
+`IntroStylePreviewStore`, reused only for an option equal to the one it was drawn for. So the panel's
+first frame is the looks (drawn) when the answer is in, else placeholder tiles the size of the looks
+that fill in place; "nothing fits" and the retry line stay distinct. The request times out after 20 s.
+Intervals `introStyles.toFirstFrame` / `toFirstStyle` / `toAllPreviews` / `fetch` / `preview`
+(`PerfUITests.testIntroStylesOpen*`); numbers in `docs/reviews/kri-1787-intro-styles-open.md`.
+
 **Rollback:** `INTRO_SCENE_ENABLED=false` or `INTRO_STYLES_MIN_CLIENT_PROTOCOL=999` removes the
 key and the route answers 404/426; looks she already saved stay as her rows.
 

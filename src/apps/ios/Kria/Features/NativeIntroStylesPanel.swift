@@ -10,6 +10,8 @@ struct NativeIntroStylesPanel: View {
     @Environment(\.nativeEditorConnectedPanel) private var connected
 
     static let tile = CGSize(width: 108, height: 192)
+    /// Up to four looks and "No intro style": as many placeholders as the strip shows before it scrolls, and one more.
+    static let placeholderCount = 4
     /// The tiles whose still is drawn (or that have none to draw), for `introStyles.toAllPreviews`.
     @State private var drawn: Set<String> = []
 
@@ -64,11 +66,11 @@ struct NativeIntroStylesPanel: View {
         if let offer = session.introStylesCurrentOffer {
             strip(offer)
         } else {
-            switch session.introStylesState {
+            switch session.introStylesPanelState {
             case .idle where !session.canOfferIntroStyles:
                 unavailableLine(nil)
             case .idle, .loading, .ready:
-                skeleton
+                placeholders
             case .unavailable(let reason):
                 unavailableLine(reason)
             case .failed:
@@ -93,16 +95,23 @@ struct NativeIntroStylesPanel: View {
             .accessibilityIdentifier("intro-styles-unavailable")
     }
 
-    /// The wait is a few seconds at most: skeleton tiles, no number and no fill (DESIGN.md loading rules).
-    private var skeleton: some View {
-        HStack(spacing: 10) {
-            ForEach(0..<3, id: \.self) { _ in
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(KriaColor.ink.opacity(0.08))
-                    .frame(width: Self.tile.width, height: Self.tile.height)
+    /// The wait is a second or two: skeleton tiles where the looks will be, the size and place of a look's still and
+    /// name, so the looks fill them in place (DESIGN.md loading rules: no number and no fill).
+    private var placeholders: some View {
+        HStack(alignment: .top, spacing: 10) {
+            ForEach(0..<Self.placeholderCount, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 8) {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(KriaColor.fill)
+                        .frame(width: Self.tile.width, height: Self.tile.height)
+                    KriaSkeletonBar(width: Self.tile.width * 0.7, height: 12)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .frame(width: Self.tile.width, height: 44, alignment: .topLeading)
+                }
             }
-            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
         .padding(.top, 8)
         .kriaSoftPulse()
         .accessibilityElement(children: .ignore)
@@ -119,7 +128,7 @@ struct NativeIntroStylesPanel: View {
             HStack(alignment: .top, spacing: 10) {
                 ForEach(Array(options.enumerated()), id: \.element.key) { index, option in
                     IntroStyleTile(option: option, name: IntroStyleLabels.name(forKey: option.key, position: index + 1),
-                                   selected: selected == option.key, projectID: projectID,
+                                   selected: selected == option.key, scope: session.introStylesScope ?? "", projectID: projectID,
                                    onDrawn: { drew(option.key, of: options) }) {
                         session.applyIntroStyle(option)
                     }
@@ -146,11 +155,27 @@ private struct IntroStyleTile: View {
     let option: IntroStylesOffer.Option
     let name: String
     let selected: Bool
+    let scope: String
     let projectID: UUID?
     let onDrawn: () -> Void
     let select: () -> Void
     @State private var rendered: DesignPreviewRenderer.Rendered?
     @State private var finished = false
+
+    /// A still drawn before (the prefetch, or an earlier open) is on the tile from its first frame (KRI-1787).
+    init(option: IntroStylesOffer.Option, name: String, selected: Bool, scope: String, projectID: UUID?,
+         onDrawn: @escaping () -> Void, select: @escaping () -> Void) {
+        self.option = option
+        self.name = name
+        self.selected = selected
+        self.scope = scope
+        self.projectID = projectID
+        self.onDrawn = onDrawn
+        self.select = select
+        let still = IntroStylePreviewStore.shared.still(for: option, scope: scope, projectID: projectID)
+        _rendered = State(initialValue: still)
+        _finished = State(initialValue: still != nil || option.preview == nil)
+    }
 
     var body: some View {
         Button(action: select) {
@@ -185,11 +210,20 @@ private struct IntroStyleTile: View {
         .accessibilityValue(value)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("intro-style-option-\(option.key)")
-        .task(id: option.key) {
-            guard let preview = option.preview else { finished = true; onDrawn(); return }
-            rendered = await Perf.measureAsync("introStyles.preview", option.key) {
-                await DesignPreviewRenderer.render(preview, projectID: projectID, cards: option.previewCards)
+        .task(id: option) {
+            guard option.preview != nil else { finished = true; onDrawn(); return }
+            let store = IntroStylePreviewStore.shared
+            // A changed look (same key, new rows or layers) never keeps the old picture.
+            if let still = store.still(for: option, scope: scope, projectID: projectID) {
+                rendered = still
+                finished = true
+                onDrawn()
+                if still.backdrop == .footage { return }
+            } else {
+                rendered = nil
+                finished = false
             }
+            if let drawn = await store.render(option, scope: scope, projectID: projectID) { rendered = drawn }
             finished = true
             onDrawn()
         }

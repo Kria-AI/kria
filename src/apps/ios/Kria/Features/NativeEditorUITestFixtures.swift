@@ -1612,6 +1612,10 @@ enum NativeEditorUITestCommitTransport {
             }
             if let reply = IntroStylesUITestFixture.respond(request) {
                 let http = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                if url.path.hasSuffix("/intro-styles"), IntroStylesUITestFixture.failsOffline() {
+                    client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+                    return
+                }
                 // KRI-1787: the route's network and server time (`KRIA_EDITOR_INTRO_STYLES_LATENCY_MS`, default none).
                 let latency = IntroStylesUITestFixture.latency
                 guard latency > 0 else { deliver(http, body: reply.data); return }

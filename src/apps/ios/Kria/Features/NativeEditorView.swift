@@ -359,6 +359,13 @@ struct NativeEditorView: View {
             }
             #endif
             .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports() }
+            // KRI-1787: the looks (and their stills) are fetched before she taps "Try intro styles", once the editor has
+            // finished opening; sooner when the Text tool shows the entry.
+            .task(id: introStylesPrefetch) {
+                guard let prefetch = introStylesPrefetch else { return }
+                do { try await Task.sleep(for: prefetch.entryOnScreen ? .milliseconds(250) : .seconds(1.5)) } catch { return }
+                session.prepareIntroStyles(projectID: project.id)
+            }
             .onReceive(model.uploads.$pendingEditorPlacements) { _ in
                 Task { await session.resumePendingEditorPlacements() }
             }
@@ -1004,6 +1011,12 @@ struct NativeEditorView: View {
         textEditOrigin = .list
         session.select(EditorSelection(kind: .text, id: id))
         changePanel(to: .text(id))
+    }
+
+    /// KRI-1787: when to fetch the looks ahead of the tap. Nil while the editor is opening or the title has none.
+    private var introStylesPrefetch: IntroStylesPrefetch? {
+        guard !session.isLoadingEditor, session.loadState == .loaded, session.canOfferIntroStyles else { return nil }
+        return IntroStylesPrefetch(context: session.introStylesContext(), entryOnScreen: panel == .textCreation)
     }
 
     /// KRI-1633: "Try intro styles". Leaves the new-text draft (as opening a text row does) so the swap is its own undo step.

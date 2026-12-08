@@ -9917,6 +9917,18 @@ enum EditorOpenIntent { case warm, open }
     /// The title (baseline + words + window) the shown offer was built for, and the one a request is in flight for.
     var introStylesOfferContext: String?
     var introStylesLoadContext: String?
+    /// KRI-1787: the request in flight (`introStylesLoadContext`'s), and whether the panel is showing its wait. A prefetch
+    /// is not shown until the panel opens on it.
+    var introStylesLoadID = 0
+    var introStylesLoadShown = false
+    /// When the last prefetch asked the route (the route allows 10 a minute per address).
+    var introStylesLastPrefetch: Date?
+    /// KRI-1787: whose looks these are, the account, item and variant (`IntroStylesStore`'s key with the title); nil
+    /// without a signed-in target.
+    var introStylesScope: String? {
+        guard let api, let itemID, let variantKey else { return nil }
+        return [api.mediaLibraryOwner ?? "", itemID, variantKey].joined(separator: "\u{1}")
+    }
     /// The intro-styles route for this variant; nil without a signed-in target.
     var introStylesAPI: ((IntroStylesRequest) async throws -> IntroStylesResponse)? {
         guard let api, let itemID, let variantKey else { return nil }
