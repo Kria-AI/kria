@@ -9275,7 +9275,7 @@ enum EditorOpenIntent { case warm, open }
     }
 
     /// What a scene's edge drag needs (KRI-1790, `NativeSceneTrim`).
-    struct SceneTrimContext: Equatable {
+    private struct SceneTrimContext: Equatable {
         /// The scene second the card starts on (`clip_trim_start_s`).
         var sourceStart: Double
         /// The scene's length: the shorter of the file the preview plays and the length the server measured. Nil
@@ -9290,7 +9290,7 @@ enum EditorOpenIntent { case warm, open }
     /// uploaded video keeps Timing and Trim apart (KRI-1769), and a scene that pauses the take keeps its whole length.
     /// A card is a scene when its file is a generated scene in her Visuals, which the editor reads on open
     /// (`learnPlacedScenes`).
-    func sceneTrimContext(_ selection: EditorSelection, in document: EditorDocument) -> SceneTrimContext? {
+    private func sceneTrimContext(_ selection: EditorSelection, in document: EditorDocument) -> SceneTrimContext? {
         guard selection.kind == .mediaOverlay,
               let card = document.mediaOverlays.first(where: { $0.id == selection.id }), !card.isSceneSegment,
               (card.raw["kind"]?.stringValue ?? card.kind) == "video",
