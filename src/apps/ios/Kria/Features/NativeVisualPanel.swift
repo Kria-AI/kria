@@ -196,8 +196,9 @@ struct NativeVisualPanel: View {
                     } else { browse }
                 } else if sceneSegmentSelected {
                     if let sceneSets, let selected { SceneCardChanges(coordinator: sceneSets, card: selected.id) }
-                    // KRI-1737: the take pauses for this scene; nothing here moves or changes it.
-                    Text("This scene plays as its own part of the video. To take it out, use Undo or ask Kria.")
+                    // KRI-1737: the take pauses for this scene; nothing here moves or changes it. KRI-1790: unlike a scene
+                    // over the video it has no trim handles, because the pause is always the whole scene.
+                    Text("This scene plays as its own part of the video, so it keeps its whole length. To take it out, use Undo or ask Kria.")
                         .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("native-editor-scene-segment-locked")

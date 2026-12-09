@@ -52,6 +52,9 @@ enum NativeEditorUITestFixtures {
         /// scene each: one before her first word, one between her first two sentences. Needs
         /// `-ui-testing-editor-live-preview`.
         case sceneSegments = "scene-segments"
+        /// KRI-1790: the same Talking take with a generated scene full screen over 1-2 s that starts half a second into
+        /// its 2 s file, and an uploaded video on top over 3-4 s. Needs `-ui-testing-editor-live-preview`.
+        case sceneTrim = "scene-trim"
     }
 
     /// Three catalog sounds in two categories; nil preview URLs keep UI tests off the network.
@@ -197,6 +200,7 @@ enum NativeEditorUITestFixtures {
         case .reorderClips: reorderClips
         case .talkingRange: talkingRange
         case .sceneSegments: sceneSegments
+        case .sceneTrim: sceneTrim
         }
     }
 
@@ -252,6 +256,41 @@ enum NativeEditorUITestFixtures {
         let opening = adding("opening", at: 0, to: clean)
         let between = adding("between", at: sceneSegmentLengthS + sceneSegmentBetweenTakeS, to: opening)
         return [opening, between]
+    }
+
+    // MARK: KRI-1790 a placed scene trims like a clip
+
+    static let sceneTrimScenePath = "users/fixture/plan/fixture/pool/scene-op/scene.mp4"
+    static let sceneTrimUploadPath = "users/fixture/plan/fixture/pool/upload/clip.mp4"
+    static let sceneTrimSceneS = 2.0
+
+    /// Her Visuals: the scene (`generated_scene`) and the uploaded video, as the library route lists them.
+    static let sceneTrimVisuals: [CreationVisual] = [
+        CreationVisual(generatedScene: true, id: "fixture-scene", kind: "video", status: "ready", sourceFilename: "scene.mp4",
+                       displayURL: nil, previewURL: nil, retryable: nil, gcsPath: sceneTrimScenePath, durationS: sceneTrimSceneS),
+        CreationVisual(id: "fixture-upload", kind: "video", status: "ready", sourceFilename: "clip.mp4",
+                       displayURL: nil, previewURL: nil, retryable: nil, gcsPath: sceneTrimUploadPath, durationS: 4),
+    ]
+
+    static var sceneTrim: EditorDraft {
+        var value = sceneSegments
+        var root = value.serverSnapshot
+        var payload = root["editor_payload"]?.objectValue ?? [:]
+        var sections = payload["sections"]?.objectValue ?? [:]
+        func card(_ id: String, path: String, start: Double, end: Double, from: Double, mode: String) -> JSONValue {
+            .object(["id": .string(id), "kind": .string("video"), "display_mode": .string(mode), "position": .string("custom"),
+                     "src_gcs_path": .string(path), "start_s": .number(start), "end_s": .number(end), "clip_trim_start_s": .number(from),
+                     "x_frac": .number(0.5), "y_frac": .number(0.4), "scale": .number(0.35), "z": .number(mode == "fullscreen" ? 1 : 2),
+                     "entrance_token": .string("none"), "exit_token": .string("none"), "source": .string("phone_lane")])
+        }
+        sections["media_overlays"] = .array([
+            card("scene-cover", path: sceneTrimScenePath, start: 1, end: 2, from: 0.5, mode: "fullscreen"),
+            card("upload-on-top", path: sceneTrimUploadPath, start: 3, end: 4, from: 0, mode: "pip"),
+        ])
+        payload["sections"] = .object(sections)
+        root["editor_payload"] = .object(payload)
+        value.serverSnapshot = root
+        return value
     }
 
     /// The Talking Range windows the stub commit transport last saved (UserDefaults, so a relaunch "reopens" them).

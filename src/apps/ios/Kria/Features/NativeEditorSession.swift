@@ -1602,6 +1602,10 @@ enum EditorOpenIntent { case warm, open }
     @Published private(set) var visualLibrary: [CreationVisual] = []
     @Published private(set) var visualLibraryLimit = 20
     @Published private(set) var visualLibraryLoading = false
+    /// The item whose Visuals were read to learn which cards show a scene (KRI-1790, `learnPlacedScenes`).
+    private var placedScenesReadFor: String?
+    /// Clears a scene's limit hint a moment after the drag that hit it ends (KRI-1790).
+    private var sceneLimitHintClear: Task<Void, Never>?
     /// `GET /sound-effects` catalog for the Effects tab's browse list.
     /// Shared with `preparePreviewAudio`'s sfx fallback below, which needs
     /// the same lookup for a just-placed effect that isn't in the timeline's
@@ -2585,8 +2589,11 @@ enum EditorOpenIntent { case warm, open }
             document.capabilities["clips.dim"] = EditorCapability(editable: true)
             cleanDocument = document
         }
-        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-segments") {
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-segments")
+            || ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-trim") {
             // KRI-1737: the Talking hydration a phone-rendered variant gets on open, over the bundled take.
+            // KRI-1790: her Visuals say which card shows a generated scene.
+            if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-trim") { visualLibrary = NativeEditorUITestFixtures.sceneTrimVisuals }
             rendersOnDevice = true
             previewVariant = ["resolved_archetype": .string("subtitled"), "render_destination": .string("device")]
             let take = NativePhoneTalkingSource.Speaker(clipIndex: 0, duration: NativeEditorUITestFixtures.sceneSegmentTakeS)
@@ -5576,6 +5583,7 @@ enum EditorOpenIntent { case warm, open }
     }
 
     private func preparePreviewMedia(document: EditorDocument, sequence: Int) async throws -> [String: ResolvedEditorSource] {
+        learnPlacedScenes(in: document)
         let pathCards = try await preparePathCardMedia(document: document, sequence: sequence)
         guard let resolver = sourceResolver else {
             return resolvedMedia.merging(authoredVisualSources) { _, authored in authored }.merging(pathCards) { _, card in card }.merging(versionSources(in: document)) { _, version in version }
@@ -7408,7 +7416,7 @@ enum EditorOpenIntent { case warm, open }
 
     /// Returns whether this call stored a fresh snapshot of the current item's library.
     @discardableResult
-    func refreshVisualLibrary() async -> Bool {
+    func refreshVisualLibrary(quiet: Bool = false) async -> Bool {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-library-video") {
             visualLibrary = [CreationVisual(id: "fixture", kind: "video", status: "ready", sourceFilename: "Training.mp4",
@@ -7452,7 +7460,7 @@ enum EditorOpenIntent { case warm, open }
             visualError = nil
             return true
         } catch {
-            if !Task.isCancelled { visualError = String(localized: "Your visuals couldn’t load. Try again. \(error.localizedDescription)") }
+            if !quiet, !Task.isCancelled { visualError = String(localized: "Your visuals couldn’t load. Try again. \(error.localizedDescription)") }
             return false
         }
     }
@@ -9264,6 +9272,62 @@ enum EditorOpenIntent { case warm, open }
     func isSceneSegment(_ selection: EditorSelection?) -> Bool {
         guard let selection, selection.kind == .mediaOverlay else { return false }
         return document.mediaOverlays.contains { $0.id == selection.id && $0.isSceneSegment }
+    }
+
+    /// What a scene's edge drag needs (KRI-1790, `NativeSceneTrim`).
+    struct SceneTrimContext: Equatable {
+        /// The scene second the card starts on (`clip_trim_start_s`).
+        var sourceStart: Double
+        /// The scene's length: the shorter of the file the preview plays and the length the server measured. Nil
+        /// until either is known.
+        var length: Double?
+        /// The end of the nearest earlier card and the start of the nearest later card it may not overlap.
+        var cardFloor: Double?
+        var cardCeiling: Double?
+    }
+
+    /// A placed generated scene over the video (full screen or on top) trims like a clip. Nil for anything else: an
+    /// uploaded video keeps Timing and Trim apart (KRI-1769), and a scene that pauses the take keeps its whole length.
+    /// A card is a scene when its file is a generated scene in her Visuals, which the editor reads on open
+    /// (`learnPlacedScenes`).
+    func sceneTrimContext(_ selection: EditorSelection, in document: EditorDocument) -> SceneTrimContext? {
+        guard selection.kind == .mediaOverlay,
+              let card = document.mediaOverlays.first(where: { $0.id == selection.id }), !card.isSceneSegment,
+              (card.raw["kind"]?.stringValue ?? card.kind) == "video",
+              (card.raw["playback_rate"]?.numberValue ?? 1) == 1,
+              let path = card.raw["src_gcs_path"]?.stringValue,
+              let scene = visualLibrary.first(where: { $0.generatedScene == true && $0.gcsPath == path }) else { return nil }
+        let key = "overlay:" + card.id
+        let played = ((readsCardByPath(card) ? cardMediaByPath[path] : nil) ?? resolvedMedia[key] ?? authoredVisualSources[key])?.asset.duration
+        let lengths = [played, scene.durationS, card.raw["clip_trim_end_s"]?.numberValue]
+            .compactMap { $0 }.filter { $0.isFinite && $0 > 0 }
+        // The Save refuses a full-screen card over any card, and any card over a full-screen one (`validate_fullscreen_constraints`);
+        // a scene that pauses the take is a full-screen moment too. Cards it already overlaps are not a wall.
+        let fullscreen = card.raw["display_mode"]?.stringValue == "fullscreen"
+        let walls = document.mediaOverlays.filter { other in
+            other.id != card.id && (fullscreen || other.isSceneSegment || other.raw["display_mode"]?.stringValue == "fullscreen")
+        }
+        return SceneTrimContext(
+            sourceStart: max(0, (card.raw["clip_trim_start_s"] ?? card.raw["source_start_s"])?.numberValue ?? 0),
+            length: lengths.min(),
+            cardFloor: walls.map(\.endS).filter { $0 <= card.startS + 1e-6 }.max(),
+            cardCeiling: walls.map(\.startS).filter { $0 >= card.endS - 1e-6 }.min()
+        )
+    }
+
+    /// KRI-1790: only her Visuals library says a card shows a generated scene, and the editor otherwise reads it when the
+    /// Visuals panel opens. Read it once per item, without waiting, when a video card's file is not in it yet, so a scene
+    /// trims like a clip from the first drag. A failed read stays quiet: the card then keeps its Timing behaviour.
+    private func learnPlacedScenes(in document: EditorDocument) {
+        guard let itemID, placedScenesReadFor != itemID, !visualLibraryLoading else { return }
+        let unknown = document.mediaOverlays.contains { card in
+            guard !card.isSceneSegment, (card.raw["kind"]?.stringValue ?? card.kind) == "video",
+                  let path = card.raw["src_gcs_path"]?.stringValue else { return false }
+            return !visualLibrary.contains { $0.gcsPath == path }
+        }
+        guard unknown else { return }
+        placedScenesReadFor = itemID
+        Task { await refreshVisualLibrary(quiet: true) }
     }
 
     /// KRI-1141: a Talking picture card can turn (`editor_capabilities.media_overlay_tilt`) while its fit stays closed
@@ -11840,6 +11904,8 @@ enum EditorOpenIntent { case warm, open }
               !isUnmaterializedBackgroundPiece(selection) || backgroundBarsMode,
               timedObjectExists(selection),
               supportsTimedGesture(selection) else { return false }
+        sceneLimitHintClear?.cancel()
+        if splitTrimHint != nil { splitTrimHint = nil }
         activeTimedEdit = ActiveTimedEdit(gestureID: gestureID, undoBaseline: undoStack, selection: selection, edge: edge, kind: kind, baseline: document, redoBaseline: redoStack, projection: timelineProjection)
         return true
     }
@@ -11877,6 +11943,16 @@ enum EditorOpenIntent { case warm, open }
             guard let edge = active.edge else { return }
             if edge == .leading { start = min(max(0, start + baseTranslation), end - minimum) }
             else { end = max(start + minimum, min(totalDuration > 0 ? totalDuration : .greatestFiniteMagnitude, end + baseTranslation)) }
+        }
+        // KRI-1790: a placed generated scene trims like a clip, inside its own first and last frame.
+        var sceneTrim: NativeSceneTrim?
+        if active.kind == .trim, let edge = active.edge, let scene = sceneTrimContext(active.selection, in: next) {
+            let videoEnd = totalDuration > 0 ? totalDuration : .greatestFiniteMagnitude
+            let trimmed = NativeSceneTrim.dragged(edge: edge, by: baseTranslation, start: bounds.start, end: bounds.end,
+                sourceStart: scene.sourceStart, length: scene.length, floor: scene.cardFloor ?? 0, floorIsCard: scene.cardFloor != nil,
+                ceiling: min(scene.cardCeiling ?? videoEnd, videoEnd), ceilingIsCard: (scene.cardCeiling ?? .infinity) < videoEnd)
+            start = trimmed.start; end = trimmed.end; sceneTrim = trimmed
+            if splitTrimHint != trimmed.hint { splitTrimHint = trimmed.hint }
         }
         // KRI-1162: a background window snaps to its neighbours' edges and the video ends, never overlaps a
         // neighbour and never shrinks below half a second.
@@ -11919,6 +11995,13 @@ enum EditorOpenIntent { case warm, open }
             background.normalizeBars(duration: duration)
             guard background.isWireValid(duration: duration) else { return }
             next.speakerBackground = background
+        } else if let sceneTrim {
+            mutateMediaOverlay(id: active.selection.id, in: &next) { card in
+                card.startS = sceneTrim.start; card.endS = sceneTrim.end
+                // Only a moved leading edge writes the key, so a card that never had one compares equal when unmoved.
+                let source = (card.raw["clip_trim_start_s"] ?? card.raw["source_start_s"])?.numberValue ?? 0
+                if abs(sceneTrim.sourceStart - source) > 1e-9 { card.raw["clip_trim_start_s"] = .number(sceneTrim.sourceStart) }
+            }
         } else {
             setTimedBounds(active.selection, start: start, end: end, in: &next)
             // KRI-1656: the span a window gave up shows her own take; the span it now covers does not.
@@ -11954,6 +12037,15 @@ enum EditorOpenIntent { case warm, open }
     private func endTimedEdit(gestureID: NativeTimelineGestureID? = nil) {
         guard activeTimedEdit?.gestureID == gestureID else { return }
         activeTimedEdit = nil
+        // KRI-1790: a scene's limit stays said for a moment after the finger, which covered it, lifts.
+        if let hint = splitTrimHint {
+            sceneLimitHintClear?.cancel()
+            sceneLimitHintClear = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, !Task.isCancelled, self.splitTrimHint == hint else { return }
+                self.splitTrimHint = nil
+            }
+        }
         flushDeferredSourcePreviewUpdate()
     }
 

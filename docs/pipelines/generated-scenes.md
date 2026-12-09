@@ -394,6 +394,44 @@ exact bytes as a video visual; the device recipe plays it on the
 `subtitled-fullscreen` track, muted, while the speaker's own track and audio run
 unchanged under it.
 
+### Trimming a placed scene (KRI-1790)
+
+On the iPhone a placed scene's edges trim it the way a clip's edges trim its footage. What a trim
+may change depends on how the scene plays:
+
+| Mode | Where it lives | Trim | Underlying footage and neighbours |
+| --- | --- | --- | --- |
+| Over the video: full screen (a cover) or on top, Talking and Voiceover | `media_overlays` video card | Both edges, inside the scene's own first and last frame | None move. The speaker (or her footage) and her voice play on under the card, so a second trimmed away shows her take. Captions, text, sounds and other cards stay where they are. |
+| Its own part of the video (a paused take, KRI-1715) | `media_overlays` row, `display_mode: segment` | Locked | The pause is always the whole scene: the Save refuses any other length (`length_changed`) and every later lane was rippled by `L`. A trim would need a source window on the insert and a re-ripple first. |
+| A clip of a Montage (KRI-1717) | guided v2 slot `scene-<asset id>` | Locked, and not shown by any iPhone build yet (KRI-1741) | The Save refuses a changed length (`length_changed`); every later clip and the song's cuts moved by `L`. |
+
+For a scene over the video (`NativeSceneTrim`, `NativeEditorSession.sceneTrimContext`):
+
+- **Leading edge.** `start_s` and `clip_trim_start_s` move by the same amount, so the scene's frames
+  stay on the video's clock: in drops its first frames, back out brings them back. It stops at the
+  scene's first frame (`clip_trim_start_s` 0).
+- **Trailing edge.** `end_s` moves. It stops at the scene's last frame
+  (`clip_trim_start_s + end_s - start_s` = the scene's length), so the scene is never held,
+  stretched or looped. A card already longer than its scene may only shrink.
+- **Room.** Either edge also stops at the video's ends and at a card the Save would refuse it to
+  overlap (`validate_fullscreen_constraints`: anything, for a full-screen scene; a full-screen card
+  or a paused-take row, for one on top). The window never drops under 0.3 s (`_MIN_FULLSCREEN_S`).
+- **Feedback.** While the finger holds an edge at a limit the timeline says "Start of the scene",
+  "End of the scene" or "Another visual is here" (EN/DE/TR).
+- **Undo.** One drag is one Undo step, as for any timed item. A drag that lands where it began
+  writes nothing.
+- **Which cards.** A card is a scene when her Visuals list its file as `generated_scene`; the editor
+  reads them once when it opens an edit with a video card it does not know yet. An uploaded video
+  keeps Timing (edges) and Trim (the source window) apart (KRI-1769). The asset and any other
+  placement of it are untouched: only the dragged card's row changes.
+- **Server.** Nothing new. The Save already reads `clip_trim_start_s` and the window
+  (`_overlays_from_sections`), the export plays the scene from that second for the window and ends it
+  at the scene's last frame (`_compile_fullscreen_track`, `_compile_video_overlay_clip`), and the
+  editor read projects `clip_trim_start_s` back, so a reopen shows the trim. Inside these bounds the
+  preview plays the same frames (`NativeEditorRenderCompiler` holds a last frame only past the
+  scene's end). A KRI-1713 change designs the new scene for the trimmed window and resets
+  `clip_trim_start_s` to 0 (`replace_overlay_media`).
+
 ### Verification
 
 `tests/services/test_generated_scenes.py` (lifecycle failure list L1-L11) and
@@ -842,7 +880,8 @@ is keeps the scene. A Save from a build without the feature that moves or delete
   opens or closes the gap; Undo restores the document before it, gap and all.
 - **Lock.** A segment row is listed on the timeline and can be selected, but it has no move or trim
   handles, no canvas gestures, no layer order, style, rotation or remove; Range is closed while one
-  is in the document. Removal is Undo or chat (`remove_overlay`).
+  is in the document. Removal is Undo or chat (`remove_overlay`). The panel says it keeps its whole
+  length; a scene over the video trims (KRI-1790, "Trimming a placed scene" above).
 - **Cards.** An idea that plays on its own says so and how much longer the video gets; a made
   scene says so when it was placed that way (`placement_id` `scene-segment-`). A cover says nothing
   new.

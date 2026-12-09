@@ -7739,6 +7739,23 @@
         }
       }
     },
+    "Another visual is here" : {
+      "comment" : "Timeline hint: a scene's edge stopped at another visual it may not overlap",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hier ist schon ein anderes Visual"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Burada başka bir görsel var"
+          }
+        }
+      }
+    },
     "Answer or skip the %lld questions above to use this idea." : {
       "localizations" : {
         "de" : {
@@ -17704,6 +17721,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Metnin sonu"
+          }
+        }
+      }
+    },
+    "End of the scene" : {
+      "comment" : "Timeline hint: a scene's edge can't be dragged past its last frame",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ende der Szene"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahnenin sonu"
           }
         }
       }
@@ -40417,6 +40451,23 @@
         }
       }
     },
+    "Start of the scene" : {
+      "comment" : "Timeline hint: a scene's edge can't be dragged past its first frame",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Anfang der Szene"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahnenin başı"
+          }
+        }
+      }
+    },
     "Start prompter" : {
       "localizations" : {
         "de" : {
@@ -46412,7 +46463,24 @@
         }
       }
     },
+    "This scene plays as its own part of the video, so it keeps its whole length. To take it out, use Undo or ask Kria." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Szene läuft als eigener Teil des Videos und behält deshalb ihre ganze Länge. Nimm sie mit Rückgängig heraus oder frag Kria."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu sahne videonun ayrı bir bölümü olarak oynar, bu yüzden tüm uzunluğunu korur. Çıkarmak için Geri Al'ı kullan ya da Kria'ya sor."
+          }
+        }
+      }
+    },
     "This scene plays as its own part of the video. To take it out, use Undo or ask Kria." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
