@@ -56,6 +56,7 @@ final class NativeMainClipCropUITests: XCTestCase {
         XCTAssertEqual(try plain(try sections(app)), try plain(cropped))
 
         // Cancel throws the visit away without an undo step of its own.
+        selectClip(1, in: app)
         pinchCrop(in: app)
         XCTAssertNotEqual(try plain(try sections(app)), try plain(cropped), "The pinch must change the crop")
         app.buttons["native-editor-crop-cancel"].tap()
@@ -65,6 +66,7 @@ final class NativeMainClipCropUITests: XCTestCase {
         app.buttons["native-editor-redo"].tap()
 
         // Reset clears this clip's crop only, and undoes in one step.
+        selectClip(1, in: app)
         openCrop(in: app)
         // The crop screen's identifier reaches its buttons, so Reset is found by its label.
         app.buttons.matching(NSPredicate(
@@ -84,7 +86,8 @@ final class NativeMainClipCropUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-clip-1"].firstMatch.waitForExistence(timeout: 30))
         let reopened = try sections(app)
-        XCTAssertEqual(NSArray(array: try rows(reopened)), NSArray(array: try rows(cropped)), "Save and reopen keep the crop on that clip")
+        XCTAssertEqual(try plain(reopened)["timeline_slots"] as? NSArray, try plain(cropped)["timeline_slots"] as? NSArray,
+                       "Save and reopen keep the crop on that clip")
         attach(app, "Main clip crop after Save and reopen")
     }
 
@@ -93,7 +96,8 @@ final class NativeMainClipCropUITests: XCTestCase {
     private func selectClip(_ number: Int, in app: XCUIApplication) {
         let clip = app.descendants(matching: .any)["native-editor-clip-\(number)"].firstMatch
         XCTAssertTrue(clip.waitForExistence(timeout: 30))
-        clip.tap()
+        // A second tap could clear an existing selection.
+        if !clip.isSelected { clip.tap() }
         XCTAssertTrue(clip.isSelected)
     }
 
