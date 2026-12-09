@@ -21,24 +21,41 @@ final class NativeCaptionVisualUITests: XCTestCase {
         app.buttons["native-editor-captions-tab-Style"].tap()
         let scope = app.segmentedControls["native-editor-caption-style-scope"]
         let scroll = app.scrollViews["native-editor-captions-scroll"]
-        for _ in 0..<5 where !scope.isHittable { scroll.swipeUp() }
+        // Scroll a control wholly inside the panel before using it. `isHittable` alone also passes when only a few
+        // points of a control show above the tool rail (an iPhone 17 Pro Max opens Style with the scope there): the
+        // tap lands on that sliver and can miss, and the size slider below it stays hidden (KRI-1786).
+        // Only the vertical extent counts (1 pt slack): the panel's reported x can be 36.000000000000036.
+        func inPanel(_ element: XCUIElement) -> Bool {
+            let panel = scroll.frame, frame = element.frame
+            return frame.minY >= panel.minY - 1 && frame.maxY <= panel.maxY + 1
+        }
+        func reveal(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            for _ in 0..<5 where !inPanel(element) {
+                if element.frame.midY > scroll.frame.midY { scroll.swipeUp() } else { scroll.swipeDown() }
+            }
+            XCTAssertTrue(inPanel(element), "\(element.frame) is not wholly inside the panel \(scroll.frame)", file: file, line: line)
+        }
+        reveal(scope)
         XCTAssertTrue(scope.isHittable)
         scope.buttons["Line 1"].tap()
         XCTAssertTrue(scope.buttons["Line 1"].isSelected)
         let size = app.sliders["native-editor-caption-size"]
+        reveal(size)
         XCTAssertTrue(size.isHittable)
         size.adjust(toNormalizedSliderPosition: 0.2)
         let top = app.buttons["native-editor-caption-position-top"]
-        for _ in 0..<3 where !top.isHittable { scroll.swipeUp() }
+        reveal(top)
         XCTAssertTrue(top.isHittable)
         top.tap()
         let lineShot = XCTAttachment(screenshot: app.screenshot())
         lineShot.name = "caption-style-line-size-position"; lineShot.lifetime = .keepAlways; add(lineShot)
-        for _ in 0..<3 where !scope.isHittable { scroll.swipeDown() }
+        reveal(scope)
         scope.buttons["All captions"].tap()
+        reveal(size)
         size.adjust(toNormalizedSliderPosition: 0.15)
-        for _ in 0..<3 where !top.isHittable { scroll.swipeUp() }
-        app.buttons["native-editor-caption-position-middle"].tap()
+        let middle = app.buttons["native-editor-caption-position-middle"]
+        reveal(middle)
+        middle.tap()
         let allShot = XCTAttachment(screenshot: app.screenshot())
         allShot.name = "caption-style-all-size-position"; allShot.lifetime = .keepAlways; add(allShot)
         app.buttons["native-editor-captions-done"].tap()
