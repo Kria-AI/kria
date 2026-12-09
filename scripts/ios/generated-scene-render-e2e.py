@@ -326,6 +326,8 @@ def prepare(args: argparse.Namespace) -> None:
             lanes=PhoneSubtitledLanes(overlays=untrimmed_cards),
         ).duration
         head, tail = args.trim
+        if args.seconds - head - tail < 0.3:
+            sys.exit(f"--trim {head}:{tail} leaves less than 0.3 s of the {args.seconds} s card")
         card = state.media_overlays[0]
         # What the editor's edge drags write (NativeSceneTrim): in at the head drops the scene's
         # first frames and keeps the rest on the video's clock; in at the tail ends it sooner.

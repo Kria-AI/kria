@@ -47,7 +47,8 @@ struct NativeSceneTrim: Equatable {
             // Where the scene's first frame would sit if the card started with it.
             let sceneFloor = start - source
             let lower = max(floor, sceneFloor)
-            let upper = max(lower, end - minimumLength)
+            // At least the minimum is left of the scene after its new first frame, so the window never runs past its end.
+            let upper = max(lower, min(end - minimumLength, length.map { start + ($0 - source) - minimumLength } ?? .infinity))
             let proposed = start + translation
             let next = min(max(proposed, lower), upper)
             var limit: Limit?

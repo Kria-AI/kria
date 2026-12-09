@@ -9327,7 +9327,8 @@ enum EditorOpenIntent { case warm, open }
         }
         guard unknown else { return }
         placedScenesReadFor = itemID
-        Task { await refreshVisualLibrary(quiet: true) }
+        // A failed read is tried again on the next preview rebuild.
+        Task { if !(await refreshVisualLibrary(quiet: true)), placedScenesReadFor == itemID { placedScenesReadFor = nil } }
     }
 
     /// KRI-1141: a Talking picture card can turn (`editor_capabilities.media_overlay_tilt`) while its fit stays closed
