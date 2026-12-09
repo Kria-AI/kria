@@ -67,12 +67,17 @@ struct NativeFootagePanel<DuplicateAction: View, SourceActions: View>: View {
 
 /// The shared Crop editor (KRI-44) for a clip, overlay or visual, writing through `setFootageCrop`.
 /// `embedded` = already inside the editor inspector's navigation stack (and its Done button).
+/// `cancellable` (KRI-1789, the editor's Crop screen): the whole visit is one undo step, kept by Done (the inspector
+/// ends the transaction when it closes) and thrown away by Cancel (`native-editor-crop-cancel`).
 struct NativeCropSheet: View {
     @ObservedObject var session: NativeEditorSession
     let selection: EditorSelection
     var embedded = false
     var inline = false
+    var cancellable = false
     @Environment(\.dismiss) private var dismiss
+    /// The crop when the screen opened, put back by Cancel if something closed the visit's transaction early.
+    @State private var opening: NormalizedSourceRect??
 
     private var content: some View {
         KriaCropFrameHost(
@@ -83,6 +88,7 @@ struct NativeCropSheet: View {
                 set: { session.setFootageCrop(selection, crop: $0) }
             ),
             onEditingChanged: { editing in
+                guard !cancellable else { return }
                 if editing { session.beginTransaction() } else { session.endTransaction() }
             },
             options: KriaCropOptions(canvasHeight: inline ? 180 : nil)
@@ -90,6 +96,28 @@ struct NativeCropSheet: View {
         .padding(inline ? 0 : 16)
         .background(KriaColor.paper)
         .accessibilityIdentifier("native-editor-crop-sheet")
+        .onAppear {
+            guard cancellable, opening == nil else { return }
+            opening = .some(session.footageCrop(for: selection))
+            // Anything still open from the panel underneath is its own undo step, never part of this visit.
+            session.endTransaction()
+            session.beginTransaction()
+        }
+        .toolbar {
+            if cancellable {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", action: cancel).accessibilityIdentifier("native-editor-crop-cancel")
+                }
+            }
+        }
+    }
+
+    private func cancel() {
+        session.cancelTransaction()
+        if let opening, session.footageCrop(for: selection) != opening {
+            session.setFootageCrop(selection, crop: opening)
+        }
+        dismiss()
     }
 
     var body: some View {

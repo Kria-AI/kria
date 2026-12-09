@@ -1370,7 +1370,7 @@ private struct NativeEditorInspectorView: View {
                 case .tool(.sounds): NativeSoundsInspector(session: session)
                 case .tool: NativeEditorUnavailableView(title: String(localized: "Editor"), reason: String(localized: "This tool is not available for the current render."), systemImage: "lock")
                 case .selection(let selection): NativeSelectionInspector(selection: selection, session: session)
-                case .crop(let selection): NativeCropSheet(session: session, selection: selection, embedded: true)
+                case .crop(let selection): NativeCropSheet(session: session, selection: selection, embedded: true, cancellable: true)
                 case .tilt(let selection): NativeTiltSheet(session: session, uploads: uploads, projectID: projectID, selection: selection)
                 case .dim(let selection): NativeDimSheet(session: session, selection: selection)
                 case .sourceWindow(let selection): NativeSourceWindowSheet(session: session, selection: selection, embedded: true)
