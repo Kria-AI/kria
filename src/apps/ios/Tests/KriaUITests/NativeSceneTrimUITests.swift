@@ -80,6 +80,15 @@ final class NativeSceneTrimUITests: XCTestCase {
 
     private func hint(_ app: XCUIApplication) -> XCUIElement { element(app, "native-editor-timeline-trim-hint") }
 
+    /// Taps a bar and closes the Visuals panel it opens, so the timeline (and the bar's handles) is on screen again.
+    private func select(_ app: XCUIApplication, _ bar: XCUIElement) {
+        bar.tap()
+        let done = app.buttons["native-editor-visuals-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "selecting a visual opens its panel")
+        done.tap()
+        XCTAssertFalse(element(app, "native-editor-visuals-panel").waitForExistence(timeout: 1), "Done closes the panel")
+    }
+
     // MARK: What the preview shows
 
     private func seconds(_ element: XCUIElement) -> Double {
@@ -134,7 +143,7 @@ final class NativeSceneTrimUITests: XCTestCase {
         XCTAssertGreaterThan(pixelsPerSecond, 44, "a one-second bar is wider than its tap area")
 
         // Selecting the scene parks the playhead on its first second, where the preview shows the scene's frame 0.5 s.
-        scene.tap()
+        select(app, scene)
         XCTAssertTrue(element(app, "native-editor-trim-leading").waitForExistence(timeout: 5), "the scene has the clip's leading handle")
         XCTAssertTrue(element(app, "native-editor-trim-trailing").exists, "and its trailing handle")
         XCTAssertEqual(currentTime(app), placed.start, accuracy: 0.2, "the playhead is on the scene's first second")
@@ -154,11 +163,12 @@ final class NativeSceneTrimUITests: XCTestCase {
         attach(app, "Leading edge dragged in: her take under the playhead")
 
         // Drag it back out past the scene's first frame: it stops there and says so.
+        // The hint stays for 2 s after the finger lifts, so it is read before the span (which polls once a second).
         drag(app, "native-editor-trim-leading", by: -3 * pixelsPerSecond)
-        assertSpan(scene, Span(start: 0.5, end: 2, from: 0), "the leading edge stops at the scene's first frame")
-        XCTAssertTrue(hint(app).waitForExistence(timeout: 2), "the timeline says why it stopped")
+        XCTAssertTrue(hint(app).waitForExistence(timeout: 1), "the timeline says why it stopped")
         XCTAssertEqual(text(hint(app)), "Start of the scene")
         attach(app, "Leading edge at the scene's first frame")
+        assertSpan(scene, Span(start: 0.5, end: 2, from: 0), "the leading edge stops at the scene's first frame")
         waitForPreview(app, away: false, from: sceneColor, "the preview shows the scene's same frame there again")
 
         // Each drag is one Undo step, and Undo brings the scene's first second back with its window.
@@ -170,12 +180,12 @@ final class NativeSceneTrimUITests: XCTestCase {
         assertSpan(scene, placed, "a second Undo takes back the first")
 
         // The trailing edge stops at the scene's last frame: 1 s + (2 s - 0.5 s).
-        scene.tap()
+        if !element(app, "native-editor-trim-trailing").exists { select(app, scene) }
         drag(app, "native-editor-trim-trailing", by: 3 * pixelsPerSecond)
-        assertSpan(scene, Span(start: 1, end: 2.5, from: 0.5), "the trailing edge stops at the scene's last frame")
-        XCTAssertTrue(hint(app).waitForExistence(timeout: 2), "the timeline says why it stopped")
+        XCTAssertTrue(hint(app).waitForExistence(timeout: 1), "the timeline says why it stopped")
         XCTAssertEqual(text(hint(app)), "End of the scene")
         attach(app, "Trailing edge at the scene's last frame")
+        assertSpan(scene, Span(start: 1, end: 2.5, from: 0.5), "the trailing edge stops at the scene's last frame")
         drag(app, "native-editor-trim-trailing", by: -0.6 * pixelsPerSecond)
         guard let tail = span(scene) else { return XCTFail("no span: \(text(scene))") }
         XCTAssertLessThan(tail.end, 2.2, "the trailing edge moved in: \(tail)")
@@ -190,8 +200,7 @@ final class NativeSceneTrimUITests: XCTestCase {
         attach(app, "Trailing edge dragged in")
 
         // An uploaded video keeps Timing: its leading edge moves when it shows, not which seconds of its file play.
-        if app.buttons["native-editor-visuals-done"].exists { app.buttons["native-editor-visuals-done"].tap() }
-        upload.tap()
+        select(app, upload)
         drag(app, "native-editor-trim-leading", by: 0.4 * pixelsPerSecond)
         guard let uploaded = span(upload) else { return XCTFail("no span: \(text(upload))") }
         XCTAssertGreaterThan(uploaded.start, 3.15, "the uploaded video's leading edge moved: \(uploaded)")
