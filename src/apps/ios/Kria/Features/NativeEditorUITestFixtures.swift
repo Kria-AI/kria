@@ -293,6 +293,11 @@ enum NativeEditorUITestFixtures {
         return value
     }
 
+    /// KRI-1790 on a slow connection (`-ui-testing-editor-scene-trim-slow-visuals`): the cards the stub commit transport
+    /// last saved, so a relaunch reopens them (`-ui-testing-editor-scene-trim-reset` starts as placed).
+    static let savedSceneTrimKey = "kria.ui-test.saved-scene-trim.v1"
+    static var sceneTrimSlowVisuals: Bool { ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-trim-slow-visuals") }
+
     /// The Talking Range windows the stub commit transport last saved (UserDefaults, so a relaunch "reopens" them).
     static let savedTalkingRangeKey = "kria.ui-test.saved-talking-range.v1"
 
@@ -1507,6 +1512,9 @@ enum NativeEditorUITestCommitTransport {
     }
     static var splitImportWaiting: Bool { CommitURLProtocol.registrationGate.isWaiting }
     static func releaseSplitImport() { CommitURLProtocol.registrationGate.release() }
+    /// KRI-1790: her Visuals answer is held, like a slow connection, until the test lets it through.
+    static var sceneTrimVisualsWaiting: Bool { CommitURLProtocol.visualsGate.isWaiting }
+    static func releaseSceneTrimVisuals() { CommitURLProtocol.visualsGate.release() }
 
     private final class RegistrationGate: @unchecked Sendable {
         private let lock = NSLock()
@@ -1605,6 +1613,7 @@ enum NativeEditorUITestCommitTransport {
         static let capabilityFailures = FailOnce(afterSuccessfulCalls: 1)
         static let setPictureFailures = FailOnce()
         static let registrationGate = RegistrationGate()
+        static let visualsGate = RegistrationGate()
         private let responseLock = NSRecursiveLock()
         private var cancelled = false
         private var gateID: UUID?
@@ -1827,6 +1836,9 @@ enum NativeEditorUITestCommitTransport {
                     "status": .string("ready"), "source_id": .string(importedMediaID), "source_index": .number(4),
                     "source": .object(["media_id": .string(importedMediaID), "duration_s": .number(4)]), "retryable": .bool(false)]
                 status = 200; body = (try? JSONEncoder().encode(response)) ?? body
+            } else if url.path.hasSuffix("/assets"), request.httpMethod == "GET", NativeEditorUITestFixtures.sceneTrimSlowVisuals {
+                let library = CreationVisuals(assets: NativeEditorUITestFixtures.sceneTrimVisuals, maxAssets: 20, occupiedAssets: nil)
+                status = 200; body = (try? JSONEncoder().encode(library)) ?? body
             } else if url.path.hasSuffix("/editor-commit") {
                 var data = request.httpBody ?? Data()
                 if data.isEmpty, let stream = request.httpBodyStream {
@@ -1892,6 +1904,9 @@ enum NativeEditorUITestCommitTransport {
                 if let lane = fields["speaker_background"], let saved = try? JSONEncoder().encode(lane) {
                     UserDefaults.standard.set(saved, forKey: NativeEditorUITestFixtures.savedSpeakerBackgroundKey)
                 }
+                if NativeEditorUITestFixtures.sceneTrimSlowVisuals, let cards = fields["media_overlays"], let saved = try? JSONEncoder().encode(cards) {
+                    UserDefaults.standard.set(saved, forKey: NativeEditorUITestFixtures.savedSceneTrimKey)
+                }
                 let sections = fields.keys.filter { $0 != "base_generation" && $0 != "editor_state_version" && $0 != "deletions" && $0 != "remove_music" }
                 var flags = Dictionary(uniqueKeysWithValues: sections.map { ($0, JSONValue.bool(true)) })
                 // The real response acknowledges the timeline section, not
@@ -1923,6 +1938,12 @@ enum NativeEditorUITestCommitTransport {
                 let id = UUID(), responseBody = body
                 gateID = id
                 Self.registrationGate.hold(id) { [weak self] in self?.deliver(http, body: responseBody) }
+            } else if NativeEditorUITestFixtures.sceneTrimSlowVisuals, url.path.hasSuffix("/assets"), request.httpMethod == "GET" {
+                responseLock.lock(); defer { responseLock.unlock() }
+                guard !cancelled else { return }
+                let id = UUID(), responseBody = body
+                gateID = id
+                Self.visualsGate.hold(id) { [weak self] in self?.deliver(http, body: responseBody) }
             } else { deliver(http, body: body) }
         }
 
@@ -1932,7 +1953,7 @@ enum NativeEditorUITestCommitTransport {
             let id = gateID
             gateID = nil
             responseLock.unlock()
-            if let id { Self.registrationGate.cancel(id) }
+            if let id { Self.registrationGate.cancel(id); Self.visualsGate.cancel(id) }
         }
     }
 }

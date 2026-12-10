@@ -19,6 +19,13 @@ changing meaning; a segment becoming trimmable; scene identity unknown when
 the edit opens; other lanes rippling or the audio changing; Undo/Redo not
 restoring `clip_trim_start_s`.
 
+Added after review (Emir, slow connection): an edge drag before her Visuals
+answer falling back to Timing, so the saved scene replays from its first frame
+at the new start; a quick drag that ends before the answer being lost or
+landing twice, as a move, or as two Undo steps; the timeline saying nothing
+while the edge waits; a held drag overwriting an edit made after it; a failed
+read leaving the edge waiting for ever.
+
 ## Local verification
 
 - `KriaUITests/NativeSceneTrimUITests` passed on an iPhone 16 Pro simulator
@@ -33,6 +40,16 @@ restoring `clip_trim_start_s`.
   - the trailing edge stopped at `end=2.5` (the file's last frame) with "End
     of the scene", and a drag in, Undo and Redo restored it;
   - an uploaded video's leading drag kept `from=0` (Timing, not Trim).
+- Slow connection (Emir's check on #2743): her Visuals are the only place
+  that says a card is a scene, and the editor reads them in the background.
+  `testALeftEdgeDraggedBeforeHerVisualsLoadTrimsTheSceneAndSurvivesSaveAndReopen`
+  opens the edit with that answer held back by the stub transport
+  (`-ui-testing-editor-scene-trim-slow-visuals`), drags the left edge right
+  away, lets the answer through, saves, closes and reopens. On the commit
+  before the fix (c8be74476) it failed: the start moved 0.503 s while `from`
+  stayed, a slide the Save would keep. With the fix the edge waits ("Checking
+  this visual…"), the drag lands as a trim once the answer comes (one Undo
+  step), and the reopened scene has the trimmed `start` and `from`.
 - `KriaUITests/NativeSceneSegmentUITests` still passed: a paused-take scene
   shows no trim handle and its lock text.
 - Native export: `generated-scene-render-e2e.py prepare --trim 1:0.8` put a
@@ -45,8 +62,8 @@ restoring `clip_trim_start_s`.
   trimmed head and tail (2.6 against grey; the untrimmed controls are 86 and
   89). Her voice is unbroken under the scene (worst deviation 0.008; the
   one-second-silenced control is 0.96). The length is unchanged by the trim.
-- Screen text: `localization.py check`, `scan` and `built` passed with the 4
-  new strings in EN/DE/TR (`needs_review`).
+- Screen text: `localization.py check` and `scan` passed with the 6 new
+  strings in EN/DE/TR (`needs_review`).
 
 No model was called. Not yet checked: a real iPhone, a picture-in-picture
 scene stopping at a full-screen card, and Voiceover on a device.

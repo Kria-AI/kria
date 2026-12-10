@@ -420,8 +420,13 @@ For a scene over the video (`NativeSceneTrim`, `NativeEditorSession.sceneTrimCon
   "End of the scene" or "Another visual is here" (EN/DE/TR).
 - **Undo.** One drag is one Undo step, as for any timed item. A drag that lands where it began
   writes nothing.
-- **Which cards.** A card is a scene when her Visuals list its file as `generated_scene`; the editor
-  reads them once when it opens an edit with a video card it does not know yet. An uploaded video
+- **Which cards.** A card is a scene when her Visuals list its file as `generated_scene`; nothing on
+  the card itself says so. The editor reads them in the background when an edit has a video card it
+  does not know yet. Until a read answers for that card its edges wait: the timeline says "Checking
+  this visual…", nothing moves, and a drag that ends meanwhile lands when the answer comes (as a trim
+  for a scene, as Timing for an upload, one Undo step), unless the edit changed in between. A failed
+  read drops the waiting drag with "Couldn’t check this visual. Try again." A guess would save a
+  slide for a trim, so the scene would replay from its first frame. An uploaded video
   keeps Timing (edges) and Trim (the source window) apart (KRI-1769). The asset and any other
   placement of it are untouched: only the dragged card's row changes.
 - **Server.** Nothing new. The Save already reads `clip_trim_start_s` and the window

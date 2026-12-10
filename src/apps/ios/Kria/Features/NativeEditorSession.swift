@@ -1602,8 +1602,11 @@ enum EditorOpenIntent { case warm, open }
     @Published private(set) var visualLibrary: [CreationVisual] = []
     @Published private(set) var visualLibraryLimit = 20
     @Published private(set) var visualLibraryLoading = false
-    /// The item whose Visuals were read to learn which cards show a scene (KRI-1790, `learnPlacedScenes`).
-    private var placedScenesReadFor: String?
+    /// KRI-1790: the video files of `item` whose kind a finished Visuals read settled, listed as a scene or not.
+    private var settledCardFiles: (item: String, files: Set<String>)?
+    /// KRI-1790: an edge drag on a video card that ended while her Visuals had not said whether it shows a scene, and the
+    /// edit as it was then. It lands when they answer (`resolveSceneKindWait`).
+    private var heldSceneEdgeDrag: (edit: ActiveTimedEdit, document: EditorDocument)?
     /// Clears a scene's limit hint a moment after the drag that hit it ends (KRI-1790).
     private var sceneLimitHintClear: Task<Void, Never>?
     /// `GET /sound-effects` catalog for the Effects tab's browse list.
@@ -2439,6 +2442,8 @@ enum EditorOpenIntent { case warm, open }
         var translationOrigin: TimeInterval = 0
         var lastTranslation: TimeInterval = 0
         var recordedUndo = false
+        /// KRI-1790: an edge of a video card whose kind her Visuals have not answered yet; it moves nothing meanwhile.
+        var waitingForSceneKind = false
     }
 
     init(
@@ -2592,8 +2597,32 @@ enum EditorOpenIntent { case warm, open }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-segments")
             || ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-trim") {
             // KRI-1737: the Talking hydration a phone-rendered variant gets on open, over the bundled take.
-            // KRI-1790: her Visuals say which card shows a generated scene.
-            if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-trim") { visualLibrary = NativeEditorUITestFixtures.sceneTrimVisuals }
+            // KRI-1790: her Visuals say which card shows a generated scene. On a slow connection they come from the stub
+            // transport, which holds the answer until the test lets it through, and Save keeps the cards for a relaunch.
+            if NativeEditorUITestFixtures.sceneTrimSlowVisuals {
+                api = NativeEditorUITestCommitTransport.api()
+                itemID = "fixture-scene-trim-item"
+                variantKey = "initial"
+                let defaults = UserDefaults.standard
+                if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-trim-reset") {
+                    defaults.removeObject(forKey: NativeEditorUITestFixtures.savedSceneTrimKey)
+                }
+                if let data = defaults.data(forKey: NativeEditorUITestFixtures.savedSceneTrimKey),
+                   let saved = try? JSONDecoder().decode([JSONValue].self, from: data) {
+                    var reopened = document
+                    for row in saved.compactMap(\.objectValue) {
+                        guard let id = row["id"]?.stringValue else { continue }
+                        mutateMediaOverlay(id: id, in: &reopened) { card in
+                            if let start = row["start_s"]?.numberValue { card.startS = start }
+                            if let end = row["end_s"]?.numberValue { card.endS = end }
+                            if let from = row["clip_trim_start_s"] { card.raw["clip_trim_start_s"] = from }
+                        }
+                    }
+                    document = reopened
+                }
+            } else if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-trim") {
+                visualLibrary = NativeEditorUITestFixtures.sceneTrimVisuals
+            }
             rendersOnDevice = true
             previewVariant = ["resolved_archetype": .string("subtitled"), "render_destination": .string("device")]
             let take = NativePhoneTalkingSource.Speaker(clipIndex: 0, duration: NativeEditorUITestFixtures.sceneSegmentTakeS)
@@ -7417,6 +7446,20 @@ enum EditorOpenIntent { case warm, open }
     /// Returns whether this call stored a fresh snapshot of the current item's library.
     @discardableResult
     func refreshVisualLibrary(quiet: Bool = false) async -> Bool {
+        let item = itemID
+        let asked = Set(document.mediaOverlays.compactMap(placedVideoFile))
+        let stored = await readVisualLibrary(quiet: quiet)
+        if stored, let item, item == itemID {
+            // KRI-1790: every video card the read was asked about is settled now, whether her Visuals list it or not.
+            let known = settledCardFiles?.item == item ? settledCardFiles?.files ?? [] : []
+            settledCardFiles = (item, known.union(asked))
+        }
+        // Another read still out answers for the waiting edges when it lands.
+        if !visualLibraryLoading { resolveSceneKindWait(readFailed: !stored) }
+        return stored
+    }
+
+    private func readVisualLibrary(quiet: Bool) async -> Bool {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-library-video") {
             visualLibrary = [CreationVisual(id: "fixture", kind: "video", status: "ready", sourceFilename: "Training.mp4",
@@ -9316,19 +9359,80 @@ enum EditorOpenIntent { case warm, open }
     }
 
     /// KRI-1790: only her Visuals library says a card shows a generated scene, and the editor otherwise reads it when the
-    /// Visuals panel opens. Read it once per item, without waiting, when a video card's file is not in it yet, so a scene
-    /// trims like a clip from the first drag. A failed read stays quiet: the card then keeps its Timing behaviour.
+    /// Visuals panel opens. Read it, without waiting, while a video card's kind is unknown (`sceneKindUnknown`), so a
+    /// scene trims like a clip from the first drag. A failed read stays quiet; the next preview rebuild or edge drag
+    /// tries again.
     private func learnPlacedScenes(in document: EditorDocument) {
-        guard let itemID, placedScenesReadFor != itemID, !visualLibraryLoading else { return }
-        let unknown = document.mediaOverlays.contains { card in
-            guard !card.isSceneSegment, (card.raw["kind"]?.stringValue ?? card.kind) == "video",
-                  let path = card.raw["src_gcs_path"]?.stringValue else { return false }
-            return !visualLibrary.contains { $0.gcsPath == path }
+        guard !visualLibraryLoading, document.mediaOverlays.contains(where: sceneKindUnknown) else { return }
+        Task { await refreshVisualLibrary(quiet: true) }
+    }
+
+    /// The file of a video card her Visuals could list as a generated scene; nil for any other card.
+    private func placedVideoFile(_ card: EditorTimedEffect) -> String? {
+        guard !card.isSceneSegment, (card.raw["kind"]?.stringValue ?? card.kind) == "video" else { return nil }
+        return card.raw["src_gcs_path"]?.stringValue
+    }
+
+    /// KRI-1790: true while the editor cannot tell whether a video card shows a generated scene: her Visuals do not list
+    /// its file and no finished read of them has settled it. A scene's leading edge trims its first frames while an
+    /// uploaded video's moves the card (KRI-1769), so its edges wait for the answer rather than guess
+    /// (`heldSceneEdgeDrag`). An editor with no server (a fixture) has nothing to wait for.
+    private func sceneKindUnknown(_ card: EditorTimedEffect) -> Bool {
+        guard api != nil, let itemID, let file = placedVideoFile(card),
+              !visualLibrary.contains(where: { $0.gcsPath == file }) else { return false }
+        return settledCardFiles?.item != itemID || settledCardFiles?.files.contains(file) != true
+    }
+
+    private func sceneKindUnknown(_ selection: EditorSelection, in document: EditorDocument) -> Bool {
+        guard selection.kind == .mediaOverlay, let card = document.mediaOverlays.first(where: { $0.id == selection.id }) else { return false }
+        return sceneKindUnknown(card)
+    }
+
+    /// KRI-1790: her Visuals answered, or failed to. A waiting edge still under the finger re-runs at its offset, now as
+    /// what the card is; a drag that ended while waiting lands as one Undo step if nothing changed the edit since, and
+    /// is dropped, with a word on the timeline, if the card is still unknown.
+    private func resolveSceneKindWait(readFailed: Bool) {
+        if var active = activeTimedEdit, active.waitingForSceneKind {
+            if !sceneKindUnknown(active.selection, in: document) {
+                active.waitingForSceneKind = false
+                activeTimedEdit = active
+                if splitTrimHint == Self.checkingVisualHint { splitTrimHint = nil }
+                updateTimedEdit(by: active.lastTranslation, gestureID: active.gestureID)
+            } else if readFailed {
+                splitTrimHint = Self.uncheckedVisualHint
+            }
         }
-        guard unknown else { return }
-        placedScenesReadFor = itemID
-        // A failed read is tried again on the next preview rebuild.
-        Task { if !(await refreshVisualLibrary(quiet: true)), placedScenesReadFor == itemID { placedScenesReadFor = nil } }
+        guard let held = heldSceneEdgeDrag else { return }
+        heldSceneEdgeDrag = nil
+        if activeTimedEdit == nil, splitTrimHint == Self.checkingVisualHint { splitTrimHint = nil }
+        // Something else changed the edit first: the drag no longer applies to what she sees.
+        guard activeTimedEdit == nil, document == held.document else { return }
+        guard !sceneKindUnknown(held.edit.selection, in: document) else {
+            splitTrimHint = Self.uncheckedVisualHint
+            clearSceneHintSoon()
+            return
+        }
+        var edit = held.edit
+        edit.waitingForSceneKind = false
+        activeTimedEdit = edit
+        updateTimedEdit(by: edit.lastTranslation, gestureID: edit.gestureID)
+        endTimedEdit(gestureID: edit.gestureID)
+    }
+
+    private static let checkingVisualHint = String(localized: "Checking this visual…",
+        comment: "Timeline hint: a video's edge waits while the editor learns whether it is a generated scene")
+    private static let uncheckedVisualHint = String(localized: "Couldn’t check this visual. Try again.",
+        comment: "Timeline hint: the editor could not learn whether a video is a generated scene, so its edge did not move")
+
+    /// Clears a scene's hint a moment after the finger, which covered it, lifts.
+    private func clearSceneHintSoon() {
+        guard let hint = splitTrimHint else { return }
+        sceneLimitHintClear?.cancel()
+        sceneLimitHintClear = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled, self.splitTrimHint == hint else { return }
+            self.splitTrimHint = nil
+        }
     }
 
     /// KRI-1141: a Talking picture card can turn (`editor_capabilities.media_overlay_tilt`) while its fit stays closed
@@ -11907,13 +12011,23 @@ enum EditorOpenIntent { case warm, open }
               supportsTimedGesture(selection) else { return false }
         sceneLimitHintClear?.cancel()
         if splitTrimHint != nil { splitTrimHint = nil }
-        activeTimedEdit = ActiveTimedEdit(gestureID: gestureID, undoBaseline: undoStack, selection: selection, edge: edge, kind: kind, baseline: document, redoBaseline: redoStack, projection: timelineProjection)
+        heldSceneEdgeDrag = nil
+        var edit = ActiveTimedEdit(gestureID: gestureID, undoBaseline: undoStack, selection: selection, edge: edge, kind: kind, baseline: document, redoBaseline: redoStack, projection: timelineProjection)
+        // KRI-1790: a video card's edge waits until her Visuals say whether it is a scene, and asks them if nobody has.
+        if kind == .trim, sceneKindUnknown(selection, in: document) {
+            edit.waitingForSceneKind = true
+            splitTrimHint = Self.checkingVisualHint
+            learnPlacedScenes(in: document)
+        }
+        activeTimedEdit = edit
         return true
     }
 
     private func updateTimedEdit(by translation: TimeInterval, gestureID: NativeTimelineGestureID? = nil) {
         guard !timelinePinching, translation.isFinite, var active = activeTimedEdit, active.gestureID == gestureID else { return }
         active.lastTranslation = translation
+        // KRI-1790: nothing moves until her Visuals say whether this card is a scene; a guess would save a move for a trim.
+        if active.waitingForSceneKind { activeTimedEdit = active; return }
         let translation = translation - active.translationOrigin
         var next = active.baseline
         guard let section = section(for: active.selection) else { return }
@@ -12037,16 +12151,21 @@ enum EditorOpenIntent { case warm, open }
 
     private func endTimedEdit(gestureID: NativeTimelineGestureID? = nil) {
         guard activeTimedEdit?.gestureID == gestureID else { return }
+        let ended = activeTimedEdit
         activeTimedEdit = nil
-        // KRI-1790: a scene's limit stays said for a moment after the finger, which covered it, lifts.
-        if let hint = splitTrimHint {
-            sceneLimitHintClear?.cancel()
-            sceneLimitHintClear = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(2))
-                guard let self, !Task.isCancelled, self.splitTrimHint == hint else { return }
-                self.splitTrimHint = nil
+        // KRI-1790: an edge that ended while her Visuals had not answered lands when they do.
+        if let ended, ended.waitingForSceneKind {
+            if abs(ended.lastTranslation - ended.translationOrigin) > 1e-9 {
+                heldSceneEdgeDrag = (ended, document)
+                splitTrimHint = Self.checkingVisualHint
+                learnPlacedScenes(in: document)
+                flushDeferredSourcePreviewUpdate()
+                return
             }
+            if splitTrimHint == Self.checkingVisualHint { splitTrimHint = nil }
         }
+        // KRI-1790: a scene's limit stays said for a moment after the finger, which covered it, lifts.
+        clearSceneHintSoon()
         flushDeferredSourcePreviewUpdate()
     }
 

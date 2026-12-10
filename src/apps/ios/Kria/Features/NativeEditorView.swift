@@ -356,6 +356,15 @@ struct NativeEditorView: View {
                             .accessibilityIdentifier("gameday-fixture-save")
                     }
                 }
+                // KRI-1790: her Visuals answer arrives only when the test lets it through.
+                if NativeEditorUITestFixtures.sceneTrimSlowVisuals {
+                    SwiftUI.TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                        Button("Release visuals") { NativeEditorUITestCommitTransport.releaseSceneTrimVisuals() }
+                            .font(.system(size: 6)).frame(width: 8, height: 8)
+                            .disabled(!NativeEditorUITestCommitTransport.sceneTrimVisualsWaiting)
+                            .accessibilityIdentifier("scene-trim-release-visuals")
+                    }
+                }
             }
             #endif
             .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports() }

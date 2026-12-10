@@ -24,9 +24,13 @@ final class NativeSceneTrimUITests: XCTestCase {
 
     override func setUp() { continueAfterFailure = false }
 
-    private func launch() -> XCUIApplication {
+    private func launch(slowVisuals: Bool = false, reset: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-scene-trim", "-ui-testing-editor-live-preview"]
+        // The hints are read in English, whatever language the simulator was left in.
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-scene-trim", "-ui-testing-editor-live-preview",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        if slowVisuals { app.launchArguments += ["-ui-testing-editor-scene-trim-slow-visuals"] }
+        if reset { app.launchArguments += ["-ui-testing-editor-scene-trim-reset"] }
         app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
         app.launch()
         return app
@@ -206,5 +210,78 @@ final class NativeSceneTrimUITests: XCTestCase {
         XCTAssertGreaterThan(uploaded.start, 3.15, "the uploaded video's leading edge moved: \(uploaded)")
         XCTAssertEqual(uploaded.from, 0, accuracy: 0.002, "its file still plays from its first second")
         attach(app, "Uploaded video: Timing, not Trim")
+    }
+
+    // MARK: On a slow connection
+
+    /// Emir's check on #2743: only her Visuals say a card is a scene, and the editor reads them in the background. Open
+    /// the edit with that answer held back (`-ui-testing-editor-scene-trim-slow-visuals`), drag the scene's left edge
+    /// right away, save, close and reopen: the scene starts on the trimmed frame.
+    ///
+    /// Failure modes this catches, written before the fix:
+    /// - the drag falling back to Timing while the answer is out: the start moves and `from` stays, so the saved scene
+    ///   replays from its first frame at the new start (the bug)
+    /// - a quick drag that ends before the answer being lost: nothing lands, and nothing on the timeline said why
+    /// - the held drag landing as a move once the answer comes, or landing twice, or as two Undo steps
+    /// - the timeline saying nothing while the edge waits for the answer
+    /// - the Save sending the new start without `clip_trim_start_s`, or the reopen dropping it, so the reopened scene
+    ///   replays from its first frame
+    func testALeftEdgeDraggedBeforeHerVisualsLoadTrimsTheSceneAndSurvivesSaveAndReopen() {
+        let app = launch(slowVisuals: true, reset: true)
+        let scene = element(app, "native-editor-timeline-media_overlay-scene-cover")
+        XCTAssertTrue(scene.waitForExistence(timeout: 30), "the scene is on the timeline")
+        let placed = Span(start: 1, end: 2, from: 0.5)
+        assertSpan(scene, placed, "the scene as placed")
+        let release = app.buttons["scene-trim-release-visuals"]
+        XCTAssertTrue(release.waitForExistence(timeout: 10), "the test controls when her Visuals answer")
+        let waiting = NSPredicate(format: "isEnabled == true")
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: waiting, object: release)], timeout: 10)
+        XCTAssertTrue(release.isEnabled, "the editor asked for her Visuals and the answer is held back")
+        let pixelsPerSecond = scene.frame.width / CGFloat(placed.end - placed.start)
+
+        // Right away, before the editor knows the card is a scene.
+        select(app, scene)
+        XCTAssertTrue(release.isEnabled, "her Visuals still have not answered")
+        drag(app, "native-editor-trim-leading", by: 0.5 * pixelsPerSecond)
+        attach(app, "Left edge dragged before her Visuals answered")
+        guard let early = span(scene) else { return XCTFail("no span: \(text(scene))") }
+        XCTAssertEqual(early.from - placed.from, early.start - placed.start, accuracy: 0.002,
+                       "the scene's start never moves without its first frames going with it: \(early)")
+        XCTAssertTrue(hint(app).waitForExistence(timeout: 2), "the timeline says the edge is waiting")
+        XCTAssertEqual(text(hint(app)), "Checking this visual…")
+
+        // Her Visuals answer: the drag lands as a trim, once, as one Undo step.
+        release.tap()
+        let landed = NSPredicate { _, _ in (self.span(scene)?.start ?? placed.start) > placed.start + 0.25 }
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: landed, object: scene)], timeout: 10)
+        guard let trimmed = span(scene) else { return XCTFail("no span: \(text(scene))") }
+        XCTAssertGreaterThan(trimmed.start - placed.start, 0.25, "the held drag landed: \(trimmed)")
+        XCTAssertEqual(trimmed.from - placed.from, trimmed.start - placed.start, accuracy: 0.002,
+                       "it landed as a trim: the scene's first frames went with the start: \(trimmed)")
+        XCTAssertEqual(trimmed.end, placed.end, accuracy: 0.002, "the end stayed")
+        attach(app, "Held drag landed as a trim")
+        let undo = app.buttons["native-editor-undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        undo.tap()
+        assertSpan(scene, placed, "one Undo takes the whole drag back")
+        XCTAssertFalse(undo.isEnabled, "the drag was one Undo step")
+        app.buttons["native-editor-redo"].tap()
+        assertSpan(scene, trimmed, "Redo brings the trim back")
+
+        // Save, close and reopen: the scene starts on the trimmed frame.
+        let save = app.buttons["native-editor-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertTrue(save.isEnabled, "the trim is an unsaved edit")
+        save.tap()
+        expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: save)
+        waitForExpectations(timeout: 15)
+        app.terminate()
+
+        let reopened = launch(slowVisuals: true)
+        let reopenedScene = element(reopened, "native-editor-timeline-media_overlay-scene-cover")
+        XCTAssertTrue(reopenedScene.waitForExistence(timeout: 30), "the scene is on the reopened timeline")
+        assertSpan(reopenedScene, trimmed, "the reopened scene starts on the trimmed frame")
+        XCTAssertFalse(reopened.buttons["native-editor-save"].isEnabled, "nothing unsaved after reopening")
+        attach(reopened, "Reopened: the scene starts on its trimmed frame")
     }
 }

@@ -10982,6 +10982,23 @@
         }
       }
     },
+    "Checking this visual…" : {
+      "comment" : "Timeline hint: a video's edge waits while the editor learns whether it is a generated scene",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Visual wird geprüft…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsel kontrol ediliyor…"
+          }
+        }
+      }
+    },
     "Checking video formats…" : {
       "localizations" : {
         "de" : {
@@ -13670,6 +13687,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kullanılabilirlik kontrol edilemedi. Bağlandığında tekrar dene."
+          }
+        }
+      }
+    },
+    "Couldn’t check this visual. Try again." : {
+      "comment" : "Timeline hint: the editor could not learn whether a video is a generated scene, so its edge did not move",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Das Visual konnte nicht geprüft werden. Versuch es erneut."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsel kontrol edilemedi. Tekrar dene."
           }
         }
       }
