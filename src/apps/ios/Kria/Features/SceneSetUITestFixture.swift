@@ -317,7 +317,7 @@ enum SceneSetUITestFixture {
             }
             let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let length = value.unicodeScalars.count
-            if value.isEmpty { return refusal("empty_words", key: key) }
+            if value.isEmpty && words.count == 1 { return refusal("empty_words", key: key) }
             if length > limit { return refusal("word_too_long", key: key, text: value, limit: limit) }
             if length * 3 > limit * 2 { return refusal("text_overflow", key: key, text: value) }
             if value != word["text"] as? String { changed = true }
@@ -405,11 +405,11 @@ enum SceneSetUITestFixture {
             row["operation_id"] = operation
             row["prompt"] = changes[at]["prompt"] ?? row["prompt"] ?? ""
             if let edits = changes[at]["edits"] as? [[String: Any]] {
-                row["words"] = words.map { word -> [String: Any] in
+                row["words"] = words.compactMap { word -> [String: Any]? in
                     guard let edit = edits.first(where: { $0["key"] as? String == word["key"] as? String }) else { return word }
                     var next = word
                     next["text"] = (edit["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    return next
+                    return next["text"] as? String == "" ? nil : next
                 }
             }
             return (200, publish())

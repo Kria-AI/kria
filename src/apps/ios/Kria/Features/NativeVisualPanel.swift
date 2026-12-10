@@ -204,8 +204,15 @@ struct NativeVisualPanel: View {
                 } else {
                     switch tab {
                     case .edit:
-                        if let sceneSets, let selected, selected.kind == .mediaOverlay {
-                            SceneCardChanges(coordinator: sceneSets, card: selected.id)
+                        if let selected, selected.kind == .mediaOverlay {
+                            let scene = selectedAsset?.generatedScene == true
+                            if (scene || sceneSets?.madeScene(card: selected.id) != nil) && canEditSelection {
+                                displayPicker(selected)
+                            }
+                            if let sceneSets {
+                                SceneCardChanges(versionName: scene ? selectedAsset?.displayName : nil,
+                                                 coordinator: sceneSets, card: selected.id).id(selected.id)
+                            }
                         }
                         placement
                     case .style:
@@ -331,6 +338,10 @@ struct NativeVisualPanel: View {
             tab = .edit
             startVariation(asset, target: target.selection, scope: scope, itemID: itemID, capabilities: caps,
                            prompt: request["prompt"]?.stringValue)
+        }
+        .task(id: raw["src_gcs_path"]?.stringValue) {
+            guard let selected, sceneSets?.madeScene(card: selected.id) != nil, selectedAsset == nil else { return }
+            await session.refreshVisualLibrary()
         }
         .task(id: selected) {
             if pictureCapabilities == nil { pictureCapabilities = try? await session.overlayGenerationAPI?.creationCapabilities() }
@@ -789,7 +800,7 @@ struct NativeVisualPanel: View {
         VStack(spacing: 6) {
             NativeVisualThumbnail(asset: asset)
                 .frame(height: 76).clipped().clipShape(RoundedRectangle(cornerRadius: 9))
-            Text(asset.displayName).font(typeSize.isAccessibilitySize ? .body : KriaFont.body(11)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+            Text(asset.displayName).truncationMode(.middle).font(typeSize.isAccessibilitySize ? .body : KriaFont.body(11)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             if asset.status == "failed" {
                 // A 3-up tile fits only part of the server's explanation, so it
                 // truncates; the next step keeps its own line so truncation never
@@ -1006,17 +1017,21 @@ struct NativeVisualPanel: View {
         } else { Text("Choose a visual on the timeline to edit it.").frame(minHeight: 80) }
     }
 
+    private func displayPicker(_ selected: EditorSelection) -> some View {
+        KriaSegmentedControl(options: [
+            (String(localized: "Overlay"), "overlay"),
+            (String(localized: "Fullscreen"), "fullscreen")
+        ], selection: Binding(get: { displayMode }, set: { mode in
+            if selected.kind == .mediaOverlay {
+                session.setMediaOverlayDisplayMode(id: selected.id, mode: mode == "overlay" ? "pip" : mode)
+            } else { session.setVisualBlockDisplayMode(id: selected.id, mode: mode) }
+        }), fillsWidth: true)
+        .accessibilityIdentifier("native-editor-visual-display")
+    }
+
     private func mediaStyle(_ selected: EditorSelection) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            KriaSegmentedControl(options: [
-                (String(localized: "Overlay"), "overlay"),
-                (String(localized: "Fullscreen"), "fullscreen")
-            ], selection: Binding(get: { displayMode }, set: { mode in
-                if selected.kind == .mediaOverlay {
-                    session.setMediaOverlayDisplayMode(id: selected.id, mode: mode == "overlay" ? "pip" : mode)
-                } else { session.setVisualBlockDisplayMode(id: selected.id, mode: mode) }
-            }), fillsWidth: true)
-            .accessibilityIdentifier("native-editor-visual-display")
+            displayPicker(selected)
             if displayMode == "fullscreen" {
                 NativeEditorMenuRow(title: String(localized: "Fit", comment: "Visual fit setting: whole frame or fill"), value: style["fit_mode"] == .string("contain") ? String(localized: "Fit", comment: "Video shape option: show whole frame with black bars") : String(localized: "Fill", comment: "Video shape option: fill the frame, cropping edges")) {
                     Button("Fill") { session.setVisualEditorStyle(selected, key: "fit_mode", value: .string("cover")) }
