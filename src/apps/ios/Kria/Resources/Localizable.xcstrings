@@ -33906,6 +33906,22 @@
         }
       }
     },
+    "Release visuals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visuals freigeben"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Görselleri serbest bırak"
+          }
+        }
+      }
+    },
     "Reload" : {
       "localizations" : {
         "de" : {
