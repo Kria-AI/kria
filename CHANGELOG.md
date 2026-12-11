@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.189.0] - 2026-12-10
+
+### Changed
+- test(ios): scroll caption Style controls fully into view before using them (KRI-1786) (#2742) <!-- release-pr: 2742 -->
+
 ## [0.91.188.0] - 2026-12-08
 
 ### Fixed
