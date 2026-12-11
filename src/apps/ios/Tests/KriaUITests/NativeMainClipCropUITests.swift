@@ -10,6 +10,13 @@ import XCTest
 /// on the other placement of the same source; it changes a window, speed or sound; text, picture or drawing move;
 /// Undo needs more than one step or Redo loses it; Cancel keeps the change or leaves an undo step; Reset leaves the
 /// crop; Save and reopen drop it.
+///
+/// A Talk to Camera edit still on its range timeline is limited to Range: its server capabilities list
+/// `clips.source_window` and no `clips.source_crop` (asserted against the real server in
+/// `test_kri1789_main_clip_crop.py`), and its Save refuses a crop. Ways that limit can fail in the app: Crop shows on
+/// the segment's context strip or in its Adjust panel although the key is absent; hiding Crop also hides or disables
+/// Range; looking for Crop leaves an unsaved edit behind.
+@MainActor
 final class NativeMainClipCropUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -89,6 +96,29 @@ final class NativeMainClipCropUITests: XCTestCase {
         XCTAssertEqual(try plain(reopened)["timeline_slots"] as? NSArray, try plain(cropped)["timeline_slots"] as? NSArray,
                        "Save and reopen keep the crop on that clip")
         attach(app, "Main clip crop after Save and reopen")
+    }
+
+    func testTalkToCameraRangeDraftOffersRangeButNoCrop() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-talking-range", "-ui-testing-editor-talking-range-reset",
+            "-ui-testing-editor-live-preview", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launch()
+        selectClip(1, in: app)
+
+        let range = app.buttons["native-editor-clip-range"]
+        XCTAssertTrue(range.waitForExistence(timeout: 5), "A range draft keeps Range on its segments")
+        XCTAssertTrue(range.isEnabled)
+        XCTAssertFalse(app.buttons["native-editor-clip-crop"].exists, "No Crop on a segment whose Save cannot keep one")
+        attach(app, "Talk to Camera range draft: Range, no Crop")
+
+        app.buttons["native-editor-adjust"].tap()
+        let done = app.buttons["native-editor-clip-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "The segment's Adjust panel opens")
+        XCTAssertFalse(app.buttons["native-editor-footage-crop"].exists, "No Crop in the Adjust panel either")
+        attach(app, "Talk to Camera range draft: Adjust panel without Crop")
+        done.tap()
+        XCTAssertFalse(app.buttons["native-editor-save"].isEnabled, "Looking for Crop changes nothing")
     }
 
     // MARK: Helpers

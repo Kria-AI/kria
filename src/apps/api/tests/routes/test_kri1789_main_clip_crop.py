@@ -147,3 +147,65 @@ def test_main_clip_crop_saves_reopens_and_resets_on_that_clip_only(monkeypatch, 
     reset = _clips(job)
     assert all(reset[i].source_crop is None for i in (first, neighbour, same_source))
     assert {i: _shape(c) for i, c in reset.items()} == {i: _shape(c) for i, c in before.items()}
+
+
+# --- Talk to Camera range drafts: Crop is limited to clips the Save can keep ------------------
+#
+# A Talk to Camera edit that is still on its range timeline (not authored) saves through the
+# Talking range commit, which compiles window changes only. Crop is therefore not offered there.
+# Ways that limit can fail, each asserted below (the app half is NativeMainClipCropUITests):
+#
+# 9.  The server advertises ``clips.source_crop`` on a range draft (even with ``sourceCrop``
+#     verified, as in prod), so the app shows a Crop whose Save is refused.
+# 10. Closing Crop also closes Range (``clips.source_window``) on the same draft.
+# 11. A crop that still reaches the Save (an older app, another path) is silently dropped
+#     instead of refused, so the preview shows a crop the export never renders.
+# 12. The refused Save still changes the pinned recipe: the edit turns authored, loses its
+#     Talking ending clip, or a window, effect or caption moves.
+
+
+def _range_draft(monkeypatch, *, ending: bool):
+    from tests.routes.test_phone_talking_range_commit import talking_job  # noqa: PLC0415
+
+    job = talking_job(monkeypatch, ending=ending)
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        [*settings.phone_render_verified_features, "sourceCrop"],
+    )
+    return job
+
+
+@pytest.mark.parametrize("ending", [False, True], ids=["plain", "with-ending-clip"])
+def test_a_talk_to_camera_range_draft_offers_range_but_no_crop(monkeypatch, ending):
+    job = _range_draft(monkeypatch, ending=ending)
+    variant = _variant(job)
+    assert variant.get("editor_timeline_mode") != "authored"
+    clips = gj._editor_capabilities(job, variant)["clips"]
+    assert "source_crop" not in clips, "an absent key is what hides Crop in the app"
+    assert clips["source_window"] == {"editable": True, "reason": None}
+
+
+@pytest.mark.parametrize("ending", [False, True], ids=["plain", "with-ending-clip"])
+def test_a_crop_sent_on_a_range_draft_is_refused_and_changes_nothing(monkeypatch, ending):
+    from fastapi import HTTPException  # noqa: PLC0415
+
+    from tests.routes.test_phone_talking_range_commit import (  # noqa: PLC0415
+        _SLOT0,
+        _SLOT1,
+        _row,
+        save,
+    )
+
+    job = _range_draft(monkeypatch, ending=ending)
+    before = device_status(job, "subtitled").request
+    with pytest.raises(HTTPException) as error:
+        save(job, [_row(_SLOT0, 0.0, 4.0, source_crop=CROP), _row(_SLOT1, 5.0, 5.0)])
+    assert error.value.status_code in (409, 422)
+    assert error.value.detail["code"] == "talking_range_structure_changed"
+    after = device_status(job, "subtitled").request
+    assert after.model_dump(mode="json") == before.model_dump(mode="json")
+    assert _variant(job).get("editor_timeline_mode") != "authored"
+    clips = [clip for track in after.recipe.tracks for clip in track.clips]
+    assert all(clip.source_crop is None for clip in clips)
+    assert ("clip-ending" in {clip.id for clip in clips}) is ending
