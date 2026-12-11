@@ -318,6 +318,7 @@ private struct ScenePromptField: View {
     let identifier: String
     let changed: (String) -> Void
     @State private var text: String
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(kept: String, identifier: String, changed: @escaping (String) -> Void) {
         self.kept = kept
@@ -328,8 +329,11 @@ private struct ScenePromptField: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
+            // At the accessibility text sizes the keyboard leaves the chat a strip about 190 pt tall: a field that raised
+            // it on opening was scrolled into view and pushed Save and Cancel under the composer. There a tap types (KRI-1780).
             SceneTextField(placeholder: String(localized: "What should the scene show?"), text: $text,
-                           limit: ScenePickDraft.maxPromptLength, lines: 3...8, identifier: "\(identifier)-field", focusesOnAppear: true)
+                           limit: ScenePickDraft.maxPromptLength, lines: 3...8, identifier: "\(identifier)-field",
+                           focusesOnAppear: !typeSize.isAccessibilitySize)
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))

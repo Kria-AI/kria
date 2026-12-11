@@ -1,0 +1,46 @@
+# xcodebuild test-without-building, all 12 variants, 2026-12-06, iPhone 17 simulator (iOS 26.5), Xcode build of this folder
+ReproUITests/ReproUITests.swift:13: error: -[ReproUITests.ReproUITests testAnchor] : Failed to no matches found for Elements matching predicate '"idea-1" IN identifiers' from input {(
+Test Case '-[ReproUITests.ReproUITests testAnchor]' failed (10.626 seconds).
+Test Case '-[ReproUITests.ReproUITests testComp]' passed (14.947 seconds).
+ReproUITests/ReproUITests.swift:16: error: -[ReproUITests.ReproUITests testComp2] : XCTAssertTrue failed - comp2: Make reached
+Test Case '-[ReproUITests.ReproUITests testComp2]' failed (20.927 seconds).
+ReproUITests/ReproUITests.swift:16: error: -[ReproUITests.ReproUITests testFixed] : XCTAssertTrue failed - fixed: Make reached
+Test Case '-[ReproUITests.ReproUITests testFixed]' failed (20.979 seconds).
+Test Case '-[ReproUITests.ReproUITests testHybrid]' passed (14.787 seconds).
+ReproUITests/ReproUITests.swift:16: error: -[ReproUITests.ReproUITests testIds] : XCTAssertTrue failed - ids: Make reached
+Test Case '-[ReproUITests.ReproUITests testIds]' failed (20.899 seconds).
+ReproUITests/ReproUITests.swift:16: error: -[ReproUITests.ReproUITests testMain] : XCTAssertTrue failed - main: Make reached
+Test Case '-[ReproUITests.ReproUITests testMain]' failed (21.090 seconds).
+ReproUITests/ReproUITests.swift:16: error: -[ReproUITests.ReproUITests testNoposition] : XCTAssertTrue failed - noposition: Make reached
+Test Case '-[ReproUITests.ReproUITests testNoposition]' failed (36.845 seconds).
+Test Case '-[ReproUITests.ReproUITests testSendHybrid]' passed (10.146 seconds).
+Test Case '-[ReproUITests.ReproUITests testSendMain]' passed (10.144 seconds).
+ReproUITests/ReproUITests.swift:13: error: -[ReproUITests.ReproUITests testSplit] : Failed to tap "idea-1" Button: No matches found for Elements matching predicate '"idea-1" IN identifiers' from input {(
+Test Case '-[ReproUITests.ReproUITests testSplit]' failed (6.850 seconds).
+Test Case '-[ReproUITests.ReproUITests testVstack]' passed (15.065 seconds).
+	 Executed 12 tests, with 7 failures (0 unexpected) in 203.305 (203.318) seconds
+	 Executed 12 tests, with 7 failures (0 unexpected) in 203.305 (203.319) seconds
+	 Executed 12 tests, with 7 failures (0 unexpected) in 203.305 (203.320) seconds
+
+# AppChat.swift + block variant, 2026-12-07, iPhone 17 Pro simulator (iOS 26.5), arm64 build of this folder
+EDITOR mode=block save=(100.66666666666667, 305.9999999999998, 200.99999999999994, 77.33333333333348) hittable=true keyboard=true kbFrame=(0.0, 583.0, 402.0, 233.0)
+Test Case '-[ReproUITests.AppChatUITests testEditorBlock]' passed (16.054 seconds).
+JUMP mode=block via=app jump-latest exists=true frame=(16.0, 484.0, 370.0, 44.333333333333485)
+JUMP mode=block via=app jump-history exists=true frame=(16.0, 174.9999999999999, 370.0, 44.33333333333337)
+Test Case '-[ReproUITests.AppChatUITests testJumpBlockApp]' passed (26.526 seconds).
+JUMP mode=block via=app jump-history exists=true frame=(16.0, 174.9999999999999, 370.0, 44.33333333333337)
+JUMP mode=block via=app jump-latest exists=true frame=(16.0, 484.0, 370.0, 44.333333333333485)
+Test Case '-[ReproUITests.AppChatUITests testJumpBlockAppHistoryFirst]' passed (26.555 seconds).
+READER mode=block swipes=1 row='Long conversation message number 20' before=55.0 after=54.99999999999909
+Test Case '-[ReproUITests.AppChatUITests testReaderBlock]' passed (24.528 seconds).
+READER mode=block swipes=2 row='Long conversation message number 9' before=28.66666666666663 after=28.66666666666663
+Test Case '-[ReproUITests.AppChatUITests testReaderBlockTwo]' passed (24.185 seconds).
+READER mode=main swipes=1 row='Long conversation message number 20' before=55.0 after=55.0
+Test Case '-[ReproUITests.AppChatUITests testReaderMain]' passed (24.684 seconds).
+READER mode=outer swipes=1 row='Long conversation message number 20' before=70.66666666666652 after=119.33333333333326
+line 47: error: -[ReproUITests.AppChatUITests testReaderOuter] : XCTAssertEqualWithAccuracy failed: ("119.33333333333326") is not equal to ("70.66666666666652") +/- ("2.0") - outer swipes=1: 'Long con
+Test Case '-[ReproUITests.AppChatUITests testReaderOuter]' failed (24.108 seconds).
+Test Case '-[ReproUITests.ReproUITests testBlock]' passed (14.988 seconds).
+line 13: error: -[ReproUITests.ReproUITests testMain] : Failed to get matching snapshot: No matches found for Elements matching predicate '"idea-1" IN identifiers' from input {(
+Test Case '-[ReproUITests.ReproUITests testMain]' failed (8.011 seconds).
+Test Case '-[ReproUITests.ReproUITests testSendBlock]' passed (10.035 seconds).

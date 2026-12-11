@@ -1,14 +1,51 @@
 import SwiftUI
 
+/// The identity of the newest rows' block in the transcript.
+private let newestRowsID = "chat-newest-rows"
+
 /// Incoming replies follow the bottom only while the creator is reading there.
 /// Text reveal changes opacity, not geometry, and never drives this scroll view.
-struct ChatConversationScroll<Content: View>: View {
+///
+/// Older rows (`content`) are lazy; the newest rows (`latest`) are drawn eagerly below them (KRI-1780). A lazy
+/// stack guesses the height of every row it has not drawn from the rows it has, so one card taller than the screen
+/// (the scene ideas at the largest text size) made it guess the short rows above at ~800 pt each. Mid-swipe, as
+/// those rows left the drawn window, the guesses changed by ~2,500 pt above the card while the scroll offset stayed
+/// put, so the card jumped back up and its last buttons could not be reached. Cards wait for an answer at the end
+/// of the chat, so the newest rows are measured for real and never feed those guesses; older history stays lazy,
+/// because building every row on each update is what froze long chats (KRI-1239).
+///
+/// The newest rows are one child of the lazy stack that holds the history: an eager stack, drawn and measured as one
+/// row. The lazy stack stays the scroll view's own content and its only scroll-target layout, as before KRI-1780, so
+/// the scroll view keeps a reader's row in place when a row above it changes (the video type row going away when a
+/// reply arrives). Every layout that wrapped the lazy history in an outer stack moved that reader by the change's
+/// height (80 pt) in the full UI regression, and two target layouts pulled the chat back to its top under a card
+/// waiting at the end. Standalone repro of both: docs/reviews/kri-1780/repro (AppChat.swift).
+struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View {
     let isLoaded: Bool
     let updateToken: String
     let scrollRequest: Int
     var questionJump: ChatQuestionJump? = nil
     var dismissKeyboard: () -> Void = {}
+    let drawsLatest: Bool
+    /// Drawn above the history, as the lazy stack's first row (the video type row).
+    @ViewBuilder let leading: () -> Leading
     @ViewBuilder let content: () -> Content
+    @ViewBuilder let latest: () -> Latest
+
+    init(isLoaded: Bool, updateToken: String, scrollRequest: Int, questionJump: ChatQuestionJump? = nil,
+         dismissKeyboard: @escaping () -> Void = {},
+         @ViewBuilder leading: @escaping () -> Leading, @ViewBuilder content: @escaping () -> Content,
+         @ViewBuilder latest: @escaping () -> Latest) {
+        self.isLoaded = isLoaded
+        self.updateToken = updateToken
+        self.scrollRequest = scrollRequest
+        self.questionJump = questionJump
+        self.dismissKeyboard = dismissKeyboard
+        self.drawsLatest = true
+        self.leading = leading
+        self.content = content
+        self.latest = latest
+    }
 
     @State private var followsLatest = true
     @State private var userIsScrolling = false
@@ -23,16 +60,17 @@ struct ChatConversationScroll<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        ScrollViewReader { proxy in scroll(proxy) }
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy) -> some View {
         ScrollView(showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
-                content()
-            }
-            .scrollTargetLayout()
-            .frame(maxWidth: 620, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.top, 20)
-            .padding(.bottom, 28)
-            .frame(maxWidth: .infinity)
+            transcript
+                .frame(maxWidth: 620, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 20)
+                .padding(.bottom, 28)
+                .frame(maxWidth: .infinity)
         }
         .scrollPosition($scrollPosition)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -93,8 +131,16 @@ struct ChatConversationScroll<Content: View>: View {
         .onChange(of: questionJump) { _, jump in
             guard let jump else { return }
             followsLatest = false
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
+            // The scroll position knows only the lazy stack's own rows, and places one it has not drawn by its guess
+            // of the rows above. Bring the question's row in (through the newest rows' block when it is one of them),
+            // then, once it is drawn, put it at the top.
+            if jump.isNewest {
+                proxy.scrollTo(newestRowsID, anchor: .top)
+            } else {
                 scrollPosition.scrollTo(id: jump.messageID, anchor: .top)
+            }
+            Task { @MainActor in
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) { proxy.scrollTo(jump.messageID, anchor: .top) }
             }
         }
         .kriaScrollEdgeFade()
@@ -126,6 +172,23 @@ struct ChatConversationScroll<Content: View>: View {
         .accessibilityLabel("Conversation history")
     }
 
+    @ViewBuilder private var transcript: some View {
+        if drawsLatest {
+            LazyVStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
+                leading()
+                content()
+                VStack(alignment: .leading, spacing: ChatConversationSpacing.row) { latest() }
+                    .id(newestRowsID)
+            }
+            .scrollTargetLayout()
+        } else {
+            LazyVStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
+                content()
+            }
+            .scrollTargetLayout()
+        }
+    }
+
     private struct BottomLayout: Equatable {
         let height: CGFloat
         let inset: CGFloat
@@ -151,6 +214,22 @@ struct ChatConversationScroll<Content: View>: View {
     }
 }
 
+extension ChatConversationScroll where Leading == EmptyView, Latest == EmptyView {
+    /// A transcript drawn wholly lazily, as before KRI-1780 (the slide post's AI chat).
+    init(isLoaded: Bool, updateToken: String, scrollRequest: Int, questionJump: ChatQuestionJump? = nil,
+         dismissKeyboard: @escaping () -> Void = {}, @ViewBuilder content: @escaping () -> Content) {
+        self.isLoaded = isLoaded
+        self.updateToken = updateToken
+        self.scrollRequest = scrollRequest
+        self.questionJump = questionJump
+        self.dismissKeyboard = dismissKeyboard
+        self.drawsLatest = false
+        self.leading = { EmptyView() }
+        self.content = content
+        self.latest = { EmptyView() }
+    }
+}
+
 /// Give the lazy stack one child with a known size in the view tree. Building a message
 /// can parse attachments and resolve several questions, so wait until the row is needed.
 struct ChatBubbleContent: View {
@@ -163,6 +242,8 @@ struct ChatBubbleContent: View {
 
 struct ChatQuestionJump: Equatable {
     let messageID: String
+    /// The row is one of the newest rows, drawn inside their block rather than as a row of the lazy stack.
+    let isNewest: Bool
     let token = UUID()
 }
 
