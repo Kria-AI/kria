@@ -135,8 +135,8 @@ struct ReviewPlanView: View {
     // MARK: Cards
 
     @ViewBuilder private var cards: some View {
-        if model.isLoading {
-            ProgressView("Loading your plan")
+        if model.isLoading && model.blocks.isEmpty {
+            KriaContentSkeleton(layout: .rows, label: "Loading your plan")
                 .font(KriaFont.body(14)).foregroundStyle(KriaColor.mutedInk)
                 .frame(maxWidth: .infinity, minHeight: 160)
                 .accessibilityIdentifier("review-loading")

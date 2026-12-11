@@ -76,6 +76,28 @@ final class GeneratedMediaImageFixtureProtocol: URLProtocol, @unchecked Sendable
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "generated-media-image.invalid" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
+        if let url = request.url, url.lastPathComponent == "scene.mp4",
+           let resource = Bundle.main.url(forResource: "montage", withExtension: "mp4"),
+           let data = try? Data(contentsOf: resource),
+           let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "video/mp4"]) {
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        // KRI-1763: a photo this run uploaded comes back as the bytes it sent.
+        if let url = request.url, url.pathComponents.dropFirst().first == "photo-upload" {
+            guard let data = OverlayPhotoFixture.uploaded(url.lastPathComponent),
+                  let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                 headerFields: ["Content-Type": data.starts(with: [0x89, 0x50]) ? "image/png" : "image/jpeg"]) else {
+                client?.urlProtocol(self, didFailWithError: URLError(.fileDoesNotExist))
+                return
+            }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         guard let url = request.url,
               let resource = Bundle.main.url(forResource: "trulli-street", withExtension: "jpg"),
               let data = try? Data(contentsOf: resource),
@@ -671,6 +693,7 @@ final class CreationChatFixture: @unchecked Sendable {
             // KRIA_SLIDE_POST_DRAWING (KRI-589): the Draw tool. The server only advertises it to protocol 7 builds.
             if ProcessInfo.processInfo.environment["KRIA_SLIDE_POST_DRAWING"] == "1" { capabilities["slide_post_drawing"] = true }
             // KRIA_SLIDE_POST_STICKERS (KRI-460): pasted pictures on slides. The server only advertises it to protocol 8 builds.
+            if ProcessInfo.processInfo.environment["KRIA_SLIDE_POST_LAYOUTS"] == "1" { capabilities["slide_post_layouts"] = true }
             if ProcessInfo.processInfo.environment["KRIA_SLIDE_POST_STICKERS"] == "1" { capabilities["slide_post_stickers"] = true }
             // KRIA_SLIDE_POST_TILT (KRI-1138): the Tilt tool. The server only advertises it to protocol 28 builds.
             if ProcessInfo.processInfo.environment["KRIA_SLIDE_POST_TILT"] == "1" { capabilities["slide_post_tilt"] = true }
@@ -743,7 +766,7 @@ final class CreationChatFixture: @unchecked Sendable {
             if HeldDraftReplayFixture.isEnabled || DesignPickerUITestFixture.isEnabled { capabilities["choice_questions"] = true }
             if OverlaySetUITestFixture.isEnabled { capabilities["overlay_sets"] = true }
             // `KRIA_CHAT_SCENE_SETS_CAPABILITY=0`: the events arrive but the server does not offer the card.
-            if SceneSetUITestFixture.isEnabled, ProcessInfo.processInfo.environment["KRIA_CHAT_SCENE_SETS_CAPABILITY"] != "0" { capabilities["scene_sets"] = true }
+            if SceneSetUITestFixture.isEnabled, ProcessInfo.processInfo.environment["KRIA_CHAT_SCENE_SETS_CAPABILITY"] != "0" { capabilities["scene_sets"] = true; capabilities["scene_previews"] = true }
             // A server that still advertises the removed place-hint capability: the app must ignore it.
             if ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_SCREEN_RECORDING"] == "1" { capabilities["upload_place_hint"] = true }
             // KRIA_CHAT_VOICEOVER_SCRIPT (KRI-815): "1" = server advertises voiceover_script_cards; "legacy" = it still
@@ -852,7 +875,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 ]
                 if ProcessInfo.processInfo.environment["KRIA_CHAT_EDITOR_OVERLAY_PLAN"] == "1" {
                     variant["editor_revision_number"] = 1
-                    variant["editor_capabilities"] = ["visual_blocks": ["editable": true], "text_elements": ["editable": true],
+                    variant["editor_capabilities"] = ["media_overlays": ["editable": SceneSetUITestFixture.isEnabled], "visual_blocks": ["editable": true], "text_elements": ["editable": true],
                         "phone_editor_media": ["enabled": true, "source_registration": true, "visual_kinds": ["image"]]]
                 }
                 return response(["variants": [variant]])
@@ -878,6 +901,34 @@ final class CreationChatFixture: @unchecked Sendable {
         }
         if parts.first == "plan-items", parts.count >= 2, ProcessInfo.processInfo.environment["KRIA_SLIDE_POST_FIXTURE"] == "1" {
             return slideResponse(request, itemID: parts[1], parts: parts, body: body)
+        }
+        if SceneSetUITestFixture.isEnabled, ProcessInfo.processInfo.environment["KRIA_CHAT_EDITOR_OVERLAY_PLAN"] == "1" {
+            if parts.last == "scene-previews", body["prompt"] as? String == "Draw a rising sun" {
+                generatedMediaOperations["preview-scene"] = ["state": "ready", "asset_id": "preview-scene"]
+                return response(["state": "ready", "asset_id": "preview-scene"])
+            }
+            if parts.first == "plan-items", parts.last == "assets" {
+                let scene: [String: Any] = ["id": "preview-scene", "kind": "video", "status": "ready",
+                    "duration_s": 0.8, "generated_scene": true, "source_filename": "scene.mp4",
+                    "gcs_path": "fixture/scene.mp4", "source_url": "https://generated-media-image.invalid/scene.mp4"]
+                return response(["assets": generatedMediaOperations["preview-scene"] == nil ? [] : [scene], "max_assets": 10])
+            }
+        }
+        if ProcessInfo.processInfo.environment["KRIA_CHAT_LIBRARY_REQUEST"] == "1", parts.first == "plan-items" {
+            if parts.last == "assets" {
+                return response(["assets": [["id": Self.poolPhotoAssetID, "kind": "image", "status": "ready",
+                    "source_filename": "Harbor photo", "gcs_path": "fixture/harbor.jpg",
+                    "source_url": "https://generated-media-image.invalid/cover.jpg"],
+                    ["id": "dock-decoy", "kind": "image", "status": "ready", "source_filename": "Evening clouds",
+                     "gcs_path": "fixture/clouds.jpg", "source_url": "https://generated-media-image.invalid/clouds.jpg"]], "max_assets": 10])
+            }
+            if parts.last == "visual-placement", body["selected_asset_ids"] as? [String] == [Self.poolPhotoAssetID] {
+                let row: [String: Any] = ["id": "5E700000-0000-4000-8000-000000000001", "asset_id": Self.poolPhotoAssetID,
+                    "kind": "library_asset", "title": "Harbor photo", "prompt": "", "text": "", "start_s": 1.0, "end_s": 2.5,
+                    "x_frac": 0.5, "y_frac": 0.3, "scale": 0.3, "reason": "The harbor"]
+                return response(["overlays": [row], "unplaced": [:] as [String: String], "message": "",
+                    "document_fingerprint": body["document_fingerprint"] ?? "", "base_generation": body["base_generation"] ?? ""])
+            }
         }
         // KRI-693 (`KRIA_CHAT_CLIP_QUESTION=photo`): the plan item's Visuals hold the pool photo the picker offers.
         if parts.first == "plan-items", parts.last == "assets", ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_QUESTION"] == "photo" {
@@ -1583,6 +1634,14 @@ final class CreationChatFixture: @unchecked Sendable {
                 append("assistant_response", text: "Your draft is ready for review.", payload: ["turn_id": turnID, "turn_value": "response"])
                 append("draft_applied", payload: ["turn_id": turnID, "draft_id": id])
                 append("approval_requested", payload: ["approval_id": approvalID, "turn_id": turnID, "draft_id": id, "draft_revision": 4])
+            } else if ProcessInfo.processInfo.environment["KRIA_CHAT_NEW_PICTURE"] == "1" {
+                append("assistant_response", text: "Review the prompt for this picture.", payload: ["turn_id": turnID,
+                    "turn_value": "question", "visual_request": ["item_id": id, "job_id": id, "variant_id": "montage",
+                    "new_picture": true, "prompt": "A harbor at sunrise"]])
+            } else if ProcessInfo.processInfo.environment["KRIA_CHAT_LIBRARY_REQUEST"] == "1" {
+                append("assistant_response", text: "These visuals are ready to place.", payload: ["turn_id": turnID,
+                    "turn_value": "question", "visual_request": ["item_id": id, "job_id": id, "variant_id": "montage",
+                    "asset_ids": [Self.poolPhotoAssetID]]])
             } else if ProcessInfo.processInfo.environment["KRIA_SUGGESTION_CARDS"] == "generated",
                       let tap = body["suggestion"] as? [String: Any],
                       tap["chip_id"] as? String == SuggestionCardsMocks.generatedCardID {

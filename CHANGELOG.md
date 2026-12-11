@@ -2,6 +2,226 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.189.0] - 2026-12-10
+
+### Changed
+- test(ios): scroll caption Style controls fully into view before using them (KRI-1786) (#2742) <!-- release-pr: 2742 -->
+
+## [0.91.188.0] - 2026-12-08
+
+### Fixed
+- fix(testflight): read Fastlane color codes with the runner’s GitHub CLI (KRI-1597) (#2740) <!-- release-pr: 2740 -->
+
+## [0.91.187.0] - 2026-12-08
+
+### Fixed
+- fix(testflight): recover from Apple build lookup failures before upload (KRI-1597) (#2739) <!-- release-pr: 2739 -->
+
+## [0.91.186.0] - 2026-12-08
+
+### Fixed
+- Fix generated scene edits so matched visuals and overlay placement stay in place (KRI-1713) (#2726) <!-- release-pr: 2726 -->
+
+## [0.91.185.0] - 2026-12-08
+
+### Fixed
+- fix(ios): preview caption rhythms at the current playhead (KRI-1570, KRI-1778) (#2733) <!-- release-pr: 2733 -->
+
+## [0.91.184.0] - 2026-12-08
+
+### Changed
+- feat(slider): choose one font and voice, review stickers and recover failed photo edits (#2734) <!-- release-pr: 2734 -->
+
+## [0.91.183.0] - 2026-12-08
+
+### Fixed
+- fix(ios): recover editable previews during interrupted Talking saves (KRI-1772) (#2735) <!-- release-pr: 2735 -->
+
+## [0.91.182.0] - 2026-12-08
+
+### Changed
+- fix(ios): key the chat list cache by account, clear it on sign-out (KRI-1687) (#2698) <!-- release-pr: 2698 -->
+
+## [0.91.181.0] - 2026-12-08
+
+### Changed
+- feat(ios): keep the preview moving while scrubbing and show timeline filmstrips (#2731) <!-- release-pr: 2731 -->
+
+## [0.91.180.0] - 2026-12-08
+
+### Changed
+- fix(visuals): preview animated scenes in the iPhone editor before adding them (#2730) <!-- release-pr: 2730 -->
+
+## [0.91.179.0] - 2026-12-08
+
+### Changed
+- feat(ios): apply one picture's placement to all pictures (#2728) <!-- release-pr: 2728 -->
+
+## [0.91.178.0] - 2026-12-08
+
+### Changed
+- test(scenes): a long sentence keeps its whole scene, cutaways stay 4 s (KRI-1781) (#2717) <!-- release-pr: 2717 -->
+
+## [0.91.177.0] - 2026-12-08
+
+### Changed
+- feat(kria): place and size uploaded pictures from chat (#2727) <!-- release-pr: 2727 -->
+
+## [0.91.176.0] - 2026-12-07
+
+### Fixed
+- fix: Let Slider chat add editable text with verified sources (#2729) <!-- release-pr: 2729 -->
+
+## [0.91.175.0] - 2026-12-07
+
+### Fixed
+- Fix Frequent caption placement and timing on existing iPhone edits (#2725) <!-- release-pr: 2725 -->
+
+## [0.91.174.0] - 2026-12-07
+
+### Fixed
+- fix(ios): an unsaved Narrated edit survives a newer cut (KRI-1695) (#2684) <!-- release-pr: 2684 -->
+
+## [0.91.173.0] - 2026-12-07
+
+### Fixed
+- fix(captions): Word by Word never switches a cue to the full sentence (KRI-1777) (#2713) <!-- release-pr: 2713 -->
+
+## [0.91.172.0] - 2026-12-07
+
+### Fixed
+- fix(captions): keep a very wide word inside the frame in full-line karaoke (KRI-1782) (#2718) <!-- release-pr: 2718 -->
+
+## [0.91.171.0] - 2026-12-07
+
+### Changed
+- test(ios): read each DurationTextPreservation frame in its own Vision pass (KRI-1697) (#2719) <!-- release-pr: 2719 -->
+
+## [0.91.170.0] - 2026-12-07
+
+### Changed
+- Add editable caption rhythms and footage-aware editorial layouts on iPhone (#2724) <!-- release-pr: 2724 -->
+
+## [0.91.169.0] - 2026-12-07
+
+### Changed
+- Fix suggested photo placement by keeping the original spoken cue (KRI-1763) (#2723) <!-- release-pr: 2723 -->
+
+## [0.91.168.0] - 2026-12-06
+
+### Changed
+- Honor requested animated overlay durations beyond eight seconds (KRI-1781) (#2722) <!-- release-pr: 2722 -->
+
+## [0.91.167.0] - 2026-12-06
+
+### Changed
+- Add a shared Visuals library and per-use editing to iPhone and chat (KRI-1754) (#2712) <!-- release-pr: 2712 -->
+
+## [0.91.166.0] - 2026-12-06
+
+### Changed
+- Show sent messages sooner and smooth editor transitions on iPhone (#2720) <!-- release-pr: 2720 -->
+
+## [0.91.165.0] - 2026-12-06
+
+### Changed
+- feat(scenes): edit transparent overlays with Opus 5.5 and allow eight-second scenes (KRI-1713, KRI-1781) (#2716) <!-- release-pr: 2716 -->
+
+## [0.91.164.0] - 2026-12-06
+
+### Changed
+- fix(text): object tracker stops on silence, not a wall-clock estimate (KRI-1739) (#2702) <!-- release-pr: 2702 -->
+
+## [0.91.163.0] - 2026-12-06
+
+### Fixed
+- fix(overlays): Turkish i-case folds alike in overlay speech evidence (KRI-1721) (#2685) <!-- release-pr: 2685 -->
+
+## [0.91.162.0] - 2026-12-06
+
+### Changed
+- fix(scenes): make and change scenes on the video's clock (KRI-1773) (#2694) <!-- release-pr: 2694 -->
+
+## [0.91.161.0] - 2026-12-06
+
+### Fixed
+- fix(ios): "Let Kria choose" uses the editor's own segments so one tap selects it (KRI-1755) (#2697) <!-- release-pr: 2697 -->
+
+## [0.91.160.0] - 2026-12-06
+
+### Changed
+- v0.91.160.0 feat: keep iPhone previews visible and loading feedback subtle (#2711) <!-- release-pr: 2711 -->
+
+## [0.91.159.0] - 2026-12-06
+
+### Changed
+- KRI-1728: name copy-catalog conflicts by function, run the catalog check in preship (#2690) <!-- release-pr: 2690 -->
+
+## [0.91.158.0] - 2026-12-06
+
+### Changed
+- fix(editor): return Save conflicts after transaction rollback (KRI-1367) (#2709) <!-- release-pr: 2709 -->
+
+## [0.91.157.0] - 2026-12-06
+
+### Changed
+- fix(kria): chat waits for a Save the iPhone is still rendering (KRI-1776) (#2708) <!-- release-pr: 2708 -->
+
+## [0.91.156.0] - 2026-12-06
+
+### Changed
+- fix: supply draft visual sources to phone preview (KRI-1772) (#2707) <!-- release-pr: 2707 -->
+
+## [0.91.155.0] - 2026-12-06
+
+### Changed
+- Keep the editor AI chat drawn after Send (KRI-1770) (#2688) <!-- release-pr: 2688 -->
+
+## [0.91.154.0] - 2026-12-06
+
+### Changed
+- fix(talking): wait for a background still processing at render start (KRI-1758) (#2693) <!-- release-pr: 2693 -->
+
+## [0.91.153.0] - 2026-12-06
+
+### Fixed
+- fix(plan-feed): show Talking prep progress instead of 'Planning · 0 of 8' (KRI-1765) (#2691) <!-- release-pr: 2691 -->
+
+## [0.91.152.0] - 2026-12-06
+
+### Fixed
+- fix(autoplace): stop paid re-analysis of accepted generated images (KRI-1726) (#2686) <!-- release-pr: 2686 -->
+
+## [0.91.151.0] - 2026-12-06
+
+### Changed
+- fix(formal): pin TLC v1.7.4 for the iPhone render models (KRI-1724) (#2706) <!-- release-pr: 2706 -->
+
+## [0.91.150.0] - 2026-12-06
+
+### Changed
+- fix(formal): pin TLC v1.7.4 for kria_turns and resync coverage (KRI-1724) (#2692) <!-- release-pr: 2692 -->
+
+## [0.91.149.0] - 2026-12-06
+
+### Changed
+- docs(ci): why main-push iOS Mac-minutes rose after KRI-1534 (KRI-1762) (#2699) <!-- release-pr: 2699 -->
+
+## [0.91.148.0] - 2026-12-06
+
+### Changed
+- docs(ci): live before/after for the Mac rule and API shards (KRI-1548) (#2679) <!-- release-pr: 2679 -->
+
+## [0.91.147.0] - 2026-12-05
+
+### Changed
+- Fix Talking draft preview with a video background (#2705) <!-- release-pr: 2705 -->
+
+## [0.91.146.0] - 2026-12-05
+
+### Changed
+- feat(overlays): clearer planned pictures, and real photos for named people and places (KRI-1761, KRI-1763) (#2680) <!-- release-pr: 2680 -->
+
 ## [0.91.145.0] - 2026-12-05
 
 ### Changed

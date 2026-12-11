@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-11-02.4",
-  "prompt_sha": "f5d3031149dd1e36",
+  "prompt_version": "2026-12-05.7",
+  "prompt_sha": "d0514af8b8c62195",
   "input": {
     "language": "en",
     "mode": "prompt",
@@ -63,26 +63,26 @@
     "existing_overlays": [],
     "insertion_base": null
   },
-  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"Nike logo\",\n      \"prompt\": \"Nike logo\",\n      \"start_s\": 5.2,\n      \"end_s\": 8.35,\n      \"reason\": \"User requested to show the Nike logo when 'just do it' is spoken.\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"just do it\"\n        }\n      ],\n      \"depicts\": \"brand_or_logo\"\n    }\n  ],\n  \"message\": \"\"\n}",
+  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"Nike\",\n      \"prompt\": \"Nike logo\",\n      \"text\": \"\",\n      \"asset_id\": null,\n      \"start_s\": 5.2,\n      \"end_s\": 8.0,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Show the Nike logo when saying just do it\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"just\"\n        }\n      ],\n      \"depicts\": \"brand_or_logo\"\n    }\n  ],\n  \"message\": \"\"\n}",
   "output": {
     "overlays": [
       {
         "kind": "image",
-        "title": "Nike logo",
+        "title": "Nike",
         "prompt": "Nike logo",
         "text": "",
         "asset_id": null,
         "start_s": 5.2,
-        "end_s": 8.35,
+        "end_s": 8.0,
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
-        "reason": "User requested to show the Nike logo when 'just do it' is spoken.",
+        "reason": "Show the Nike logo when saying just do it",
         "evidence": [
           {
             "kind": "speech",
             "reference_id": "speech-0",
-            "quote": "just do it"
+            "quote": "just"
           }
         ],
         "depicts": "brand_or_logo"
@@ -95,6 +95,6 @@
     "expect_overlays": "some",
     "kri": "KRI-1428",
     "expect_depicts": "brand_or_logo",
-    "test_run_id": "kri1428-overlay-generation-20261115e"
+    "test_run_id": "kri1763-rec4"
   }
 }

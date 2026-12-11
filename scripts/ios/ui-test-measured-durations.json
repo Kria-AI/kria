@@ -136,7 +136,7 @@
   "KriaUITests/NativeEditorInspectorUITests/testOriginalAudioVolumeAndPerClipAudioButtonWorkOnALipSyncVideo": 27.9,
   "KriaUITests/NativeEditorInspectorUITests/testPanelDragDownClosesLikeDone": 79.6,
   "KriaUITests/NativeEditorInspectorUITests/testPanelsShareOneTopAcrossTabsAndStyleKeepsTheEditTextTop": 47.3,
-  "KriaUITests/NativeEditorInspectorUITests/testPermanentSourceFailureHidesTryAgain": 8.8,
+  "KriaUITests/NativeEditorInspectorUITests/testMissingVideoTrackOffersRecovery": 8.8,
   "KriaUITests/NativeEditorInspectorUITests/testPreviewDragIsOneUndoableTextEdit": 28.4,
   "KriaUITests/NativeEditorInspectorUITests/testPreviewPreparationSurvivesLoadedViewTransition": 8.5,
   "KriaUITests/NativeEditorInspectorUITests/testProjectedCaptionTapOpensCaptionsPanelNotTextInspector": 11.5,

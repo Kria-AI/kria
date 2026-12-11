@@ -64,7 +64,13 @@ async def get_ai_request(
     item_id: str, request_id: uuid.UUID, user: CurrentUser, db: AsyncSession = Depends(get_db)
 ):
     # Existing receipts remain observable even when new admission is disabled.
-    return receipt_output(await owned_receipt(item_id, request_id, user, db))
+    row = await owned_receipt(item_id, request_id, user, db)
+    if row.kind == "chat_edit" and row.status == "unknown":
+        from app.services.slide_post_ai_requests import released_chat_failure
+
+        if failure := await released_chat_failure(db, row):
+            return {**receipt_output(row), "status": "completed", "result": failure}
+    return receipt_output(row)
 
 
 @router.post("/{item_id}/slide-post/ai-requests", response_model=AIRequestReceipt)

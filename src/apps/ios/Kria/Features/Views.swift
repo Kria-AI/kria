@@ -25,12 +25,7 @@ struct ProjectsView: View {
                 if model.projects.isEmpty {
                     switch model.projectsState {
                     case .idle, .loading:
-                        VStack(alignment: .leading, spacing: 12) {
-                            ProgressView().tint(KriaColor.ink)
-                            Text("Loading your projects…").font(KriaFont.body(14)).foregroundStyle(KriaColor.zinc)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 180, alignment: .leading)
-                        .accessibilityElement(children: .combine)
+                        KriaContentSkeleton(layout: .rows, label: "Loading your projects…")
                     case .failed(let message):
                         VStack(alignment: .leading, spacing: 14) {
                             Text("Projects couldn’t load.").font(KriaFont.headline(24))
@@ -102,6 +97,23 @@ struct ProjectDetailView: View {
     }
 }
 
+/// A missing cached poster must not imply that the project itself failed to load.
+struct ProjectLoadingPoster: View {
+    let project: ProjectSummary
+
+    var body: some View {
+        KriaColor.fill.overlay {
+            if let url = project.posterURL, let key = project.posterCacheKey {
+                CachedPosterImage(url: url, key: key, cacheOnly: true) { phase in
+                    phase.image?.resizable().scaledToFill()
+                }
+            }
+        }
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}
+
 struct ProjectPosterView: View {
     let project: ProjectSummary
     var isRecovering = false
@@ -153,12 +165,10 @@ struct ProjectPosterContent: View {
                 .accessibilityLabel("Preview for \(title)")
                 .accessibilityIdentifier("project-poster-image")
         case .some(.empty):
-            ZStack {
-                KriaColor.softZinc
-                ProgressView().tint(KriaColor.ink)
-                    .accessibilityLabel("Loading preview for \(title)")
-            }
-            .accessibilityIdentifier("project-poster-loading")
+            KriaColor.fill
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Loading preview for \(title)")
+                .accessibilityIdentifier("project-poster-loading")
         default:
             ZStack {
                 KriaColor.softZinc
@@ -236,14 +246,7 @@ struct GalleryView: View {
                     if projects.isEmpty {
                         switch model.libraryState {
                         case .idle, .loading:
-                            VStack(alignment: .leading, spacing: 10) {
-                                ProgressView().tint(KriaColor.ink)
-                                Text("Loading your cuts…")
-                                    .font(KriaFont.body(14))
-                                    .foregroundStyle(KriaColor.zinc)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 180, alignment: .leading)
-                            .accessibilityElement(children: .combine)
+                            KriaContentSkeleton(layout: .gallery, label: "Loading your cuts…")
                         case .failed(let message):
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("Your gallery couldn’t load.")
@@ -295,7 +298,7 @@ struct GalleryView: View {
                             if model.libraryNextCursor != nil {
                                 // Inside the lazy grid on purpose: it only appears once the grid has scrolled to it,
                                 // and that is what fetches the next page of older videos.
-                                ProgressView().frame(maxWidth: .infinity, minHeight: 44)
+                                KriaActivity(size: 20).frame(maxWidth: .infinity, minHeight: 44)
                                     .accessibilityIdentifier("gallery-loading-older")
                                     .onAppear { Task { await model.loadMoreLibrary() } }
                             }

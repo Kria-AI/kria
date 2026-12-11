@@ -47,6 +47,7 @@ struct AttachmentSheet: View {
     /// CA-8: set when the chat can make overlays itself. The Generate tile then closes this sheet and asks there.
     var makeOverlaysInChat: (() -> Void)? = nil
     /// KRI-1759: set when the loaded edit can plan overlays. The sheet's "Let Kria decide" exists only then.
+    var chooseForVideo: ((Set<String>) -> Void)? = nil
     var letKriaDecideOverlays: (() -> Void)? = nil
     /// KRI-815: opened from a script card: the sheet starts on the voiceover step (any format) and shows this
     /// script to read while recording. Nil = the sheet as before.
@@ -126,6 +127,7 @@ struct AttachmentSheet: View {
         capabilitiesLoaded: Bool = true,
         makeOverlaysInChat: (() -> Void)? = nil,
         letKriaDecideOverlays: (() -> Void)? = nil,
+        chooseForVideo: ((Set<String>) -> Void)? = nil,
         voiceoverScript: VoiceoverScript? = nil,
         launch: AttachmentLaunch? = nil,
         origin: AttachmentOrigin = .addMedia,
@@ -144,6 +146,7 @@ struct AttachmentSheet: View {
         self.capabilities = capabilities
         self.capabilitiesLoaded = capabilitiesLoaded
         self.makeOverlaysInChat = makeOverlaysInChat
+        self.chooseForVideo = chooseForVideo
         self.letKriaDecideOverlays = letKriaDecideOverlays
         self.refresh = refresh
         // A script is for a recording: never on a Visuals-only (slide) project.
@@ -311,7 +314,7 @@ struct AttachmentSheet: View {
             }
             .sheet(isPresented: $showsOverlaySet) {
                 if let itemID {
-                    GeneratedOverlaysSheet(itemID: itemID, overlays: overlaySet, letKriaDecide: letKriaDecideOverlays) {
+                    GeneratedOverlaysSheet(itemID: itemID, overlays: overlaySet, letKriaDecide: letKriaDecideOverlays, chooseForVideo: chooseForVideo, reviewInEditor: launch == .generatedOverlays) {
                         await loadVisuals()
                         await refresh()
                     }
@@ -567,7 +570,7 @@ struct AttachmentSheet: View {
             if pool == nil {
                 if error != nil {
                     Button("Retry") { Task { await loadVisuals() } }.buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium))
-                } else { KriaSpinner(size: 16) }
+                } else { KriaActivity(size: 16) }
             }
         }
     }
@@ -740,7 +743,7 @@ struct AttachmentSheet: View {
                     }
                 }
             } else if recorder.isImporting {
-                HStack(spacing: 8) { KriaSpinner(size: 16); Text("Opening audio…").kriaType(.label).foregroundStyle(KriaColor.mutedInk) }
+                HStack(spacing: 8) { KriaActivity(size: 16); Text("Opening audio…").kriaType(.label).foregroundStyle(KriaColor.mutedInk) }
             } else {
                 let canUploadAudio = uploadDestination(for: .voiceover).canUpload
                 let aiVoice: KriaSourceOption? = {
@@ -805,7 +808,7 @@ struct AttachmentSheet: View {
                 SongReviewActions(onUse: { Task { await useSong() } }, onChooseAnother: { songPreview.discard(); songUploadError = nil },
                                   canUse: canAddSong, isUsing: uploadingSong)
             } else if songPreview.isImporting {
-                ProgressView("Opening song…")
+                KriaWorkStatus(title: String(localized: "Opening song…"))
             } else if existing(for: .song) == 0 {
                 FootagePickerView(projectID: projectID, uploads: model.uploads, maximumClipCount: maximum(for: .song), attachedClipCount: 0,
                                   role: .song, itemID: itemID, limit: mediaLimit(for: .song), destination: uploadDestination(for: .song),
@@ -867,7 +870,7 @@ struct AttachmentSheet: View {
             if capabilitiesLoaded, capabilities?.generatedImages == true, itemID != nil {
                 OverlaySetNotice(overlays: overlaySet) { openOverlaySet() }
             }
-            if pool == nil, error == nil { HStack(spacing: 8) { KriaSpinner(size: 16); Text(usesVisualPoolOnly ? SlideMediaCopy.loading : String(localized: "Loading overlays…")).kriaType(.label).foregroundStyle(KriaColor.mutedInk) } }
+            if pool == nil, error == nil { HStack(spacing: 8) { KriaActivity(size: 16); Text(usesVisualPoolOnly ? SlideMediaCopy.loading : String(localized: "Loading overlays…")).kriaType(.label).foregroundStyle(KriaColor.mutedInk) } }
             if pool != nil {
                 FootagePickerView(projectID: projectID, uploads: model.uploads, maximumClipCount: maximum(for: .visual), attachedClipCount: existing(for: .visual), attachedMediaIDs: attachedMediaIDs(for: .visual), role: .visual, itemID: itemID, limit: mediaLimit(for: .visual), destination: uploadDestination(for: .visual), onPickerFilled: nil, onSelectionCompleted: nil, showsHeading: false, titleOverride: usesVisualPoolOnly ? SlideMediaCopy.poolTitle : nil, libraryEnabled: capabilities?.mediaLibrary == true,
                                   controls: .tiles(record: nil, third: capabilitiesLoaded && capabilities?.generatedImages == true && itemID != nil

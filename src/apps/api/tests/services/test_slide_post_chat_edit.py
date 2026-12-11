@@ -560,7 +560,8 @@ async def test_editorial_title_and_tailored_copy_stage_as_native_editable_text(
     layers = [slide.edits.effective_texts()[0] for slide in staged.slides]
     assert [layer.text for layer in layers] == ["A Night in London", "On the stage", "In the crowd"]
     assert [layer.size_px for layer in layers] == [94, 56, 56]
-    assert [layer.font_family for layer in layers] == ["Fraunces", "Inter", "Inter"]
+    # The model mixed title and body fonts without a creator request. Keep size hierarchy only.
+    assert [layer.font_family for layer in layers] == ["DM Sans"] * 3
     assert [layer.position for layer in layers] == ["center", "bottom", "bottom"]
     assert len({layer.id for layer in layers}) == 3
     assert all(layer.shadow_enabled for layer in layers)
@@ -593,7 +594,7 @@ class _Stub:
 def _patch_agent(monkeypatch: pytest.MonkeyPatch, output: EditCopilotOutput | Exception) -> _Stub:
     stub = _Stub(output)
     monkeypatch.setattr("app.agents._model_client.default_client", lambda: object())
-    monkeypatch.setattr(svc, "EditCopilotAgent", lambda _client: stub)
+    monkeypatch.setattr(svc, "chat_agent", lambda _client, _draft: stub)
     return stub
 
 
@@ -975,7 +976,7 @@ async def test_run_passes_capture_facts_to_agent_and_orders_and_labels(
             return parsed
 
     monkeypatch.setattr("app.agents._model_client.default_client", lambda: object())
-    monkeypatch.setattr(svc, "EditCopilotAgent", lambda _client: _Recorder())
+    monkeypatch.setattr(svc, "chat_agent", lambda _client, _draft: _Recorder())
 
     result = await _run(draft, assets)
 

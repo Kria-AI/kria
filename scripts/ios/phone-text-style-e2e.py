@@ -24,6 +24,7 @@ os.environ["PYTHONPATH"] = str(ROOT / "src/apps/api") + (
 
 from app.agents._schemas.text_element import TextElement
 from app.pipeline.font_coverage import missing_glyphs
+from app.pipeline.phone_captions import caption_preview_build
 from app.pipeline.phone_narrated_plan import (
     NarratedPhoneStep,
     compile_phone_narrated_plan,
@@ -40,6 +41,7 @@ from app.pipeline.phone_text_style import (
 from app.pipeline.phone_voiceover_montage_plan import compile_phone_voiceover_montage_plan
 from app.schemas.edit_proposal import PinnedText
 from app.schemas.phone_text_style import CURATED_PHONE_FONTS, TextStyleRule
+from app.services.client_protocol import CAPTION_PIECES_FEATURE, CAPTION_PIECES_PROTOCOL
 from app.services.creator_render_contract import CreatorRenderContractError
 from app.services.phone_text_styling import generation_style_fields, phone_text_policy_scope
 
@@ -316,7 +318,12 @@ def main():
         },
     }
     cues = [{"id": "cue-one", "text": "İstanbul'da bir gün", "start_s": 0.3, "end_s": 2.8}]
-    with phone_text_policy_scope(policy):
+    # The preview runs on the current iPhone build. Offline compiles without a
+    # client otherwise produce the legacy whole-cue export for older phones.
+    with (
+        phone_text_policy_scope(policy),
+        caption_preview_build(CAPTION_PIECES_PROTOCOL, [CAPTION_PIECES_FEATURE]),
+    ):
         recipe = compile_phone_subtitled_plan(bindings, caption_cues=cues)
         add("kri648_captions", recipe, [])
         fields = generation_style_fields()
@@ -376,7 +383,10 @@ def main():
             title_preview_samples=[0.4, 0.8, 1.2],
             exported_title_prefix="title-",
         )
-    with phone_text_policy_scope({**policy, "requested": {"caption": {"position": "top_left"}}}):
+    with (
+        phone_text_policy_scope({**policy, "requested": {"caption": {"position": "top_left"}}}),
+        caption_preview_build(CAPTION_PIECES_PROTOCOL, [CAPTION_PIECES_FEATURE]),
+    ):
         recipe = compile_phone_subtitled_plan(bindings, caption_cues=cues)
         fields = generation_style_fields()
         add("kri648_caption_corner", recipe, [])
@@ -407,7 +417,10 @@ def main():
             "end_s": 2.8,
         },
     ]
-    with phone_text_policy_scope(policy):
+    with (
+        phone_text_policy_scope(policy),
+        caption_preview_build(CAPTION_PIECES_PROTOCOL, [CAPTION_PIECES_FEATURE]),
+    ):
         recipe = compile_phone_subtitled_plan(bindings, caption_cues=multi_cues)
         add("kri648_caption_blocks", recipe, [])
         meta["cases"]["kri648_caption_blocks"]["caption_snapshot"] = {

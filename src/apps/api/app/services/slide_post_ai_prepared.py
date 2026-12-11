@@ -53,6 +53,7 @@ def executor_code_digest():
         paths.update((root / directory).rglob("*.py"))
     paths.update((root / "services").glob("slide_post_*.py"))
     paths.add(root / "routes" / "_copilot.py")
+    paths.add(root / "services" / "researched_text.py")
     digest = hashlib.sha256()
     for path in sorted(paths):
         digest.update(str(path.relative_to(root)).encode())
@@ -71,22 +72,28 @@ def canonical_agent_input(snapshot):
 
 
 def executor_manifest(kind, snapshot):
-    from app.agents.edit_copilot import EditCopilotAgent, EditCopilotInput
-    from app.agents.slide_post_composer import SlidePostComposerAgent, SlidePostComposerInput
+    from app.agents.edit_copilot import EditCopilotInput
+    from app.agents.slide_post_composer import SlidePostComposerInput
     from app.config import settings
+    from app.schemas.slide_post import SlidePostDraft
+    from app.services.slide_post_agents import chat_agent, composer_agent
 
-    agent_type, input_type = (
-        (EditCopilotAgent, EditCopilotInput)
-        if kind == "chat_edit"
-        else (SlidePostComposerAgent, SlidePostComposerInput)
-    )
-    agent = agent_type(None)
+    input_type = EditCopilotInput if kind == "chat_edit" else SlidePostComposerInput
     value = input_type.model_validate(canonical_agent_input(snapshot))
+    agent = (
+        chat_agent(None, SlidePostDraft.model_validate(snapshot["baseline"]))
+        if kind == "chat_edit"
+        else composer_agent(None, value)
+    )
+    tools = agent.tool_request(value)
     # Rendered bytes include the actual prompt/skill fragments, not merely their version labels.
     return {
         "executor_version": 1,
         "code_digest": executor_code_digest(),
         "prompt_digest": hashlib.sha256(agent.render_prompt(value).encode()).hexdigest(),
+        "tools_digest": hashlib.sha256(tools.accounting_text().encode()).hexdigest()
+        if tools
+        else None,
         "spec": json.loads(json.dumps(asdict(agent.spec), default=str)),
         "flags": {
             "custom_effects_enabled": settings.custom_effects_enabled,
@@ -114,9 +121,53 @@ def supported(kind, value):
         return False
 
 
+def failed_chat_result(version, *, retryable):
+    from app.services.slide_post_chat_edit import SlidePostChatEditResponse
+
+    reply = (
+        "Kria couldn't complete the edit. Your slides are safe. Try again."
+        if retryable
+        else "Kria couldn't use this instruction. Your slides are safe. Try rephrasing it."
+    )
+    result = SlidePostChatEditResponse(outcome="failed", reply=reply, base_version=version)
+    return {**result.model_dump(mode="json"), "retryable": retryable}
+
+
+def _confirmed_failure(exc: Exception) -> bool | None:
+    """True permits explicit retry, False means final, None keeps the claim unresolved."""
+    from app.agents._runtime import (
+        AiBudgetExceededError,
+        AiCostControlPolicyError,
+        ProviderOutcomeUnknownError,
+        ProviderQuotaExceededError,
+        ProviderRequestRejectedError,
+        RefusalError,
+        TerminalOutputTruncatedError,
+        TerminalSchemaError,
+        TransientError,
+    )
+
+    if isinstance(exc, ProviderOutcomeUnknownError):
+        return None
+    if isinstance(exc.__cause__, TransientError) or isinstance(
+        exc, (TerminalOutputTruncatedError, TerminalSchemaError)
+    ):
+        return True
+    final = (
+        ProviderQuotaExceededError,
+        AiBudgetExceededError,
+        AiCostControlPolicyError,
+        ProviderRequestRejectedError,
+        RefusalError,
+    )
+    if isinstance(exc, final) or isinstance(exc.__cause__, final):
+        return False
+    return None
+
+
 async def execute_prepared(kind, value):
     from app.agents._model_client import default_client
-    from app.agents._runtime import RunContext
+    from app.agents._runtime import RunContext, TerminalError
     from app.schemas.slide_post import SlidePostDraft
 
     if "result" in value:
@@ -126,34 +177,53 @@ async def execute_prepared(kind, value):
     if kind == "chat_edit":
         from app.agents.edit_copilot import EditCopilotInput
         from app.kria.brief_binding import BriefBinding
-        from app.services.slide_post_chat_edit import EditCopilotAgent, finish_prepared_chat
+        from app.services.slide_post_chat_edit import execute_chat_turn, finish_prepared_chat
 
         # The same canonical input the manifest pinned, so the pin names the prompt that runs.
-        output = await asyncio.to_thread(
-            EditCopilotAgent(default_client()).run,
-            EditCopilotInput.model_validate(canonical_agent_input(snapshot)),
-            ctx=ctx,
-        )
+        draft = SlidePostDraft.model_validate(snapshot["baseline"])
+        try:
+            output = await asyncio.to_thread(
+                execute_chat_turn,
+                EditCopilotInput.model_validate(canonical_agent_input(snapshot)),
+                draft,
+                ctx,
+                recoverable=True,
+            )
+        except TerminalError as exc:
+            retryable = _confirmed_failure(exc)
+            if retryable is None:
+                raise
+            return failed_chat_result(snapshot["server_version"], retryable=retryable)
         binding = (
             BriefBinding.model_validate(snapshot["binding"]) if snapshot.get("binding") else None
         )
         return finish_prepared_chat(
-            SlidePostDraft.model_validate(snapshot["baseline"]),
+            draft,
             binding,
             snapshot["server_version"],
             output,
         ).model_dump(mode="json")
     from app.agents.slide_post_composer import SlidePostComposerInput
-    from app.services.slide_post_compose import SlidePostComposerAgent, finish_prepared_composition
+    from app.services.slide_post_compose import (
+        SlidePostProposalResult,
+        composer_agent,
+        finish_prepared_composition,
+    )
 
-    output = await asyncio.to_thread(
-        SlidePostComposerAgent(default_client()).run,
-        SlidePostComposerInput.model_validate(canonical_agent_input(snapshot)),
-        ctx=ctx,
-    )
-    result = finish_prepared_composition(
-        SlidePostDraft.model_validate(snapshot["fallback"]), output
-    )
+    agent_input = SlidePostComposerInput.model_validate(canonical_agent_input(snapshot))
+    fallback = SlidePostDraft.model_validate(snapshot["fallback"])
+    try:
+        output = await asyncio.to_thread(
+            composer_agent(default_client(), agent_input).run,
+            agent_input,
+            ctx=ctx,
+        )
+    except TerminalError as exc:
+        if _confirmed_failure(exc) is None:
+            raise
+        result = SlidePostProposalResult(fallback, fallback_used=True)
+    else:
+        result = finish_prepared_composition(fallback, output)
     return {
         "draft": result.draft.model_dump(mode="json"),
         "base_version": snapshot["previous_version"],

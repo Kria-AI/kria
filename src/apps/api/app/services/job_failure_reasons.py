@@ -57,6 +57,16 @@ JOB_FAILURE_COPY: dict[str, tuple[str, str]] = {
             "kliplerin kayıtlı. Daha sonra tekrar dene ya da farklı bir stil iste."
         ),
     ),
+    # KRI-1758: the background the creator picked was still uploading or being checked after the
+    # render had waited for it; a retry waits again, so the copy invites one.
+    "speaker_background_not_ready": (
+        "Your background photo or video is still being prepared, so your video wasn't made "
+        "yet. Your edit and footage are saved. Try again in a minute, or pick a different "
+        "background.",
+        "Arka plan fotoğrafın ya da videon hâlâ hazırlanıyor, bu yüzden videon henüz "
+        "oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı. Bir dakika sonra tekrar dene ya da "
+        "farklı bir arka plan seç.",
+    ),
     # A provider spend cap or an exhausted AI budget: retrying right away answers the
     # same, so the copy says to wait instead of offering a retry loop.
     "ai_quota_exhausted": (
@@ -256,6 +266,12 @@ JOB_FAILURE_COPY_NO_RETRY: dict[str, tuple[str, str]] = {
             "Bu düzenleme için gereken bir iPhone özelliği şu anda kapalı. Düzenlemen ve "
             "kliplerin kayıtlı."
         ),
+    ),
+    "speaker_background_not_ready": (
+        "Your background photo or video is still being prepared, so your video wasn't made "
+        "yet. Your edit and footage are saved.",
+        "Arka plan fotoğrafın ya da videon hâlâ hazırlanıyor, bu yüzden videon henüz "
+        "oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı.",
     ),
     "creation_text_timeout": (
         "Writing the on-screen text for this many clips took longer than our AI allows, so "

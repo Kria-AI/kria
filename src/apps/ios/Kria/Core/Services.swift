@@ -242,6 +242,10 @@ protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeC
     func nativeActivityProject(threadID: UUID, owner: String) async throws -> CreationThread
     func readNativeActivity(id: UUID, owner: String) async throws -> NativeActivity
     func overlayPlan(itemID: String, body: OverlayPlanRequest) async throws -> OverlayPlan
+    /// KRI-1763: real photos of a named person or place. Empty when none were found.
+    func photoOptions(itemID: String, name: String, kind: PhotoSubject.Kind) async throws -> OverlayPhotoOptions
+    func previewScene(threadID: UUID, request: ScenePreviewRequest) async throws -> ScenePreviewResult
+    func sceneAsset(itemID: String, operationID: String) async throws -> ScenePreviewResult
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation
     func generatedNarrationScript(itemID: String) async throws -> GeneratedNarrationScript
     func generateMedia(itemID: String, body: GeneratedMediaRequest) async throws -> GeneratedMediaOperation
@@ -436,6 +440,7 @@ extension KriaAPIClient {
         try await threadDelta(threadID: threadID, afterSequence: afterSequence)
     }
     func overlayPlan(itemID: String, body: OverlayPlanRequest) async throws -> OverlayPlan { throw APIError.unsupported }
+    func photoOptions(itemID: String, name: String, kind: PhotoSubject.Kind) async throws -> OverlayPhotoOptions { throw APIError.unsupported }
     func openOverlaySet(threadID: UUID, setID: String) async throws -> OverlaySet { throw APIError.unsupported }
     func composeOverlaySet(threadID: UUID, setID: String, mode: OverlaySet.Mode, prompts: [String]) async throws -> OverlaySet { throw APIError.unsupported }
     func planOverlaySet(threadID: UUID, setID: String, body: OverlayPlanRequest) async throws { throw APIError.unsupported }
@@ -446,6 +451,8 @@ extension KriaAPIClient {
     func sceneWords(threadID: UUID, cardID: String) async throws -> SceneWords { throw APIError.unsupported }
     func changeScene(threadID: UUID, cardID: String, changeID: String, body: SceneChangeBody?) async throws -> SceneSet { throw APIError.unsupported }
     func undoSceneChange(threadID: UUID, cardID: String, changeID: String) async throws -> SceneSet { throw APIError.unsupported }
+    func previewScene(threadID: UUID, request: ScenePreviewRequest) async throws -> ScenePreviewResult { throw APIError.unsupported }
+    func sceneAsset(itemID: String, operationID: String) async throws -> ScenePreviewResult { throw APIError.unsupported }
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation { throw APIError.unsupported }
 
     func generatedNarrationScript(itemID: String) async throws -> GeneratedNarrationScript { throw APIError.unsupported }
@@ -1529,7 +1536,12 @@ enum KriaClientProtocolContract {
     /// 69 (KRI-1737): previews a Talking take paused for a scene (`media_overlays` row, `display_mode: "segment"`) and locks
     /// that row, so the server may place a scene as its own part of the video (a build that also names `sceneSegments`).
     /// 70 (KRI-1746): accepts an editor overlay plan of up to 20 rows; older builds refuse a plan of more than 6.
-    static let version = 70
+    /// 71 (KRI-1763): offers real photos for a plan row that carries `photo_subject`.
+    /// 72 composites transparent scenes from synchronized color and mask tracks.
+    /// 73 supports editorial layout choices, mixed caption rhythms and multi-panel slides.
+    /// 74 (KRI-1778): previews a Talking caption in one-row pieces at the creator's size (`CaptionLineFit`), so the server
+    /// saves the same pieces (a build that also names `captionPieces`); older builds keep the whole cue shrunk to fit.
+    static let version = 74
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
@@ -1537,8 +1549,9 @@ enum KriaClientProtocolContract {
     /// `sceneSets` (KRI-1711) is the chat card, not a renderer: the server sends `scene_set` events only to a build naming it.
     /// `sceneSegments` (KRI-1737): this editor previews a take paused for a scene and locks the scene's row, so the server
     /// may place a scene as its own part of the video.
+    /// `captionPieces` (KRI-1778): this editor previews Talking captions in one-row pieces, so the server saves them so too.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
-                                     "sceneSegments"]
+                                     "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop", "captionPieces"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
@@ -1758,7 +1771,13 @@ struct KriaAPI: KriaAPIClient {
     }
     func project(threadID: UUID) async throws -> CreationThread { try await request(path: "creation-threads/\(threadID.uuidString)", method: "GET", query: [URLQueryItem(name: "projection", value: "full")], bodyData: nil, decode: CreationThread.self) }
     func overlayPlan(itemID: String, body: OverlayPlanRequest) async throws -> OverlayPlan {
-        try await request(path: "plan-items/\(itemID)/overlay-plan", method: "POST", bodyData: JSONEncoder().encode(body), decode: OverlayPlan.self)
+        let path = body.selectedAssetIDs == nil ? "overlay-plan" : "visual-placement"
+        return try await request(path: "plan-items/\(itemID)/\(path)", method: "POST", bodyData: JSONEncoder().encode(body), decode: OverlayPlan.self)
+    }
+    func photoOptions(itemID: String, name: String, kind: PhotoSubject.Kind) async throws -> OverlayPhotoOptions {
+        try await request(path: "plan-items/\(itemID)/photo-options", method: "GET",
+                          query: [URLQueryItem(name: "name", value: name), URLQueryItem(name: "kind", value: kind.rawValue)],
+                          bodyData: nil, decode: OverlayPhotoOptions.self)
     }
     func openOverlaySet(threadID: UUID, setID: String) async throws -> OverlaySet {
         try await overlaySetRequest(threadID: threadID, path: "", body: ["set_id": .string(setID)])
@@ -1795,6 +1814,11 @@ struct KriaAPI: KriaAPIClient {
         guard let set = SceneSet.parse(payload) else { throw APIError.invalidResponse }
         return set
     }
+    func sceneCardSource(threadID: UUID, cardID: String) async throws -> SceneSet {
+        let raw: [String: JSONValue] = try await request(path: "creation-threads/\(threadID.uuidString)/scene-cards/\(cardID)/source", method: "GET", bodyData: nil, decode: [String: JSONValue].self)
+        guard let set = SceneSet.parse(raw), set.scene(card: cardID) != nil else { throw APIError.invalidResponse }
+        return set
+    }
     func sceneWords(threadID: UUID, cardID: String) async throws -> SceneWords {
         try await request(path: "creation-threads/\(threadID.uuidString)/scene-cards/\(cardID)/words", method: "GET", bodyData: nil, decode: SceneWords.self)
     }
@@ -1805,6 +1829,14 @@ struct KriaAPI: KriaAPIClient {
     }
     func undoSceneChange(threadID: UUID, cardID: String, changeID: String) async throws -> SceneSet {
         try await sceneRequest(path: "creation-threads/\(threadID.uuidString)/scene-cards/\(cardID)/changes/\(changeID)/undo", body: nil)
+    }
+    func previewScene(threadID: UUID, request body: ScenePreviewRequest) async throws -> ScenePreviewResult {
+        try await request(path: "creation-threads/\(threadID.uuidString)/scene-previews", method: "POST",
+                          bodyData: JSONEncoder().encode(body), decode: ScenePreviewResult.self, timeoutInterval: 180)
+    }
+    func sceneAsset(itemID: String, operationID: String) async throws -> ScenePreviewResult {
+        try await request(path: "plan-items/\(itemID)/generated-media/\(operationID)", method: "GET",
+                          bodyData: nil, decode: ScenePreviewResult.self)
     }
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation {
         try await request(path: "plan-items/\(itemID)/generated-media/by-event/\(clientEventID)", method: "GET", bodyData: nil, decode: GeneratedMediaOperation.self)

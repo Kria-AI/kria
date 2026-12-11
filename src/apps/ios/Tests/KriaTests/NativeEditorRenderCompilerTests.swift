@@ -530,6 +530,40 @@ import KriaMediaEngine
         XCTAssertEqual(plain[0].end, 3.5, accuracy: 1e-9)
     }
 
+    /// KRI-1777: Display Word in Anybody around 120 px drew a cue holding a word wider than the caption box as the
+    /// whole sentence. Every font, size, box width and highlight setting keeps it one word at a time; only the wide
+    /// word is smaller. The cue has no word timings, so its words are spread across it rather than shown whole.
+    func testWordDisplayKeepsACueWithAWordWiderThanTheBoxOneWordAtATime() throws {
+        let (source, clip) = talkingSource(duration: 4)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let words = ["a", "unbelievable", "it"]
+        var fitted = 0
+        for font in ["Anybody", "Inter"] {
+            for size in [96.0, 120, 160] {
+                for box in [nil, 0.5] as [Double?] {
+                    for highlighted in [false, true] {
+                        let label = "\(font) \(size) box \(String(describing: box)) highlight \(highlighted)"
+                        var appearance: [String: JSONValue] = ["highlight_spoken_word": .bool(highlighted)]
+                        if let box { appearance["max_width_frac"] = .number(box) }
+                        let document = EditorDocument(captionMeta: ["style": .string("word"), "font": .string(font), "size_px": .number(size),
+                            "appearance": .object(appearance)], captionCues: [.init(id: "cue", startS: 0, endS: 3, text: words.joined(separator: " "))])
+                        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0, end: 3)
+                        let layers = try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source]).recipe.textLayers
+                        XCTAssertEqual(layers.count, 1, label)
+                        let layer = try XCTUnwrap(layers.first, label)
+                        XCTAssertEqual(layer.karaoke?.singleWord, true, label)
+                        XCTAssertEqual(layer.runs.map(\.text), words, label)
+                        XCTAssertEqual(layer.runs[0].fontSize, size, label)
+                        XCTAssertEqual(layer.runs[2].fontSize, size, label)
+                        XCTAssertLessThanOrEqual(layer.runs[1].fontSize, size, label)
+                        if layer.runs[1].fontSize < size { fitted += 1 }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(fitted, 8, "the sweep reaches the sizes where the word no longer fits the box")
+    }
+
     /// Word style with the highlight setting left unset is the legacy full-line sweep, as the server builds it.
     func testWordStyleWithoutAnExplicitHighlightKeepsTheFullLineKaraoke() throws {
         let (source, clip) = talkingSource(duration: 4)
@@ -676,7 +710,7 @@ import KriaMediaEngine
     func testMoreCuesThanTheEngineCapIsANamedPermanentFailure() throws {
         XCTAssertThrowsError(try wordCaptionProgram(words: 501, wordsPerCue: 1, highlighted: true)) { error in
             XCTAssertEqual(error as? NativeEditorRenderError, .tooManyTextLayers)
-            XCTAssertTrue(NativeEditorSession.isPermanentSourcePreviewFailure(error))
+            XCTAssertEqual(NativePreviewRecovery(error), .editText)
             XCTAssertTrue(NativeEditorSession.sourcePreviewMessage(for: error).contains("more on-screen text"))
         }
     }

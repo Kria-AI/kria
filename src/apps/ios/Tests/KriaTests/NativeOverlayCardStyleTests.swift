@@ -36,6 +36,26 @@ final class NativeOverlayCardStyleTests: XCTestCase {
         return overlays?.first?.objectValue?["editor_style"]?.objectValue
     }
 
+    func testGeneratedVideoOverlayCanMoveResizeZoomAndRotateAfterReopening() throws {
+        let session = session(style: true, tilt: true, fullScreenCard: true)
+        session.transactDocument(section: .mediaOverlays) {
+            $0.mediaOverlays[0].kind = "video"
+            $0.mediaOverlays[0].raw["kind"] = .string("video")
+            $0.mediaOverlays[0].raw["src_gcs_path"] = .string("formation.scene-alpha.mp4")
+        }
+        session.setMediaOverlayDisplayMode(id: card.id, mode: "pip")
+        session.setMediaOverlayPosition(id: card.id, x: 0.4, y: 0.3)
+        session.setMediaOverlayScale(id: card.id, scale: 0.55)
+        session.setVisualEditorStyle(card, key: "zoom", value: .number(1.5))
+        session.setVisualEditorStyle(card, key: "rotation_deg", value: .number(18))
+        let saved = try XCTUnwrap(EditorDocument(snapshot: session.document.encodeSnapshot()).mediaOverlays.first?.raw)
+        XCTAssertEqual(saved["display_mode"], .string("pip"))
+        XCTAssertEqual(saved["scale"], .number(0.55))
+        XCTAssertEqual(saved["x_frac"], .number(0.4))
+        XCTAssertEqual(saved["editor_style"]?.objectValue?["zoom"], .number(1.5))
+        XCTAssertEqual(saved["editor_style"]?.objectValue?["rotation_deg"], .number(18))
+    }
+
     func testZoomAndAnimationOpenOnlyWhereTheServerOffersThem() {
         let closed = session(style: false, tilt: true)
         XCTAssertFalse(closed.canStyleVisual(card))
@@ -74,7 +94,7 @@ final class NativeOverlayCardStyleTests: XCTestCase {
         session.setVisualEditorStyle(card, key: "fit_mode", value: .string("contain"))
         XCTAssertEqual(session.document, before)
         let block = EditorSelection(kind: .visualBlock, id: "block")
-        XCTAssertFalse(session.canStyleVisual(block), "a Talking edit's added visual block compiles without a style")
+        XCTAssertFalse(session.canStyleVisual(block), "the card capability alone does not open an added visual block (KRI-1771: visual_block_style)")
     }
 
     func testZoomOneAndNoAnimationLeaveTheCardExactlyAsLoaded() {

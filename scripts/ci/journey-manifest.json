@@ -576,9 +576,11 @@
         "src/apps/api/app/pipeline/portable_text_layout.py",
         "src/apps/api/tests/pipeline/test_phone_captions.py",
         "src/apps/api/tests/pipeline/test_phone_caption_watermark_fixture.py",
+        "src/apps/api/tests/fixtures/kri1777_single_word_fit.json",
         "src/apps/api/tests/kria/test_portable_text_layout.py",
         "src/apps/ios/Tests/KriaTests/CaptionWatermarkClearanceTests.swift",
-        "src/apps/ios/Tests/Fixtures/KRI548CaptionWatermark.json"
+        "src/apps/ios/Tests/Fixtures/KRI548CaptionWatermark.json",
+        "src/apps/api/tests/fixtures/kri1782_karaoke_fit.json"
       ]
     },
     {
@@ -1245,6 +1247,8 @@
       "needs_native": false,
       "api_tests": "tests/routes/test_scene_set_backend.py tests/kria/test_scene_set_render_ready_postgres.py",
       "paths": [
+        "src/apps/api/app/services/scene_set_backend.py",
+        "src/apps/api/tests/routes/test_scene_set_backend.py",
         "scripts/kria/score_kri1723_scene_set.py",
         "src/apps/api/tests/fixtures/kria_replay/kri1723_scene_set/",
         "src/apps/api/tests/kria/scene_set_chain.py"
@@ -1571,12 +1575,15 @@
         "KriaUITests/CreationUITests/testFinishedEditLearningChatAcceptAndDismiss",
         "KriaUITests/WhatsNewUITests/testGuideOpensFromSettingsShowsNewestFirstAndTryItReachesTextPreferences"
       ],
-      "api_tests": "tests/pipeline/test_phone_text_fit_never_fails.py tests/pipeline/test_caption_legibility.py tests/pipeline/test_tahini_narrated_text.py tests/integration/test_finished_style_learning.py tests/kria/test_kri1024_flag_emoji_title.py tests/kria/test_kri1024_phone_text_glyphs_postgres.py",
+      "api_tests": "tests/pipeline/test_phone_text_fit_never_fails.py tests/pipeline/test_caption_legibility.py tests/pipeline/test_caption_space.py tests/pipeline/test_scattered_captions.py tests/kria/test_editorial_layouts.py tests/pipeline/test_story_context.py tests/pipeline/test_tahini_narrated_text.py tests/integration/test_finished_style_learning.py tests/kria/test_kri1024_flag_emoji_title.py tests/kria/test_kri1024_phone_text_glyphs_postgres.py",
       "paths": [
         "scripts/ios/phone-text-style-e2e.py",
         "src/apps/api/app/agents/creator_memory_extractor.py",
         "src/apps/api/app/agents/phone_typography.py",
         "src/apps/api/app/config.py",
+        "src/apps/api/app/kria/editorial_looks.py",
+        "src/apps/api/app/pipeline/caption_space.py",
+        "src/apps/api/app/pipeline/scattered_captions.py",
         "src/apps/api/app/pipeline/caption_legibility.py",
         "src/apps/api/app/pipeline/generative_overlays.py",
         "src/apps/api/app/pipeline/phone_captions.py",
@@ -1612,6 +1619,10 @@
         "src/apps/api/tests/pipeline/test_phone_text_style.py",
         "src/apps/api/tests/pipeline/test_phone_text_fit_never_fails.py",
         "src/apps/api/tests/pipeline/test_caption_legibility.py",
+        "src/apps/api/tests/pipeline/test_caption_space.py",
+        "src/apps/api/tests/pipeline/test_scattered_captions.py",
+        "src/apps/api/tests/kria/test_editorial_layouts.py",
+        "src/apps/api/tests/pipeline/test_story_context.py",
         "src/apps/api/tests/fixtures/phone_text_fit/job_07efa44c.json",
         "src/apps/api/tests/fixtures/phone_giant_title.json",
         "src/apps/api/tests/pipeline/test_tahini_narrated_text.py",
@@ -3020,16 +3031,26 @@
     {
       "id": "native-generated-overlay-review",
       "needs_native": true,
-      "api_tests": "tests/services/test_guided_timeline_equivalence.py tests/services/test_kria_editor_guided_timeline.py tests/tasks/test_carousel_timed_lane_projection.py tests/pipeline/carousel/test_segment_kill_switch.py tests/agents/test_credit_plan_contracts.py tests/routes/test_overlay_thread_events.py",
+      "api_tests": "tests/services/test_visual_library_placement.py tests/services/test_guided_timeline_equivalence.py tests/services/test_kria_editor_guided_timeline.py tests/tasks/test_carousel_timed_lane_projection.py tests/pipeline/carousel/test_segment_kill_switch.py tests/agents/test_credit_plan_contracts.py tests/routes/test_overlay_thread_events.py",
       "xctests": [
+        "KriaUITests/NativeVisualTrimUITests/testPhoneRenderedVideoOffersCropTrimAndBackToVisuals",
+        "KriaUITests/OverlayGenerationUITests/testPlaceSavedPicturesFromVisualsAndUndoBatch",
+        "KriaUITests/OverlayGenerationUITests/testGermanPlacementWithLargeText",
+        "KriaUITests/OverlayGenerationUITests/testTurkishPlacementWithLargeText",
         "KriaTests/OverlayGenerationTests/testTransparentFixtureOverlayExportsAtItsPlannedWindow",
         "KriaTests/OverlayGenerationTests/testAppliedNumberKeepsAuthoredTimeSurvivesReopenAndUndoesOnce",
         "KriaTests/OverlayGenerationTests/testUnsavedChangeRejectsAPlanWithoutAddingAnything",
         "KriaUITests/OverlayGenerationUITests/testVisualsPlansAndAddsAnEditableNumberOverlay",
         "KriaUITests/OverlayGenerationUITests/testInlineImageApprovalUsesNormalVisualControlsUndoAndSavedReopen",
-        "KriaUITests/OverlayGenerationUITests/testNewLookCanBeAddedAfterAcceptedSourceRegistrationResponseIsLost"
+        "KriaUITests/OverlayGenerationUITests/testGeneratedPictureRemainsSelectedAfterSourceRegistrationResponseIsLost"
       ],
       "paths": [
+        "src/apps/api/app/services/visual_library_placement.py",
+        "src/apps/api/prompts/edit_copilot_visual_uses.txt",
+        "src/apps/api/tests/fixtures/request_following/threads/action_visual_library_edits__reuse.json",
+        "src/apps/api/tests/services/test_visual_library_placement.py",
+        "scripts/ios/visual-library-placement-e2e.py",
+        "src/apps/api/tests/fixtures/request_following/threads/action_visual_trim.json",
         "src/apps/api/app/agents/overlay_generation.py",
         "src/apps/api/app/routes/overlay_generation.py",
         "src/apps/api/app/kria/overlay_set.py",
@@ -3978,6 +3999,23 @@
       ]
     },
     {
+      "id": "kri-1771-visual-block-style",
+      "needs_native": true,
+      "api_tests": "tests/routes/test_phone_visual_block_style.py tests/routes/test_phone_editor_media.py",
+      "xctests": [
+        "KriaTests/NativeVisualBlockStyleTests/testAnimationOpensOnAnAddedPhotoOnlyWhereTheServerOffersIt",
+        "KriaTests/NativeVisualBlockStyleTests/testFadeInAndSlideOutAreSavedReopenAndUndoAsOneStepEach",
+        "KriaTests/NativeVisualBlockStyleTests/testThePreviewPlacesTheAnimatedBlockExactlyLikeTheServer"
+      ],
+      "paths": [
+        "src/apps/api/app/pipeline/phone_editor_visuals.py",
+        "src/apps/api/tests/routes/test_phone_visual_block_style.py",
+        "tests/fixtures/visual-block-style-parity/v1.json",
+        "src/apps/ios/Tests/KriaTests/NativeVisualBlockStyleTests.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/VisualBlockStyleTests.swift"
+      ]
+    },
+    {
       "id": "kri-720-multi-take-cleanup",
       "needs_native": false,
       "api_tests": "tests/services/test_multi_take_speech_cleanup.py tests/pipeline/test_speech_cleanup_restart_relisten.py tests/tasks/test_phone_multi_take_tight_pauses.py tests/tasks/test_phone_multi_take_named_line.py tests/tasks/test_phone_multi_take_named_line_photos.py tests/kria/test_multi_take_tight_pause_receipts.py tests/routes/test_old_build_several_take_preview.py tests/kria/test_s3_multi_take_cleanup_receipts.py tests/tasks/test_phone_multi_take_review_fixes.py",
@@ -4586,6 +4624,7 @@
       "needs_native": true,
       "api_tests": "tests/routes/test_scene_thread_events.py",
       "xctests": [
+        "KriaUITests/OverlayChatUITests/testPreviewAnimatedOverlayBeforeAddingItInVisuals",
         "KriaTests/SceneSetTests/testDecodesTheServerShape",
         "KriaTests/SceneSetTests/testAnUnknownVersionPhaseOrRowStateDrawsNothing",
         "KriaTests/SceneSetTests/testAFailedRowThatMayHaveBeenPaidForCannotBeRetried",
@@ -4627,6 +4666,7 @@
         "src/apps/ios/Kria/Core/SceneSetThread.swift",
         "src/apps/ios/Kria/Core/SceneSetCoordinator.swift",
         "src/apps/ios/Kria/Features/SceneSetCards.swift",
+        "src/apps/ios/Kria/Features/VisualSceneSheet.swift",
         "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift",
         "src/apps/ios/Tests/KriaTests/SceneSetTests.swift",
         "src/apps/ios/Tests/KriaUITests/SceneChatUITests.swift"
@@ -4637,6 +4677,9 @@
       "needs_native": true,
       "api_tests": "tests/kria/test_editor_capability_parity.py",
       "xctests": [
+        "KriaTests/ChatStagedHydratedProvenanceTests/testChangingSceneKeepsFiveMatchedPhotosAndTheirTimings",
+        "KriaTests/NativeOverlayCardStyleTests/testGeneratedVideoOverlayCanMoveResizeZoomAndRotateAfterReopening",
+        "KriaTests/SceneChangeTests/testLibraryNamesEachSceneVersionInCreationOrder",
         "KriaTests/SceneChangeTests/testAChangeIsReadAndAnUnreadableOneLeavesTheRowDrawn",
         "KriaTests/SceneChangeTests/testOnlyAPlacedReadySceneIsACard",
         "KriaTests/SceneChangeTests/testTheChangeBodyEncodesTheRoutesShape",
@@ -4655,7 +4698,7 @@
         "KriaTests/NativeEditorSessionTests/testANewlyPlacedSceneCardPlaysFromHerVisuals",
         "KriaUITests/SceneChatUITests/testEditPromptMakesANewVersionInTheSameCardAndUndoBringsTheEarlierSceneBack",
         "KriaUITests/SceneChatUITests/testTryAgainWhileAnotherChangeIsInFlightSaysSoAndThatChangeFinishesFirst",
-        "KriaUITests/SceneChatUITests/testEditWordsShowsATurkishRefusalAtItsWordAndAnEmptyWordIsRefusedToo",
+        "KriaUITests/SceneChatUITests/testEditWordsShowsATurkishRefusalThenSavesWithOneLineRemoved",
         "KriaUITests/SceneChatUITests/testWordsAnOlderSceneCannotEditSayWhyAndTryAgainStillWorks",
         "KriaUITests/SceneChatUITests/testAFailedChangeSaysWhyKeepsTheSceneAndAnotherCanStart",
         "KriaUITests/SceneChatUITests/testRelaunchingMidChangeFinishesThatChangeWithoutSendingAnother",
@@ -4710,6 +4753,18 @@
         "src/apps/ios/Tests/KriaTests/SceneSegmentPreviewE2ETests.swift",
         "src/apps/ios/Tests/KriaUITests/NativeSceneSegmentUITests.swift",
         "scripts/ios/generated-scene-render-e2e.py"
+      ]
+    },
+    {
+      "id": "kri-1784-chat-picture-placement",
+      "needs_native": false,
+      "api_tests": "tests/services/test_visual_media_layout.py tests/kria/test_editor_capability_parity.py tests/evals/test_edit_copilot_evals.py",
+      "paths": [
+        "src/apps/api/app/agents/editor_ops_v2/visual_layout.py",
+        "src/apps/api/prompts/edit_copilot_ops/visual_layout.txt",
+        "src/apps/api/tests/services/test_visual_media_layout.py",
+        "src/apps/api/tests/fixtures/request_following/threads/action_visual_picture_layout.json",
+        "src/apps/api/tests/fixtures/request_following/threads/action_visual_picture_layout__top_left.json"
       ]
     }
   ]

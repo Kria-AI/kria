@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import math
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -28,6 +30,8 @@ from app.pipeline.phone_scene_segments import is_segment_row
 from app.services.scene_host import SceneHost, scene_host
 
 BUSY: Literal["busy"] = "busy"
+# A word within this of a removal's edges is held by it (the cut is made between words).
+_WORD_EPS = 1e-3
 
 
 class PlacementRefused(Exception):
@@ -160,32 +164,65 @@ def card_windows(edit: dict[str, Any]) -> list[tuple[float, float]]:
 
 @dataclass(frozen=True)
 class Clock:
-    """The original take (the words a scene idea quotes) against the video the editor shows: the
-    speaker's cleanup cut and every pause (KRI-1715) moved the cards off the take's seconds."""
+    """The scene set's one clock (KRI-1773): the speech clock, the video's seconds with each pause
+    (KRI-1715) folded to its point. Up to the first pause it is the video's own clock, and a cover
+    never runs across a pause, so a scene's length on it is its length in the video; a pause placed
+    while a scene renders moves no window on it.
+
+    Her words are on the original take (``overlay_transcript``). The speaker's cleanup cut
+    (``keep``) took seconds out of it, so `words` moves them onto the speech clock once, without
+    the ones it removed; the cards and every placement are on the video, and `to_video` and
+    `to_speech` cross the pauses."""
 
     keep: tuple[tuple[float, float], ...]
     pauses: tuple[Any, ...]
 
-    def to_video(self, original_s: float) -> float:
-        from app.pipeline.phone_scene_segments import cut_time, video_time  # noqa: PLC0415
+    def plays(self, start_s: float, end_s: float) -> bool:
+        """Whether the video plays a word said ``start_s``..``end_s`` on the take: not when one
+        removal holds it whole (`silence_cut.remap_words`), such as a repeat's first try."""
+        if not self.keep:
+            return True
+        edges = [-math.inf, *(t for segment in self.keep for t in segment), math.inf]
+        return not any(
+            gap_end - gap_start > _WORD_EPS
+            and start_s >= gap_start - _WORD_EPS
+            and end_s <= gap_end + _WORD_EPS
+            for gap_start, gap_end in zip(edges[::2], edges[1::2], strict=True)
+        )
 
-        cut = cut_time(original_s, self.keep) if self.keep else original_s
-        return video_time(cut, self.pauses)
+    def speech(self, take_s: float) -> float:
+        """A second of the original take on the speech clock; a removed second is its seam."""
+        from app.pipeline.phone_scene_segments import cut_time  # noqa: PLC0415
 
-    def to_original(self, video_s: float) -> float:
-        from app.pipeline.phone_scene_segments import original_time, take_time  # noqa: PLC0415
+        return cut_time(take_s, self.keep) if self.keep else take_s
 
-        cut = take_time(video_s, self.pauses)
-        return original_time(cut, self.keep) if self.keep else cut
+    def words(self, words: Sequence[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
+        """``words`` (``text``, ``start_s``, ``end_s`` on the take) the video plays, on the speech
+        clock: the scene set never quotes, measures or designs on a word the cut removed."""
+        return tuple(
+            {**word, "start_s": self.speech(word["start_s"]), "end_s": self.speech(word["end_s"])}
+            for word in words
+            if self.plays(word["start_s"], word["end_s"])
+        )
 
-    def taken_on_take(self, windows: list[tuple[float, float]]) -> list[tuple[float, float]]:
-        """``windows`` (video seconds) on the original take, and each pause as a sliver there:
-        no cover may run across a pause."""
+    def to_video(self, speech_s: float) -> float:
+        from app.pipeline.phone_scene_segments import video_time  # noqa: PLC0415
+
+        return video_time(speech_s, self.pauses)
+
+    def to_speech(self, video_s: float) -> float:
+        from app.pipeline.phone_scene_segments import take_time  # noqa: PLC0415
+
+        return take_time(video_s, self.pauses)
+
+    def taken(self, windows: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        """``windows`` (video seconds) on the speech clock, and each pause as a sliver there: no
+        cover may run across a pause."""
         from app.agents.editor_ops_v2.scene_segments import pause_windows  # noqa: PLC0415
 
-        taken = [(self.to_original(a), self.to_original(b)) for a, b in windows]
+        taken = [(self.to_speech(a), self.to_speech(b)) for a, b in windows]
         taken += [
-            (self.to_original(a) - 0.05, self.to_original(a) + 0.05)
+            (self.to_speech(a) - 0.05, self.to_speech(a) + 0.05)
             for a, _ in pause_windows(list(self.pauses))
         ]
         return sorted((max(0.0, a), b) for a, b in taken if b > a)
@@ -320,7 +357,7 @@ def place(
     """The id of the card that shows ``asset_id``: full screen over ``start_s``..``end_s``, or,
     with ``segment``, as its own part of the video with the take paused at ``start_s``
     (KRI-1715; `SegmentNotPossible` when the edit cannot pause for it). Both are seconds on the
-    original take, the clock the scene's words were quoted on."""
+    speech clock (`Clock`), the clock the scene's words were quoted and designed on."""
     from app.kria.runtime import _thread_say  # noqa: PLC0415
     from app.services import generated_overlay_pool  # noqa: PLC0415
     from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
@@ -484,12 +521,12 @@ def _card_index(edit: dict[str, Any], card_id: str) -> int | None:
 def card_window(
     db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, card_id: str
 ) -> tuple[float, float, str]:
-    """Where the card plays now, on the original take (the clock of the words it shows), and the
-    file it shows, as the creator last left it in the draft (KRI-1713). A scene that plays as its
-    own part (KRI-1715) cannot be changed in place, so it is refused before anything is paid for:
-    the swap would desync the pause from the new scene's length. A scene clip of a Montage
-    (KRI-1717) is refused the same way: every later clip and the song would move with a new
-    length."""
+    """Where the card plays now, on the speech clock (`Clock`: the clock of the words it shows and
+    of the scene designed for them), and the file it shows, as the creator last left it in the
+    draft (KRI-1713). A scene that plays as its own part (KRI-1715) cannot be changed in place, so
+    it is refused before anything is paid for: the swap would desync the pause from the new
+    scene's length. A scene clip of a Montage (KRI-1717) is refused the same way: every later
+    clip and the song would move with a new length."""
     ed = editable(db, owner_id, item_id, lock=False)
     if ed.host == "montage":
         raise PlacementRefused(
@@ -502,10 +539,10 @@ def card_window(
     card = edit["media_overlays"][index]
     if is_segment_row(card):
         raise PlacementRefused("placement_refused", "a scene that pauses the take is not changed")
-    on_take = clock(ed, edit)
+    on_speech = clock(ed, edit)
     return (
-        on_take.to_original(float(card["start_s"])),
-        on_take.to_original(float(card["end_s"])),
+        on_speech.to_speech(float(card["start_s"])),
+        on_speech.to_speech(float(card["end_s"])),
         str(card.get("src_gcs_path") or ""),
     )
 
@@ -518,6 +555,7 @@ def replace(
     card_id: str,
     from_asset_id: uuid.UUID,
     to_asset_id: uuid.UUID,
+    length_s: float | None = None,
     undo: bool = False,
 ) -> str | Literal["busy"]:
     """The card ``card_id`` shows ``to_asset_id`` instead of ``from_asset_id`` in its own window
@@ -550,8 +588,17 @@ def replace(
     if thread_busy(db, ed.thread.id):
         db.rollback()
         return BUSY
-    op = {"op": "replace_overlay_media", "overlay_index": index, "asset_id": str(to_asset_id)}
-    payload = _compile(ed, base, [op], pool)
+    ops = [{"op": "replace_overlay_media", "overlay_index": index, "asset_id": str(to_asset_id)}]
+    if length_s is not None:
+        start = float(base.projected["media_overlays"][index]["start_s"])
+        ops.append(
+            {
+                "op": "patch_overlay",
+                "overlay_index": index,
+                "patch": {"end_s": round(start + length_s, 3)},
+            }
+        )
+    payload = _compile(ed, base, ops, pool)
     label = (
         _thread_say(ed.thread, en="Brought back the earlier scene", tr="Önceki sahne geri geldi")
         if undo

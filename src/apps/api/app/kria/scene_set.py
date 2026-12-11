@@ -71,7 +71,7 @@ BOOKED_KEY = "window_attempt"
 # ``(item_id, windows held by the other scenes being made)`` -> the window an own prompt takes,
 # a failure code, or None when the backend places it itself (a Montage clip).
 ChooseWindow = Callable[
-    [uuid.UUID, tuple[tuple[float, float], ...]], tuple[float, float] | str | None
+    [uuid.UUID, tuple[tuple[float, float], ...], float | None], tuple[float, float] | str | None
 ]
 
 
@@ -385,6 +385,7 @@ def new_record(
                 "quote_end_s": idea.quote_end_s,
                 "start_s": idea.start_s,
                 "length_s": idea.length_s,
+                **({"requested_s": idea.requested_s} if idea.requested_s is not None else {}),
                 "own": False,
                 "prompt": idea.shows,
                 "state": "idea",
@@ -582,6 +583,9 @@ async def answer_pick(
 
 
 def row_spec(row: dict[str, Any], rec: dict[str, Any]) -> SceneSpec:
+    from app.services.scene_duration import requested_seconds  # noqa: PLC0415
+
+    creator_prompt = row["own"] or row["prompt"] != row["shows"]
     return SceneSpec(
         title=row["title"],
         prompt=row["prompt"],
@@ -590,7 +594,8 @@ def row_spec(row: dict[str, Any], rec: dict[str, Any]) -> SceneSpec:
         start_s=row["start_s"],
         length_s=row["length_s"],
         own=row["own"],
-        prompt_by_creator=row["own"] or row["prompt"] != row["shows"],
+        prompt_by_creator=creator_prompt,
+        requested_s=requested_seconds(row["prompt"]) if creator_prompt else row.get("requested_s"),
         pictures=rec.get("pictures", 0),
         window_booked=bool(row["own"]) and row.get(BOOKED_KEY) == row["attempt"],
     )
@@ -599,7 +604,7 @@ def row_spec(row: dict[str, Any], rec: dict[str, Any]) -> SceneSpec:
 def windows_held(
     sets: dict[str, Any], set_id: str, scene_id: str
 ) -> tuple[tuple[float, float], ...]:
-    """The windows the thread's other scenes being made hold now, on the take clock (KRI-1731):
+    """The windows the thread's other scenes being made hold now, on the set's clock (KRI-1731):
     an idea its proposed window, an own prompt the window booked for its attempt (or recorded
     with its operation). A ready scene is a card in the draft, which the backend reads itself; a
     failed or undone one holds nothing."""
@@ -626,8 +631,12 @@ async def _book(
     paid for (KRI-1731). Returns the failure code when no sentence is free."""
     if not row["own"] or choose_window is None or row.get(BOOKED_KEY) == row["attempt"]:
         return None
+    from app.services.scene_duration import requested_seconds  # noqa: PLC0415
+
     taken = windows_held(sets, set_id, row["id"])
-    chosen = await run_in_threadpool(choose_window, item_id, taken)
+    chosen = await run_in_threadpool(
+        choose_window, item_id, taken, requested_seconds(row["prompt"])
+    )
     if chosen is None:
         return None
     if isinstance(chosen, str):

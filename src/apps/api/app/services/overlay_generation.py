@@ -5,12 +5,19 @@ from __future__ import annotations
 import json
 import math
 import re
-import unicodedata
 import uuid
 from dataclasses import dataclass
+from typing import Literal
 
 import structlog
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    model_serializer,
+    model_validator,
+)
 from sqlalchemy import select
 
 from app.agents._runtime import TerminalError, TerminalSchemaError
@@ -22,6 +29,21 @@ from app.agents.overlay_generation import (
     OverlayPlanOutput,
     OverlayProposal,
 )
+from app.config import settings
+from app.services.client_protocol import DENSE_OVERLAY_PLAN_PROTOCOL, PHOTO_OVERLAYS_PROTOCOL
+from app.text_fold import same_spoken_words, spoken_words
+
+PhotoKind = Literal["person", "place"]
+# What a plan does about named real people and places: offer their real photos, leave invented
+# faces out (Kria's own choice, for a caller without photos), or plan AI pictures of them.
+NamedSubjects = Literal["photos", "leave_out_people", "ai"]
+PHOTO_KINDS: dict[str, PhotoKind] = {"real_person": "person", "real_place": "place"}
+PEOPLE_NOTICE = "Pictures of real people were left out."
+
+
+class PhotoSubject(BaseModel):
+    name: str
+    kind: PhotoKind
 
 
 class OverlayPlanRequest(BaseModel):
@@ -46,6 +68,42 @@ class OverlayPlanRequest(BaseModel):
 
 class PlannedOverlay(OverlayProposal):
     id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    # The look this picture is asked for in. Server-side only, never sent to the app.
+    _style: str = PrivateAttr(default="")
+    photo_subject: PhotoSubject | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_photo_subject(self, serialize):
+        row = serialize(self)
+        if self.photo_subject is None:
+            row.pop("photo_subject", None)
+        return row
+
+
+_PICTURE_WORD = (
+    r"(?:portraits?|photos?|photographs?|pictures?|images?|headshots?|porträt|foto|bild"
+    r"|portresi|portre|fotoğrafı|fotoğraf|resmi)"
+)
+_TRAILING_PICTURE_WORD = re.compile(
+    rf"(?:['’]s)?(?:\s*[-–—,:|(]\s*|\s+){_PICTURE_WORD}\s*\)?$", re.IGNORECASE
+)
+_LEADING_PICTURE_WORD = re.compile(rf"^(?:an? )?(?:realistic )?{_PICTURE_WORD} of ", re.IGNORECASE)
+
+
+def photo_subject_name(title: str) -> str:
+    """The person or place an image row's title names, without words about the picture."""
+    name = _LEADING_PICTURE_WORD.sub("", " ".join(title.split()))
+    while (shorter := _TRAILING_PICTURE_WORD.sub("", name)) != name:
+        name = shorter
+    return name.strip(" -–—,:|")
+
+
+def photo_overlays_supported(client_protocol: int | None) -> bool:
+    return (
+        settings.photo_overlays_enabled
+        and client_protocol is not None
+        and client_protocol >= PHOTO_OVERLAYS_PROTOCOL
+    )
 
 
 class OverlayPlanResponse(BaseModel):
@@ -58,8 +116,6 @@ class OverlayPlanResponse(BaseModel):
 
 
 def overlay_plan_capacity(client_protocol: int | None) -> int:
-    from app.services.client_protocol import DENSE_OVERLAY_PLAN_PROTOCOL
-
     if client_protocol is not None and client_protocol >= DENSE_OVERLAY_PLAN_PROTOCOL:
         return MAX_PLANNED_OVERLAYS
     return LEGACY_PLANNED_OVERLAYS
@@ -74,7 +130,12 @@ def _spread(rows: list, limit: int) -> list:
 
 
 def _tokens(value: str) -> list[str]:
-    return re.findall(r"\w+", unicodedata.normalize("NFKC", value).casefold().replace("\u0307", ""))
+    """Spoken words as compared across transcripts, captions and model quotes.
+
+    Compare them with ``same_spoken_words`` (KRI-1721): "Işık", "ışık" and "IŞIK" are one
+    word, as are "İstanbul" and "istanbul", but "kıl" (hair) and "kil" (clay) are two.
+    """
+    return spoken_words(value)
 
 
 def _words(cue: dict) -> list[dict]:
@@ -96,29 +157,53 @@ def _words(cue: dict) -> list[dict]:
     return result
 
 
+def _timing(words: list[dict]) -> tuple[tuple[float, float], ...]:
+    return tuple((w["start_s"], w["end_s"]) for w in words)
+
+
+def _said(words: list[dict]) -> list[str]:
+    return _tokens(" ".join(w["quote"] for w in words))
+
+
 def speech_evidence(original: list[dict], current: list[dict]) -> list[dict]:
-    originals = {
-        tuple((tuple(_tokens(w["quote"])), w["start_s"], w["end_s"]) for w in _words(row))
-        for row in original
-        if _words(row)
-    }
+    """Current caption cues that still show what the transcript says, as speech evidence.
+
+    A cue counts only when its word records sit at the transcript's timings and its words
+    and shown text are the transcript's words, differing at most in case. A capital "I"
+    matches either i, so each is compared with the transcript itself, never only with the
+    other: said "kıl", saved "KIL", shown "kil" is refused (KRI-1721). The evidence keeps
+    the transcript's words, so a spoken trigger is matched against what was said.
+    """
+    transcript: dict[tuple[tuple[float, float], ...], list[list[dict]]] = {}
+    for row in original:
+        if words := _words(row):
+            transcript.setdefault(_timing(words), []).append(words)
     evidence = []
     for cue in current:
         words = _words(cue)
-        text = str(cue.get("text") or "")
-        identity = tuple((tuple(_tokens(w["quote"])), w["start_s"], w["end_s"]) for w in words)
-        if not words or identity not in originals:
+        if not words:
             continue
-        if _tokens(" ".join(w["quote"] for w in words)) != _tokens(text):
+        saved = [_tokens(w["quote"]) for w in words]
+        shown = _tokens(str(cue.get("text") or ""))
+        heard = next(
+            (
+                spoken
+                for spoken in transcript.get(_timing(words), ())
+                if all(map(same_spoken_words, saved, (_tokens(w["quote"]) for w in spoken)))
+                and same_spoken_words(shown, _said(spoken))
+            ),
+            None,
+        )
+        if heard is None or not same_spoken_words(shown, _said(words)):
             continue
         evidence.append(
             dict(
                 kind="speech",
                 reference_id=f"speech-{len(evidence)}",
-                quote=text[:500],
+                quote=str(cue.get("text") or "")[:500],
                 start_s=words[0]["start_s"],
                 end_s=words[-1]["end_s"],
-                words=words,
+                words=heard,
             )
         )
     return evidence
@@ -287,7 +372,7 @@ def _speech_start(fact: dict, quote: str) -> float:
     matches = [
         stream[i][1]
         for i in range(len(stream) - len(wanted) + 1)
-        if wanted and [t for t, _ in stream[i : i + len(wanted)]] == wanted
+        if wanted and same_spoken_words([t for t, _ in stream[i : i + len(wanted)]], wanted)
     ]
     if len(matches) != 1:
         raise ValueError(
@@ -314,12 +399,20 @@ PICTURE_PROMPT_MAX_CHARS = 1500
 SPOKEN_QUOTE_MAX_CHARS = 200
 
 
+# The looks for pictures Kria chooses by itself. Said here, not asked of the planner,
+# so they cannot drift between pictures.
+PICTURE_STYLE = (
+    " Style: a single glossy 3D cut-out illustration on a transparent background, no scenery."
+)
+PERSON_STYLE = " Style: a realistic photograph, cut out on a transparent background, no scenery."
+
+
 def with_picture_prompt(row: PlannedOverlay) -> PlannedOverlay:
     """A planned picture whose image request also names its subject and the spoken words it
     illustrates, exactly as said, so the picture follows the speech rather than a paraphrase."""
     if row.kind != "image":
         return row
-    tail = f" Subject: {row.title.strip()}." if row.title.strip() else ""
+    tail = row._style + (f" Subject: {row.title.strip()}." if row.title.strip() else "")
     spoken = [
         " ".join(cite.quote.split())[:SPOKEN_QUOTE_MAX_CHARS]
         for cite in row.evidence
@@ -339,6 +432,30 @@ NUDGE_MAX_S = 0.25
 NUDGE_MIN_REMAINING_S = 0.5
 FIT_MAX_LATE_S = 0.6
 FIT_MIN_HOLD_S = 1.5
+# How long after its word a picture may still arrive once on-screen text has cleared.
+TEXT_WAIT_MAX_S = 4.0
+
+
+def _after_text(
+    start: float,
+    row_end: float,
+    text: list[tuple[float, float]],
+    blockers: list[tuple[float, float]],
+    limit: float,
+) -> tuple[float, float] | None:
+    """A readable window once the on-screen text that covers a picture's word has gone."""
+    begin = start
+    for lead, stop in sorted(text):
+        if lead < begin + FIT_MIN_HOLD_S and stop > begin:
+            begin = stop
+    if not start < begin <= start + TEXT_WAIT_MAX_S:
+        return None
+    end = min(
+        max(row_end, begin + PICTURE_HOLD_S),
+        limit,
+        *(lead for lead, stop in blockers if stop > begin),
+    )
+    return (begin, end) if end - begin >= FIT_MIN_HOLD_S else None
 
 
 def _after_leading_overlap(start: float, end: float, occupied: list[tuple[float, float]]) -> float:
@@ -441,16 +558,32 @@ def materialize_overlays(
     existing_overlays: list[dict] | None = None,
     insertion_base: float | None = None,
     notices: list[str] | None = None,
+    house_style: bool = False,
+    named: NamedSubjects = "ai",
 ) -> list[PlannedOverlay]:
     by_ref = {(row["kind"], row["reference_id"]): row for row in evidence}
     by_asset = {row["asset_id"]: row for row in assets}
-    result = []
+    proposals = raw.overlays
+    if named == "leave_out_people":
+        # Dropped before anything is placed, so an unused face never holds a moment.
+        proposals = [
+            row for row in proposals if (row.kind, row.depicts) != ("image", "real_person")
+        ]
+        if len(proposals) < len(raw.overlays) and notices is not None:
+            notices.append(PEOPLE_NOTICE)
+    result: list[tuple[int, PlannedOverlay]] = []
+    waiting: list[tuple[float, int]] = []
     occupied: list[tuple[float, float, tuple[float, float, float, float] | None]] = [
         (row["start_s"], row["end_s"], tuple(row["rect"]) if row.get("rect") else None)
         for row in existing_overlays or []
     ]
+    on_screen_text = [
+        (row["start_s"], row["end_s"])
+        for row in existing_overlays or []
+        if row.get("kind") == "text_elements"
+    ]
 
-    def plan_row(row) -> PlannedOverlay | None:
+    def plan_row(row, index: int, *, after_text: bool = False) -> PlannedOverlay | None:
         if all(ref.kind == "visual" for ref in row.evidence) and re.search(
             r"\b(?:when|once|as soon as|exactly when)\b|(?:dığımda|diğimde|duğumda|düğümde)",
             prompt,
@@ -475,7 +608,9 @@ def materialize_overlays(
             if reference.kind == "visual":
                 if not (fact["start_s"] <= start < row.end_s <= fact["end_s"]):
                     raise ValueError("The suggestion extends beyond the pictured source moment.")
-                if reference.quote and _tokens(reference.quote) != _tokens(fact["quote"]):
+                if reference.quote and not same_spoken_words(
+                    _tokens(reference.quote), _tokens(fact["quote"])
+                ):
                     raise ValueError(
                         "The suggestion names a visual moment not supported by the source."
                     )
@@ -495,7 +630,7 @@ def materialize_overlays(
             next_start = min(
                 (
                     other.start_s
-                    for other in raw.overlays
+                    for other in proposals
                     if other is not row
                     and other.start_s > row.start_s
                     and _rects_collide(rect, _image_rect(other))
@@ -522,6 +657,19 @@ def materialize_overlays(
                 insertion_base is not None and fitted[0] < insertion_base <= fitted[1]
             ):
                 placed = fitted
+        # A picture whose word is spoken under on-screen text waits for it to clear. It is
+        # placed after every on-time row, so it never takes one of their moments.
+        spoken = all(ref.kind == "speech" for ref in row.evidence)
+        if placed is None and rect is not None and not prompt and spoken:
+            limit = duration_s
+            if insertion_base is not None and start < insertion_base:
+                limit = min(limit, insertion_base - HOLD_GAP_S)
+            blockers = [(b, e) for b, e, other in occupied if _rects_collide(rect, other)]
+            later = _after_text(start, row.end_s, on_screen_text, blockers, limit)
+            if later and not after_text:
+                waiting.append((start, index))
+                return None
+            placed = later
         if placed is None:
             if notices is None:
                 raise ValueError(OVERLAP_NOTICE)
@@ -546,9 +694,28 @@ def materialize_overlays(
         if row.kind != "library_asset":
             planned["asset_id"] = None
         occupied.append((start, end, rect))
-        return PlannedOverlay(**{**planned, "start_s": start, "end_s": end})
+        built = PlannedOverlay(**{**planned, "start_s": start, "end_s": end})
+        if house_style and row.kind == "image":
+            built._style = PERSON_STYLE if row.depicts == "real_person" else PICTURE_STYLE
+        kind = PHOTO_KINDS.get(row.depicts or "")
+        if named == "photos" and row.kind == "image" and kind:
+            if name := photo_subject_name(row.title):
+                built.photo_subject = PhotoSubject(name=name, kind=kind)
+        return built
 
-    for row in raw.overlays:
+    def attempt(index: int, *, after_text: bool = False) -> None:
+        try:
+            planned_row = plan_row(proposals[index], index, after_text=after_text)
+        except ValueError as exc:
+            if notices is None:
+                raise
+            if str(exc) not in notices:
+                notices.append(str(exc))
+            return
+        if planned_row is not None:
+            result.append((index, planned_row))
+
+    for index, row in enumerate(proposals):
         if (
             row.kind == "image"
             and row.depicts == "brand_or_logo"
@@ -556,17 +723,10 @@ def materialize_overlays(
             and BRAND_NOTICE not in notices
         ):
             notices.append(BRAND_NOTICE)
-        try:
-            planned_row = plan_row(row)
-        except ValueError as exc:
-            if notices is None:
-                raise
-            if str(exc) not in notices:
-                notices.append(str(exc))
-            continue
-        if planned_row is not None:
-            result.append(planned_row)
-    return result
+        attempt(index)
+    for _, index in sorted(waiting):
+        attempt(index, after_text=True)
+    return [row for _, row in sorted(result, key=lambda item: item[0])]
 
 
 def safe_zone(raw: object) -> dict | None:
@@ -749,6 +909,7 @@ def plan_context(
     *,
     locale: str | None = None,
     max_overlays: int = LEGACY_PLANNED_OVERLAYS,
+    library_placement: bool = False,
 ) -> OverlayPlanInput:
     from app.kria.api_schemas import EditorStateIn, EditorStateLanes
     from app.kria.reply_language import resolve_reply_language
@@ -812,10 +973,24 @@ def plan_context(
     evidence = speech_evidence(originals, current) if speech_timing_holds else []
     if not evidence and speech_timing_holds:
         evidence = saved_transcript_evidence(variant, clock, duration)
+    source_muted = any(s.get("muted") or s.get("source_audio_volume") == 0 for s in slots)
+    if (
+        library_placement
+        and not has_separate_narration(variant)
+        and (not speech_timing_holds or source_muted)
+    ):
+        from app.services.visual_library_placement import project_speech
+
+        saved_slots = editor_deletion_timeline(job, variant) or saved_snapshot["slots"]
+        old = overlay_clock(saved_slots, variant.get("carousel_moment"))
+        original_speech = saved_transcript_evidence(
+            variant, old, old.base_duration
+        ) or speech_evidence(originals, originals)
+        evidence = project_speech(original_speech, old.windows, clock.windows)
     narration = (job.all_candidates or {}).get("voiceover_gcs_path") or getattr(
         item, "voiceover_gcs_path", None
     )
-    if not evidence and has_separate_narration(variant) and narration:
+    if not evidence and has_separate_narration(variant) and narration and not library_placement:
         evidence = voiceover_speech_evidence(narration, clock, duration)
     evidence.extend(
         explicit_time_evidence(
@@ -905,22 +1080,10 @@ def _log_outcome(body, context, raw, overlays, notices, refused: str = "") -> No
     )
 
 
-def generate_overlay_plan(
-    db,
-    *,
-    owner_id,
-    item_id,
-    body: OverlayPlanRequest,
-    ctx,
-    agent=None,
-    locale: str | None = None,
-    max_overlays: int = LEGACY_PLANNED_OVERLAYS,
-):
-    from app.agents._model_client import default_client
-    from app.models import Job, PlanItemAsset
+def owned_edit(db, owner_id, item_id, body):
+    from app.models import Job
     from app.routes.generative_jobs import variant_render_baseline
     from app.services.generated_media import owned_item
-    from app.services.kria_editor_ops import _seen_text
 
     item = owned_item(db, owner_id, item_id)
     if item.current_job_id != body.job_id:
@@ -940,6 +1103,26 @@ def generate_overlay_plan(
         raise ValueError("Variant not found")
     if body.base_generation != variant_render_baseline(variant):
         raise ValueError("The editor snapshot is stale")
+    return job, variant, item
+
+
+def generate_overlay_plan(
+    db,
+    *,
+    owner_id,
+    item_id,
+    body: OverlayPlanRequest,
+    ctx,
+    agent=None,
+    locale: str | None = None,
+    max_overlays: int = LEGACY_PLANNED_OVERLAYS,
+    photos: bool = False,
+):
+    from app.agents._model_client import default_client
+    from app.models import PlanItemAsset
+    from app.services.kria_editor_ops import _seen_text
+
+    job, variant, item = owned_edit(db, owner_id, item_id, body)
     pool = db.scalars(
         select(PlanItemAsset)
         .where(
@@ -991,6 +1174,11 @@ def generate_overlay_plan(
             existing_overlays=context.existing_overlays,
             insertion_base=context.insertion_base,
             notices=notices,
+            # A creator's own request or saved taste decides the look instead.
+            house_style=body.mode == "automatic" and not body.taste_notes,
+            named=(
+                "photos" if photos else "leave_out_people" if body.mode == "automatic" else "ai"
+            ),
         )
     except ValueError as exc:
         _log_outcome(body, context, raw, [], notices, refused=str(exc))

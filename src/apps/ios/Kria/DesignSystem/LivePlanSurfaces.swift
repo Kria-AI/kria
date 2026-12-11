@@ -12,10 +12,22 @@ import SwiftUI
 // - Inter only, fills not strokes (the one 1pt white highlight is a light edge, not a border), no Fraunces.
 
 enum KriaMotion {
+    static let press = Animation.easeOut(duration: 0.12)
+    static let fade = easeOut(0.12)
+    static let panel = Animation.smooth(duration: 0.26)
+    static let selection = Animation.smooth(duration: 0.2)
+    static let fullscreen = Animation.smooth(duration: 0.28)
+
+    static func easeOut(_ duration: TimeInterval) -> Animation {
+        .timingCurve(0.23, 1, 0.32, 1, duration: duration)
+    }
+
     /// `UI_TEST_REDUCE_MOTION=1` forces the reduced branch in simulator runs (same idea as
     /// `KriaTransparency.isReduced`).
+    private static let forceReduced = ProcessInfo.processInfo.environment["UI_TEST_REDUCE_MOTION"] == "1"
+
     static func isReduced(_ systemValue: Bool) -> Bool {
-        systemValue || ProcessInfo.processInfo.environment["UI_TEST_REDUCE_MOTION"] == "1"
+        systemValue || forceReduced
     }
 }
 
@@ -180,29 +192,6 @@ struct KriaCheckDisc: View {
     }
 }
 
-/// A 3/4 arc that turns; still (no rotation) under Reduce Motion.
-struct KriaSpinner: View {
-    var size: CGFloat = 13
-    var tint: Color = KriaColor.ink
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @State private var turning = false
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(tint.opacity(0.15), lineWidth: 2.2)
-            Circle().trim(from: 0, to: 0.72)
-                .stroke(tint, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                .rotationEffect(.degrees(turning ? 360 : 0))
-        }
-        .frame(width: size, height: size)
-        .onAppear {
-            guard !KriaMotion.isReduced(systemReduceMotion) else { return }
-            withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { turning = true }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
 // MARK: - Pills
 
 /// The 32pt pill family of the live plan and review screens. A visual only: the call site makes it a button and
@@ -234,7 +223,7 @@ struct KriaPlanPill: View {
             case .updated:
                 Text("✦").font(KriaFont.body(12).weight(.semibold))
             case .working:
-                KriaSpinner(size: 13)
+                KriaActivity(size: 13)
             default:
                 EmptyView()
             }
@@ -342,7 +331,7 @@ struct KriaProgressTrack: View {
                 Capsule().fill(KriaColor.ink.opacity(0.08))
                 if let progress {
                     Capsule().fill(fill)
-                        .frame(width: max(progress > 0 ? 8 : 0, proxy.size.width * min(1, max(0, progress))))
+                        .frame(width: proxy.size.width * min(1, max(0, progress)))
                 } else {
                     Capsule().fill(fill)
                         .frame(width: proxy.size.width * Self.segment)
@@ -378,13 +367,6 @@ struct KriaShimmerText: View {
     var color: Color
     /// False = plain text, so a caller can switch the shimmer off without swapping views.
     var isShimmering = true
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var shimmerOffset: CGFloat = -1
-
-    private static let shimmerInterval = 2.25
-    private static let shimmerDuration = 0.58
-    private var animates: Bool { isShimmering && !reduceMotion && scenePhase == .active }
 
     init(_ text: String, font: Font, color: Color, isShimmering: Bool = true) {
         self.text = text; self.font = font; self.color = color; self.isShimmering = isShimmering
@@ -395,41 +377,12 @@ struct KriaShimmerText: View {
             .font(font)
             .foregroundStyle(color)
             .overlay {
-                if animates {
-                    GeometryReader { proxy in
-                        LinearGradient(
-                            colors: [KriaColor.paper.opacity(0), KriaColor.paper.opacity(0.65), KriaColor.paper.opacity(0)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(width: max(proxy.size.width * 0.65, 16))
-                        .offset(x: shimmerOffset * proxy.size.width)
-                    }
-                    .mask(Text(text).font(font).accessibilityHidden(true))
-                    .accessibilityHidden(true)
+                if isShimmering {
+                    KriaLoadingSweep()
+                        .mask(Text(text).font(font).accessibilityHidden(true))
                 }
             }
             .accessibilityElement(children: .combine)
-            .task(id: animates) { await shimmer() }
-    }
-
-    private func shimmer() async {
-        guard animates else {
-            resetShimmer()
-            return
-        }
-
-        while !Task.isCancelled {
-            resetShimmer()
-            withAnimation(.linear(duration: Self.shimmerDuration)) { shimmerOffset = 1.25 }
-            do { try await Task.sleep(for: .seconds(Self.shimmerInterval)) } catch { return }
-        }
-    }
-
-    private func resetShimmer() {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { shimmerOffset = -1 }
     }
 }
 

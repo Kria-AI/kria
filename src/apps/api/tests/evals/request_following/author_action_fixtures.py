@@ -273,6 +273,30 @@ def _stacked_pictures(variant: dict[str, Any]) -> None:
     ]
 
 
+def _hand_placed_pictures(variant: dict[str, Any]) -> None:
+    """Five photos on top of the video; the creator dragged the first one."""
+    spots = ((0.5, 0.19, 0.24), (0.41, 0.16, 0.22), (0.58, 0.2, 0.23), (0.47, 0.18, 0.26))
+    variant["visual_blocks"] = [
+        {
+            "id": f"photo-{index}",
+            "kind": "media",
+            "origin": "user",
+            "media_kind": "image",
+            "asset_id": f"photo-{index}",
+            "src_gcs_path": f"{SOURCE_PREFIX}photo-{index}.jpg",
+            "display_mode": "overlay",
+            "x_frac": x,
+            "y_frac": y,
+            "scale": scale,
+            "start_s": index * 3.0,
+            "end_s": index * 3.0 + 2.0,
+            "z": index,
+        }
+        for index, (x, y, scale) in enumerate((*spots, (0.53, 0.17, 0.25)), start=1)
+    ]
+    variant["visual_blocks"][0]["layout_edited"] = True
+
+
 def _placed_sfx(variant: dict[str, Any]) -> None:
     variant["sound_effects"] = [{"id": "s1", "effect_id": "whoosh_01", "at_s": 1.0, "gain": 1.0}]
 
@@ -748,6 +772,25 @@ SCENARIOS: list[Scenario] = [
         note="Phone edits gained this op in KRI-1394.",
     ),
     Scenario(
+        "visual_picture_layout",
+        "Place the visuals where I placed the first one, with the same size",
+        [{"op": "set_visual_media_layout"}],
+        [{"op": "set_visual_media_layout", "all": True, "copy_from": "photo-1"}],
+        variant=_hand_placed_pictures,
+        caps={"visual_blocks": True},
+        note="Phone edits gained this op in KRI-1784.",
+    ),
+    Scenario(
+        "visual_picture_layout",
+        "Place them all top left",
+        [{"op": "set_visual_media_layout"}],
+        [{"op": "set_visual_media_layout", "all": True, "x_frac": 0.22, "y_frac": 0.18}],
+        suffix="top_left",
+        variant=_hand_placed_pictures,
+        caps={"visual_blocks": True},
+        note="Phone edits gained this op in KRI-1784.",
+    ),
+    Scenario(
         "visual_blocks_and_motion",
         "Add a motion title card at the start.",
         [{"op": "add_motion_block"}],
@@ -874,7 +917,85 @@ def _first_clip_dimmed(variant: dict[str, Any]) -> None:
     variant["user_timeline"]["slots"][0]["dim"] = 0.5
 
 
+def _saved_library_picture(variant: dict[str, Any]) -> None:
+    _picture_block(variant)
+    variant["visual_blocks"][0].update(
+        asset_id="00000000-0000-4000-8000-000000000001", src_gcs_path="users/test/pool/one.jpg"
+    )
+
+
+SCENARIOS.append(
+    Scenario(
+        "visual_library_edits",
+        "Use the first picture again at five seconds.",
+        [{"op": "reuse_visual"}],
+        [{"op": "reuse_visual", "target_ids": ["photo-1"], "at_s": 5}],
+        variant=_saved_library_picture,
+        caps={"visual_blocks": True},
+        suffix="reuse",
+    )
+)
+
+
+def _saved_library_video(variant: dict[str, Any]) -> None:
+    _saved_library_picture(variant)
+    variant["visual_blocks"][0].update(
+        media_kind="video", source_duration_s=8, src_gcs_path="users/test/pool/movie.mp4"
+    )
+
+
+SCENARIOS.append(
+    Scenario(
+        "visual_trim",
+        "Start the placed movie two seconds into its source.",
+        [{"op": "trim_visual"}],
+        [{"op": "trim_visual", "target_ids": ["photo-1"], "source_start_s": 2}],
+        variant=_saved_library_video,
+        caps={"visual_blocks": True},
+    )
+)
+
 PHONE_OP_PROBES: list[Scenario] = [
+    Scenario(
+        "clip_crop",
+        "Crop the placed photo to its left half.",
+        [{"op": "crop_visual", "field": "source_crop"}],
+        [
+            {
+                "op": "crop_visual",
+                "target_ids": ["photo-1"],
+                "source_crop": {"x": 0, "y": 0, "width": 0.5, "height": 1},
+            }
+        ],
+        variant=_saved_library_picture,
+        caps={"visual_blocks": True},
+        suffix="placed",
+    ),
+    Scenario(
+        "visual_library_edits",
+        "Fade in this photo.",
+        [{"op": "animate_visuals"}],
+        [
+            {
+                "op": "animate_visuals",
+                "target_ids": ["photo-1"],
+                "phase": "entrance",
+                "preset_id": "fade",
+            }
+        ],
+        variant=_saved_library_picture,
+        caps={"visual_blocks": True, "visual_block_style": True},
+        suffix="animate",
+    ),
+    Scenario(
+        "visual_library_edits",
+        "Make this picture again in warm light.",
+        [{"op": "request_visual_variation"}],
+        [{"op": "request_visual_variation", "target_ids": ["photo-1"], "prompt": "Warm light"}],
+        variant=_saved_library_picture,
+        caps={"visual_blocks": True},
+        suffix="review",
+    ),
     _probe(
         "clip_dim",
         {"op": "patch_slots", "selector": {"slot_indexes": [0]}, "patch": {"dim": None}},
@@ -1114,6 +1235,12 @@ PHONE_OP_PROBES: list[Scenario] = [
     ),
     _probe("media_overlays", {"op": "remove_overlay", "overlay_index": 0}, variant=_cards),
     _probe(
+        "visual_picture_layout",
+        {"op": "set_visual_media_layout", "target_ids": ["photo-2"], "scale": 0.4},
+        variant=_hand_placed_pictures,
+        caps={"visual_blocks": True},
+    ),
+    _probe(
         "layer_order",
         {"op": "set_layer_order", "layer": "photo-2", "z": 0},
         variant=_stacked_pictures,
@@ -1239,7 +1366,29 @@ def build(scenario: Scenario) -> dict[str, Any]:
             stack.enter_context(
                 mock.patch.object(editor, "split_screen_available", lambda *_: True)
             )
+        framing = scenario.group == "visual_trim" or (
+            scenario.group == "clip_crop" and scenario.suffix == "placed"
+        )
+        if framing or scenario.group == "visual_library_edits":
+            features = {"visualLibraryEditing"}
+            if framing:
+                features.add("visualSourceCrop")
+                stack.enter_context(
+                    mock.patch.object(
+                        editor.settings, "phone_render_verified_features", ["sourceCrop"]
+                    )
+                )
+            stack.enter_context(
+                mock.patch(
+                    "app.services.client_protocol.current_client_features",
+                    return_value=frozenset(features),
+                )
+            )
         snapshot = editor.build_editor_snapshot(job, variant, clip_context=context)
+        if scenario.group == "visual_library_edits" and scenario.suffix == "review":
+            # The planner resolves the asset from the owned project for a supporting sending build.
+            snapshot["visual_media_actions"].append("request_visual_variation")
+            snapshot["variation_targets"] = {"photo-1": variant["visual_blocks"][0]["asset_id"]}
         ids = [c.clip_id for c in footage.clips]
         for key in ("source_pool", "replacement_source_pool"):
             for row in snapshot.get(key) or []:
@@ -1263,7 +1412,13 @@ def build(scenario: Scenario) -> dict[str, Any]:
             "parse_reasons": [dict(r) for r in parsed.rejection_reasons],
         }
         compiled = None
-        if parsed.ops:
+        if parsed.ops and all(op["op"] == "request_visual_variation" for op in parsed.ops):
+            from app.kria.planner import visual_variation_review
+
+            probe["review"] = visual_variation_review(
+                snapshot, parsed.ops, "item", job.id, variant["variant_id"]
+            )
+        elif parsed.ops:
             try:
                 compiled = editor.compile_editor_ops(
                     job,

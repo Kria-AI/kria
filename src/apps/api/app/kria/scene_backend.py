@@ -46,6 +46,7 @@ class SceneSpec:
     # KRI-1731: an own row's ``start_s``/``length_s`` were booked for this attempt by the set
     # (``choose_window``, under its lock, before the design): the make designs and places there.
     window_booked: bool = False
+    requested_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -53,8 +54,9 @@ class SceneMade:
     """One attempt's outcome. ``making`` is an operation still in flight: the phone repeats the
     make route to poll it. ``failed`` released its reservation (safe to retry); ``unknown`` may
     have been paid and is never made again. ``placement_id`` names the reversible draft change
-    that ``undo_scene`` takes back. ``start_s``/``length_s`` is where the scene plays on the take
-    clock once the maker chose it (an own row has no window until then); the set keeps it, so
+    that ``undo_scene`` takes back. ``start_s``/``length_s`` is where the scene plays on the set's
+    clock (the video's speech clock, KRI-1773; the clip's own seconds before the first video)
+    once the maker chose it (an own row has no window until then); the set keeps it, so
     every later poll places the scene over the passage it was designed for. ``pictures_made``
     and ``pictures_note`` say how many generated pictures the scene draws and, when one it asked
     for is missing, why (KRI-1714). ``frames`` and ``frames_codes`` say what the frame check did
@@ -75,6 +77,7 @@ class SceneMade:
     frames: str | None = None
     frames_codes: tuple[str, ...] = ()
     waits_for_video: bool = False
+    previous_length_s: float | None = None
 
 
 ChangeKind = Literal["prompt", "again", "words"]
@@ -95,6 +98,8 @@ class SceneChange:
     title: str
     words: tuple[tuple[str, str], ...] = ()
     pictures: int = 0
+    previous_prompt: str = ""
+    alpha_supported: bool = False
 
 
 class ChangeRefused(Exception):
@@ -112,6 +117,12 @@ class SceneBackend(Protocol):
         ``ScenesNotOffered`` when the item cannot take a scene."""
         ...
 
+    def preview_scene(
+        self, *, owner_id: uuid.UUID, item_id: uuid.UUID, prompt: str, event_id: uuid.UUID
+    ) -> SceneMade:
+        """Design and render a library asset without writing a draft."""
+        ...
+
     def make_scene(
         self, *, owner_id: uuid.UUID, item_id: uuid.UUID, spec: SceneSpec, event_id: uuid.UUID
     ) -> SceneMade:
@@ -126,8 +137,9 @@ class SceneBackend(Protocol):
         owner_id: uuid.UUID,
         item_id: uuid.UUID,
         taken: tuple[tuple[float, float], ...],
+        requested_s: float | None = None,
     ) -> tuple[float, float] | str | None:
-        """Where an own prompt would play now (KRI-1731): ``(start_s, length_s)`` on the take
+        """Where an own prompt would play now (KRI-1731): ``(start_s, length_s)`` on the set's
         clock, the first free sentence clear of every card and of ``taken`` (the windows the
         thread's other scenes being made hold); else the failure code (``no_room``, a
         placement refusal). None when the backend places own scenes itself (a Montage clip).
@@ -160,6 +172,7 @@ class SceneBackend(Protocol):
         card_id: str,
         from_operation_id: uuid.UUID,
         to_operation_id: uuid.UUID,
+        restore_length_s: float | None = None,
     ) -> None:
         """The card shows the earlier scene again. Idempotent. Raises ``ChangeRefused``, or
         anything else when it cannot right now."""

@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import re
+import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -34,11 +35,11 @@ from app.agents._runtime import RunContext, TerminalError
 from app.agents.edit_copilot import (
     SLIDE_POST_OPS,
     SLIDE_POST_SURFACE,
-    EditCopilotAgent,
     EditCopilotInput,
 )
 from app.config import settings
 from app.kria.brief_binding import BriefBinding
+from app.kria.reply_language import agent_reply_language
 from app.schemas.slide_picture_direction import SlidePicture, SlidePictureDirection
 from app.schemas.slide_post import (
     MAX_SLIDE_TEXT_LENGTH,
@@ -58,6 +59,7 @@ from app.services.kria_editor_ops import (
     _text_appearance_inventory,
     apply_text_lane_ops,
 )
+from app.services.slide_post_agents import chat_agent
 
 log = structlog.get_logger()
 
@@ -461,6 +463,8 @@ def _element_from_row(
     if len(text) > MAX_SLIDE_TEXT_LENGTH:
         raise KriaEditorOpError(f"Slide text can be at most {MAX_SLIDE_TEXT_LENGTH} characters")
     data.update(id=element_id, text=text, role=role, label_source=label_source, edited=edited)
+    if base is None and (citation := (row.get("source_params") or {}).get("research")):
+        data["research"] = citation
     if row.get("font_family") in _ALLOWED_FONTS:
         data["font_family"] = row["font_family"]
     color = row.get("color")
@@ -912,6 +916,35 @@ def _same_content(a: SlidePostDraft, b: SlidePostDraft) -> bool:
     }
 
 
+def execute_chat_turn(
+    agent_input: EditCopilotInput,
+    draft: SlidePostDraft,
+    ctx: RunContext,
+    *,
+    recoverable: bool = False,
+):
+    """One claimed turn, shared by immediate execution and the recovery worker."""
+    from app.agents._model_client import default_client
+    from app.services.slide_post_research import resolve_slide_research
+
+    client = default_client()
+    # Reserve five seconds for receipt persistence before the 120-second observation cutoff.
+    deadline = time.monotonic() + (115.0 if recoverable else 40.0)
+    if ctx.deadline_monotonic is not None:
+        deadline = min(deadline, ctx.deadline_monotonic)
+    ctx = replace(ctx, deadline_monotonic=deadline)
+    agent = chat_agent(client, draft)
+    output = agent.run(agent_input, ctx=ctx)
+    while output.repair is not None and output.repair.awaiting_reply:
+        repair = output.repair
+        request_id = f"{ctx.request_id}:repair:{repair.repair_round}" if ctx.request_id else None
+        output = agent.run(
+            agent_input.model_copy(update={"repair": repair}),
+            ctx=replace(ctx, request_id=request_id),
+        )
+    return resolve_slide_research(agent_input, output, draft, ctx, client)
+
+
 async def run_slide_post_chat_edit(
     *,
     draft: SlidePostDraft,
@@ -929,7 +962,6 @@ async def run_slide_post_chat_edit(
     paid_execution=None,
 ) -> SlidePostChatEditResponse:
     """One chat-edit turn. Never writes; every outcome is honest about what changed."""
-    from app.agents._model_client import default_client  # noqa: PLC0415
     from app.services.slide_post_ai_prepared import prepared_context as _prepared_context
 
     stored_binding = draft.brief_binding
@@ -964,6 +996,7 @@ async def run_slide_post_chat_edit(
     )
     agent_input = EditCopilotInput(
         utterance=message,
+        reply_language=agent_reply_language(None, message),
         prior_turns=turns[:12],
         variant_snapshot=snapshot,
     )
@@ -981,9 +1014,7 @@ async def run_slide_post_chat_edit(
         )
 
         async def invoke():
-            return await asyncio.to_thread(
-                EditCopilotAgent(default_client()).run, agent_input, ctx=agent_context
-            )
+            return await asyncio.to_thread(execute_chat_turn, agent_input, draft, agent_context)
 
         if paid_execution is None:
             output = await invoke()

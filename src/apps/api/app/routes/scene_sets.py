@@ -5,11 +5,14 @@ The paid steps (making a scene) run in the phone's repeated request, exactly lik
 ``overlay_generation``; the proposer and the maker are the registered scene backend.
 """
 
+import hashlib
 import uuid
-from typing import Annotated
+from datetime import UTC, datetime
+from typing import Annotated, Literal
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -19,14 +22,112 @@ from app.kria import scene_backend, scene_change, scene_set
 from app.kria.scene_backend import ChangeRefused
 from app.kria.scene_change import SceneChangeBody, SceneWordsView, SceneWordView
 from app.kria.scene_set import ScenePickBody, SceneSetEvent, SceneSetOpen
+from app.models import GeneratedMediaOperation
 from app.pipeline.scene_doc import SceneIssue
 from app.pipeline.scene_words import parse_stored, reword
 from app.pipeline.scene_words import scene_words as words_of
+from app.services.generated_scenes import scene_alpha_client_supported
 from app.services.scene_ideas import SceneIdeas
 
 log = structlog.get_logger()
 
 thread_router = APIRouter()
+
+
+class ScenePreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    item_id: uuid.UUID
+    client_event_id: uuid.UUID
+    prompt: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=scene_set.MAX_PROMPT_CHARS
+        ),
+    ]
+
+
+class ScenePreviewResult(BaseModel):
+    state: Literal["making", "ready", "failed", "unknown"]
+    asset_id: uuid.UUID | None = None
+    error_code: str | None = None
+
+
+@thread_router.post("/{thread_id}/scene-previews")
+async def preview_scene(
+    thread_id: str,
+    body: ScenePreviewRequest,
+    user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+) -> ScenePreviewResult:
+    """Repeat the same request to recover a render without asking chat to place it."""
+    backend = scene_set.admit(user.id, native_client, client_protocol)
+    if not scene_alpha_client_supported():
+        raise HTTPException(426, "Update Kria to continue")
+    owner_id = user.id
+    thread, _ = await scene_set._locked(db, thread_id, owner_id)
+    if thread.active_plan_item_id != body.item_id:
+        raise HTTPException(409, "The active video changed")
+    key = str(body.client_event_id)
+    event_id = uuid.uuid5(thread.id, f"visuals:{body.item_id}:{key}")
+    previews = dict((thread.state or {}).get("scene_previews") or {})
+    digest = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+    previous = previews.get(key)
+    now = datetime.now(UTC)
+    if previous:
+        if previous["digest"] != digest:
+            raise HTTPException(409, "This request already belongs to a different scene")
+        if previous.get("result"):
+            return ScenePreviewResult.model_validate(previous["result"])
+        if datetime.fromisoformat(previous["until"]) > now:
+            return ScenePreviewResult(state="making")
+    # Release the thread before the paid design. A second tap or a lost response polls this lease.
+    lease = (now + scene_set.MAKE_LEASE).isoformat()
+    # Keep recent answers for replay. An older render can still be recovered by event_id.
+    if not previous and len(previews) >= scene_set.MAX_SETS:
+        expired = [k for k, v in previews.items() if datetime.fromisoformat(v["until"]) <= now]
+        if not expired:
+            raise HTTPException(429, "Too many scenes in progress")
+        del previews[min(expired, key=lambda k: previews[k]["until"])]
+    previews[key] = {"digest": digest, "until": lease}
+    thread.state = {**(thread.state or {}), "scene_previews": previews}
+    await db.commit()
+    made = await run_in_threadpool(
+        backend.preview_scene,
+        owner_id=owner_id,
+        item_id=body.item_id,
+        prompt=body.prompt,
+        event_id=event_id,
+    )
+    thread, _ = await scene_set._locked(db, thread_id, owner_id)
+    previews = dict((thread.state or {}).get("scene_previews") or {})
+    if previews.get(key, {}).get("until") != lease:
+        return ScenePreviewResult(state="making")
+    if made.failure_code == "idempotency_conflict":
+        del previews[key]
+        thread.state = {**(thread.state or {}), "scene_previews": previews}
+        await db.commit()
+        raise HTTPException(409, "This request already belongs to a different scene")
+    result = ScenePreviewResult(state=made.state, error_code=made.failure_code)
+    if made.state == "ready":
+        op = await db.get(GeneratedMediaOperation, made.operation_id)
+        if (
+            op is None
+            or op.user_id != owner_id
+            or op.plan_item_id != body.item_id
+            or not op.asset_id
+        ):
+            raise HTTPException(409, "The animation is unavailable")
+        result.asset_id = op.asset_id
+    previews[key] = {
+        **previews[key],
+        "until": now.isoformat(),
+        "result": result.model_dump(mode="json") if made.state != "making" else None,
+    }
+    thread.state = {**(thread.state or {}), "scene_previews": previews}
+    await db.commit()
+    return result
 
 
 @thread_router.post("/{thread_id}/scene-sets", response_model=SceneSetEvent)
@@ -124,8 +225,8 @@ async def _make(
         owner_id,
         set_id,
         scene_id,
-        choose_window=lambda item, taken: backend.choose_window(
-            owner_id=owner_id, item_id=item, taken=taken
+        choose_window=lambda item, taken, requested_s: backend.choose_window(
+            owner_id=owner_id, item_id=item, taken=taken, requested_s=requested_s
         ),
     )
     if done is not None:
@@ -177,6 +278,19 @@ async def undo_scene(
 
 
 # -- change a made scene (KRI-1713): the card is the handle, from the chat or the editor --------
+
+
+@thread_router.get("/{thread_id}/scene-cards/{card_id}/source", response_model=SceneSetEvent)
+async def scene_card_source(
+    thread_id: str,
+    card_id: str,
+    user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+):
+    scene_set.admit(user.id, native_client, client_protocol)
+    return await scene_change.read_card_record(db, thread_id, user.id, card_id)
 
 
 @thread_router.get("/{thread_id}/scene-cards/{card_id}/words", response_model=SceneWordsView)
@@ -273,6 +387,7 @@ async def undo_scene_change(
                 card_id=card_id,
                 from_operation_id=uuid.UUID(change["operation_id"]),
                 to_operation_id=uuid.UUID(change["from_operation_id"]),
+                restore_length_s=change.get("from_length_s"),
             )
         )
     except ChangeRefused as exc:

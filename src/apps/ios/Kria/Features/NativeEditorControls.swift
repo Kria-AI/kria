@@ -254,3 +254,58 @@ private struct NativeEditorControlsPreview: View {
 
 #Preview { NativeEditorControlsPreview() }
 #endif
+
+/// A capsule choice or action in a panel: fill, `selectionSoft` while it is the current value.
+struct NativeEditorChip: View {
+    let title: String
+    var isOn = false
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).kriaType(.label).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(NativeEditorChipStyle(isOn: isOn))
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+private struct NativeEditorChipStyle: ButtonStyle {
+    let isOn: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(isEnabled ? KriaColor.ink : KriaColor.zinc)
+            .background(isOn ? KriaColor.selectionSoft : (isEnabled && configuration.isPressed ? KriaColor.fillPressed : KriaColor.fill), in: Capsule())
+    }
+}
+
+/// A destination in an inspector. Selections use tiles or segments, while a destination keeps its chevron.
+struct NativeEditorDestinationRow: View {
+    let title: String
+    var detail: String = ""
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(title).kriaType(.button)
+                Spacer()
+                if !detail.isEmpty { Text(detail).kriaType(.label).foregroundStyle(KriaColor.mutedInk) }
+                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(KriaColor.mutedInk)
+            }
+            .padding(.horizontal, 12).frame(minHeight: 44)
+            .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title).accessibilityValue(detail)
+        .accessibilityIdentifier(identifier)
+    }
+}

@@ -1143,6 +1143,25 @@ final class NativeEditorInspectorUITests: XCTestCase {
         let timeline = app.descendants(matching: .any)["native-editor-lane-scroll"].firstMatch
         XCTAssertTrue(timeline.waitForExistence(timeout: 20))
         XCTAssertTrue(app.descendants(matching: .any)["Video preview"].firstMatch.waitForExistence(timeout: 12))
+        func pixel(_ image: CGImage, at point: CGPoint, scale: CGFloat) -> [UInt8] {
+            var rgba = [UInt8](repeating: 0, count: 4)
+            guard let sample = image.cropping(to: CGRect(x: point.x * scale, y: point.y * scale, width: 1, height: 1)),
+                  let context = CGContext(data: &rgba, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return rgba }
+            context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return rgba
+        }
+        let filmstripReady = NSPredicate { _, _ in
+            let first = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
+            let second = app.descendants(matching: .any)["native-editor-clip-2"].firstMatch
+            guard first.exists, second.exists, let image = app.screenshot().image.cgImage else { return false }
+            let scale = CGFloat(image.width) / app.frame.width
+            let left = pixel(image, at: CGPoint(x: first.frame.midX, y: first.frame.midY), scale: scale)
+            let right = pixel(image, at: CGPoint(x: second.frame.minX + 10, y: second.frame.midY), scale: scale)
+            return left[0] > 220 && left[2] < 40 && right[2] > 220 && right[0] < 40
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: filmstripReady, object: timeline)], timeout: 8),
+                       .completed, "The video strip must show the red and blue sources in playback order")
         let play = app.buttons["native-editor-play-pause"]
         play.tap()
         // Target the audio lane itself: a percentage of the scroll viewport can
@@ -1169,12 +1188,8 @@ final class NativeEditorInspectorUITests: XCTestCase {
             let screenshot = app.screenshot()
             let preview = previewElement.frame
             let image = screenshot.image.cgImage!
-            let scale = Double(image.width) / app.frame.width
-            let sample = image.cropping(to: CGRect(x: preview.midX * scale, y: (preview.minY + preview.height * 0.2) * scale, width: 1, height: 1))!
-            var rgba = [UInt8](repeating: 0, count: 4)
-            let context = CGContext(data: &rgba, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-            context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let scale = CGFloat(image.width) / app.frame.width
+            let rgba = pixel(image, at: CGPoint(x: preview.midX, y: preview.minY + preview.height * 0.2), scale: scale)
             let label = timeElement.value as? String ?? ""
             let time = Double(label.split(separator: ":").last ?? "0") ?? 0
             return (rgba, label, time, previewElement.value as? String ?? "")
@@ -2255,14 +2270,13 @@ final class NativeEditorInspectorUITests: XCTestCase {
                        "Fallback video is playback-only; canvas objects cannot be selected or manipulated")
     }
 
-    /// KRI-281: a permanent failure (no video track) rebuilds identically, so Try again must not loop.
-    func testPermanentSourceFailureHidesTryAgain() {
+    func testMissingVideoTrackOffersRecovery() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-source-failure-permanent"]
         app.launch()
 
-        XCTAssertTrue(app.staticTexts["Showing your last finished video"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["native-editor-retry-source-preview"].exists)
+        XCTAssertTrue(app.buttons["native-editor-retry-source-preview"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["native-editor-retry-source-preview"].isHittable)
     }
 
     /// KRI-211: a project made on another device has no originals here. Retry cannot fix that, so

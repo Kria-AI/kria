@@ -405,6 +405,14 @@
       "source": "default",
       "value": []
     },
+    "editorial_layouts_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "editorial_layouts_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "editorial_sequence_enabled": {
       "source": "default",
       "value": true
@@ -1370,6 +1378,10 @@
     "phone_watermark_exempt_user_ids": {
       "source": "default",
       "value": []
+    },
+    "photo_overlays_enabled": {
+      "source": "default",
+      "value": false
     },
     "plan_item_advisor_enabled": {
       "source": "default",

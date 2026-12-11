@@ -94,13 +94,14 @@ final class OverlayChatUITests: XCTestCase {
     }
 
     /// A chat whose video is ready on this iPhone, so the editor can plan overlays from it.
-    private func launchReadyVideoChat(overlaySets: Bool, plansPicture: Bool = false, published: Bool = false) -> XCUIApplication {
+    private func launchReadyVideoChat(overlaySets: Bool, plansPicture: Bool = false, published: Bool = false, scenes: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat"]
         app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_CHAT_FIXTURE_MEDIA": "1", "KRIA_CHAT_PLAN_BLOCKS": "1",
                                  "KRIA_CHAT_DEVICE_RENDER": "ready", "KRIA_CHAT_PLAN_BLOCKS_DEVICE": "1", "KRIA_GENERATED_MEDIA": "1",
                                  "KRIA_CHAT_DEVICE_SYNC_FAILURE": "1", "KRIA_CHAT_EDITOR_OVERLAY_PLAN": "1", "UI_TEST_REDUCE_MOTION": "1"]
         if overlaySets { app.launchEnvironment["KRIA_CHAT_OVERLAY_SETS"] = "1" }
+        if scenes { app.launchEnvironment["KRIA_CHAT_SCENE_SETS"] = "1" }
         if plansPicture { app.launchEnvironment["KRIA_CHAT_OVERLAY_PLAN_PICTURE"] = planNonce }
         if published { app.launchEnvironment["KRIA_CHAT_DEVICE_PUBLISH_READY"] = "1" }
         app.launch()
@@ -123,6 +124,52 @@ final class OverlayChatUITests: XCTestCase {
         return app
     }
 
+    func testPreviewAnimatedOverlayBeforeAddingItInVisuals() throws {
+        continueAfterFailure = false
+        let app = launchReadyVideoChat(overlaySets: false, scenes: true)
+        app.buttons["workspace-mode-editor"].tap()
+        let visuals = app.buttons["native-editor-tool-visuals"]
+        XCTAssertTrue(visuals.waitForExistence(timeout: 30))
+        visuals.tap()
+        if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
+        let create = app.buttons["native-editor-generate-media"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        create.tap()
+        app.buttons["Animated scene"].tap()
+        let prompt = element(app, "visuals-scene-prompt")
+        let opened = prompt.waitForExistence(timeout: 6)
+        shot("Animated scene from Visuals")
+        XCTAssertTrue(opened, "Animated scene must keep its own prompt in Visuals")
+        prompt.tap()
+        prompt.typeText("Draw a rising sun")
+        app.buttons["visuals-scene-generate"].tap()
+        let add = app.buttons["visuals-scene-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 30))
+        shot("Preview before adding")
+        let start = app.sliders["Start time"]
+        start.adjust(toNormalizedSliderPosition: 1)
+        XCTAssertTrue(app.staticTexts["Choose a time with room for the whole animation."].waitForExistence(timeout: 8))
+        XCTAssertFalse(add.exists, "An animation cannot be cut off at the end of the video")
+        // The fixture runs for one second and the animation needs 0.8 seconds.
+        start.adjust(toNormalizedSliderPosition: 0.1)
+        XCTAssertTrue(add.waitForExistence(timeout: 15), "Moving earlier restores the preview")
+        app.buttons["Close"].tap()
+        let saved = app.buttons["native-editor-add-visual-preview-scene"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 10), "Closing the preview keeps the scene available")
+        saved.tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        XCTAssertTrue(eventuallyEnabled(add))
+        add.tap()
+        XCTAssertTrue(app.buttons["visuals-reuse-at-time"].waitForExistence(timeout: 15))
+        shot("Placed scene selected in Visuals")
+        app.buttons["native-editor-visuals-done"].tap()
+        let undo = app.buttons["native-editor-undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        undo.tap()
+        visuals.tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 10), "Undo returns the scene to Available")
+    }
+
     private func launchEditorChat(overlaySets: Bool) -> XCUIApplication {
         let app = launchReadyVideoChat(overlaySets: overlaySets)
         app.buttons["workspace-mode-editor"].tap()
@@ -134,16 +181,19 @@ final class OverlayChatUITests: XCTestCase {
 
     private func assertEditorGenerateMediaKeepsItsPanelAndPlacesTheOverlay(overlaySets: Bool) {
         let app = launchEditorChat(overlaySets: overlaySets)
+        if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
         let generate = app.buttons["native-editor-generate-media"]
         XCTAssertTrue(generate.waitForExistence(timeout: 10))
         XCTAssertTrue(eventuallyEnabled(generate))
         generate.tap()
         XCTAssertTrue(element(app, "native-editor-overlay-generator").waitForExistence(timeout: 10), "Generate media opens the in-editor panel")
         XCTAssertFalse(element(app, "overlay-ask-card").exists, "the editor never starts the chat flow")
-        let choose = app.buttons["Let Kria choose"]
+        let choose = app.buttons["overlay-generation-mode-automatic"]
         XCTAssertTrue(choose.waitForExistence(timeout: 10))
-        for _ in 0..<3 where !choose.isSelected { choose.tap() }
-        XCTAssertTrue(choose.isSelected)
+        // KRI-1755: one tap is enough; a retry loop here hid taps the system segmented control lost on iOS 27.2.
+        choose.tap()
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: choose)],
+                                     timeout: 10) == .completed, "one tap chooses Let Kria choose")
         let plan = app.buttons["overlay-generation-plan"]
         XCTAssertTrue(eventuallyEnabled(plan))
         plan.tap()
@@ -349,21 +399,25 @@ final class OverlayChatUITests: XCTestCase {
         let overlays = app.buttons["attach-overlays"]
         XCTAssertTrue(overlays.waitForExistence(timeout: 5))
         overlays.tap()
-        let generate = app.buttons["generate-image"]
+        let add = app.buttons["visuals-add-sources"]
+        let generate = app.buttons["native-editor-generate-media"]
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in add.exists || generate.exists }, object: app
+        )], timeout: 20) == .completed)
+        if !generate.exists { add.tap() }
         XCTAssertTrue(generate.waitForExistence(timeout: 10))
         XCTAssertTrue(eventuallyEnabled(generate))
         generate.tap()
+        if app.buttons["Picture"].waitForExistence(timeout: 2) { app.buttons["Picture"].tap() }
     }
 
     /// The editor's Generate media panel, on Let Kria choose, with the plan already there and nothing made yet.
     private func assertKriaChoosesInTheEditor(_ app: XCUIApplication, plan number: Int, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element(app, "native-editor-overlay-generator").waitForExistence(timeout: 20),
                       "Let Kria decide opens the editor's Generate media panel", file: file, line: line)
-        let choose = app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"]
-        XCTAssertTrue(choose.waitForExistence(timeout: 10), file: file, line: line)
-        XCTAssertTrue(choose.isSelected, file: file, line: line)
         let message = app.staticTexts["overlay-generation-message"]
         XCTAssertTrue(message.waitForExistence(timeout: 20), "the plan arrives without tapping Generate preview", file: file, line: line)
+        XCTAssertFalse(app.buttons["overlay-generation-plan"].exists, "Review has no duplicate generation action", file: file, line: line)
         XCTAssertEqual(message.label, "Synthetic automatic plan \(number) \(planNonce).", file: file, line: line)
         XCTAssertTrue(app.buttons["overlay-generation-make-all"].exists, "pictures wait for the creator's tap", file: file, line: line)
         XCTAssertFalse(app.buttons["overlay-generation-place-selected"].exists, "nothing has been made", file: file, line: line)
@@ -441,12 +495,22 @@ final class OverlayChatUITests: XCTestCase {
         app.buttons["overlay-compose-make"].tap()
         XCTAssertTrue(app.staticTexts["Overlays ready"].waitForExistence(timeout: 30))
         app.buttons["overlay-review"].tap()
-        let remove = app.buttons["overlay-remove-1"]
-        XCTAssertTrue(remove.waitForExistence(timeout: 20))
-        remove.tap()
-        let decide = app.buttons["overlay-choice-decide"]
-        XCTAssertTrue(decide.waitForExistence(timeout: 10), "an emptied set asks how to start again")
-        decide.tap()
+        let library = app.buttons["native-editor-visuals-done"]
+        XCTAssertTrue(library.waitForExistence(timeout: 20), "Review opens the editor’s shared Visuals library")
+        let place = app.buttons["visuals-place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 10))
+        XCTAssertEqual(place.label, "Place 1 in video", "the reviewed picture is selected without placing it")
+        shot("kri1759-reviewed-visual")
+        if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
+        let generate = app.buttons["native-editor-generate-media"]
+        XCTAssertTrue(generate.waitForExistence(timeout: 10))
+        generate.tap()
+        let choose = app.buttons["overlay-generation-mode-automatic"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 10))
+        choose.tap()
+        let preview = app.buttons["overlay-generation-plan"]
+        XCTAssertTrue(eventuallyEnabled(preview))
+        preview.tap()
         assertKriaChoosesInTheEditor(app, plan: 1)
     }
 

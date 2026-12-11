@@ -135,6 +135,40 @@ final class ChatStagedHydratedProvenanceTests: XCTestCase {
     }
 
     /// Failure mode: a creator edit to the timeline on a hydrated project must still count as a timeline change.
+    func testChangingSceneKeepsFiveMatchedPhotosAndTheirTimings() async throws {
+        let (session, fake, jobID) = try await Self.project(.phoneTalking)
+        func change(_ revision: Int) async {
+            let card: JSONValue = .object(["id": .string("formation"), "kind": .string("video"),
+                "src_gcs_path": .string("scene-\(revision).mp4"), "start_s": .number(0), "end_s": .number(1),
+                "display_mode": .string("fullscreen")])
+            fake.draftSnapshot = DraftSnapshot(draftID: "scene", itemID: "item", variantKey: "variant", draftRevision: revision,
+                snapshotHash: "h", etag: "e", baseJobID: jobID.uuidString, baseGenerationID: "generation-1",
+                snapshot: ["kind": .string("editor"), "schema_version": .number(2), "edit_format": .string("talking_head"),
+                           "editor_payload": .object(["base_generation": .string("generation-1"), "media_overlays": .array([card])])],
+                canUndo: true, createdAt: .now)
+            await session.synchronizePromptRevision()
+        }
+        await change(2)
+        let photos = (0..<5).map { index in
+            EditorVisualBlock(id: "match-\(index)", kind: "media", startS: Double(index) / 5, endS: Double(index + 1) / 5,
+                              raw: ["media_asset_id": .string("photo-\(index)"), "media_kind": .string("image")])
+        }
+        session.transactDocument(sections: [.visualBlocks, .mediaOverlays]) {
+            $0.visualBlocks = photos
+            $0.mediaOverlays[0].raw["display_mode"] = .string("pip")
+            $0.mediaOverlays[0].raw["scale"] = .number(0.47)
+        }
+        XCTAssertEqual(session.document.visualBlocks, photos)
+        for revision in 3...4 {
+            await change(revision)
+            XCTAssertEqual(session.document.mediaOverlays.first?.raw["src_gcs_path"], .string("scene-\(revision).mp4"))
+            XCTAssertEqual(session.document.mediaOverlays.first?.raw["display_mode"], .string("pip"))
+            XCTAssertEqual(session.document.mediaOverlays.first?.raw["scale"], .number(0.47))
+            XCTAssertEqual(session.document.visualBlocks, photos)
+            XCTAssertTrue(session.dirtySections.contains(.visualBlocks))
+        }
+    }
+
     func testCreatorTimelineEditOnAHydratedProjectStillMarksTimelineAndIsNotChatOnly() async throws {
         let (session, fake, jobID) = try await Self.project(.narrated)
         fake.draftSnapshot = Self.chatTextDraft(jobID: jobID.uuidString)

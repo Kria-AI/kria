@@ -16,13 +16,13 @@ import structlog
 
 from app.agents._runtime import RunContext, TerminalError
 from app.agents.slide_post_composer import (
-    SlidePostComposerAgent,
     SlidePostComposerInput,
     SlidePostMediaItem,
 )
 from app.models import PlanItem, PlanItemAsset
 from app.pipeline.slide_post.profiles import PlatformProfile
 from app.schemas.slide_post import SlidePostDraft, SlideRef
+from app.services.slide_post_agents import composer_agent
 from app.services.slide_post_ai_prepared import prepared_context as _prepared_context
 
 log = structlog.get_logger()
@@ -120,7 +120,7 @@ async def propose_slide_post_draft(
 
         async def invoke():
             return await asyncio.to_thread(
-                SlidePostComposerAgent(default_client()).run,
+                composer_agent(default_client(), agent_input).run,
                 agent_input,
                 ctx=run_context,
             )

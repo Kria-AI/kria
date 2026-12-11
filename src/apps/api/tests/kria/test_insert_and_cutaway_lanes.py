@@ -113,11 +113,12 @@ TAIL_OPEN_INSERT = "exists only as `insert_clips`"
 # reproduces the values before it: 5df476e6 / 6e96cdb6 / 3ffcb200 / f40fa3c9.
 # KRI-1651: removing the new six-line per-photo/overlay duration paragraph restores all four
 # previous digests; the insert/cutaway lane gates are unchanged.
+# Removing the new story and event guidance reproduces the previous prompt digest(s).
 MAIN_PROMPT_SHA = {
-    "neither": "cb5a53eefd0ddb48db215362d14ed746ef2d92a87a162ca982c58aa34b33073b",
-    (True, True): "a90ba7546a158301aaf5bbd87b95825155d52e5f84a26c48cec79aa6234e6fae",
-    (True, False): "07a83215f7783d6b464bd95d7f96714ab685029f2b0b23411b09954e48a6da23",
-    (False, True): "10bfb26bd2065dda1663247d9be9406e8a9e0da32b243ad170d12b7d7acbe474",
+    "neither": "cf16e3da93216143f153393788767e639007b21aacb664d3be5e2ef9ad6c7895",
+    (True, True): "25cb4850e4c330e4b4308779572524f46921bb7cdb9fa444d911c31363668d13",
+    (True, False): "8b1125af3b52e40a46a5d7215a1d18d48222e8acfdc7e6d86a2ee1e6efe2c20c",
+    (False, True): "d8565c2993abfe83d1a1daa73d59600ffe19e99e1296ed198a089a06ad9f45bf",
 }
 MAIN_NOTE_SHA = {
     ask_refusals.CAPABILITY_MENTION: (

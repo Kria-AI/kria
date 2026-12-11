@@ -39,6 +39,9 @@ the cloud burn carries no mark and never calls this module.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -287,6 +290,7 @@ class PhoneCaptionLook:
     # It wins over ``animation_phases`` (the appearance default) and keeps the karaoke
     # sweep. None keeps today's fade-in / karaoke timing.
     default_animation_phases: dict | None = None
+    mixed_rhythm: bool = False
     line_overrides: dict | None = None
     # Qendresa item 12 (the caption shape). ``box_color`` draws every caption in a rounded box of
     # that colour (never karaoke: the device paints a karaoke layer's box once per word).
@@ -512,6 +516,7 @@ def caption_look_from_variant(variant: dict) -> PhoneCaptionLook:
         single_word=_single_word_enabled(variant),
         default_animation_phases=_phases_or_none(variant.get("caption_animation_phases")),
         line_overrides=editor_style.get("line_overrides"),
+        mixed_rhythm=editor_style.get("rhythm") in ("alternating", "steady", "frequent"),
         frame_budget_frac=_frame_budget_or_none(variant.get("caption_frame_budget_frac")),
         **_caption_shape_fields(variant),
         **_caption_translation_fields(variant),
@@ -687,7 +692,9 @@ def compile_caption_layers(
         highlight sweeping word-by-word (`KaraokeContent`); a cue WITHOUT
         word timings falls back to the same ``"fade-in"`` sentence layer
         ``style="sentence"`` would have produced, rather than dropping the
-        cue or raising.
+        cue or raising. One word at a time (``look.single_word`` with an explicit
+        highlight) never shows a whole sentence: a cue without usable timings
+        spreads its own words across it (`_single_word_timed`, KRI-1777).
 
     ``look`` (optional, `PhoneCaptionLook`, KRI-216) carries every
     caption-appearance override (font/size/color/outline/position/shadow/
@@ -750,7 +757,7 @@ def compile_caption_layers(
     from app.services.phone_rollout import caption_row_budget_enabled
 
     if (
-        single_line
+        (single_line or (resolved_look.mixed_rhythm and one_row_caption_pieces()))
         and caption_row_budget_enabled()
         and not (
             resolved_look.single_word
@@ -758,7 +765,9 @@ def compile_caption_layers(
             and resolved_look.highlight_spoken_word is not None
         )
     ):
-        prepared = _fit_single_line_cues(prepared, resolved_look, canvas=canvas)
+        # KRI-1778: the saved video groups a cue as the app build that previews it does.
+        fit = _fit_single_line_cues if one_row_caption_pieces() else _fit_kri1570_single_line_cues
+        prepared = fit(prepared, resolved_look, canvas=canvas)
     if len(prepared) > MAX_CAPTION_LAYERS:
         raise UnsupportedPhonePlan(
             f"{len(prepared)} caption cues would exceed the phone recipe's "
@@ -784,6 +793,8 @@ def compile_caption_layers(
 
         animate = caption_animation_renderable()
         for index, cue in enumerate(prepared):
+            if one_word_at_a_time:
+                cue = _single_word_timed(cue)
             overlay = _base_overlay(cue, resolved_look)
             if cue.get("_single_line_size") is not None:
                 overlay["text_size_px"] = cue["_single_line_size"]
@@ -832,7 +843,7 @@ def compile_caption_layers(
                         layers.extend(group.layers)
                         overlays.extend(group.overlays)
                         continue
-                    # A word that cannot stay on one line: this cue is today's full-line karaoke.
+                    # Not one word left to show (or a word that is not one run): full-line karaoke.
             elif phases is not None:
                 # Same rule as authored text (`build_overlays_from_text_elements`): explicit
                 # phases replace the single-effect schedule.
@@ -896,6 +907,27 @@ def compile_caption_layers(
         )
         # The spoken captions keep their room; translated lines past the layer cap are dropped.
         resolved = [*resolved, *translated[: max(0, MAX_CAPTION_LAYERS - len(resolved))]]
+    if (
+        translation is None
+        and style != "word"
+        and not resolved_look.highlight_spoken_word
+        and resolved_look.line_overrides
+        and len(prepared) == len(resolved)
+    ):
+        from app.pipeline.scattered_captions import hold_ends
+
+        hidden = {c.get("id") for c in cues if c.get("hidden_spans")}
+        for index, end in hold_ends(
+            prepared,
+            resolved_look.line_overrides,
+            hidden,
+            look=resolved_look,
+            canvas=canvas,
+            ordinary_y=resolved_look.position_y_frac
+            if resolved_look.mixed_rhythm and one_row_caption_pieces()
+            else None,
+        ).items():
+            resolved[index] = resolved[index].model_copy(update={"end": end})
     remember_caption_bounds(resolved, canvas=canvas)
     return resolved
 
@@ -1232,24 +1264,17 @@ def _compile_single_word_cue(
 
     Every word goes through the same karaoke layout the full line uses, with a single
     word, so it carries the line's font, size, tracking, stroke and shadow and sits
-    centred (or anchored) on its own line at the caption anchor. Returns None when a
-    word is wider than the caption frame (it would wrap): the caller sends that cue as
-    full-line karaoke instead.
+    centred (or anchored) on its own line at the caption anchor. A word wider than the
+    caption box is fitted on its own (`_single_word_px`, KRI-1777): the cue stays one
+    word at a time whatever the font, size or box width. ``word_timings`` hold one
+    whitespace-free word each (`_single_word_timed`). Returns None when no word is left
+    to show (every word starts too late in the cue) or a word does not lay out as one
+    run; the caller then sends the cue as full-line karaoke.
     """
     from app.pipeline import text_overlay_skia as cloud
     from app.pipeline.portable_text_layout import compile_text_overlay
 
     resolved = cloud._resolve_typeface_for_overlay(overlay)
-    size = cloud._resolve_font_size_px(overlay)
-    font = _caption_font(resolved.typeface, size)
-    spacing = cloud._overlay_letter_spacing_px(overlay, size)
-    max_width = cloud._overlay_max_width_px(overlay, canvas)
-    if any(
-        any(char.isspace() for char in entry["text"])
-        or cloud._measure_line(font, entry["text"], spacing) > max_width
-        for entry in word_timings
-    ):
-        return None
 
     # Non-decreasing starts that each leave the word a frame on screen; a word the
     # overlap pushed past the cue's end is dropped (it would never show).
@@ -1274,6 +1299,9 @@ def _compile_single_word_cue(
             **overlay,
             "word_timings": [{"text": entry["text"], "start_s": 0.0, "end_s": 1.0}],
         }
+        fitted = _single_word_px(word_overlay, entry["text"], resolved.typeface, canvas=canvas)
+        if fitted is not None:
+            word_overlay["text_size_px"] = fitted
         layer, _font = compile_text_overlay(
             word_overlay, layer_id=f"{layer_id}-word-{number}", canvas=canvas
         )
@@ -1290,6 +1318,73 @@ def _compile_single_word_cue(
         starts=starts,
         end=end,
     )
+
+
+def _single_word_px(
+    overlay: dict[str, Any], word: str, typeface: Any, *, canvas: Any
+) -> int | None:
+    """The size a one-word-at-a-time word draws at when it is wider than the caption box.
+
+    KRI-1777: the same rule as iOS `AuthoredTextLayout.compileSingleWords`. Only the
+    over-wide word shrinks, to the largest whole pixel size at which it fits the box and
+    the frame's room at the anchor (`text_fit.authored_safe_width`), never below
+    ``min(size, 24)``; at that floor it overflows whole. A larger caption size therefore
+    never draws that word smaller. None: it fits the box at the caption's own size, which
+    stays.
+    """
+    from app.pipeline import text_overlay_skia as cloud
+    from app.pipeline.portable_text_layout import needs_text_shaping
+    from app.pipeline.text_fit import authored_safe_width
+
+    shaped = needs_text_shaping(word)
+
+    def width(px: int) -> float:
+        # Linear (unhinted) advances: CoreText measures a word that way, and so does Skia
+        # on macOS. FreeType on the Linux workers otherwise rounds each glyph's advance to
+        # a whole pixel, so a 24-letter word measured ~2 px wider there and fitted 1 px
+        # smaller than the iPhone preview (Anybody 27 vs 26 px at a 540 px box).
+        font = _caption_font(typeface, px)
+        font.setLinearMetrics(True)
+        spacing = cloud._overlay_letter_spacing_px(overlay, px)
+        return cloud._measure_line(font, word, spacing, shape_text=shaped)
+
+    size = cloud._resolve_font_size_px(overlay)
+    box = cloud._overlay_max_width_px(overlay, canvas)
+    if width(size) <= box:
+        return None
+    room = min(
+        box,
+        authored_safe_width(
+            canvas.width, overlay.get("position_x_frac"), cloud._resolve_text_anchor(overlay)
+        ),
+    )
+    low, high = min(size, cloud._MIN_FONT_SIZE), size - 1
+    while low < high:
+        mid = (low + high + 1) // 2
+        if width(mid) <= room:
+            low = mid
+        else:
+            high = mid - 1
+    return low
+
+
+def _single_word_timed(cue: dict) -> dict:
+    """``cue`` with word timings a one-word-at-a-time caption can show (KRI-1777).
+
+    A cue with no word timings, or a timed "word" holding a space (a caption fix that
+    turned one heard word into two), used to burn as the whole sentence. Its own words
+    are spread evenly across it instead, exactly as the iOS editor preview times a cue
+    whose words do not match its text (`NativeEditorRenderCompiler`, `_words_spelling`).
+    """
+    words = cue.get("words") or []
+    if words and not any(
+        any(char.isspace() for char in str(word.get("text", "")).strip()) for word in words
+    ):
+        return cue
+    return {
+        **cue,
+        "words": _words_spelling(cue["text"], [], start_s=cue["start_s"], end_s=cue["end_s"]),
+    }
 
 
 def _merge_single_word_cues(
@@ -1970,8 +2065,255 @@ def caption_font_assets(layers: list[PortableTextLayer]) -> dict[str, RenderAsse
     return assets
 
 
+# --- Which one-row rule (KRI-1778) ---------------------------------------------
+#
+# The iPhone editor previews a Talking caption with its own copy of the one-row rule
+# (`NativeEditorRenderCompiler.captionParts`). A build from before KRI-1778 previews the
+# KRI-1570 rule (words grouped at 44 px, then the whole cue shrunk to fit), so the saved video
+# keeps that rule for it, byte for byte (`_fit_kri1570_single_line_cues`). A build that declares
+# `CAPTION_PIECES_PROTOCOL` and names `captionPieces` previews `single_line_pieces` and gets
+# them (Tadic, #prs 2026-12-07). The build is the one this compile is for: a worker acting for
+# an app build binds it with `caption_preview_build` (the first Talking plan: the approving
+# build stamped on the Job; a chat edit: the approving build on its approval), and an HTTP
+# request is the calling build (`X-Kria-Client-Protocol` / `X-Kria-Client-Features`). No build
+# (scripts, other workers, the web): the KRI-1570 rule, as before.
+
+_CAPTION_PREVIEW_BUILD: ContextVar[tuple[int | None, frozenset[str]] | None] = ContextVar(
+    "kria_caption_preview_build", default=None
+)
+
+
+@contextmanager
+def caption_preview_build(protocol: int | None, features: object = ()) -> Iterator[None]:
+    """Group one-row captions, inside this block, for the app build ``protocol`` that names
+    ``features`` (a stored list or the header's comma-separated value)."""
+    from app.services.client_protocol import parse_client_features
+
+    token = _CAPTION_PREVIEW_BUILD.set((protocol, parse_client_features(features)))
+    try:
+        yield
+    finally:
+        _CAPTION_PREVIEW_BUILD.reset(token)
+
+
+def caption_pieces_for(protocol: int | None, features: frozenset[str]) -> bool:
+    """Does the app build ``protocol`` naming ``features`` preview one-row caption pieces?"""
+    from app.services.client_protocol import CAPTION_PIECES_FEATURE, CAPTION_PIECES_PROTOCOL
+
+    return bool(
+        isinstance(protocol, int)
+        and not isinstance(protocol, bool)
+        and protocol >= CAPTION_PIECES_PROTOCOL
+        and CAPTION_PIECES_FEATURE in features
+    )
+
+
+def one_row_caption_pieces() -> bool:
+    """Does a one-row compile now use `single_line_pieces` (else the KRI-1570 rule)?"""
+    from app.services.client_protocol import (
+        current_client_features,
+        current_client_protocol,
+        in_http_request,
+    )
+
+    bound = _CAPTION_PREVIEW_BUILD.get()
+    if bound is not None:
+        return caption_pieces_for(*bound)
+    if in_http_request():
+        return caption_pieces_for(current_client_protocol(), current_client_features())
+    return False
+
+
+# KRI-1778: an automatic caption shown one row at a time keeps the creator's size. Only a single
+# word too wide for the box on its own is drawn smaller, never below this; a word still too wide
+# here is split between letters. Mirrored by the iOS `CaptionLineFit.minimumSize`.
+SINGLE_LINE_MIN_PX = 24.0
+
+
+@dataclass(frozen=True)
+class SingleLinePiece:
+    """One on-screen piece of a cue fitted to one row (KRI-1778).
+
+    ``start`` and ``end`` are places in the cue's words, ``(word index, share of that word's
+    letters before the place)``: a piece of whole words runs from ``(i, 0)`` to ``(j, 0)``, a
+    piece of one split word stays inside that word."""
+
+    text: str
+    size: float
+    start: tuple[int, float]
+    end: tuple[int, float]
+
+
+def single_line_pieces(
+    words: list[str], *, size: float, limit: float, width: Callable[[str, float], float]
+) -> list[SingleLinePiece]:
+    """The pieces an automatic caption cue is shown in, one after another, each on one row.
+
+    KRI-1778, the same rule as the iPhone preview's `CaptionLineFit.pieces`, step for step:
+      - words are grouped greedily while the group measures at most ``limit`` px at the
+        creator's ``size``; every such group is drawn at ``size``, never smaller;
+      - a word wider than ``limit`` on its own at ``size`` is shown alone at the largest size
+        that fits, found by the same shrink steps as every other one-row fit, never below
+        ``SINGLE_LINE_MIN_PX`` (or ``size`` when that is smaller); its neighbours keep ``size``;
+      - a word still too wide at that floor is split between grapheme clusters into pieces that
+        fit at the floor (`text_fit.break_wide_run`), so nothing runs off the frame or is lost.
+
+    ``width(text, size)`` measures one row of ``text`` in the caption's font and spacing.
+    """
+    import math
+
+    import regex
+
+    from app.pipeline.text_fit import break_wide_run
+
+    pieces: list[SingleLinePiece] = []
+    current: list[int] = []
+
+    def flush() -> None:
+        if current:
+            text = " ".join(words[i] for i in current)
+            pieces.append(SingleLinePiece(text, size, (current[0], 0.0), (current[-1] + 1, 0.0)))
+            current.clear()
+
+    smallest = min(size, SINGLE_LINE_MIN_PX)
+    for index, word in enumerate(words):
+        if width(word, size) > limit:
+            flush()
+            fitted = size
+            measured = width(word, fitted)
+            while fitted > smallest and measured > limit:
+                fitted = max(smallest, min(fitted - 1, math.floor(fitted * limit / measured)))
+                measured = width(word, fitted)
+            if measured <= limit:
+                pieces.append(SingleLinePiece(word, fitted, (index, 0.0), (index + 1, 0.0)))
+                continue
+            total = len(regex.findall(r"\X", word))
+            before = 0
+            for fragment in break_wide_run(word, lambda part: width(part, smallest), limit):
+                count = len(regex.findall(r"\X", fragment))
+                last = before + count >= total
+                end = (index + 1, 0.0) if last else (index, (before + count) / total)
+                pieces.append(SingleLinePiece(fragment, smallest, (index, before / total), end))
+                before += count
+            continue
+        if current and width(" ".join([*(words[i] for i in current), word]), size) > limit:
+            flush()
+        current.append(index)
+    flush()
+    return pieces
+
+
 def _fit_single_line_cues(cues: list[dict], look: PhoneCaptionLook, *, canvas: Any) -> list[dict]:
-    """Fit each spoken cue to one row; split long ones on their word times."""
+    """Show each spoken cue one row at a time: `single_line_pieces`, timed on the cue's words.
+
+    The box is the creator's caption width, kept inside the frame (`text_fit.authored_safe_width`,
+    the room from the anchor to the frame edge) and clear of the Kria mark. A piece starts when its
+    first word is spoken (a piece of one split word, at its share of that word's time); without
+    word times, or with times out of order, the cue's time is shared out by word.
+    """
+    from app.pipeline import text_overlay_skia as cloud
+    from app.pipeline.text_fit import authored_safe_width
+
+    result: list[dict] = []
+    for cue in cues:
+        overlay = _base_overlay(cue, look)
+        typeface = cloud._resolve_typeface_for_overlay(overlay).typeface
+        words = str(cue["text"]).split()
+        if not words:
+            result.append(cue)
+            continue
+        requested = float(overlay["text_size_px"])
+        stroke = float(overlay.get("outline_px") or 0)
+        anchor_x = float(overlay.get("position_x_frac", 0.5)) * canvas.width
+        width_limit = cloud._overlay_max_width_px(overlay, canvas)
+        mark = watermark_keepout_rect(canvas.width, canvas.height)
+        anchor_y = float(overlay.get("position_y_frac", 0.5)) * canvas.height
+        if anchor_y + requested >= mark[1] and anchor_y - requested <= mark[3]:
+            left = mark[2] + 2 * stroke
+            minimum_width = canvas.width * 0.2
+            if look.text_anchor == "left":
+                anchor_x = min(max(anchor_x, left), canvas.width * 0.97 - minimum_width)
+                width_limit = min(width_limit, canvas.width * 0.97 - anchor_x)
+            elif look.text_anchor == "right":
+                anchor_x = max(anchor_x, left + minimum_width)
+                width_limit = min(width_limit, anchor_x - left)
+            else:
+                anchor_x = max(anchor_x, left + minimum_width / 2)
+                width_limit = min(width_limit, 2 * (anchor_x - left))
+        room = authored_safe_width(canvas.width, anchor_x / canvas.width, look.text_anchor)
+        width_limit = min(width_limit, room)
+        width_limit = max(1.0, width_limit - 2 * stroke)
+        shaped = cloud._auto_shape(typeface, cue["text"], bool(overlay.get("shape_text")))
+        measured: dict[tuple[str, float], float] = {}
+
+        def width(text: str, size: float) -> float:
+            key = (text, size)
+            if key not in measured:
+                font = _caption_font(typeface, size)
+                measured[key] = cloud._measure_line(
+                    font, text, cloud._overlay_letter_spacing_px(overlay, size), shape_text=shaped
+                )
+            return measured[key]
+
+        pieces = single_line_pieces(words, size=requested, limit=width_limit, width=width)
+        word_rows = cue.get("words") or []
+        timed = len(word_rows) == len(words) and all(
+            str(row.get("text") or "").strip() == word
+            for row, word in zip(word_rows, words, strict=True)
+        )
+        start, end = float(cue["start_s"]), float(cue["end_s"])
+
+        def at(place: tuple[int, float], timed: bool) -> float:
+            index, share = place
+            if index >= len(words):
+                return end
+            if timed:
+                begin = _finite(word_rows[index].get("start_s"), start)
+                finish = _finite(word_rows[index].get("end_s"), begin)
+            else:
+                begin = start + (end - start) * index / len(words)
+                finish = start + (end - start) * (index + 1) / len(words)
+            return begin + (finish - begin) * share
+
+        bounds = [start, *(at(piece.start, timed) for piece in pieces[1:]), end]
+        if timed and any(a >= b for a, b in zip(bounds, bounds[1:], strict=False)):
+            timed = False
+            bounds = [start, *(at(piece.start, False) for piece in pieces[1:]), end]
+        for number, piece in enumerate(pieces):
+            piece_start, piece_end = bounds[number], bounds[number + 1]
+            entry = {
+                **cue,
+                "text": piece.text,
+                "start_s": piece_start,
+                "end_s": piece_end,
+                "_single_line_size": piece.size,
+                "_single_line_width": (width_limit + 2 * stroke) / canvas.width,
+                "_single_line_x": anchor_x / canvas.width,
+                "_single_line_continuation": number > 0,
+                "_single_line_has_next": number + 1 < len(pieces),
+            }
+            whole_words = piece.start[1] == 0 and piece.end[1] == 0
+            if timed and whole_words:
+                entry["words"] = word_rows[piece.start[0] : piece.end[0]]
+            elif len(pieces) > 1 and word_rows:
+                shown = piece.text.split()
+                entry["words"] = [
+                    {
+                        "text": word,
+                        "start_s": piece_start + (piece_end - piece_start) * index / len(shown),
+                        "end_s": piece_start + (piece_end - piece_start) * (index + 1) / len(shown),
+                    }
+                    for index, word in enumerate(shown)
+                ]
+            result.append(entry)
+    return result
+
+
+def _fit_kri1570_single_line_cues(
+    cues: list[dict], look: PhoneCaptionLook, *, canvas: Any
+) -> list[dict]:
+    """KRI-1570, kept byte for byte for app builds before KRI-1778 (`one_row_caption_pieces`):
+    fit each spoken cue to one row; split long ones on their word times."""
     import math
 
     from app.pipeline import text_overlay_skia as cloud

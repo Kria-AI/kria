@@ -88,8 +88,8 @@ class Planner:
         self.entered = threading.Event()
         self.release: threading.Event | None = None
 
-    def __call__(self, db, *, owner_id, item_id, body, ctx, locale=None, max_overlays):  # noqa: ANN001, ANN204
-        self.calls.append({"mode": body.mode, "prompt": body.prompt})
+    def __call__(self, db, *, owner_id, item_id, body, ctx, locale=None, max_overlays, photos):  # noqa: ANN001, ANN204
+        self.calls.append({"mode": body.mode, "prompt": body.prompt, "photos": photos})
         self.entered.set()
         if self.release is not None:
             assert self.release.wait(10), "the test never released the planner"
@@ -100,7 +100,7 @@ class Planner:
                 prompt=f"prompt {n}",
                 start_s=n,
                 end_s=n + 2,
-                evidence=[{"kind": "speech", "reference_id": f"speech-{n}"}],
+                evidence=[{"kind": "speech", "reference_id": f"speech-{n}", "quote": f"line {n}"}],
             )
             for n in range(3)
         ]
@@ -134,7 +134,8 @@ class Generator:
         self.stall_first: set[str] = set()
         self._stalled: set[uuid.UUID] = set()
 
-    def __call__(self, *, owner_id, item_id, prompt, event_id):  # noqa: ANN001, ANN204
+    def __call__(self, *, owner_id, item_id, prompt, event_id, spoken_anchor=None):  # noqa: ANN001, ANN204
+        assert spoken_anchor == prompt.replace("prompt ", "line ")
         self.calls.append({"prompt": prompt, "event_id": event_id})
         if event_id not in self.made:
             if prompt in self.unknown:
@@ -407,7 +408,9 @@ async def test_f3_describe_them_hands_the_planner_the_creators_own_rows(seeded, 
     await _ask(seeded, set_id)
     await _compose(seeded, set_id, mode="prompt", prompts=["a red scooter", "  a blue bike  "])
     await _plan(seeded, set_id)
-    assert planner.calls == [{"mode": "prompt", "prompt": "a red scooter\na blue bike"}]
+    assert planner.calls == [
+        {"mode": "prompt", "prompt": "a red scooter\na blue bike", "photos": False}
+    ], "chat sets never carry real-photo subjects (their stored plans forbid extra keys)"
     compose = _events(seeded, set_id=set_id)[1].payload
     assert compose["prompts"] == ["a red scooter", "a blue bike"]
 

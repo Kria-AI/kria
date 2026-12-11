@@ -137,6 +137,7 @@ from app.services.creator_execution_contract import requests_guided_voiceover
 from app.services.creator_render_projection import build_creator_render_projection
 from app.services.creator_sessions import CREATOR_VISIBLE_ASSET_STATES, reconcile_render_state
 from app.services.device_render import variant_delivery_phase
+from app.services.generated_scenes import scene_alpha_client_supported
 from app.services.generative_upload_paths import DIRECT_VOICEOVER_PREFIX
 from app.services.guided_speech_cleanup import DISABLED_MESSAGE as CLEANUP_DISABLED_MESSAGE
 from app.services.guided_speech_cleanup import guided_voiceover_cleanup_available
@@ -444,6 +445,7 @@ class CreationCapabilitiesOut(BaseModel):
     # KRI-647: pasted image stickers on slides. True only with the flag on AND a build declaring
     # X-Kria-Client-Protocol >= slide_post_sticker_min_client_protocol (a save carrying stickers
     # from an older build gets 426, unlike drawings).
+    slide_post_layouts: bool = False
     slide_post_stickers: bool = False
     # KRI-1138: tilt a slide's photo or video. True only with MEDIA_TILT_ENABLED on AND a build
     # declaring X-Kria-Client-Protocol >= media_tilt_min_client_protocol (28).
@@ -504,6 +506,7 @@ class CreationCapabilitiesOut(BaseModel):
     overlay_sets: bool = False
     # KRI-1709: scene ideas are proposed, picked and made in the chat (`scene_set` events).
     scene_sets: bool = False
+    scene_previews: bool = False
     # KRI-443: plan_block events follow Create and cancel-render is available.
     live_plan_review_enabled: bool = False
     # KRI-439: 2 = structured payloads, GET /plan, scoped turns and undo; 1 = the feed only.
@@ -4552,6 +4555,8 @@ async def capabilities(
             and client_protocol is not None
             and client_protocol >= settings.slide_post_drawing_min_client_protocol
         ),
+        "slide_post_layouts": native_client
+        and settings.editorial_layouts_for(user.id, client_protocol),
         "slide_post_stickers": bool(
             settings.slide_post_stickers_enabled
             and client_protocol is not None
@@ -4662,6 +4667,8 @@ async def capabilities(
         ),
         "overlay_sets": overlay_set.capability(user.id, native_client, client_protocol),
         "scene_sets": scene_set.capability(user.id, native_client, client_protocol),
+        "scene_previews": scene_set.capability(user.id, native_client, client_protocol)
+        and scene_alpha_client_supported(),
         "live_plan_review_enabled": bool(settings.live_plan_review_enabled),
         "live_plan_review_version": CONTRACT_VERSION if settings.live_plan_review_enabled else 1,
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),

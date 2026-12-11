@@ -30,12 +30,16 @@ SPEAKER_SECTIONS_FEATURE = "speakerSections"
 # KRI-1709: a build at `scene_set_min_client_protocol` that has no scene card would show nothing
 # for a `scene_set` event, so scene routes and events are for a build that names the card here.
 SCENE_SETS_FEATURE = "sceneSets"
+SCENE_ALPHA_FEATURE = "sceneAlpha"
 # KRI-1715: a build that locks a scene playing as its own part of the video (a `segment` row) and
 # previews the take paused for it.
 SCENE_SEGMENTS_FEATURE = "sceneSegments"
 # KRI-1717: a build that shows a generated scene as a clip of a Montage at its own length, muted
 # and locked like a segment row.
 SCENE_CLIPS_FEATURE = "sceneClips"
+# KRI-1778 (Tadic, #prs 2026-12-07): a build whose editor previews a Talking caption in one-row
+# pieces at the creator's size (`CaptionLineFit`), so the server may save the same pieces.
+CAPTION_PIECES_FEATURE = "captionPieces"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26
@@ -186,6 +190,17 @@ SCENE_SEGMENTS_PROTOCOL = 69
 # KRI-1746: the first build that accepts an editor overlay plan of up to 20 rows. Older builds
 # refuse a whole plan of more than six, so they are still planned at most six.
 DENSE_OVERLAY_PLAN_PROTOCOL = 70
+
+PHOTO_OVERLAYS_PROTOCOL = 71
+
+SCENE_ALPHA_PROTOCOL = 72
+
+EDITORIAL_LAYOUTS_PROTOCOL = 73
+
+# KRI-1778: the first build whose editor previews Talking captions in one-row pieces at the
+# creator's size. Older builds preview the KRI-1570 rule (a whole cue shrunk to fit), so the
+# server keeps that rule for them (`phone_captions.one_row_caption_pieces`).
+CAPTION_PIECES_PROTOCOL = 74
 
 
 def caption_style_scope_supported() -> bool:

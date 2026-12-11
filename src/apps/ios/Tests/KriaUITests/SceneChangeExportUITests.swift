@@ -32,6 +32,7 @@ final class SceneChangeExportUITests: XCTestCase {
         let end: Double
         let words: [(key: String, text: String)]
         let prompt: String
+        let promptReference: String
     }
 
     override func setUp() { continueAfterFailure = false }
@@ -46,7 +47,8 @@ final class SceneChangeExportUITests: XCTestCase {
         let edits = try XCTUnwrap(fixture["edits"] as? [[String: Any]])
         return Plan(directory: directory, start: try XCTUnwrap(plan["start_s"] as? Double), end: try XCTUnwrap(plan["end_s"] as? Double),
                     words: edits.map { ($0["key"] as? String ?? "", $0["text"] as? String ?? "") },
-                    prompt: try XCTUnwrap(fixture["prompt"] as? String))
+                    prompt: try XCTUnwrap(fixture["prompt"] as? String),
+                    promptReference: plan["transparent"] as? Bool == true ? "prompt-reference.mp4" : "scene-prompt.mp4")
     }
 
     func testAChangedSceneIsExportedInItsWindowAndANewPromptReplacesItThere() throws {
@@ -220,6 +222,10 @@ final class SceneChangeExportUITests: XCTestCase {
         XCTAssertTrue(waitFor(open, "enabled == true", timeout: 20))
         open.tap()
         XCTAssertTrue(element(app, "native-editor-preview").waitForExistence(timeout: 60), "Open lands in the editor")
+        XCTAssertTrue(element(app, "native-editor-scene-changes").waitForExistence(timeout: 15), "Open selects the placed scene")
+        XCTAssertFalse(app.buttons["visuals-scene-add"].exists, "A placed scene should not be added twice")
+        shot(app, "chat-scene-selected")
+        app.buttons["native-editor-visuals-done"].tap()
     }
 
     /// Save to Photos from the editor's export menu; the stub's evidence hook copies the file and the route it took.
@@ -317,7 +323,7 @@ final class SceneChangeExportUITests: XCTestCase {
         let file = { (name: String) in plan.directory.appendingPathComponent(name) }
         let frameS = 1.0 / 30
         var report: [String: Double] = [:]
-        for (name, export, scene) in [("words", words, "scene-words.mp4"), ("prompt", prompt, "scene-prompt.mp4")] {
+        for (name, export, scene) in [("words", words, "scene-words.mp4"), ("prompt", prompt, plan.promptReference)] {
             for (edge, t) in [("inside-start", plan.start + 2 * frameS), ("inside-end", plan.end - 2 * frameS)] {
                 report["\(name)-\(edge)-vs-scene"] = Self.distance(try frame(export, at: t), try frame(file(scene), at: t - plan.start)).mean
             }
@@ -329,7 +335,7 @@ final class SceneChangeExportUITests: XCTestCase {
         let wordsMid = try frame(words, at: mid), promptMid = try frame(prompt, at: mid)
         let newWords = try frame(file("scene-words.mp4"), at: mid - plan.start)
         let oldWords = try frame(file("scene-before.mp4"), at: mid - plan.start)
-        let design = try frame(file("scene-prompt.mp4"), at: mid - plan.start)
+        let design = try frame(file(plan.promptReference), at: mid - plan.start)
         let changed: (Int) -> Bool = { i in
             max(abs(Int(newWords[i]) - Int(oldWords[i])), abs(Int(newWords[i + 1]) - Int(oldWords[i + 1])),
                 abs(Int(newWords[i + 2]) - Int(oldWords[i + 2]))) > 40

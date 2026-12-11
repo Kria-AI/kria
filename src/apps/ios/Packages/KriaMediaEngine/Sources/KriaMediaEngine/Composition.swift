@@ -170,9 +170,8 @@ public struct PreviewComposition: @unchecked Sendable {
                 let stillImage = imageSource.flatMap { source in
                     CGImageSourceGetCount(source) > 0 ? CGImageSourceCreateImageAtIndex(source, 0, nil) : nil
                 }
-                let videoSource: AVAssetTrack?
-                if stillImage == nil { videoSource = try await asset.loadTracks(withMediaType: .video).first }
-                else { videoSource = nil }
+                let videoTracks = stillImage == nil ? try await asset.loadTracks(withMediaType: .video) : []
+                let videoSource = videoTracks.first
                 if let policy = clip.speakerFrameOverride, policy.mode != .inherit, videoSource == nil {
                     // Original manifest receipts can name uploaded photos. Framing a person
                     // requires an actual video stream, not only a video timeline track.
@@ -189,6 +188,24 @@ public struct PreviewComposition: @unchecked Sendable {
                         guard let created = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw MediaEngineError.exportUnavailable }
                         track = created
                         reusableVideoTracks.append((created, end))
+                    }
+                    var maskTrack: AVMutableCompositionTrack?
+                    if clip.visualPlacement?.sceneAlpha == true || clip.overlayPreserveAlpha == true && videoTracks.count == 2 {
+                        guard videoTracks.count == 2 else { throw MediaEngineError.missingAsset(clip.sourceAssetID) }
+                        guard let mask = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+                            throw MediaEngineError.exportUnavailable
+                        }
+                        maskTrack = mask
+                    }
+                    // Use the same source ranges and rounding for both tracks, including held frames.
+                    func insert(_ range: CMTimeRange, at start: CMTime, duration: CMTime) throws {
+                        let original = CMTimeRange(start: start, duration: range.duration)
+                        try track.insertTimeRange(range, of: source, at: start)
+                        track.scaleTimeRange(original, toDuration: duration)
+                        if let maskTrack {
+                            try maskTrack.insertTimeRange(range, of: videoTracks[1], at: start)
+                            maskTrack.scaleTimeRange(original, toDuration: duration)
+                        }
                     }
                     // The recipe's sourceDuration can claim a hair more
                     // material than the source track actually has decodable
@@ -231,16 +248,14 @@ public struct PreviewComposition: @unchecked Sendable {
                     var movingAt = time(clip.timelineStart)
                     if time(headHold) > .zero {
                         let head = CMTimeRange(start: time(movingStart), duration: time(min(sourceFrame, effectiveSourceDuration > 0 ? effectiveSourceDuration : sourceFrame)))
-                        try track.insertTimeRange(head, of: source, at: movingAt)
-                        track.scaleTimeRange(CMTimeRange(start: movingAt, duration: head.duration), toDuration: time(headHold))
+                        try insert(head, at: movingAt, duration: time(headHold))
                         // Anchor on what the track actually holds, like the tail below.
                         movingAt = track.timeRange.end
                     }
                     let sourceRange = CMTimeRange(start: time(movingStart), duration: time(effectiveSourceDuration))
                     let movingDuration = effectiveSourceDuration / clip.rate
                     if sourceRange.duration > .zero {
-                        try track.insertTimeRange(sourceRange, of: source, at: movingAt)
-                        track.scaleTimeRange(CMTimeRange(start: movingAt, duration: sourceRange.duration), toDuration: time(movingDuration))
+                        try insert(sourceRange, at: movingAt, duration: time(movingDuration))
                     }
                     // The layer's own end must match what was actually
                     // inserted, not the idealized `end` used for track-reuse
@@ -276,8 +291,7 @@ public struct PreviewComposition: @unchecked Sendable {
                         // surfacing as "one of the clips in this video is
                         // missing" only for clips using a held last frame.
                         let tailStart = track.timeRange.end
-                        try track.insertTimeRange(tail, of: source, at: tailStart)
-                        track.scaleTimeRange(CMTimeRange(start: tailStart, duration: tail.duration), toDuration: time(hold))
+                        try insert(tail, at: tailStart, duration: time(hold))
                         layerEnd = tailStart.seconds + hold
                     }
                     if clip.splitScreen != nil { layerEnd = min(layerEnd, end) }
@@ -320,6 +334,7 @@ public struct PreviewComposition: @unchecked Sendable {
                             overlayAboveText: clip.overlayAboveText == true, overlayPopIn: clip.overlayPopIn == true, overlayPreserveAlpha: clip.overlayPreserveAlpha,
                             overlayCenter: CGPoint(x: clipCanvas.width / 2 + clip.transform.positionX, y: clipCanvas.height / 2 - clip.transform.positionY),
                             visualPlacement: clip.visualPlacement, visualOrder: overlayOrders[clip.id] ?? clip.visualPlacement?.order ?? (recipeTrack.kind == .overlay ? 2000 : 0))
+                        layer.maskTrackID = maskTrack?.trackID
                         layer.panelViewport = placement.viewport
                         layer.postcard = placement.postcard
                         layer.sourceCrop = clip.sourceCrop

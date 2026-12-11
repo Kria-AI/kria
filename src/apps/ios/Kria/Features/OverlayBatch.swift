@@ -1,29 +1,62 @@
 import Foundation
 
-/// What the pick step offers for one plan, read from the plan, the edit and the pictures made so far. Text and
-/// library pictures need no making; a planned picture is a choice once it is made.
+/// What the creator has tapped in the pick step. Nothing is in it until they do.
+struct OverlaySelection: Equatable {
+    /// Rows picked as they are: a text, a library picture, a made AI picture, or a photo row's "AI picture" tile.
+    var rows: Set<String> = []
+    /// Row id to its picked real photos, in the order they were tapped.
+    var photos: [String: [OverlayPhoto]] = [:]
+
+    var hasPhotos: Bool { photos.values.contains { !$0.isEmpty } }
+
+    func contains(_ photo: OverlayPhoto, row: String) -> Bool { photos[row]?.contains { $0.id == photo.id } == true }
+
+    mutating func toggle(row: String) {
+        if rows.remove(row) == nil { rows.insert(row) }
+    }
+
+    mutating func toggle(_ photo: OverlayPhoto, row: String) {
+        var picked = photos[row] ?? []
+        if let index = picked.firstIndex(where: { $0.id == photo.id }) { picked.remove(at: index) } else { picked.append(photo) }
+        photos[row] = picked.isEmpty ? nil : picked
+    }
+}
+
+/// What the pick step offers for one plan, read from the plan, the edit, the pictures made so far and the pick.
+/// Text and library pictures need no making; a planned picture is a choice once it is made. A row about a named
+/// person or place offers real photos at once, and its AI picture is made only when its tile is picked.
 @MainActor struct OverlayChoices {
+    /// A row's pictures follow each other inside its window, each at least this long.
+    static let minimumPartS = 0.101
+
     /// Planned pictures still to make. Only those the edit has room for: a picture with no room is never paid for.
     let toMake: [OverlayProposal]
-    /// Rows that can be picked now, in plan order.
+    /// Rows that can be picked now, in plan order. Photo rows are not among them.
     let ready: [OverlayProposal]
+    /// Rows that offer real photos, in plan order.
+    let photoRows: [OverlayProposal]
     /// Visuals the edit can still hold.
     let room: Int
     /// Pictures past that room.
     let noRoom: Int
+    private let made: [String: String]
 
     /// `made` is row id to the asset id of its picture (`OverlayBatch.madePictures`).
-    init(plan: OverlayPlan, session: NativeEditorSession, made: [String: String]) {
+    init(plan: OverlayPlan, session: NativeEditorSession, made: [String: String], selection: OverlaySelection = .init()) {
         let duration = session.overlayBaseDuration
         let open = plan.overlays.filter { !session.containsOverlayProposal($0.id) && $0.isValid(duration: duration) }
         let pictures = open.filter { $0.kind != .text }
-        room = OverlayBatch.room(in: session)
+        let room = OverlayBatch.room(in: session)
+        self.room = room
+        self.made = made
         noRoom = max(0, pictures.count - room)
-        toMake = pictures.prefix(room).filter { $0.kind == .image && made[$0.id] == nil }
+        toMake = pictures.filter { !$0.offersPhotos || selection.rows.contains($0.id) }.prefix(room)
+            .filter { $0.kind == .image && made[$0.id] == nil }
+        photoRows = open.filter(\.offersPhotos)
         ready = open.filter {
             switch $0.kind {
             case .text: session.canEdit(.text)
-            case .image: made[$0.id] != nil
+            case .image: !$0.offersPhotos && made[$0.id] != nil
             case .libraryAsset: true
             }
         }
@@ -31,17 +64,93 @@ import Foundation
 
     func picked(_ ids: Set<String>) -> [OverlayProposal] { ready.filter { ids.contains($0.id) } }
 
-    /// Text takes no room; a picture can be added to the pick only while the edit can still hold it.
-    func canPick(_ row: OverlayProposal, picked ids: Set<String>) -> Bool {
-        ids.contains(row.id) || row.kind == .text || picked(ids).filter { $0.kind != .text }.count < room
+    /// Visuals the pick would add to the edit.
+    func pictureCount(_ selection: OverlaySelection) -> Int {
+        picked(selection.rows).filter { $0.kind != .text }.count
+            + photoRows.reduce(0) { $0 + pictureCount($1, selection) }
     }
 
-    /// "Select all": every text, and pictures in plan order up to the room left.
-    var allPick: Set<String> {
-        ready.reduce(into: []) { ids, row in
-            if canPick(row, picked: ids) { ids.insert(row.id) }
+    private func pictureCount(_ row: OverlayProposal, _ selection: OverlaySelection) -> Int {
+        (selection.photos[row.id]?.count ?? 0) + (selection.rows.contains(row.id) ? 1 : 0)
+    }
+
+    /// Things "Place" would put in the edit.
+    func count(_ selection: OverlaySelection) -> Int {
+        pictureCount(selection) + picked(selection.rows).filter { $0.kind == .text }.count
+    }
+
+    /// A picked AI picture of a photo row that is still to be made. Nothing is placed until it is.
+    func awaitsMaking(_ selection: OverlaySelection) -> Bool {
+        photoRows.contains { selection.rows.contains($0.id) && made[$0.id] == nil }
+    }
+
+    /// Text takes no room; a picture can be added to the pick only while the edit can still hold it.
+    func canPick(_ row: OverlayProposal, in selection: OverlaySelection) -> Bool {
+        if selection.rows.contains(row.id) || row.kind == .text { return true }
+        if row.offersPhotos { return hasSpace(for: row, selection) }
+        return pictureCount(selection) < room
+    }
+
+    func canPick(_ photo: OverlayPhoto, of row: OverlayProposal, in selection: OverlaySelection) -> Bool {
+        selection.contains(photo, row: row.id) || hasSpace(for: row, selection)
+    }
+
+    private func hasSpace(for row: OverlayProposal, _ selection: OverlaySelection) -> Bool {
+        pictureCount(selection) < room && pictureCount(row, selection) < max(1, Int((row.endS - row.startS) / Self.minimumPartS))
+    }
+
+    /// "Select all": every text, and pictures in plan order up to the room left. Never a real photo, nor anything
+    /// else of a named person's or place's row: those are picked one tap at a time.
+    func allPick(beside selection: OverlaySelection = .init()) -> Set<String> {
+        var kept = OverlaySelection(rows: selection.rows.intersection(photoRows.map(\.id)), photos: selection.photos)
+        return ready.reduce(into: []) { ids, row in
+            if canPick(row, in: kept) { ids.insert(row.id); kept.rows.insert(row.id) }
         }
     }
+
+    /// The pick as placements: plain rows as they are, and each photo row's pictures one after another across its
+    /// window, in the order the photos were tapped, then the AI picture. The first keeps the row's id.
+    func placements(_ selection: OverlaySelection, isTaken: (String) -> Bool) -> [OverlayPlacement] {
+        var placements = picked(selection.rows).map { OverlayPlacement(proposal: $0, source: .own) }
+        for row in photoRows {
+            var sources = (selection.photos[row.id] ?? []).map(OverlayPlacement.Source.photo)
+            if selection.rows.contains(row.id), let assetID = made[row.id] { sources.append(.made(assetID)) }
+            let length = (row.endS - row.startS) / Double(max(1, sources.count))
+            for (index, source) in sources.enumerated() {
+                var id = row.id
+                if index > 0 {
+                    let stable = row.partID(source.key).uuidString
+                    id = isTaken(stable) ? UUID().uuidString : stable
+                }
+                placements.append(.init(proposal: row.part(
+                    id: id, startS: row.startS + Double(index) * length,
+                    endS: index == sources.count - 1 ? row.endS : row.startS + Double(index + 1) * length), source: source))
+            }
+        }
+        return placements.sorted { $0.proposal.startS < $1.proposal.startS }
+    }
+}
+
+/// One thing the pick puts in the edit, and where its picture comes from.
+struct OverlayPlacement {
+    enum Source: Equatable {
+        /// The row's own text, library asset or made picture.
+        case own
+        case photo(OverlayPhoto)
+        /// A photo row's AI picture.
+        case made(String)
+
+        var key: String {
+            switch self {
+            case .own: "own"
+            case .photo(let photo): "photo/" + photo.id
+            case .made: "ai"
+            }
+        }
+    }
+
+    let proposal: OverlayProposal
+    let source: Source
 }
 
 /// A plan's pictures are made first (a few requests in flight, `RequestGate`) and nothing is placed. The creator
@@ -64,6 +173,68 @@ import Foundation
     }
 
     static func room(in session: NativeEditorSession) -> Int { max(0, 20 - session.document.visualBlocks.count) }
+
+    static let concurrentPhotos = 3
+
+    /// A picked photo brought into the item's Visuals.
+    struct ImportedPhoto: Sendable {
+        let assetID: String
+        let fellBackToCard: Bool
+    }
+
+    typealias ImportPhoto = @MainActor @Sendable (OverlayProposal, OverlayPhoto) async throws -> ImportedPhoto
+
+    /// Brings the picked photos into the item's Visuals, then places the whole pick as ONE undoable change, or
+    /// nothing. Returns how many cut-outs became cards. A photo already uploaded is found again on a retry.
+    static func place(_ placements: [OverlayPlacement], plan: OverlayPlan, session: NativeEditorSession, made: [String: String],
+                      importPhoto: @escaping ImportPhoto, prepare: Prepare? = nil) async throws -> Int {
+        // Checked before anything is downloaded or uploaded.
+        guard plan.baseGeneration == session.document.revision.baseGeneration,
+              try session.overlayDocumentFingerprint() == plan.documentFingerprint,
+              placements.filter({ $0.proposal.kind != .text }).count <= room(in: session) else { throw APIError.unsupported }
+        var made = made
+        for placement in placements {
+            if case .made(let assetID) = placement.source { made[placement.proposal.id] = assetID }
+        }
+        let photos = placements.compactMap { placement -> (OverlayProposal, OverlayPhoto)? in
+            if case .photo(let photo) = placement.source { (placement.proposal, photo) } else { nil }
+        }
+        let gate = RequestGate(limit: concurrentPhotos)
+        var imported = 0, fellBack = 0
+        await withTaskGroup(of: (String, ImportedPhoto?).self) { group in
+            for (row, photo) in photos {
+                group.addTask {
+                    await gate.enter()
+                    let result = try? await importPhoto(row, photo)
+                    await gate.leave()
+                    return (row.id, result)
+                }
+            }
+            for await (id, result) in group {
+                guard let result else { continue }
+                made[id] = result.assetID
+                imported += 1
+                if result.fellBackToCard { fellBack += 1 }
+            }
+        }
+        try Task.checkCancellation()
+        guard imported == photos.count else { throw PlaceError.notAdded(photos.count - imported) }
+        try await place(placements.map(\.proposal), plan: plan, session: session, made: made, prepare: prepare)
+        return fellBack
+    }
+
+    /// Downloads one photo, cuts it out when asked, and uploads it into the item's Visuals.
+    static func importPhoto(_ row: OverlayProposal, _ photo: OverlayPhoto, style: OverlayPhotoStyle, lifter: any SubjectLifting,
+                            session: NativeEditorSession, api: any KriaAPIClient) async throws -> ImportedPhoto {
+        guard let target = session.overlayPhotoUploadTarget, let subject = row.photoSubject else { throw APIError.unsupported }
+        let data = try await Perf.measureAsync("overlay.photo.download") { try await WikimediaPhotos.data(from: photo.photoURL) }
+        let file = try await Perf.measureAsync("overlay.photo.prepare") {
+            try await OverlayPhotoFile.make(data, subject: subject.name, style: style, lifter: lifter)
+        }
+        let assetID = try await OverlayPhotoUpload.upload(file, uploads: target.uploads, api: api,
+                                                          projectID: target.projectID, itemID: target.itemID)
+        return .init(assetID: assetID, fellBackToCard: file.fellBackToCard)
+    }
 
     /// Makes the picture of each of `rows` and reports each as it arrives. Changes nothing in the edit.
     /// Returns how many could not be made.
@@ -159,7 +330,7 @@ import Foundation
                 guard let recovery = draft.recovery else { throw APIError.invalidResponse }
                 operation = try await api.generateMedia(itemID: itemID, body: GeneratedMediaRequest(
                     clientEventID: recovery.clientEventID, capability: .image, prompt: row.prompt,
-                    transparentBackground: true, editableTitle: row.title))
+                    spokenAnchor: row.spokenQuote, transparentBackground: true, editableTitle: row.title))
             }
             draft.rememberOperation(operation)
             for _ in 0..<GeneratedOverlaySet.pollRounds where operation.shouldPoll {

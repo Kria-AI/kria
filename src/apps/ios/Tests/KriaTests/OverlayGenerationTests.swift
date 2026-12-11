@@ -274,11 +274,11 @@ final class OverlayBatchTests: XCTestCase {
         XCTAssertEqual(unmade.noRoom, 1)
 
         let made = OverlayChoices(plan: plan, session: session, made: [rows[0].id: "a", rows[1].id: "b"])
-        XCTAssertEqual(made.allPick, [rows[0].id, rows[2].id], "Select all stops at the room left; text takes none")
-        XCTAssertTrue(made.canPick(rows[1], picked: []))
-        XCTAssertFalse(made.canPick(rows[1], picked: [rows[0].id]))
-        XCTAssertTrue(made.canPick(rows[0], picked: [rows[0].id]), "a picked row can always be unpicked")
-        XCTAssertTrue(made.canPick(rows[2], picked: [rows[0].id]))
+        XCTAssertEqual(made.allPick(), [rows[0].id, rows[2].id], "Select all stops at the room left; text takes none")
+        XCTAssertTrue(made.canPick(rows[1], in: .init()))
+        XCTAssertFalse(made.canPick(rows[1], in: .init(rows: [rows[0].id])))
+        XCTAssertTrue(made.canPick(rows[0], in: .init(rows: [rows[0].id])), "a picked row can always be unpicked")
+        XCTAssertTrue(made.canPick(rows[2], in: .init(rows: [rows[0].id])))
     }
 
     @MainActor func testAPlanForAnEarlierEditPlacesNothing() async throws {

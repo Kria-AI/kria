@@ -132,6 +132,7 @@ class Replay(ModelClient):
         # here gets its first answer again.
         self.remakes: dict[str, Any] = {}
         self.proposer_prompts: list[str] = []
+        self.designer_models: list[str] = []
         self.designer_payloads: list[dict[str, Any]] = []
         self.on_design: Any = None
         self.design_error: BaseException | None = None
@@ -139,6 +140,7 @@ class Replay(ModelClient):
     def invoke(self, *, model: str, prompt: str, **_: Any) -> ModelInvocation:
         if '"catalogue"' in prompt:
             payload = json.loads(prompt.partition("Input:\n")[2])
+            self.designer_models.append(model)
             self.designer_payloads.append(payload)
             if self.on_design is not None:
                 self.on_design(payload)
@@ -201,6 +203,7 @@ def _pinned_plan(
     user_id: uuid.UUID,
     item_id: uuid.UUID,
     keep_segments: list[tuple[float, float]] | None = None,
+    sentences: list[tuple[float, float, str]] = SENTENCES,
 ) -> dict[str, Any]:
     from app.pipeline.phone_subtitled_lanes import PhoneSubtitledLanes
     from app.pipeline.phone_subtitled_plan import compile_phone_subtitled_plan
@@ -224,7 +227,9 @@ def _pinned_plan(
     bindings = (_binding(duration_s=TAKE_S),)
     recipe = compile_phone_subtitled_plan(
         bindings,
-        caption_cues=[{k: c[k] for k in ("text", "start_s", "end_s")} for c in cues(cut_clock())],
+        caption_cues=[
+            {k: c[k] for k in ("text", "start_s", "end_s")} for c in cues(cut_clock(sentences))
+        ],
         visuals=(photo,),
         lanes=PhoneSubtitledLanes(overlays=cards),
         keep_segments=keep_segments,
@@ -237,7 +242,7 @@ def _pinned_plan(
         assembly_plan={
             PHONE_SOURCES_FIELD: [b.model_dump(mode="json") for b in bindings],
             PHONE_VISUALS_FIELD: [photo.model_dump(mode="json")],
-            "variants": [talking_variant()],
+            "variants": [talking_variant(sentences)],
         },
     )
     pin_device_request(
@@ -248,17 +253,20 @@ def _pinned_plan(
     return job.assembly_plan
 
 
-def seed(monkeypatch) -> World:  # noqa: ANN001
-    """A creator with a finished phone Talking video, scenes on for her account only."""
+def seed(monkeypatch, sentences: list[tuple[float, float, str]] = SENTENCES) -> World:  # noqa: ANN001
+    """A creator with a finished phone Talking video, scenes on for her account only. A test may
+    give the take its own ``sentences`` (same take length and cards)."""
     from tests.routes.test_phone_subtitled_editor_commit import _enable_subtitled_editor
     from tests.tasks import kria_pinned_suggestion_harness as h
 
     install_bucket(monkeypatch)
     _enable_subtitled_editor(monkeypatch)
-    seeded = h.seed_ready_thread(talking_variant())
+    seeded = h.seed_ready_thread(talking_variant(sentences))
     with sync_session() as db:
         job = db.get(Job, seeded.job_id)
-        job.assembly_plan = _pinned_plan(seeded.job_id, seeded.user_id, seeded.item_id)
+        job.assembly_plan = _pinned_plan(
+            seeded.job_id, seeded.user_id, seeded.item_id, sentences=sentences
+        )
         job.status = "awaiting_device"
         db.commit()
     monkeypatch.setattr(settings, "kria_suggestion_generated_overlay_enabled", False)

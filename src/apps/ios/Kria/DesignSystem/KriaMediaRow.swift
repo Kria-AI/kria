@@ -71,7 +71,7 @@ struct KriaMediaRow<Thumbnail: View>: View {
             Text(text).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
         case .preparing:
             HStack(spacing: 6) {
-                KriaSpinner(size: 13)
+                KriaActivity(size: 13)
                 Text("Preparing…").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
             }
         case .uploading(let progress):

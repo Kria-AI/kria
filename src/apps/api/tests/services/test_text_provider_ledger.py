@@ -26,7 +26,12 @@ def provider_ledger(ledger):  # noqa: F811
 
 
 @pytest.mark.parametrize(
-    "model,provider", [("gpt-6.1-sol", "openai"), ("claude-sonnet-5-5", "anthropic")]
+    "model,provider",
+    [
+        ("gpt-6.1-sol", "openai"),
+        ("claude-sonnet-5-5", "anthropic"),
+        ("claude-opus-5-5", "anthropic"),
+    ],
 )
 @pytest.mark.parametrize("unknown", [False, True])
 def test_agent_run_new_provider_ledger(provider_ledger, model, provider, unknown):
@@ -68,7 +73,12 @@ def test_agent_run_new_provider_ledger(provider_ledger, model, provider, unknown
             .one()
         )
     assert row["status"] == ("unknown" if unknown else "settled")
-    assert row["price_version"] == "multi-provider-2026-11-02.v6"
+    if model == "claude-opus-5-5":
+        assert row["price_version"] == "anthropic-opus-2026-12-06.v1"
+        if not unknown:
+            assert float(row["settled_cost_usd"]) == 0.0008
+    else:
+        assert row["price_version"] == "multi-provider-2026-11-02.v6"
     if not unknown:
         assert float(row["settled_cost_usd"]) > 0
     else:

@@ -50,7 +50,7 @@ struct RerecordCard: View {
 
     private func progress(_ title: String, note: String?, id: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) { ProgressView().controlSize(.small).tint(KriaColor.ink); Text(title).font(KriaFont.body(14).weight(.medium)) }
+            HStack(spacing: 8) { KriaActivity(size: 16); Text(title).font(KriaFont.body(14).weight(.medium)) }
             if let note { Text(note).font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk) }
         }
         .accessibilityElement(children: .combine)

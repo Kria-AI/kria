@@ -274,7 +274,10 @@ enum WorkspaceDestination: Equatable, Sendable {
     let editorOperations: EditorOperations
     let uploads: BackgroundUploadCoordinator
     let deviceRenders: DeviceRenderSessions
-    private let cache: CacheRepository?
+    /// The phone's chat list, limited to `projectsOwner`'s rows.
+    private var cache: CacheRepository?
+    /// The account `projects` and `cache` belong to (local storage identity). See `adoptProjectsOwner`.
+    private var projectsOwner: String?
     private var deletedProjectIDs: Set<UUID> = []
     private var reapingChatIDs: Set<UUID> = []
     /// KRI-640: the full chat a create call returned, held until its screen opens so the
@@ -314,10 +317,15 @@ enum WorkspaceDestination: Equatable, Sendable {
         self.uploads = uploads
         self.sendDispatcher = ChatSendDispatcher(drafts: chatDrafts, uploads: uploads, api: api)
         self.deviceRenders = DeviceRenderSessions(api: api, ownerIdentity: renderOwner)
-        self.cache = cache
         self.snapshots = snapshots
         Perf.begin("cache.load")
-        if let cache, let cached = try? cache.projects(), !cached.isEmpty {
+        // Only the signed-in account's saved chats are listed before the network answers (KRI-1687). With the owner
+        // known, rows of any other (a sign-out an earlier build left, or rows saved before chats had an owner) go.
+        let owner = renderOwner()
+        projectsOwner = owner
+        self.cache = cache?.owned(by: owner)
+        if owner != nil { try? self.cache?.removeOtherAccounts() }
+        if let cache = self.cache, let cached = try? cache.projects(), !cached.isEmpty {
             projects = cached.map(\.summary).filter { !deletedProjectIDs.contains($0.id) }
             projectsState = .loaded
             // Selected before the first frame, so the workspace never renders "loaded, nothing selected".
@@ -332,6 +340,7 @@ enum WorkspaceDestination: Equatable, Sendable {
         UserDefaults.standard.string(forKey: lastProjectDefaultsKey).flatMap(UUID.init(uuidString:))
     }
     func loadProjects() async {
+        adoptProjectsOwner()
         if let cache, let cached = try? cache.projects(), !cached.isEmpty {
             projects = cached.map(\.summary).filter { !deletedProjectIDs.contains($0.id) }
         }
@@ -440,6 +449,31 @@ enum WorkspaceDestination: Equatable, Sendable {
         libraryProjects = saved
         libraryIsRestored = true
         libraryState = .loaded
+    }
+    /// Empties the chat list when the signed-in account is not the one it belongs to (KRI-1687): sign-out, account
+    /// deletion, or another account signing in. The previous account's saved chats are deleted from the phone, anything
+    /// still loading for it lands nowhere, and the new account's own saved chats (if any) are listed.
+    func adoptProjectsOwner() {
+        let owner = localOwner()
+        guard owner != projectsOwner else { return }
+        projectsOwner = owner
+        cache = cache?.owned(by: owner)
+        collectionGeneration += 1
+        projects = []
+        projectsNextCursor = nil
+        projectsState = .idle
+        selectedProject = nil
+        destination = nil
+        createdThreads = [:]
+        chatsCreatedThisLaunch = []
+        pendingNewChat = nil
+        abandonedNewChatDrafts = [:]
+        unsentNewChatDraft = nil
+        try? cache?.removeOtherAccounts()
+        if let cached = try? cache?.projects(), !cached.isEmpty {
+            projects = cached.map(\.summary).filter { !deletedProjectIDs.contains($0.id) }
+            projectsState = .loaded
+        }
     }
     /// Drops the gallery rows (and any list still loading) when the signed-in account is not the one they belong to.
     func adoptLibraryOwner() {
@@ -613,8 +647,11 @@ enum WorkspaceDestination: Equatable, Sendable {
 
     private func finishCreation(_ token: UUID) async {
         defer { isCreatingProject = false }
+        let owner = projectsOwner
         do {
             let thread = try await api.createThread(message: nil)
+            // Made for an account that has since signed out: never listed (or saved) as the new account's.
+            guard owner == projectsOwner else { return }
             let project = thread.summary
             collectionGeneration += 1
             projects.insert(project, at: 0)
@@ -653,6 +690,7 @@ enum WorkspaceDestination: Equatable, Sendable {
     }
     func takeCreatedThread(_ id: UUID) -> CreationThread? { createdThreads.removeValue(forKey: id) }
     func openWorkspace(preferredProjectID: UUID? = nil) async {
+        adoptProjectsOwner()
         selectWorkspaceProject(preferredProjectID: preferredProjectID)
         Perf.mark("workspace.selected")
         uploads.recoverInterruptedPreparations()
@@ -697,10 +735,13 @@ enum WorkspaceDestination: Equatable, Sendable {
     /// "Review in chat"): selects that project, then asks the workspace to close the
     /// gallery and show it. `deviceRender`: the edit's own phone render, kept in view there.
     func openCreationThread(_ threadID: UUID?, deviceRender: DeviceRenderKey? = nil) async {
+        let owner = projectsOwner
         if let threadID {
             if let known = projects.first(where: { $0.id == threadID }) {
                 selectProject(known)
             } else if let thread = try? await api.project(threadID: threadID) {
+                // Asked for by an account that has since signed out (KRI-1687): not the new account's to list or open.
+                guard owner == projectsOwner else { return }
                 let project = thread.summary
                 if !projects.contains(where: { $0.id == project.id }) { projects.insert(project, at: 0) }
                 selectProject(project)
@@ -819,12 +860,17 @@ enum WorkspaceDestination: Equatable, Sendable {
         try? cache?.upsert(fetched)
         try? cache?.removeProjects(before.map(\.id).filter { id in !projects.contains { $0.id == id } })
     }
+    /// A chat's newer state from a rename or a chat screen's read, into the list and the phone's copy. A chat the list
+    /// doesn't have is added only when it is the one on screen (opened from a notification before the list had it). That
+    /// keeps a late answer for another account's chat out (KRI-1687): after an account switch the list and the selection
+    /// are the new account's, and chat ids are never shared between accounts.
     func updateProject(_ project: ProjectSummary) {
         guard !deletedProjectIDs.contains(project.id) else { return }
         if let index = projects.firstIndex(where: { $0.id == project.id }) {
             guard project.serverRevision >= projects[index].serverRevision else { return }
             projects[index] = project
         } else {
+            guard selectedProject?.id == project.id else { return }
             projects.insert(project, at: 0)
         }
         if selectedProject?.id == project.id { selectedProject = project }

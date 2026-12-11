@@ -11,8 +11,7 @@ Failure list (written before the code; each test names its rows):
 
 Q1  A quote said over longer than the length the model chose (EN, TR): the window runs to the
     quote's last word, so the designer and the fallback get every quoted word.
-Q2  A quote said over more than the longest scene, 4 s (EN, TR): refused (``quote_too_long``),
-    never offered with a window that cuts the sentence before its fact.
+Q2  A quote longer than eight seconds still plays through its last word.
 Q3  A window that would end mid-sentence, before the quote does, because the next card or the
     take's last second comes first: refused (``overlaps_card``, ``in_tail``), not shortened.
 Q4  A quote that starts inside the first 2.5 s, where no scene may start: refused (``in_hook``),
@@ -20,11 +19,9 @@ Q4  A quote that starts inside the first 2.5 s, where no scene may start: refuse
 Q5  A ``segment`` idea: the make designs it from the window over its quote too, so the same
     rules hold and the pause lasts until the quote's last word.
 Q6  The incident, replayed: the take before the video (each word timed by its share of its
-    sentence) and the proposer's reply as production got it. The Championship idea is refused;
-    the scene beside it is kept. The reply the prompt now asks for (the words that carry the
-    fact, said within 4 s) is kept, and its passage holds "gol katkısı olan ikinci oyuncu".
-Q7  A row offered before this change (its window 29.063 s + 3.0 s over the 5.18 s quote) reaches
-    the make: it fails ``no_room`` before anything is designed.
+    sentence) and the proposer's reply as production got it. The full 5.18 s Championship
+    quote and the shorter quote both keep the goal statistic. The adjacent scene still fits.
+Q7  A previously offered 3 s window expands to cover the full quote at make time.
 Q8  A scene already designed (the first render places planned scenes): placed where the real
     words say its quote, for the length it was designed for, even when the real words take
     longer than 4 s; never refused back onto the estimate's window.
@@ -156,12 +153,14 @@ SHOTS = _idea(
 # ── Q6 ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_q2_q6_the_incident_reply_is_refused_and_the_scene_beside_it_kept() -> None:
+def test_q6_the_incident_quote_and_the_scene_beside_it_are_kept() -> None:
     production = _idea(7, INCIDENT_QUOTE, title="Championship İstatistikleri", shows=INCIDENT_SHOWS)
     result = _propose([production, SHOTS])
 
-    assert [(d.sentence, d.reason) for d in result.dropped] == [(7, "quote_too_long")]
-    (kept,) = result.ideas
+    assert not result.dropped
+    incident, kept = sorted(result.ideas, key=lambda idea: -idea.sentence)
+    assert incident.sentence == 7 and _holds_window(incident)
+    assert incident.length_s == pytest.approx(5.177, abs=0.001)
     assert kept.sentence == 3 and _holds_window(kept), "a 2 s length over a 2.18 s quote"
 
 
@@ -190,7 +189,22 @@ def test_q1_q6_the_words_that_carry_the_fact_reach_the_designer() -> None:
 
 def test_q7_a_row_offered_before_the_change_is_never_designed_on_cut_words() -> None:
     stored = _spec(INCIDENT_QUOTE, 29.063, 3.0)
-    assert _window(stored, _planned_take(), designed=False) == "no_room"
+    window = _window(stored, _planned_take(), designed=False)
+    assert window == pytest.approx((29.063, 5.177), abs=0.001)
+    assert _holds(" ".join(w.text for w in _passage(tuple(_words()), *window)), INCIDENT_QUOTE)
+
+
+@pytest.mark.parametrize("mode", ["cover", "segment"])
+def test_q2_long_quotes_are_never_truncated(mode):
+    from app.pipeline.phone_talking_cutaways import MAX_WINDOW_S
+
+    assert MAX_WINDOW_S == 4.0
+    idea = _idea(7, INCIDENT_QUOTE, title="Gol", shows=INCIDENT_SHOWS, mode=mode)
+    for duration in (6.5, 8.0, 8.1):
+        words = _words([*UNDERSTANDING[:6], (29.063, 29.063 + duration, UNDERSTANDING[6][2])])
+        result = _propose([idea], words)
+        (kept,) = result.ideas
+        assert kept.length_s == pytest.approx(duration, abs=0.001)
 
 
 # ── Q8 ─────────────────────────────────────────────────────────────────────────────

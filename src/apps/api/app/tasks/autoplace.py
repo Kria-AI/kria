@@ -67,6 +67,7 @@ from app.services.content_plan_persona import (
     PlanPersonaOwnershipError,
     load_owned_plan_persona_sync,
 )
+from app.services.generated_image_grounding import is_generated as is_generated_image
 from app.services.generated_scenes import is_generated_scene
 from app.services.job_phases import mark_reattempt, stamp_variant_attempt
 from app.worker import celery_app
@@ -941,17 +942,26 @@ def display_dims(width: int, height: int, rotation: int) -> tuple[int, int]:
     return int(width), int(height)
 
 
+def _written_by_kria(analysis: object) -> bool:
+    """Kria made this visual and wrote its analysis itself (a generated scene, or an
+    accepted generated image), so Gemini has nothing to add. Neither carries an
+    `analysis_version`; a backfill would pay for a call per matcher run and replace
+    `source` and the creator's title grounding (KRI-1726)."""
+    return is_generated_scene(analysis) or is_generated_image(analysis)
+
+
 def analysis_is_stale(analysis: dict | None, *, kind: str | None = None) -> bool:
     """True for pre-006 REAL analyses (no best_moments persisted). Stubs are
     never stale — re-analyzing them on a keyless machine yields another stub
     (the infinite-loop class the outside voice flagged, plan 006 finding 2).
+    Nor is anything Kria generated (`_written_by_kria`).
 
     `kind` scopes the freshness floor via `_MIN_FRESH_ANALYSIS_VERSION_BY_KIND`
     for version bumps that only fixed one media kind (v7/KRI-126: video-only)
     — omit it (or pass an unrecognized kind) to fall back to the global
     ANALYSIS_VERSION, the common case where a bump touches both kinds."""
     a = analysis or {}
-    if a.get("source") == "stub" or is_generated_scene(a):
+    if a.get("source") == "stub" or _written_by_kria(a):
         return False
     try:
         version = int(a.get("analysis_version") or 1)
@@ -1047,6 +1057,7 @@ def _analyze_image(
     local_path: str,
     job_scope: str,
     *,
+    slider_photo: bool = False,
     creator_id: str | None = None,
     run_context: RunContext | None = None,
 ) -> tuple[dict | None, float | None, tuple[int, int] | None, bool]:
@@ -1089,9 +1100,18 @@ def _analyze_image(
 
     from app.config import settings  # noqa: PLC0415
 
-    if not settings.gemini_api_key:
+    if not slider_photo and not settings.gemini_api_key:
         return None, aspect, dims, has_alpha
     try:
+        if slider_photo:
+            from app.services.slide_post_vision import describe_photo
+
+            analysis = describe_photo(local_path, job_scope, creator_id, run_context)
+            analysis.update(
+                source="image_metadata", analysis_version=ANALYSIS_VERSION, has_alpha=has_alpha
+            )
+            return analysis, aspect, dims, has_alpha
+
         # INLINE bytes, not the Gemini File API: still images are small, and the
         # File API's processing step intermittently 500s on PNGs (observed
         # locally: ~170s of retries before falling back to the stub). Inline
@@ -1402,8 +1422,11 @@ def analyze_pool_image(
     local_path: str,
     job_scope: str,
     *,
+    slider_photo: bool = False,
     run_context: RunContext | None = None,
 ) -> tuple[dict | None, float | None, tuple[int, int] | None, bool]:
+    if slider_photo:
+        return _analyze_image(local_path, job_scope, slider_photo=True, run_context=run_context)
     if run_context is None:
         return _analyze_image(local_path, job_scope)
     return _analyze_image(local_path, job_scope, run_context=run_context)
@@ -1504,6 +1527,8 @@ def analyze_pool_asset(
 
     started_monotonic = time.monotonic()
     queue_wait_s: float | None = None
+    from sqlalchemy import select
+
     with _sync_session() as db:
         # Resolve child -> Item first without locks, then acquire the complete
         # global Plan -> Persona -> Item -> Asset lock chain before the first
@@ -1534,9 +1559,27 @@ def analyze_pool_asset(
             log.info("autoplace.asset_unowned_attempt", asset_id=asset_id, stage="lock")
             return
         plan, _item, asset = fenced
+        if refresh and _written_by_kria(asset.analysis):
+            # KRI-1726: a backfill queued before analysis_is_stale skipped these must not
+            # pay Gemini to replace what Kria wrote for its own visual.
+            log.info("autoplace.refresh_skipped_generated", asset_id=asset_id)
+            return
         ownership_epoch = _plan_ownership_epoch(plan)
         scope = str(asset.plan_item_id)
         gcs_path, kind = asset.gcs_path, asset.kind
+        slider_photo = (
+            kind == "image"
+            and getattr(_item, "edit_format", None) == "slides"
+            and db.scalar(
+                select(PlanItemAsset.id)
+                .where(
+                    PlanItemAsset.plan_item_id == asset.plan_item_id,
+                    PlanItemAsset.kind == "video",
+                )
+                .limit(1)
+            )
+            is None
+        )
         upload_content_type = getattr(asset, "upload_content_type", None)
         gcs_generation = getattr(asset, "gcs_generation", None)
         correlation_id = getattr(asset, "correlation_id", None)
@@ -1739,6 +1782,7 @@ def analyze_pool_asset(
                     if library_source is not None:
                         reusable = ensure_media_asset_analysis(
                             asset_id=library_source.asset_id,
+                            **({"analyzer": "slider_photo"} if slider_photo else {}),
                             owner_id=library_source.owner_id,
                             source_id=library_source.source_id,
                             required_generation=str(gcs_generation),
@@ -1772,6 +1816,7 @@ def analyze_pool_asset(
                     analysis, aspect, dims, has_alpha = _analyze_image(
                         local,
                         scope,
+                        **({"slider_photo": True} if slider_photo else {}),
                         creator_id=str(plan.user_id),
                         run_context=RunContext(
                             creator_id=str(plan.user_id),

@@ -1487,7 +1487,9 @@ def test_a_trimmed_phone_talking_edit_does_not_reuse_the_saved_word_times():
     assert _speech(job, variant, item, body) == []
 
 
-def _plan_through_route(monkeypatch, protocol, picture_prompt=None):
+def _plan_through_route(
+    monkeypatch, protocol, picture_prompt=None, depicts="generic_subject", mode=None
+):
     """POST /overlay-plan for a 12-sentence phone Talking edit. The planner stands in for the
     model: it answers one native text row per spoken sentence and records what it was asked."""
     import contextlib
@@ -1508,6 +1510,8 @@ def _plan_through_route(monkeypatch, protocol, picture_prompt=None):
 
     job, variant, item, body, _ = _phone_talking_edit([(0.0, 0.455)], cue_count=12)
     job.status = "ready"
+    if mode == "prompt":
+        body = body.model_copy(update={"mode": "prompt", "prompt": "Show the people I name"})
     asked = []
 
     class Planner:
@@ -1521,7 +1525,7 @@ def _plan_through_route(monkeypatch, protocol, picture_prompt=None):
                 overlays=[
                     dict(
                         **(
-                            dict(kind="image", depicts="generic_subject", prompt=picture_prompt)
+                            dict(kind="image", depicts=depicts, prompt=picture_prompt)
                             if picture_prompt
                             else dict(kind="text", text=row["quote"])
                         ),
@@ -1649,3 +1653,479 @@ def test_a_picture_with_no_readable_gap_is_still_dropped(existing):
 
 def test_a_requested_picture_is_not_moved_off_the_requested_moment():
     assert _place_coffee([dict(start_s=0.0, end_s=1.8)], prompt="coffee", end_s=4.0) == []
+
+
+# ── KRI-1721: Turkish i-case in spoken-word matching ────────────────────────
+#
+# Every place the overlay check splits speech into words (the caption-vs-transcript
+# identity in `speech_evidence`, the trigger lookup in `_speech_start`, the visual quote
+# check) uses the shared Turkish fold, so a quote that differs from what was said only in
+# Turkish i-case still grounds the overlay. Ways this could fail:
+#   1. capital dotless "I" folds the English way ("Işık" -> "işık") while "ışık" keeps ı;
+#   2. capital dotted "İ" and lowercase "i" stop matching;
+#   3. Python's lower() of "İ" ("i" + combining dot) splits one word into two;
+#   4. decomposed (NFD) letters differ from the composed ones;
+#   5. English capitals ("IT", "I'm") stop matching their lowercase;
+#   6. a real word change (coffee -> tea, "su" -> "şu") passes as the same word;
+#   7. one quote now folding onto two spoken occurrences silently picks one;
+#   8. lowercase "ı" and "i" fold together, so a different word passes as the one said:
+#      "kıl" (hair) / "kil" (clay), "kır" (countryside) / "kir" (dirt), "ılık" / "ilik",
+#      and a dotted capital ("KİL") is read as dotless;
+#   9. an all-caps dotless "I", which cannot show which i was meant (Turkish "KIL" is
+#      "kıl", English-style caps "KIL" for "kil"), stops matching either one;
+#  10. two distinct words in one cue ("kıl ... kil") count as one trigger said twice;
+#  11. a chain through the ambiguous capital: said "kıl", saved word record "KIL", shown
+#      caption or model trigger "kil". Each step alone differs only in case, so every
+#      shown quote and trigger must also match what the transcript itself says.
+
+_DOTTED_I_LOWERED = "i̇stanbul"  # what Python's "İstanbul".lower() returns
+_DECOMPOSED_ISTANBUL = "İstanbul"  # NFD "İstanbul"
+
+
+def _snapshot_with_caption(spoken: str, prompt: str):
+    import uuid
+    from types import SimpleNamespace
+
+    from app.services.overlay_generation import OverlayPlanRequest, plan_context
+
+    cue = dict(
+        id="cue",
+        text=f"{spoken} geldi",
+        start_s=1.0,
+        end_s=2.0,
+        words=[
+            dict(word=spoken, start_s=1.25, end_s=1.7),
+            dict(word="geldi", start_s=1.7, end_s=2.0),
+        ],
+    )
+    variant = dict(
+        variant_id="original_text",
+        render_generation_id="g1",
+        duration_s=8,
+        caption_cues=[cue],
+        resolved_archetype="subtitled",
+    )
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        mode="generative",
+        assembly_plan={"variants": [variant]},
+        all_candidates={},
+    )
+    body = OverlayPlanRequest(
+        job_id=job.id,
+        variant_id="original_text",
+        base_generation="g1",
+        document_fingerprint="fingerprint",
+        mode="prompt",
+        prompt=prompt,
+        editor_snapshot={
+            "editor_payload": {"base_generation": "g1", "sections": {"caption_cues": [cue]}}
+        },
+    )
+    return plan_context(job, variant, SimpleNamespace(clip_assignments=[]), body, [])
+
+
+@pytest.mark.parametrize(
+    ("spoken", "quoted"),
+    [
+        ("Işık", "ışık"),
+        ("ışık", "Işık"),
+        ("ışık", "IŞIK"),
+        ("İstanbul", "istanbul"),
+        ("istanbul", "İSTANBUL"),
+        (_DOTTED_I_LOWERED, "İstanbul"),
+        (_DECOMPOSED_ISTANBUL, "istanbul"),
+        ("IT", "it"),
+        ("kıl", "KIL"),
+        ("kil", "KİL"),
+        ("kil", "KIL"),
+    ],
+    ids=[
+        "capital-dotless",
+        "lower-dotless-vs-title",
+        "lower-dotless-vs-caps",
+        "capital-dotted",
+        "lower-vs-caps-dotted",
+        "python-lowered-dotted",
+        "decomposed-dotted",
+        "english-caps",
+        "turkish-caps-dotless",
+        "turkish-caps-dotted",
+        "caps-without-dots",
+    ],
+)
+def test_spoken_trigger_matches_across_turkish_i_case(spoken, quoted):
+    context = _snapshot_with_caption(spoken, prompt=f"{quoted} dediğimde")
+    raw = proposal(evidence=[dict(kind="speech", reference_id="speech-0", quote=quoted)])
+    rows = materialize_overlays(
+        raw, context.evidence, [], duration_s=context.duration_s, prompt=f"{quoted} dediğimde"
+    )
+    assert rows[0].start_s == 1.25
+
+
+def _cue(text: str, *words: tuple[str, float, float]) -> dict:
+    return dict(
+        id="a",
+        text=text,
+        words=[dict(word=w, start_s=start, end_s=end) for w, start, end in words],
+    )
+
+
+def test_caption_shown_with_turkish_capitals_is_still_the_spoken_words():
+    original = [_cue("ışık geldi", ("ışık", 1, 2), ("geldi", 2, 3))]
+    shown = [_cue("IŞIK GELDİ", ("Işık", 1, 2), ("geldi", 2, 3))]
+    evidence = speech_evidence(original, shown)
+    assert [row["quote"] for row in evidence] == ["IŞIK GELDİ"]
+
+
+# Turkish words that differ only in a dotless or dotted lowercase i (failure mode 8).
+_DOTLESS_DOTTED_PAIRS = [
+    ("kıl", "kil"),
+    ("kil", "kıl"),
+    ("kır", "kir"),
+    ("ılık", "ilik"),
+    ("Kıl", "kil"),
+    ("kıl", "KİL"),
+]
+
+
+@pytest.mark.parametrize(
+    ("said", "edited"),
+    [("coffee", "tea"), ("su", "şu"), ("kır", "kar"), *_DOTLESS_DOTTED_PAIRS],
+    ids=str,
+)
+def test_a_changed_word_is_still_refused_after_the_turkish_fold(said, edited):
+    original = [_cue(said, (said, 1, 2))]
+    assert speech_evidence(original, [_cue(edited, (edited, 1, 2))]) == []
+
+
+@pytest.mark.parametrize(("spoken", "quoted"), _DOTLESS_DOTTED_PAIRS, ids=str)
+def test_a_dotless_or_dotted_i_word_is_not_the_word_said(spoken, quoted):
+    context = _snapshot_with_caption(spoken, prompt=f"{quoted} dediğimde")
+    raw = proposal(evidence=[dict(kind="speech", reference_id="speech-0", quote=quoted)])
+    with pytest.raises(ValueError, match="missing or ambiguous"):
+        materialize_overlays(
+            raw, context.evidence, [], duration_s=context.duration_s, prompt=quoted
+        )
+
+
+def test_a_caption_edited_to_the_other_i_word_is_not_spoken_evidence():
+    original = [_cue("kıl çadır", ("kıl", 1, 2), ("çadır", 2, 3))]
+    shown = [_cue("kil çadır", ("kıl", 1, 2), ("çadır", 2, 3))]
+    assert speech_evidence(original, shown) == []
+
+
+@pytest.mark.parametrize(("said", "shown"), [("kıl", "kil"), ("kil", "kıl")], ids=str)
+def test_a_caption_cannot_chain_to_the_other_i_word_through_a_capital_i(said, shown):
+    # Review (Tadic, #2685): transcript "kıl", saved word record "KIL", caption "kil" at
+    # the same timings. Record vs transcript and caption vs record each pass on case alone.
+    original = [_cue(said, (said, 1, 2))]
+    edited = [_cue(shown, ("KIL", 1, 2))]
+    assert speech_evidence(original, edited) == []
+
+
+def test_a_trigger_cannot_chain_to_the_other_i_word_through_a_capital_i():
+    original = [_cue("kıl çadır", ("kıl", 1, 2), ("çadır", 2, 3))]
+    edited = [_cue("KIL ÇADIR", ("KIL", 1, 2), ("ÇADIR", 2, 3))]
+    [fact] = speech_evidence(original, edited)
+    assert fact["quote"] == "KIL ÇADIR"
+    for quote, start in (("KIL", 1), ("kıl çadır", 1), ("kil", None), ("kil çadır", None)):
+        raw = proposal(
+            evidence=[dict(kind="speech", reference_id=fact["reference_id"], quote=quote)]
+        )
+        if start is None:
+            with pytest.raises(ValueError, match="missing or ambiguous"):
+                materialize_overlays(raw, [fact], [], duration_s=8, prompt=quote)
+            continue
+        rows = materialize_overlays(raw, [fact], [], duration_s=8, prompt=quote)
+        assert rows[0].start_s == start
+
+
+def test_two_distinct_i_words_in_one_cue_are_two_triggers_not_one_said_twice():
+    fact = dict(
+        kind="speech",
+        reference_id="speech-0",
+        quote="kıl değil kil",
+        start_s=1,
+        end_s=4,
+        words=[
+            dict(quote="kıl", start_s=1, end_s=2),
+            dict(quote="değil", start_s=2, end_s=3),
+            dict(quote="kil", start_s=3, end_s=4),
+        ],
+    )
+    for quote, start in (("kil", 3), ("KIl", None), ("kıl", 1)):
+        raw = proposal(
+            end_s=5.0, evidence=[dict(kind="speech", reference_id="speech-0", quote=quote)]
+        )
+        if start is None:
+            # All-caps "I" cannot say which word was meant: refused, never guessed.
+            with pytest.raises(ValueError, match="ambiguous"):
+                materialize_overlays(raw, [fact], [], duration_s=8, prompt=quote)
+            continue
+        rows = materialize_overlays(raw, [fact], [], duration_s=8, prompt=quote)
+        assert rows[0].start_s == start
+
+
+def test_trigger_said_twice_in_different_i_case_is_ambiguous_not_guessed():
+    fact = dict(
+        kind="speech",
+        reference_id="speech-0",
+        quote="Işık, ışık",
+        start_s=1,
+        end_s=4,
+        words=[dict(quote="Işık,", start_s=1, end_s=2), dict(quote="ışık", start_s=3, end_s=4)],
+    )
+    raw = proposal(evidence=[dict(kind="speech", reference_id="speech-0", quote="ışık")])
+    with pytest.raises(ValueError, match="ambiguous"):
+        materialize_overlays(raw, [fact], [], duration_s=8, prompt="ışık")
+
+
+def test_visual_quote_matches_the_shot_across_turkish_i_case():
+    facts = [dict(kind="visual", reference_id="slot-1", quote="Işıklı köprü", start_s=1, end_s=4)]
+    raw = proposal(
+        start_s=1.0,
+        evidence=[dict(kind="visual", reference_id="slot-1", quote="IŞIKLI KÖPRÜ")],
+    )
+    rows = materialize_overlays(raw, facts, [], duration_s=8, prompt="")
+    assert rows[0].start_s == 1.0
+
+
+def test_visual_quote_naming_the_other_i_word_is_refused():
+    facts = [dict(kind="visual", reference_id="slot-1", quote="Kır kahvesi", start_s=1, end_s=4)]
+    raw = proposal(
+        start_s=1.0,
+        evidence=[dict(kind="visual", reference_id="slot-1", quote="KİR KAHVESİ")],
+    )
+    with pytest.raises(ValueError, match="not supported by the source"):
+        materialize_overlays(raw, facts, [], duration_s=8, prompt="")
+
+
+# ── Real photos for named people and places (KRI-1763) ───────────────────────
+#
+# Failure modes, written before the code:
+#   1. A build or account without photos gets `photo_subject` (or a null key).
+#   2. Automatic mode without photos still shows an invented face.
+#   3. A dropped face keeps its time, so the next picture is lost with it.
+#   4. A creator's own request for a person is dropped.
+#   5. The creator's own library photo is treated as an invented face.
+#   6. A named place is dropped, or gets no `photo_subject`.
+#   7. The subject name keeps "portrait"/"photo", or loses part of a real name.
+#   8. Fields shipped builds rely on (`asset_id: null`) disappear from rows.
+
+
+def _named_rows(*rows):
+    base = proposal().overlays[0].model_dump()
+    return OverlayPlanOutput(overlays=[{**base, **row} for row in rows])
+
+
+def _materialize_named(raw, named, **kwargs):
+    notices: list[str] = []
+    rows = materialize_overlays(
+        raw, evidence(), [], duration_s=8, prompt="", notices=notices, named=named, **kwargs
+    )
+    return rows, notices
+
+
+@pytest.mark.parametrize("depicts, kind", [("real_person", "person"), ("real_place", "place")])
+def test_a_named_subject_carries_its_name_and_kind_beside_the_ai_prompt(depicts, kind):
+    raw = proposal(depicts=depicts, title="Ada Lovelace portrait", prompt="Ada Lovelace")
+    [row], notices = _materialize_named(raw, "photos")
+    assert row.model_dump(mode="json")["photo_subject"] == {"name": "Ada Lovelace", "kind": kind}
+    assert row.prompt == "Ada Lovelace" and row.kind == "image" and notices == []
+
+
+@pytest.mark.parametrize(
+    "title, name",
+    [
+        ("Marie Curie photo", "Marie Curie"),
+        ("Marie Curie's portrait", "Marie Curie"),
+        ("Marie Curie - headshot", "Marie Curie"),
+        ("Marie Curie (photo)", "Marie Curie"),
+        ("Portrait of Marie Curie", "Marie Curie"),
+        ("Galata Kulesi fotoğrafı", "Galata Kulesi"),
+        ("St. Paul's", "St. Paul's"),
+        ("Man Ray", "Man Ray"),
+    ],
+)
+def test_the_subject_name_is_the_title_without_picture_words(title, name):
+    [row], _ = _materialize_named(proposal(depicts="real_person", title=title), "photos")
+    assert row.photo_subject.name == name
+
+
+@pytest.mark.parametrize("depicts", ["generic_subject", "brand_or_logo", None])
+def test_ideas_objects_and_marks_never_offer_photos(depicts):
+    [row], _ = _materialize_named(proposal(depicts=depicts), "photos")
+    assert "photo_subject" not in row.model_dump(mode="json")
+
+
+def test_a_row_without_a_subject_omits_the_key_and_keeps_its_other_nulls():
+    [row], _ = _materialize_named(proposal(), "ai")
+    dumped = row.model_dump(mode="json")
+    assert "photo_subject" not in dumped and dumped["asset_id"] is None
+
+
+def test_without_photos_an_automatic_face_is_left_out_and_frees_its_moment():
+    raw = _named_rows(
+        {"depicts": "real_person", "title": "Ada Lovelace"},
+        {"title": "Coffee", "start_s": 1.5, "end_s": 3.5},
+    )
+    rows, notices = _materialize_named(raw, "leave_out_people")
+    assert [row.title for row in rows] == ["Coffee"]
+    assert notices == ["Pictures of real people were left out."]
+
+
+def test_without_photos_a_place_stays_an_ordinary_ai_picture():
+    rows, notices = _materialize_named(proposal(depicts="real_place"), "leave_out_people")
+    assert len(rows) == 1 and rows[0].photo_subject is None and notices == []
+
+
+def test_the_creators_own_library_photo_is_never_left_out():
+    raw = proposal(
+        kind="library_asset", asset_id="a1", prompt="", depicts="real_person", title="Ada"
+    )
+    rows = materialize_overlays(
+        raw,
+        evidence(),
+        [dict(asset_id="a1", kind="image")],
+        duration_s=8,
+        prompt="",
+        named="leave_out_people",
+    )
+    assert [row.asset_id for row in rows] == ["a1"] and rows[0].photo_subject is None
+
+
+def _plan_a_person(monkeypatch, *, protocol, enabled, mode="automatic"):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "photo_overlays_enabled", enabled)
+    overlays, _ = _plan_through_route(
+        monkeypatch,
+        protocol=protocol,
+        picture_prompt="A person",
+        depicts="real_person",
+        mode=mode,
+    )
+    return overlays
+
+
+def test_a_photo_capable_build_gets_the_subject_when_the_flag_is_on(monkeypatch):
+    from app.services.client_protocol import PHOTO_OVERLAYS_PROTOCOL
+
+    overlays = _plan_a_person(monkeypatch, protocol=PHOTO_OVERLAYS_PROTOCOL, enabled=True)
+    assert overlays
+    assert all(row["photo_subject"]["kind"] == "person" for row in overlays)
+
+
+@pytest.mark.parametrize("builds_back, enabled", [(1, True), (0, False)])
+def test_an_older_build_or_the_flag_off_gets_no_faces_in_automatic_mode(
+    monkeypatch, builds_back, enabled
+):
+    from app.services.client_protocol import PHOTO_OVERLAYS_PROTOCOL
+
+    overlays = _plan_a_person(
+        monkeypatch, protocol=PHOTO_OVERLAYS_PROTOCOL - builds_back, enabled=enabled
+    )
+    assert overlays == []
+
+
+def test_a_requested_person_is_still_an_ai_picture_without_photos(monkeypatch):
+    from app.services.client_protocol import PHOTO_OVERLAYS_PROTOCOL
+
+    overlays = _plan_a_person(
+        monkeypatch, protocol=PHOTO_OVERLAYS_PROTOCOL - 1, enabled=True, mode="prompt"
+    )
+    assert overlays and all("photo_subject" not in row for row in overlays)
+
+
+# ── A person named while the opening title is on screen ──────────────────────
+#
+# Failure modes, written before the code:
+#   1. The picture is dropped because its word falls under the title.
+#   2. Moved, it still covers the title, or the next overlay.
+#   3. It arrives so late it no longer belongs to what is being said.
+#   4. It takes the moment of a picture that fits where it was spoken.
+#   5. A requested moment is moved.
+#   6. It is pushed across the Carousel insertion or past the end of the video.
+
+
+def _title(end_s, start_s=0.0):
+    from app.services.overlay_generation import occupied_intervals
+
+    return occupied_intervals(
+        dict(text_elements=[dict(id="title", start_s=start_s, end_s=end_s)]), 30
+    )
+
+
+def _under_title(existing, *, prompt="", duration_s=30, insertion_base=None, **changes):
+    return materialize_overlays(
+        proposal(**{"start_s": 1.25, "end_s": 3.25, **changes}),
+        evidence(),
+        [],
+        duration_s=duration_s,
+        prompt=prompt,
+        existing_overlays=existing,
+        insertion_base=insertion_base,
+        notices=[],
+    )
+
+
+def test_a_picture_spoken_under_the_opening_title_waits_for_the_title_to_end():
+    rows = _under_title(_title(4.0))
+    assert [(r.start_s, r.end_s) for r in rows] == [(4.0, 6.5)]
+
+
+def test_a_title_that_starts_just_after_the_word_is_waited_out_too():
+    rows = _under_title(_title(3.0, start_s=1.6))
+    assert [(r.start_s, r.end_s) for r in rows] == [(3.0, 5.5)]
+
+
+def test_a_picture_is_not_kept_when_the_title_runs_too_long_after_the_word():
+    assert _under_title(_title(6.0)) == []
+
+
+def test_a_waiting_picture_stops_before_the_next_overlay():
+    rows = _under_title(_title(4.0) + [dict(start_s=5.8, end_s=7.0)])
+    assert [(r.start_s, r.end_s) for r in rows] == [(4.0, 5.8)]
+
+
+def test_a_waiting_picture_with_no_room_after_the_title_is_dropped():
+    assert _under_title(_title(4.0) + [dict(start_s=4.5, end_s=7.0)]) == []
+
+
+def test_a_waiting_picture_never_takes_the_moment_of_one_spoken_then():
+    facts = evidence() + [
+        dict(kind="speech", reference_id="speech-1", quote="kahve", start_s=4.5, end_s=5.0)
+    ]
+    raw = _named_rows(
+        {"title": "Under title", "start_s": 1.25, "end_s": 3.25},
+        {
+            "title": "On time",
+            "start_s": 4.5,
+            "end_s": 6.5,
+            "evidence": [dict(kind="speech", reference_id="speech-1", quote="kahve")],
+        },
+    )
+    rows = materialize_overlays(
+        raw, facts, [], duration_s=30, prompt="", existing_overlays=_title(4.0), notices=[]
+    )
+    assert [(r.title, r.start_s) for r in rows] == [("On time", 4.5)]
+
+
+def test_a_requested_picture_is_not_moved_past_the_title():
+    assert _under_title(_title(4.0), prompt="coffee") == []
+
+
+def test_a_waiting_picture_does_not_cross_the_carousel_or_the_end():
+    assert _under_title(_title(4.0), insertion_base=4.5) == []
+    assert _under_title(_title(4.0), duration_s=5) == []
+
+
+def test_a_picture_does_not_wait_for_another_picture_or_clip():
+    from app.services.overlay_generation import occupied_intervals
+
+    block = occupied_intervals(
+        dict(visual_blocks=[dict(id="b", kind="montage", start_s=0.0, end_s=4.0)])
+    )
+    assert _under_title(block) == []

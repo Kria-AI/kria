@@ -581,3 +581,87 @@ async def test_w16_a_build_that_does_not_show_a_paused_take_gets_a_cover(world, 
     assert not [
         c for c in _head_payload(world)["media_overlays"] if c.get("display_mode") == "segment"
     ]
+
+
+@pytest.mark.parametrize("duration", ["for 12 seconds", "12 saniye boyunca", "für 12 Sekunden"])
+async def test_requested_length_reaches_design_video_and_card(world, duration):
+    prompt = f"{chain.OWN_PROMPT} {duration}"
+    world.replay.designs[prompt] = world.replay.designs[chain.OWN_PROMPT]
+    set_id, view = await _opened(world, own=[prompt])
+    row = next(s for s in view.scenes if s.own)
+    made = _row(await _made(world, set_id, row.id), row.id)
+    assert made.state == "ready"
+    assert made.length_s == 12
+    assert world.replay.designer_payloads[0]["scene"]["duration_frames"] == 360
+    assert chain.operations(world)[0].duration_s == pytest.approx(12, abs=0.034)
+    card = next(c for c in chain.scene_cards(world) if c["id"] == made.placement_id)
+    assert card["end_s"] - card["start_s"] == pytest.approx(12)
+
+
+async def test_requested_duration_cannot_fit_before_an_existing_card(world):
+    set_id, view = await _opened(world, own=["Show a scoreboard for 16 seconds"])
+    row = next(s for s in view.scenes if s.own)
+    made = _row(await chain.make(world, set_id, row.id), row.id)
+    assert made.state == "failed" and not world.replay.designer_payloads
+
+
+@pytest.mark.parametrize(
+    ("prompt", "expected"),
+    [
+        ('Show "12 seconds" on a timer', None),
+        ("Start at 12 seconds", None),
+        ("Fade in over 3 seconds", None),
+        ("A 15-second transparent overlay", 15),
+        ("Make it 1 minute 10 seconds", 70),
+        ("Make it 12,5 Sekunden lang", 12.5),
+        ("12 saniyelik bir animasyon", 12),
+        ("Show it for 15s, fade out after 10s", 15),
+        ("Make it twelve seconds", 12),
+    ],
+)
+def test_scene_duration_does_not_confuse_copy_or_cues_with_length(prompt, expected):
+    from app.services.scene_duration import requested_seconds
+
+    assert requested_seconds(prompt) == expected
+
+
+@pytest.mark.parametrize("transparent", [True, False])
+async def test_visuals_generates_one_reusable_asset_without_placing_it(world, transparent):
+    from app.routes import scene_sets
+    from app.services.client_protocol import (
+        SCENE_ALPHA_PROTOCOL,
+        set_client_features,
+        set_client_protocol,
+    )
+    from tests.services.scene_harness import ink_renderer
+
+    set_client_protocol(SCENE_ALPHA_PROTOCOL)
+    set_client_features("sceneSets,sceneAlpha")
+    prompt = "Draw a sunrise" if transparent else "Draw a sunrise on a blue background"
+    answer = chain.scene_answer("Sunrise")
+    if transparent:
+        answer["scene"]["background"] = {"type": "transparent"}
+    else:
+        answer["background_request"] = "blue background"
+    world.replay.designs[prompt] = answer
+    body = scene_sets.ScenePreviewRequest(
+        item_id=world.item_id, client_event_id=uuid.uuid4(), prompt=prompt
+    )
+    before = chain.drafts(world)
+
+    async def preview(request=body):
+        return await chain.call(world, scene_sets.preview_scene, request)
+
+    assert (await preview()).state == "making"
+    assert (await preview()).state == "making"
+    assert chain.render_pending(world, render=ink_renderer() if transparent else None) == ["ready"]
+    ready = await preview()
+    assert ready.state == "ready"
+    assert ready.asset_id == chain.operations(world)[0].asset_id
+    assert (await preview()) == ready
+    assert world.replay.designed_prompts() == [prompt]
+    assert chain.drafts(world) == before
+    assert not chain.scene_cards(world)
+    with pytest.raises(HTTPException) as refused:
+        await preview(body.model_copy(update={"prompt": "Something different"}))
+    assert refused.value.status_code == 409

@@ -97,10 +97,10 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     # KRI-1394: one line (`line_overrides[<cue id>]`) or every line, as writeCaptionStyle writes
     # it. A line is addressed by cue id, so captions kept as text rows (no cue list) are not
-    # offered the family. finishCaptionGesture's "apply to all" is the same op with all: true.
+    # offered the family. finishGestureOffer's caption "apply to all" is the same op with all: true.
     "caption_style_scope": _g(
         "agent_ops",
-        "setCaptionGesturePosition setCaptionGestureSize finishCaptionGesture "
+        "setCaptionGesturePosition setCaptionGestureSize finishGestureOffer "
         "setCaptionStyleSize placeCaptions",
         ("patch_caption_line",),
         fields=("cue_id", "all", "size_px", "position_x_frac", "position_y_frac"),
@@ -172,6 +172,13 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         reason="Chat can append ready, unused sources already in the edit's source pool. "
         "Only the native editor can pick and import new files from the iPhone Photos library.",
     ),
+    "visual_library_edits": _g(
+        "agent_ops",
+        "reuseLibraryVisual replaceVisualPicture setVisualAnimation",
+        ("reuse_visual", "request_visual_variation", "animate_visuals"),
+        reason="Chat addresses individual placements. Generating a variation opens review "
+        "on the sending phone.",
+    ),
     "clip_transition": _g(
         "agent_ops", "setClipTransition setTransitionAcrossVideo", ("set_transition",)
     ),
@@ -200,8 +207,15 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     "clip_crop": _g(
         "agent_ops",
         "setFootageCrop",
-        ("patch_slots",),
+        ("patch_slots", "crop_visual"),
         fields=("source_crop",),
+    ),
+    # KRI-1769: Trim slides which source seconds a placed uploaded video plays (`clip_trim_start_s`
+    # on a picture card, `trim_start_s` on a media visual block); its Timing stays put.
+    "visual_trim": _g(
+        "agent_ops",
+        "setFootageTrim",
+        ("trim_visual",),
     ),
     "clip_duplicate": _g(
         "agent_ops", "duplicateSelectedClip", ("duplicate_clip",), fields=("slot_index",)
@@ -234,6 +248,24 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "setClipVolume",
         ("patch_slots",),
         fields=("source_audio_volume",),
+    ),
+    "scene_preview_confirmation": _g(
+        "agent_unsupported",
+        "addScenePreview",
+        reason="Only the creator can confirm a preview on the phone. reuse_visual needs an "
+        "existing placement, and this scene is still in the library.",
+    ),
+    "scene_preview": _g(
+        "not_an_edit",
+        "buildScenePreview sceneAssetInLibrary",
+        reason="The phone plays a copy of the timeline until the creator taps Add to video.",
+    ),
+    # KRI-1784: finishGestureOffer also gives every picture one picture's place; chat does that
+    # with set_visual_media_layout.
+    "picture_placement_queries": _g(
+        "not_an_edit",
+        "clampedCardY pictureCenterY",
+        reason="Read-only geometry the preview uses to place a card and the apply-to-all button.",
     ),
     "montage_advisory_preview": _g(
         "not_an_edit",
@@ -401,15 +433,24 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         ("set_layer_order",),
         fields=("layer", "z", "direction"),
     ),
+    # KRI-1784: where an uploaded picture on top of the video sits and how big it is.
+    "visual_picture_layout": _g(
+        "agent_ops",
+        "setVisualBlockOverlayLayout",
+        ("set_visual_media_layout",),
+        fields=("x_frac", "y_frac", "scale"),
+    ),
     "visual_blocks_and_motion": _g(
         "agent_unsupported",
         "addMotionComposition removeVisualBlock setVisualBlockDisplayMode "
-        "setVisualBlockOverlayLayout setVisualBlockPreset setVisualBlockTiming "
-        "setVisualBlockTransform setVisualEditorStyle setVisualTiming setMotionSceneTiming",
+        "setVisualBlockPreset setVisualBlockTiming setVisualBlockTransform "
+        "setVisualEditorStyle setVisualTiming setMotionSceneTiming",
         reason="Motion scenes have no phone render lane: validate_phone_pilot_recipe refuses "
         "them pending device parity and the authored phone compile refuses motion_scenes, so "
-        "the motion block ops are not in the phone's op families. Picture blocks are placed, "
-        "timed and styled by hand; chat only removes one (remove_visual_media, clip_add_remove).",
+        "the motion block ops are not in the phone's op families. A picture block's full-screen "
+        "or on-top mode, timing and styling are set by hand. Chat does place and size pictures "
+        "on top (visual_picture_layout), and reuses placements and changes an animation phase "
+        "(visual_library_edits).",
     ),
     "camera_effects": _g(
         "agent_unsupported",
@@ -514,7 +555,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     # image before it accepts the card (`generated_overlay_pool`).
     "generated_overlay_approval": _g(
         "agent_ops",
-        "applyOverlayProposal placeOverlayProposals",
+        "applyOverlayProposal placeOverlayProposals placeLibrarySelection",
         ("add_overlay",),
         fields=("asset_id",),
     ),
@@ -532,10 +573,10 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "loadForEditorOpen setObserversVisible "
         "openOrWarm claimWarm cancelWarm releaseWarmForMemoryPressure "
         "beginPreviewPresentation endPreviewPresentation previewFrameWasShown "
-        "retainAdmittedPreview "
+        "retainAdmittedPreview prepareCaptionDisplays clearCaptionDisplays "
         "adoptLatestJob adoptActiveJobFromThread switchToLatestJob keepEditingCurrentJob "
         "synchronizePromptRevision resumeRefreshSync refreshDeviceRender retryRender "
-        "retryDeviceRender retryPreview retryPreviewRefresh rebaseCleanDraft "
+        "retryDeviceRender retryPreview resumeFailedPreview retryPreviewRefresh rebaseCleanDraft "
         "applyPreviewVariant exportEditorState exportEditorStateSyncingDraft "
         "exportDisplayedSourcePreview exportSavedRecipe prepareVideoDownloadRoute handingOff "
         "videoDownloadRoute showDeviceOutput useDeviceRendering "
@@ -554,7 +595,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     "playback_and_selection": _g(
         "not_an_edit",
-        "togglePlayback pausePlayback seek select selectClip selectSplitPanel cycleSelection "
+        "togglePlayback pausePlayback seek scrub finishScrubbing "
+        "select selectClip selectSplitPanel cycleSelection "
         "selectedObject inspectorSelection inspectorRoute previewSelectionBounds timelineTime "
         "timelineX "
         "beginTransaction endTransaction beginEditTransaction endEditTransaction "
@@ -566,9 +608,11 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "not_an_edit",
         "canEdit canEditCaptionAnimation canEditOperation capability capabilityReason "
         "operationCapability operationCapabilityReason readOnlyReason cropBlockedReason "
-        "cropSourceFrame clipOrderThumbnail speedBlockedReason sourceWindowBlockedReason "
+        "cropSourceFrame clipOrderThumbnail timelineContent "
+        "speedBlockedReason sourceWindowBlockedReason "
         "sourceWindowContext sourceWindowLength sourceWindowSlot sourceWindowExplainsOnTap "
-        "effectiveSourceRate "
+        "effectiveSourceRate footageSourceURL footageTrimBlockedReason footageTrimContext "
+        "isFootageTrimmed isTrimmableFootage "
         "canAdjustMotionSpeed "
         "motionRuntimeMismatchReason isMotionSceneReadOnly isSceneSegment isClipAudioOn clipVolume "
         "isCaptionUnitEdited "
@@ -577,7 +621,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "soundEffectPreviewURL visualLayerSelections visualRaw footageCrop footagePlaybackRate "
         "textElement textAnchor captionPosition captionStyleSize captionStill clipTilt "
         "tiltBlockedReason tiltBackdropIsMissing clipDim dimBlockedReason "
-        "canRotateVisual canStyleVisual speakerBackgroundFocus canEditSpeakerFrame "
+        "canRotateVisual canStyleVisual visualStyleNeedsOnTop speakerBackgroundFocus "
+        "canEditSpeakerFrame "
         "speakerEditingFrame speakerFrame speakerFrameRect speakerSelection speakerViewport "
         "usesScopedSpeakerFrame ownsTimingGesture",
         reason="Read-only queries the UI uses to decide what to offer.",
