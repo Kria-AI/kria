@@ -201,6 +201,67 @@ async def test_c20_a_second_try_again_is_told_the_scene_the_card_shows_now(world
     )
 
 
+async def test_change_on_top_preserves_position_and_the_remaining_list_row(world):
+    _, (scene,) = await cc.placed(world, picks=[(0, None)])
+    with sync_session() as db:
+        op = db.get(GeneratedMediaOperation, uuid.UUID(scene.operation_id))
+        node = {
+            "type": "list",
+            "id": "rows",
+            "items": ["First", "Second", "Third"],
+            "x": 540,
+            "y": 750,
+            "width": 800,
+            "numbered": False,
+        }
+        op.scene_doc = {**op.scene_doc, "nodes": [node]}
+        db.commit()
+    layout = dict(display_mode="pip", x_frac=0.3, y_frac=0.4, scale=0.45, position="custom")
+    _edit_card(world, scene.placement_id, **layout)
+    view = await cc.changed(
+        world,
+        scene.placement_id,
+        uuid.uuid4(),
+        kind="words",
+        operation_id=scene.operation_id,
+        words=[{"key": f"nodes.0.items.{i}", "text": ""} for i in (0, 2)],
+    )
+    changed = cc.by_card(view, scene.placement_id)
+    assert changed.change.state == "ready", changed.change
+    operation = cc.operation(changed.operation_id)
+    assert [word.text for word in (await cc.words(world, scene.placement_id)).words] == ["Second"]
+    cards = chain.head(world).snapshot_json["editor_payload"]["media_overlays"]
+    card = next(c for c in cards if c["id"] == scene.placement_id)
+    assert card["src_gcs_path"] == operation.output_path
+    assert {k: card[k] for k in layout} == layout
+
+
+async def test_cleared_lines_disappear_and_other_edits_keep_their_original_keys(world):
+    _, (scene,) = await cc.placed(world, picks=[(0, None)])
+    with sync_session() as db:
+        op = db.get(GeneratedMediaOperation, uuid.UUID(scene.operation_id))
+        nodes = chain.scene_answer("First", "Second", "Third")["scene"]["nodes"]
+        op.scene_doc = {**op.scene_doc, "nodes": nodes}
+        db.commit()
+    before = len(world.replay.designer_payloads)
+    view = await cc.changed(
+        world,
+        scene.placement_id,
+        uuid.uuid4(),
+        kind="words",
+        operation_id=scene.operation_id,
+        words=[
+            {"key": "nodes.0.text", "text": "  "},
+            {"key": "nodes.1.text", "text": "New first"},
+        ],
+    )
+    changed = cc.by_card(view, scene.placement_id)
+    assert changed.change.state == "ready"
+    assert cc.shown(changed.operation_id) == ["New first", "Third"]
+    assert cc.shown(scene.operation_id) == ["First", "Second", "Third"]
+    assert len(world.replay.designer_payloads) == before
+
+
 # ── C4 ─────────────────────────────────────────────────────────────────────────────
 
 

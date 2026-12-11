@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.189.0] - 2026-12-10
+
+### Changed
+- test(ios): scroll caption Style controls fully into view before using them (KRI-1786) (#2742) <!-- release-pr: 2742 -->
+
+## [0.91.188.0] - 2026-12-08
+
+### Fixed
+- fix(testflight): read Fastlane color codes with the runner’s GitHub CLI (KRI-1597) (#2740) <!-- release-pr: 2740 -->
+
+## [0.91.187.0] - 2026-12-08
+
+### Fixed
+- fix(testflight): recover from Apple build lookup failures before upload (KRI-1597) (#2739) <!-- release-pr: 2739 -->
+
+## [0.91.186.0] - 2026-12-08
+
+### Fixed
+- Fix generated scene edits so matched visuals and overlay placement stay in place (KRI-1713) (#2726) <!-- release-pr: 2726 -->
+
 ## [0.91.185.0] - 2026-12-08
 
 ### Fixed

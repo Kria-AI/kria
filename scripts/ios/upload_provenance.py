@@ -46,6 +46,42 @@ def command(*args):
         time.sleep(5 * attempt)
 
 
+def failed_build_lookup(lines):
+    """Match a complete Fastlane lane that ended in the read before distribution."""
+    events = []
+    for line in lines:
+        message = re.sub(r"^\[\d{2}:\d{2}:\d{2}\]: ", "", line)
+        if match := re.fullmatch(r"--- Step: (.+) ---", message):
+            events.append(("step", match[1]))
+        elif re.fullmatch(r"\|\s*fastlane summary\s*\|", line):
+            events.append("summary")
+        elif match := re.fullmatch(r"\|\s*(\d+|💥)\s*\|\s*([^|]+?)\s*\|\s*\d+\s*\|", line):
+            events.append(match.groups())
+        elif message == "fastlane finished with errors":
+            events.append("failed")
+        elif line == "##[error]Process completed with exit code 1.":
+            events.append("exit")
+        elif "upload_to_testflight" in line or "Uploading binary" in line:
+            return False
+
+    # Require both the action starts and the terminal summary. A missing
+    # transfer receipt alone cannot distinguish a failed lookup from a lost ack.
+    for reads in (1, 2, 3):
+        if events == [
+            ("step", "default_platform"),
+            ("step", "app_store_connect_api_key"),
+            *([("step", "app_store_build_number")] * reads),
+            "summary",
+            ("1", "default_platform"),
+            ("2", "app_store_connect_api_key"),
+            *([("💥", "app_store_build_number")] * reads),
+            "failed",
+            "exit",
+        ]:
+            return True
+    return False
+
+
 def uploaded_source(attempt, log):
     steps = {step["name"]: step["conclusion"] for step in attempt["steps"]}
     if steps.get(UPLOAD) == "skipped":
@@ -55,38 +91,31 @@ def uploaded_source(attempt, log):
     if steps.get(ARCHIVE) != "success":
         raise ProvenanceError(f"Run {attempt['id']}: upload without a verified archive")
     checkout = set()
+    upload_lines = []
     transferred = False
     duplicate = False
-    previous_step = previous_body = runner_step = ""
+    previous_body = step = ""
     for line in log.splitlines():
-        fields = ANSI.sub("", line).split("\t", 2)
-        if len(fields) != 3:
-            continue
-        job, step, timestamped = fields
-        if job != "release":
-            continue
-        body = timestamped.split(" ", 1)[-1].strip()
-        # gh occasionally loses step labels in older log archives. Recover only
-        # exact runner command boundaries, never arbitrary text or workflow SHA.
+        # The original job log has runner timestamps and command boundaries.
+        # Only checkout and the pinned Fastlane command can supply evidence.
+        body = ANSI.sub("", line).partition(" ")[2].strip()
         if body.startswith("##[group]Run "):
-            runner_step = ""
+            step = ""
             if re.fullmatch(r"##\[group\]Run actions/checkout@v[0-9]+", body):
-                runner_step = body.removeprefix("##[group]")
+                step = body.removeprefix("##[group]")
             elif re.fullmatch(
                 r"##\[group\]Run BUNDLE_GEMFILE=fastlane/Gemfile bundle _[0-9.]+_ exec fastlane ios testflight",
                 body,
             ):
-                runner_step = UPLOAD
-        if step == "UNKNOWN STEP":
-            step = runner_step
+                step = UPLOAD
         if (
             step.startswith("Run actions/checkout@")
-            and step == previous_step
             and previous_body.endswith("git log -1 --format=%H")
             and SHA.fullmatch(body)
         ):
             checkout.add(body)
         if step == UPLOAD:
+            upload_lines.append(body)
             transferred |= bool(
                 re.fullmatch(
                     r"\[\d{2}:\d{2}:\d{2}\]: Successfully uploaded the new binary to App Store Connect",
@@ -99,8 +128,17 @@ def uploaded_source(attempt, log):
                     body,
                 )
             )
-        previous_step, previous_body = step, body
+        previous_body = body
     if duplicate and not transferred and steps[UPLOAD] == "success":
+        return None
+    if (
+        steps[UPLOAD] == "failure"
+        and len(steps) == len(attempt["steps"])
+        and len(checkout) == 1
+        and not transferred
+        and not duplicate
+        and failed_build_lookup(upload_lines)
+    ):
         return None
     if not transferred or duplicate or len(checkout) != 1:
         raise ProvenanceError(
@@ -115,7 +153,7 @@ def sources(attempts, read_log):
         steps = {step["name"]: step["conclusion"] for step in attempt["steps"]}
         if steps.get(UPLOAD) == "skipped":
             continue
-        source = uploaded_source(attempt, read_log(attempt["id"]))
+        source = uploaded_source(attempt, read_log(attempt["job_id"]))
         if source:
             result.append(source)
     if not result:
@@ -346,14 +384,22 @@ def main():
         attempts.append(
             dict(
                 id=(run_id, attempt_number),
+                job_id=job["databaseId"],
                 completedAt=job["completedAt"],
                 steps=job["steps"],
             )
         )
+    # gh run view --log can silently truncate before the transfer receipt
+    # on long Xcode lines. Use the release job from this exact attempt.
+    repo = os.environ["GITHUB_REPOSITORY"]
+    # Newer gh versions reject Fastlane's colour codes even in a captured
+    # pipe. Opt in only for job logs, which we parse without printing.
+    flag = "--allow-escape-sequences"
+    log_flags = [flag] if flag in command("gh", "api", "--help") else []
     uploaded = sources(
         attempts,
-        lambda key: command(
-            "gh", "run", "view", str(key[0]), "--attempt", str(key[1]), "--log"
+        lambda job_id: command(
+            "gh", "api", f"repos/{repo}/actions/jobs/{job_id}/logs", *log_flags
         ),
     )
     head = os.environ["HEAD_SHA"]
