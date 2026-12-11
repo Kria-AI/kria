@@ -84,6 +84,21 @@ final class NativeSceneTrimUITests: XCTestCase {
 
     private func hint(_ app: XCUIApplication) -> XCUIElement { element(app, "native-editor-timeline-trim-hint") }
 
+    /// What the timeline hint says, read as soon as the drag returns. A limit's hint stays 2 s after the finger lifts, and
+    /// on CI's simulator XCTest spends about 1.5 s of that waiting for the app to idle after the drag. `waitForExistence`
+    /// first looks after a further second and reads the label in a second query, by which time the hint can be gone, so
+    /// this checks at once, in one query per look, and keeps looking for a second at most.
+    private func hintSaid(_ app: XCUIApplication) -> String? {
+        let deadline = Date().addingTimeInterval(1)
+        repeat {
+            if let shot = try? hint(app).snapshot() {
+                return (shot.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? shot.label
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        } while Date() < deadline
+        return nil
+    }
+
     /// Taps a bar and closes the Visuals panel it opens, so the timeline (and the bar's handles) is on screen again.
     private func select(_ app: XCUIApplication, _ bar: XCUIElement) {
         bar.tap()
@@ -169,8 +184,7 @@ final class NativeSceneTrimUITests: XCTestCase {
         // Drag it back out past the scene's first frame: it stops there and says so.
         // The hint stays for 2 s after the finger lifts, so it is read before the span (which polls once a second).
         drag(app, "native-editor-trim-leading", by: -3 * pixelsPerSecond)
-        XCTAssertTrue(hint(app).waitForExistence(timeout: 1), "the timeline says why it stopped")
-        XCTAssertEqual(text(hint(app)), "Start of the scene")
+        XCTAssertEqual(hintSaid(app), "Start of the scene", "the timeline says why it stopped")
         attach(app, "Leading edge at the scene's first frame")
         assertSpan(scene, Span(start: 0.5, end: 2, from: 0), "the leading edge stops at the scene's first frame")
         waitForPreview(app, away: false, from: sceneColor, "the preview shows the scene's same frame there again")
@@ -186,8 +200,7 @@ final class NativeSceneTrimUITests: XCTestCase {
         // The trailing edge stops at the scene's last frame: 1 s + (2 s - 0.5 s).
         if !element(app, "native-editor-trim-trailing").exists { select(app, scene) }
         drag(app, "native-editor-trim-trailing", by: 3 * pixelsPerSecond)
-        XCTAssertTrue(hint(app).waitForExistence(timeout: 1), "the timeline says why it stopped")
-        XCTAssertEqual(text(hint(app)), "End of the scene")
+        XCTAssertEqual(hintSaid(app), "End of the scene", "the timeline says why it stopped")
         attach(app, "Trailing edge at the scene's last frame")
         assertSpan(scene, Span(start: 1, end: 2.5, from: 0.5), "the trailing edge stops at the scene's last frame")
         drag(app, "native-editor-trim-trailing", by: -0.6 * pixelsPerSecond)
