@@ -249,6 +249,17 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         ("patch_slots",),
         fields=("source_audio_volume",),
     ),
+    "scene_preview_confirmation": _g(
+        "agent_unsupported",
+        "addScenePreview",
+        reason="Only the creator can confirm a preview on the phone. reuse_visual needs an "
+        "existing placement, and this scene is still in the library.",
+    ),
+    "scene_preview": _g(
+        "not_an_edit",
+        "buildScenePreview sceneAssetInLibrary",
+        reason="The phone plays a copy of the timeline until the creator taps Add to video.",
+    ),
     # KRI-1784: finishGestureOffer also gives every picture one picture's place; chat does that
     # with set_visual_media_layout.
     "picture_placement_queries": _g(
@@ -565,10 +576,10 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "loadForEditorOpen setObserversVisible "
         "openOrWarm claimWarm cancelWarm releaseWarmForMemoryPressure "
         "beginPreviewPresentation endPreviewPresentation previewFrameWasShown "
-        "retainAdmittedPreview "
+        "retainAdmittedPreview prepareCaptionDisplays clearCaptionDisplays "
         "adoptLatestJob adoptActiveJobFromThread switchToLatestJob keepEditingCurrentJob "
         "synchronizePromptRevision resumeRefreshSync refreshDeviceRender retryRender "
-        "retryDeviceRender retryPreview retryPreviewRefresh rebaseCleanDraft "
+        "retryDeviceRender retryPreview resumeFailedPreview retryPreviewRefresh rebaseCleanDraft "
         "applyPreviewVariant exportEditorState exportEditorStateSyncingDraft "
         "exportDisplayedSourcePreview exportSavedRecipe prepareVideoDownloadRoute handingOff "
         "videoDownloadRoute showDeviceOutput useDeviceRendering "
@@ -587,7 +598,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     "playback_and_selection": _g(
         "not_an_edit",
-        "togglePlayback pausePlayback seek select selectClip selectSplitPanel cycleSelection "
+        "togglePlayback pausePlayback seek scrub finishScrubbing "
+        "select selectClip selectSplitPanel cycleSelection "
         "selectedObject inspectorSelection inspectorRoute previewSelectionBounds timelineTime "
         "timelineX "
         "beginTransaction endTransaction beginEditTransaction endEditTransaction "
@@ -599,7 +611,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "not_an_edit",
         "canEdit canEditCaptionAnimation canEditOperation capability capabilityReason "
         "operationCapability operationCapabilityReason readOnlyReason cropBlockedReason "
-        "cropSourceFrame clipOrderThumbnail speedBlockedReason sourceWindowBlockedReason "
+        "cropSourceFrame clipOrderThumbnail timelineContent "
+        "speedBlockedReason sourceWindowBlockedReason "
         "sourceWindowContext sourceWindowLength sourceWindowSlot sourceWindowExplainsOnTap "
         "effectiveSourceRate footageSourceURL footageTrimBlockedReason footageTrimContext "
         "isFootageTrimmed isTrimmableFootage "

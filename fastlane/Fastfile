@@ -14,12 +14,23 @@ platform :ios do
       is_key_content_base64: true,
     )
 
-    latest_build = app_store_build_number(
-      api_key: api_key,
-      version: marketing_version,
-      live: false,
-      initial_build_number: 0,
-    ).to_i
+    # Retry only the read. A failed distribution may already have transferred the IPA.
+    reads = 0
+    begin
+      reads += 1
+      latest_build = app_store_build_number(
+        api_key: api_key,
+        version: marketing_version,
+        live: false,
+        initial_build_number: 0,
+      ).to_i
+    rescue StandardError => error
+      raise unless reads < 3 && error.message.match?(/\bServer error got 5\d{2}\b/i)
+
+      UI.important("Apple build lookup unavailable. Retrying read #{reads + 1} of 3.")
+      sleep(5 * reads)
+      retry
+    end
 
     if latest_build >= build_number.to_i
       UI.important("TestFlight already has build #{latest_build} for #{marketing_version}; skipping duplicate upload #{build_number}.")

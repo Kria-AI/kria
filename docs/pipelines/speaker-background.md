@@ -474,9 +474,15 @@ a negative control) and `BackgroundBarsParityTests` runs the Swift helpers on th
 parser and Save: `tests/routes/test_background_bars_chat_ops.py`, including the closed-gate record pinned to its hash on
 `main` before the change, and `tests/routes/test_section_layout_bars_chat_ops.py` (KRI-1659, its own closed-gate pin; no
 ported helper changed, so the shared fixture did not). The reply does not call a moved hidden fill "a new picture"
-(`kria_editor_ops_diff._hidden_fill_swap`). Not covered: `own` over a window on a lane whose fill shows (a colour, or a
-fill with a tail) still leaves the window under the `own` row, the same boundary the five ops above have; a colour fill
-with no window at all under `own` rows still takes a colour silently.
+(`kria_editor_ops_diff._hidden_fill_swap`). A gap left empty on purpose stays empty after Save and reopen:
+`tests/integration/test_background_gap_save_reopen_postgres.py` (real Postgres: the Save route, a chat turn through the
+worker with a hand-written model answer, the job read and the device-render read, with a control whose gap is filled),
+`tests/integration/test_section_layout_gap_save_reopen_postgres.py` (KRI-1659: the same flow for `set_section_layout`
+asks next to the gap, across it and on the gap itself) and `BackgroundGapSaveReopenTests` on the simulator (the trim
+gesture, Save, a second editor on what Save sent, the timeline's bars and the preview's pixels across the gap). Not
+covered: `own` over a window on a lane whose fill shows (a colour, or a fill with a tail) still leaves the window under
+the `own` row, the same boundary the five ops above have; a colour fill with no window at all under `own` rows still takes
+a colour silently.
 
 ## Pausing the background while recording (KRI-1752, `SPEAKER_BACKGROUND_PAUSE_ENABLED`)
 

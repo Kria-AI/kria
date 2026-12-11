@@ -2,6 +2,56 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.189.0] - 2026-12-10
+
+### Changed
+- test(ios): scroll caption Style controls fully into view before using them (KRI-1786) (#2742) <!-- release-pr: 2742 -->
+
+## [0.91.188.0] - 2026-12-08
+
+### Fixed
+- fix(testflight): read Fastlane color codes with the runner’s GitHub CLI (KRI-1597) (#2740) <!-- release-pr: 2740 -->
+
+## [0.91.187.0] - 2026-12-08
+
+### Fixed
+- fix(testflight): recover from Apple build lookup failures before upload (KRI-1597) (#2739) <!-- release-pr: 2739 -->
+
+## [0.91.186.0] - 2026-12-08
+
+### Fixed
+- Fix generated scene edits so matched visuals and overlay placement stay in place (KRI-1713) (#2726) <!-- release-pr: 2726 -->
+
+## [0.91.185.0] - 2026-12-08
+
+### Fixed
+- fix(ios): preview caption rhythms at the current playhead (KRI-1570, KRI-1778) (#2733) <!-- release-pr: 2733 -->
+
+## [0.91.184.0] - 2026-12-08
+
+### Changed
+- feat(slider): choose one font and voice, review stickers and recover failed photo edits (#2734) <!-- release-pr: 2734 -->
+
+## [0.91.183.0] - 2026-12-08
+
+### Fixed
+- fix(ios): recover editable previews during interrupted Talking saves (KRI-1772) (#2735) <!-- release-pr: 2735 -->
+
+## [0.91.182.0] - 2026-12-08
+
+### Changed
+- fix(ios): key the chat list cache by account, clear it on sign-out (KRI-1687) (#2698) <!-- release-pr: 2698 -->
+
+## [0.91.181.0] - 2026-12-08
+
+### Changed
+- feat(ios): keep the preview moving while scrubbing and show timeline filmstrips (#2731) <!-- release-pr: 2731 -->
+
+## [0.91.180.0] - 2026-12-08
+
+### Changed
+- fix(visuals): preview animated scenes in the iPhone editor before adding them (#2730) <!-- release-pr: 2730 -->
+
 ## [0.91.179.0] - 2026-12-08
 
 ### Changed

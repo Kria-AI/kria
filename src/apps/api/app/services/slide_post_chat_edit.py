@@ -35,7 +35,6 @@ from app.agents._runtime import RunContext, TerminalError
 from app.agents.edit_copilot import (
     SLIDE_POST_OPS,
     SLIDE_POST_SURFACE,
-    EditCopilotAgent,
     EditCopilotInput,
 )
 from app.config import settings
@@ -60,6 +59,7 @@ from app.services.kria_editor_ops import (
     _text_appearance_inventory,
     apply_text_lane_ops,
 )
+from app.services.slide_post_agents import chat_agent
 
 log = structlog.get_logger()
 
@@ -928,18 +928,21 @@ def execute_chat_turn(
     from app.services.slide_post_research import resolve_slide_research
 
     client = default_client()
-    started = time.monotonic()
-    output = EditCopilotAgent(client).run(agent_input, ctx=ctx)
-    if output.research_request is None:
-        return output
-    # The worker's receipt becomes unknown after 120 seconds. Reserve time to store it.
-    # The synchronous route retains its existing 40-second limit across all research calls.
-    deadline = started + (115.0 if recoverable else 40.0)
+    # Reserve five seconds for receipt persistence before the 120-second observation cutoff.
+    deadline = time.monotonic() + (115.0 if recoverable else 40.0)
     if ctx.deadline_monotonic is not None:
         deadline = min(deadline, ctx.deadline_monotonic)
-    return resolve_slide_research(
-        agent_input, output, draft, replace(ctx, deadline_monotonic=deadline), client
-    )
+    ctx = replace(ctx, deadline_monotonic=deadline)
+    agent = chat_agent(client, draft)
+    output = agent.run(agent_input, ctx=ctx)
+    while output.repair is not None and output.repair.awaiting_reply:
+        repair = output.repair
+        request_id = f"{ctx.request_id}:repair:{repair.repair_round}" if ctx.request_id else None
+        output = agent.run(
+            agent_input.model_copy(update={"repair": repair}),
+            ctx=replace(ctx, request_id=request_id),
+        )
+    return resolve_slide_research(agent_input, output, draft, ctx, client)
 
 
 async def run_slide_post_chat_edit(

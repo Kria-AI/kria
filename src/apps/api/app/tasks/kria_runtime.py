@@ -7513,26 +7513,37 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                         editor_payload,
                         plan_item_id=item.id,
                     )
-                    editor_prep = prepare_editor_commit(
-                        current_job,
-                        approval.target_variant_id,
-                        editor_payload,
-                        user_id=str(thread.creator_id),
-                        music_track=music_track,
-                        background_music_track=background_music_track,
-                        plan_item_id=str(item.id),
-                        # KRI-1578: a chat change to her own song re-pins it from the item.
-                        uploaded_song=UploadedSongRead(uploaded_song(item)),
-                        phone_sfx_catalog_paths=phone_sfx_catalog_paths,
-                        # The validated approval binding is staged with the
-                        # native editor save before its phone recipe is pinned.
-                        # Never substitute current thread state here.
-                        creator_brief_binding=(
-                            document.brief_binding.model_dump(mode="json")
-                            if document.brief_binding is not None
-                            else None
-                        ),
+                    from app.pipeline.phone_captions import (  # noqa: PLC0415
+                        caption_preview_build,
                     )
+
+                    # KRI-1778: captions are grouped as the approving build previews them.
+                    with caption_preview_build(
+                        stamped_client_protocol(
+                            (execution.result or {}).get(APPROVAL_CLIENT_PROTOCOL_FIELD)
+                        ),
+                        (execution.result or {}).get(APPROVAL_CLIENT_FEATURES_FIELD),
+                    ):
+                        editor_prep = prepare_editor_commit(
+                            current_job,
+                            approval.target_variant_id,
+                            editor_payload,
+                            user_id=str(thread.creator_id),
+                            music_track=music_track,
+                            background_music_track=background_music_track,
+                            plan_item_id=str(item.id),
+                            # KRI-1578: a chat change to her own song re-pins it from the item.
+                            uploaded_song=UploadedSongRead(uploaded_song(item)),
+                            phone_sfx_catalog_paths=phone_sfx_catalog_paths,
+                            # The validated approval binding is staged with the
+                            # native editor save before its phone recipe is pinned.
+                            # Never substitute current thread state here.
+                            creator_brief_binding=(
+                                document.brief_binding.model_dump(mode="json")
+                                if document.brief_binding is not None
+                                else None
+                            ),
+                        )
                     from app.services.finished_style_learning import (
                         explicitly_temporary,
                         stage_prepared_style_edit_sync,

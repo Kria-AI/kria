@@ -408,6 +408,8 @@ struct NativeEditorTransport: View {
     @ObservedObject var session: NativeEditorSession
     @ObservedObject private var clock: NativeEditorPlaybackClock
 
+    @GestureState private var scrubbing = false
+
     init(session: NativeEditorSession) {
         self.session = session
         _clock = ObservedObject(wrappedValue: session.playbackClock)
@@ -444,10 +446,16 @@ struct NativeEditorTransport: View {
                 }
                 .frame(height: 44)
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                    let fraction = min(max(value.location.x / width, 0), 1)
-                    session.seek(to: max(session.playbackDuration, 0) * fraction)
-                })
+                .gesture(DragGesture(minimumDistance: 0)
+                    .updating($scrubbing) { _, active, _ in active = true }
+                    .onChanged { value in
+                        let fraction = min(max(value.location.x / width, 0), 1)
+                        session.scrub(to: max(session.playbackDuration, 0) * fraction)
+                    }
+                    .onEnded { _ in session.finishScrubbing() })
+                .onChange(of: scrubbing) { _, active in
+                    if !active { session.finishScrubbing() }
+                }
                 .accessibilityElement()
                 .accessibilityLabel("Preview position")
                 .accessibilityValue(String(localized: "\(Int(progress * 100)) percent"))

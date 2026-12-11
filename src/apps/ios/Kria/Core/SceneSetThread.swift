@@ -444,3 +444,24 @@ protocol SceneSetClient: Sendable {
 extension SceneSetClient {
     func sceneCardSource(threadID: UUID, cardID: String) async throws -> SceneSet { throw APIError.unsupported }
 }
+
+struct ScenePreviewRequest: Codable, Equatable {
+    let itemID: String
+    let clientEventID: UUID
+    let prompt: String
+
+    enum CodingKeys: String, CodingKey {
+        case itemID = "item_id", clientEventID = "client_event_id", prompt
+    }
+}
+
+struct ScenePreviewResult: Decodable, Sendable {
+    enum State: String, Decodable { case making, ready, failed, unknown }
+    let state: State
+    let assetID: String?
+    let errorCode: String?
+
+    enum CodingKeys: String, CodingKey {
+        case state, assetID = "asset_id", errorCode = "error_code"
+    }
+}

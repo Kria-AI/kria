@@ -4,8 +4,7 @@ The settings are read at import, so each case runs the real entrypoints in a fre
 (docs/reviews/kri-1384/scripts/copilot_model_scope.py) and reads what each one sent to its model
 client. Ways this breaks, each caught below:
 
-1. The slide-post chat edit or the prepared slide executor follows EDIT_COPILOT_MODEL and asks
-   Sonnet for plain JSON (Sonnet returned invalid copilot JSON in the October pilot).
+1. Photo Slider follows the video model setting or loses its typed tools.
 2. Creation text composition, which inherits the copilot's spec, follows it.
 3. The research writers and reviewer follow it.
 4. EDIT_COPILOT_THINKING_LEVEL leaks into any of those.
@@ -42,7 +41,7 @@ _DEFAULTS = {
     "EDIT_COPILOT_THINKING_LEVEL": "high",
     "EDIT_COPILOT_OUTPUT_MODE": "json",
 }
-_JSON_CALLERS = ("slide_post_chat_edit", "slide_post_prepared")
+_PHOTO_CALLERS = ("slide_post_chat_edit", "slide_post_prepared")
 
 
 def _observe(tmp_path: Path, name: str, env: dict[str, str]) -> dict:
@@ -82,11 +81,11 @@ def test_the_chat_turn_runs_sonnet_with_tool_calls_and_falls_back_to_gemini_tool
 
 def test_every_json_mode_caller_ignores_the_flip(observed):
     defaults, flip = observed
-    for caller in _JSON_CALLERS:
+    for caller in _PHOTO_CALLERS:
         assert flip[caller] == defaults[caller], caller
         call = flip[caller]["first_call"]
-        assert call["tools"] is None and call["response_json"] is True, caller
-        assert provider_of(call["model"]) == "google", caller
+        assert "reply" in call["tools"] and call["response_json"] is False, caller
+        assert provider_of(call["model"]) == "openai", caller
     assert (
         flip["slide_post_prepared"]["manifest_spec"]["model"]
         == (flip["slide_post_prepared"]["first_call"]["model"])
@@ -97,11 +96,11 @@ def test_every_json_mode_caller_ignores_the_flip(observed):
         assert all(provider_of(model) == "google" for model in spec["fallback_models"]), name
 
 
-def test_with_the_defaults_the_chat_turn_and_json_callers_share_one_gemini_json_copilot(observed):
+def test_photo_slider_is_independent_of_the_default_video_copilot(observed):
     defaults, _ = observed
     chat = defaults["chat_turn"]["first_call"]
     slide = defaults["slide_post_chat_edit"]["first_call"]
     assert chat["tools"] is None and chat["response_json"] is True
-    assert (chat["model"], chat["thinking_level"]) == (slide["model"], slide["thinking_level"])
+    assert (slide["model"], slide["thinking_level"]) == ("gpt-6.1-sol", "low")
     assert (chat["model"], chat["thinking_level"]) == ("gemini-3.1-pro-preview", "high")
     assert defaults["chat_turn"]["spec"] == defaults["json_mode_specs"]["EditCopilotAgent"]

@@ -7,7 +7,7 @@ struct SceneSetRow: View {
     let current: SceneSet
     let phase: AskPhase<String>
     @ObservedObject var coordinator: SceneSetCoordinator
-    let open: () -> Void
+    let open: (SceneSet.Scene) -> Void
     /// Brings the end of the chat into view, so the open prompt's Save sits above the keyboard and the composer.
     let revealEditor: () -> Void
 
@@ -403,7 +403,7 @@ private struct SceneEditorCard: View {
 private struct SceneStatusCard: View {
     let current: SceneSet
     @ObservedObject var coordinator: SceneSetCoordinator
-    let open: () -> Void
+    let open: (SceneSet.Scene) -> Void
 
     private var picked: [SceneSet.Scene] { current.picked }
     private var title: String {
@@ -538,7 +538,7 @@ private struct SceneProgressRow: View {
     let index: Int
     let canUndo: Bool
     @ObservedObject var coordinator: SceneSetCoordinator
-    let open: () -> Void
+    let open: (SceneSet.Scene) -> Void
     @State private var showsWords = false
 
     private var isRetrying: Bool { coordinator.isRetrying(set: setID, scene: scene.id) }
@@ -643,7 +643,7 @@ private struct SceneProgressRow: View {
                     SceneChangeMenu(title: scene.title, card: card, identifier: "scene-change-\(index)", coordinator: coordinator,
                                     showsWords: $showsWords)
                 }
-                Button("Open", action: open)
+                Button("Open") { open(scene) }
                     .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
                     .accessibilityIdentifier("scene-open-\(index)")
                 // After a change, Undo brings the earlier scene back; with none to take back it takes the scene out.
@@ -679,6 +679,7 @@ private struct SceneWordsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) { SceneWordsForm(coordinator: coordinator, card: card, draft: $draft) }
+                    .disabled(submitting)
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -698,7 +699,7 @@ private struct SceneWordsSheet: View {
                             saving = true
                             coordinator.saveWords(card: card, draft)
                         }
-                        .disabled(draft?.changed.isEmpty ?? true || !coordinator.canChange(card: card))
+                        .disabled((draft?.changed.isEmpty ?? true) || !coordinator.canChange(card: card))
                         .accessibilityIdentifier("scene-words-save")
                     }
                 }
@@ -779,20 +780,32 @@ private struct SceneWordField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            TextField(word.text, text: $text, axis: .vertical)
-                .textFieldStyle(.plain)
-                .focused($focused)
-                .kriaType(.body).foregroundStyle(KriaColor.ink).tint(KriaColor.ink)
-                .lineLimit(1...4)
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(refusal != nil ? KriaColor.failureText : focused ? KriaColor.border : KriaColor.line,
-                                      lineWidth: focused ? 2 : 1)
-                        .allowsHitTesting(false)
+            HStack(spacing: 4) {
+                TextField("", text: $text, axis: .vertical)
+                    .accessibilityLabel(Text(verbatim: word.text))
+                    .textFieldStyle(.plain)
+                    .focused($focused)
+                    .kriaType(.body).foregroundStyle(KriaColor.ink).tint(KriaColor.ink)
+                    .lineLimit(1...4)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(refusal != nil ? KriaColor.failureText : focused ? KriaColor.border : KriaColor.line,
+                                          lineWidth: focused ? 2 : 1)
+                            .allowsHitTesting(false)
+                    }
+                    .accessibilityIdentifier("scene-word-\(index)")
+                let cleared = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                Button {
+                    text = cleared ? word.text : ""
+                } label: {
+                    Image(systemName: cleared ? "arrow.uturn.backward" : "trash")
+                        .frame(width: 44, height: 44)
                 }
-                .accessibilityIdentifier("scene-word-\(index)")
+                .accessibilityLabel(cleared ? Text("Undo") : Text("Remove"))
+                .accessibilityIdentifier("scene-word-remove-\(index)")
+            }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if let refusal {
                     Text(refusal).kriaType(.label).foregroundStyle(KriaColor.failureText)
@@ -817,49 +830,9 @@ private struct SceneWordField: View {
     }
 }
 
-/// Word changes are batched while typing. Leaving the inspector flushes the last edit.
-private struct InlineSceneWords: View {
-    @ObservedObject var coordinator: SceneSetCoordinator
-    let card: String
-    let operationID: String?
-    @State private var draft: SceneWordsDraft?
-    @State private var attempted: SceneWordsDraft?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SceneWordsForm(coordinator: coordinator, card: card, draft: $draft)
-        }
-            .disabled(!coordinator.canChange(card: card))
-            .task(id: operationID) {
-                if case .loaded(let words)? = coordinator.words[card], words.operationID == operationID { return }
-                coordinator.loadWords(card: card)
-            }
-            .onChange(of: coordinator.words[card], initial: true) { _, state in
-                if case .loaded(let words)? = state, draft?.words != words {
-                    draft = SceneWordsDraft(words)
-                    attempted = nil
-                }
-            }
-            .onChange(of: draft) { old, new in
-                if old != new { attempted = nil }
-            }
-            .task(id: draft) {
-                guard draft?.changed.isEmpty == false else { return }
-                do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
-                save()
-            }
-            .onDisappear { save() }
-    }
-
-    private func save() {
-        guard let draft, !draft.changed.isEmpty, attempted != draft, coordinator.canChange(card: card),
-              draft.words.operationID == operationID else { return }
-        attempted = draft
-        coordinator.saveWords(card: card, draft)
-    }
-}
-
 struct SceneCardChanges: View {
+    @State private var showsWords = false
+    var versionName: String? = nil
     @ObservedObject var coordinator: SceneSetCoordinator
     let card: String
 
@@ -869,19 +842,21 @@ struct SceneCardChanges: View {
                 if coordinator.promptEdits[card] != nil {
                     SceneChangePromptCard(scene: made.scene, card: card, coordinator: coordinator)
                 } else {
-                    Text(made.scene.title).kriaType(.button).foregroundStyle(KriaColor.ink)
+                    Text(versionName ?? made.scene.title).kriaType(.button).foregroundStyle(KriaColor.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     NativeEditorDestinationRow(title: String(localized: "Edit prompt"), identifier: "native-editor-scene-edit-prompt") {
                         coordinator.beginPromptEdit(card: card)
                     }.disabled(!coordinator.canChange(card: card))
-                    InlineSceneWords(coordinator: coordinator, card: card, operationID: made.scene.operationID)
-                        .id(card)
+                    NativeEditorDestinationRow(title: String(localized: "Edit words"), identifier: "native-editor-scene-edit-words") {
+                        showsWords = true
+                    }.disabled(!coordinator.canChange(card: card))
                 }
                 SceneChangeNote(scene: made.scene, card: card, identifier: "native-editor-scene-change", coordinator: coordinator)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("native-editor-scene-changes")
+            .sheet(isPresented: $showsWords) { SceneWordsSheet(coordinator: coordinator, card: card) }
         }
     }
 }
