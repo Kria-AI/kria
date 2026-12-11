@@ -3608,10 +3608,11 @@
     {
       "id": "kri-1659-section-layout-bars",
       "needs_native": false,
-      "api_tests": "tests/routes/test_section_layout_bars_chat_ops.py tests/routes/test_background_gap_flow.py tests/routes/test_background_bars_chat_ops.py tests/agents/test_background_bars_parity.py tests/kria/test_kri1558_section_layouts.py tests/kria/test_copy_catalog.py tests/agents/test_editor_ops_v2.py",
+      "api_tests": "tests/routes/test_section_layout_bars_chat_ops.py tests/routes/test_background_gap_flow.py tests/integration/test_section_layout_gap_save_reopen_postgres.py tests/routes/test_background_bars_chat_ops.py tests/agents/test_background_bars_parity.py tests/kria/test_kri1558_section_layouts.py tests/kria/test_copy_catalog.py tests/agents/test_editor_ops_v2.py",
       "paths": [
         "src/apps/api/tests/routes/test_section_layout_bars_chat_ops.py",
-        "src/apps/api/tests/routes/test_background_gap_flow.py"
+        "src/apps/api/tests/routes/test_background_gap_flow.py",
+        "src/apps/api/tests/integration/test_section_layout_gap_save_reopen_postgres.py"
       ]
     },
     {
