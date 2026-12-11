@@ -1,0 +1,138 @@
+[
+    {
+        "display_to_finger_frames_max": 24,
+        "display_to_finger_frames_p50": 0,
+        "display_to_finger_frames_p95": 8,
+        "display_to_finger_frames_p95_by_phase": {
+            "back_and_forth": 11,
+            "flick": 20,
+            "quick_turn": 0,
+            "slow_back": 0,
+            "slow_drag": 1
+        },
+        "frames_shown": 188,
+        "input_to_frame_max_ms": 126.16670900000004,
+        "input_to_frame_p50_ms": 0.04029199999999733,
+        "input_to_frame_p95_ms": 44.92454099999988,
+        "input_to_frame_p95_ms_by_phase": {
+            "back_and_forth": 71,
+            "flick": 107,
+            "quick_turn": 0,
+            "slow_back": 0,
+            "slow_drag": 19
+        },
+        "inputs": 289,
+        "inputs_never_caught": 0,
+        "inputs_over_50_ms": [
+            "slow_drag @40 f115 53ms",
+            "slow_drag @94 f117 52ms",
+            "flick @2131 f231 56ms",
+            "flick @2310 f305 55ms",
+            "flick @2365 f328 126ms",
+            "flick @2384 f330 107ms",
+            "back_and_forth @2384 f330 107ms",
+            "back_and_forth @2402 f332 89ms",
+            "back_and_forth @2420 f334 71ms",
+            "back_and_forth @2438 f336 53ms",
+            "back_and_forth @2548 f335 82ms",
+            "back_and_forth @2567 f333 63ms",
+            "back_and_forth @2676 f319 54ms",
+            "back_and_forth @2791 f329 56ms"
+        ],
+        "longest_stall_ms": 123.99999999998634,
+        "media": "1080x1920 hevc x6, gop 30",
+        "release_to_exact_frame_ms": 75.02662500000045,
+        "reversal_legs": 6,
+        "reversal_legs_without_new_frame": 0,
+        "reversal_legs_without_new_frame_shorter_than_two_turn_renders": 0,
+        "reversal_to_finger_frame_ms": [
+            16,
+            36,
+            18,
+            18,
+            18,
+            18
+        ],
+        "reversal_to_new_direction_ms": [
+            137,
+            35,
+            17,
+            17,
+            17,
+            18
+        ],
+        "settled": "clip 2 frame 2",
+        "stale_jumps": 0,
+        "thumbnails_loading": false,
+        "two_turn_renders_ms": 250,
+        "unreadable_frames": 0,
+        "updates_per_s": 36.112362077909154
+    },
+    {
+        "display_to_finger_frames_max": 38,
+        "display_to_finger_frames_p50": 0,
+        "display_to_finger_frames_p95": 9,
+        "display_to_finger_frames_p95_by_phase": {
+            "back_and_forth": 9,
+            "flick": 30,
+            "quick_turn": 0,
+            "slow_back": 0,
+            "slow_drag": 0
+        },
+        "frames_shown": 190,
+        "input_to_frame_max_ms": 96.44916699999983,
+        "input_to_frame_p50_ms": 0.06579099999903804,
+        "input_to_frame_p95_ms": 41.979416999999856,
+        "input_to_frame_p95_ms_by_phase": {
+            "back_and_forth": 54,
+            "flick": 91,
+            "quick_turn": 0,
+            "slow_back": 0,
+            "slow_drag": 0
+        },
+        "inputs": 289,
+        "inputs_never_caught": 0,
+        "inputs_over_50_ms": [
+            "flick @2118 f232 96ms",
+            "flick @2136 f239 79ms",
+            "flick @2154 f247 61ms",
+            "flick @2208 f269 60ms",
+            "flick @2297 f306 53ms",
+            "flick @2350 f327 91ms",
+            "flick @2370 f330 72ms",
+            "back_and_forth @2370 f330 72ms",
+            "back_and_forth @2388 f332 54ms",
+            "back_and_forth @2460 f340 53ms",
+            "back_and_forth @2533 f335 73ms",
+            "back_and_forth @2552 f333 54ms"
+        ],
+        "longest_stall_ms": 87.99999999999031,
+        "media": "1080x1920 hevc x6, gop 30",
+        "release_to_exact_frame_ms": 53.70575000000066,
+        "reversal_legs": 6,
+        "reversal_legs_without_new_frame": 0,
+        "reversal_legs_without_new_frame_shorter_than_two_turn_renders": 0,
+        "reversal_to_finger_frame_ms": [
+            35,
+            16,
+            2,
+            18,
+            18,
+            18
+        ],
+        "reversal_to_new_direction_ms": [
+            35,
+            35,
+            17,
+            17,
+            17,
+            17
+        ],
+        "settled": "clip 2 frame 2",
+        "stale_jumps": 0,
+        "thumbnails_loading": true,
+        "two_turn_renders_ms": 267,
+        "unreadable_frames": 0,
+        "updates_per_s": 36.69975933800585
+    }
+]

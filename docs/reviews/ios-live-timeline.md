@@ -95,6 +95,69 @@ Each test prints one JSON line (`KRI1788-SCRUB`, `KRI1788-THUMBS`) and attaches 
 
 The scrub test first measures what one reversal costs the machine: a lane-sized render cancelled mid-decode, then a render elsewhere on the same generator. A back-and-forth leg must show a new frame only if it lasts at least two of these. On this Mac the cut-off is 82–85 ms, so all six 200 ms legs are checked. A GitHub macOS runner took about a second for the first turn after the flick, which no scheduling can beat. The frame-identity rules apply everywhere: no frame moves away from the finger, and release lands on the exact frame.
 
+### Review follow-up (11 December): in-order scrub reads and a background tile plan
+
+Review on 8 and 11 December held the PR because heavy media still missed the scrub target (p95 ≤ 50 ms) and a fast cold scroll showed blank tiles. The failure modes were written down first, at the top of each test file:
+
+- A slow drag still pays a decode from the keyframe for every frame.
+- A read for the old direction delays the new one after a turn.
+- Reads restart on every sample during a fast drag and never deliver.
+- Reads evict frames a turn needs, or the still cache passes its budget.
+- A late frame for an old composition or position reaches the screen.
+- A read at release delays or replaces the exact still.
+- A 30 s/s flick into footage never shown outruns a decoder that only sees tiles near the screen.
+- Background tile decoding delays a visible tile, evicts a picture a tile already showed, decodes twice, or refills the store right after a memory warning.
+
+Measured costs on this Mac, heavy media: an image generator decodes from the keyframe for every request, about 60 ms a frame, with no reuse between calls, and two to four generators together reach about 20 frames a second. An `AVAssetReader` through the editor's compositor needs about 100 ms to start, then about 5 ms a frame.
+
+What changed:
+
+- **Scrub reads.** `ScrubFrameReader` reads composition frames in order through the editor's compositor and scales them to the lane size. During a drag it keeps 24 frames ahead of the finger and 12 behind it read, in chunks of 15. While paused, it reads the frames around the paused frame. Reads stop when the finger moves faster than 150 frames a second, and the two lanes cover that, now aiming up to 45 frames ahead. After a turn, a read for the old direction gives way. The still cache is 48 MB and evicts the frame farthest from the finger. The exact still at release is unchanged and still lands last.
+- **Tile plan.** `NativeTimelineTilePrefetch` lists every tile of the lane at the current zoom, nearest the playhead first. The loader decodes them one at a time, only while no visible or nearby tile waits, and only up to three quarters of the store's 32 MB. A memory warning drops the plan. Tiles and the plan use one layout (`NativeTimelineArtwork.TileRow`), so they ask for the same pictures.
+- **Tests.** The warmth test now asserts 0 blank tiles entering the 30 s/s flick. It also reports a flick made 0.8 s after opening. The scrub test now:
+  - asserts that every back-and-forth leg shows a new frame;
+  - reports how far the screen is from the finger, sampled every 2 ms;
+  - reports the time from each turn to the finger's frame;
+  - lists each input over 50 ms;
+  - counts the settled frame as on screen when the drag begins. Before this, the first input of every run counted as slow, although its frame was already showing.
+
+Heavy media, this build (merged with `main` at `0f883aa50`), three runs. Each cell gives the pass without thumbnails, then the pass with thumbnails loading:
+
+| Scrub, heavy | Previous head `98269a823` | Run 1 | Run 2 | Run 3 |
+| --- | ---: | ---: | ---: | ---: |
+| Input to frame, p95, whole gesture | 89 / 94 ms | 45 / 42 ms | 53 / 41 ms | 38 / 41 ms |
+| p95, flick (13.7 s/s) | 88–97 ms | 107 / 91 ms | 89 / 65 ms | 92 / 77 ms |
+| p95, back-and-forth (4 s/s, 0.2 s legs) | 103–124 ms | 71 / 54 ms | 55 / 56 ms | 55 / 60 ms |
+| p95, slow drag, slow drag back, quick turn | 36–105 ms | 0–19 ms | 0 ms | 0 ms |
+| Screen to finger, p95 (frames) | not measured | 8 / 9 | 10 / 7 | 5 / 6 |
+| Turn to the finger's frame | not measured | 16–36 ms | 12–36 ms | 19–55 ms |
+| Legs with no new frame / frames moving away | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Updates per second | 27 / 25 | 36 / 37 | 38 / 37 | 36 / 37 |
+| Release to exact frame at the cut | 57 / 71 ms | 75 / 54 ms | 53 / 60 ms | 55 / 48 ms |
+
+Light media on this build: p95 8 / 9 ms (was 36 / 29), flick 42 / 36 ms, no input over 50 ms.
+
+With reads switched off (`KRIA_SCRUB_READS=0`), the same build gets p95 64 / 86 ms. The slow drag is 66 / 79 ms and the back-and-forth 75 / 105 ms. Turns take 19–132 ms to reach the finger's frame. Lanes-only still differs from the previous head: it has the 48 MB cache, farthest-first eviction and the 45-frame lead. Most of the gain comes from the reads.
+
+| Thumbnails | Previous head, heavy | This build, heavy | This build, light |
+| --- | ---: | ---: | ---: |
+| Blank tiles entering a 30 s/s flick | 24 of 45 | 0 of 45 | 0 of 17 |
+| Blank tiles entering a steady scroll | 0 of 43 | 0 of 43 | 0 of 18 |
+| Warm tiles blank on return | 0 of 76 | 0 of 84 | 0 of 32 |
+| Reload flashes / duplicate decodes | 0 / 0 | 0 / 0 | 0 / 0 |
+| Blank tiles entering a flick 0.8 s after opening | not measured | 46 of 88 | 0 of 35 |
+| Opening: until every visible tile shows | 341 ms | 262 ms | 68 ms |
+
+Still above target on the simulator:
+
+- **Flick.** The flick's own p95 is 65–107 ms. At 411 frames a second, every frame is a fresh generator render of about 60 ms, and reads cannot keep up.
+- **Back-and-forth right after the flick.** Its p95 is 54–71 ms. Inputs over 50 ms cluster in the first 100 ms after the flick ends. Lanes still hold renders aimed for the flick, and a read needs about 100 ms before its first frame.
+- **Whole gesture.** One pass in six was over 50 ms (53 ms).
+- **Thumbnails right after opening.** On a heavy 12-clip lane, the background plan needs about 4 s, at about 50 ms a tile. A flick in that window still meets blank tiles. On light media, the plan finishes before the flick.
+- **Opening.** The first visible tiles stay blank until their first decode: 262 ms on heavy media, 68 ms on light.
+
+Saved reports: [`kri-1788-timeline-evidence/`](kri-1788-timeline-evidence/). These are the JSON lines each test prints. To reproduce, set `TEST_RUNNER_KRIA_TIMELINE_BENCH=1` for heavy media. Set `TEST_RUNNER_KRIA_SCRUB_READS=0` for lanes only.
+
 ### Not measured
 
 No physical iPhone was available. Phone decode speed, hardware HEVC, thermal state and display scanout are unmeasured. A phone check should compare this build with build 2213, side by side, on the same project.
