@@ -3589,16 +3589,17 @@
     {
       "id": "kri-1658-chat-background-bars",
       "needs_native": true,
-      "api_tests": "tests/agents/test_background_bars_parity.py tests/routes/test_background_bars_chat_ops.py tests/kria/test_kri1558_section_layouts.py tests/routes/test_speaker_background_chat_ops.py tests/kria/test_editor_capability_parity.py tests/agents/test_editor_ops_v2.py",
+      "api_tests": "tests/agents/test_background_bars_parity.py tests/routes/test_background_bars_chat_ops.py tests/kria/test_kri1558_section_layouts.py tests/routes/test_speaker_background_chat_ops.py tests/kria/test_editor_capability_parity.py tests/agents/test_editor_ops_v2.py tests/integration/test_background_gap_save_reopen_postgres.py",
       "xctests": [
         "KriaTests/BackgroundBarsParityTests/testTheEditorHelpersGiveTheSharedAnswer",
-        "KriaTests/BackgroundBarsTests/testRandomEditsKeepTheLaneSound"
+        "KriaTests/BackgroundBarsTests/testRandomEditsKeepTheLaneSound",
+        "KriaTests/BackgroundGapSaveReopenTests/testAGapLeftByATrimStaysEmptyInTheTimelineAndThePreviewAfterSaveAndReopen"
       ],
       "paths": [
         "src/apps/api/tests/fixtures/background_bars.json",
         "src/apps/api/tests/agents/test_background_bars_parity.py",
-        "src/apps/api/tests/routes/test_background_bars_chat_ops.py",
-        "src/apps/ios/Tests/KriaTests/BackgroundBarsParityTests.swift",
+        "src/apps/api/tests/integration/test_background_gap_save_reopen_postgres.py",
+        "src/apps/ios/Tests/KriaTests/BackgroundGapSaveReopenTests.swift",
         "src/apps/ios/Kria/Core/EditorSpeakerBackground+Bars.swift"
       ]
     },

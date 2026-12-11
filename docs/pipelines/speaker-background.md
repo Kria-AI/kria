@@ -470,7 +470,11 @@ Parity: `tests/fixtures/background_bars.json` is generated from the server port
 (`tests/agents/test_background_bars_parity.py`, which also checks every answer against the invariants independently and has
 a negative control) and `BackgroundBarsParityTests` runs the Swift helpers on the same cases. End to end through the real
 parser and Save: `tests/routes/test_background_bars_chat_ops.py`, including the closed-gate record pinned to its hash on
-`main` before the change. Not covered here: `set_section_layout` on a lane made of bars (it can still put `own` over a
+`main` before the change. A gap left empty on purpose stays empty after Save and reopen:
+`tests/integration/test_background_gap_save_reopen_postgres.py` (real Postgres: the Save route, a chat turn through the
+worker with a hand-written model answer, the job read and the device-render read, with a control whose gap is filled) and
+`BackgroundGapSaveReopenTests` on the simulator (the trim gesture, Save, a second editor on what Save sent, the timeline's
+bars and the preview's pixels across the gap). Not covered here: `set_section_layout` on a lane made of bars (it can still put `own` over a
 window, or `small` over a gap with no picture).
 
 ## Pausing the background while recording (KRI-1752, `SPEAKER_BACKGROUND_PAUSE_ENABLED`)
