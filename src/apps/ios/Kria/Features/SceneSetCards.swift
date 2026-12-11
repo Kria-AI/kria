@@ -985,6 +985,14 @@ private struct SceneTextView: UIViewRepresentable {
 private final class FocusingTextView: UITextView {
     var focusesOnAppear = false
 
+    /// UIKit puts a text view's activation point on the top edge of its first character. XCUITest taps there, and in the
+    /// editor's Edit words sheet that tap missed the one-line word field, so the keyboard never came up. The middle of the
+    /// field is where a finger lands.
+    override var accessibilityActivationPoint: CGPoint {
+        get { CGPoint(x: accessibilityFrame.midX, y: accessibilityFrame.midY) }
+        set { super.accessibilityActivationPoint = newValue }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil, focusesOnAppear else { return }
