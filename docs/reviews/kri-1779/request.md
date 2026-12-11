@@ -118,6 +118,7 @@ Measured (local PostgreSQL, cues "Hey" and "Hello everyone", chat asked for 240)
 | --- | --- | --- | --- | --- | --- |
 | Build 2207 (protocol 73) | 160 | 160 | 160 | 160 | 92, one row (KRI-1570) |
 | No build named | 160 | 160 | 160 | 160 | 92, one row (KRI-1570) |
+| Build 2219 (74 + `captionPieces`) | 160 | 160 | 160 | 160 | pieces: "Hello" 160, "everyone" 148 |
 | New build (75 + `captionPieces`) | 240 | 240 | 240 | 240 | pieces: "Hello" 240, "everyone" 148 |
 | New build, editor Save 240 | | 240 | 240 | 240 | pieces: "Hello" 240, "everyone" 148 |
 | New build, editor Save 78 | | 78 | 78 | 78 | 78, one piece |
@@ -126,3 +127,13 @@ Measured (local PostgreSQL, cues "Hey" and "Hello everyone", chat asked for 240)
 the rule its preview uses (`testTalkingCaptionsFitOneRowWithEachFont`). The new build shows it as two pieces at the
 size asked, and "everyone" alone is too wide at 240, so only that word is drawn smaller (KRI-1778, the rule the
 iPhone's `CaptionLineFit` previews).
+
+## Tadic's check (#prs, 2026-12-10): build 2219, protocol 74 naming `captionPieces`
+
+Build 2219 (TestFlight, `Services.swift` at e80e7c8) sends protocol 74 (`CAPTION_PIECES_PROTOCOL`) and names
+`captionPieces`, but its slider stops at 160. The e2e test now sends each build's protocol and features as that build
+does (`Build`, `APP_FEATURES`), never derived from the number. Build 2219 replays the 240 control's chat ask (no model
+call) and holds 160 at the draft, Save, reopen, next chat turn and exported recipe, with "Hello everyone" in one-row
+pieces in order (row above). Failure modes F10-F14 are in the test's docstring. Controls: the same ask from 75 with the
+same features keeps 240; with the chat gate opened at 74, build 2219's draft and export read 240; with its
+`captionPieces` dropped, the split-cue check fails (the cue comes back as one row).

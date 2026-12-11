@@ -32,12 +32,29 @@ Failure modes, written before the tests:
   F8  the checks above cannot fail: they pass with the bug they guard put back. Negative controls:
       with the phone compile's top back at 160 the export check reads 160, and with the chat gate
       opened one build early build 2207's draft reads 240.
+
+Build 2219 (Tadic, #prs 2026-12-10), the TestFlight app in creators' hands: client protocol
+`CAPTION_PIECES_PROTOCOL` (74) naming `captionPieces` (`Services.swift` at e80e7c8). It previews
+one-row caption pieces but its size slider and pinch still stop at 160. Every request below sends
+its protocol and features as that build does, never derived from the protocol number. Failure
+modes, written before the tests:
+  F10 a gate that reads `captionPieces` or protocol 74 instead of `LARGE_CAPTION_SIZE_PROTOCOL`
+      lets build 2219's chat ask for 240 past 160 in the draft, the Save, the reopened edit, the
+      next chat turn or the export.
+  F11 its `captionPieces` is lost on a hop (the helper used to name it only from 75 up), so the
+      check runs KRI-1570's whole-cue shrink instead of the pieces build 2219 previews, and passes
+      without ever exercising that build's path.
+  F12 the split cue at 160 loses or reorders a word, puts a piece on two rows, draws a piece that
+      fits at 160 smaller than 160, or draws any piece above 160.
+  F13 the 240 control stops reaching 240, so the 160 check passes because nothing reaches 240.
+  F14 the 160 check cannot fail: with the chat gate opened at 74 its draft and export read 240.
 """
 
 from __future__ import annotations
 
 import copy
 import uuid
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
@@ -58,6 +75,7 @@ from app.routes import generative_jobs as gj
 from app.services import client_protocol
 from app.services.client_protocol import (
     CAPTION_PIECES_FEATURE,
+    CAPTION_PIECES_PROTOCOL,
     EDITORIAL_LAYOUTS_PROTOCOL,
     LARGE_CAPTION_SIZE_PROTOCOL,
     bind_sending_build,
@@ -77,9 +95,34 @@ except (OperationalError, OSError) as exc:
 
 pytest.importorskip("skia")
 
-# The protocol build 2207 shipped (#2724, editorial layouts), and the build that shows 240.
-BUILD_2207 = EDITORIAL_LAYOUTS_PROTOCOL
-NEW_BUILD = LARGE_CAPTION_SIZE_PROTOCOL
+
+@dataclass(frozen=True)
+class Build:
+    """What an app build sends: `X-Kria-Client-Protocol` and `X-Kria-Client-Features`."""
+
+    protocol: int | None
+    features: tuple[str, ...] = ()
+
+
+# `KriaClientProtocolContract.features`, named by build 2219 (`Services.swift` at e80e7c8) and by
+# the new build alike.
+APP_FEATURES = (
+    "speakerSections",
+    "montageLayouts",
+    "sceneSets",
+    "sceneSegments",
+    "sceneAlpha",
+    "visualLibraryEditing",
+    "visualSourceCrop",
+    CAPTION_PIECES_FEATURE,
+)
+# Build 2207 (#2724, editorial layouts) names no `captionPieces`. Build 2219, on TestFlight, is
+# KRI-1778's protocol and names it, but its slider stops at 160. The new build shows 240; it differs
+# from build 2219 only in its protocol.
+BUILD_2207 = Build(EDITORIAL_LAYOUTS_PROTOCOL)
+NO_BUILD = Build(None)
+BUILD_2219 = Build(CAPTION_PIECES_PROTOCOL, APP_FEATURES)
+NEW_BUILD = Build(LARGE_CAPTION_SIZE_PROTOCOL, APP_FEATURES)
 VARIANT = "subtitled"
 # "Hey" fits one row at the top size. "Hello everyone" does not: the new build shows "Hello", then
 # "everyone", which is too wide on its own at 240.
@@ -194,17 +237,17 @@ def make(request):
         seeded.cleanup()
 
 
-def _headers(build: int | None) -> dict[str, str]:
-    """What ``build`` sends. The new build also names `captionPieces` (KRI-1778), like the app."""
-    if build is None:
-        return {}
-    headers = {"X-Kria-Client-Protocol": str(build)}
-    if build >= NEW_BUILD:
-        headers["X-Kria-Client-Features"] = CAPTION_PIECES_FEATURE
+def _headers(build: Build) -> dict[str, str]:
+    """The protocol and features ``build`` sends, each as that build names it."""
+    headers = {}
+    if build.protocol is not None:
+        headers["X-Kria-Client-Protocol"] = str(build.protocol)
+    if build.features:
+        headers["X-Kria-Client-Features"] = ",".join(build.features)
     return headers
 
 
-def _save(client: TestClient, seeded: Seeded, body: dict[str, Any], build: int | None) -> None:
+def _save(client: TestClient, seeded: Seeded, body: dict[str, Any], build: Build) -> None:
     response = client.post(
         f"/plan-items/{seeded.item_id}/variants/{VARIANT}/editor-commit",
         json={"base_generation": gj.variant_render_baseline(seeded.variant()), **body},
@@ -213,7 +256,7 @@ def _save(client: TestClient, seeded: Seeded, body: dict[str, Any], build: int |
     assert response.status_code == 200, response.text
 
 
-def _chat(client: TestClient, seeded: Seeded, size: int, build: int | None) -> int:
+def _chat(client: TestClient, seeded: Seeded, size: int, build: Build) -> int:
     """Chat asked for ``size`` by ``build``: stage it, save it like the phone saves an approved
     chat edit, and return the size the staged draft carried (what the phone previews)."""
     from app.kria.plan_review import parse_ops_without_model
@@ -223,7 +266,7 @@ def _chat(client: TestClient, seeded: Seeded, size: int, build: int | None) -> i
         project_editor_draft,
     )
 
-    sender = bind_sending_build(stamped_client_protocol(build))
+    sender = bind_sending_build(stamped_client_protocol(build.protocol))
     try:
         job = seeded.job()
         base = project_editor_draft(seeded.variant(), {}, job)
@@ -249,11 +292,11 @@ def _reopened_size(client: TestClient, seeded: Seeded) -> Any:
     return variant.get("caption_size_px")
 
 
-def _next_turn_size(seeded: Seeded, build: int | None) -> Any:
+def _next_turn_size(seeded: Seeded, build: Build) -> Any:
     """The caption size the next chat turn reads from its snapshot."""
     from app.services.kria_editor_ops import build_editor_snapshot, project_editor_draft
 
-    sender = bind_sending_build(stamped_client_protocol(build))
+    sender = bind_sending_build(stamped_client_protocol(build.protocol))
     try:
         job = seeded.job()
         snapshot = build_editor_snapshot(job, project_editor_draft(seeded.variant(), {}, job))
@@ -263,9 +306,10 @@ def _next_turn_size(seeded: Seeded, build: int | None) -> Any:
 
 
 def _exported(
-    client: TestClient, seeded: Seeded, build: int | None = NEW_BUILD
+    client: TestClient, seeded: Seeded, build: Build = NEW_BUILD
 ) -> dict[str, list[dict[str, Any]]]:
-    """``{cue text: [runs]}`` of the caption layers in the recipe ``build``'s phone exports."""
+    """``{cue text: [runs]}`` of the caption layers in the recipe ``build``'s phone exports, in
+    the order they play."""
     response = client.get(
         f"/me/jobs/{seeded.job_id}/device-render",
         params={"variant_id": VARIANT},
@@ -274,19 +318,33 @@ def _exported(
     assert response.status_code == 200, response.text
     layers = response.json()["request"]["recipe"]["text_layers"]
     drawn: dict[str, list[dict[str, Any]]] = {}
-    for layer in layers:
+    for layer in sorted(layers, key=lambda layer: layer["start"]):
         if layer["id"].startswith("caption-"):
             runs = layer["runs"]
             drawn.setdefault(" ".join(run["text"] for run in runs), []).extend(runs)
     return drawn
 
 
-def _drawn_size(client: TestClient, seeded: Seeded, build: int | None = NEW_BUILD) -> float:
+def _drawn_size(client: TestClient, seeded: Seeded, build: Build = NEW_BUILD) -> float:
     [size] = {run["font_size"] for run in _exported(client, seeded, build)[SHORT]}
     return size
 
 
-@pytest.mark.parametrize("build", [BUILD_2207, None], ids=["build-2207", "no-build"])
+def _assert_split_cue(drawn: dict[str, list[dict[str, Any]]], size: int) -> float:
+    """F6/F12: the cue too wide for one row at ``size`` is shown in one-row pieces (a piece's key
+    is its words), every word kept in the order it plays; the piece that fits is drawn at
+    ``size`` and the word too wide on its own smaller, never above. Returns that word's size."""
+    pieces = [key for key in drawn if key != SHORT]
+    assert pieces == LONG.split()
+    for piece in pieces:
+        assert len({round(run["baseline_y"], 3) for run in drawn[piece]}) == 1
+    assert {run["font_size"] for run in drawn["Hello"]} == {size}
+    [everyone] = {run["font_size"] for run in drawn["everyone"]}
+    assert SINGLE_LINE_MIN_PX <= everyone < size
+    return everyone
+
+
+@pytest.mark.parametrize("build", [BUILD_2207, NO_BUILD], ids=["build-2207", "no-build"])
 def test_build_2207_chat_stays_at_160_from_the_ask_to_the_export(make, build):
     """F1: the old build's chat ask past 160 is held at 160 at every hop."""
     seeded, client = make()
@@ -295,12 +353,30 @@ def test_build_2207_chat_stays_at_160_from_the_ask_to_the_export(make, build):
         staged,
         _reopened_size(client, seeded),
         _next_turn_size(seeded, build),
-        _drawn_size(client, seeded, build or BUILD_2207),
+        _drawn_size(client, seeded, build if build.protocol is not None else BUILD_2207),
     ) == (CAPTION_SIZE_EARLIER_MAX_PX,) * 4
 
 
+def test_build_2219_chat_stays_at_160_and_its_split_cue_keeps_every_word(make):
+    """F10-F12: build 2219 (protocol 74 naming `captionPieces`) replays the 240 control's chat ask
+    (no model call). The draft, the Save, the reopened edit, the next chat turn and the recipe its
+    phone exports all hold 160, and the cue too wide for one row is drawn in that build's one-row
+    pieces (F11: not KRI-1570's whole cue on one row), every word in order."""
+    seeded, client = make()
+    staged = _chat(client, seeded, CAPTION_SIZE_MAX_PX, BUILD_2219)
+    assert (
+        staged,
+        _reopened_size(client, seeded),
+        _next_turn_size(seeded, BUILD_2219),
+        _drawn_size(client, seeded, BUILD_2219),
+    ) == (CAPTION_SIZE_EARLIER_MAX_PX,) * 4
+    _assert_split_cue(_exported(client, seeded, BUILD_2219), CAPTION_SIZE_EARLIER_MAX_PX)
+
+
 def test_the_new_build_chat_reaches_240_from_the_ask_to_the_export(make):
-    """F2, F4, F5: the same ask by the new build keeps 240 at every hop (F1's control)."""
+    """F2, F4, F5, F13: the same ask by the new build (protocol 75 naming `captionPieces`, build
+    2219's features) keeps 240 at every hop, its split cue in 240 px pieces: the control for F1
+    and for build 2219."""
     seeded, client = make()
     staged = _chat(client, seeded, CAPTION_SIZE_MAX_PX, NEW_BUILD)
     assert (
@@ -309,6 +385,7 @@ def test_the_new_build_chat_reaches_240_from_the_ask_to_the_export(make):
         _next_turn_size(seeded, NEW_BUILD),
         _drawn_size(client, seeded),
     ) == (CAPTION_SIZE_MAX_PX,) * 4
+    _assert_split_cue(_exported(client, seeded), CAPTION_SIZE_MAX_PX)
 
 
 def test_the_new_build_editor_save_of_240_survives_reopen_and_export(make):
@@ -319,15 +396,7 @@ def test_the_new_build_editor_save_of_240_survives_reopen_and_export(make):
     assert _next_turn_size(seeded, NEW_BUILD) == CAPTION_SIZE_MAX_PX
     drawn = _exported(client, seeded)
     assert {run["font_size"] for run in drawn[SHORT]} == {CAPTION_SIZE_MAX_PX}
-    # F6: every word kept, in order, in one-row pieces (a piece's key is its words); the piece
-    # that fits stays at 240, and the word too wide on its own is drawn smaller, never above.
-    pieces = [key for key in drawn if key != SHORT]
-    assert pieces == LONG.split()
-    for piece in pieces:
-        assert len({round(run["baseline_y"], 3) for run in drawn[piece]}) == 1
-    assert {run["font_size"] for run in drawn["Hello"]} == {CAPTION_SIZE_MAX_PX}
-    [everyone] = {run["font_size"] for run in drawn["everyone"]}
-    assert SINGLE_LINE_MIN_PX <= everyone < CAPTION_SIZE_MAX_PX
+    _assert_split_cue(drawn, CAPTION_SIZE_MAX_PX)
 
     _save(client, seeded, {"caption_meta": {"size_px": 78}}, NEW_BUILD)
     assert _reopened_size(client, seeded) == 78
@@ -345,9 +414,10 @@ def test_negative_control_the_export_check_sees_a_size_cut_back_to_160(make, mon
     assert _drawn_size(client, seeded) == CAPTION_SIZE_EARLIER_MAX_PX
 
 
-def test_negative_control_the_2207_check_sees_a_gate_opened_one_build_early(make, monkeypatch):
-    """F8: with the chat gate at build 2207's protocol, its draft reads 240."""
-    monkeypatch.setattr(client_protocol, "LARGE_CAPTION_SIZE_PROTOCOL", BUILD_2207)
+@pytest.mark.parametrize("build", [BUILD_2207, BUILD_2219], ids=["build-2207", "build-2219"])
+def test_negative_control_an_older_build_check_sees_a_gate_opened_early(make, monkeypatch, build):
+    """F8, F14: with the chat gate at the older build's protocol, its draft and export read 240."""
+    monkeypatch.setattr(client_protocol, "LARGE_CAPTION_SIZE_PROTOCOL", build.protocol)
     seeded, client = make()
-    assert _chat(client, seeded, CAPTION_SIZE_MAX_PX, BUILD_2207) == CAPTION_SIZE_MAX_PX
-    assert _drawn_size(client, seeded, BUILD_2207) == CAPTION_SIZE_MAX_PX
+    assert _chat(client, seeded, CAPTION_SIZE_MAX_PX, build) == CAPTION_SIZE_MAX_PX
+    assert _drawn_size(client, seeded, build) == CAPTION_SIZE_MAX_PX
