@@ -356,6 +356,15 @@ struct NativeEditorView: View {
                             .accessibilityIdentifier("gameday-fixture-save")
                     }
                 }
+                // KRI-1790: her Visuals answer arrives only when the test lets it through.
+                if NativeEditorUITestFixtures.sceneTrimSlowVisuals {
+                    SwiftUI.TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                        Button("Release visuals") { NativeEditorUITestCommitTransport.releaseSceneTrimVisuals() }
+                            .font(.system(size: 6)).frame(width: 8, height: 8)
+                            .disabled(!NativeEditorUITestCommitTransport.sceneTrimVisualsWaiting)
+                            .accessibilityIdentifier("scene-trim-release-visuals")
+                    }
+                }
             }
             #endif
             .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports() }
@@ -1192,8 +1201,10 @@ struct NativeEditorView: View {
                 ? URL(fileURLWithPath: "/tmp/kria-missing-source-preview.mp4")
                 : Bundle.main.url(forResource: "montage", withExtension: "mp4")!
             let scenes = arguments.contains("-ui-testing-editor-scene-segments")
+            let sceneTrim = arguments.contains("-ui-testing-editor-scene-trim")
             await session.prepareFixtureSourcePreview(
-                url: url, delayedLoad: delayed, mediaSources: scenes ? Self.sceneSegmentFixtureMedia() : [:],
+                url: url, delayedLoad: delayed,
+                mediaSources: scenes ? Self.sceneSegmentFixtureMedia() : sceneTrim ? Self.sceneTrimFixtureMedia() : [:],
                 forceFailure: forcedFailure != nil, failure: forcedFailure ?? NativeEditorRenderError.missingVideoTrack
             )
             if scenes { session.stageSceneSegmentFixtureDrafts() }
@@ -1214,6 +1225,19 @@ struct NativeEditorView: View {
                   let fingerprint = try? SHA256Fingerprinter().fingerprint(file: url) else { continue }
             media["overlay:scene-segment-" + scene] = ResolvedEditorSource(clipIndex: -1, mediaID: file, asset: MediaAsset(id: file,
                 relativePath: url.lastPathComponent, fingerprint: fingerprint, duration: 10, naturalSize: MediaSize(width: 640, height: 1138)), url: url)
+        }
+        return media
+    }
+
+    /// KRI-1790: the scene is the first 2 s of a bundled portrait clip; the uploaded video on top is another.
+    private static func sceneTrimFixtureMedia() -> [String: ResolvedEditorSource] {
+        var media: [String: ResolvedEditorSource] = [:]
+        for (card, file, length) in [("scene-cover", "featured-bosphorus", NativeEditorUITestFixtures.sceneTrimSceneS),
+                                     ("upload-on-top", "featured-talking", 4.0)] {
+            guard let url = Bundle.main.url(forResource: file, withExtension: "mp4"),
+                  let fingerprint = try? SHA256Fingerprinter().fingerprint(file: url) else { continue }
+            media["overlay:" + card] = ResolvedEditorSource(clipIndex: -1, mediaID: file, asset: MediaAsset(id: file,
+                relativePath: url.lastPathComponent, fingerprint: fingerprint, duration: length, naturalSize: MediaSize(width: 640, height: 1138)), url: url)
         }
         return media
     }

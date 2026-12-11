@@ -10,7 +10,7 @@ final class NativeEditorFixtureTests: XCTestCase {
 
     func testAllAccountFreeFixtureShapesAreDeterministic() {
         let shapes = NativeEditorUITestFixtures.Shape.allCases
-        XCTAssertEqual(shapes.map(\.rawValue), ["legacy-visuals", "caption-visuals", "picture-trio", "projected-captions", "source-text", "selection-boundary", "gameday-add", "photo-hold", "two-text", "boundary", "all-lanes", "stress-71", "unknown-sections", "autoscroll-extend", "guided-text", "talking-captions", "song-captions", "retimed-clips", "song-trim", "drawing", "rail-six-tools", "speaker-background", "reorder-clips", "talking-range", "scene-segments"])
+        XCTAssertEqual(shapes.map(\.rawValue), ["legacy-visuals", "caption-visuals", "picture-trio", "projected-captions", "source-text", "selection-boundary", "gameday-add", "photo-hold", "two-text", "boundary", "all-lanes", "stress-71", "unknown-sections", "autoscroll-extend", "guided-text", "talking-captions", "song-captions", "retimed-clips", "song-trim", "drawing", "rail-six-tools", "speaker-background", "reorder-clips", "talking-range", "scene-segments", "scene-trim"])
         for shape in shapes {
             let first = NativeEditorUITestFixtures.draft(for: shape)
             let second = NativeEditorUITestFixtures.draft(for: shape)

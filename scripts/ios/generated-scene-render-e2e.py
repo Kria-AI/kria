@@ -49,6 +49,15 @@ and holds them to the clips' lengths and the beat grid (a 3 s scene is the wrong
 the scene frames to the right scene (a different scene is the control), and the song's clicks in
 the export's audio to the beat grid, under the scenes too (a half-beat shift is the control).
 
+KRI-1790, `prepare --trim HEAD:TAIL` (cover mode): after chat places the card, its leading edge
+moves in by HEAD seconds and its trailing edge by TAIL, written as the iPhone editor's edge handles
+write them (`NativeSceneTrim`: `start_s` and `clip_trim_start_s` move together, `end_s` moves).
+The Save and the compile are the same. `check` then holds the trimmed-away head and tail to her
+take (an untrimmed card would still show the scene there: the control), the covered frame to the
+scene's frame at `clip_trim_start_s` + the time into the window (on the pixels where it differs
+from the frame a slid scene would show: the control), her voice to the take under all of it, and
+the export's length to the untrimmed edit's (a trim never ripples).
+
 KRI-1737, `prepare --mode segment` also writes `editor-preview.json`: the sections and receipt the
 iPhone editor reads after the Save. `SceneSegmentPreviewE2ETests` builds the editor's live preview
 from it (the take paused for each scene row, the row drawn full screen over the gap), exports that
@@ -303,6 +312,30 @@ def prepare(args: argparse.Namespace) -> None:
         _op_add_overlay(
             state, {"op": "add_overlay", "asset_id": media_id, "start_s": args.start, "end_s": end}
         )
+    placed_start, placed_end = args.start, end
+    untrimmed_duration = None
+    if args.trim:
+        untrimmed_cards = _overlays_from_sections(
+            state.media_overlays, previous=None, visuals=(binding,)
+        )
+        untrimmed_duration = compile_phone_subtitled_plan(
+            (speaker,),
+            caption_cues=cues,
+            caption_style="sentence",
+            visuals=(binding,),
+            lanes=PhoneSubtitledLanes(overlays=untrimmed_cards),
+        ).duration
+        head, tail = args.trim
+        if args.seconds - head - tail < 0.3:
+            sys.exit(f"--trim {head}:{tail} leaves less than 0.3 s of the {args.seconds} s card")
+        card = state.media_overlays[0]
+        # What the editor's edge drags write (NativeSceneTrim): in at the head drops the scene's
+        # first frames and keeps the rest on the video's clock; in at the tail ends it sooner.
+        card["start_s"] = round(card["start_s"] + head, 3)
+        card["clip_trim_start_s"] = round(float(card.get("clip_trim_start_s") or 0) + head, 3)
+        card["end_s"] = round(card["end_s"] - tail, 3)
+        args.start, end = card["start_s"], card["end_s"]
+        args.seconds = end - args.start
     cards = _overlays_from_sections(state.media_overlays, previous=None, visuals=(binding,))
     recipe = compile_phone_subtitled_plan(
         (speaker,),
@@ -318,12 +351,21 @@ def prepare(args: argparse.Namespace) -> None:
     validate_phone_pilot_recipe(recipe, allow_editor_media=True)
     (track,) = [t for t in recipe.tracks if t.id == "subtitled-fullscreen"]
     (clip,) = track.clips
+    source_start = float(state.media_overlays[0].get("clip_trim_start_s") or 0)
+    if args.trim:
+        assert abs(clip.source_start - source_start) < 1e-6, "the export starts the scene elsewhere"
+        assert abs(clip.timeline_start - args.start) < 1e-6, "the export moved the scene"
+        assert abs(clip.source_duration - args.seconds) < 1e-6, "the export plays another window"
+        assert abs(recipe.duration - untrimmed_duration) < 1e-6, "the trim changed the length"
 
     mid = args.start + args.seconds / 2
-    covered = _frame(scene_path, mid - args.start, out / "expected-scene.png")
+    covered = _frame(scene_path, source_start + mid - args.start, out / "expected-scene.png")
     expected = list(covered.getpixel(BACKGROUND_POINT))
+    # Trimmed: the speaker shows in the middle of the head and of the tail the trim took away.
+    before_t = (placed_start + args.start) / 2 if args.trim else args.start - 1.0
+    after_t = (end + placed_end) / 2 if args.trim else end + 1.0
     samples = [
-        {"name": "before", "t": args.start - 1.0, "x": 540, "y": 330, "rgb": GREY},
+        {"name": "before", "t": before_t, "x": 540, "y": 330, "rgb": GREY},
         {
             "name": "scene",
             "t": mid,
@@ -331,7 +373,7 @@ def prepare(args: argparse.Namespace) -> None:
             "y": BACKGROUND_POINT[1],
             "rgb": expected,
         },
-        {"name": "after", "t": end + 1.0, "x": 540, "y": 330, "rgb": GREY},
+        {"name": "after", "t": after_t, "x": 540, "y": 330, "rgb": GREY},
     ]
     status = DeviceRenderStatus(
         phase="awaiting_device",
@@ -340,7 +382,7 @@ def prepare(args: argparse.Namespace) -> None:
         ),
     ).model_dump(mode="json")
     (out / "subtitled-status.json").write_text(json.dumps(status, indent=2))
-    audio_times = [args.start - 1.0, args.start + 0.3, mid, end - 0.3, end + 1.0]
+    audio_times = [before_t, args.start + 0.3, mid, end - 0.3, after_t]
     e2e = {
         "verified_features": required,
         "cases": {
@@ -371,6 +413,16 @@ def prepare(args: argparse.Namespace) -> None:
         "words": dict(args.words),
         "start_s": args.start,
         "end_s": end,
+        "source_start_s": source_start,
+        "trim": {
+            "head_s": args.trim[0],
+            "tail_s": args.trim[1],
+            "placed_start_s": placed_start,
+            "placed_end_s": placed_end,
+            "untrimmed_recipe_duration_s": untrimmed_duration,
+        }
+        if args.trim
+        else None,
         "card": state.media_overlays[0],
         "scene_video": {
             "sha256": video.sha256,
@@ -441,6 +493,17 @@ def _edit(value: str) -> tuple[str, str]:
     return key, text
 
 
+def _trim(value: str) -> tuple[float, float]:
+    head, sep, tail = value.partition(":")
+    try:
+        trim = float(head), float(tail)
+    except ValueError:
+        trim = None
+    if not sep or trim is None or min(trim) < 0:
+        raise argparse.ArgumentTypeError("use HEAD:TAIL in seconds, for example 1:0.8")
+    return trim
+
+
 def _levels(video: Path, rate: int = 16000, window_s: float = 0.1) -> list[tuple[float, float]]:
     """(340 Hz pilot amplitude by Goertzel, broadband RMS) in every 100 ms window."""
     pcm = _run(
@@ -484,12 +547,16 @@ def check(args: argparse.Namespace) -> None:
     folder.mkdir(exist_ok=True)
     start, end = plan["start_s"], plan["end_s"]
     mid = (start + end) / 2
+    trim = plan.get("trim")
+    source = plan.get("source_start_s") or 0.0
+    before_t = (trim["placed_start_s"] + start) / 2 if trim else start - 1.0
+    after_t = (end + trim["placed_end_s"]) / 2 if trim else end + 1.0
     frames = {
         name: _frame(export, t, folder / f"{name}.png")
-        for name, t in (("before", start - 1.0), ("scene", mid), ("after", end + 1.0))
+        for name, t in (("before", before_t), ("scene", mid), ("after", after_t))
     }
-    right = _frame(out / "scene.mp4", mid - start, folder / "expected-scene.png")
-    wrong = _frame(out / "scene-wrong.mp4", mid - start, folder / "wrong-scene.png")
+    right = _frame(out / "scene.mp4", source + mid - start, folder / "expected-scene.png")
+    wrong = _frame(out / "scene-wrong.mp4", source + mid - start, folder / "wrong-scene.png")
     grey = Image.new("RGB", frames["before"].size, tuple(GREY))
     diffs = {
         "scene_vs_right_scene": _mean_diff(frames["scene"], right),
@@ -511,6 +578,31 @@ def check(args: argparse.Namespace) -> None:
         "voice_unbroken_under_the_scene": deviation < 0.15,
         "silenced_second_control_rejected": cut_deviation >= 0.15,
     }
+    if trim:
+        # KRI-1790 controls: an untrimmed card would show the scene over the head and the tail,
+        # and a scene slid rather than trimmed would show its frame at the time into the window.
+        placed = trim["placed_start_s"]
+        untrimmed_head = _frame(out / "scene.mp4", before_t - placed, folder / "untrimmed-head.png")
+        untrimmed_tail = _frame(out / "scene.mp4", after_t - placed, folder / "untrimmed-tail.png")
+        slid = _frame(out / "scene.mp4", mid - start, folder / "slid-scene.png")
+        # The pitch stays put, so only the pixels where the two frames differ can tell them apart.
+        moved, to_right, to_slid = _changed_pixels(frames["scene"], right, slid)
+        diffs |= {
+            "untrimmed_head_vs_grey_speaker": _mean_diff(untrimmed_head, grey),
+            "untrimmed_tail_vs_grey_speaker": _mean_diff(untrimmed_tail, grey),
+            "trimmed_vs_slid_changed_pixels": moved,
+            "scene_vs_trimmed_frame_there": to_right,
+            "scene_vs_slid_frame_there": to_slid,
+        }
+        checks |= {
+            "untrimmed_head_control_rejected": diffs["untrimmed_head_vs_grey_speaker"] >= 12,
+            "untrimmed_tail_control_rejected": diffs["untrimmed_tail_vs_grey_speaker"] >= 12,
+            "trimmed_and_slid_frames_differ": moved >= 2000,
+            "covered_frame_is_the_trimmed_frame": to_right < 20,
+            "slid_scene_control_rejected": to_slid > 3 * max(to_right, 5),
+            "length_unchanged_by_the_trim": abs(duration - trim["untrimmed_recipe_duration_s"])
+            < 0.1,
+        }
     if plan.get("words"):
         changed, new_words, old_words = _changed_pixels(frames["scene"], right, wrong)
         diffs |= {"changed_pixels": changed, "new_words": new_words, "old_words": old_words}
@@ -2488,6 +2580,14 @@ def main() -> None:
     )
     prep.add_argument("--start", type=float, default=3.0)
     prep.add_argument("--seconds", type=float, default=4.0)
+    prep.add_argument(
+        "--trim",
+        type=_trim,
+        default=None,
+        metavar="HEAD:TAIL",
+        help="KRI-1790, cover mode: trim the placed scene's leading edge in by HEAD seconds and "
+        "its trailing edge by TAIL, as the iPhone editor's edge handles write it",
+    )
     prep.add_argument(
         "--mode",
         choices=("cover", "segment", "voiceover", "montage", "change"),
