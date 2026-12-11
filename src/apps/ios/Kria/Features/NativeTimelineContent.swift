@@ -155,25 +155,86 @@ struct NativeTimelineArtwork: View {
         .accessibilityHidden(true)
     }
 
+    /// One picture's tiles across an artwork: square-ish, filling the picture's span. The tiles a lane mounts and the
+    /// ones `NativeTimelineTilePrefetch` plans come from here, so they ask for the same pictures.
+    struct TileRow {
+        let left: CGFloat
+        let width: CGFloat
+        let count: Int
+
+        init?(_ source: TimelineSourceWindow, start: Double, pixelsPerSecond: CGFloat, size: CGSize) {
+            let left = max(0, (source.start - start) * pixelsPerSecond)
+            let right = min(size.width, (source.end - start) * pixelsPerSecond)
+            guard right > left, size.height > 0 else { return nil }
+            count = max(1, Int(((right - left) / size.height).rounded(.up)))
+            width = (right - left) / CGFloat(count)
+            self.left = left
+        }
+
+        var right: CGFloat { left + width * CGFloat(count) }
+        func center(_ index: Int) -> CGFloat { left + (CGFloat(index) + 0.5) * width }
+
+        func request(_ index: Int, of source: TimelineSourceWindow, start: Double,
+                     pixelsPerSecond: CGFloat) -> KriaSourceFilmstripLoader.Sample {
+            .init(url: source.url, time: source.sourceTime(at: start + center(index) / pixelsPerSecond),
+                  loopStart: source.loops ? source.sourceStart : nil)
+        }
+    }
+
     @ViewBuilder private func tiles(_ source: TimelineSourceWindow, in bounds: CGRect, viewport: CGRect, reach: CGRect) -> some View {
-        let left = max(0, (source.start - start) * pixelsPerSecond)
-        let right = min(bounds.width, (source.end - start) * pixelsPerSecond)
-        if right > left, right > reach.minX, left < reach.maxX {
-            let count = max(1, Int(((right - left) / bounds.height).rounded(.up)))
-            let width = (right - left) / CGFloat(count)
-            let first = max(0, Int((reach.minX - left) / width) - 1)
-            let limit = min(count, Int(ceil((reach.maxX - left) / width)) + 1)
+        if let row = TileRow(source, start: start, pixelsPerSecond: pixelsPerSecond, size: bounds.size),
+           row.right > reach.minX, row.left < reach.maxX {
+            let first = max(0, Int((reach.minX - row.left) / row.width) - 1)
+            let limit = min(row.count, Int(ceil((reach.maxX - row.left) / row.width)) + 1)
             ForEach(first..<limit, id: \.self) { index in
-                let center = left + (CGFloat(index) + 0.5) * width
-                let sample = source.sourceTime(at: start + center / pixelsPerSecond)
-                let onScreen = !viewport.isNull && center + width / 2 >= viewport.minX && center - width / 2 <= viewport.maxX
-                TimelineTile(request: .init(url: source.url, time: sample, loopStart: source.loops ? source.sourceStart : nil),
+                let center = row.center(index)
+                let onScreen = !viewport.isNull && center + row.width / 2 >= viewport.minX && center - row.width / 2 <= viewport.maxX
+                TimelineTile(request: row.request(index, of: source, start: start, pixelsPerSecond: pixelsPerSecond),
                              urgency: onScreen ? .visible : .nearby)
-                    .frame(width: width, height: bounds.height)
+                    .frame(width: row.width, height: bounds.height)
                     .clipped()
                     .position(x: center, y: bounds.midY)
             }
         }
+    }
+}
+
+/// KRI-1788: plans every tile of a footage lane at its current zoom, nearest the playhead first, for the loader to
+/// decode while nothing on screen waits. Tiles only mount near the screen, so without this a fast scroll into footage
+/// not yet shown outruns the decoder and shows blank tiles. A new zoom or edit replaces the plan.
+struct NativeTimelineTilePrefetch: View {
+    struct Strip: Hashable {
+        let pictures: [TimelineSourceWindow]
+        let start: Double
+        let width: CGFloat
+        let height: CGFloat
+    }
+
+    let strips: [Strip]
+    let pixelsPerSecond: CGFloat
+    let playhead: Double
+
+    private struct Plan: Equatable { let strips: [Strip]; let pixelsPerSecond: CGFloat }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .task(id: Plan(strips: strips, pixelsPerSecond: pixelsPerSecond), priority: .utility) {
+                var planned: [(distance: Double, request: KriaSourceFilmstripLoader.Sample)] = []
+                for strip in strips {
+                    for source in strip.pictures {
+                        guard let row = NativeTimelineArtwork.TileRow(source, start: strip.start, pixelsPerSecond: pixelsPerSecond,
+                                                                      size: CGSize(width: strip.width, height: strip.height)) else { continue }
+                        for index in 0..<row.count {
+                            let time = strip.start + row.center(index) / pixelsPerSecond
+                            planned.append((abs(time - playhead), row.request(index, of: source, start: strip.start,
+                                                                              pixelsPerSecond: pixelsPerSecond)))
+                        }
+                    }
+                }
+                await KriaSourceFilmstripLoader.shared.prefetch(planned.sorted { $0.distance < $1.distance }.map(\.request))
+            }
+            .accessibilityHidden(true)
     }
 }
 

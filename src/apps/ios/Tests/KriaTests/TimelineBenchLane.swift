@@ -5,7 +5,8 @@ import XCTest
 
 /// KRI-1788: one footage lane of the editor timeline, hosted in a real window. It mounts clip artwork the way the
 /// filmstrip lane does (the playhead stays at the centre and the content moves under it) and renders the production
-/// `NativeTimelineArtwork` tiles, so a snapshot shows exactly which visible tiles are still blank.
+/// `NativeTimelineArtwork` tiles and the lane's `NativeTimelineTilePrefetch`, so a snapshot shows exactly which visible
+/// tiles are still blank.
 @MainActor
 final class TimelineBenchLaneModel: ObservableObject {
     @Published var time: Double = 0
@@ -27,6 +28,10 @@ struct TimelineBenchLane: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color(uiColor: Self.blank)
+            NativeTimelineTilePrefetch(strips: clips.map { clip in
+                .init(pictures: [clip.window], start: clip.start, width: CGFloat(clip.end - clip.start) * geometry.pixelsPerSecond,
+                      height: geometry.height)
+            }, pixelsPerSecond: geometry.pixelsPerSecond, playhead: model.time)
             ForEach(geometry.mountedClips(clips, time: model.time), id: \.self) { index in
                 let clip = clips[index]
                 let frame = geometry.frame(clip, time: model.time)

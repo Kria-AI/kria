@@ -102,7 +102,7 @@ final class NativePreviewImageRequestTests: XCTestCase {
     func testContinuousScrubPublishesProgressAndSettlesAtTheReversedTarget() async throws {
         var pending: [(time: Double, exact: Bool, continuation: CheckedContinuation<NativePreviewFrame, Error>)] = []
         var requests: [String] = []
-        let session = NativeEditorSession(previewFrameRenderer: { generator, time in
+        let session = NativeEditorSession(readsScrubFramesInOrder: false, previewFrameRenderer: { generator, time in
             // A drag lane renders at 640 on the long side, the exact still at 1280.
             let exact = max(generator.maximumSize.width, generator.maximumSize.height) > 640
             requests.append("\(exact ? "exact" : "lane") \(time.seconds)")
@@ -167,7 +167,7 @@ final class NativePreviewImageRequestTests: XCTestCase {
         let latestStarted = expectation(description: "latest seek started")
         var pending: [CheckedContinuation<NativePreviewFrame, Error>] = []
         var times: [Double] = []
-        let session = NativeEditorSession(previewFrameRenderer: { _, time in
+        let session = NativeEditorSession(readsScrubFramesInOrder: false, previewFrameRenderer: { _, time in
             times.append(time.seconds)
             return try await withCheckedThrowingContinuation { continuation in
                 pending.append(continuation)
@@ -203,7 +203,7 @@ final class NativePreviewImageRequestTests: XCTestCase {
         let newStarted = expectation(description: "new generation started")
         let oldReturned = expectation(description: "old generation returned")
         var pending: [Double: CheckedContinuation<NativePreviewFrame, Error>] = [:]
-        let session = NativeEditorSession(previewFrameRenderer: { _, time in
+        let session = NativeEditorSession(readsScrubFramesInOrder: false, previewFrameRenderer: { _, time in
             defer { if time.seconds == 1 { oldReturned.fulfill() } }
             return try await withCheckedThrowingContinuation { continuation in
                 pending[time.seconds] = continuation
@@ -281,7 +281,7 @@ final class NativePreviewImageRequestTests: XCTestCase {
         let returned = expectation(description: "suspended layer returned")
         var suspend = false
         var sliceCount = 0
-        let session = NativeEditorSession(draft: NativeEditorUITestFixtures.sourceText, previewFrameRenderer: { _, _ in
+        let session = NativeEditorSession(draft: NativeEditorUITestFixtures.sourceText, readsScrubFramesInOrder: false, previewFrameRenderer: { _, _ in
             guard suspend else { return initialFrame }
             sliceCount += 1
             XCTAssertEqual(sliceCount, 1, "a cancelled text interaction must not start its next slice")

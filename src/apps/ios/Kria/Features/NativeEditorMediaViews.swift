@@ -2902,6 +2902,14 @@ struct NativeMiniStrip: View {
             .frame(height: filmstripContentHeight)
             .allowsHitTesting(false)
 
+            // Every other tile of the lane decodes while nothing on screen waits, nearest the playhead first (KRI-1788).
+            NativeTimelineTilePrefetch(strips: clips.compactMap { clip in
+                content.pictures[EditorSelection(kind: .clip, id: clip.id.uuidString)].map { pictures in
+                    let frame = clipFrame(clip, playheadX: playheadX)
+                    return NativeTimelineTilePrefetch.Strip(pictures: pictures, start: clip.start, width: frame.width, height: frame.height)
+                }
+            }, pixelsPerSecond: pixelsPerSecond, playhead: clock.currentTime)
+
             // Artwork mounts a little past the screen edges so its tiles decode before they scroll in (KRI-1788).
             ForEach(artworkFootage, id: \.element.id) { index, clip in
                 let frame = displayClipFrame(clip, index: index, playheadX: playheadX)

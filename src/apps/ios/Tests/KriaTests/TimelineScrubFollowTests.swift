@@ -13,6 +13,18 @@ import XCTest
 /// - Letting go at a cut settles on the neighbouring clip, or on a frame one step off.
 /// - Thumbnail decoding running at the same time starves the preview's decodes.
 ///
+/// Review follow-up (Tadic, 8 and 11 December): heavy media missed the 50 ms p95, the metric could credit a frame the
+/// finger had already left, and the hosted run had a back-and-forth leg with no new frame. Written down before the
+/// in-order reads:
+/// - Each frame of a slow drag still costs a key-frame-to-frame decode, so heavy media cannot reach 50 ms.
+/// - A read started for one direction keeps decoding after a turn and delays the new direction's frames.
+/// - A read restarts on every finger sample during a fast drag and never delivers a frame.
+/// - Read frames evict the frames a turn or a return trip needs, or the cache grows past its budget.
+/// - A read's late frame for the old composition, or for a position the finger left, reaches the screen.
+/// - A read running at release delays the exact still, or a read frame replaces it afterwards.
+/// - A shown frame is counted as on time although the finger has moved on (the displayed frame's distance from the
+///   finger at that moment is now measured separately).
+///
 /// The edit is real: draft slots compiled by `NativeEditorRenderCompiler`, played through `LivePreviewComposition`
 /// (the editor's compositor), scrubbed through `NativeEditorSession.scrub(to:)` with the production frame renderer.
 /// Every shown frame is identified from its pixels, never from the timestamp the session reports.
@@ -60,8 +72,8 @@ final class TimelineScrubFollowTests: XCTestCase {
 
             XCTAssertEqual(trace.settled, trace.expected, "Letting go just after the cut must show that exact frame")
             XCTAssertEqual(report["stale_jumps"] as? Int, 0, "A frame must never move the preview away from the finger")
-            XCTAssertEqual(report["reversal_halves_without_update"] as? Int, 0,
-                           "Every leg of a rapid back-and-forth that outlasts two turn renders must show a new frame")
+            XCTAssertEqual(report["reversal_legs_without_new_frame"] as? Int, 0,
+                           "Every leg of a rapid back-and-forth must show a new frame")
             if ProcessInfo.processInfo.environment["KRIA_TIMELINE_GATE"] == "1" {
                 XCTAssertLessThanOrEqual(report["input_to_frame_p95_ms"] as? Double ?? .infinity, 50)
             }
@@ -110,6 +122,10 @@ final class TimelineScrubFollowTests: XCTestCase {
         scroll(segments[0].from)
         trace.shown.removeAll()
         trace.start = now()
+        // The settled frame is on screen when the drag begins, so a first input on that frame waits for nothing.
+        if let settled = rig.session.scrubPreviewFrame?.cgImage {
+            trace.shown.append((trace.start, TimelineBenchmarkMedia.identity(of: settled)))
+        }
         for (index, segment) in segments.enumerated() {
             let segmentStart = now()
             if index > 0 {
@@ -241,9 +257,11 @@ final class TimelineScrubFollowTests: XCTestCase {
                 time += 0.002
             }
 
-            // 3. Reversals: time until the preview moves in the new direction, and legs with no new frame at all.
+            // 3. Reversals: time until the preview moves in the new direction, time until it shows the finger's frame
+            // (within one frame of where the finger is at that moment), and legs with no new frame at all.
             var reversalLatencies: [Double] = []
-            var silentHalves = 0, silentShortHalves = 0, checkedHalves = 0
+            var reversalToFinger: [Int] = []
+            var silentLegs = 0, shortSilentLegs = 0
             for (index, reversal) in reversals.enumerated() {
                 let origin = display(at: reversal.time)
                 let next = index + 1 < reversals.count ? reversals[index + 1].time : release
@@ -252,11 +270,30 @@ final class TimelineScrubFollowTests: XCTestCase {
                     return (frame - origin) * reversal.direction > 0
                 }
                 if let moved { reversalLatencies.append(moved.time - reversal.time) }
-                let silent = !gesture.contains(where: { $0.time > reversal.time && $0.time <= next })
-                if next - reversal.time >= legFloor {
-                    checkedHalves += 1
-                    if silent { silentHalves += 1 }
-                } else if silent { silentShortHalves += 1 }
+                let atFinger = gesture.first { event in
+                    guard event.time > reversal.time, let frame = timelineFrame(event.identity) else { return false }
+                    return abs(frame - finger(at: event.time)) <= 1
+                }
+                reversalToFinger.append(atFinger.map { Int((($0.time - reversal.time) * 1000).rounded()) } ?? -1)
+                if !gesture.contains(where: { $0.time > reversal.time && $0.time <= next }) {
+                    silentLegs += 1
+                    if next - reversal.time < legFloor { shortSilentLegs += 1 }
+                }
+            }
+
+            // 4. What the screen shows against the finger at every moment: distance in frames, sampled every 2 ms.
+            var distances: [Double] = []
+            var distancesByPhase: [String: [Double]] = [:]
+            var sample = start
+            var phaseCursor = 0
+            while sample <= release {
+                while phaseCursor + 1 < inputs.count, inputs[phaseCursor + 1].time <= sample { phaseCursor += 1 }
+                if let shownFrame = display(at: sample) {
+                    let distance = Double(abs(shownFrame - finger(at: sample)))
+                    distances.append(distance)
+                    distancesByPhase[inputs[phaseCursor].phase, default: []].append(distance)
+                }
+                sample += 0.002
             }
 
             // Where the slow inputs are: the 95th percentile of each part of the gesture.
@@ -264,6 +301,10 @@ final class TimelineScrubFollowTests: XCTestCase {
             for phase in Set(inputs.map(\.phase)) {
                 let values = inputs.indices.filter { inputs[$0].phase == phase }.map { latencies[$0] }
                 phases[phase] = (TimelineBenchStats.percentile(values, 0.95) * 1000).rounded()
+            }
+            // Each input over 50 ms: phase, ms since the gesture began, the finger's frame and how long it waited.
+            let slowInputs = inputs.indices.filter { latencies[$0] > 0.05 }.map { index in
+                "\(inputs[index].phase) @\(Int(((inputs[index].time - start) * 1000).rounded())) f\(fingerFrame(inputs[index].position)) \(Int((latencies[index] * 1000).rounded()))ms"
             }
             let settle = shown.first { $0.time >= release && $0.identity == expected }.map { $0.time - release }
             let unreadable = shown.filter { $0.identity == nil }.count
@@ -275,14 +316,20 @@ final class TimelineScrubFollowTests: XCTestCase {
                 "input_to_frame_p95_ms": latencies.isEmpty ? 0 : TimelineBenchStats.percentile(latencies, 0.95) * 1000,
                 "input_to_frame_max_ms": (latencies.max() ?? 0) * 1000,
                 "input_to_frame_p95_ms_by_phase": phases,
+                "inputs_over_50_ms": slowInputs,
                 "inputs_never_caught": behind,
                 "longest_stall_ms": stall * 1000,
                 "stale_jumps": stale,
                 "reversal_to_new_direction_ms": reversalLatencies.map { Int($0 * 1000) },
-                "reversal_halves_without_update": silentHalves,
-                "reversal_halves_checked": checkedHalves,
-                "reversal_halves_too_short_without_update": silentShortHalves,
-                "reversal_leg_floor_ms": Int(legFloor * 1000),
+                "reversal_to_finger_frame_ms": reversalToFinger,
+                "reversal_legs": reversals.count,
+                "reversal_legs_without_new_frame": silentLegs,
+                "reversal_legs_without_new_frame_shorter_than_two_turn_renders": shortSilentLegs,
+                "two_turn_renders_ms": Int(legFloor * 1000),
+                "display_to_finger_frames_p50": TimelineBenchStats.percentile(distances, 0.5),
+                "display_to_finger_frames_p95": TimelineBenchStats.percentile(distances, 0.95),
+                "display_to_finger_frames_max": distances.max() ?? 0,
+                "display_to_finger_frames_p95_by_phase": distancesByPhase.mapValues { TimelineBenchStats.percentile($0, 0.95) },
                 "release_to_exact_frame_ms": settle.map { $0 * 1000 } ?? -1,
                 "settled": settled?.description ?? "unreadable",
                 "unreadable_frames": unreadable,
@@ -312,7 +359,9 @@ final class TimelineScrubFollowTests: XCTestCase {
                 draftRevision: 0, snapshotHash: "", etag: "", baseJobID: nil, baseGenerationID: nil,
                 snapshot: ["editor_payload": .object(["sections": .object(["timeline_slots": .array(slots)])])],
                 canUndo: false, createdAt: .now)
-            let session = NativeEditorSession(draft: saved.editorDraft(projectID: UUID()))
+            // `KRIA_SCRUB_READS=0` measures the drag lanes alone, for a before/after comparison.
+            let session = NativeEditorSession(draft: saved.editorDraft(projectID: UUID()),
+                readsScrubFramesInOrder: ProcessInfo.processInfo.environment["KRIA_SCRUB_READS"] != "0")
             let compiler = try NativeEditorRenderCompiler(fontDirectory:
                 XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
             let program = try compiler.compile(document: session.document, clips: session.timelineClips,

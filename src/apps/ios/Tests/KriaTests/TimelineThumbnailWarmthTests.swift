@@ -10,6 +10,14 @@ import XCTest
 /// - The same picture is decoded more than once on a return trip (eviction too small, or not least-recently-used).
 /// - A tile that stays on screen goes blank again (a reload flash) when its request is recreated.
 ///
+/// Review follow-up (Tadic, 8 and 11 December: blank tiles on a fast cold scroll). Written down before the lane plans
+/// every tile in the background:
+/// - A 30 s/s flick into footage never shown outruns one decoder that only sees tiles near the screen.
+/// - Background decoding delays a visible or nearby tile, so a steady scroll shows blank tiles again.
+/// - Background decoding evicts pictures a tile already showed, so a return trip comes back blank.
+/// - A plan for an old zoom or edit keeps decoding, or decodes a picture twice.
+/// - A memory warning empties the store and the plan fills it straight back up.
+///
 /// The lane is the production artwork view, hosted in a window and snapshotted on the first frame after every move.
 @MainActor
 final class TimelineThumbnailWarmthTests: XCTestCase {
@@ -121,6 +129,28 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
         for (key, since) in blankSince { _ = key; longestBlank = max(longestBlank, phaseStart - since) }
 
         let stats = await KriaSourceFilmstripLoader.shared.stats
+        host.close()
+
+        // A flick straight after opening: how much of the lane the background plan has decoded by then.
+        await KriaSourceFilmstripLoader.shared.resetForTesting()
+        let freshModel = TimelineBenchLaneModel()
+        let fresh = TimelineBenchHost(TimelineBenchLane(model: freshModel, clips: clips, geometry: geometry))
+        defer { fresh.close() }
+        var freshSeen = Set<Key>(), freshCold = 0, freshColdBlank = 0
+        let freshBegan = clock.now
+        let openFor = 0.8, flickFor = flickEnd / 30
+        while true {
+            let now = (clock.now - freshBegan) / .seconds(1)
+            freshModel.time = min(flickEnd, max(0, (now - openFor) * 30))
+            let tiles = geometry.visibleTiles(clips, time: freshModel.time)
+            let blank = fresh.blankTiles(at: tiles.map(\.center))
+            for (index, tile) in tiles.enumerated() where freshSeen.insert(tile.key).inserted && now >= openFor {
+                freshCold += 1
+                if blank[index] { freshColdBlank += 1 }
+            }
+            if now >= openFor + flickFor { break }
+            try await Task.sleep(for: .milliseconds(16))
+        }
         var report: [String: Any] = [
             "media": "\(spec.width)x\(spec.height) \(spec.hevc ? "hevc" : "h264") \(kinds.joined(separator: ","))",
             "frames": frames, "visible_tile_frames": visibleTileFrames, "blank_tile_frames": blankTileFrames,
@@ -130,6 +160,8 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
             "loader_normalized_hits": stats.normalizedHits, "loader_decodes": stats.decodes,
             "loader_duplicate_decodes": stats.duplicateDecodes, "loader_cancelled": stats.cancelled,
             "loader_wait_ms": Int(stats.waitSeconds * 1000), "loader_decode_ms": Int(stats.decodeSeconds * 1000),
+            "loader_idle_decodes": stats.idleDecodes,
+            "flick-after-open": "cold \(freshColdBlank)/\(freshCold) blank on entry, flick starts 0.8 s after opening",
         ]
         for phase in phases.map(\.name) {
             let tally = entries[phase] ?? (0, 0, 0, 0)
@@ -148,5 +180,7 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
         XCTAssertEqual(stats.duplicateDecodes, 0, "A return trip must reuse decoded pictures instead of decoding again")
         let steady = entries["scroll-forward"] ?? (0, 0, 0, 0)
         XCTAssertEqual(steady.coldMiss, 0, "Tiles just past the edge must be ready before a steady scroll shows them")
+        let flick = entries["flick"] ?? (0, 0, 0, 0)
+        XCTAssertEqual(flick.coldMiss, 0, "A fast scroll into footage not yet shown must find its tiles decoded")
     }
 }

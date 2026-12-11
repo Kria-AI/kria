@@ -27,9 +27,10 @@ actor KriaSourceFilmstripLoader {
         }
     }
 
-    /// A tile on screen now, or one just past the edge that should be ready before it scrolls in.
+    /// A tile on screen now, one just past the edge that should be ready before it scrolls in, or one elsewhere on the
+    /// timeline that a fast scroll may reach (`prefetch`).
     enum Urgency: Int, Comparable, Sendable {
-        case visible, nearby
+        case visible, nearby, idle
         static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
     }
 
@@ -47,18 +48,20 @@ actor KriaSourceFilmstripLoader {
     private var counter: UInt64 = 0
     private var generators: [URL: AVAssetImageGenerator] = [:]
     private var generatorOrder: [URL] = []
+    private var idle: [Sample] = []
+    private var idlePressure = 0
 
     init(store: TimelineThumbnailStore = .shared) { self.store = store }
 
     #if DEBUG
     struct Stats: Sendable {
-        var requests = 0, rawHits = 0, normalizedHits = 0, decodes = 0, duplicateDecodes = 0, cancelled = 0
+        var requests = 0, rawHits = 0, normalizedHits = 0, decodes = 0, duplicateDecodes = 0, cancelled = 0, idleDecodes = 0
         var waitSeconds = 0.0, decodeSeconds = 0.0
     }
     private(set) var stats = Stats()
     private var decodedKeys: Set<Sample> = []
     func resetForTesting() {
-        stats = Stats(); decodedKeys = []; generators = [:]; generatorOrder = []
+        stats = Stats(); decodedKeys = []; generators = [:]; generatorOrder = []; idle = []
         store.removeAll()
     }
     #endif
@@ -104,6 +107,18 @@ actor KriaSourceFilmstripLoader {
         }
     }
 
+    /// KRI-1788: every tile of the timeline at its current zoom, nearest the playhead first, replacing the last plan.
+    /// They decode one at a time whenever no tile on screen or near it waits, while the store has room, so a fast
+    /// scroll into footage not yet shown finds its tiles ready. A memory warning drops the plan.
+    func prefetch(_ requests: [Sample]) {
+        idle = requests
+        idlePressure = store.pressure
+        if !pumping {
+            pumping = true
+            Task { await self.pump() }
+        }
+    }
+
     /// Drops decoders for files that changed on disk (`TimelineThumbnailStore.forgetChanged`).
     func forget(_ urls: [URL]) {
         for url in urls {
@@ -133,9 +148,22 @@ actor KriaSourceFilmstripLoader {
     }
 
     private func pump() async {
-        while let key = jobs.filter({ $0.key != running }).min(by: { lhs, rhs in
-            lhs.value.urgency != rhs.value.urgency ? lhs.value.urgency < rhs.value.urgency : lhs.value.order > rhs.value.order
-        })?.key {
+        while true {
+            let key: Sample
+            if let waiting = jobs.filter({ $0.key != running }).min(by: { lhs, rhs in
+                lhs.value.urgency != rhs.value.urgency ? lhs.value.urgency < rhs.value.urgency : lhs.value.order > rhs.value.order
+            })?.key {
+                key = waiting
+            } else if let planned = await nextIdle() {
+                // A tile that asks for this picture meanwhile joins the decode instead of starting another.
+                key = planned
+                jobs[key] = Job(urgency: .idle, order: 0)
+                #if DEBUG
+                stats.idleDecodes += 1
+                #endif
+            } else {
+                break
+            }
             running = key
             #if DEBUG
             if let queued = jobs[key]?.queued { stats.waitSeconds += (ContinuousClock.now - queued) / .seconds(1) }
@@ -146,6 +174,20 @@ actor KriaSourceFilmstripLoader {
             jobs.removeValue(forKey: key)?.waiters.values.forEach { $0.resume(returning: image) }
         }
         pumping = false
+    }
+
+    private func nextIdle() async -> Sample? {
+        while !idle.isEmpty {
+            guard store.pressure == idlePressure, store.hasRoomForPrefetch else {
+                idle = []
+                return nil
+            }
+            let request = idle.removeFirst()
+            if store.contains(request) { continue }
+            guard let key = await resolve(request), !store.contains(key), jobs[key] == nil, running != key else { continue }
+            return key
+        }
+        return nil
     }
 
     private func decode(_ key: Sample) async -> UIImage? {
@@ -234,13 +276,18 @@ final class TimelineThumbnailStore: @unchecked Sendable {
     private var stamps: [URL: FileStamp] = [:]
     private var clock: UInt64 = 0
     private var cost = 0
+    private var warnings = 0
     let costLimit: Int
     private var memoryWarning: NSObjectProtocol?
 
     init(costLimit: Int = 32 << 20) {
         self.costLimit = costLimit
         memoryWarning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil, queue: nil) { [weak self] _ in self?.removeAll() }
+            object: nil, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            self.removeAll()
+            self.lock.lock(); self.warnings += 1; self.lock.unlock()
+        }
     }
 
     deinit { memoryWarning.map(NotificationCenter.default.removeObserver) }
@@ -253,6 +300,24 @@ final class TimelineThumbnailStore: @unchecked Sendable {
         entry.used = clock
         entries[key] = entry
         return entry.image
+    }
+
+    /// Whether a request's picture is held, without counting it as used.
+    func contains(_ request: Sample) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return keyLocked(request).map { entries[$0] != nil } ?? false
+    }
+
+    /// Prefetching stops at three quarters of the budget, so it never evicts a picture a tile showed.
+    var hasRoomForPrefetch: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return cost < costLimit * 3 / 4
+    }
+
+    /// Memory warnings so far; a prefetch plan made before the latest one is dropped.
+    var pressure: Int {
+        lock.lock(); defer { lock.unlock() }
+        return warnings
     }
 
     /// The frame a request decodes to, once the file is known to be a photo or a video (and a loop's length).
