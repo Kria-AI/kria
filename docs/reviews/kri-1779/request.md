@@ -128,7 +128,7 @@ the rule its preview uses (`testTalkingCaptionsFitOneRowWithEachFont`). The new 
 size asked, and "everyone" alone is too wide at 240, so only that word is drawn smaller (KRI-1778, the rule the
 iPhone's `CaptionLineFit` previews).
 
-## Tadic's check (#prs, 2026-12-10): build 2219, protocol 74 naming `captionPieces`
+## Tadic's follow-up check (#prs): build 2219, protocol 74 naming `captionPieces`
 
 Build 2219 (TestFlight, `Services.swift` at e80e7c8) sends protocol 74 (`CAPTION_PIECES_PROTOCOL`) and names
 `captionPieces`, but its slider stops at 160. The e2e test now sends each build's protocol and features as that build

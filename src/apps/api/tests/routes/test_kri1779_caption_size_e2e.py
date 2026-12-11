@@ -33,7 +33,7 @@ Failure modes, written before the tests:
       with the phone compile's top back at 160 the export check reads 160, and with the chat gate
       opened one build early build 2207's draft reads 240.
 
-Build 2219 (Tadic, #prs 2026-12-10), the TestFlight app in creators' hands: client protocol
+Build 2219 (Tadic's follow-up, #prs), the TestFlight app in creators' hands: client protocol
 `CAPTION_PIECES_PROTOCOL` (74) naming `captionPieces` (`Services.swift` at e80e7c8). It previews
 one-row caption pieces but its size slider and pinch still stop at 160. Every request below sends
 its protocol and features as that build does, never derived from the protocol number. Failure
