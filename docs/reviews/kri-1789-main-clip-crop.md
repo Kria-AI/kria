@@ -31,17 +31,34 @@ swift test --arch arm64 --filter 'SplitScreenMediaParityTests|NativeSourceCropTe
 
 26 tests, 1 skipped, 0 failures. `testMainClipCropShowsOnlyItsRegionInPreviewAndExport` builds a landscape source and a sideways-stored portrait source, crops one placement of each, and checks the real preview composer and the real exporter. Both show only the cropped region, the next clip is untouched, a later uncropped placement of the same source shows the full frame, the length stays 3 s, and both clips' audio tones keep their level. Negative control: with the crop moved off that clip, the same test fails at the sampled pixels.
 
-App journey, iPhone Air simulator (iOS 26.5):
+App journey, iPhone Air simulator (iOS 26.5), arm64 build of this branch merged with main at 0f883aa50:
 
 ```sh
-xcodebuild test-without-building -only-testing:KriaUITests/NativeMainClipCropUITests -only-testing:KriaUITests/NativeEditorInspectorUITests/testSplitPanelSpeedCropAndSourceGainKeepPeersExact
+xcodebuild test-without-building -only-testing:KriaUITests/NativeMainClipCropUITests -only-testing:KriaUITests/NativeTalkingRangeUITests
 ```
 
-A local run on a simulator set to Turkish showed Crop enabled on the selected main clip and opened the crop screen with its frame, corner handles and the new Cancel button. It then stopped at an English-only label lookup. The test now launches in English, like `NativeDualCaptionUITests`, and finds Reset by its label (the crop screen's identifier reaches its buttons). The machine's disk then dropped below 3 GB, so the full journey runs in the PR's iPhone UI job (the `editor` group).
+Both `NativeMainClipCropUITests` tests passed (2 of 2, 95 s):
 
-`NativeMainClipCropUITests` duplicates a clip, crops the original from its Crop button with a pinch, and compares the saved document: only that row's `source_crop` changes, while the copy, the other clips, text, visuals and drawings stay the same. It then checks Undo/Redo, that Cancel leaves no extra undo step, Reset, and Save → relaunch → the same rows. The test is in the `editor` UI group, so editor changes run it.
+- `testMainClipCropTouchesOnlyThatPlacementAndSurvivesUndoCancelResetAndReopen` duplicates a clip, crops the original from its Crop button with a pinch, and compares the saved document: only that row's `source_crop` changes, while the copy, the other clips, text, visuals and drawings stay the same. It then checks Undo/Redo, that Cancel leaves no extra undo step, Reset, and Save → relaunch → the same rows.
+- `testTalkToCameraRangeDraftOffersRangeButNoCrop` opens a Talk to Camera range draft: the segment offers Range (enabled) and no Crop, its Adjust panel has no Crop, and nothing becomes unsaved.
+
+`NativeTalkingRangeUITests` ran alongside: the save/reopen test passed; `testClosedLeafKeepsRangeVisibleAndSaysWhy` failed only on its English text match, because this simulator runs in Turkish (its screenshot shows the same reason in Turkish). That test is unchanged here.
+
+These UI tests do not run in this PR's CI: shared app files changed, so the PR selection is `full`, which PR CI runs as the smoke subset only. The class is in the `editor` group for later editor PRs and the full run.
+
+## Talk to Camera range drafts: Crop limited to supported clips
+
+A Talk to Camera edit still on its range timeline (not authored) saves through the Talking range commit, which compiles window changes only. Crop stays off there on purpose:
+
+- The server lists `clips.source_window` and no `clips.source_crop` for it, even with `sourceCrop` verified as in production, with or without a Talking ending clip (`test_a_talk_to_camera_range_draft_offers_range_but_no_crop`). An absent key is what hides Crop in the app.
+- A crop that still reaches its Save is refused with `talking_range_structure_changed`, and the pinned recipe, timeline mode and ending clip stay exactly as they were (`test_a_crop_sent_on_a_range_draft_is_refused_and_changes_nothing`).
+- The app shows Range and no Crop on such a segment (`testTalkToCameraRangeDraftOffersRangeButNoCrop`, above).
+
+Red control: making the server advertise crop on range drafts failed both capability cases.
+
+Opening Crop there instead would mean moving the edit to the open timeline on a crop Save. A prototype of that dropped the Talking ending clip and closed the Talking song controls, so the gate is the smaller safe option. Once a Talk to Camera edit is on the open timeline, Crop works (the authored `subtitled` cases above).
 
 ## Not covered here
 
-- A Talk to Camera edit that has never been saved as an open timeline still has no Crop. Its range save refuses `source_crop`, and moving it to the open timeline on a crop save drops the Talking ending clip and closes the Talking song controls. A prototype showed this, so it was not shipped. Tracked on KRI-1789; Linear's free issue limit refused a separate ticket.
-- The check on a real iPhone (Yasin's iPhone 14 running the dev app) is still owed.
+- Crop on a Talk to Camera range draft itself (see above). Tracked on KRI-1789; Linear's free issue limit refused a separate ticket.
+- A check on a real iPhone; device checks happen on TestFlight after merge.
