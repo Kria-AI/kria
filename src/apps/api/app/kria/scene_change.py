@@ -183,7 +183,7 @@ def _card_row(sets: dict[str, Any], card_id: str) -> tuple[str, dict[str, Any], 
 
 
 async def reused_scene_rows(db, owner_id, item_id, cards):
-    """Editable copies are full-screen video uses backed by a ready scene of THIS project."""
+    """Editable copies are non-segment video uses backed by a ready scene of THIS project."""
     from sqlalchemy import select
 
     from app.kria.scene_set import SceneRow
@@ -196,7 +196,7 @@ async def reused_scene_rows(db, owner_id, item_id, cards):
         for c in cards
         if c.get("id")
         and c.get("kind") == "video"
-        and c.get("display_mode") == "fullscreen"
+        and (c.get("display_mode") or "pip") in ("fullscreen", "pip")
         and c.get("src_gcs_path")
         and not is_segment_row(c)
     }

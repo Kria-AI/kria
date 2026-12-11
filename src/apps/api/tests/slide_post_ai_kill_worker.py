@@ -145,7 +145,7 @@ class Fake:
 
 
 SQLAIRequestStore.claim = claim
-chat.EditCopilotAgent = Fake
+chat.chat_agent = lambda client, draft: Fake(client)
 clients.default_client = lambda: object()
 
 

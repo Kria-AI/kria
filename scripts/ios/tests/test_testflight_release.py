@@ -124,6 +124,53 @@ class ArchiveScriptTests(unittest.TestCase):
 
 
 class FastlaneTests(unittest.TestCase):
+    def test_only_transient_build_reads_retry_and_distribution_runs_once(self):
+        # Evaluate the real lane with offline Apple actions. A retry around the
+        # whole lane would resend a binary after an ambiguous upload failure.
+        script = r"""
+          def default_platform(*) end
+          def platform(*) yield end
+          def desc(*) end
+          def lane(*) yield end
+          def app_store_connect_api_key(*) 'fixture' end
+          def sleep(seconds) $delays << seconds end
+          module UI
+            def self.important(*) end
+          end
+          def app_store_build_number(*)
+            $reads += 1
+            raise "Server error got 500" if $reads <= $failures
+            raise "Forbidden 403" if $case == "denied"
+            $case == "duplicate" ? 2214 : 2213
+          end
+          def upload_to_testflight(*)
+            $writes += 1
+            raise "Server error got 500" if $case == "uncertain"
+          end
+          file = ARGV.fetch(0)
+          File.read(file).scan(/ENV.fetch\("(\w+)"/).flatten.each { |key| ENV[key] = "fixture" }
+          ENV["KRIA_BUILD_NUMBER"] = "2214"
+          [
+            ["recover", 2, 3, 1, nil],
+            ["outage", 4, 3, 0, "Server error got 500"],
+            ["denied", 0, 1, 0, "Forbidden 403"],
+            ["duplicate", 1, 2, 0, nil],
+            ["uncertain", 0, 1, 1, "Server error got 500"]
+          ].each do |scenario, failures, reads, writes, error|
+            $case, $failures, $reads, $writes, $delays = scenario, failures, 0, 0, []
+            failure = nil
+            begin
+              load file
+            rescue StandardError => e
+              failure = e.message
+            end
+            abort "#{scenario}: #{$reads} reads, #{$writes} writes, #{failure}" unless
+              [$reads, $writes, failure] == [reads, writes, error] &&
+              $delays.size == reads - 1 && $delays.all? { |s| s > 0 && s <= 30 }
+          end
+        """
+        subprocess.run(["ruby", "-e", script, str(FASTFILE)], check=True, env={"PATH": os.environ["PATH"]})
+
     def test_lane_uses_app_store_distribution_and_external_group(self):
         text = FASTFILE.read_text()
         self.assertRegex(text, r"(?i)lane\s*:\s*[^\n]*testflight|lane\s+:\s*testflight")

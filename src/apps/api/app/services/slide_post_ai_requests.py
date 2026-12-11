@@ -558,6 +558,61 @@ class SQLAIRequestStore:
         await self.db.commit()
 
 
+async def released_chat_failure(db, row):
+    """Old workers wrote unknown even after exhausting every confirmed failed attempt.
+
+    A missing, in-flight or settled reservation is never proof of a failed turn.
+    Only the original single-model, authoritative copilot claim can be reconciled.
+    """
+    from sqlalchemy import select
+
+    from app.agents._runtime import RunContext
+    from app.models import AiCostReservation
+    from app.services.ai_cost_control import logical_call_id
+    from app.services.slide_post_ai_prepared import failed_chat_result
+
+    prepared = row.prepared_input
+    if (
+        not row.claim_id
+        or not row.claimed_at
+        or not has_original_envelope(row)
+        or prepared != row.resolved_input
+        or row.result is not None
+    ):
+        return None
+    snapshot = prepared.get("snapshot", {})
+    manifest = prepared.get("manifest")
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("spec"), dict):
+        return None
+    spec = manifest["spec"]
+    if (
+        not _complete_snapshot(row, snapshot)
+        or spec.get("name") != "nova.edit.copilot"
+        or spec.get("max_attempts") != 2
+        or spec.get("fallback_models") != []
+        or not isinstance(spec.get("model"), str)
+    ):
+        return None
+    ctx = RunContext(**snapshot["context"])
+    keys = [
+        logical_call_id(feature=spec["name"], model=spec["model"], prompt="", ctx=ctx, attempt=i)
+        for i in (1, 2)
+    ]
+    released = await db.scalars(
+        select(AiCostReservation.idempotency_key).where(
+            AiCostReservation.creator_id == row.owner_id,
+            AiCostReservation.feature == spec["name"],
+            AiCostReservation.requested_model == spec["model"],
+            AiCostReservation.idempotency_key.in_(keys),
+            AiCostReservation.status == "released",
+            AiCostReservation.provider_started_at >= row.claimed_at,
+        )
+    )
+    if set(released) == set(keys):
+        return failed_chat_result(snapshot["server_version"], retryable=True)
+    return None
+
+
 def receipt_output(row) -> dict[str, Any]:
     status = row.status
     ambiguous_pending = status == "pending" and not unclaimed_pending(row)

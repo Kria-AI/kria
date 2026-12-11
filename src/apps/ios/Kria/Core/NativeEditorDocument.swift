@@ -1031,6 +1031,9 @@ struct EditorDocument: Equatable, Sendable {
     /// interpret.
     private var rawRoot: [String: JSONValue]
     private var rawSections: [String: JSONValue]
+    var usesShapedCaptionLayout: Bool {
+        (rawSections["phone_text_style"] ?? rawRoot["phone_text_style"])?.objectValue?["version"]?.numberValue == 1
+    }
     private var sectionPresence: [EditorSection: EditorPresence]
     private var loadedState: LoadedState?
 
@@ -1721,14 +1724,15 @@ enum CaptionDisplay: String, CaseIterable {
         return result
     }
 
-    // Keep in sync with scattered_captions.word_beats. The first pass selects
-    // the same emphases in every mode. Extra runs only change the standard lane.
+    // All rhythms share the same spaced highlights. A long sentence can
+    // supply a two-word opening even when there are no short sentences.
     private func selectRuns(_ cues: [EditorCaptionCue], protected: Set<String>) -> [Int: Run] {
         let accents = cues.filter { protected.contains($0.id) }
         func near(_ start: Double, _ end: Double, _ other: EditorCaptionCue, _ gap: Double) -> Bool {
             start < other.endS + gap && end > other.startS - gap
         }
         var candidates: [Run] = []
+        var openings: [Run] = []
         var extras: [Run] = []
         let gap = self == .steady ? 0.5 : 0.0
         for (index, cue) in cues.enumerated() {
@@ -1740,9 +1744,11 @@ enum CaptionDisplay: String, CaseIterable {
                 && !accents.contains(where: { near(cue.startS, cue.endS, $0, gap) }) {
                 extras.append(run)
             }
-            if !longLine && run.words.count <= 4 && run.allSingles
-                && !accents.contains(where: { near(cue.startS, cue.endS, $0, 1) }) {
+            guard !accents.contains(where: { near(cue.startS, cue.endS, $0, 1) }) else { continue }
+            if !longLine && run.words.count <= 4 && run.allSingles {
                 candidates.append(run)
+            } else if !followsAccent && run.offsets[2] == 2 {
+                openings.append(run)
             }
         }
         var chosen: [Int: Run] = [:]
@@ -1756,6 +1762,7 @@ enum CaptionDisplay: String, CaseIterable {
             remaining -= run.cost
         }
         for run in candidates.sorted(by: { $0.rank > $1.rank }) { add(run, extra: false) }
+        for run in openings { add(run, extra: false) }
         for run in extras.sorted(by: { $0.cost > $1.cost }) {
             add(run, extra: true)
         }

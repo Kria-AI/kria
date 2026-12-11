@@ -1201,18 +1201,30 @@ enum DeviceRenderGate: Equatable {
 
     /// Read the accepted server binding and its eligible presentation in one actor turn.
     /// A coalesced read or replacement can still hold the previous request's file.
-    func savedRenderReceipt(for key: DeviceRenderKey) -> SavedRenderReceipt? {
+    private func acceptedRender(for key: DeviceRenderKey) -> (identity: DeviceRenderIdentity, generation: String, presentation: DeviceRenderPresentation)? {
         guard ownerIsCurrent, tickets[key] == nil, transportReads[key] == nil,
               rereads[key] == nil, !unresolvedRereads.contains(key),
               let binding = acceptedRenderBindings[key],
               request(for: key)?.identity == binding.identity,
               let presentation = presentations[key],
               [.localReady, .syncing, .synced].contains(presentation.phase),
-              !presentation.requiresServerRetry,
-              let file = presentation.localFile, file.isFileURL,
+              !presentation.requiresServerRetry else { return nil }
+        return (binding.identity, binding.generation, presentation)
+    }
+
+    /// A matching publication is useful for reloading the editor even when the local MP4 was evicted.
+    func publishedGeneration(for key: DeviceRenderKey, savedGeneration: String) -> String? {
+        guard let binding = acceptedRender(for: key), binding.generation == savedGeneration,
+              binding.presentation.phase == .synced else { return nil }
+        return binding.presentation.publishedGeneration
+    }
+
+    func savedRenderReceipt(for key: DeviceRenderKey) -> SavedRenderReceipt? {
+        guard let binding = acceptedRender(for: key),
+              let file = binding.presentation.localFile, file.isFileURL,
               FileManager.default.fileExists(atPath: file.path) else { return nil }
         return SavedRenderReceipt(identity: binding.identity, baseGeneration: binding.generation,
-                                  publishedGeneration: presentation.publishedGeneration, file: file)
+                                  publishedGeneration: binding.presentation.publishedGeneration, file: file)
     }
 
     /// Calls the server's `/device-render/retry` endpoint for a `needsAttention`

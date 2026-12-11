@@ -1846,6 +1846,17 @@ final class NativeEditorSessionTests: XCTestCase {
         }
     }
 
+    func testReopeningInterruptedTalkingSaveRefreshesMissingSpeakerWithoutSelectingVisuals() async throws {
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, title: true,
+            talkingCutaways: [], interruptedSave: true)
+        XCTAssertEqual(session.sourcePreviewState, .ready)
+        XCTAssertEqual(session.timelineClips.map(\.sourceClipIndex), Array(repeating: 0, count: 32))
+        XCTAssertFalse(session.hasUnsavedChanges)
+        XCTAssertEqual(fake.commitCount, 0)
+        XCTAssertEqual(fake.editorVariantCalls, 2)
+        XCTAssertEqual(session.document.textElements.first?.id, "opening-title")
+    }
+
     func testPhoneTalkingEditPreviewsItsSourceVideoAsALockedClip() async throws {
         let (session, _) = try await Self.phoneTalkingSession(lanesEditable: true)
 
@@ -2510,9 +2521,9 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(session.sourcePreviewState, .ready)
         XCTAssertFalse(session.fallbackOffersRetry)
 
-        let (permanent, _) = try await Self.phoneTalkingSession(lanesEditable: false)
-        XCTAssertTrue(permanent.isShowingRenderedFallback)
-        XCTAssertFalse(permanent.fallbackOffersRetry, "no video track fails identically on every rebuild")
+        let (missingTrack, _) = try await Self.phoneTalkingSession(lanesEditable: false)
+        XCTAssertTrue(missingTrack.isShowingRenderedFallback)
+        XCTAssertTrue(missingTrack.fallbackOffersRetry, "a fresh status read may identify the speaker")
     }
 
     /// KRI-287: Visuals → "Add photo or video" on a phone Voiceover edit. The
@@ -2859,6 +2870,7 @@ final class NativeEditorSessionTests: XCTestCase {
     private static func phoneTalkingSession(lanesEditable: Bool, card: Bool = false, bindOriginal: Bool = true, title: Bool = false,
                                             unloadableCards: Bool = false, withholdPool: Bool = false,
                                             talkingCutaways: [JSONValue]? = nil,
+                                            interruptedSave: Bool = false,
                                             insertedClips: [JSONValue]? = nil,
                                             introStyles: Bool = false,
                                             visualPhotos: [(path: String, readable: Bool)] = [],
@@ -3005,6 +3017,19 @@ final class NativeEditorSessionTests: XCTestCase {
                 snapshot: [:], canUndo: false, createdAt: .now),
             authoritativeVariant: variant
         )
+        if interruptedSave {
+            variant["render_status"] = .string("awaiting_device")
+            let gaps: [JSONValue] = (1...31).map { index in
+                let start = Double(index) * 0.14
+                return .object(["start_s": .number(start), "end_s": .number(start + 0.04)])
+            }
+            variant["silence_cut"] = .object(["removed": .array(gaps)])
+            poolClips.append(.init(clipIndex: 2, nativeSource: .init(mediaID: "background", sourceURL: nil,
+                original: nil, localRequired: true), kind: "video"))
+            fake.authoritativeVariant = variant
+            variant.removeValue(forKey: "phone_talking_multi_clip")
+            fake.editorVariantScript = [.success(variant)]
+        }
         let pool = NativeEditorSourcePool(clips: poolClips, baseGeneration: "generation-1", nativeAssets: nativeAssets)
         // `withholdPool`: the first read of the source pool fails (a dropped connection); the test hands the
         // pool back and retries.
@@ -3012,6 +3037,11 @@ final class NativeEditorSessionTests: XCTestCase {
         fake.deviceRenderResponse = DeviceRenderStatusResponse(
             phase: "published", request: deviceRenderRequest(jobID: jobID, revision: 1, digest: "a"), publishedGeneration: "generation-1"
         )
+        if interruptedSave {
+            fake.deviceRenderResponse = DeviceRenderStatusResponse(
+                phase: "awaiting_device", request: deviceRenderRequest(jobID: jobID, revision: 1, digest: "a"),
+                baseGeneration: "generation-1")
+        }
         if !visuals.isEmpty { fake.visualPool = visuals }
         let session = NativeEditorSession()
         await session.load(api: fake, threadID: threadID)
@@ -4199,7 +4229,7 @@ final class NativeEditorSessionTests: XCTestCase {
     func testInvalidTimelineIsAPermanentFailureThatTellsTheCreatorToUndo() {
         let error = RecipeError.invalidTimeline
         XCTAssertEqual(NativeEditorSession.sourcePreviewMessage(for: error), "This change can’t be previewed. Undo it to get the preview back.")
-        XCTAssertTrue(NativeEditorSession.isPermanentSourcePreviewFailure(error), "Retry rebuilds the same document and fails the same way")
+        XCTAssertEqual(NativePreviewRecovery(error), .correctTimeline)
     }
 
     func testLegacyDraftPhotoWithFakeFootageLengthStillCompilesWhenExtended() throws {

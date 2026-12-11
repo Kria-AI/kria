@@ -429,8 +429,14 @@ final class SceneChatUITests: XCTestCase {
 
     private func makeOneScene(_ app: XCUIApplication, language: String? = nil) {
         openIdeas(app, language: language)
-        app.buttons["scene-idea-0"].tap()
-        app.buttons["scene-make"].tap()
+        let idea = app.buttons["scene-idea-0"]
+        bringDown(idea, in: app)
+        settle(idea)
+        idea.tap()
+        let make = app.buttons["scene-make"]
+        XCTAssertTrue(make.isEnabled)
+        reveal(make, in: app)
+        make.tap()
         XCTAssertTrue(waitForLabel(element(app, "scene-state-0"), contains: localized("Added", language)), "the scene is made")
     }
 
@@ -524,7 +530,7 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertTrue(version(app, "[v3] [sent 1]").waitForExistence(timeout: 40), "a new try once it landed is made once")
     }
 
-    func testEditWordsShowsATurkishRefusalAtItsWordAndAnEmptyWordIsRefusedToo() {
+    func testEditWordsShowsATurkishRefusalThenSavesWithOneLineRemoved() {
         let app = launch(language: "tr")
         makeOneScene(app, language: "tr")
         change(app, "Edit words", language: "tr")
@@ -544,12 +550,12 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertFalse(element(app, "scene-word-refusal-0").exists, "editing the word clears its reason")
         replace(wordField(app, 1), with: "")
         app.buttons["scene-words-save"].tap()
-        XCTAssertTrue(waitForLabel(element(app, "scene-word-refusal-1"), contains: "boş olamaz", timeout: 20), "an empty word is refused at it")
-        shot(app, "kri1713-words-empty-tr")
-
-        replace(wordField(app, 1), with: "Üçlü")
-        app.buttons["scene-words-save"].tap()
-        XCTAssertTrue(version(app, "[v2] [sent 1]").waitForExistence(timeout: 40), "the accepted words made one new version")
+        XCTAssertTrue(version(app, "[v2] [sent 1]").waitForExistence(timeout: 40))
+        change(app, "Edit words", language: "tr")
+        XCTAssertTrue(wordField(app, 0).waitForExistence(timeout: 10))
+        XCTAssertEqual(wordField(app, 0).value as? String, "Dörtlü")
+        XCTAssertEqual(wordField(app, 1).value as? String, "Front three")
+        XCTAssertFalse(wordField(app, 2).exists)
     }
 
     func testWordsAnOlderSceneCannotEditSayWhyAndTryAgainStillWorks() {
@@ -607,8 +613,9 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertTrue(section.waitForExistence(timeout: 10), "a selected card that is a made scene offers its changes")
         XCTAssertTrue(version(app, "The 4-3-3 switch").exists, "it names the scene")
         XCTAssertFalse(app.buttons["native-editor-scene-try-again"].exists)
-        XCTAssertFalse(app.buttons["native-editor-scene-edit-words"].exists)
-        XCTAssertFalse(app.buttons["scene-words-save"].exists)
+        XCTAssertTrue(element(app, "native-editor-visual-display").exists)
+        app.buttons["native-editor-scene-edit-words"].tap()
+        XCTAssertTrue(app.buttons["scene-words-save"].waitForExistence(timeout: 5))
         let title = wordField(app, 0)
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         XCTAssertEqual(title.value as? String, "The switch")
@@ -616,8 +623,12 @@ final class SceneChatUITests: XCTestCase {
         title.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         shot(app, "kri1713-editor-focused-word")
-        replace(title, with: "The finish")
-        XCTAssertTrue(version(app, "[v2] [sent 1]").waitForExistence(timeout: 40), "The finished edit saves once without a Save tap")
+        replace(title, with: "The fin")
+        XCTAssertFalse(version(app, "[v2] [sent 1]").waitForExistence(timeout: 3))
+        XCTAssertEqual(title.value as? String, "The fin")
+        title.typeText("ish")
+        app.buttons["scene-words-save"].tap()
+        XCTAssertTrue(version(app, "[v2] [sent 1]").waitForExistence(timeout: 40), "Save sends the completed draft once")
         let editPrompt = app.buttons["native-editor-scene-edit-prompt"]
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: editPrompt)], timeout: 10), .completed)
         editPrompt.tap()
@@ -630,6 +641,7 @@ final class SceneChatUITests: XCTestCase {
         app.buttons["scene-change-save"].tap()
         XCTAssertTrue(version(app, "[v3] [sent 2]").waitForExistence(timeout: 40), "the edited prompt made the next version")
 
+        app.buttons["native-editor-scene-edit-words"].tap()
         XCTAssertTrue(wordField(app, 0).waitForExistence(timeout: 10), "The editable words return after the prompt edit")
         shot(app, "kri1713-editor-words")
     }
