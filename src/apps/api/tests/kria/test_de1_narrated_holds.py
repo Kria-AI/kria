@@ -202,13 +202,18 @@ def test_a_cloud_voiceover_draft_still_names_the_phone_limit(phone_voiceover) ->
 DE1_VISUALS = ["asset-de1-lineup", "asset-de1-score", "asset-de1-player"]
 
 
-def _de1_visuals_manifest():
-    """The de1 project as the policy saw it: two own clips, three Visuals photos, a voiceover."""
+def _de1_visuals_manifest(*, can_draw_stills: bool = False):
+    """The de1 project as the policy saw it: two own clips, three Visuals photos, a voiceover.
+
+    On the phone that drafted hold A the photos had no seat. A phone that draws stills seats
+    every photo of an "all" ask (``speech_photo_seats``), so hold A only stays for a phone that
+    cannot: this manifest has no still-image capability unless ``can_draw_stills``.
+    """
     from app.services import creator_capabilities as capabilities  # noqa: PLC0415
 
     clips = [{k: c[k] for k in ("media_id", "kind", "duration_s")} for c in FIXTURE["clips"]]
     photos = [{"media_id": m, "kind": "image", "duration_s": None} for m in DE1_VISUALS]
-    return capabilities.resolve_creator_manifest(
+    manifest = capabilities.resolve_creator_manifest(
         item_id="item-de1",
         edit_format="narrated_planned",
         has_voiceover=True,
@@ -221,6 +226,17 @@ def _de1_visuals_manifest():
         phone_source_media_ids=[c["media_id"] for c in clips],
         phone_rendering_allowed=True,
         runs_guided_voiceover=False,
+    )
+    if can_draw_stills:
+        return manifest
+    return manifest.model_copy(
+        update={
+            "capabilities": {
+                name: cap
+                for name, cap in manifest.capabilities.items()
+                if name != capabilities.CAPABILITY_PHONE_STILL_IMAGES
+            }
+        }
     )
 
 
@@ -250,11 +266,11 @@ def _all_scope_with_two_beats():
     )
 
 
-def _all_scope_check(creator_text: str):
+def _all_scope_check(creator_text: str, *, can_draw_stills: bool = False):
     from app.kria.strategy_policy import check_strategy_for_runtime_v2  # noqa: PLC0415
 
     return check_strategy_for_runtime_v2(
-        _de1_visuals_manifest(),
+        _de1_visuals_manifest(can_draw_stills=can_draw_stills),
         _all_scope_with_two_beats(),
         ask_before_simplifying=True,
         creator_text=creator_text,
@@ -291,6 +307,16 @@ def test_hold_a_is_still_asked_once(_rollout, creator_text: str) -> None:
     assert checked.fields == ("left_out_media",)
     if creator_text == "\n".join(FIXTURE["messages"]):
         assert checked.question == FIXTURE["replies"]["hold_left_out_media"]
+
+
+def test_a_phone_that_draws_stills_seats_every_photo_so_no_hold_is_asked(_rollout) -> None:
+    """The same all-media ask on a phone that can draw a still: the third photo no word places
+    is seated too, so there is nothing left out to ask about."""
+    from app.kria.strategy_policy import CheckedStrategy  # noqa: PLC0415
+
+    checked = _all_scope_check("Use all my photos and videos", can_draw_stills=True)
+
+    assert isinstance(checked, CheckedStrategy), getattr(checked, "question", checked)
 
 
 def _de1_simpler_thread(*after: tuple[str, dict]) -> list[tuple[str, dict]]:
