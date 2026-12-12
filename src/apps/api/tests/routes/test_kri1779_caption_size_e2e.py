@@ -48,6 +48,20 @@ modes, written before the tests:
       fits at 160 smaller than 160, or draws any piece above 160.
   F13 the 240 control stops reaching 240, so the 160 check passes because nothing reaches 240.
   F14 the 160 check cannot fail: with the chat gate opened at 74 its draft and export read 240.
+
+Build 2219 saving a 240 px edit (Tadic, #prs 2026-12-12): the new build leaves a 240 px caption
+edit, then the creator opens it in build 2219 and saves something else. Build 2219 loads the edit
+from `GET /generative-jobs/{id}/status` (a non-guided variant reads no timeline) and its Save sends
+only the sections it changed (`commitRequest` at e80e7c8). A caption change sends the whole
+caption section it loaded (`normalizedCaptionMeta`: `caption_size_px` and the other aliases, never
+clamped on load; only its slider and pinch clamp to 160). Failure modes, written before the test:
+  F15 a Save that sends no caption section (retyped title text) resets or cuts the caption size.
+  F16 a caption colour change, which echoes the loaded 240 back from protocol 74, is refused (422)
+      by a bound or a protocol gate that still stops at 160, so build 2219 cannot save at all.
+  F17 that echo is stored smaller than 240 (a clamp to the sending build's chat top on Save).
+  F18 after either Save the reopened edit, the next chat turn (by build 2219 or the new build) or
+      the recipe either build exports reads less than 240, or the split cue loses its 240 pieces.
+  F19 the check cannot fail: with build 2219 echoing its slider's 160 top, every hop reads 160.
 """
 
 from __future__ import annotations
@@ -421,3 +435,95 @@ def test_negative_control_an_older_build_check_sees_a_gate_opened_early(make, mo
     seeded, client = make()
     assert _chat(client, seeded, CAPTION_SIZE_MAX_PX, build) == CAPTION_SIZE_MAX_PX
     assert _drawn_size(client, seeded, build) == CAPTION_SIZE_MAX_PX
+
+
+_BUILD_2219_CAPTION_ALIASES = (
+    ("enabled", ("captions_enabled",)),
+    ("style", ("voiceover_caption_style", "caption_style")),
+    ("font", ("voiceover_caption_font", "caption_font")),
+    ("font_set", ("caption_font_user_edited",)),
+    ("size_px", ("caption_size_px",)),
+    ("color", ("caption_text_color", "caption_color")),
+    ("highlight_color", ("caption_highlight_color",)),
+    ("stroke_width", ("caption_stroke_width",)),
+    ("shadow_enabled", ("caption_shadow_enabled",)),
+    ("appearance", ("caption_editor_style",)),
+    ("shape", ("caption_shape",)),
+    ("animation_phases", ("caption_animation_phases",)),
+    ("translation", ("caption_translation",)),
+)
+
+
+RETITLED = "Saved by build 2219"
+
+
+def _build_2219_variant(client: TestClient, seeded: Seeded) -> dict[str, Any]:
+    """The edit build 2219 opens: the status variant it reads with its own headers."""
+    response = client.get(f"/generative-jobs/{seeded.job_id}/status", headers=_headers(BUILD_2219))
+    assert response.status_code == 200, response.text
+    [variant] = [v for v in response.json()["variants"] if v["variant_id"] == VARIANT]
+    return variant
+
+
+def _build_2219_caption_section(client: TestClient, seeded: Seeded) -> dict[str, Any]:
+    """The caption section build 2219 loads and echoes on a caption Save: its
+    `normalizedCaptionMeta` (`NativeEditorDocument.swift` at e80e7c8) over the status variant it
+    reads, nested `caption_meta` first, then each variant alias, values as read (no clamp)."""
+    variant = _build_2219_variant(client, seeded)
+    nested = variant.get("caption_meta") if isinstance(variant.get("caption_meta"), dict) else {}
+    section = dict(nested)
+    for key, aliases in _BUILD_2219_CAPTION_ALIASES:
+        for source in (nested, variant):
+            found = next((source[k] for k in (key, *aliases) if k in source), None)
+            if found is not None:
+                section[key] = found
+                break
+    return section
+
+
+def _assert_holds(client: TestClient, seeded: Seeded, size: int) -> None:
+    """F18: every hop after the Save reads ``size``."""
+    assert _reopened_size(client, seeded) == size
+    assert _next_turn_size(seeded, BUILD_2219) == size
+    assert _next_turn_size(seeded, NEW_BUILD) == size
+    for build in (BUILD_2219, NEW_BUILD):
+        drawn = _exported(client, seeded, build)
+        assert {run["font_size"] for run in drawn[SHORT]} == {size}
+        _assert_split_cue(drawn, size)
+
+
+@pytest.mark.parametrize("made_by", ["chat", "editor"])
+def test_build_2219_unrelated_save_keeps_a_240_draft_at_240(make, made_by):
+    """F15-F18: a 240 px edit made by the new build (its chat, or its own slider Save) survives
+    two unrelated Saves from build 2219: retyped title text (no caption section), then a caption
+    colour change that echoes the whole caption section it loaded, 240 included."""
+    seeded, client = make()
+    if made_by == "chat":
+        assert _chat(client, seeded, CAPTION_SIZE_MAX_PX, NEW_BUILD) == CAPTION_SIZE_MAX_PX
+    else:
+        _save(client, seeded, {"caption_meta": {"size_px": CAPTION_SIZE_MAX_PX}}, NEW_BUILD)
+    _assert_holds(client, seeded, CAPTION_SIZE_MAX_PX)
+
+    rows = _build_2219_variant(client, seeded)["text_elements"]
+    assert rows and all(row["text"] != RETITLED for row in rows)
+    rows[0]["text"] = RETITLED
+    _save(client, seeded, {"text_elements": rows}, BUILD_2219)  # F15
+    assert seeded.variant()["text_elements"][0]["text"] == RETITLED
+    _assert_holds(client, seeded, CAPTION_SIZE_MAX_PX)
+
+    echoed = _build_2219_caption_section(client, seeded)
+    assert echoed["size_px"] == CAPTION_SIZE_MAX_PX  # build 2219 loads 240 as it is
+    _save(client, seeded, {"caption_meta": {**echoed, "color": "#FFD400"}}, BUILD_2219)  # F16
+    assert seeded.variant()["caption_text_color"] == "#FFD400"
+    _assert_holds(client, seeded, CAPTION_SIZE_MAX_PX)  # F17, F18
+
+
+def test_negative_control_the_2219_save_check_sees_a_size_cut_to_160(make):
+    """F19: had build 2219 sent its slider's top instead of the 240 it loaded, every hop the
+    test above checks reads 160, so that test fails on a cut."""
+    seeded, client = make()
+    _save(client, seeded, {"caption_meta": {"size_px": CAPTION_SIZE_MAX_PX}}, NEW_BUILD)
+    echoed = _build_2219_caption_section(client, seeded)
+    echoed["size_px"] = min(echoed["size_px"], CAPTION_SIZE_EARLIER_MAX_PX)
+    _save(client, seeded, {"caption_meta": {**echoed, "color": "#FFD400"}}, BUILD_2219)
+    _assert_holds(client, seeded, CAPTION_SIZE_EARLIER_MAX_PX)

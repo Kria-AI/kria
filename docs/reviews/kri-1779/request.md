@@ -137,3 +137,17 @@ call) and holds 160 at the draft, Save, reopen, next chat turn and exported reci
 pieces in order (row above). Failure modes F10-F14 are in the test's docstring. Controls: the same ask from 75 with the
 same features keeps 240; with the chat gate opened at 74, build 2219's draft and export read 240; with its
 `captionPieces` dropped, the split-cue check fails (the cue comes back as one row).
+
+## Tadic's pre-merge check (#prs, 2026-12-12): build 2219 saves a 240 px edit
+
+The new build (protocol 75) leaves a 240 px caption edit, by chat or by its own slider Save. The creator then opens it
+in build 2219 (protocol 74, `captionPieces`) and saves something unrelated. Build 2219 opens the edit from the status
+read and its Save sends only the sections it changed (`commitRequest` at e80e7c8); a caption change sends the whole
+caption section it loaded (`normalizedCaptionMeta`, which never clamps on load; only its slider and pinch stop at 160).
+`test_build_2219_unrelated_save_keeps_a_240_draft_at_240[chat|editor]` replays two such Saves with build 2219's
+headers: retyped title text (no caption section), then a caption colour change that echoes the loaded 240. After each,
+the reopened edit, the next chat turn by either build and the recipe either build exports all stay at 240, with
+"Hello everyone" in 240 px pieces. Failure modes F15-F19 are in the test's docstring. Controls: had build 2219 echoed
+its slider's 160 top, every hop reads 160 (`test_negative_control_the_2219_save_check_sees_a_size_cut_to_160`); a
+server Save that cut the size to the sending build's chat top fails only the new test (mutation run locally, not
+committed). The real-phone check stays on TestFlight after merge.
