@@ -7563,18 +7563,22 @@ def edit_visual_rows(
 
     Read-only. ``created_before`` (the job's mint time) leaves out a later upload; the
     pre-approval check (KRI-775) passes none: whatever is ready now is what approval pins.
-    Which rows belong is ``turn_visuals``' call, the same one the plan card, the length
-    budget and the dispatch gate make.
+    Which rows belong is ``turn_visuals.edit_pool_rows``' call, the one the plan card, the
+    length budget and the dispatch gate make too (a Visual adopted as a take is footage).
     """
-    from app.kria.turn_visuals import turn_visuals  # noqa: PLC0415
+    from app.kria.turn_visuals import edit_pool_rows  # noqa: PLC0415
+    from app.models import PlanItem  # noqa: PLC0415
 
     rows = ready_visual_rows(
         db, plan_item_id=plan_item_id, user_id=user_id, created_before=created_before
     )
-    kept = turn_visuals(
-        ((f"asset-{row.id}", row.kind) for row in rows), strategy=strategy, brief=brief
+    item = db.get(PlanItem, plan_item_id)
+    return edit_pool_rows(
+        rows,
+        clip_assignments=getattr(item, "clip_assignments", None),
+        strategy=strategy,
+        brief=brief,
     )
-    return [row for row in rows if f"asset-{row.id}" in kept]
 
 
 def ready_visual_rows(

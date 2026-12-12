@@ -1718,7 +1718,7 @@ def _edit_asset_rows(
     ones the unified worker places (`_load_unified_montage_visuals`), so the gate waits for
     and refuses exactly the photos the render would otherwise hold.
     """
-    from app.kria.turn_visuals import turn_visuals  # noqa: PLC0415
+    from app.kria.turn_visuals import edit_pool_rows  # noqa: PLC0415
     from app.models import PlanItemAsset  # noqa: PLC0415
     from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
 
@@ -1730,10 +1730,12 @@ def _edit_asset_rows(
             not_a_scene(),  # KRI-1727: the rows the worker places
         )
     ).all()
-    kept = turn_visuals(
-        ((f"asset-{row.id}", row.kind) for row in rows), strategy=creator_strategy, brief=brief
+    return edit_pool_rows(
+        rows,
+        clip_assignments=getattr(item, "clip_assignments", None),
+        strategy=creator_strategy,
+        brief=brief,
     )
-    return [row for row in rows if f"asset-{row.id}" in kept]
 
 
 def _v2_visuals_refusal(

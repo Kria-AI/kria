@@ -198,9 +198,7 @@ def test_r3_the_montage_never_places_a_scene_and_its_gate_agrees():
 
     project = seed()
     with sync_session() as db:
-        rows = ready_visual_rows(
-            db, plan_item_id=project.item_id, user_id=project.user_id, selected=None
-        )
+        rows = ready_visual_rows(db, plan_item_id=project.item_id, user_id=project.user_id)
         assert {str(row.id) for row in rows} == ids(project.video, project.image)
 
     only_scene = seed(video=False, image=False)

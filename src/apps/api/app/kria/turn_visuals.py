@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.kria.select_asks import SELECTED_MEDIA_FACT, include_photo_ask, only_video_ask
 from app.schemas.clip_intents import CREATOR_EVIDENCE, MEMBERSHIP_MIN_CONFIDENCE
+from app.services.visual_talking_takes import without_adopted
 
 if TYPE_CHECKING:
     from app.kria.brief import CreativeBrief
@@ -125,3 +126,23 @@ def turn_visuals(
             else (scope is None or media_id in scope)
         )
     )
+
+
+def edit_pool_rows(
+    rows: Iterable[Any],
+    *,
+    clip_assignments: object,
+    strategy: Mapping[str, Any] | None,
+    brief: CreativeBrief | None,
+) -> list[Any]:
+    """The pool rows (``id``, ``kind``) that belong to the edit: the one row source.
+
+    The gate, the worker and the preflight call this. A Visual adopted as a Talking take is
+    footage, not a Visual (``without_adopted``, the rule the planner's manifest applies), then
+    ``turn_visuals`` keeps the rows that belong to the edit.
+    """
+    pool = without_adopted(rows, clip_assignments)
+    kept = turn_visuals(
+        ((f"asset-{row.id}", row.kind) for row in pool), strategy=strategy, brief=brief
+    )
+    return [row for row in pool if f"asset-{row.id}" in kept]
