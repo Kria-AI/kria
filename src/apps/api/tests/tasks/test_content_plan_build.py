@@ -3399,6 +3399,7 @@ def _run_phone_dispatch(
     phone_subtitled_media_lanes_enabled: bool = False,
     dispatch_kwargs: dict | None = None,
     pool_rows: list | None = None,
+    thread_id: uuid.UUID | None = None,
 ):
     from app.config import settings
 
@@ -3414,12 +3415,18 @@ def _run_phone_dispatch(
     plan = SimpleNamespace(
         id=uuid.uuid4(), user_id=uuid.uuid4(), preference_summary="", ownership_epoch=0
     )
-    job = SimpleNamespace(id=uuid.uuid4(), assembly_plan={})
+    job = SimpleNamespace(
+        id=uuid.uuid4(), assembly_plan={}, user_id=plan.user_id, all_candidates={}
+    )
     session = MagicMock()
     # `bypass_guided_edit_gate` re-counts pool assets under the item lock; the
     # unified phone montage then reads the rows it would place (KRI-217).
     session.execute.return_value.scalar_one.return_value = len(pool_rows or [])
     session.execute.return_value.all.return_value = list(pool_rows or [])
+    if thread_id is not None:
+        session.execute.return_value.scalar_one_or_none.return_value = SimpleNamespace(
+            id=thread_id, state={}
+        )
 
     monkeypatch.setattr(settings, "speech_cleanup_mode", "opt_in")
     monkeypatch.setattr(settings, "silence_cut_enabled", True)
@@ -3603,6 +3610,8 @@ def _run_v2_visuals_dispatch(
     phone_account: bool = True,
     dispatch_kwargs: dict | None = None,
     unverified: str | None = None,
+    voiceover: bool = False,
+    thread_id: uuid.UUID | None = None,
 ):
     from app.config import settings
     from tests._prod_profile import PROD_VERIFIED_FEATURES, apply_prod_profile
@@ -3625,6 +3634,9 @@ def _run_v2_visuals_dispatch(
             name for name in PROD_VERIFIED_FEATURES if name != unverified
         ],
         pool_rows=pool_rows,
+        voiceover=voiceover,
+        phone_narration_rendering_enabled=voiceover,
+        thread_id=thread_id,
     )
 
 
@@ -3680,6 +3692,93 @@ def test_v2_phone_montage_ignores_visuals_outside_an_explicit_selection(
         [_pool_row(status="analyzing")],
         dispatch_kwargs={**_V2_PHONE_DISPATCH, "creator_strategy": strategy},
     )
+
+    assert result.outcome == "dispatched"
+
+
+# A picked photo is never silently dropped. Failure modes, written before the fix:
+#   1. the Main Creator's own `selected` list names only videos, so a photo still being prepared
+#      is "outside the selection" and the render starts without it (the card listed it);
+#   2. a creator who said "videos only" must still be able to start the render without waiting
+#      for a photo they do not want (negative control);
+#   3. a recorded voiceover sends the edit to a writer that places no photo: the creator is told,
+#      the video is not started;
+#   4. a photo the voiceover writer does place (a timed card the strategy names) is not refused.
+_VIDEOS_ONLY_PICK = {
+    "edit_format": "montage",
+    "render_program": "guided",
+    "pacing": "fast",
+    "media_scope": "selected",
+    "selected_media_ids": ["registered-spine-0"],
+}
+
+
+def _videos_only_ask_binding(thread_id: uuid.UUID) -> dict:
+    from app.kria.brief import BriefRequirement, CreativeBrief
+    from app.kria.brief_binding import BriefBinding
+
+    brief = CreativeBrief(
+        version=1,
+        requirements=[
+            BriefRequirement(
+                id="clips-only",
+                kind="select",
+                scope="global",
+                description="make it from the video clips only",
+                facts={"only_media_kind": "video"},
+            )
+        ],
+    )
+    return BriefBinding.create(thread_id, brief).model_dump(mode="json")
+
+
+@pytest.mark.parametrize("status", ["uploaded", "queued", "analyzing"])
+def test_v2_phone_montage_waits_for_a_photo_the_model_left_out_of_its_pick(
+    monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    result, _job, mock_build, _bind = _run_v2_visuals_dispatch(
+        monkeypatch,
+        [_pool_row(status=status)],
+        dispatch_kwargs={**_V2_PHONE_DISPATCH, "creator_strategy": _VIDEOS_ONLY_PICK},
+    )
+
+    assert result.outcome == "visuals_processing"
+    mock_build.assert_not_called()
+
+
+def test_v2_phone_montage_does_not_wait_for_a_photo_the_creator_ruled_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    thread_id = uuid.uuid4()
+    result, *_ = _run_v2_visuals_dispatch(
+        monkeypatch,
+        [_pool_row(status="analyzing")],
+        dispatch_kwargs={
+            **_V2_PHONE_DISPATCH,
+            "creator_strategy": _VIDEOS_ONLY_PICK,
+            "creator_brief_binding": _videos_only_ask_binding(thread_id),
+        },
+        thread_id=thread_id,
+    )
+
+    assert result.outcome == "dispatched"
+
+
+def test_v2_voiceover_montage_refuses_a_photo_its_writer_cannot_place(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, _job, mock_build, _bind = _run_v2_visuals_dispatch(
+        monkeypatch, [_pool_row(), _pool_row()], voiceover=True
+    )
+
+    assert result.outcome == "guided_edit_bypass_unsafe"
+    mock_build.assert_not_called()
+
+
+def test_v2_voiceover_montage_without_photos_still_dispatches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, *_ = _run_v2_visuals_dispatch(monkeypatch, [], voiceover=True)
 
     assert result.outcome == "dispatched"
 

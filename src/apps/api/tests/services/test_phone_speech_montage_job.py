@@ -278,6 +278,54 @@ def test_ready_plan_pins_a_speech_montage_variant(world) -> None:
     assert set(tracks) == {"speech-montage", "speech-audio"}
 
 
+def _pool_photo(job, index: int = 0):
+    from app.pipeline.unified_montage import UnifiedClip
+
+    row_id = str(uuid.uuid4())
+    return UnifiedClip(
+        media_id=row_id,
+        proxy_path=f"users/{job.user_id}/pool/p{index}.jpg",
+        generation="17",
+        duration_s=0.0,
+        lane="asset",
+        kind="image",
+        manifest_id=f"asset-{row_id}",
+        aspect=1.0,
+    )
+
+
+# A picked photo is never silently dropped: this writer cuts speech over footage and has no
+# seat for a full-screen still (it would take picture time and add none). Failure modes: the
+# excerpt montage is pinned with the photos missing; the montage that declines (not requested)
+# is refused over photos the ordinary montage would have placed.
+def test_a_pool_photo_the_excerpt_montage_cannot_place_is_refused_not_dropped(world, monkeypatch):
+    from app.pipeline.phone_guided_plan import UnsupportedPhonePlan
+
+    monkeypatch.setattr(
+        gb, "_load_unified_montage_visuals", lambda *_a, **_k: [_pool_photo(world.job)]
+    )
+    plan = _plan(
+        {"kind": "montage", "duration_s": 3.0},
+        {"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"},
+    )
+
+    with pytest.raises(UnsupportedPhonePlan, match="photo"):
+        _run(world, plan)
+
+    assert world.db.commits == 0 and "variants" not in world.job.assembly_plan
+
+
+def test_a_montage_that_is_not_an_excerpt_request_keeps_its_photos_for_the_ordinary_lane(
+    world, monkeypatch
+):
+    monkeypatch.setattr(
+        gb, "_load_unified_montage_visuals", lambda *_a, **_k: [_pool_photo(world.job)]
+    )
+    world.request = "fast montage with city names"
+
+    assert _run(world, SpeechMontagePlan(wants_speech_excerpts=False)) is False
+
+
 def test_server_editor_commit_fails_closed_with_a_reason(world) -> None:
     from fastapi import HTTPException
 

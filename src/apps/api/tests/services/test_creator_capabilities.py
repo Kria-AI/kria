@@ -855,6 +855,29 @@ def test_unused_pool_media_does_not_disable_phone_clips_but_cannot_be_selected(
         assert exc.value.visual_videos_available is ("visualVideos" in verified_features)
 
 
+# A picked photo is never silently dropped. Failure modes written first: the Main Creator's own
+# answer that names a photo the phone cannot draw fails the PARSE, so its retry is told "bound
+# video sources only" and answers with videos alone (the photo vanishes with no word to the
+# creator); the planner's policy check is the place that asks, and it never gets to run.
+def test_a_photo_the_phone_cannot_draw_reaches_the_ask_not_a_videos_only_retry(
+    monkeypatch,
+) -> None:
+    from app.agents._schemas.creator_policy import normalize_creator_strategy_media
+    from app.kria.strategy_policy import RefusedStrategy, check_strategy_for_runtime_v2
+
+    manifest = _phone_manifest_with_pool(
+        monkeypatch, [{"media_id": "asset-photo", "kind": "image"}], verified_features=[]
+    )
+    picked = CreativeStrategy(media_scope="selected", selected_media_ids=["phone-a", "asset-photo"])
+
+    parsed = normalize_creator_strategy_media(manifest, picked, repair_model_output=True)
+
+    assert "asset-photo" in parsed.selected_media_ids
+    refused = check_strategy_for_runtime_v2(manifest, parsed)
+    assert isinstance(refused, RefusedStrategy)
+    assert refused.code == "phone_media_unavailable"
+
+
 def test_phone_still_images_capability_requires_verified_device_stills(monkeypatch) -> None:
     pool = [{"media_id": "asset-photo", "kind": "image"}]
     unverified = _phone_manifest_with_pool(monkeypatch, pool, verified_features=["looks"])
