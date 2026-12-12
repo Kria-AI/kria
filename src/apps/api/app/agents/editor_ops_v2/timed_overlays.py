@@ -67,37 +67,29 @@ def _coerce(_name: str, payload: dict, snapshot: dict, state: Any) -> dict | Non
     want = "overlay" if placement == "overlay" else "full_screen"
     wanted = list(named) if named is not None else list(now)
     stuck = [media_id for media_id in wanted if now[media_id] == "fixed_overlay"]
-    if want == "full_screen" and stuck and named is not None:
-        state.reject(
-            op=OP,
-            reason="capability_unavailable",
-            detail=say(
-                en=(
-                    "That photo is a card the plan placed on top of a video, so there is no "
-                    "full-screen cut to bring back here."
-                ),
-                tr=(
-                    "Bu fotoğraf planın bir videonun üzerine koyduğu bir kart; burada geri "
-                    "getirilecek tam ekran bir kesit yok."
-                ),
-            ),
-        )
+    moving = [media_id for media_id in wanted if now[media_id] not in (want, "fixed_overlay")]
+    stuck_note = say(
+        en=(
+            "A photo the plan placed on top of a video has no full-screen cut to bring back "
+            "here, so it stays on top."
+        ),
+        tr=(
+            "Planın bir videonun üzerine koyduğu fotoğrafın burada geri getirilecek tam ekran "
+            "bir kesiti yok; üstte kalıyor."
+        ),
+    )
+    if want == "full_screen" and stuck and (named is not None or not moving):
+        state.reject(op=OP, reason="capability_unavailable", detail=stuck_note)
         return None
-    moving = [
-        media_id
-        for media_id in wanted
-        if now[media_id] != want and now[media_id] != "fixed_overlay"
-    ]
     if not moving:
         state.reject(
             op=OP,
             reason="capability_unavailable",
-            detail=say(
-                en="Those photos are already there.",
-                tr="Bu fotoğraflar zaten orada.",
-            ),
+            detail=say(en="Those photos are already there.", tr="Bu fotoğraflar zaten orada."),
         )
         return None
+    if want == "full_screen" and stuck:
+        state.reply_notes.append(stuck_note)
     return {"placement": want, "media_ids": moving}
 
 
@@ -122,23 +114,26 @@ def _op_set_placement(state: Any, op: dict) -> None:
     # The parser always names the photos; an op stored without them means every photo that can move.
     named = op.get("media_ids")
     media_ids = set(named) if named is not None else None
+    # The card lane as the bundle's earlier ops left it, so two ops in one bundle compose.
+    cards = (
+        state.phone_timed_cards
+        if state.phone_timed_cards is not None
+        else [c for c in state.variant.get("phone_timed_cards") or [] if isinstance(c, dict)]
+    )
     if op["placement"] == "overlay":
         state.slots, state.phone_timed_cards = convert_sequential_photos_to_timed_cards(
-            state.job, state.variant, state.slots, media_ids
+            state.job, state.variant, state.slots, media_ids, cards
         )
         state.summary = "Put the photos on top of the video"
     else:
         if media_ids is None:
             media_ids = {
                 row["media_id"]
-                for row in timed_overlay_photos(state.variant, state.slots)
+                for row in timed_overlay_photos(
+                    {**state.variant, "phone_timed_cards": cards}, state.slots
+                )
                 if row["placement"] == "overlay"
             }
-        cards = (
-            state.phone_timed_cards
-            if state.phone_timed_cards is not None
-            else [c for c in state.variant.get("phone_timed_cards") or [] if isinstance(c, dict)]
-        )
         state.slots, state.phone_timed_cards = move_timed_cards_to_full_screen(
             state.job, state.variant, state.slots, cards, media_ids
         )

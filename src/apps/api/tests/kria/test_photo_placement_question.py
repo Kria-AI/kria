@@ -402,3 +402,38 @@ def test_the_real_manifest_asks_only_while_every_timed_card_flag_is_on(monkeypat
     else:
         monkeypatch.setattr(settings, flag, False)
     assert _ask(manifest=_timed_manifest(monkeypatch)) is None
+
+
+# ------------------------------------------------------------- the live answer turn
+
+
+async def test_the_answering_turn_records_the_per_photo_facts_and_the_next_turn_does_not_ask(
+    monkeypatch,
+):
+    """Through `plan_live_turn` (the real answer-turn path): the tap becomes three adds."""
+    from tests.kria.test_planner_editor_target_miss import _wire_real
+
+    db, item, creator_id, runs, _copilot = _wire_real(
+        monkeypatch, render_status="ready", binding=True
+    )
+    _, card = _ask()
+    events = [_asked(card), _tap(card, PHOTOS[1])]
+    monkeypatch.setattr(planner, "AsyncSession", object)
+    monkeypatch.setattr(planner, "_load_thread_events", AsyncMock(return_value=events))
+
+    result = await planner.plan_live_turn(
+        db,
+        thread_id=uuid.uuid4(),
+        item_id=item._fields["id"],
+        creator_id=creator_id,
+        user_message="On top of a video: photo 2",
+        answers_clip_question=True,
+    )
+
+    ours = [u for u in result.brief_updates if u.facts.get("photo_placement")]
+    assert {u.scope for u in ours} == {f"clip:{p}" for p in PHOTOS}
+    assert sorted(u.facts["photo_placement"] for u in ours) == ["overlay", "sequence", "sequence"]
+    assert len(runs) == 1  # the Main Creator re-planned; nothing refused the answer
+    assert "couldn't match" not in (result.plan.response or "")
+    brief = apply_updates(None, ours, source_turn_id="t")
+    assert _ask(brief=brief, events=events) is None

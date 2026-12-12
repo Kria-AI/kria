@@ -954,9 +954,11 @@ narrated Voiceover (`_run_phone_narrated_job`). Flag `PHONE_TIMED_CARDS_ENABLED`
 - **Guided montage editing**: the scoped chat operation
   `set_photo_placement {placement: overlay|full_screen, media_ids?}` moves photos in either
   direction. Going on top removes the photo occurrences from the existing draft and places their
-  approved assets over the remaining video windows; coming back restores the removed cut and
-  drops its card, moving later cards by the cut's length. A card the plan drew with no cut behind
-  it cannot come back full screen from chat (the snapshot lists it as `fixed_overlay`). The old
+  approved assets over the remaining video windows; coming back restores the removed cut (or, after a Save has
+  dropped it, builds the still from the edit's own source list at the card's length, before the
+  video at its start) and drops the card, moving later cards by the cut's length. A card whose
+  photo is neither a removed cut nor in the source list cannot come back full screen from chat
+  (the snapshot lists it as `fixed_overlay`). Two ops in one bundle build on each other. The old
   name `convert_sequential_photos_to_overlays` still compiles a stored proposal. The new
   `phone_timed_cards` commit section replaces only that card lane; it never accepts an unbound
   source. The iPhone still sends ordinary `media_overlays` separately. The same timed card
