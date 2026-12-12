@@ -1,13 +1,16 @@
-"""A photo the creator picked is never silently dropped by a writer that has no seat for it.
+"""A photo the creator picked is never silently dropped by a speech-driven writer.
 
 Through the REAL dispatcher fork (`_run_generative_job_impl`); only the render entries are
-replaced by recorders (`Harness`). The voiceover montage and voice-behind-footage writers place
-no full-screen still (a photo there would take picture time and add none, so the voice stays
-whole); the speech-excerpt writer has its own test beside it
-(`tests/services/test_phone_speech_montage_job.py`).
+replaced by recorders (`Harness`). The voiceover montage and voice-behind-footage writers seat
+each photo as a full-screen still (it takes picture time and adds none, so the voice stays
+whole; the recipes are asserted in `tests/tasks/test_phone_montage_dispatch.py` and
+`tests/services/test_phone_voice_behind_footage_job.py`); the speech-excerpt writer has its own
+test beside them (`tests/services/test_phone_speech_montage_job.py`). Where the phone cannot
+draw that still, the job refuses visibly instead.
 
 Failure modes written first:
 
+* the writer is refused over photos the phone CAN seat (the PR 1 refusal this replaces);
 * the writer runs and publishes a recipe with no photo while the creator picked two (silent drop);
 * the refusal names no way forward (the creator reads a bare "unsupported");
 * a creator who said "videos only" is refused over photos they do not want;
@@ -53,6 +56,14 @@ def _photo_rows(job) -> list:
         )
         for photo_id in PHOTO_IDS
     ]
+
+
+def _can_draw_stills(monkeypatch) -> None:
+    from app.config import settings
+    from tests._prod_profile import PROD_VERIFIED_FEATURES
+
+    monkeypatch.setattr(settings, "media_overlays_enabled", True)
+    monkeypatch.setattr(settings, "phone_render_verified_features", list(PROD_VERIFIED_FEATURES))
 
 
 def _world(monkeypatch, job, *, photos: bool = True, brief: CreativeBrief | None = None):
@@ -110,7 +121,7 @@ def _videos_only() -> CreativeBrief:
     ],
     ids=["voiceover-montage", "voice-behind-footage"],
 )
-def test_a_writer_with_no_seat_for_photos_refuses_instead_of_dropping_them(
+def test_a_phone_that_cannot_draw_a_still_refuses_instead_of_dropping_the_photos(
     monkeypatch, make_job, writer
 ) -> None:
     h, failures = _world(monkeypatch, make_job())
@@ -156,3 +167,43 @@ def test_a_photo_the_voiceover_strategy_places_as_a_timed_card_is_not_refused(mo
 
     assert h.calls == ["_run_phone_voiceover_montage_job"]
     assert failures == []
+
+
+@pytest.mark.parametrize(
+    ("make_job", "writer"),
+    [
+        (_voiceover_job, "_run_phone_voiceover_montage_job"),
+        (_voice_behind_footage_job, "run_phone_voice_behind_footage_job"),
+    ],
+    ids=["voiceover-montage", "voice-behind-footage"],
+)
+def test_a_phone_that_can_draw_a_still_runs_the_writer_over_the_photos(
+    monkeypatch, make_job, writer
+) -> None:
+    _can_draw_stills(monkeypatch)
+    h, failures = _world(monkeypatch, make_job())
+    voice = h._recorder(writer, result=True)
+    monkeypatch.setattr(f"app.services.phone_speech_montage_job.{writer}", voice, raising=False)
+    monkeypatch.setattr(gb, writer, voice, raising=False)
+
+    h.run()
+
+    assert h.calls == [writer]
+    assert failures == []
+
+
+@pytest.mark.parametrize("capable", [False, True], ids=["cannot-draw", "can-draw"])
+def test_the_gate_refuses_over_photos_only_where_the_phone_cannot_seat_them(
+    monkeypatch, capable
+) -> None:
+    from app.tasks import content_plan_build as cpb
+
+    if capable:
+        _can_draw_stills(monkeypatch)
+    job = _voiceover_job()
+    item = SimpleNamespace(audio_mode="voiceover", voiceover_gcs_path="v/voice.m4a")
+    monkeypatch.setattr(cpb, "_edit_asset_rows", lambda *_a, **_k: _photo_rows(job))
+
+    refusal = cpb._photos_without_a_seat_refusal(Mock(), item, job, _strategy(), None)
+
+    assert refusal == (None if capable else "guided_edit_bypass_unsafe")

@@ -1778,12 +1778,13 @@ def _photos_without_a_seat_refusal(
     creator_strategy: dict | None,
     brief: Any,
 ) -> DispatchOutcome | None:
-    """A picked photo is never silently dropped by a phone writer that has no seat for it.
+    """A picked photo is never silently dropped by a phone writer that cannot seat it.
 
-    The voiceover montage, the spoken-excerpt montage and voice-behind-footage cut around one
-    voice and place no full-screen still (``narrated_photo_sequence`` does not fit them), so a
+    The voiceover montage, the spoken-excerpt montage and voice-behind-footage seat each photo as
+    a full-screen still over the picture lane (`speech_photo_seats`), which takes picture time
+    and adds none. Where the phone cannot draw that still (`phone_photo_cutaways_supported`) a
     photo of the edit that no timed card of the strategy seats would vanish from the finished
-    video. Refuse with the visible Visuals copy instead. The writer is the one the job will
+    video, so refuse with the visible Visuals copy instead. The writer is the one the job will
     use: the stamped route, else a recorded voiceover.
     """
     from app.services.render_route import (  # noqa: PLC0415
@@ -1809,6 +1810,10 @@ def _photos_without_a_seat_refusal(
     else:
         seatless = voiceover
     if not seatless:
+        return None
+    from app.services.phone_rollout import phone_photo_cutaways_supported  # noqa: PLC0415
+
+    if phone_photo_cutaways_supported():
         return None
     seated = {
         str(card.get("visual_id"))

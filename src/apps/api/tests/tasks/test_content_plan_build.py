@@ -3786,12 +3786,22 @@ def test_v2_phone_montage_does_not_wait_for_a_photo_the_creator_ruled_out(
     assert result.outcome == "dispatched"
 
 
-def test_v2_voiceover_montage_refuses_a_photo_its_writer_cannot_place(
+def test_v2_voiceover_montage_refuses_a_photo_a_phone_that_cannot_draw_a_still_cannot_seat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, *_ = _run_v2_visuals_dispatch(
+        monkeypatch, [_pool_row(), _pool_row()], voiceover=True, unverified="visualBlocks"
+    )
+
+    assert result.outcome == "guided_edit_bypass_unsafe"
+
+
+def test_v2_voiceover_montage_dispatches_over_photos_its_writer_seats_as_stills(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     result, *_ = _run_v2_visuals_dispatch(monkeypatch, [_pool_row(), _pool_row()], voiceover=True)
 
-    assert result.outcome == "guided_edit_bypass_unsafe"
+    assert result.outcome == "dispatched"
 
 
 def test_v2_voiceover_montage_without_photos_still_dispatches(

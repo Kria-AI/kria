@@ -2710,16 +2710,17 @@ def _refuse_sfx_on_speech_writer(candidates: dict) -> None:
         )
 
 
-def _refuse_photos_on_seatless_writer(
+def _speech_writer_photos(
     job_id: str, candidates: Mapping[str, Any], *, brief: Any = None, load_brief: bool = False
-) -> None:
-    """A picked photo is never silently dropped by a phone writer with no seat for it.
+) -> list:
+    """The photos of this edit a speech-driven phone writer must seat itself, or a refusal.
 
     The voiceover montage, the spoken-excerpt montage and voice-behind-footage cut around one
-    voice and place no full-screen still (``narrated_photo_sequence`` does not fit: it seats a
-    still in narrated picture time). A photo of the edit that no timed card of the approved
-    strategy seats would vanish from the finished video, so refuse with the Visuals copy instead
-    (the dispatch gate refuses the same shape up front; this is the worker's backstop).
+    voice. A photo there takes over picture time as a full-screen still and adds none
+    (`speech_photo_seats`), except one a timed card of the approved strategy already seats. When
+    the phone cannot draw that still (`phone_photo_cutaways_supported`) the photo would vanish from
+    the finished video, so refuse with the Visuals copy instead (the dispatch gate refuses the same
+    shape up front; this is the worker's backstop).
     """
     strategy = candidates.get("creator_strategy")
     strategy = strategy if isinstance(strategy, dict) else None
@@ -2736,13 +2737,69 @@ def _refuse_photos_on_seatless_writer(
         if visual.kind == "image" and visual.ref_id not in seated
     ]
     if unseated:
-        from app.pipeline.phone_guided_plan import PhotosHaveNoSeat  # noqa: PLC0415
+        from app.pipeline.speech_photo_seats import NO_CAPABILITY  # noqa: PLC0415
+        from app.services.phone_rollout import phone_photo_cutaways_supported  # noqa: PLC0415
 
-        raise PhotosHaveNoSeat(
-            "The photos you added can't go into an edit cut around your voice yet. Remove them "
-            "from Visuals, then tap Refresh project to make this edit from your clips.",
-            capability="stillImages",
-        )
+        if not phone_photo_cutaways_supported():
+            from app.pipeline.phone_guided_plan import PhotosHaveNoSeat  # noqa: PLC0415
+
+            raise PhotosHaveNoSeat(NO_CAPABILITY, capability="stillImages")
+    return unseated
+
+
+def _seat_speech_writer_photos(
+    job_id: str,
+    recipe: Any,
+    photos: list,
+    *,
+    video_track_id: str,
+    brief: Any,
+    muted_only: bool = False,
+    other_cards: tuple = (),
+    other_visuals: tuple = (),
+) -> tuple[Any, list[dict], tuple, tuple]:
+    """``recipe`` with ``photos`` seated as full-screen stills.
+
+    Returns ``(recipe, receipt, cards, bindings)``.
+
+    Binds the photos' exact bytes, keeps a creator-owned hold exactly, and refuses (never drops)
+    a photo that cannot be bound or has no room. ``other_cards`` / ``other_visuals`` are the
+    overlay lane's existing cards, kept because the lane compiles as a whole.
+    """
+    if not photos:
+        return recipe, [], (), ()
+    from app.kria.asset_holds import asset_holds  # noqa: PLC0415
+    from app.pipeline.phone_guided_plan import PhotosHaveNoSeat  # noqa: PLC0415
+    from app.pipeline.speech_photo_seats import NO_ROOM, seat_photo_cutaways  # noqa: PLC0415
+    from app.services.phone_visuals import bind_phone_visual_assets  # noqa: PLC0415
+
+    pins = {str(v.media_id): ("image", v.proxy_path, str(v.generation)) for v in photos}
+    try:
+        bound = {
+            b.media_id: b for b in bind_phone_visual_assets(_sync_session, job_id=job_id, pins=pins)
+        }
+    except OperationalError:
+        raise  # transient DB -> Celery autoretry, never a dropped photo
+    except Exception as exc:  # noqa: BLE001 - a photo is refused with a reason, never dropped
+        log.warning("speech_photo_seats.bind_failed", job_id=job_id, error=str(exc)[:200])
+        raise PhotosHaveNoSeat(NO_ROOM, capability="stillImages") from exc
+    ordered = tuple(bound[str(v.media_id)] for v in photos if str(v.media_id) in bound)
+    if len(ordered) != len(photos):
+        raise PhotosHaveNoSeat(NO_ROOM, capability="stillImages")
+    holds = {
+        media_id: hold.hold_s
+        for media_id, hold in asset_holds(brief, [b.media_id for b in ordered]).items()
+    }
+    seated, receipt, cards = seat_photo_cutaways(
+        recipe,
+        video_track_id=video_track_id,
+        photos=ordered,
+        holds=holds,
+        muted_only=muted_only,
+        other_cards=other_cards,
+        other_visuals=other_visuals,
+    )
+    return seated, receipt, cards, ordered
 
 
 def _voice_behind_footage_route(snapshot: dict, candidates: dict) -> bool:
@@ -2952,7 +3009,7 @@ def _run_generative_job_impl(
                     )
 
                     _refuse_sfx_on_speech_writer(candidates)
-                    _refuse_photos_on_seatless_writer(job_id, candidates, load_brief=True)
+                    _speech_writer_photos(job_id, candidates, load_brief=True)
                     _shadow_route(
                         job_id,
                         phone_snapshot,
@@ -2972,7 +3029,7 @@ def _run_generative_job_impl(
                         # mix, trim-to-voice and the intro hook are not in the
                         # unified planner yet). See agents/DECISIONS.md "Two montage
                         # writers by design".
-                        _refuse_photos_on_seatless_writer(job_id, candidates, load_brief=True)
+                        _speech_writer_photos(job_id, candidates, load_brief=True)
                         _shadow_route(
                             job_id,
                             phone_snapshot,
@@ -7024,6 +7081,29 @@ def _run_phone_voiceover_montage_job(
                 )
                 timed_cards = ()
 
+    # The photos no timed card of the strategy seats: full-screen stills over the picture lane,
+    # between the clips. The voice, the music bed and the length are untouched (a photo takes
+    # picture time and adds none); a photo that cannot be seated refuses the job, never drops.
+    # Photos with a timed-card seat of their own were placed by the lane above.
+    photo_seat_receipt: list[dict] = []
+    # Every card the overlay lane carries: the strategy's grounded cards (persisted below as the
+    # editor's rows) and the seated photos (the recipe carries those).
+    lane_cards: tuple = tuple(timed_cards)
+    _owner, _assignments, seat_brief = _load_unified_montage_inputs(job_id)
+    speech_photos = _speech_writer_photos(job_id, raw_creator_strategy, brief=seat_brief)
+    if speech_photos:
+        recipe, photo_seat_receipt, photo_cards, photo_bindings = _seat_speech_writer_photos(
+            job_id,
+            recipe,
+            speech_photos,
+            video_track_id="montage",
+            brief=seat_brief,
+            other_cards=tuple(timed_cards),
+            other_visuals=tuple(timed_visuals),
+        )
+        lane_cards = (*timed_cards, *photo_cards)
+        timed_visuals = _merge_visual_bindings(tuple(timed_visuals), photo_bindings)
+
     # KRI-1598: the creator's named sound cues ("a whoosh when I say Barcelona"), sound only.
     # The voice plays from the first frame, so its words are on the montage clock up to where the
     # compiler caps it; the cue sounds join the KRI-281 sound-effect lane below. Never fails the
@@ -7105,7 +7185,7 @@ def _run_phone_voiceover_montage_job(
         try:
             recipe = _replace_lanes(
                 recipe,
-                lanes=PhoneSubtitledLanes(overlays=list(timed_cards), sound_effects=sound_rows),
+                lanes=PhoneSubtitledLanes(overlays=list(lane_cards), sound_effects=sound_rows),
                 visuals=timed_visuals,
                 video_track_id="montage",
             )
@@ -7128,7 +7208,7 @@ def _run_phone_voiceover_montage_job(
             _record_phone_beat_events(variant_id=spec["variant_id"], receipt=beat_receipt)
         except Exception:  # noqa: BLE001 - observability only
             pass
-    validate_phone_pilot_recipe(recipe, allow_editor_media=bool(timed_cards))
+    validate_phone_pilot_recipe(recipe, allow_editor_media=bool(lane_cards))
     request = make_device_request(
         job_id=uuid.UUID(job_id), variant_id=spec["variant_id"], revision=1, recipe=recipe
     )
@@ -7198,6 +7278,8 @@ def _run_phone_voiceover_montage_job(
             new_entry[TIMED_CARD_RECEIPT_FIELD] = timed_receipt
             if timed_cards:
                 new_entry[TIMED_CARDS_FIELD] = timed_card_rows(timed_cards)
+        if photo_seat_receipt:
+            new_entry["phone_photo_seat_receipt"] = photo_seat_receipt
         if sfx_choice_receipt is not None:
             new_entry["phone_sfx_choice_receipt"] = sfx_choice_receipt
         if beat_receipt is not None:
