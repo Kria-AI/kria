@@ -14,7 +14,7 @@ import hashlib
 import json
 import math
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from types import SimpleNamespace
@@ -729,13 +729,53 @@ def timed_overlay_repair_available(job: Any, variant: dict[str, Any]) -> bool:
     return phone_timed_cards_supported()
 
 
+def timed_overlay_photos(
+    variant: dict[str, Any], slots: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Where each photo plays now, by media id: ``full_screen``, ``overlay`` or ``fixed_overlay``.
+
+    ``overlay`` is a card whose cut still sits (removed) in the timeline, so it can go back
+    full screen. ``fixed_overlay`` is a card the plan drew with no cut behind it: this edit has
+    no still to bring back, so chat can move it only by regenerating the plan.
+    """
+    cards = {
+        str(card["media_id"])
+        for card in variant.get("phone_timed_cards") or []
+        if isinstance(card, dict) and isinstance(card.get("media_id"), str)
+    }
+    out: dict[str, str] = {}
+    for row in slots:
+        media_id = row.get("media_id")
+        if row.get("media_kind") != "image" or not isinstance(media_id, str) or not media_id:
+            continue
+        if not row.get("removed"):
+            out[media_id] = "full_screen"
+        elif media_id in cards:
+            out[media_id] = "overlay"
+    for media_id in sorted(cards - out.keys()):
+        out[media_id] = "fixed_overlay"
+    return [{"media_id": media_id, "placement": placement} for media_id, placement in out.items()]
+
+
 def convert_sequential_photos_to_timed_cards(
-    job: Any, variant: dict[str, Any], slots: list[dict[str, Any]]
+    job: Any,
+    variant: dict[str, Any],
+    slots: list[dict[str, Any]],
+    media_ids: Collection[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Replace still cuts with non-overlapping cards on unchanged video source windows."""
+    """Replace still cuts with non-overlapping cards on unchanged video source windows.
+
+    ``media_ids`` limits the move to those photos (None = every full-screen photo).
+    """
     if not timed_overlay_repair_available(job, variant):
         raise KriaEditorOpError("This native edit cannot safely move its sequential photos on top")
-    photos = [row for row in slots if not row.get("removed") and row.get("media_kind") == "image"]
+    photos = [
+        row
+        for row in slots
+        if not row.get("removed")
+        and row.get("media_kind") == "image"
+        and (media_ids is None or str(row.get("media_id")) in media_ids)
+    ]
     if not photos:
         raise KriaEditorOpError("There are no sequential photos left to move")
     guided = _guided_v2_revision(job, variant) or {}
@@ -757,8 +797,13 @@ def convert_sequential_photos_to_timed_cards(
         dict(row) for row in variant.get("phone_timed_cards") or [] if isinstance(row, dict)
     ]
     output = [dict(row) for row in slots]
+    moving = {str(photo.get("media_id")) for photo in photos}
     for row in output:
-        if row.get("media_kind") == "image" and not row.get("removed"):
+        if (
+            row.get("media_kind") == "image"
+            and not row.get("removed")
+            and str(row.get("media_id")) in moving
+        ):
             row["removed"] = True
     active = [row for row in output if not row.get("removed")]
     windows: dict[int, tuple[float, float]] = {}
@@ -836,6 +881,63 @@ def convert_sequential_photos_to_timed_cards(
         )
         target["start"] = end
     return output, [*existing, *cards]
+
+
+def move_timed_cards_to_full_screen(
+    job: Any,
+    variant: dict[str, Any],
+    slots: list[dict[str, Any]],
+    cards: list[dict[str, Any]],
+    media_ids: Collection[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Bring the named photos back as full-screen cuts, where their cuts were taken out.
+
+    Each photo's card is dropped and its removed cut restored at its old place in the order.
+    Cards after the restored cut move later by its length so they stay over the same video;
+    a card that straddles the restored cut is left alone and the op refuses.
+    """
+    if not timed_overlay_repair_available(job, variant):
+        raise KriaEditorOpError("This native edit cannot safely move its photos full screen")
+    output = [dict(row) for row in slots]
+    restore = [
+        row
+        for row in output
+        if row.get("removed")
+        and row.get("media_kind") == "image"
+        and str(row.get("media_id")) in media_ids
+    ]
+    if {str(row.get("media_id")) for row in restore} != set(media_ids):
+        raise KriaEditorOpError("A photo has no full-screen cut to return to, so nothing changed")
+    kept = [dict(card) for card in cards if str(card.get("media_id")) not in media_ids]
+    for row in restore:
+        at = sum(
+            _slot_duration(other)
+            for other in output[: output.index(row)]
+            if not other.get("removed")
+        )
+        length = _slot_duration(row)
+        shifted = []
+        for card in kept:
+            try:
+                start, end = float(card["start_s"]), float(card["end_s"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise KriaEditorOpError(
+                    "Existing overlay cards are unreadable, so this edit was left unchanged"
+                ) from exc
+            if start < at - 1e-6 and end > at + 1e-6:
+                raise KriaEditorOpError(
+                    "Putting this photo full screen would split an overlay, so nothing changed"
+                )
+            if start >= at - 1e-6:
+                card = {
+                    **card,
+                    "start_s": round(start + length, 3),
+                    "end_s": round(end + length, 3),
+                }
+            shifted.append(card)
+        kept = shifted
+        row["removed"] = False
+    return output, kept
 
 
 def _is_authored_phone_native(job: Any, variant: dict[str, Any]) -> bool:
@@ -2499,6 +2601,7 @@ def build_editor_snapshot(
                 1 for row in slots if row.get("media_kind") == "image" and not row.get("removed")
             ),
             "existing_cards": len(variant.get("phone_timed_cards") or []),
+            "photos": timed_overlay_photos(variant, slots),
         }
     if "video_shape" in families:
         from app.agents.editor_ops_v2.video_shape import video_shape_snapshot  # noqa: PLC0415

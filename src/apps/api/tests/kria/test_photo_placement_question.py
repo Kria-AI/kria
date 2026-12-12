@@ -379,3 +379,26 @@ def test_a_none_answer_renders_three_stills_and_no_card():
     plan = _plan(brief)
     assert plan.record()["photo_overlay_pins"] == []
     assert sorted(_stills(plan)) == sorted(ROW)
+
+
+# ------------------------------------------------------------------ rollout flags
+
+
+@pytest.mark.parametrize(
+    "flag",
+    ["phone_timed_cards_enabled", "media_overlays_enabled", "verified_features"],
+)
+def test_the_real_manifest_asks_only_while_every_timed_card_flag_is_on(monkeypatch, flag):
+    """The card cannot fire where a card cannot render: the rollout flags are its only gate."""
+    from tests.services.test_creator_capabilities import _enable_timed_cards, _timed_manifest
+
+    _enable_timed_cards(monkeypatch)
+    manifest = _timed_manifest(monkeypatch)
+    # The pool's one photo and the phone video are what the edit holds.
+    assert _ask(manifest=manifest) is not None
+
+    if flag == "verified_features":
+        monkeypatch.setattr(settings, "phone_render_verified_features", [])
+    else:
+        monkeypatch.setattr(settings, flag, False)
+    assert _ask(manifest=_timed_manifest(monkeypatch)) is None
