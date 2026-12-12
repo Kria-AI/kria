@@ -187,14 +187,13 @@ log = structlog.get_logger()
 # snapshot offers the `scene` family, so every other prompt is byte-identical.
 # v141 (KRI-1730): SCENES FROM CHAT says the scene she names is made at once and the other ideas
 # wait for her pick (Emir, 2026-12-03), instead of "nothing is made before she picks".
-# v144 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
-# `own` gaps, a media fill nothing shows) and speaker_sections.txt says what the ops do on one,
-# including the colour question. Both only where the sections gate is open.
 # v144 (KRI-1784): UPLOADED VISUAL MEDIA rows show pos / scale / display / moved_by_you, and
 # set_visual_media_layout places or sizes them in bulk (prompts/edit_copilot_ops/visual_layout.txt),
 # printed only where the snapshot offers the `visual_media` family, so every other prompt is
 # byte-identical.
-# v145: both v144 changes together (KRI-1658 and KRI-1784 each took v144 on its own branch).
+# v145 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
+# `own` gaps, a media fill nothing shows) and speaker_sections.txt says what the ops do on one,
+# including the colour question. Both only where the sections gate is open.
 EDIT_COPILOT_PROMPT_VERSION = "2026-12-08-v145"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
@@ -4695,6 +4694,9 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 confidence=0.9,
                 reply="Research is needed before these explanations can be prepared.",
                 research_request=request,
+                picture_direction=parse_picture_direction(
+                    data.get("picture_direction"), input.utterance, input.variant_snapshot
+                ),
             )
 
         # A standalone explicit photo duration is bound to its named lane even when the

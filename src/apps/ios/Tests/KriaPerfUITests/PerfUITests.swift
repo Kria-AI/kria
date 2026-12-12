@@ -295,6 +295,7 @@ final class PerfUITests: XCTestCase {
             if Date().timeIntervalSince(picked) > 0.3, send.isEnabled {
                 enabledMS = Int(Date().timeIntervalSince(picked) * 1000)
                 send.tap()
+                if sendWhilePutHeld { observed.merge(heldSendRows(app)) { _, new in new } }
                 break
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
@@ -314,6 +315,15 @@ final class PerfUITests: XCTestCase {
         // How often a pending row drew its thumbnail depends on how the list happened to redraw; whether one did does not.
         reading["upload.thumbnail.shown"] = min(1, reading["upload.thumbnail.shown"] ?? 0)
         return reading
+    }
+
+    /// While the message waits for its footage: is its own note shown (`send.heldNoteShown`), and is the "Message not
+    /// confirmed" row with its Retry button absent (`send.unconfirmedWhileHeld`, 0)? Retry there would post it early.
+    private func heldSendRows(_ app: XCUIApplication) -> [String: Int] {
+        let note = app.staticTexts["held-send-waiting"]
+        let shown = note.waitForExistence(timeout: 5)
+        let unconfirmed = app.staticTexts["chat-submission-status"].exists || app.buttons["chat-retry-message"].exists
+        return ["send.heldNoteShown": shown ? 1 : 0, "send.unconfirmedWhileHeld": shown && unconfirmed ? 1 : 0]
     }
 
     /// Five clips picked from Photos (one of them two seconds late, as from iCloud) on a paced uplink: the waits from
@@ -367,7 +377,8 @@ final class PerfUITests: XCTestCase {
     /// out? Send is tapped as soon as it is enabled, which today is after the clips attach.
     func testPickFiveClipsPutBlocked() {
         pickFiveClipsVariant("testPickFiveClipsPutBlocked", ["KRIA_FIXTURE_PUT_HOLD_MS": "4000"], sendWhilePutHeld: true,
-                             always: ["send.enabledWhilePutBlocked", "send.readWhilePutHeld", "put.holdMs"])
+                             always: ["send.enabledWhilePutBlocked", "send.readWhilePutHeld", "put.holdMs",
+                                      "send.heldNoteShown", "send.unconfirmedWhileHeld"])
     }
 
     // MARK: Zero-wait: one request per delta
@@ -539,6 +550,91 @@ final class PerfUITests: XCTestCase {
                 XCTAssertTrue(button.isSelected)
             }
         }
+    }
+
+    // MARK: Intro styles (KRI-1787)
+
+    private static let introStylesFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Fixtures/KRI1633IntroStyles.json").path
+
+    /// From the tap on "Try intro styles" to the panel's first frame, to the first look she can pick, to every tile drawn.
+    private var introStyleIntervals: [XCTMetric] {
+        [interval("introStyles.toFirstFrame"), interval("introStyles.toFirstStyle"), interval("introStyles.toAllPreviews")]
+    }
+
+    /// The editor on the KRI-1633 Talking edit, its intro-styles route answering after `KRIA_PERF_INTRO_STYLES_MS` (default
+    /// 600: a phone's round trip to the API plus the offer's server work, an assumption; the builder alone measured
+    /// ~100 ms on a Mac). Waits until the editor shows its preview.
+    private func launchIntroStylesEditor() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-intro-styles"]
+        app.launchEnvironment = [
+            "KRIA_EDITOR_INTRO_STYLES": "1", "KRIA_EDITOR_INTRO_STYLES_FIXTURE": Self.introStylesFixture,
+            "KRIA_EDITOR_INTRO_STYLES_LATENCY_MS": ProcessInfo.processInfo.environment["KRIA_PERF_INTRO_STYLES_MS"] ?? "600",
+            "UI_TEST_ANIMATION_START_GUARD": "off",
+        ]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["native-editor-preview"].waitForExistence(timeout: 30), "The editor never opened")
+        return app
+    }
+
+    /// Opens the Text tool, leaves its "Try intro styles" row on screen for `dwell` seconds, taps it, and waits until every
+    /// tile is drawn (the end of `introStyles.toAllPreviews` lands on the frame after).
+    private func openIntroStyles(_ app: XCUIApplication, dwell: TimeInterval, file: StaticString = #filePath, line: UInt = #line) {
+        let text = app.buttons["native-editor-tool-text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10), file: file, line: line)
+        text.tap()
+        let entry = app.buttons["native-editor-intro-styles-entry"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 10), "The Text tool offers no intro styles", file: file, line: line)
+        if dwell > 0 { RunLoop.current.run(until: Date().addingTimeInterval(dwell)) }
+        entry.tap()
+        let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'intro-style-option-'"))
+        let drawing = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'intro-style-option-' AND value == %@", "Drawing preview"))
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline, tiles.count < 5 || drawing.count > 0 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertTrue(tiles.count >= 5 && drawing.count == 0, "The looks were never all drawn", file: file, line: line)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+    }
+
+    private func closeIntroStyles(_ app: XCUIApplication) {
+        let done = app.buttons["native-editor-intro-styles-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(app.buttons["native-editor-tool-text"].waitForExistence(timeout: 5))
+    }
+
+    /// The first open in an editor session, the way she reaches it: the editor opens, she watches for two seconds, opens
+    /// Text and taps "Try intro styles" a second later.
+    func testIntroStylesOpenCold() {
+        measure(metrics: introStyleIntervals, options: options) {
+            let app = launchIntroStylesEditor()
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+            openIntroStyles(app, dwell: 1)
+            app.terminate()
+        }
+    }
+
+    /// The true cold miss: Text and "Try intro styles" tapped as soon as the editor shows, before anything could be
+    /// prepared. The first frame must still be the panel with its placeholders, and the looks fill them in place.
+    func testIntroStylesOpenAtOnce() {
+        measure(metrics: introStyleIntervals, options: options) {
+            let app = launchIntroStylesEditor()
+            openIntroStyles(app, dwell: 0)
+            app.terminate()
+        }
+    }
+
+    /// Closing the panel and opening it again in the same editor session.
+    func testIntroStylesReopen() {
+        let app = launchIntroStylesEditor()
+        openIntroStyles(app, dwell: 1)
+        measure(metrics: introStyleIntervals, options: options) {
+            closeIntroStyles(app)
+            openIntroStyles(app, dwell: 0.5)
+        }
+        app.terminate()
     }
 
     // MARK: Scrolling

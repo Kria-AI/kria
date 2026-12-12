@@ -22,6 +22,7 @@ from app.agents._runtime import (
     ModelInvocation,
     ProviderDeadlineExceededError,
     ProviderOutcomeUnknownError,
+    ProviderRequestRejectedError,
     TerminalError,
     TransientError,
 )
@@ -69,7 +70,7 @@ def _translate(exc: Exception) -> Exception:
     if status == 429 or (isinstance(status, int) and status >= 500):
         return TransientError(f"text provider unavailable (HTTP {status})")
     if status is not None and 400 <= status < 500 and status != 408:
-        return TerminalError(f"text provider rejected request (HTTP {status})")
+        return ProviderRequestRejectedError(f"text provider rejected request (HTTP {status})")
     chain = _causes(exc)
     if any(isinstance(link, _NEVER_SENT) for link in chain):
         return TransientError("text provider unreachable")

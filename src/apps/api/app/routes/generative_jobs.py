@@ -2580,7 +2580,7 @@ def _guided_text_state_for_response(
 
 
 def _with_single_phone_talking_speaker(job: Job, variant: dict) -> dict:
-    """Identify a legacy single speaker only from the current published recipe."""
+    """Identify a legacy speaker from the recipe pinned to this saved or published edit."""
     if not is_phone_subtitled_editor_variant(variant) or "phone_talking_multi_clip" in variant:
         return variant
     from app.kria.recipes_v2 import EditRecipeV2  # noqa: PLC0415
@@ -2588,14 +2588,26 @@ def _with_single_phone_talking_speaker(job: Job, variant: dict) -> dict:
     from app.services.device_render import device_status, published_source_generation  # noqa: PLC0415
     from app.services.phone_sources import PHONE_SOURCES_FIELD, PhoneSourceBinding  # noqa: PLC0415
 
-    if published_source_generation(job, variant) is None:
-        return variant
     try:
         bindings = (job.assembly_plan or {}).get(PHONE_SOURCES_FIELD)
         if not isinstance(bindings, list) or len(bindings) != 1:
             return variant
         binding = PhoneSourceBinding.model_validate(bindings[0])
-        recipe = device_status(job, variant["variant_id"]).request.recipe
+        status = device_status(job, variant["variant_id"])
+        identity = status.request.identity
+        if identity.job_id != job.id or identity.variant_id != variant["variant_id"]:
+            return variant
+        # Publication replaces the saved generation with the winning upload attempt.
+        if status.phase == "published":
+            if published_source_generation(job, variant) is None:
+                return variant
+        elif (
+            status.phase not in {"awaiting_device", "syncing", "needs_attention"}
+            or not status.base_generation
+            or status.base_generation != variant.get("render_generation_id")
+        ):
+            return variant
+        recipe = status.request.recipe
         if not isinstance(recipe, EditRecipeV2):
             return variant
         source_ids = {

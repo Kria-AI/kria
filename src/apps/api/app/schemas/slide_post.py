@@ -102,7 +102,8 @@ class SlideResearch(BaseModel):
     asset_id: uuid.UUID
     sources: list[ResearchSource] = Field(min_length=1, max_length=40)
     retrieved_at: str = Field(max_length=80)
-    search_entry_html: str = Field(min_length=1, max_length=100000)
+    # OpenAI supplies direct citations. Google also supplies a search attribution block.
+    search_entry_html: str = Field(max_length=100000)
 
 
 class SlideTextElement(BaseModel):

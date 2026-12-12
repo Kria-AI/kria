@@ -137,6 +137,7 @@ from app.services.creator_execution_contract import requests_guided_voiceover
 from app.services.creator_render_projection import build_creator_render_projection
 from app.services.creator_sessions import CREATOR_VISIBLE_ASSET_STATES, reconcile_render_state
 from app.services.device_render import variant_delivery_phase
+from app.services.generated_scenes import scene_alpha_client_supported
 from app.services.generative_upload_paths import DIRECT_VOICEOVER_PREFIX
 from app.services.guided_speech_cleanup import DISABLED_MESSAGE as CLEANUP_DISABLED_MESSAGE
 from app.services.guided_speech_cleanup import guided_voiceover_cleanup_available
@@ -505,6 +506,7 @@ class CreationCapabilitiesOut(BaseModel):
     overlay_sets: bool = False
     # KRI-1709: scene ideas are proposed, picked and made in the chat (`scene_set` events).
     scene_sets: bool = False
+    scene_previews: bool = False
     # KRI-443: plan_block events follow Create and cancel-render is available.
     live_plan_review_enabled: bool = False
     # KRI-439: 2 = structured payloads, GET /plan, scoped turns and undo; 1 = the feed only.
@@ -1027,6 +1029,7 @@ async def _device_ready_visual_count(
     worker binds only ready Visuals.
     """
 
+    from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
     from app.services.phone_destination import phone_drawable_visual_kinds  # noqa: PLC0415
 
     drawable_kinds = phone_drawable_visual_kinds()
@@ -1044,6 +1047,7 @@ async def _device_ready_visual_count(
                     PlanItemAsset.deduplicated_to_asset_id.is_(None),
                     PlanItemAsset.kind.in_(sorted(drawable_kinds)),
                     *((PlanItemAsset.id.notin_(exclude_asset_ids),) if exclude_asset_ids else ()),
+                    not_a_scene(),  # KRI-1727: a post is never built from a scene
                 )
             )
         ).scalar_one()
@@ -4665,6 +4669,8 @@ async def capabilities(
         ),
         "overlay_sets": overlay_set.capability(user.id, native_client, client_protocol),
         "scene_sets": scene_set.capability(user.id, native_client, client_protocol),
+        "scene_previews": scene_set.capability(user.id, native_client, client_protocol)
+        and scene_alpha_client_supported(),
         "live_plan_review_enabled": bool(settings.live_plan_review_enabled),
         "live_plan_review_version": CONTRACT_VERSION if settings.live_plan_review_enabled else 1,
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),

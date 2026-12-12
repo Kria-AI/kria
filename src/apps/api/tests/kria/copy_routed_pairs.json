@@ -4232,14 +4232,14 @@
    "Her şey burada başladı."
   ],
   [
-   "app/agents/editor_ops_v2/background.py",
-   "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.",
-   "Arka planların videonun bölümlerine yerleştirilmiş fotoğraf ve videolar, bu yüzden düz bir rengin görüneceği bir yer yok. Renk hepsinin yerine, tüm video boyunca mı gelsin? Yalnızca bir bölüm için rengi düzenleyicideki Arka Plan aracında o noktada seç."
-  ],
-  [
    "app/agents/editor_ops_v2/visual_layout.py",
    "A full-screen picture covers the video, so it has no position or size to change.",
    "Tam ekran görsel videonun tamamını kaplar; değiştirilecek bir konumu ya da boyutu yok."
+  ],
+  [
+   "app/agents/editor_ops_v2/background.py",
+   "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.",
+   "Arka planların videonun bölümlerine yerleştirilmiş fotoğraf ve videolar, bu yüzden düz bir rengin görüneceği bir yer yok. Renk hepsinin yerine, tüm video boyunca mı gelsin? Yalnızca bir bölüm için rengi düzenleyicideki Arka Plan aracında o noktada seç."
   ]
  ],
  "retired": [

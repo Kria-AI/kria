@@ -162,6 +162,60 @@ final class CaptionHighlightResponsivenessTests: XCTestCase {
         return result
     }
 
+    private func rhythmSession(_ draft: EditorDraft) async throws -> NativeEditorSession {
+        let payload = try XCTUnwrap(draft.serverSnapshot["editor_payload"]?.objectValue)
+        let sections = try XCTUnwrap(payload["sections"]?.objectValue)
+        var variant = draft.serverSnapshot
+        variant.merge(sections) { _, new in new }
+        let thread = draft.projectID
+        let api = EditorCommitSpy(draftSnapshot: DraftSnapshot(draftID: "d", itemID: "item", variantKey: "variant",
+            draftRevision: 1, snapshotHash: "h", etag: "e", baseJobID: thread.uuidString, baseGenerationID: "fixture-generation",
+            snapshot: draft.serverSnapshot, canUndo: false, createdAt: .now), authoritativeVariant: variant)
+        let session = NativeEditorSession(draft: draft, operations: LocalEditorOperations())
+        await session.load(api: api, threadID: thread)
+        XCTAssertTrue(session.availableCaptionDisplays.contains(.frequent))
+        return session
+    }
+
+    func testRapidRhythmTapsUpdateTheCurrentPlayerWithoutMovingThePlayhead() async throws {
+        var draft = Self.fixture(duration: 30, cueCount: 12).draft
+        var caps = draft.serverSnapshot["editor_capabilities"]?.objectValue ?? [:]
+        caps["caption_editor_style"] = .bool(true)
+        draft.serverSnapshot["editor_capabilities"] = .object(caps)
+        let video = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mp4")
+        defer { try? FileManager.default.removeItem(at: video) }
+        try await makeVideo(video, seconds: 30)
+        let session = try await rhythmSession(draft)
+        session.beginPreviewPresentation()
+        defer { session.endPreviewPresentation(); session.setObserversVisible(false) }
+        await session.prepareFixtureSourcePreview(url: video)
+        let item = try XCTUnwrap(session.player?.currentItem)
+        session.seek(to: 8.5)
+        let time = session.currentTime
+        let initial = try XCTUnwrap(session.displayedSourcePreviewRecipe)
+        await session.prepareCaptionDisplays()
+        XCTAssertEqual(session.displayedSourcePreviewRecipe, initial)
+        var captions: [[String]] = []
+        for mode in ["alternating", "frequent", "steady", "alternating"] {
+            let previous = session.scrubPreviewFrame
+            session.setCaptionDisplay(mode)
+            XCTAssertNotNil(session.scrubPreviewFrame)
+            XCTAssertFalse(session.scrubPreviewFrame === previous)
+            XCTAssertEqual(session.scrubPreviewTime ?? -1, time, accuracy: 0.05)
+            XCTAssertEqual(session.captionDisplay.rawValue, mode)
+            XCTAssertTrue(session.player?.currentItem === item)
+            XCTAssertEqual(session.currentTime, time, accuracy: 0.001)
+            XCTAssertFalse(session.isPlaying)
+            let recipe = try XCTUnwrap(session.displayedSourcePreviewRecipe)
+            captions.append(recipe.textLayers.filter { $0.id.hasPrefix("caption-") }.map(\.id))
+        }
+        XCTAssertLessThan(captions[0].count, captions[2].count)
+        XCTAssertLessThan(captions[2].count, captions[1].count)
+        XCTAssertEqual(captions.first, captions.last)
+        session.undo()
+        XCTAssertEqual(session.captionDisplay, .steady)
+    }
+
     func testHighlightToggleKeepsTheMainThreadReachable() async throws {
         let fixture = Self.fixture()
         XCTAssertEqual(fixture.draft.clips.count, 1)

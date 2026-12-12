@@ -1,6 +1,391 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Direct" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Direkt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Net"
+          }
+        }
+      }
+    },
+    "Keep it short and direct, like I’m texting a friend." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schreib kurz und direkt, wie in einer Nachricht an Freunde."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arkadaşıma mesaj atar gibi kısa ve net yaz."
+          }
+        }
+      }
+    },
+    "Dry humour" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trockener Humor"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İnce mizah"
+          }
+        }
+      }
+    },
+    "Use dry humour. Let the little details carry the joke." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schreib mit trockenem Humor. Lass die kleinen Details für sich sprechen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İnce bir mizah kullan. Espri küçük ayrıntılarda saklı olsun."
+          }
+        }
+      }
+    },
+    "Minimal" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minimalistisch"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sade"
+          }
+        }
+      }
+    },
+    "Use just a few words per photo. Leave out the obvious." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur ein paar Wörter pro Foto. Lass das Offensichtliche weg."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Her fotoğrafa birkaç kelime yaz. Görüneni anlatma."
+          }
+        }
+      }
+    },
+    "Personal note" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Persönliche Notiz"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kişisel not"
+          }
+        }
+      }
+    },
+    "Write it like a note to myself. Stick to what I’ve shared." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schreib wie in einer Notiz an mich selbst. Bleib bei dem, was ich erzählt habe."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kendime not alır gibi yaz. Sadece paylaştıklarıma dayan."
+          }
+        }
+      }
+    },
+    "Playful" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verspielt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eğlenceli"
+          }
+        }
+      }
+    },
+    "Make it playful, like a running joke in the group chat." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schreib locker und verspielt, wie ein Insider im Gruppenchat."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grup sohbetimizdeki bir şaka gibi eğlenceli yaz."
+          }
+        }
+      }
+    },
+    "How should it sound?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie soll es klingen?"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hangi tonda yazalım?"
+          }
+        }
+      }
+    },
+    "One die-cut sticker on a transparent background. Keep the full shape inside the frame." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein konturgeschnittener Sticker auf transparentem Hintergrund. Die ganze Form soll ins Bild passen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Şeffaf arka plan üzerinde tek bir kontur kesimli çıkartma. Şeklin tamamı çerçevenin içinde kalsın."
+          }
+        }
+      }
+    },
+    "Which font for all slides?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welche Schrift für alle Folien?"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tüm slaytlarda hangi yazı tipi olsun?"
+          }
+        }
+      }
+    },
+    "Choose a font" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schrift wählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yazı tipi seç"
+          }
+        }
+      }
+    },
+    "Suggest stickers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sticker vorschlagen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çıkartma öner"
+          }
+        }
+      }
+    },
+    "Suggest stickers that fit these photos." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schlage passende Sticker für diese Fotos vor."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu fotoğraflara uygun çıkartmalar öner."
+          }
+        }
+      }
+    },
+    "Review sticker for slide %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sticker für Folie %lld prüfen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld. slaytın çıkartmasını incele"
+          }
+        }
+      }
+    },
+    "Describe your animation" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beschreibe deine Animation"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animasyonunu tarif et"
+          }
+        }
+      }
+    },
+    "Making your animation…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animation wird erstellt…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animasyonun hazırlanıyor…"
+          }
+        }
+      }
+    },
+    "Add to video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zum Video hinzufügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Videoya ekle"
+          }
+        }
+      }
+    },
+    "Start time" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Startzeit"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Başlangıç zamanı"
+          }
+        }
+      }
+    },
+    "You’ve reached today’s scene limit." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast das heutige Szenenlimit erreicht."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bugünkü sahne sınırına ulaştın."
+          }
+        }
+      }
+    },
+    "Choose a time with room for the whole animation." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle einen Zeitpunkt, an dem die ganze Animation Platz hat."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animasyonun tamamının sığacağı bir zaman seç."
+          }
+        }
+      }
+    },
     "Alternating" : {
       "comment" : "Caption style: frequency of word-by-word runs",
       "extractionState" : "manual",
@@ -45066,18 +45451,18 @@
         }
       }
     },
-    "This edit’s video can’t be previewed on iPhone yet." : {
+    "Kria couldn’t match the video to this edit. Retry to refresh the clips." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das Video dieses Edits lässt sich auf dem iPhone noch nicht in der Vorschau zeigen."
+            "value" : "Kria konnte diesem Schnitt kein Video zuordnen. Versuche es erneut, um die Clips zu aktualisieren."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu düzenlemenin videosu henüz iPhone’da önizlenemiyor."
+            "value" : "Kria bu düzenlemeyle eşleşen videoyu bulamadı. Klipleri yenilemek için tekrar dene."
           }
         }
       }
@@ -52281,6 +52666,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kria arka plandayken Cinematic görünümün duraklatıldı. Şimdi devam ediyor. Hazır olunca “Çekimi kullan”a dokun."
+          }
+        }
+      }
+    },
+    "Your Visuals are full. Remove one, then try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Visuals sind voll. Entferne eins und versuche es dann noch einmal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsellerin dolu. Birini kaldır, sonra tekrar dene."
+          }
+        }
+      }
+    },
+    "Your Visuals are full. Remove one, then tap Retry." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Visuals sind voll. Entferne eins und tippe dann auf „Nochmal versuchen“."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsellerin dolu. Birini kaldır, sonra Tekrar dene’ye dokun."
           }
         }
       }

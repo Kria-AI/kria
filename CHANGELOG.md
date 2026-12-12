@@ -2,6 +2,101 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.198.0] - 2026-12-12
+
+### Changed
+- fix(ios): a held message shows only its footage note, not "Message not confirmed" (#2745) <!-- release-pr: 2745 -->
+
+## [0.91.197.0] - 2026-12-12
+
+### Changed
+- fix(scenes): Slides photo check ignores a Kria-made scene; main green again (#2746) <!-- release-pr: 2746 -->
+
+## [0.91.196.0] - 2026-12-12
+
+### Changed
+- perf(ios): patch Talk to Camera photo bar trims and moves in place (KRI-1767) (#2701) <!-- release-pr: 2701 -->
+
+## [0.91.195.0] - 2026-12-12
+
+### Changed
+- fix(ios): open Intro Styles on its looks, fetched and drawn before the tap (KRI-1787) (#2737) <!-- release-pr: 2737 -->
+
+## [0.91.194.0] - 2026-12-12
+
+### Changed
+- fix(ios): Talking take upload card keeps the recorded background (KRI-1764) (#2700) <!-- release-pr: 2700 -->
+
+## [0.91.193.0] - 2026-12-12
+
+### Changed
+- fix(scenes): Visuals readers skip a generated scene; generated media counts toward the 100-visual cap (KRI-1727) (#2703) <!-- release-pr: 2703 -->
+
+## [0.91.192.0] - 2026-12-12
+
+### Fixed
+- fix(device-render): first iPhone exports no longer stop halfway when Kria leaves the screen (KRI-1693) (#2704) <!-- release-pr: 2704 -->
+
+## [0.91.191.0] - 2026-12-12
+
+### Changed
+- feat(ios): calibrate the Reels/TikTok safe-zone guide from real playback (KRI-1768) (#2732) <!-- release-pr: 2732 -->
+
+## [0.91.190.0] - 2026-12-12
+
+### Changed
+- feat(kria): chat background ops respect a lane made of bars (KRI-1658) (#2559) <!-- release-pr: 2559 -->
+
+## [0.91.189.0] - 2026-12-10
+
+### Changed
+- test(ios): scroll caption Style controls fully into view before using them (KRI-1786) (#2742) <!-- release-pr: 2742 -->
+
+## [0.91.188.0] - 2026-12-08
+
+### Fixed
+- fix(testflight): read Fastlane color codes with the runner’s GitHub CLI (KRI-1597) (#2740) <!-- release-pr: 2740 -->
+
+## [0.91.187.0] - 2026-12-08
+
+### Fixed
+- fix(testflight): recover from Apple build lookup failures before upload (KRI-1597) (#2739) <!-- release-pr: 2739 -->
+
+## [0.91.186.0] - 2026-12-08
+
+### Fixed
+- Fix generated scene edits so matched visuals and overlay placement stay in place (KRI-1713) (#2726) <!-- release-pr: 2726 -->
+
+## [0.91.185.0] - 2026-12-08
+
+### Fixed
+- fix(ios): preview caption rhythms at the current playhead (KRI-1570, KRI-1778) (#2733) <!-- release-pr: 2733 -->
+
+## [0.91.184.0] - 2026-12-08
+
+### Changed
+- feat(slider): choose one font and voice, review stickers and recover failed photo edits (#2734) <!-- release-pr: 2734 -->
+
+## [0.91.183.0] - 2026-12-08
+
+### Fixed
+- fix(ios): recover editable previews during interrupted Talking saves (KRI-1772) (#2735) <!-- release-pr: 2735 -->
+
+## [0.91.182.0] - 2026-12-08
+
+### Changed
+- fix(ios): key the chat list cache by account, clear it on sign-out (KRI-1687) (#2698) <!-- release-pr: 2698 -->
+
+## [0.91.181.0] - 2026-12-08
+
+### Changed
+- feat(ios): keep the preview moving while scrubbing and show timeline filmstrips (#2731) <!-- release-pr: 2731 -->
+
+## [0.91.180.0] - 2026-12-08
+
+### Changed
+- fix(visuals): preview animated scenes in the iPhone editor before adding them (#2730) <!-- release-pr: 2730 -->
+
 ## [0.91.179.0] - 2026-12-08
 
 ### Changed

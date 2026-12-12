@@ -26,6 +26,24 @@ from tests.routes.test_phone_subtitled_editor_commit import _overlay_payload, ph
 _LANES = ("media_overlays", "sound_effects")
 
 
+@pytest.mark.parametrize("phase", ["awaiting_device", "syncing", "needs_attention"])
+def test_reopening_interrupted_save_identifies_only_the_current_speaker(monkeypatch, phase):
+    job = phone_job(monkeypatch)
+    record = job.assembly_plan["_device_render_v1"]["subtitled"]
+    record["status"]["phase"] = phase
+    record["base_generation"] = "first"
+    original = copy.deepcopy(job.assembly_plan)
+    [response] = gj._variants_for_response(job)
+    speaker = job.assembly_plan["_phone_sources_v1"][0]["media_id"]
+    assert response["phone_talking_multi_clip"]["speaker_media_ids"] == [speaker]
+    assert job.assembly_plan == original
+
+    for stale in ("older", None):
+        record["base_generation"] = stale
+        [response] = gj._variants_for_response(job)
+        assert "phone_talking_multi_clip" not in response
+
+
 def test_single_speaker_recipe_can_identify_talking_source_among_visual_videos(monkeypatch):
     """A saved Talking edit needs its speaker even when its pool also contains a video background.
 

@@ -96,6 +96,40 @@ final class NativePreviewImageRequestTests: XCTestCase {
         catch { XCTAssertTrue(error is CancellationError) }
     }
 
+    func testContinuousScrubPublishesProgressAndSettlesAtTheReversedTarget() async throws {
+        var pending: [CheckedContinuation<NativePreviewFrame, Error>] = []
+        var requests: [Double] = []
+        let starts = (0..<4).map { expectation(description: "requested frame \($0)") }
+        let session = NativeEditorSession(previewFrameRenderer: { _, time in
+            requests.append(time.seconds)
+            return try await withCheckedThrowingContinuation { continuation in
+                pending.append(continuation)
+                starts[requests.count - 1].fulfill()
+            }
+        })
+        installPlayer(in: session)
+        session.scrub(to: 1)
+        await fulfillment(of: [starts[0]], timeout: 2)
+        session.scrub(to: 1.1)
+        session.scrub(to: 1.2)
+        try XCTUnwrap(pending.first).resume(returning: frame(1))
+        await fulfillment(of: [starts[1]], timeout: 2)
+        XCTAssertEqual(session.scrubPreviewTime, 1, "A continuous stream of input must still show progress")
+        session.scrub(to: 0.8)
+        pending[1].resume(returning: frame(1.2))
+        await fulfillment(of: [starts[2]], timeout: 2)
+        XCTAssertEqual(session.scrubPreviewTime, 1, "Do not advance after a reversal")
+        session.finishScrubbing()
+        await fulfillment(of: [starts[3]], timeout: 2)
+        pending[3].resume(returning: frame(0.8))
+        await session.finishScrubFramesForTesting()
+        pending[2].resume(returning: frame(0.81))
+        await Task.yield()
+        XCTAssertEqual(requests, [1, 1.2, 0.8, 0.8])
+        XCTAssertEqual(session.scrubPreviewTime, 0.8)
+        XCTAssertEqual(session.currentTime, 0.8)
+    }
+
     func testFailedOlderSeekStillRendersNewestQueuedSeek() async throws {
         try await assertQueuedSeek(olderResult: .failure(Failure.render))
     }

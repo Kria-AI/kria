@@ -232,7 +232,11 @@ accepted any in-range frame, so there is no protocol bump or new token, and the 
 The live drag uses three stills of the same compositor instruction (`LivePreviewComposition.speakerInteractionLayers`:
 under the speaker / the framed cut-out / above it) and moves only the middle one, so the finger shows the render's
 pixels. A frame-only change updates the player in place (`updateText` accepts a background that only moves an existing
-frame); Full ↔ corner still takes the full rebuild. The safe-zone guide follows the speaker's face (Vision, once per
+frame); Full ↔ corner still takes the full rebuild. KRI-1767: a trim, move or removal of a photo or colour bar on the
+Background lane is patched in place too (`SpeakerBackgroundLayer.onlyRetimesPhotoBars`): each photo bar reuses the picture
+the composition already drew for that photo and aim, and the `own` / full-screen rows are swapped on the instructions. A
+video bar holds its samples only inside its span (S31), so any change to one, a new photo or a new aim still rebuilds.
+Opt-in timing: `KRIA_BG_RETIME_BENCH=1 swift test --filter SpeakerBackgroundRetimeBenchmarkTests`. The safe-zone guide follows the speaker's face (Vision, once per
 gesture) rather than the whole box. Failure modes SF1–SF13: `docs/reviews/speaker-frame-direct-manipulation-failure-modes.md`.
 
 ### Names heard when said another way (`BACKGROUND_FOLLOWS_TALK_ENABLED`, Qendresa item 17)
@@ -472,7 +476,11 @@ Parity: `tests/fixtures/background_bars.json` is generated from the server port
 (`tests/agents/test_background_bars_parity.py`, which also checks every answer against the invariants independently and has
 a negative control) and `BackgroundBarsParityTests` runs the Swift helpers on the same cases. End to end through the real
 parser and Save: `tests/routes/test_background_bars_chat_ops.py`, including the closed-gate record pinned to its hash on
-`main` before the change. Not covered here: `set_section_layout` on a lane made of bars (it can still put `own` over a
+`main` before the change. A gap left empty on purpose stays empty after Save and reopen:
+`tests/integration/test_background_gap_save_reopen_postgres.py` (real Postgres: the Save route, a chat turn through the
+worker with a hand-written model answer, the job read and the device-render read, with a control whose gap is filled) and
+`BackgroundGapSaveReopenTests` on the simulator (the trim gesture, Save, a second editor on what Save sent, the timeline's
+bars and the preview's pixels across the gap). Not covered here: `set_section_layout` on a lane made of bars (it can still put `own` over a
 window, or `small` over a gap with no picture).
 
 ## Pausing the background while recording (KRI-1752, `SPEAKER_BACKGROUND_PAUSE_ENABLED`)

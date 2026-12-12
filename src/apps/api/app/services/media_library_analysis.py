@@ -68,18 +68,24 @@ def _spec(kind: str, analyzer: str | None) -> tuple[str, str, str, str]:
             f"source-transcription/{_TRANSCRIPT_CACHE_VERSION}",
             f"words-v1/beat-v{SONG_ANALYSIS_VERSION}/{_FACT_SCHEMA_SUFFIX}",
         )
-    if analyzer not in (None, "video", "image"):
+    if analyzer not in (None, "video", "image", "slider_photo"):
         raise ValueError("unsupported media-library analyzer")
     from app.tasks.autoplace import _MIN_FRESH_ANALYSIS_VERSION_BY_KIND, ANALYSIS_VERSION
 
-    if (analyzer == "image") or (analyzer is None and kind == "image"):
+    if analyzer in ("image", "slider_photo") or (analyzer is None and kind == "image"):
         from app.agents.image_metadata import ImageMetadataAgent
+
+        spec = ImageMetadataAgent.spec
+        if analyzer == "slider_photo":
+            from app.services.slide_post_vision import SliderPhotoAgent
+
+            spec = SliderPhotoAgent.spec
 
         version = _MIN_FRESH_ANALYSIS_VERSION_BY_KIND.get("image", ANALYSIS_VERSION)
         return (
-            ImageMetadataAgent.spec.name,
-            ImageMetadataAgent.spec.model,
-            ImageMetadataAgent.spec.prompt_version,
+            spec.name,
+            spec.model,
+            spec.prompt_version,
             f"image-v{version}/{_FACT_SCHEMA_SUFFIX}/{_SEMANTIC_SCHEMA_SUFFIX}",
         )
     from app.agents.clip_metadata import ClipMetadataAgent
@@ -424,7 +430,10 @@ def _analyze_source(
             ).model_dump(mode="json")
         elif source.kind == "image":
             result, aspect, dims, has_alpha = autoplace.analyze_pool_image(
-                local, source.source_id, run_context=ctx
+                local,
+                source.source_id,
+                run_context=ctx,
+                **({"slider_photo": True} if analyzer == "slider_photo" else {}),
             )
             if not isinstance(result, dict) or not result:
                 raise ValueError("provider returned no compatible semantic analysis")
