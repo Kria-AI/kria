@@ -10,7 +10,7 @@ import XCTest
 ///
 /// Failure modes pinned here: the ideas card not appearing after the video is ready, or appearing without the
 /// capability; an edited prompt or an own prompt never reaching the pick; a blank own prompt saved; a prompt field
-/// that takes more than the server's 500 characters; a fifth scene picked; "Not now" making anything; a failed scene
+/// that takes more than the server's 500 characters, by fast typing or a paste (KRI-1729); a fifth scene picked; "Not now" making anything; a failed scene
 /// that cannot be retried, or Retry paying for the others again; a relaunch mid-making that never finishes or pays
 /// twice; Undo taking out more than the one scene; Turkish titles, a right-to-left quote or the largest text size
 /// pushing the actions off the card.
@@ -101,12 +101,20 @@ final class SceneChatUITests: XCTestCase {
         for _ in 0..<6 where !element.isHittable { app.swipeUp() }
     }
 
-    /// Drags the transcript down until the element clears the floating header, so a screenshot shows it.
+    /// Drags the transcript down until the element clears the floating header, so a screenshot shows it and a tap on it
+    /// reaches it. The drag is slow and held, so it does not fling the transcript further than that.
+    /// Only an element whose tap point sits under the header is moved: one wholly above the screen is not hittable, so
+    /// XCUITest scrolls it in itself, and dragging the transcript thousands of points (the largest text size puts the
+    /// first idea far above the screen) lost the card from the lazy transcript (KRI-1729 CI round 2).
     private func bringDown(_ element: XCUIElement, in app: XCUIApplication) {
         let top: CGFloat = 180
-        guard element.exists, element.frame.minY < top else { return }
+        guard element.exists else { return }
+        let frame = element.frame
+        guard frame.midY > 0, frame.minY < top else { return }
+        let distance = min(top - frame.minY + 20, app.windows.firstMatch.frame.height / 2)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: top - element.frame.minY + 20)))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
     }
 
     private func waitForLabel(_ element: XCUIElement, contains text: String, timeout: TimeInterval = 40) -> Bool {
@@ -135,6 +143,11 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 30), "the server offers scene ideas once the video is ready")
         reveal(app.buttons["scene-make"], in: app)
         settle(card)
+        // Scrolled to its end, the transcript can leave the first idea under the floating header: XCUITest counts it as
+        // hittable, but a tap on it lands on the header and picks nothing (KRI-1729 CI: every test that picked idea 0
+        // without editing it made nothing). Its pencil passed only because XCUITest scrolls a covered small button first.
+        bringDown(app.buttons["scene-idea-0"], in: app)
+        settle(card)
     }
 
     /// A tap while the transcript still scrolls to its end only stops the scroll, so taps wait for the card to hold still.
@@ -146,6 +159,16 @@ final class SceneChatUITests: XCTestCase {
             if now == last { return }
             last = now
         }
+    }
+
+    /// The system Paste of the field's edit menu: a tap on the focused, empty field offers it, a long press otherwise.
+    private func paste(into field: XCUIElement, in app: XCUIApplication) {
+        let paste = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND (elementType == %d OR elementType == %d)",
+            "Paste", XCUIElement.ElementType.menuItem.rawValue, XCUIElement.ElementType.button.rawValue)).firstMatch
+        field.tap()
+        if !paste.waitForExistence(timeout: 3) { field.press(forDuration: 1.2) }
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "the edit menu offers Paste")
+        paste.tap()
     }
 
     private func writeOwn(_ app: XCUIApplication, _ text: String) {
@@ -315,16 +338,34 @@ final class SceneChatUITests: XCTestCase {
         shot(app, "kri1711-resumed")
     }
 
+    /// KRI-1729: the field once held 511 characters while its count said 500 (fast typing). A paste past the limit puts in
+    /// what fits and never half an emoji, typing at the limit puts nothing in, and fast typing stops at the limit.
     func testNotNowMakesNothingAndTheOwnPromptStopsAtTheLimit() {
+        let fits = String(repeating: "Kick. ", count: 83) + "👍🏽"
+        UIPasteboard.general.string = fits + "👍🏽 and more"
         let app = launch()
         openIdeas(app)
         app.buttons["scene-describe-own"].tap()
         XCTAssertTrue(field(app).waitForExistence(timeout: 5))
-        field(app).typeText(String(repeating: "Goal. ", count: 87))
+        paste(into: field(app), in: app)
+        XCTAssertEqual(field(app).value as? String, fits, "a paste puts in its first 500 code points, never half an emoji")
         let count = element(app, "scene-editor-count")
         XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertTrue(count.label.hasPrefix("500"), "the count reads the field: \(count.label)")
+        field(app).typeText("Goal")
+        XCTAssertEqual(field(app).value as? String, fits, "typing at the limit puts nothing in")
+        shot(app, "kri1729-paste-limit")
+        app.buttons["scene-editor-cancel"].tap()
+
+        let own = app.buttons["scene-describe-own"]
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        own.tap()
+        XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(field(app).value as? String, "", "Cancel kept nothing")
+        field(app).typeText(String(repeating: "Goal. ", count: 87))
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
         XCTAssertTrue(count.label.hasPrefix("500"), "the field stops at the server's limit: \(count.label)")
-        XCTAssertEqual((field(app).value as? String)?.count, 500)
+        XCTAssertEqual((field(app).value as? String)?.unicodeScalars.count, 500, "the field holds what its count says")
         shot(app, "kri1711-limit")
         app.buttons["scene-editor-cancel"].tap()
         XCTAssertFalse(app.buttons["scene-own-0"].exists, "Cancel adds nothing")
