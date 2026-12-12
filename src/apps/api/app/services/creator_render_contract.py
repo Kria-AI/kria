@@ -396,6 +396,12 @@ FIELD_MATRIX: dict[str, FieldRule] = {
         "pacing_requested",
         note="server-owned: the creator's own words named a pace (cut-length pace unit)",
     ),
+    **_rules(
+        "upstream_resolved",
+        "turn_visuals:selection_author",
+        "selection_author",
+        note="server-owned: who wrote the pick (read by turn_visuals; never a render input)",
+    ),
     # Hard requirements projected by build_render_contract.
     **_rules(
         "upstream_resolved",

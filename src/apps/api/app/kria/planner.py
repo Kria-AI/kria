@@ -157,7 +157,7 @@ from app.kria.reply_language import (
     is_client_stock_message,
     say,
 )
-from app.kria.select_asks import ONLY_KIND_FACT, only_video_ask
+from app.kria.select_asks import ONLY_KIND_FACT, only_video_ask, selection_author
 from app.kria.strategy_policy import (
     RefusedStrategy,
     check_strategy_for_runtime_v2,
@@ -5911,6 +5911,7 @@ async def _plan_creator_action(
             action=None,
         )
     if isinstance(action, ProposeStrategy):
+        model_pick = (action.strategy.media_scope, tuple(action.strategy.selected_media_ids))
         # KRI-593: a Voiceover cue ("show X when I say Y") places a clip; it never
         # chooses which clips exist. Every attached video stays unless the creator
         # limited them (their words, any turn, or a brief `select` ask).
@@ -5980,6 +5981,25 @@ async def _plan_creator_action(
                 selected=len(clips_only.selected_media_ids),
             )
             action = action.model_copy(update={"strategy": clips_only})
+        # Who wrote the pick, frozen with the plan: `turn_visuals` reads this instead of
+        # re-deriving it from a brief that may have changed by the time the edit renders.
+        if action.strategy.media_scope == "selected":
+            action = action.model_copy(
+                update={
+                    "strategy": action.strategy.model_copy(
+                        update={
+                            "selection_author": selection_author(
+                                effective_brief,
+                                server_narrowed=model_pick
+                                != (
+                                    action.strategy.media_scope,
+                                    tuple(action.strategy.selected_media_ids),
+                                ),
+                            )
+                        }
+                    )
+                }
+            )
         from app.kria.draft_sound_carry import (  # noqa: PLC0415
             asks_camera_sound,
             asks_no_music,

@@ -86,6 +86,7 @@ _DECISION_FIELDS: dict[str, frozenset[str]] = {
             "editorial_plan",
             "confirmed_order_replacement",
             "media_scope",
+            "selection_author",
             "reaction_beats",
         }
     ),

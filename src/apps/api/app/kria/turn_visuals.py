@@ -12,12 +12,13 @@ A photo is out of the edit only by a creator signal:
 * the brief's typed "video clips only" ask (``only_media_kind: video``, ``select_asks``);
 * a resolved ``exclude`` intent (the creator's own words, located by a tap, a file name or a
   confident resolver match);
-* a live brief ``select`` ask the extractor left in plain words ("skip the photo of the empty
-  seat, use only one of the two view photos"): the strategy's own subset is then the only
-  record of which photos the creator named, so it stands (a real replay,
-  ``leverkusen_m1_run2_simpler_order``, renders only through it). A typed "include this
-  photo" ask or a typed own-video pick (``selected_media_ids`` fact) names no photo subset and
-  does not count.
+* a pick the creator wrote: a live brief ``select`` ask the extractor left in plain words
+  ("skip the photo of the empty seat, use only one of the two view photos") makes the
+  strategy's own subset the only record of which photos the creator named, so it stands (a
+  real replay, ``leverkusen_m1_run2_simpler_order``, renders only through it). The plan stamps
+  that as ``selection_author == "creator"`` on the strategy; a strategy stored before the
+  stamp reads the live brief for the same answer. A typed "include this photo" ask or a typed
+  own-video pick (``selected_media_ids`` fact) names no photo subset and does not count.
 
 With none of those, the Main Creator's own pick (``selected_media_ids``) never removes a
 photo. A caller with no brief (a legacy job) can only see the strategy, and keeps every photo.
@@ -33,7 +34,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from app.kria.select_asks import SELECTED_MEDIA_FACT, include_photo_ask, only_video_ask
+from app.kria.select_asks import only_video_ask, worded_selection
 from app.schemas.clip_intents import CREATOR_EVIDENCE, MEMBERSHIP_MIN_CONFIDENCE
 from app.services.visual_talking_takes import without_adopted
 
@@ -84,15 +85,16 @@ def _ruled_out(intents: Iterable[Any]) -> set[str]:
     return excluded - named
 
 
-def _worded_selection(brief: CreativeBrief | None) -> bool:
-    """A live ``select`` ask only the creator's words carry (no typed fact the server reads)."""
-    return brief is not None and any(
-        req.kind == "select"
-        and not only_video_ask(req)
-        and not include_photo_ask(req)
-        and SELECTED_MEDIA_FACT not in (req.facts or {})
-        for req in brief.live()
-    )
+def _photos_follow_pick(strategy: Mapping[str, Any], brief: CreativeBrief | None) -> bool:
+    """Did the creator write the pick? The plan's stamp when it has one, else the live brief.
+
+    A strategy stored before the stamp (``selection_author`` absent) reads the brief as it
+    always did; a stamped one never changes with a brief edited after the plan was made.
+    """
+    author = strategy.get("selection_author")
+    if author in ("creator", "server", "model"):
+        return author == "creator"
+    return worded_selection(brief)
 
 
 def turn_visuals(
@@ -115,7 +117,7 @@ def turn_visuals(
         if strategy.get("media_scope") == "selected" and isinstance(picked, list) and picked
         else None
     )
-    photos_follow_pick = _worded_selection(brief)
+    photos_follow_pick = _photos_follow_pick(strategy, brief)
     return frozenset(
         media_id
         for media_id, kind in visuals

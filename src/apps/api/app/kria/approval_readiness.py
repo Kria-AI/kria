@@ -113,6 +113,7 @@ _MEDIA_FIELDS = frozenset(
     {
         "selected_media_ids",
         "media_scope",
+        "selection_author",
         "hero_media_id",
         "clip_intents",
         "resolved_clip_intents",

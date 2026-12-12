@@ -34,7 +34,7 @@ from __future__ import annotations
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from app.schemas.clip_intents import CREATOR_EVIDENCE, LENGTH_EVIDENCE
 
@@ -55,6 +55,32 @@ def only_video_ask(req: Any) -> bool:
     """The typed "video clips only, no photos" ask (a ``select`` requirement)."""
     facts = getattr(req, "facts", None) or {}
     return getattr(req, "kind", None) == "select" and facts.get(ONLY_KIND_FACT) == "video"
+
+
+def worded_selection(brief: CreativeBrief | None) -> bool:
+    """A live ``select`` ask only the creator's words carry (no typed fact the server reads)."""
+    return brief is not None and any(
+        req.kind == "select"
+        and not only_video_ask(req)
+        and not include_photo_ask(req)
+        and SELECTED_MEDIA_FACT not in (req.facts or {})
+        for req in brief.live()
+    )
+
+
+SelectionAuthor = Literal["model", "creator", "server"]
+
+
+def selection_author(brief: CreativeBrief | None, *, server_narrowed: bool) -> SelectionAuthor:
+    """Who wrote the pick the strategy holds, stamped when the plan is made.
+
+    ``creator``: a live worded ``select`` ask stood, so the pick names the creator's subset
+    (photos follow it). ``server``: a server narrower (length, exclusions, subject, clips-only)
+    shaped it. ``model``: the Main Creator's own pick, which never removes a photo.
+    """
+    if worded_selection(brief):
+        return "creator"
+    return "server" if server_narrowed else "model"
 
 
 def include_photo_ask(req: Any) -> bool:
@@ -206,11 +232,14 @@ __all__ = [
     "ONLY_KIND_FACT",
     "SELECTED_MEDIA_FACT",
     "ExclusionFact",
+    "SelectionAuthor",
     "chosen_clips_on",
     "chosen_video_ids",
     "exclusion_facts",
     "include_photo_ask",
     "names_chosen_videos",
     "only_video_ask",
+    "selection_author",
     "withdrawn_photo_asks",
+    "worded_selection",
 ]

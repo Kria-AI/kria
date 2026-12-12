@@ -40,6 +40,7 @@ SERVER_FIELDS = {
     "creator_duration_s",
     "target_duration_requested",
     "pacing_requested",
+    "selection_author",
     "selected_music_section",
     "planner_declines",
 }
