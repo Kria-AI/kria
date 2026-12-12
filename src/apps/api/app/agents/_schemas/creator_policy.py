@@ -644,26 +644,25 @@ def effective_render_program(
             # The montage-family phone compiler
             # (`app.pipeline.phone_voiceover_montage_plan.compile_phone_voiceover_montage_plan`)
             # only ever binds clip-lane sources bound to the device
-            # (`PhoneSourceBinding`) — it has no Visuals-pool asset support
-            # at all, unlike the guided-story compiler. An explicit
-            # selection of Visuals-pool ("asset-*") media alongside a
-            # voiceover must therefore fail closed here rather than silently
-            # resolving to a native plan that drops it.
+            # (`PhoneSourceBinding`). A Visuals PHOTO reaches the edit anyway: the worker seats
+            # it as a full-screen still over the picture lane
+            # (`app.pipeline.speech_photo_seats`), which takes picture time and adds none, so
+            # the voice stays whole. A Visuals VIDEO has no such seat (it would need its own
+            # sound and source window), so selecting one alongside a voiceover must fail
+            # closed here rather than silently resolving to a native plan that drops it.
+            # `phone_renderable` above already required `stillImages` for a photo.
+            kinds = {media.media_id: media.kind for media in manifest.media}
             selected_pool_media = {
-                media.media_id
-                for media in manifest.media
-                if media.media_id.startswith("asset-") and media.media_id in selected_ids
+                media_id
+                for media_id in selected_ids
+                if media_id.startswith("asset-") and kinds.get(media_id) != "image"
             }
             if selected_pool_media and not model_boundary:
                 # Mirrors the wording `_phone_media_unavailable_message` in
-                # `routes/creator_agent.py` renders for the no-capability
-                # case — accurate here regardless of whether stillImages/
-                # visualVideos happen to be verified, since THIS render
-                # program (montage-family voiceover) cannot use Visuals
-                # media either way.
+                # `routes/creator_agent.py` renders for the no-capability case.
                 raise PhoneMediaUnavailableError(
                     "phone voiceover rendering only uses this project's own footage, not Visuals",
-                    still_images_available=False,
+                    still_images_available=still_images_available,
                     visual_videos_available=False,
                 )
             return "native"
@@ -891,6 +890,21 @@ def normalize_creator_strategy_media(
             selected_media_ids = native_ids[:MAX_MAIN_CREATOR_SELECTED_MEDIA]
         if not selected_media_ids:
             raise ValueError("native rendering requires at least one attached clip")
+        # A Visuals photo the strategy picked rides with the clips: the voiceover writer seats
+        # it as a still (`speech_photo_seats`), and the pick is the record that it was chosen.
+        # Dropping the id here was a silent override (KRI-129).
+        stills = manifest.capabilities.get(CAPABILITY_PHONE_STILL_IMAGES)
+        if manifest.has_voiceover and stills is not None and stills.available:
+            photo_ids = {
+                media.media_id
+                for media in manifest.media
+                if media.kind == "image" and media.media_id.startswith("asset-")
+            }
+            picked_photos = [m for m in strategy.selected_media_ids if m in photo_ids]
+            selected_media_ids = [
+                *selected_media_ids,
+                *dict.fromkeys(picked_photos),
+            ][:MAX_MAIN_CREATOR_SELECTED_MEDIA]
     elif effective_program == "guided" and strategy.media_scope == "selected":
         # KRI-129: this branch used to fall straight through to the "guided
         # takes every manifest media" default below, silently discarding the
