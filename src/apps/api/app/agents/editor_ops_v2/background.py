@@ -72,6 +72,15 @@ rows (every other layout row gives way to the one corner); ``set_background_colo
 the colour should go, because the fill is hidden. Any
 other lane, and every lane while the gate is closed, is handled exactly as before.
 
+KRI-1659 (the same lane, the same gate). ``set_section_layout`` with ``own`` over a picture takes
+the picture off that stretch, as removing a bar does (`own_over`): its window is trimmed, cut in
+two or removed, and with no picture left the background goes. ``small`` / ``full`` / ``picture``
+apply only where a picture shows, so every gap keeps her own footage (the hidden fill is not a
+picture she put there). An ask that names only stretches with no picture is refused in words on a
+lane whose layout rows are all the editor's ``own`` gaps; on a lane that lays her out per part
+(the planner's, KRI-1558) it keeps that rule: the fill shows behind her.
+``set_background_color`` also asks when the fill is a colour that pictures hide.
+
 All of them compile into the editor Save's ``speaker_background`` section. The Save
 (`generative_jobs._validate_speaker_background_section`, after
 `phone_speaker_background.pin_pool_visual_for_background`) stays the authority on what the
@@ -185,7 +194,16 @@ def _coerce_set_background_color(
         return None
     if (
         isinstance(section, dict)
-        and section.get("fill_hidden") is True
+        and (
+            section.get("fill_hidden") is True
+            # KRI-1659: the same when the fill is a colour that pictures hide. An earlier op of
+            # this reply may have uncovered it (a picture taken away), so then the handler
+            # decides on the lane that op left.
+            or (
+                _snapshot_colour_hidden(section)
+                and not getattr(state, "background_lane_touched", False)
+            )
+        )
         and not getattr(state, "background_removed", False)
     ):
         # KRI-1658: a colour is the fill, and on a lane made of bars nothing shows the fill.
@@ -493,7 +511,48 @@ def _coerce_set_section_layout(name: str, payload: dict, snapshot: dict, state: 
             state.invalid_value()
             return None
         out["start_s"], out["end_s"] = round(start, 3), round(end, 3)
+    if layout == "own":
+        # `own` can take pictures away, so a later op of this reply is judged by its handler.
+        # Another layout only writes layout rows: a second one in the same reply is still
+        # judged on the snapshot, whichever comes first.
+        state.background_lane_touched = True
+    elif section.get("fill_hidden") is True and not getattr(
+        state, "background_lane_touched", False
+    ):
+        # KRI-1659: on a lane made of bars a stretch with no picture is her own video, so the
+        # layout goes only where a picture shows and the gaps keep her own footage. Judged on
+        # the snapshot only while no earlier op of this reply rewrote the lane (the handler
+        # decides on what that left).
+        shown, bare = _span_parts(_asked_spans(out, section), _snapshot_spans(section, "windows"))
+        if shown:
+            if bare:
+                note = say(en=ONLY_WHERE_A_PICTURE_IS, tr=ONLY_WHERE_A_PICTURE_IS_TR)
+                if note not in state.reply_notes:
+                    state.reply_notes.append(note)
+        elif _editor_gaps_lane(section):
+            # The ask names only stretches with no picture, on a lane whose layout rows are all
+            # the editor's gaps: there is nothing to draw her over. (A lane laid out per part
+            # keeps KRI-1558's rule for such an ask: the fill shows behind her.)
+            detail = say(en=NO_PICTURE_THERE, tr=NO_PICTURE_THERE_TR)
+            state.reject(op=name, reason="capability_unavailable", detail=detail)
+            if detail not in state.reply_notes:
+                state.reply_notes.append(detail)
+            return None
     return out
+
+
+def _touches_lane(coerce: Any) -> Any:
+    """``coerce``, noting on the parse state that an accepted op of this reply rewrites the
+    background lane (KRI-1659): a later op is then judged by its handler, on the lane that op
+    left, not on the snapshot."""
+
+    def wrapped(name: str, payload: dict, snapshot: dict, state: Any) -> dict | None:
+        out = coerce(name, payload, snapshot, state)
+        if out is not None:
+            state.background_lane_touched = True
+        return out
+
+    return wrapped
 
 
 def _window_index(payload: dict, snapshot: dict, state: Any) -> int | None:
@@ -550,7 +609,7 @@ SPECS: list[OpSpec] = [
         required=frozenset({"asset_id"}),
         fields=frozenset({"asset_id", "source_start_s"}),
         family=frozenset({"background", "speaker_background"}),
-        coerce=_coerce_set_background,
+        coerce=_touches_lane(_coerce_set_background),
     ),
     # KRI-1173: the same family as set_background; availability is the snapshot's
     # `color_available`, answered in the coerce step so a closed gate is an unmet request.
@@ -566,7 +625,7 @@ SPECS: list[OpSpec] = [
         required=frozenset(),
         fields=frozenset(),
         family=frozenset({"background", "speaker_background"}),
-        coerce=_coerce_remove_background,
+        coerce=_touches_lane(_coerce_remove_background),
     ),
     # KRI-1394: offered by the BACKGROUND section's `opening_removable` (full-opening gate open).
     OpSpec(
@@ -590,7 +649,7 @@ SPECS: list[OpSpec] = [
         required=frozenset({"asset_ids"}),
         fields=frozenset({"asset_ids", "cadence_s"}),
         family=frozenset({"background_windows"}),
-        coerce=_coerce_set_background_sequence,
+        coerce=_touches_lane(_coerce_set_background_sequence),
     ),
     OpSpec(
         name="set_speaker_frame",
@@ -612,7 +671,7 @@ SPECS: list[OpSpec] = [
         required=frozenset(),
         fields=frozenset({"asset_ids"}),
         family=frozenset({"speaker_sections"}),
-        coerce=_coerce_arrange_sections,
+        coerce=_touches_lane(_coerce_arrange_sections),
     ),
     OpSpec(
         name="set_section_layout",
@@ -626,14 +685,14 @@ SPECS: list[OpSpec] = [
         required=frozenset({"window_index"}),
         fields=frozenset({"window_index"}),
         family=frozenset({"speaker_sections"}),
-        coerce=_coerce_remove_background_window,
+        coerce=_touches_lane(_coerce_remove_background_window),
     ),
     OpSpec(
         name="retime_background_window",
         required=frozenset({"window_index"}),
         fields=frozenset({"window_index", "start_s", "end_s"}),
         family=frozenset({"speaker_sections"}),
-        coerce=_coerce_retime_background_window,
+        coerce=_touches_lane(_coerce_retime_background_window),
     ),
 ]
 
@@ -771,10 +830,11 @@ def _op_set_background_color(state: Any, op: dict[str, Any]) -> None:
 
     document: dict[str, Any] = {"kind": "color", "color": str(op["color"])}
     working = _working_document(state)
-    if _bars_duration(state, working) is not None:
+    if _bars_duration(state, working) is not None or _colour_hidden(state, working):
         # KRI-1658: the fill is hidden under bars and her own take, so a colour would change
         # nothing the creator can see. The parser asks first (`fill_hidden`); this refuses the
-        # same thing on a lane an earlier op of this reply made.
+        # same thing on a lane an earlier op of this reply made. KRI-1659: a colour fill that
+        # pictures hide is the same.
         raise KriaEditorOpError(
             "A plain colour has nowhere to show: your photos and videos cover the whole video"
         )
@@ -1377,6 +1437,153 @@ def _check_bar_rows(document: dict[str, Any]) -> None:
         raise KriaEditorOpError("That's more changes of place than one video can hold")
 
 
+def _colour_fill_hidden(document: object, duration: float) -> bool:
+    """True when the fill is a plain colour that shows nowhere for half a second or more because
+    pictures (and her own take between them) cover the video (KRI-1659). `is_bars_shaped` is the
+    same question for a photo or video fill; it is a port, so it stays as the editor has it."""
+    if not isinstance(document, dict) or not document.get("color") or document.get("media_id"):
+        return False
+    if not _rows(document, "windows"):
+        return False
+    return all(end - start < BAR_MIN_S for start, end in fill_spans(document, duration))
+
+
+def _colour_hidden(state: Any, working: object) -> bool:
+    """`_colour_fill_hidden` for the lane as this reply has it; False while the sections gate is
+    closed, so a closed gate leaves the colour op exactly as it was."""
+    from app.services.kria_editor_ops import (  # noqa: PLC0415
+        background_duration_s,
+        background_sections_open,
+    )
+
+    if not isinstance(working, dict) or not background_sections_open(state.job, state.variant):
+        return False
+    duration = background_duration_s(state.variant)
+    return duration >= MIN_LAYOUT_S and _colour_fill_hidden(working, duration)
+
+
+def _snapshot_spans(section: dict, key: str, layout: str | None = None) -> list[Span]:
+    """The spans of a snapshot ``background`` section's rows (``windows``, ``layout_windows``,
+    ``full_screen_windows``), rows without two numbers skipped."""
+    spans: list[Span] = []
+    for row in section.get(key) or ():
+        if not isinstance(row, dict) or (layout is not None and row.get("layout") != layout):
+            continue
+        start, end = _number(row.get("start_s")), _number(row.get("end_s"))
+        if start is not None and end is not None:
+            spans.append((start, end))
+    return spans
+
+
+def _snapshot_colour_hidden(section: dict) -> bool:
+    """`_colour_fill_hidden` read off the snapshot the parser has (only while the sections gate
+    is open: with it closed the section has no ``sections_available``)."""
+    current = section.get("current")
+    duration = _number(section.get("duration_s")) or 0.0
+    if (
+        section.get("sections_available") is not True
+        or not isinstance(current, dict)
+        or current.get("kind") != "color"
+        or duration < MIN_LAYOUT_S
+    ):
+        return False
+    return _colour_fill_hidden(
+        {
+            "color": current.get("color"),
+            "windows": [{"start_s": s, "end_s": e} for s, e in _snapshot_spans(section, "windows")],
+            "layout_windows": [
+                {"start_s": s, "end_s": e, "layout": "own"}
+                for s, e in _snapshot_spans(section, "layout_windows", "own")
+            ],
+            "full_screen_windows": [
+                {"start_s": s, "end_s": e}
+                for s, e in _snapshot_spans(section, "full_screen_windows")
+            ],
+        },
+        duration,
+    )
+
+
+# KRI-1659: `set_section_layout` on a lane made of bars.
+def _editor_gaps_lane(document: dict) -> bool:
+    """True when a lane made of bars reads as the editor's: it has a picture and every layout row
+    is ``own``, so those rows are the gaps between the pictures, not a place a planner or chat
+    put her (the same reading as `_op_set_speaker_frame`). A lane with no picture at all is not
+    one (the editor removes the background with its last bar): there chat hid her own fill."""
+    return bool(_rows(document, "windows")) and all(
+        row.get("layout") == "own" for row in _rows(document, "layout_windows")
+    )
+
+
+def _span_parts(spans: list[Span], windows: list[Span]) -> tuple[list[Span], list[Span]]:
+    """``spans`` split by where a picture shows: (the parts a window covers, the parts none
+    does), each at least the wire's half second (a shorter piece can hold no layout row)."""
+    spans = _merged_spans(spans)
+    bare = _subtract_spans(windows, spans)
+    shown = _subtract_spans(bare, spans)
+    floor = MIN_LAYOUT_S - 1e-9  # as `_merge_layouts`: 0.7 - 0.2 is a hair under a half
+    return (
+        [part for part in shown if part[1] - part[0] >= floor],
+        [part for part in bare if part[1] - part[0] >= floor],
+    )
+
+
+def _asked_spans(op: dict[str, Any], section: dict) -> list[Span]:
+    """The stretches a coerced ``set_section_layout`` names, read off the snapshot's section
+    list: its parts, its ``start_s..end_s``, else the whole video."""
+    if "section_numbers" in op:
+        return [
+            (float(row["start_s"]), float(row["end_s"]))
+            for row in section.get("sections") or ()
+            if isinstance(row, dict) and row.get("n") in op["section_numbers"]
+        ]
+    if "start_s" in op:
+        return [(float(op["start_s"]), float(op["end_s"]))]
+    return [(0.0, _number(section.get("duration_s")) or 0.0)]
+
+
+def own_over(document: dict[str, Any], spans: list[Span], duration: float) -> dict[str, Any] | None:
+    """``document`` with her own take over ``spans``: the pictures there give way, as a bar the
+    editor removes does. A window keeps what it has outside the spans (two pieces when a span
+    falls inside it; both keep its ``source_start_s``), and a piece under the wire's half second
+    goes to her own take with them. None when no bar is left to show: the background goes."""
+    out = dict(document)
+    spans = _merged_spans([(max(0.0, start), min(duration, end)) for start, end in spans])
+    freed = list(spans)
+    windows: list[dict[str, Any]] = []
+    for row in _rows(document, "windows"):
+        for piece in _subtract_spans(spans, [_span(row)]):
+            if piece == _span(row):
+                windows.append(dict(row))
+            elif piece[1] - piece[0] >= MIN_LAYOUT_S:
+                windows.append({**row, "start_s": piece[0], "end_s": piece[1]})
+            else:
+                freed.append(piece)
+    _set_rows(out, "windows", windows)
+    cover_with_own(out, freed, duration)
+    normalize_bars(out, duration)
+    if not _rows(out, "windows") and all(e - s < BAR_MIN_S for s, e in fill_spans(out, duration)):
+        return None
+    return out
+
+
+# What `set_section_layout` answers for `small`, `full` or `picture` on a stretch of the editor's
+# lane that has no picture, and what it adds when only part of the stretch has one (`say()`
+# pairs, so the copy catalog and its German file carry them).
+NO_PICTURE_THERE = (
+    "There's no photo or video behind you in that part: it shows your own video. Add one there "
+    "in the editor's Background tool first, then I can change how you appear over it."
+)
+NO_PICTURE_THERE_TR = (
+    "O bölümde arkanda fotoğraf ya da video yok: kendi videon görünüyor. Önce düzenleyicideki "
+    "Arka Plan aracında oraya bir tane ekle, sonra onun önünde nasıl görüneceğini "
+    "değiştirebilirim."
+)
+ONLY_WHERE_A_PICTURE_IS = "Where no photo or video is behind you, I left your own video as it is."
+ONLY_WHERE_A_PICTURE_IS_TR = (
+    "Arkanda fotoğraf ya da video olmayan yerlerde kendi videonu olduğu gibi bıraktım."
+)
+
 # What `set_background_color` asks on a lane made of bars (a `say()` pair, so the copy catalog
 # and its German file carry it).
 FILL_HIDDEN_QUESTION = (
@@ -1476,6 +1683,7 @@ def _op_set_section_layout(state: Any, op: dict[str, Any]) -> None:
         background_duration_s,
         speaker_sections_for,
     )
+    from app.services.phone_background_sequence import MAX_WINDOWS  # noqa: PLC0415
 
     working = _working_document(state)
     layout = op["speaker_layout"]
@@ -1506,6 +1714,38 @@ def _op_set_section_layout(state: Any, op: dict[str, Any]) -> None:
             joined[-1] = (joined[-1][0], max(joined[-1][1], end))
         else:
             joined.append((start, end))
+    bars_duration = _bars_duration(state, working)
+    if bars_duration is not None and layout == "own" and _rows(working, "windows"):
+        # KRI-1659: on a lane made of bars her own take replaces the pictures on that stretch
+        # (a window left under an `own` row is invisible, and the editor's next bar edit would
+        # uncover it); with no picture left the background goes, as removing the last bar does.
+        document = own_over(working, [(round(a, 3), round(b, 3)) for a, b in joined], bars_duration)
+        if document is None:
+            _clear_background(state)
+            state.summary = f"Put you full screen {where}, so nothing is behind you now"
+            return
+        if len(_rows(document, "windows")) > MAX_WINDOWS:
+            raise KriaEditorOpError("That would cut your pictures into more pieces than fit")
+        _check_bar_rows(document)
+        if document == background_current(state.job, state.variant):
+            raise KriaEditorOpError("You're already like that there")
+        state.speaker_background = document
+        state.changed.add("speaker_background")
+        state.summary = f"Put you full screen {where}"
+        return
+    partly = False
+    if bars_duration is not None and layout != "own":
+        # KRI-1659: on a lane made of bars a stretch with no picture is her own video on purpose
+        # and the hidden fill is not a picture to draw her over, so the layout goes only where a
+        # picture shows and every gap keeps her own footage (a gap the creator trimmed in the
+        # editor survives "small for the whole video"). An ask that names ONLY stretches with no
+        # picture is refused in words on a lane whose layout rows are all the editor's gaps; on a
+        # lane laid out per part it keeps KRI-1558's rule (the fill shows behind her).
+        shown, _ = _span_parts(joined, _window_spans(working))
+        if shown:
+            joined, partly = shown, shown != joined
+        elif _editor_gaps_lane(working):
+            raise KriaEditorOpError(NO_PICTURE_THERE)
     new = _layout_row(0.0, 0.0, layout, op.get("preset"))
     new = {k: v for k, v in new.items() if k not in ("start_s", "end_s")}
     current = _copy_layouts(working.get("layout_windows")) if isinstance(working, dict) else []
@@ -1526,6 +1766,8 @@ def _op_set_section_layout(state: Any, op: dict[str, Any]) -> None:
         "small": "Made you small in the corner",
         "picture": "Showed the picture alone",
     }[layout] + f" {where}"
+    if partly:
+        state.summary += ", where a photo or video is behind you"
 
 
 def _op_remove_background_window(state: Any, op: dict[str, Any]) -> None:
