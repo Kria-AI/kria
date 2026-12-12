@@ -208,3 +208,118 @@ def test_a_card_after_the_restored_cut_moves_later_by_its_length_to_stay_over_th
     )
     restored = back.payload.timeline_slots[1].duration_s
     assert _cards(back) == [("m3", round(2.5 + restored, 3), round(3.0 + restored, 3))]
+
+
+def _bundle_state(compiled):
+    return _removed(compiled), sorted(card[0] for card in _cards(compiled))
+
+
+def test_two_ops_in_one_bundle_build_on_each_other_in_either_order(native):
+    job, variant, _ = native
+    one_then_other = compile_editor_ops(
+        job, variant, [{**ON_TOP, "media_ids": ["m1"]}, {**ON_TOP, "media_ids": ["m3"]}]
+    )
+    assert _bundle_state(one_then_other) == ([False, True, False, True], ["m1", "m3"])
+
+    # Back and on top again in one bundle: the photo is a card once, not a cut and a card.
+    round_trip = compile_editor_ops(
+        job,
+        variant,
+        [
+            ON_TOP,
+            {"op": "set_photo_placement", "placement": "full_screen", "media_ids": ["m3"]},
+            {**ON_TOP, "media_ids": ["m3"]},
+        ],
+    )
+    assert _bundle_state(round_trip) == ([False, True, False, True], ["m1", "m3"])
+
+    full_then_top = compile_editor_ops(
+        job,
+        variant,
+        [
+            ON_TOP,
+            {"op": "set_photo_placement", "placement": "full_screen", "media_ids": ["m1"]},
+        ],
+    )
+    assert _bundle_state(full_then_top) == ([False, False, False, True], ["m3"])
+
+
+def _device_job(monkeypatch):
+    """The real phone job the shared-chat test saves through: one video, one admitted photo."""
+    from app.config import settings
+    from app.routes import generative_jobs as gj
+    from app.services.phone_sources import PHONE_SOURCES_FIELD
+    from tests.routes.test_phone_editor_media import admit_photo, media_job
+
+    job, variant = media_job(monkeypatch)
+    job.all_candidates = {"clip_paths": [job.assembly_plan[PHONE_SOURCES_FIELD][0]["proxy_path"]]}
+    monkeypatch.setattr(settings, "kria_guided_timeline_ops", True)
+    monkeypatch.setattr(settings, "phone_timed_cards_enabled", True)
+    monkeypatch.setattr(settings, "media_overlays_enabled", True)
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        [
+            *settings.phone_render_verified_features,
+            "stillImages",
+            "visualBlocks",
+            "alphaOverlay",
+            "audioMix",
+        ],
+    )
+    admit_photo(variant)
+    revision = gj._guided_v2_revision(job, variant)
+    gj.prepare_editor_commit(
+        job,
+        "guided_story",
+        gj.EditorCommitRequest(
+            base_generation="first",
+            guided_revision_number=revision["revision_number"],
+            timeline_slots=[
+                gj.TimelineSlotEdit(
+                    slot_id=revision["segments"][0]["segment_id"],
+                    clip_index=0,
+                    in_s=0,
+                    duration_s=3,
+                ),
+                gj.TimelineSlotEdit(clip_index=1, in_s=0, duration_s=1),
+            ],
+        ),
+    )
+    return job
+
+
+def test_a_saved_move_reopens_with_the_photo_able_to_come_back_through_the_real_save(
+    monkeypatch,
+):
+    from app.routes import generative_jobs as gj
+    from app.services.device_render import device_status
+
+    job = _device_job(monkeypatch)
+    variant = job.assembly_plan["variants"][0]
+    [photo] = [
+        row["media_id"]
+        for row in build_editor_snapshot(job, variant)["timed_overlay_repair"]["photos"]
+    ]
+    moved = compile_editor_ops(job, variant, [{**ON_TOP, "media_ids": [photo]}])
+    gj.prepare_editor_commit(job, "guided_story", moved.payload)
+    on_top = device_status(job, "guided_story").request.recipe
+    assert any(track.id == "subtitled-overlays" and track.clips for track in on_top.tracks)
+
+    # Reopen: the saved edit still lists the photo, as a card with a cut behind it.
+    reopened = job.assembly_plan["variants"][0]
+    snapshot = build_editor_snapshot(job, reopened)
+    assert snapshot["timed_overlay_repair"]["photos"] == [
+        {"media_id": photo, "placement": "overlay"}
+    ]
+
+    back = compile_editor_ops(
+        job,
+        reopened,
+        [{"op": "set_photo_placement", "placement": "full_screen", "media_ids": [photo]}],
+    )
+    gj.prepare_editor_commit(job, "guided_story", back.payload)
+    full = device_status(job, "guided_story").request.recipe
+    assert not any(track.id == "subtitled-overlays" and track.clips for track in full.tracks)
+    story = next(track for track in full.tracks if track.kind == "video")
+    assert len(story.clips) == 2
