@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.199.0] - 2026-12-12
+
+### Changed
+- fix(kria): video research searches on OpenAI, accepts any cited source, and pays under its own key (KRI-1797) (#2747) <!-- release-pr: 2747 -->
+
 ## [0.91.198.0] - 2026-12-12
 
 ### Changed
