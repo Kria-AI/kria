@@ -4285,6 +4285,26 @@
    "app/kria/photo_placement_ask.py",
    "Which photos go on top of a video?",
    "Hangi fotoğraflar bir videonun üzerinde olsun?"
+  ],
+  [
+   "app/agents/editor_ops_v2/timed_overlays.py",
+   "These photos cannot be safely moved in this edit.",
+   "Bu düzenlemede fotoğraflar güvenle taşınamıyor."
+  ],
+  [
+   "app/agents/editor_ops_v2/timed_overlays.py",
+   "One of those photos is not in this edit any more.",
+   "Bu fotoğraflardan biri artık bu düzenlemede yok."
+  ],
+  [
+   "app/agents/editor_ops_v2/timed_overlays.py",
+   "A photo the plan placed on top of a video has no full-screen cut to bring back here, so it stays on top.",
+   "Planın bir videonun üzerine koyduğu fotoğrafın burada geri getirilecek tam ekran bir kesiti yok; üstte kalıyor."
+  ],
+  [
+   "app/agents/editor_ops_v2/timed_overlays.py",
+   "Those photos are already there.",
+   "Bu fotoğraflar zaten orada."
   ]
  ],
  "retired": [

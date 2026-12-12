@@ -165,7 +165,8 @@ async def test_planning_gate_does_not_trade_photos_for_optional_music(monkeypatc
         manifest_hash="a" * 64,
         context_hash="b" * 64,
         brief_manifest=SimpleNamespace(
-            media=[SimpleNamespace(kind="image", media_id=p.manifest_id) for p in PHOTOS]
+            media=[SimpleNamespace(kind="image", media_id=p.manifest_id) for p in PHOTOS],
+            capabilities={},
         ),
     )
     result = await planner._gate_unresolved_choices(
