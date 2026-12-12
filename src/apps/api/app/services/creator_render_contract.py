@@ -1499,24 +1499,38 @@ def _edit_visuals(
     places Visuals (``planner._held_visual_pool``), the ones ``turn_visuals`` keeps. A snapshot
     that lists no Visuals (one written before KRI-1069) gives none.
     """
-    from app.kria.photo_placement import photo_placement_of  # noqa: PLC0415
+    from app.kria.photo_placement import overlay_photo_ids, resolve_photo_uses  # noqa: PLC0415
     from app.kria.turn_visuals import turn_visuals  # noqa: PLC0415
 
     rows = (media_snapshot or {}).get(SNAPSHOT_VISUALS_KEY)
-    overlay_photos = photo_placement_of(brief) == "overlay"
     if (
         not isinstance(rows, list)
         or strategy.get("edit_format") != "montage"
         or strategy.get("audio_strategy") == "voiceover"
     ):
         return []
+    # A photo the creator placed on top is a card over the video, not one of the picture's cuts.
+    overlay_ids = set(
+        overlay_photo_ids(
+            resolve_photo_uses(
+                brief,
+                (
+                    str(row["media_id"])
+                    for row in rows
+                    if isinstance(row, Mapping)
+                    and row.get("kind") == "image"
+                    and str(row.get("media_id") or "").startswith("asset-")
+                ),
+            )
+        )
+    )
     candidates = [
         row
         for row in rows
         if isinstance(row, Mapping)
         and str(row.get("media_id") or "").startswith("asset-")
         and str(row["media_id"]) not in hidden_ids
-        and (not overlay_photos or row.get("kind") != "image")
+        and (row.get("kind") != "image" or str(row["media_id"]) not in overlay_ids)
     ]
     kept = turn_visuals(
         ((str(row["media_id"]), str(row.get("kind"))) for row in candidates),
@@ -2139,18 +2153,20 @@ def build_render_contract(
         selected = set(typed.selected_media_ids or ()) - hidden_ids if typed else set()
         # KRI-1069: the Visuals the montage shows sit in the chronology by their own capture
         # time, after the clips on a tie, exactly as the planner orders them.
-        from app.kria.photo_placement import photo_placement_of  # noqa: PLC0415
+        from app.kria.photo_placement import overlay_photo_ids, resolve_photo_uses  # noqa: PLC0415
 
         visuals = _edit_visuals(media_snapshot, raw, hidden_ids, brief=brief)
-        if brief is not None and photo_placement_of(brief) == "overlay":
-            # The photo overlay requirement changes the primary picture order, not the
-            # creator's media selection.
-            removed = {
-                str(row["media_id"])
-                for row in _edit_visuals(media_snapshot, raw, hidden_ids)
-                if row.get("kind") == "image"
-            } - {str(row["media_id"]) for row in visuals}
-            selected -= removed
+        every = [
+            str(row["media_id"])
+            for row in _edit_visuals(media_snapshot, raw, hidden_ids)
+            if row.get("kind") == "image"
+        ]
+        if brief is not None and overlay_photo_ids(resolve_photo_uses(brief, every)):
+            # A photo placed on top changes the primary picture order, not the creator's
+            # media selection.
+            selected -= set(every) - {
+                str(row["media_id"]) for row in visuals if row.get("kind") == "image"
+            }
         dates = {}
         names: dict[str, tuple[str, str]] = {}
         for ordinal, row in enumerate(rows, start=1):

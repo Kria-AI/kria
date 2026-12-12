@@ -8613,7 +8613,7 @@ def _run_phone_unified_montage_job(
         job_id, strategy=strategy if isinstance(strategy, dict) else None, brief=brief
     )
     approved_visuals = _approved_visual_manifest_ids(snapshot)
-    if approved_visuals is not None and view.photo_placement == "overlay":
+    if approved_visuals is not None and view.places_photos_on_top:
         from app.kria.turn_visuals import PHOTO_KIND, turn_visuals  # noqa: PLC0415
 
         available_visuals = {visual.ref_id for visual in visuals}

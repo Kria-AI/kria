@@ -74,6 +74,7 @@ from app.kria.freeze_ask import (
     parse_freeze_option,
     times_one_moment,
 )
+from app.kria.photo_placement import own_photo_placements, place_photos
 from app.kria.speed_ask import SpeedSpec, live_speeds
 from app.kria.text_sequence import is_text_sequence
 from app.kria.text_shape_ask import CURVED, CURVED_TEXT_BEND, text_shape
@@ -326,6 +327,19 @@ class BriefView:
     # ``sequence`` preserves the established full-frame Visual behavior.
     photo_placement: str | None = None
     photo_overlay_hold_s: float | None = None
+    # The live per-photo placement requirements, resolved against the plan's own photos by
+    # ``own_photo_placements`` (a photo's own rule outranks ``photo_placement``).
+    photo_own_requirements: tuple[Any, ...] = ()
+
+    @property
+    def places_photos_on_top(self) -> bool:
+        """Does any photo's rule (its own, else the global one) put it on top of a video?"""
+        from app.kria.photo_placement import requirement_photo_placement_for_photo  # noqa: PLC0415
+
+        return self.photo_placement == "overlay" or any(
+            requirement_photo_placement_for_photo(req) == "overlay"
+            for req in self.photo_own_requirements
+        )
 
 
 def _closing_fact(value: object) -> bool:
@@ -337,7 +351,11 @@ def brief_view(brief: Any, *, after_opening_texts: tuple[Any, ...] = ()) -> Brie
     """Reduce a ``CreativeBrief`` (duck-typed, see ``app.kria.brief``) to a view."""
     if brief is None:
         return BriefView()
-    from app.kria.photo_placement import photo_overlay_hold_of, photo_placement_of  # noqa: PLC0415
+    from app.kria.photo_placement import (  # noqa: PLC0415
+        photo_overlay_hold_of,
+        photo_placement_of,
+        requirement_photo_placement_for_photo,
+    )
 
     wants_text = False
     wants_order = False
@@ -502,6 +520,9 @@ def brief_view(brief: Any, *, after_opening_texts: tuple[Any, ...] = ()) -> Brie
         withdrawn_texts=frozenset(withdrawn_texts),
         photo_placement=photo_placement_of(brief),
         photo_overlay_hold_s=photo_overlay_hold_of(brief),
+        photo_own_requirements=tuple(
+            req for req in brief.live() if requirement_photo_placement_for_photo(req) is not None
+        ),
     )
 
 
@@ -666,6 +687,7 @@ class UnifiedMontagePlan:
     # exact bytes after the real recipe clock exists.
     photo_placement: str | None = None
     photo_placement_photo_ids: list[str] = field(default_factory=list)
+    photo_own_ids: list[str] = field(default_factory=list)
     photo_overlay_ids: list[str] = field(default_factory=list)
     photo_overlay_pins: list[dict[str, str]] = field(default_factory=list)
     # KRI-296: the clips the creator described and gave exact text for, in plan
@@ -781,6 +803,7 @@ class UnifiedMontagePlan:
             {
                 "photo_placement": self.photo_placement,
                 "photo_placement_photo_ids": list(self.photo_placement_photo_ids),
+                **({"photo_own_ids": list(self.photo_own_ids)} if self.photo_own_ids else {}),
                 "photo_overlay_ids": list(self.photo_overlay_ids),
                 "photo_overlay_pins": [dict(pin) for pin in self.photo_overlay_pins],
             }
@@ -2174,18 +2197,20 @@ def plan_unified_montage(
         raise ValueError("montage visuals must come from the Visuals pool")
     if len({clip.media_id for clip in (*clips, *visuals)}) != len(clips) + len(visuals):
         raise ValueError("montage clips must have unique media identities")
-    # An explicit global overlay ask binds every selected image as a card over the montage.
-    # They must never pass through `_scatter`, which would turn them into full-frame cuts.
-    photo_overlays = (
-        [visual for visual in visuals if visual.kind == "image"]
-        if view.photo_placement == "overlay"
-        else []
-    )
+    # A photo the creator placed on top is a card over the montage, never a cut: it must not
+    # pass through `_scatter`. Every other photo stays a full-screen Visual. A photo's own
+    # rule outranks the global one (`photo_uses_from`), so one edit can hold both.
+    photo_ids = [visual.ref_id for visual in visuals if visual.kind == "image"]
+    own_placements = own_photo_placements(view.photo_own_requirements, photo_ids)
+    photo_uses = {
+        use.media_id: use.placement
+        for use in place_photos(photo_ids, default=view.photo_placement, own=own_placements)
+    }
+    photo_overlays = [visual for visual in visuals if photo_uses.get(visual.ref_id) == "overlay"]
     photo_placement_photo_ids = (
-        [visual.ref_id for visual in visuals if visual.kind == "image"]
-        if view.photo_placement is not None
-        else []
+        photo_ids if view.photo_placement is not None or view.photo_own_requirements else []
     )
+    photo_own_ids = list(own_placements)
     visuals = [visual for visual in visuals if visual not in photo_overlays]
     # KRI-1069: under a filming-order ask a dated Visual is footage like any clip: it joins
     # the chronology by its own capture time, before the creator's sequence ("open on the
@@ -3140,8 +3165,11 @@ def plan_unified_montage(
         # Where the first and last clips were filmed: a Visual carries no place.
         endpoint_places=_endpoint_places([clip for clip in ordered if clip.lane == "clip"]),
         visual_ids=[clip.media_id for clip in ordered if clip.lane == "asset"],
-        photo_placement=view.photo_placement,
+        photo_placement=(
+            "overlay" if photo_overlays else "sequence" if photo_placement_photo_ids else None
+        ),
         photo_placement_photo_ids=photo_placement_photo_ids,
+        photo_own_ids=photo_own_ids,
         photo_overlay_ids=[visual.ref_id for visual in photo_overlays],
         photo_overlay_pins=[
             {

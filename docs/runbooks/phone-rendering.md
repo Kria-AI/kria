@@ -934,15 +934,32 @@ narrated Voiceover (`_run_phone_narrated_job`). Flag `PHONE_TIMED_CARDS_ENABLED`
 - **Editor round-trip**: the grounded rows persist as `variants[i].phone_timed_cards`; a guided
   text-only Save re-attaches them (`phone_editor._compile_editor_commit`); Voiceover edits
   derive the lane from the pinned recipe like any KRI-281 lane.
-- **Photos over the videos**: a montage brief's `photo_placement: overlay` moves its
-  selected photos out of the primary sequence. The approved photo IDs are bound to their exact
-  visual receipts; the writer allocates frame-aligned card windows over the compiled video
-  clock without displacing existing timed cards. If the card lane is unavailable or the photos
-  cannot fit, approval reports the limit. An explicit `photo_placement: sequence` and requests
-  without a placement rule keep ordinary photo cuts.
+- **Photos over the videos**: each photo plays full screen (the default) or as a card over a
+  video. `photo_placement: overlay|sequence` is a global fact, or a per-photo `style` fact scoped
+  `clip:asset-<id>`; `kria/photo_placement.resolve_photo_uses` resolves own fact, then global
+  fact, then full screen, and the writer, length budget, plan card, preflight, render contract
+  and receipts all read it, so a mix renders and reports consistently. The approved photo IDs are
+  bound to their exact visual receipts; the writer allocates frame-aligned card windows over the
+  compiled video clock without displacing existing timed cards. If the card lane is unavailable
+  or the photos cannot fit, approval reports the limit.
+- **The photo question**: an edit with at least one photo and one base video, where the prompt
+  said nothing about where photos go, asks once before approval (`kria/photo_placement_ask.py`):
+  the clip picker with one `op: "photo_overlay"` row, "On top of a video", nothing pre-picked.
+  The tap becomes one per-photo fact (on top for the chosen, full screen for the rest, so
+  "None" is never asked again). It can only fire where the `timed_cards` capability is open:
+  `PHONE_TIMED_CARDS_ENABLED` and `MEDIA_OVERLAYS_ENABLED` and every `PHONE_TIMED_CARD_FEATURES`
+  entry in `PHONE_RENDER_VERIFIED_FEATURES`, on a montage without a voiceover, plus
+  `KRIA_CHOICE_QUESTIONS_ENABLED`, `KRIA_CLIP_SELECTION_QUESTIONS_ENABLED` and a brief binding.
+  With any of those off the edit keeps full-screen photos and nothing is asked.
 - **Guided montage editing**: the scoped chat operation
-  `convert_sequential_photos_to_overlays` removes the photo occurrences from the existing draft
-  and places their approved assets over the remaining video windows. The new
+  `set_photo_placement {placement: overlay|full_screen, media_ids?}` moves photos in either
+  direction. Going on top removes the photo occurrences from the existing draft and places their
+  approved assets over the remaining video windows; coming back restores the removed cut (or, after a Save has
+  dropped it, builds the still from the edit's own source list at the card's length, before the
+  video at its start) and drops the card, moving later cards by the cut's length. A card whose
+  photo is neither a removed cut nor in the source list cannot come back full screen from chat
+  (the snapshot lists it as `fixed_overlay`). Two ops in one bundle build on each other. The old
+  name `convert_sequential_photos_to_overlays` still compiles a stored proposal. The new
   `phone_timed_cards` commit section replaces only that card lane; it never accepts an unbound
   source. The iPhone still sends ordinary `media_overlays` separately. The same timed card
   capability gates creation and editing. Save, reopen and export use the pinned card rows.

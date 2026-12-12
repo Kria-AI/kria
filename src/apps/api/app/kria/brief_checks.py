@@ -79,6 +79,7 @@ from app.kria.photo_placement import (
     planned_photo_placement,
     rendered_photo_placement,
     requirement_photo_placement,
+    requirement_photo_placement_for_photo,
 )
 from app.kria.reply_language import CATALOG_REPLY_LANGUAGES, current_reply_language, say
 from app.kria.route_disclosure import is_route_decline_reason
@@ -16618,6 +16619,7 @@ def judged_at_render(req: BriefRequirement) -> bool:
     return (
         _wants_one_of_duplicates(req)
         or requirement_photo_placement(req) is not None
+        or requirement_photo_placement_for_photo(req) is not None
         or _wants_closing_speech(req)
         or _wants_whole_line(req)
         # KRI-558: a look (title animation, label corner, font, colour) and a per-clip length
@@ -17258,7 +17260,10 @@ def _has_checker(req: BriefRequirement) -> bool:
         return True  # KRI-842
     if asks_if_unclear(req):
         return True  # KRI-849: the unclear-word line (``_with_unclear_word``)
-    if requirement_photo_placement(req) is not None:
+    if (
+        requirement_photo_placement(req) is not None
+        or requirement_photo_placement_for_photo(req) is not None
+    ):
         return True
     if _timed_card_ask(req) is not None:
         return True  # an exact-timed small card, judged against the draft or the render
@@ -18137,11 +18142,50 @@ def _check_own_voiceover(req: BriefRequirement, facts: PlanFacts) -> Requirement
     return _receipt(req, "met", None, verification="checked", stage="checked")
 
 
+def _own_photo(req: BriefRequirement, evidence: PhotoPlacementEvidence) -> str | None:
+    """The photo of ``evidence`` a ``clip:<photo id>`` requirement names, in the evidence's ids."""
+    from app.kria.asset_holds import resolve_clip_scope  # noqa: PLC0415
+
+    ids = sorted(evidence.expected)
+    token = req.scope.split(":", 1)[1]
+    return resolve_clip_scope(token, ids) or resolve_clip_scope(token.removeprefix("asset-"), ids)
+
+
+def _photo_overlay_unavailable(evidence: PhotoPlacementEvidence) -> str:
+    reason = evidence.unavailable_reason
+    if reason == "not_enough_base_video":
+        return say(
+            en="There isn't enough video to show all the photos on top.",
+            tr="Tüm fotoğrafları üzerinde gösterecek kadar video yok.",
+        )
+    if reason == "photo_not_ready":
+        return say(
+            en="Some selected photos are not ready.", tr="Bazı seçili fotoğraflar hazır değil."
+        )
+    if reason == "photo_timing_unavailable":
+        return say(
+            en="I can't fit the requested photo timing over the video.",
+            tr="İstediğin fotoğraf süresini videonun üzerine sığdıramıyorum.",
+        )
+    return say(
+        en="I can't put the photos over the video in this edit.",
+        tr="Bu düzenlemede fotoğrafları videonun üzerine yerleştiremiyorum.",
+    )
+
+
 def _check_photo_placement(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt | None:
-    placement = requirement_photo_placement(req)
+    """A global rule judges the photos with no rule of their own; a per-photo rule, its photo."""
+    placement = requirement_photo_placement(req) or requirement_photo_placement_for_photo(req)
     evidence = facts.photo_placement
     if placement is None or evidence is None:
         return None
+    if requirement_photo_placement(req) is not None:
+        required = evidence.expected - evidence.own_ids
+    else:
+        photo = _own_photo(req, evidence)
+        if photo is None:
+            return None
+        required = frozenset({photo})
     if not evidence.expected:
         return _receipt(
             req,
@@ -18151,28 +18195,10 @@ def _check_photo_placement(req: BriefRequirement, facts: PlanFacts) -> Requireme
                 tr="Yerleştirilecek seçili fotoğraf yok.",
             ),
         )
+    if not required:
+        return _receipt(req, "met", None)
     if placement == "overlay" and not evidence.overlay_available:
-        reason = evidence.unavailable_reason
-        if reason == "not_enough_base_video":
-            message = say(
-                en="There isn't enough video to show all the photos on top.",
-                tr="Tüm fotoğrafları üzerinde gösterecek kadar video yok.",
-            )
-        elif reason == "photo_not_ready":
-            message = say(
-                en="Some selected photos are not ready.", tr="Bazı seçili fotoğraflar hazır değil."
-            )
-        elif reason == "photo_timing_unavailable":
-            message = say(
-                en="I can't fit the requested photo timing over the video.",
-                tr="İstediğin fotoğraf süresini videonun üzerine sığdıramıyorum.",
-            )
-        else:
-            message = say(
-                en="I can't put the photos over the video in this edit.",
-                tr="Bu düzenlemede fotoğrafları videonun üzerine yerleştiremiyorum.",
-            )
-        return _receipt(req, "not_possible", message)
+        return _receipt(req, "not_possible", _photo_overlay_unavailable(evidence))
     if evidence.draft:
         return _receipt(
             req,
@@ -18187,7 +18213,6 @@ def _check_photo_placement(req: BriefRequirement, facts: PlanFacts) -> Requireme
                 tr="Fotoğraflar ayrı klipler olarak görünecek.",
             ),
         )
-    required = evidence.expected
     actual = evidence.overlay_ids if placement == "overlay" else evidence.sequence_ids
     other = evidence.sequence_ids if placement == "overlay" else evidence.overlay_ids
     if required <= actual and not required & other:

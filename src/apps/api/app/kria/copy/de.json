@@ -2359,6 +2359,14 @@
     "Photos and videos from Visuals are left out.": "Fotos und Videos aus den Visuals bleiben draußen.",
     "Should I make it with just this project's clips?": "Soll ich es nur mit den Clips dieses Projekts machen?",
     "This edit is made on your iPhone, and it can't use some of the media you picked.": "Dieser Schnitt entsteht auf deinem iPhone und kann einige der Medien, die du gewählt hast, nicht verwenden.",
-    "Use just the clips": "Nur die Clips verwenden"
+    "Use just the clips": "Nur die Clips verwenden",
+    "On top of a video": "Über einem Video",
+    "Photos full screen": "Fotos im Vollbild",
+    "Photos on top of a video": "Fotos über einem Video",
+    "Which photos go on top of a video?": "Welche Fotos sollen über einem Video liegen?",
+    "These photos cannot be safely moved in this edit.": "Diese Fotos lassen sich in diesem Schnitt nicht sicher verschieben.",
+    "One of those photos is not in this edit any more.": "Eines dieser Fotos ist nicht mehr in diesem Schnitt.",
+    "A photo the plan placed on top of a video has no full-screen cut to bring back here, so it stays on top.": "Für ein Foto, das der Plan über ein Video gelegt hat, gibt es hier keinen Vollbild-Schnitt zum Zurückholen, deshalb bleibt es oben.",
+    "Those photos are already there.": "Diese Fotos sind schon dort."
   }
 }

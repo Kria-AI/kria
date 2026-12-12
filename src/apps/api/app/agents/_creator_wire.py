@@ -303,7 +303,7 @@ def _copilot_operations(tilt: dict | None = None):
         "position_y_frac",
         "dim",
     }
-    list_strings = {"target_ids", "segments", "slide_ids", "asset_ids"}
+    list_strings = {"target_ids", "segments", "slide_ids", "asset_ids", "media_ids"}
     map_fields = {
         "effect",
         "config",
@@ -343,6 +343,9 @@ def _copilot_operations(tilt: dict | None = None):
                     ("start_s", "end_s", "tone"),
                 )
             )
+        if name == "placement":
+            # `set_photo_placement`: a photo plays on top of a video or full screen.
+            return enum("overlay", "full_screen")
         if name == "side":
             # KRI-1394: `make_split_full_screen` plays full screen from or until `at_s`.
             return enum("from", "until")
