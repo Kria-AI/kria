@@ -519,9 +519,15 @@ def _wanted(req: BriefRequirement) -> Mapping[str, str]:
 
 
 def ask_shape(req: BriefRequirement, rows: Sequence[TextStyleRow], live_text: int = 0) -> AskShape:
-    from app.kria.photo_placement import requirement_photo_placement  # noqa: PLC0415
+    from app.kria.photo_placement import (  # noqa: PLC0415
+        requirement_photo_placement,
+        requirement_photo_placement_for_photo,
+    )
 
-    if requirement_photo_placement(req) == "overlay":
+    if "overlay" in (
+        requirement_photo_placement(req),
+        requirement_photo_placement_for_photo(req),
+    ):
         return AskShape(
             groups=(
                 _Group("photo overlays", _alts(("media_overlays", ["added"]))),
