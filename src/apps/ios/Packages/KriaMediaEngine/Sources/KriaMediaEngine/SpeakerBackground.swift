@@ -335,6 +335,19 @@ public struct SpeakerBackgroundLayer: Codable, Equatable, Sendable {
         speakerFrame != nil && next.speakerFrame != nil && next.replacingSpeakerFrame(speakerFrame) == self
     }
 
+    /// KRI-1767: `next` differs from this background only in its photo windows and its full-screen / layout rows: what a
+    /// trim, move or removal of a photo bar on the Background lane changes. The fill, the speaker frame, the subject and
+    /// every video window (each a composition track holding samples only inside its own span, S31) are unchanged.
+    public func onlyRetimesPhotoBars(to next: SpeakerBackgroundLayer) -> Bool {
+        guard self != next else { return false }
+        let sameFill = SpeakerBackgroundLayer(assetID: next.assetID, mediaKind: next.mediaKind, sourceStart: next.sourceStart, loop: next.loop,
+                                              subjectTrackID: next.subjectTrackID, windows: windows, speakerFrame: next.speakerFrame,
+                                              color: next.color, fullScreenWindows: fullScreenWindows, focus: next.focus,
+                                              subjectClipIDs: next.subjectClipIDs, layoutWindows: layoutWindows)
+        return sameFill == self
+            && (windows ?? []).filter { $0.mediaKind == .video } == (next.windows ?? []).filter { $0.mediaKind == .video }
+    }
+
     /// The manifest kind of a photo/video fill; nil for a colour, which has no manifest asset.
     public var visualMediaKind: VisualMediaKind? {
         switch mediaKind {
@@ -488,6 +501,65 @@ extension AVPlayerPreviewComposer {
         return layer
     }
 
+    /// A photo already fitted and drawn for the canvas, shown from `start` to `end` seconds. Its pixels do not depend on
+    /// the span (a background placement has no motion), which is what lets a retimed bar reuse them (KRI-1767).
+    static func backgroundPictureLayer(_ image: CIImage, canvas: CGSize, start: Double, end: Double, clipID: String,
+                                       focus: SpeakerBackgroundFocus?) -> RecipeVideoLayer {
+        var layer = RecipeVideoLayer(trackID: nil, image: image, transform: .identity, start: start, end: end,
+                                     fadeIn: 0, isPrimary: false, clipID: clipID, naturalSize: canvas)
+        layer.speakerRole = .background
+        layer.speakerBackgroundFocus = focus
+        return layer
+    }
+
+    /// KRI-1767: `layers` (a built composition's, one per source window) with the background's bars rebuilt for `next`,
+    /// which `current.onlyRetimesPhotoBars(to:)` allows: the fill layer is kept, a photo bar reuses the picture already
+    /// drawn for the same photo and aim, and a video bar keeps its own layer and track. The bars sit where the old ones
+    /// did. Nil when a bar needs a picture this composition never drew (a new photo, a new aim), or the built layers are
+    /// not the ones `speakerBackgroundLayers` makes; the editor then takes the full rebuild.
+    static func retimedSpeakerBackgroundLayers(_ layers: [RecipeVideoLayer], from current: SpeakerBackgroundLayer, to next: SpeakerBackgroundLayer,
+                                               canvas: CGSize, duration: Double) -> [RecipeVideoLayer]? {
+        let windowPrefix = speakerBackgroundClipID + "-window-"
+        func isBar(_ layer: RecipeVideoLayer) -> Bool {
+            layer.speakerRole == .background && (layer.clipID == speakerBackgroundClipID || layer.clipID?.hasPrefix(windowPrefix) == true)
+        }
+        guard let position = layers.firstIndex(where: isBar),
+              let fill = layers.first(where: { isBar($0) && $0.clipID == speakerBackgroundClipID && !$0.speakerBackgroundWindow }) else { return nil }
+        // The built bars by their index in `current.windows` (the index their clip id carries).
+        var built: [Int: RecipeVideoLayer] = [:]
+        for layer in layers where isBar(layer) && layer.speakerBackgroundWindow {
+            guard let index = layer.clipID.flatMap({ Int($0.dropFirst(windowPrefix.count)) }),
+                  (current.windows ?? []).indices.contains(index), built.updateValue(layer, forKey: index) == nil else { return nil }
+        }
+        func picture(_ assetID: String, _ focus: SpeakerBackgroundFocus?) -> CIImage? {
+            if current.mediaKind == .image, current.assetID == assetID, current.focus == focus, let image = fill.image { return image }
+            return (current.windows ?? []).indices.lazy.compactMap { index -> CIImage? in
+                let window = current.windows![index]
+                guard window.mediaKind == .image, window.assetID == assetID, window.focus == focus else { return nil }
+                return built[index]?.image
+            }.first
+        }
+        var bars: [RecipeVideoLayer] = []
+        for (index, window) in (next.windows ?? []).enumerated() where window.start < duration {
+            let clipID = "\(windowPrefix)\(index)"
+            var layer: RecipeVideoLayer
+            switch window.mediaKind {
+            case .image:
+                guard let image = picture(window.assetID, window.focus) else { return nil }
+                layer = backgroundPictureLayer(image, canvas: canvas, start: window.start, end: min(window.end, duration), clipID: clipID, focus: window.focus)
+            case .video:
+                guard let old = current.windows?.firstIndex(of: window), let kept = built[old] else { return nil }
+                layer = kept
+                layer.clipID = clipID
+            }
+            layer.speakerBackgroundWindow = true
+            bars.append(layer)
+        }
+        var result = layers.filter { !isBar($0) }
+        result.insert(contentsOf: [fill] + bars, at: min(position, result.count))
+        return result
+    }
+
     /// One background medium shown from `start` to `end` seconds. A video window is its own composition
     /// track holding samples ONLY inside its span, so at most one background track decodes at a time (S31).
     private static func backgroundMediaLayer(assetID: String, mediaKind: VisualMediaKind, sourceStart: Double, loop: Bool, url: URL,
@@ -521,8 +593,7 @@ extension AVPlayerPreviewComposer {
             guard let rendered = context.createCGImage(fitted, from: frame, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!) else {
                 throw MediaEngineError.exportUnavailable
             }
-            layer = RecipeVideoLayer(trackID: nil, image: CIImage(cgImage: rendered), transform: .identity, start: spanStart, end: spanEnd,
-                                     fadeIn: 0, isPrimary: false, clipID: clipID, naturalSize: canvas)
+            layer = backgroundPictureLayer(CIImage(cgImage: rendered), canvas: canvas, start: spanStart, end: spanEnd, clipID: clipID, focus: focus)
         case .video:
             let asset = AVURLAsset(url: url)
             guard let source = try await asset.loadTracks(withMediaType: .video).first,

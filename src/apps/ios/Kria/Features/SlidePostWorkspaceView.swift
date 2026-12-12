@@ -372,7 +372,10 @@ struct SlidePostWorkspaceView: View {
         pictureScopeItem = itemID
         pictureChatTarget = chatReview?.target
         let draft = GeneratedMediaDraft(capability: .image)
-        if let chatReview { draft.prompt = "\(chatReview.direction.style). \(chatReview.target.subject)" }
+        if let chatReview {
+            let instruction = String(localized: "One die-cut sticker on a transparent background. Keep the full shape inside the frame.")
+            draft.prompt = "\(instruction) \(chatReview.direction.style). \(chatReview.target.subject)"
+        }
         draft.transparentBackground = true
         let placementID = chatReview.map { "slide-chat-picture-\($0.messageID.uuidString)-\(slideID)" } ?? "slide-picture-" + slideID
         draft.configureRecovery(accountID: accountID, itemID: itemID, placementID: placementID)

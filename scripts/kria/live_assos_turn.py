@@ -228,10 +228,10 @@ class _Trace:
     def install(self) -> None:
         from app.agents._model_client import GeminiClient  # noqa: PLC0415
         from app.agents._runtime import ModelInvocation  # noqa: PLC0415
-        from app.services.researched_text import GroundedGeminiClient  # noqa: PLC0415
+        from app.services.researched_text import ResearchSearchClient  # noqa: PLC0415
 
         original = GeminiClient.invoke
-        grounded_original = GroundedGeminiClient.invoke
+        grounded_original = ResearchSearchClient.invoke
         trace = self
 
         def invoke(client, **kwargs):  # noqa: ANN001, ANN003, ANN202
@@ -263,14 +263,28 @@ class _Trace:
             return result
 
         def grounded_invoke(client, **kwargs):  # noqa: ANN001, ANN003, ANN202
-            if trace._replays(str(kwargs.get("prompt", ""))[:90]):
+            prompt = str(kwargs.get("prompt", ""))
+            if trace._replays(prompt[:90]):
                 return invoke(client, **kwargs)
+            started = time.monotonic()
+            record: dict[str, Any] = {
+                "model": kwargs.get("model"),
+                "prompt_head": prompt[:90],
+                "prompt_chars": len(prompt),
+            }
+            trace.calls.append(record)
             result = grounded_original(client, **kwargs)
-            trace.calls[-1]["final_raw_text"] = str(result.raw_text)
+            record.update(
+                seconds=round(time.monotonic() - started, 1),
+                tokens_in=result.tokens_in,
+                tokens_out=result.tokens_out,
+                tokens_thoughts=result.tokens_thoughts,
+                final_raw_text=str(result.raw_text),
+            )
             return result
 
         GeminiClient.invoke = invoke  # type: ignore[method-assign]
-        GroundedGeminiClient.invoke = grounded_invoke  # type: ignore[method-assign]
+        ResearchSearchClient.invoke = grounded_invoke  # type: ignore[method-assign]
 
         from app.kria import research_preview  # noqa: PLC0415
 

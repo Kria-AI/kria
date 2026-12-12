@@ -1,0 +1,660 @@
+"""KRI-1778: automatic Talking captions shown one row at a time, at the creator's size.
+
+The iPhone editor preview (`NativeEditorRenderCompiler.captionParts` with KriaMediaEngine's
+`CaptionLineFit`) and the saved video (`phone_captions._fit_single_line_cues`, compiled here) must
+split a cue into the same pieces. ``src/apps/ios/Tests/Fixtures/KRI1778OneLineCaptions.json`` holds,
+from this module:
+
+  - ``pieces``: `single_line_pieces` for a font, size, box width and text (English and Turkish,
+    short and long words, an unbreakable token), checked with CoreText widths by the engine's
+    `CaptionLineFitTests`;
+  - ``documents``: whole Talking caption edits (canvas, alignment, box width, font, size, word
+    times) and the caption layers this compiler draws for them, checked by the app's
+    `OneLineCaptionParityTests`, which compiles the same edit with the preview compiler; and
+    ``kri1570_layers``: the same edits as an app build from before KRI-1778 gets them (the
+    KRI-1570 rule its editor previews), pinned from main before this change.
+
+Ways this can fail, written before the code:
+   1. a cue wider than its box at the chosen size is drawn on two or more rows;
+   2. pieces are grouped at another size than the one drawn (the old 44 px floor), so a cue that
+      fits at 44 px but not at the chosen size stays whole and is shrunk ("silently smaller");
+   3. a piece of two or more words, or a word that fits, is drawn below the chosen size;
+   4. a change of font, size or box width keeps the old split, so the new look wraps;
+   5. a word is dropped, repeated or reordered, punctuation leaves its word, or a Turkish word that
+      fits ("İstanbul'daki") is split;
+   6. a piece starts before or after its first word is spoken, pieces overlap or leave gaps, the
+      cue's own start or end moves, or the pieces of one split word lose that word's time;
+   7. a left/right/centre cue's pieces leave their guide;
+   8. an unusually long word shrinks its neighbours, drops below 24 px, splits a grapheme cluster
+      or runs off the frame;
+   9. a box dragged off-centre keeps its full width and runs past the frame edge;
+  10. the preview and the saved video split a cue differently;
+  11. a landscape or square canvas is fitted with portrait numbers.
+
+The build gate (Tadic, #prs 2026-12-07: an older build previews the KRI-1570 rule, so it must
+not be saved the new pieces). Ways it can fail, written before the code:
+  12. an older build (a protocol below `CAPTION_PIECES_PROTOCOL`, a build of that number that
+      does not name `captionPieces`, or no build at all) gets the new pieces, so its shrunk-cue
+      preview and the saved video disagree;
+  13. the KRI-1570 output for an older build changes at all;
+  14. a build that previews pieces gets the KRI-1570 rule, so they disagree the other way;
+  15. a worker acting for a build (the first Talking plan, a chat edit's Save) cannot tell which
+      build it is for and groups for the wrong one;
+  16. the gate leaks: a bound build outlives its block, or one request's build reaches the next.
+
+Regenerate after a deliberate rule change, on macOS::
+
+    cd src/apps/api && .venv/bin/python -m tests.pipeline.test_caption_single_line_fit
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+FIXTURE = (
+    Path(__file__).resolve().parents[5] / "src/apps/ios/Tests/Fixtures/KRI1778OneLineCaptions.json"
+)
+
+_TR_SHORT = "İstanbul'daki yeni oyuncuyla ilgileniyor."
+_TR_LONG_WORD = "Kardeşlerimizleyken bile çok gülüyorduk, değil mi?"
+_EN = "The extraordinarily complicated football transfer discussion needs a much longer caption"
+_EN_SHORT = "Hi! Are you ready?"
+_TOKEN = "https://example.com/an-unusually-long-unbreakable-token-for-captions"
+
+# (name, font family, size px, box width px, text): the box widths are the caption boxes the
+# editor offers on a 1080 px wide canvas, less a 4 px outline on each side: the centre default
+# (920), the side width (0.56), a stored 0.68 and the default box beside the Kria mark (0.6 by
+# the mark's keep-out), plus a landscape centre box.
+_PIECE_CASES: list[tuple[str, str, float, float, str]] = [
+    ("tr-78-centre", "TikTok Sans", 78, 912, _TR_SHORT),
+    ("tr-120-centre", "TikTok Sans", 120, 912, _TR_SHORT),
+    ("tr-160-centre", "TikTok Sans", 160, 912, _TR_SHORT),
+    ("tr-120-mark", "TikTok Sans", 120, 646, _TR_SHORT),
+    ("tr-anybody-120-side", "Anybody", 120, 596.8, _TR_LONG_WORD),
+    ("tr-anybody-160-side", "Anybody", 160, 596.8, _TR_LONG_WORD),
+    ("en-78-stored", "Inter", 78, 726.4, _EN),
+    ("en-120-stored", "Inter", 120, 726.4, _EN),
+    ("en-anybody-78-stored", "Anybody", 78, 726.4, _EN),
+    ("en-montserrat-96-centre", "Montserrat Bold", 96, 912, _EN),
+    ("en-78-landscape", "TikTok Sans", 78, 1627.6, _EN),
+    ("en-short-78", "Inter", 78, 726.4, _EN_SHORT),
+    ("token-96-narrow", "Montserrat Bold", 96, 400, _TOKEN),
+]
+
+
+def _width_fn(family: str, text: str) -> tuple[Callable[[str, float], float], str]:
+    """One-row widths in the caption's face, exactly as `_fit_single_line_cues` measures them."""
+    from app.pipeline import text_overlay_skia as cloud
+    from app.pipeline.phone_captions import _caption_font
+
+    overlay = {"font_family": family, "text": text}
+    resolution = cloud._resolve_typeface_for_overlay(overlay)
+    shaped = cloud._auto_shape(resolution.typeface, text, False)
+    cache: dict[tuple[str, float], float] = {}
+
+    def width(part: str, size: float) -> float:
+        key = (part, size)
+        if key not in cache:
+            font = _caption_font(resolution.typeface, size)
+            cache[key] = cloud._measure_line(
+                font, part, cloud._overlay_letter_spacing_px(overlay, size), shape_text=shaped
+            )
+        return cache[key]
+
+    return width, Path(resolution.file).name
+
+
+def _pieces(family: str, size: float, limit: float, text: str) -> list[dict[str, Any]]:
+    from app.pipeline.phone_captions import single_line_pieces
+
+    width, _file = _width_fn(family, text)
+    return [
+        {"text": p.text, "size_px": p.size, "start": list(p.start), "end": list(p.end)}
+        for p in single_line_pieces(text.split(), size=size, limit=limit, width=width)
+    ]
+
+
+def _old_rule(family: str, size: float, limit: float, text: str) -> list[dict[str, Any]]:
+    """The rule before KRI-1778 (KRI-1570): group at min(size, 44 px), then shrink the whole cue."""
+    width, _file = _width_fn(family, text)
+    words = text.split()
+    floor = min(size, 44.0)
+    groups: list[list[str]] = []
+    current: list[str] = []
+    if width(text, floor) <= limit:
+        groups = [words]
+    else:
+        for word in words:
+            if current and width(" ".join([*current, word]), floor) > limit:
+                groups.append(current)
+                current = []
+            current.append(word)
+        groups.append(current)
+    shrunk = size
+    widest = max(width(" ".join(g), shrunk) for g in groups)
+    while shrunk > 24 and widest > limit:
+        shrunk = max(24, min(shrunk - 1, math.floor(shrunk * limit / widest)))
+        widest = max(width(" ".join(g), shrunk) for g in groups)
+    return [{"text": " ".join(g), "size_px": shrunk} for g in groups]
+
+
+def _defects(
+    family: str, size: float, limit: float, text: str, pieces: list[dict[str, Any]]
+) -> list[str]:
+    """What is wrong with ``pieces`` as the one-row display of ``text`` (empty: nothing)."""
+    width, _file = _width_fn(family, text)
+    defects = []
+    if " ".join(p["text"] for p in pieces).split() != text.split() and "".join(
+        p["text"] for p in pieces
+    ).replace(" ", "") != text.replace(" ", ""):
+        defects.append("words changed")
+    for piece in pieces:
+        if width(piece["text"], piece["size_px"]) > limit + 0.01:
+            defects.append(f"wider than the box: {piece['text']!r}")
+        alone_too_wide = " " not in piece["text"] and width(piece["text"], size) > limit
+        if not alone_too_wide and piece["size_px"] != size:
+            defects.append(f"drawn below the chosen size: {piece['text']!r} at {piece['size_px']}")
+        if piece["size_px"] < min(size, 24):
+            defects.append(f"below 24 px: {piece['text']!r}")
+    return defects
+
+
+def _variant(case: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "caption_editor_style": case["caption_editor_style"],
+        "voiceover_caption_font": case["font_family"],
+        "caption_size_px": case["size_px"],
+    }
+
+
+def _timed_cue(text: str, start: float, step: float) -> dict[str, Any]:
+    words = text.split()
+    return {
+        "text": text,
+        "start_s": start,
+        "end_s": start + step * len(words),
+        "words": [
+            {"text": w, "start_s": start + i * step, "end_s": start + (i + 0.8) * step}
+            for i, w in enumerate(words)
+        ],
+    }
+
+
+_CANVASES = {"portrait": (1080, 1920), "landscape": (1920, 1080), "square": (1080, 1080)}
+
+
+def _document_cases() -> list[dict[str, Any]]:
+    from app.pipeline.phone_captions import CaptionGuides
+
+    cases = []
+    # Height 0.55 keeps every canvas's line clear of the Kria mark; 0.78 sits level with it on a
+    # portrait canvas, where the box narrows to clear the mark (the low default spot).
+    for orientation, family, size, alignment, width_frac, x, y in [
+        ("portrait", "TikTok Sans", 78, "center", 0.85, None, 0.78),
+        ("portrait", "TikTok Sans", 120, "center", 0.85, None, 0.55),
+        ("portrait", "Anybody", 120, "left", 0.68, None, 0.55),
+        ("portrait", "Inter", 160, "right", 0.68, None, 0.55),
+        ("landscape", "TikTok Sans", 120, "center", 0.85, None, 0.55),
+        ("square", "Montserrat Bold", 96, "left", 0.68, None, 0.55),
+        # Dragged right of centre: the box keeps inside the frame (2 x (0.97 - 0.8) of the width).
+        ("portrait", "TikTok Sans", 96, "center", 0.85, 0.8, 0.55),
+    ]:
+        style = {
+            "alignment": alignment,
+            "position_x_frac": CaptionGuides.x_for(alignment) if x is None else x,
+            "position_y_frac": y,
+            "max_width_frac": width_frac,
+        }
+        name = f"{orientation}-{family.split()[0].lower()}-{size}-{alignment}"
+        name += "-by-the-mark" if y == 0.78 else ""
+        cases.append(
+            {
+                "name": name + ("" if x is None else "-dragged"),
+                "orientation": orientation,
+                "canvas": {"width": _CANVASES[orientation][0], "height": _CANVASES[orientation][1]},
+                "font_family": family,
+                "size_px": size,
+                "caption_editor_style": style,
+                "cues": [
+                    _timed_cue(_TR_SHORT, 0.0, 0.5),
+                    _timed_cue(_EN, 3.0, 0.4),
+                    _timed_cue(_TR_LONG_WORD, 9.0, 0.5),
+                    {"text": _EN_SHORT, "start_s": 13.0, "end_s": 15.0},
+                ],
+            }
+        )
+    return cases
+
+
+def _new_build() -> tuple[int, tuple[str, ...]]:
+    from app.services.client_protocol import CAPTION_PIECES_FEATURE, CAPTION_PIECES_PROTOCOL
+
+    return CAPTION_PIECES_PROTOCOL, (CAPTION_PIECES_FEATURE,)
+
+
+def _old_build() -> tuple[int, tuple[str, ...]]:
+    protocol, features = _new_build()
+    return protocol - 1, features
+
+
+def _compiled_layers(
+    case: dict[str, Any], build: tuple[int | None, tuple[str, ...]] | None = None
+) -> list[Any]:
+    """The caption layers saved for ``case``, for the app build ``build`` (default: one that
+    previews one-row pieces; ``None`` protocol: no build)."""
+    from app.pipeline.phone_captions import (
+        caption_look_from_variant,
+        caption_preview_build,
+        compile_caption_layers,
+    )
+
+    protocol, features = build if build is not None else _new_build()
+    with caption_preview_build(protocol, features):
+        return compile_caption_layers(
+            case["cues"],
+            canvas_width=case["canvas"]["width"],
+            canvas_height=case["canvas"]["height"],
+            style="sentence",
+            look=caption_look_from_variant(_variant(case)),
+            single_line=True,
+        )
+
+
+def _layer_summary(layer: Any) -> dict[str, Any]:
+    return {
+        "id": layer.id,
+        "text": " ".join(run.text for run in layer.runs),
+        "rows": len({round(run.baseline_y, 2) for run in layer.runs}),
+        "size_px": layer.runs[0].font_size,
+        "start_s": round(layer.start, 4),
+        "end_s": round(layer.end, 4),
+    }
+
+
+def build_fixture() -> dict[str, Any]:
+    pieces = []
+    for name, family, size, limit, text in _PIECE_CASES:
+        _width, font_file = _width_fn(family, text)
+        pieces.append(
+            {
+                "name": name,
+                "font_family": family,
+                "font_file": font_file,
+                "size_px": size,
+                "limit_px": limit,
+                "text": text,
+                "pieces": _pieces(family, size, limit, text),
+            }
+        )
+    documents = [
+        {
+            **case,
+            "layers": [_layer_summary(layer) for layer in _compiled_layers(case)],
+            "kri1570_layers": [
+                _layer_summary(layer) for layer in _compiled_layers(case, _old_build())
+            ],
+        }
+        for case in _document_cases()
+    ]
+    return {
+        "about": (
+            "KRI-1778: one-row Talking captions as the server splits them. Generated by "
+            "src/apps/api/tests/pipeline/test_caption_single_line_fit.py; do not edit by hand."
+        ),
+        "generated_on": sys.platform,
+        "minimum_size_px": 24,
+        "pieces": pieces,
+        "documents": documents,
+    }
+
+
+@pytest.fixture(scope="module")
+def fresh() -> dict[str, Any]:
+    return json.loads(json.dumps(build_fixture()))
+
+
+@pytest.mark.parametrize("case", _PIECE_CASES, ids=[case[0] for case in _PIECE_CASES])
+def test_every_piece_stays_on_one_row_at_the_chosen_size(case) -> None:
+    """(1)-(5), (8): each piece fits the box, keeps the size, and no word is lost."""
+    _name, family, size, limit, text = case
+    pieces = _pieces(family, size, limit, text)
+    assert _defects(family, size, limit, text, pieces) == []
+    # The places run from the first word to past the last, with no gap or overlap.
+    assert pieces[0]["start"] == [0, 0.0]
+    assert pieces[-1]["end"] == [len(text.split()), 0.0]
+    assert all(a["end"] == b["start"] for a, b in zip(pieces, pieces[1:], strict=False))
+
+
+def test_the_old_shrinking_rule_is_rejected() -> None:
+    """Negative control for (2)/(3): the KRI-1570 rule fits "İstanbul'daki yeni oyuncuyla
+    ilgileniyor." at 120 px in the default box by shrinking the whole line; the defect check
+    must catch that, and the new rule must not do it."""
+    args = ("TikTok Sans", 120, 646, _TR_SHORT)
+    old = _old_rule(*args)
+    assert old[0]["size_px"] < 120
+    assert any("below the chosen size" in d for d in _defects(*args, old))
+    # A cue drawn whole at the chosen size (no split) is caught as wider than the box.
+    whole = [{"text": _TR_SHORT, "size_px": 120}]
+    assert any("wider than the box" in d for d in _defects(*args, whole))
+    assert _defects(*args, _pieces(*args)) == []
+
+
+def test_pieces_reflow_when_font_size_or_box_width_change() -> None:
+    """(4): a different look gives a different split, and each split still fits."""
+    splits = {
+        name: [p["text"] for p in _pieces(family, size, limit, text)]
+        for name, family, size, limit, text in _PIECE_CASES
+        if text == _TR_SHORT
+    }
+    assert 1 < len(splits["tr-78-centre"]) < len(splits["tr-120-centre"])
+    assert len(splits["tr-120-centre"]) < len(splits["tr-160-centre"])
+    assert len(splits["tr-120-mark"]) > len(splits["tr-120-centre"])
+    # A Turkish word with a suffix stays whole when it fits.
+    assert "İstanbul'daki" in [w for piece in splits["tr-160-centre"] for w in piece.split()]
+    english = {
+        name: [p["text"] for p in _pieces(family, size, limit, text)]
+        for name, family, size, limit, text in _PIECE_CASES
+        if text == _EN
+    }
+    # Same box: another size, or another font at the same size, splits the cue differently.
+    assert len(english["en-120-stored"]) > len(english["en-78-stored"])
+    assert english["en-anybody-78-stored"] != english["en-78-stored"]
+    assert len(english["en-78-landscape"]) < len(english["en-78-stored"])
+
+
+def test_only_the_too_wide_word_is_drawn_smaller() -> None:
+    """(8): at 160 px in the centre box only "İstanbul'daki" is too wide on its own: it shrinks
+    alone and its neighbours keep 160 px. In Anybody's very wide face at 160 px in the side box,
+    every word too wide on its own shrinks alone, never below 24 px. An unbreakable token is
+    split at 24 px, inside the box."""
+    pieces = _pieces("TikTok Sans", 160, 912, _TR_SHORT)
+    assert [p["text"] for p in pieces if p["size_px"] != 160] == ["İstanbul'daki"]
+    assert 24 <= pieces[0]["size_px"] < 160
+    width, _file = _width_fn("Anybody", _TR_LONG_WORD)
+    for piece in _pieces("Anybody", 160, 596.8, _TR_LONG_WORD):
+        if width(piece["text"], 160) > 596.8:
+            assert " " not in piece["text"] and 24 <= piece["size_px"] < 160, piece
+        else:
+            assert piece["size_px"] == 160, piece
+    token = _pieces("Montserrat Bold", 96, 400, _TOKEN)
+    assert len(token) > 1
+    assert "".join(p["text"] for p in token) == _TOKEN
+    assert all(p["size_px"] == 24 for p in token)
+    # The pieces of one split word share out that word by letters.
+    shares = [p["start"][1] for p in token]
+    assert shares[0] == 0 and shares == sorted(shares) and all(0 <= s < 1 for s in shares)
+
+
+@pytest.mark.parametrize("case", _document_cases(), ids=lambda case: case["name"])
+def test_saved_video_shows_every_cue_one_row_at_a_time(case: dict[str, Any]) -> None:
+    """(1), (3), (5), (6), (7), (9), (11) on the compiled recipe the phone renders."""
+    from app.pipeline import text_overlay_skia as cloud
+    from app.pipeline.phone_captions import _caption_font
+
+    layers = _compiled_layers(case)
+    width = case["canvas"]["width"]
+    size = case["size_px"]
+    for cue in case["cues"]:
+        mine = sorted(
+            (layer for layer in layers if cue["start_s"] <= layer.start < cue["end_s"]),
+            key=lambda layer: layer.start,
+        )
+        assert mine, (case["name"], cue["text"])
+        texts = [" ".join(run.text for run in layer.runs) for layer in mine]
+        assert " ".join(texts).split() == cue["text"].split() or "".join(texts).replace(
+            " ", ""
+        ) == cue["text"].replace(" ", "")
+        assert mine[0].start == pytest.approx(cue["start_s"])
+        assert mine[-1].end == pytest.approx(cue["end_s"])
+        assert all(a.end == pytest.approx(b.start) for a, b in zip(mine, mine[1:], strict=False))
+        spoken = {w["text"]: w["start_s"] for w in cue.get("words", [])}
+        for layer, text in zip(mine[1:], texts[1:], strict=True):
+            first = text.split()[0]
+            if first in spoken:  # a whole-word piece starts when its first word is spoken
+                assert layer.start == pytest.approx(spoken[first]), (case["name"], text)
+        for layer, text in zip(mine, texts, strict=True):
+            assert len({round(run.baseline_y, 2) for run in layer.runs}) == 1, (case["name"], text)
+            if " " in text:
+                assert layer.runs[0].font_size == size, (case["name"], text)
+            typeface = cloud._resolve_typeface_for_overlay(
+                {"font_family": case["font_family"], "text": cue["text"]}
+            ).typeface
+            for run in layer.runs:
+                drawn = cloud._measure_line(_caption_font(typeface, run.font_size), run.text)
+                assert -0.5 <= run.x and run.x + drawn <= width + 0.5, (case["name"], run.text)
+    # Pieces of a side-aligned cue share its guide edge.
+    alignment = case["caption_editor_style"]["alignment"]
+    if alignment == "left":
+        assert len({round(layer.runs[0].x, 1) for layer in layers}) == 1, case["name"]
+
+
+def test_fixture_matches_the_caption_compiler(fresh: dict[str, Any]) -> None:
+    """(10): the shared fixture the iPhone tests read is what this compiler draws."""
+    assert FIXTURE.exists(), "run this module as a script to generate the fixture"
+    shared = json.loads(FIXTURE.read_text())
+    assert shared["minimum_size_px"] == fresh["minimum_size_px"]
+    assert [c["name"] for c in shared["pieces"]] == [c["name"] for c in fresh["pieces"]]
+    assert [c["name"] for c in shared["documents"]] == [c["name"] for c in fresh["documents"]]
+    for old, new in zip(shared["documents"], fresh["documents"], strict=True):
+        for key in ("canvas", "font_family", "size_px", "caption_editor_style", "cues"):
+            assert old[key] == new[key], f"{old['name']}/{key} drifted; regenerate"
+    # Skia measures through CoreText on macOS and FreeType on Linux, which can move a split, so
+    # the exact pieces are pinned only on the platform that generated them.
+    if sys.platform == shared["generated_on"]:
+        assert shared["pieces"] == fresh["pieces"]
+        assert shared["documents"] == fresh["documents"]
+
+
+# --- The build gate (12)-(16) ------------------------------------------------------------------
+
+
+def _letters(layers: list[dict[str, Any]]) -> str:
+    return "".join(" ".join(layer["text"] for layer in layers).split())
+
+
+@pytest.mark.parametrize("case", _document_cases(), ids=lambda case: case["name"])
+def test_an_older_build_is_saved_todays_captions_unchanged(case: dict[str, Any]) -> None:
+    """(12), (13): a build before `CAPTION_PIECES_PROTOCOL`, a build of that number that does not
+    name `captionPieces` (another branch's), and no build at all are all saved the KRI-1570
+    layers, exactly as main drew them before this change (`kri1570_layers`, pinned on the
+    platform that generated the fixture; the words everywhere)."""
+    shared = json.loads(FIXTURE.read_text())
+    pinned = {doc["name"]: doc for doc in shared["documents"]}[case["name"]]["kri1570_layers"]
+    protocol, _features = _new_build()
+    for build in (_old_build(), (protocol, ("sceneSets",)), (None, ())):
+        got = [_layer_summary(layer) for layer in _compiled_layers(case, build)]
+        assert _letters(got) == _letters(pinned), (case["name"], build)
+        assert all(layer["rows"] == 1 for layer in got), (case["name"], build)
+        if sys.platform == shared["generated_on"]:
+            assert got == pinned, (case["name"], build)
+
+
+def test_the_two_rules_differ_on_these_edits() -> None:
+    """Negative control for (12)-(14): on most of these edits the KRI-1570 layers and the pieces
+    differ (the old rule shrinks a whole cue, the new one keeps the size), so a gate that always
+    picks one rule fails the test above or the saved-video test."""
+    cases = _document_cases()
+    differ = [
+        case["name"]
+        for case in cases
+        if [_layer_summary(x) for x in _compiled_layers(case)]
+        != [_layer_summary(x) for x in _compiled_layers(case, _old_build())]
+    ]
+    assert len(differ) >= len(cases) - 2, differ
+    # The old rule's signature: one shrunk size for the whole long English cue.
+    case = next(c for c in cases if c["name"] == "portrait-tiktok-120-center")
+    old = [x for x in _compiled_layers(case, _old_build()) if 3.0 <= x.start < 9.0]
+    new = [x for x in _compiled_layers(case) if 3.0 <= x.start < 9.0]
+    assert len({x.runs[0].font_size for x in old}) == 1 and old[0].runs[0].font_size < 120
+    assert all(x.runs[0].font_size == 120 for x in new if len(x.runs) > 1)
+
+
+def test_only_a_build_that_previews_pieces_gets_them() -> None:
+    """(12), (14), (16) as the request middleware records the calling build
+    (`X-Kria-Client-Protocol` / `X-Kria-Client-Features`), and a worker's bound build."""
+    from app.pipeline.phone_captions import caption_preview_build, one_row_caption_pieces
+    from app.services.client_protocol import (
+        clear_request_context,
+        set_client_features,
+        set_client_protocol,
+    )
+
+    protocol, (feature,) = _new_build()
+    assert one_row_caption_pieces() is False, "a worker acting for no build: KRI-1570"
+    for header_protocol, header_features, expected in [
+        (None, None, False),  # no app build (the web, a script)
+        (protocol - 1, feature, False),  # an older build
+        (protocol, "sceneSets,sceneAlpha", False),  # the same number from another branch
+        (protocol, f"sceneSets,{feature}", True),
+        (protocol + 7, feature, True),
+    ]:
+        set_client_protocol(header_protocol)
+        set_client_features(header_features)
+        try:
+            assert one_row_caption_pieces() is expected, (header_protocol, header_features)
+            # A worker's bound build decides inside its block, and only there.
+            with caption_preview_build(protocol - 1, [feature]):
+                assert one_row_caption_pieces() is False
+            with caption_preview_build(protocol, [feature]):
+                assert one_row_caption_pieces() is True
+            assert one_row_caption_pieces() is expected
+        finally:
+            clear_request_context()
+    assert one_row_caption_pieces() is False, "one request's build must not reach the next"
+
+
+def test_a_talking_save_is_grouped_as_the_calling_build_previews_it(monkeypatch) -> None:
+    """(12)-(14) through the editor's Save (`prepare_editor_commit` -> the phone Talking recipe):
+    an older build is saved one shrunk size per cue, a build that previews pieces is saved
+    pieces at the chosen size."""
+    from app.services.client_protocol import (
+        clear_request_context,
+        set_client_features,
+        set_client_protocol,
+    )
+    from app.services.device_render import device_status
+    from tests.routes.test_phone_subtitled_editor_commit import phone_job, save
+
+    protocol, (feature,) = _new_build()
+    cue = {"text": _EN, "start_s": 0.0, "end_s": 6.0}
+    saved: dict[str, list[Any]] = {}
+    for name, header in {
+        "older": (protocol - 1, feature),
+        "same-number-other-branch": (protocol, "sceneSets"),
+        "pieces": (protocol, feature),
+    }.items():
+        job = phone_job(monkeypatch)
+        set_client_protocol(header[0])
+        set_client_features(header[1])
+        try:
+            save(job, caption_cues=[cue])
+        finally:
+            clear_request_context()
+        layers = device_status(job, "subtitled").request.recipe.text_layers
+        saved[name] = [x for x in layers if x.id.startswith("caption")]
+        texts = " ".join(" ".join(run.text for run in x.runs) for x in saved[name])
+        assert texts.split() == _EN.split(), name
+        assert all(len({round(r.baseline_y, 2) for r in x.runs}) == 1 for x in saved[name]), name
+    summary = {
+        name: [(" ".join(r.text for r in x.runs), x.runs[0].font_size) for x in layers]
+        for name, layers in saved.items()
+    }
+    assert summary["older"] == summary["same-number-other-branch"]
+    old_sizes = {size for _text, size in summary["older"]}
+    assert len(old_sizes) == 1, "KRI-1570: one size for the whole cue"
+    chosen = max(size for _text, size in summary["pieces"])
+    assert old_sizes.pop() < chosen, "the old rule shrinks the cue; the negative control"
+    assert all(size == chosen for text, size in summary["pieces"] if " " in text)
+    assert len(summary["pieces"]) > len(summary["older"])
+
+
+@pytest.mark.parametrize(
+    ("stamp", "expected"),
+    [
+        ({}, False),
+        ({"creator_client_protocol": "old", "creator_client_features": ["captionPieces"]}, False),
+        ({"creator_client_protocol": "new", "creator_client_features": ["sceneSets"]}, False),
+        ({"creator_client_protocol": "new", "creator_client_features": ["captionPieces"]}, True),
+    ],
+    ids=["unstamped", "older-build", "other-branch", "pieces-build"],
+)
+def test_the_first_talking_plan_is_grouped_for_the_approving_build(
+    monkeypatch, stamp: dict[str, Any], expected: bool
+) -> None:
+    """(15), (16): the phone Talking job runs for the build stamped on the Job when it was
+    approved (`creator_client_protocol` / `creator_client_features`), through the real dispatch."""
+    from app.pipeline.phone_captions import one_row_caption_pieces
+    from app.tasks import generative_build as gb
+    from tests.tasks.test_route_shadow_dispatch import _phone
+
+    protocol, _features = _new_build()
+    numbers = {"old": protocol - 1, "new": protocol}
+    harness = _phone(monkeypatch, edit_format="subtitled", clips=1)
+    harness.job.all_candidates.update(
+        {
+            key: numbers.get(value, value) if isinstance(value, str) else value
+            for key, value in stamp.items()
+        }
+    )
+    seen: list[bool] = []
+    monkeypatch.setattr(
+        gb, "_run_phone_subtitled_job", lambda *_a, **_k: seen.append(one_row_caption_pieces())
+    )
+    harness.run()
+    assert seen == [expected]
+    assert one_row_caption_pieces() is False
+
+
+def test_a_chat_edit_save_is_grouped_for_the_approving_build() -> None:
+    """(15): a chat edit is saved by the approval worker (`_claim_approval_dispatch`), which has
+    no request: its `prepare_editor_commit` runs inside `caption_preview_build` bound to the build
+    recorded on the approval. (The approval runs themselves are Postgres tests, run in CI.)"""
+    import ast
+    import inspect
+    import textwrap
+
+    from app.tasks import kria_runtime
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(kria_runtime._claim_approval_dispatch)))
+
+    def named(node: ast.AST, name: str) -> bool:
+        return isinstance(node, ast.Call) and getattr(node.func, "id", None) == name
+
+    saves = [node for node in ast.walk(tree) if named(node, "prepare_editor_commit")]
+    bound = [
+        item.context_expr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.With)
+        for item in node.items
+        if named(item.context_expr, "caption_preview_build")
+    ]
+    assert saves and bound
+    inside = {
+        id(node)
+        for block in ast.walk(tree)
+        if isinstance(block, ast.With)
+        and any(named(item.context_expr, "caption_preview_build") for item in block.items)
+        for node in ast.walk(block)
+    }
+    assert all(id(call) in inside for call in saves)
+    source = ast.unparse(bound[0])
+    assert "APPROVAL_CLIENT_PROTOCOL_FIELD" in source and "APPROVAL_CLIENT_FEATURES_FIELD" in source
+
+
+if __name__ == "__main__":  # pragma: no cover - regeneration entry point
+    for key, value in {
+        "STORAGE_BUCKET": "nova-test",
+        "STORAGE_PROVIDER": "gcs",
+        "DATABASE_URL": "postgresql://postgres:postgres@localhost:5432/nova_test",
+    }.items():
+        os.environ.setdefault(key, value)
+    FIXTURE.write_text(json.dumps(build_fixture(), indent=2, ensure_ascii=False) + "\n")
+    print(f"wrote {FIXTURE}")

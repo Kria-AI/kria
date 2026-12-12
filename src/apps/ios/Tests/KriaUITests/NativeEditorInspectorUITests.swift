@@ -2270,14 +2270,13 @@ final class NativeEditorInspectorUITests: XCTestCase {
                        "Fallback video is playback-only; canvas objects cannot be selected or manipulated")
     }
 
-    /// KRI-281: a permanent failure (no video track) rebuilds identically, so Try again must not loop.
-    func testPermanentSourceFailureHidesTryAgain() {
+    func testMissingVideoTrackOffersRecovery() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-source-failure-permanent"]
         app.launch()
 
-        XCTAssertTrue(app.staticTexts["Showing your last finished video"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["native-editor-retry-source-preview"].exists)
+        XCTAssertTrue(app.buttons["native-editor-retry-source-preview"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["native-editor-retry-source-preview"].isHittable)
     }
 
     /// KRI-211: a project made on another device has no originals here. Retry cannot fix that, so
@@ -3104,7 +3103,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         for (edge, destination) in [("right", CGVector(dx: 0.92, dy: 0.28)),
                                     ("left", CGVector(dx: 0.08, dy: 0.28)),
                                     ("top", CGVector(dx: 0.5, dy: 0.08)),
-                                    ("bottom", CGVector(dx: 0.5, dy: 0.78))] {
+                                    ("bottom", CGVector(dx: 0.5, dy: 0.94))] {
             let boundaryStart = preview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.28))
             let boundaryEnd = preview.coordinate(withNormalizedOffset: destination)
             boundaryStart.press(forDuration: 0.1, thenDragTo: boundaryEnd, withVelocity: 100, thenHoldForDuration: 0.1)

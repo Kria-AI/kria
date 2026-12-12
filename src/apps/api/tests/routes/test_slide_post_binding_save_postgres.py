@@ -136,7 +136,7 @@ class _ParsedOps:
 @pytest.fixture
 def agent(monkeypatch: pytest.MonkeyPatch) -> type[_ParsedOps]:
     monkeypatch.setattr("app.agents._model_client.default_client", lambda: object())
-    monkeypatch.setattr(chat_svc, "EditCopilotAgent", _ParsedOps)
+    monkeypatch.setattr(chat_svc, "chat_agent", lambda client, draft: _ParsedOps(client))
     return _ParsedOps
 
 

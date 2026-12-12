@@ -851,235 +851,8 @@ enum CaptionGuides {
                     srgbBlend: srgbBlend))
             }
         }
-        if !document.captionCues.isEmpty && document.captionMeta["enabled"] != .bool(false) {
-            let meta = document.captionMeta
-            let talkingCaptionFrame = document.editFormat == "subtitled" || deviceCaptions
-            let captionFont = Self.captionFont
-            let family = meta["font"]?.stringValue ?? Self.defaultCaptionFont
-            // KRI-1192: like the cloud's `glyph_safe_overlays`, each requested family draws in ONE face that covers
-            // the union of its cues' texts (`NativeGlyphFallback`: Greek, Cyrillic, Hangul and Arabic go to a
-            // covering script face), so no letter borrows a system face and the face never flips cue by cue.
-            var cueTexts: [String: [String]] = [:]
-            for cue in document.captionCues where !cue.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                cueTexts[cue.raw["font_family"]?.stringValue ?? family, default: []].append(cue.text)
-            }
-            let captionFaces = cueTexts.reduce(into: [String: String]()) { faces, entry in
-                faces[entry.key] = glyphFallback.family(entry.key, for: entry.value.joined(separator: " "))
-            }
-            let defaultFace = captionFaces[family] ?? family
-            let font = try resolveFont(captionFont[defaultFace] ?? defaultFace)
-            let fontID = try registerFont(font)
-            let wordStyle = meta["style"]?.stringValue == "word"
-            let appearance = meta["appearance"]?.objectValue ?? [:]
-            let explicitHighlight = appearance["highlight_spoken_word"]?.boolValue
-            let captionAlignment = AuthoredTextLayout.Alignment(rawValue: appearance["alignment"]?.stringValue ?? "center") ?? .center
-            let captionX = appearance["position_x_frac"]?.numberValue ?? CaptionGuides.x(for: captionAlignment.rawValue)
-            let defaultCaptionStyle = AuthoredTextLayout.Style(fontAssetID: fontID, size: meta["size_px"]?.numberValue ?? 78,
-                widthFraction: CaptionGuides.widthFraction(stored: appearance["max_width_frac"]?.numberValue, alignment: captionAlignment.rawValue), xFraction: captionX, yFraction: appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? (talkingCaptionFrame ? 0.82 : 1740.0 / 1920),
-                alignment: captionAlignment,
-                color: try ink(meta["color"], fallback: "#FFFFFF"), stroke: try ink(appearance["stroke_color"], fallback: "#000000"), strokeWidth: meta["stroke_width"]?.numberValue ?? 4,
-                shadows: meta["shadow_enabled"] == .bool(false) ? [] : [TextBlurLayer(color: try ink(appearance["shadow_color"], fallback: "#000000", alpha: appearance["shadow_opacity"]?.numberValue ?? 0.5), sigma: 0, dx: 1, dy: 1)],
-                bottomAligned: appearance["position_y_frac"] == nil, fontVariations: fontInstances[defaultFace] ?? [:])
-            // KRI-1007: a cue's own phases win over the all-captions default (`phone_captions.compile_caption_layers`).
-            let defaultCaptionPhases = Self.captionPhases(meta["animation_phases"])
-            var previousWordEnd = 0.0
-            let shape = meta["shape"]?.objectValue ?? [:]
-            let shapeBox: String? = {
-                guard let hex = shape["box"]?.stringValue, hex.count == 7, hex.first == "#",
-                      UInt32(hex.dropFirst(), radix: 16) != nil else { return nil }
-                return hex
-            }()
-            let shapeDim = shapeBox == nil && shape["dim"]?.boolValue == true
-            // KRI-202: two caption_cues rows can reach the client already
-            // overlapping in time (the cloud's own de-overlap guard,
-            // `phone_captions._prepare_cues`, runs on a compiled copy the
-            // native editor's live document never passes through). Burning
-            // both unclamped stacks two caption rows on the same frame.
-            // Clamp each rendered cue's end to the next rendered cue's start,
-            // mirroring that cloud guard, before compiling any layer below.
-            let renderedCues = document.captionCues
-                .filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                .sorted { $0.startS == $1.startS ? $0.id < $1.id : $0.startS < $1.startS }
-            var clampedCueEnd: [String: Double] = [:]
-            for index in renderedCues.indices {
-                clampedCueEnd[renderedCues[index].id] = index + 1 < renderedCues.count
-                    ? min(renderedCues[index].endS, renderedCues[index + 1].startS)
-                    : renderedCues[index].endS
-            }
-            // KRI-1501: the translated-line track, drawn under (or over) each cue that has a `translation`.
-            // Drawn only where the server offers the track for this build (`editor_capabilities.caption_translation`):
-            // with its gate closed the server compiles no translated line, so neither does the preview.
-            let translationTrack = document.capabilities["caption_translation"]?.languages == nil ? nil
-                : document.captionTranslation.flatMap { $0.enabled ? $0 : nil }
-            let holds: [String: Double] = wordStyle || explicitHighlight == true || translationTrack != nil
-                ? [:] : Self.scatteredCaptionEnds(renderedCues, overrides: appearance["line_overrides"]?.objectValue ?? [:]) { cue, size in
-                    guard captionAlignment == .center, cue.raw["font_family"]?.stringValue == nil,
-                          let width = try? AuthoredTextLayout.lineWidth(cue.text, style: defaultCaptionStyle, fontURL: font, size: size)
-                    else { return nil }
-                    let stroke = cue.raw["stroke_width"]?.numberValue ?? defaultCaptionStyle.strokeWidth
-                    return (width / 2 + stroke + 1) / Double(canvas.width)
-                }
-            var translationFaces: [String: String] = [:]
-            if let translationTrack {
-                var texts: [String: [String]] = [:]
-                for cue in document.captionCues {
-                    guard let line = cue.translation else { continue }
-                    texts[translationTrack.font ?? cue.raw["font_family"]?.stringValue ?? family, default: []].append(line)
-                }
-                translationFaces = texts.reduce(into: [String: String]()) { faces, entry in
-                    faces[entry.key] = glyphFallback.family(entry.key, for: entry.value.joined(separator: " "))
-                }
-            }
-            for cue in document.captionCues where !cue.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let own = appearance["line_overrides"]?.objectValue?[cue.id]?.objectValue ?? [:]
-                var captionStyle = defaultCaptionStyle
-                let requested = cue.raw["font_family"]?.stringValue ?? family
-                let cueFamily = captionFaces[requested] ?? requested
-                let font = try resolveFont(captionFont[cueFamily] ?? cueFamily)
-                captionStyle.fontAssetID = try registerFont(font)
-                captionStyle.fontVariations = fontInstances[cueFamily] ?? [:]
-                if let size = cue.raw["size_px"]?.numberValue { captionStyle.size = size }
-                if let color = cue.raw["text_color"] { captionStyle.color = try ink(color, fallback: "#FFFFFF") }
-                if let width = cue.raw["stroke_width"]?.numberValue { captionStyle.strokeWidth = width }
-                if let enabled = cue.raw["shadow_enabled"]?.boolValue {
-                    captionStyle.shadows = enabled ? [TextBlurLayer(color: try ink(appearance["shadow_color"], fallback: "#000000", alpha: appearance["shadow_opacity"]?.numberValue ?? 0.5), sigma: 0, dx: 1, dy: 1)] : []
-                }
-                if let size = own["size_px"]?.numberValue { captionStyle.size = size }
-                if let x = own["position_x_frac"]?.numberValue { captionStyle.xFraction = x }
-                if let y = own["position_y_frac"]?.numberValue { captionStyle.yFraction = y; captionStyle.bottomAligned = false }
-                guard let item = items.first(where: { $0.kind == .captionCue && $0.id == cue.id }),
-                      item.start.isFinite, item.end.isFinite else {
-                    throw RecipeError.invalidTimeline
-                }
-                if item.start >= total { continue }
-                guard item.end > item.start else { throw RecipeError.invalidTimeline }
-                let fullCueEnd = min(item.end, clampedCueEnd[cue.id] ?? item.end)
-                if fullCueEnd <= item.start { continue }
-                // KRI-1344: `hidden_spans` (seconds from the cue's own start) are the parts of the line's time it
-                // is not drawn: generation hides a line over a text-dense full-screen picture, and the editor keeps
-                // it hidden there. One layer per visible part; a line without spans is one part, exactly as before.
-                let captionSpans = Self.visibleCaptionSpans(cue.raw["hidden_spans"], cueStart: cue.startS,
-                                                            cueEnd: cue.endS, start: item.start, end: fullCueEnd)
-                let spanCut = captionSpans.count != 1 || captionSpans.first.map { $0.0 != item.start || $0.1 != fullCueEnd } ?? true
-                let cueWordFloor = previousWordEnd
-                let spokenLayerStart = text.count
-                let parts = document.editFormat != "subtitled" || (wordStyle && explicitHighlight != nil)
-                    ? [CaptionPart(cue: cue, start: item.start, end: fullCueEnd, style: captionStyle)]
-                    : try Self.captionParts(cue, start: item.start, end: fullCueEnd, style: captionStyle, font: font, canvas: canvas)
-                for (spanIndex, captionSpan) in captionSpans.enumerated() {
-                    // Each visible part times its words from the same floor (the previous line's last word); the
-                    // part's own start then holds back the words before it.
-                    if spanCut { previousWordEnd = cueWordFloor }
-                    for (partIndex, part) in parts.enumerated() {
-                        let spanStart = max(captionSpan.0, part.start)
-                        let spokenEnd = min(captionSpan.1, part.end)
-                        let cueEnd = spanCut || parts.count != 1 ? spokenEnd : min(total, holds[cue.id] ?? spokenEnd)
-                        if cueEnd <= spanStart { continue }
-                        let cue = part.cue
-                        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: cue.id), start: part.start, end: part.end)
-                        let fullCueEnd = part.end
-                        var captionStyle = part.style
-                        let ordinal = spanIndex * parts.count + partIndex
-                        let layerID = "caption-" + cue.id + (ordinal == 0 ? "" : "-\(ordinal)")
-                        func continuationPhases(_ value: TextAnimationPhases?) -> TextAnimationPhases? {
-                            guard var value else { return nil }
-                            if partIndex > 0 { value.entrance = .none }
-                            if partIndex + 1 < parts.count { value.exit = .none }
-                            return value
-                        }
-                        let phases = continuationPhases(Self.captionPhases(cue.raw["animation_phases"]) ?? defaultCaptionPhases)
-                        // Qendresa item 12: `caption_meta.shape` is the creator's typed caption shape. A box draws each
-                        // 1-2-word cue as one static layer on a rounded box; a karaoke layer would paint the box per word.
-                        if let boxHex = shapeBox {
-                            captionStyle.background = try ink(.string(boxHex), fallback: boxHex)
-                            captionStyle.backgroundPaddingX = Self.captionBoxPadXEm * captionStyle.size
-                            captionStyle.backgroundPaddingY = Self.captionBoxPadYEm * captionStyle.size
-                            captionStyle.backgroundRadius = Self.captionBoxRadiusEm * captionStyle.size
-                        }
-                        // `dim`: only the spoken word takes the highlight; the rest is the caption colour dimmed. The
-                        // creator's own "highlight spoken word" choice wins, so this applies only while it is unset.
-                        var dimmedStyle = captionStyle
-                        if shapeDim, explicitHighlight == nil {
-                            let base = captionStyle.color
-                            dimmedStyle.color = TextInk(red: base.red * Self.captionDimFactor, green: base.green * Self.captionDimFactor,
-                                                        blue: base.blue * Self.captionDimFactor, alpha: base.alpha)
-                        }
-                        if shapeBox == nil && (wordStyle || explicitHighlight == true) {
-                            let tokens = cue.text.split(whereSeparator: \.isWhitespace).map(String.init)
-                            let wordValues: [JSONValue]
-                            if case .array(let values) = cue.raw["words"] { wordValues = values } else { wordValues = [] }
-                            let stored = wordValues.compactMap { $0.objectValue }
-                            let matches = stored.map { $0["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" } == tokens
-                            var windows: [(Double, Double)] = []
-                            let scale = (fullCueEnd - item.start) / max(0.01, cue.endS - cue.startS)
-                            var synthesizedEnd = 0.0
-                            for index in tokens.indices {
-                                if matches, let begin = stored[index]["start_s"]?.numberValue, let end = stored[index]["end_s"]?.numberValue {
-                                    windows.append((item.start + (begin - cue.startS) * scale, item.start + (end - cue.startS) * scale))
-                                } else {
-                                    let next = max(Double(index + 1) * (fullCueEnd - item.start) / Double(tokens.count), synthesizedEnd + 0.05)
-                                    windows.append((item.start + synthesizedEnd, item.start + next))
-                                    synthesizedEnd = next
-                                }
-                            }
-                            var starts: [Double] = []
-                            for index in windows.indices {
-                                let start = max(0, spanCut ? spanStart : 0, windows[index].0, previousWordEnd)
-                                let next = index + 1 < windows.count ? windows[index + 1].0 : windows[index].1
-                                previousWordEnd = max(start + 0.01, next)
-                                starts.append(start)
-                            }
-                            guard let first = starts.first, first < total else { continue }
-                            // `Display: Word` with an explicit highlight setting shows ONE WORD AT A TIME. It is one layer per
-                            // cue (`KaraokeContent.singleWord`), not one per word, so a long talk stays far under the engine's
-                            // text-layer cap and the preview builds quickly. KRI-1777: it never falls back to the full line;
-                            // a word too wide for the box is fitted on its own (`compileSingleWords`).
-                            if wordStyle, let highlighted = explicitHighlight {
-                                let layerEnd = min(total, min(cueEnd, previousWordEnd))
-                                if layerEnd <= first { continue }
-                                let singles = try AuthoredTextLayout.compileSingleWords(id: layerID, text: cue.text,
-                                    start: first, end: layerEnd, starts: starts.map { $0 - first },
-                                    highlight: highlighted ? try ink(meta["highlight_color"], fallback: "#C5F82A") : captionStyle.color,
-                                    style: captionStyle, fontURL: font, canvas: canvas)
-                                // A word-highlight line keeps its sweep; the phases move the whole line.
-                                text.append(contentsOf: singles.map { Self.layer($0, phases: phases) })
-                                continue
-                            }
-                            text.append(Self.layer(try AuthoredTextLayout.compileHighlightedWords(id: layerID, text: cue.text,
-                                start: first, end: min(total, spanCut ? cueEnd : .infinity, explicitHighlight == nil ? previousWordEnd : min(cueEnd, previousWordEnd)), starts: starts.map { $0 - first },
-                                highlight: explicitHighlight == false ? captionStyle.color : try ink(meta["highlight_color"], fallback: "#C5F82A"),
-                                style: dimmedStyle, fontURL: font, canvas: canvas), phases: phases))
-                        } else if let phases {
-                            text.append(try AuthoredTextLayout.compile(id: layerID, text: cue.text,
-                                start: spanStart, end: cueEnd, style: captionStyle, fontURL: font, canvas: canvas, phases: phases))
-                        } else {
-                            let captionPhases = try continuationPhases(appearance["animation_phases"].map {
-                                try JSONDecoder().decode(TextAnimationPhases.self, from: JSONEncoder().encode($0)).canonical
-                            })
-                            let layout = try AuthoredTextLayout.compile(id: layerID, text: cue.text,
-                                start: spanStart, end: cueEnd, style: captionStyle, fontURL: font, canvas: canvas, phases: captionPhases)
-                            if captionPhases != nil { text.append(layout); continue }
-                            text.append(PortableTextLayer(id: layout.id, start: layout.start, end: layout.end,
-                                anchorX: layout.anchorX, anchorY: layout.anchorY, rotationDegrees: 0, runs: layout.runs,
-                                effect: partIndex == 0 && (appearance["position_y_frac"] != nil || talkingCaptionFrame) ? .fadeIn : .none, background: layout.background))
-                        }
-                    }
-                }
-                if let translationTrack, let line = cue.translation, text.count > spokenLayerStart {
-                    let requested = translationTrack.font ?? cue.raw["font_family"]?.stringValue ?? family
-                    let face = translationFaces[requested] ?? requested
-                    let translationFont = try resolveFont(captionFont[face] ?? face)
-                    // The server twin animates a translated line with the cue's (or the all-captions) phases, else a
-                    // plain fade-in (`phone_captions._translation_layer`).
-                    let phases = Self.captionPhases(cue.raw["animation_phases"]) ?? defaultCaptionPhases
-                    text.append(contentsOf: try translationLayers(
-                        cueID: cue.id, index: renderedCues.firstIndex { $0.id == cue.id } ?? 0, line: line, track: translationTrack,
-                        spoken: Array(text[spokenLayerStart...]), spokenFont: font, spokenStyle: captionStyle, font: translationFont,
-                        fontID: try registerFont(translationFont), fontVariations: fontInstances[face] ?? [:],
-                        spans: captionSpans, canvas: canvas, phases: phases))
-                }
-            }
-        }
+        text += try captionLayers(document: document, items: items, total: total, canvas: canvas,
+                                  deviceCaptions: deviceCaptions, registerFont: registerFont)
         var visualFills: [VisualCanvasFill] = []
         var muteWindows: [AudioMuteWindow] = []
         let structured = document.visualBlocks.filter { $0.kind != "media" }
@@ -1279,6 +1052,258 @@ enum CaptionGuides {
         (recipe.colorMoments, recipe.endFade) = Self.colorMoments(colorMomentLane, duration: TimelineMath.totalDuration(of: recipe))
         try recipe.validate()
         return NativeEditorRenderProgram(recipe: recipe, assetURLs: urls)
+    }
+
+    @concurrent
+    func previewCaptionLayers(document: EditorDocument, items: [NativeEditorTimelineItem], total: Double,
+                              snapshot: LivePreviewExportSnapshot, deviceCaptions: Bool, at time: Double? = nil) async throws -> [PortableTextLayer] {
+        try captionLayers(document: document, items: items, total: total, canvas: snapshot.recipe.canvas,
+                          deviceCaptions: deviceCaptions, at: time) { url in
+            let id = "font-" + url.lastPathComponent
+            guard snapshot.assetURLs[id] == url else { throw NativeEditorRenderError.missingFont(id) }
+            return id
+        }
+    }
+
+    nonisolated func captionLayers(document: EditorDocument, items: [NativeEditorTimelineItem], total: Double,
+                       canvas: Canvas, deviceCaptions: Bool, at time: Double? = nil, registerFont: (URL) throws -> String) throws -> [PortableTextLayer] {
+        var text: [PortableTextLayer] = []
+        if !document.captionCues.isEmpty && document.captionMeta["enabled"] != .bool(false) {
+            let meta = document.captionMeta
+            let talkingCaptionFrame = document.editFormat == "subtitled" || deviceCaptions
+            let captionFont = Self.captionFont
+            let family = meta["font"]?.stringValue ?? Self.defaultCaptionFont
+            // KRI-1192: like the cloud's `glyph_safe_overlays`, each requested family draws in ONE face that covers
+            // the union of its cues' texts (`NativeGlyphFallback`: Greek, Cyrillic, Hangul and Arabic go to a
+            // covering script face), so no letter borrows a system face and the face never flips cue by cue.
+            var cueTexts: [String: [String]] = [:]
+            for cue in document.captionCues where !cue.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                cueTexts[cue.raw["font_family"]?.stringValue ?? family, default: []].append(cue.text)
+            }
+            let captionFaces = cueTexts.reduce(into: [String: String]()) { faces, entry in
+                faces[entry.key] = glyphFallback.family(entry.key, for: entry.value.joined(separator: " "))
+            }
+            let defaultFace = captionFaces[family] ?? family
+            let font = try resolveFont(captionFont[defaultFace] ?? defaultFace)
+            let fontID = try registerFont(font)
+            let wordStyle = meta["style"]?.stringValue == "word"
+            let appearance = meta["appearance"]?.objectValue ?? [:]
+            let mixedRhythm = appearance["rhythm"]?.stringValue.flatMap(CaptionDisplay.init(rawValue:))?.isMixed == true
+            let explicitHighlight = appearance["highlight_spoken_word"]?.boolValue
+            let captionAlignment = AuthoredTextLayout.Alignment(rawValue: appearance["alignment"]?.stringValue ?? "center") ?? .center
+            let captionX = appearance["position_x_frac"]?.numberValue ?? CaptionGuides.x(for: captionAlignment.rawValue)
+            var defaultCaptionStyle = AuthoredTextLayout.Style(fontAssetID: fontID, size: meta["size_px"]?.numberValue ?? 78,
+                widthFraction: CaptionGuides.widthFraction(stored: appearance["max_width_frac"]?.numberValue, alignment: captionAlignment.rawValue), xFraction: captionX, yFraction: appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? (talkingCaptionFrame ? 0.82 : 1740.0 / 1920),
+                alignment: captionAlignment,
+                color: try ink(meta["color"], fallback: "#FFFFFF"), stroke: try ink(appearance["stroke_color"], fallback: "#000000"), strokeWidth: meta["stroke_width"]?.numberValue ?? 4,
+                shadows: meta["shadow_enabled"] == .bool(false) ? [] : [TextBlurLayer(color: try ink(appearance["shadow_color"], fallback: "#000000", alpha: appearance["shadow_opacity"]?.numberValue ?? 0.5), sigma: 0, dx: 1, dy: 1)],
+                bottomAligned: appearance["position_y_frac"] == nil, fontVariations: fontInstances[defaultFace] ?? [:])
+            defaultCaptionStyle.usesFontKerning = document.usesShapedCaptionLayout
+            // KRI-1007: a cue's own phases win over the all-captions default (`phone_captions.compile_caption_layers`).
+            let defaultCaptionPhases = Self.captionPhases(meta["animation_phases"])
+            var previousWordEnd = 0.0
+            let shape = meta["shape"]?.objectValue ?? [:]
+            let shapeBox: String? = {
+                guard let hex = shape["box"]?.stringValue, hex.count == 7, hex.first == "#",
+                      UInt32(hex.dropFirst(), radix: 16) != nil else { return nil }
+                return hex
+            }()
+            let shapeDim = shapeBox == nil && shape["dim"]?.boolValue == true
+            // KRI-202: two caption_cues rows can reach the client already
+            // overlapping in time (the cloud's own de-overlap guard,
+            // `phone_captions._prepare_cues`, runs on a compiled copy the
+            // native editor's live document never passes through). Burning
+            // both unclamped stacks two caption rows on the same frame.
+            // Clamp each rendered cue's end to the next rendered cue's start,
+            // mirroring that cloud guard, before compiling any layer below.
+            let renderedCues = document.captionCues
+                .filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .sorted { $0.startS == $1.startS ? $0.id < $1.id : $0.startS < $1.startS }
+            var clampedCueEnd: [String: Double] = [:]
+            for index in renderedCues.indices {
+                clampedCueEnd[renderedCues[index].id] = index + 1 < renderedCues.count
+                    ? min(renderedCues[index].endS, renderedCues[index + 1].startS)
+                    : renderedCues[index].endS
+            }
+            // KRI-1501: the translated-line track, drawn under (or over) each cue that has a `translation`.
+            // Drawn only where the server offers the track for this build (`editor_capabilities.caption_translation`):
+            // with its gate closed the server compiles no translated line, so neither does the preview.
+            let translationTrack = document.capabilities["caption_translation"]?.languages == nil ? nil
+                : document.captionTranslation.flatMap { $0.enabled ? $0 : nil }
+            let holds: [String: Double] = wordStyle || explicitHighlight == true || translationTrack != nil
+                ? [:] : Self.scatteredCaptionEnds(renderedCues, overrides: appearance["line_overrides"]?.objectValue ?? [:],
+                    ordinaryY: mixedRhythm ? defaultCaptionStyle.yFraction : nil, height: Double(canvas.height)) { cue, size in
+                    guard captionAlignment == .center, cue.raw["font_family"]?.stringValue == nil,
+                          let width = try? AuthoredTextLayout.lineWidth(cue.text, style: defaultCaptionStyle, fontURL: font, size: size)
+                    else { return nil }
+                    let stroke = cue.raw["stroke_width"]?.numberValue ?? defaultCaptionStyle.strokeWidth
+                    return (width / 2 + stroke + 1) / Double(canvas.width)
+                }
+            var translationFaces: [String: String] = [:]
+            if let translationTrack {
+                var texts: [String: [String]] = [:]
+                for cue in document.captionCues {
+                    guard let line = cue.translation else { continue }
+                    texts[translationTrack.font ?? cue.raw["font_family"]?.stringValue ?? family, default: []].append(line)
+                }
+                translationFaces = texts.reduce(into: [String: String]()) { faces, entry in
+                    faces[entry.key] = glyphFallback.family(entry.key, for: entry.value.joined(separator: " "))
+                }
+            }
+            let byID = Dictionary(items.filter { $0.kind == .captionCue }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for cue in document.captionCues where !cue.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                try Task.checkCancellation()
+                let own = appearance["line_overrides"]?.objectValue?[cue.id]?.objectValue ?? [:]
+                var captionStyle = defaultCaptionStyle
+                let requested = cue.raw["font_family"]?.stringValue ?? family
+                let cueFamily = captionFaces[requested] ?? requested
+                let font = try resolveFont(captionFont[cueFamily] ?? cueFamily)
+                captionStyle.fontAssetID = try registerFont(font)
+                captionStyle.fontVariations = fontInstances[cueFamily] ?? [:]
+                if let size = cue.raw["size_px"]?.numberValue { captionStyle.size = size }
+                if let color = cue.raw["text_color"] { captionStyle.color = try ink(color, fallback: "#FFFFFF") }
+                if let width = cue.raw["stroke_width"]?.numberValue { captionStyle.strokeWidth = width }
+                if let enabled = cue.raw["shadow_enabled"]?.boolValue {
+                    captionStyle.shadows = enabled ? [TextBlurLayer(color: try ink(appearance["shadow_color"], fallback: "#000000", alpha: appearance["shadow_opacity"]?.numberValue ?? 0.5), sigma: 0, dx: 1, dy: 1)] : []
+                }
+                if let size = own["size_px"]?.numberValue { captionStyle.size = size }
+                if let x = own["position_x_frac"]?.numberValue { captionStyle.xFraction = x }
+                if let y = own["position_y_frac"]?.numberValue { captionStyle.yFraction = y; captionStyle.bottomAligned = false }
+                guard let item = byID[cue.id],
+                      item.start.isFinite, item.end.isFinite else {
+                    throw RecipeError.invalidTimeline
+                }
+                if item.start >= total { continue }
+                guard item.end > item.start else { throw RecipeError.invalidTimeline }
+                let fullCueEnd = min(item.end, clampedCueEnd[cue.id] ?? item.end)
+                if fullCueEnd <= item.start { continue }
+                if let time, time < item.start || time >= (holds[cue.id] ?? fullCueEnd) { continue }
+                // KRI-1344: `hidden_spans` (seconds from the cue's own start) are the parts of the line's time it
+                // is not drawn: generation hides a line over a text-dense full-screen picture, and the editor keeps
+                // it hidden there. One layer per visible part; a line without spans is one part, exactly as before.
+                let captionSpans = Self.visibleCaptionSpans(cue.raw["hidden_spans"], cueStart: cue.startS,
+                                                            cueEnd: cue.endS, start: item.start, end: fullCueEnd)
+                let spanCut = captionSpans.count != 1 || captionSpans.first.map { $0.0 != item.start || $0.1 != fullCueEnd } ?? true
+                let cueWordFloor = previousWordEnd
+                let spokenLayerStart = text.count
+                let parts = (document.editFormat != "subtitled" && !mixedRhythm) || (wordStyle && explicitHighlight != nil)
+                    ? [CaptionPart(cue: cue, start: item.start, end: fullCueEnd, style: captionStyle)]
+                    : try Self.captionParts(cue, start: item.start, end: fullCueEnd, style: captionStyle, font: font, canvas: canvas)
+                for (spanIndex, captionSpan) in captionSpans.enumerated() {
+                    // Each visible part times its words from the same floor (the previous line's last word); the
+                    // part's own start then holds back the words before it.
+                    if spanCut { previousWordEnd = cueWordFloor }
+                    for (partIndex, part) in parts.enumerated() {
+                        let spanStart = max(captionSpan.0, part.start)
+                        let spokenEnd = min(captionSpan.1, part.end)
+                        let cueEnd = spanCut || parts.count != 1 ? spokenEnd : min(total, holds[cue.id] ?? spokenEnd)
+                        if cueEnd <= spanStart { continue }
+                        let cue = part.cue
+                        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: cue.id), start: part.start, end: part.end)
+                        let fullCueEnd = part.end
+                        var captionStyle = part.style
+                        let ordinal = spanIndex * parts.count + partIndex
+                        let layerID = "caption-" + cue.id + (ordinal == 0 ? "" : "-\(ordinal)")
+                        func continuationPhases(_ value: TextAnimationPhases?) -> TextAnimationPhases? {
+                            guard var value else { return nil }
+                            if partIndex > 0 { value.entrance = .none }
+                            if partIndex + 1 < parts.count { value.exit = .none }
+                            return value
+                        }
+                        let phases = continuationPhases(Self.captionPhases(cue.raw["animation_phases"]) ?? defaultCaptionPhases)
+                        // Qendresa item 12: `caption_meta.shape` is the creator's typed caption shape. A box draws each
+                        // 1-2-word cue as one static layer on a rounded box; a karaoke layer would paint the box per word.
+                        if let boxHex = shapeBox {
+                            captionStyle.background = try ink(.string(boxHex), fallback: boxHex)
+                            captionStyle.backgroundPaddingX = Self.captionBoxPadXEm * captionStyle.size
+                            captionStyle.backgroundPaddingY = Self.captionBoxPadYEm * captionStyle.size
+                            captionStyle.backgroundRadius = Self.captionBoxRadiusEm * captionStyle.size
+                        }
+                        // `dim`: only the spoken word takes the highlight; the rest is the caption colour dimmed. The
+                        // creator's own "highlight spoken word" choice wins, so this applies only while it is unset.
+                        var dimmedStyle = captionStyle
+                        if shapeDim, explicitHighlight == nil {
+                            let base = captionStyle.color
+                            dimmedStyle.color = TextInk(red: base.red * Self.captionDimFactor, green: base.green * Self.captionDimFactor,
+                                                        blue: base.blue * Self.captionDimFactor, alpha: base.alpha)
+                        }
+                        if shapeBox == nil && (wordStyle || explicitHighlight == true) {
+                            let tokens = cue.text.split(whereSeparator: \.isWhitespace).map(String.init)
+                            let wordValues: [JSONValue]
+                            if case .array(let values) = cue.raw["words"] { wordValues = values } else { wordValues = [] }
+                            let stored = wordValues.compactMap { $0.objectValue }
+                            let matches = stored.map { $0["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" } == tokens
+                            var windows: [(Double, Double)] = []
+                            let scale = (fullCueEnd - item.start) / max(0.01, cue.endS - cue.startS)
+                            var synthesizedEnd = 0.0
+                            for index in tokens.indices {
+                                if matches, let begin = stored[index]["start_s"]?.numberValue, let end = stored[index]["end_s"]?.numberValue {
+                                    windows.append((item.start + (begin - cue.startS) * scale, item.start + (end - cue.startS) * scale))
+                                } else {
+                                    let next = max(Double(index + 1) * (fullCueEnd - item.start) / Double(tokens.count), synthesizedEnd + 0.05)
+                                    windows.append((item.start + synthesizedEnd, item.start + next))
+                                    synthesizedEnd = next
+                                }
+                            }
+                            var starts: [Double] = []
+                            for index in windows.indices {
+                                let start = max(0, spanCut ? spanStart : 0, windows[index].0, previousWordEnd)
+                                let next = index + 1 < windows.count ? windows[index + 1].0 : windows[index].1
+                                previousWordEnd = max(start + 0.01, next)
+                                starts.append(start)
+                            }
+                            guard let first = starts.first, first < total else { continue }
+                            // `Display: Word` with an explicit highlight setting shows ONE WORD AT A TIME. It is one layer per
+                            // cue (`KaraokeContent.singleWord`), not one per word, so a long talk stays far under the engine's
+                            // text-layer cap and the preview builds quickly. KRI-1777: it never falls back to the full line;
+                            // a word too wide for the box is fitted on its own (`compileSingleWords`).
+                            if wordStyle, let highlighted = explicitHighlight {
+                                let layerEnd = min(total, min(cueEnd, previousWordEnd))
+                                if layerEnd <= first { continue }
+                                let singles = try AuthoredTextLayout.compileSingleWords(id: layerID, text: cue.text,
+                                    start: first, end: layerEnd, starts: starts.map { $0 - first },
+                                    highlight: highlighted ? try ink(meta["highlight_color"], fallback: "#C5F82A") : captionStyle.color,
+                                    style: captionStyle, fontURL: font, canvas: canvas)
+                                // A word-highlight line keeps its sweep; the phases move the whole line.
+                                text.append(contentsOf: singles.map { Self.layer($0, phases: phases) })
+                                continue
+                            }
+                            text.append(Self.layer(try AuthoredTextLayout.compileHighlightedWords(id: layerID, text: cue.text,
+                                start: first, end: min(total, spanCut ? cueEnd : .infinity, explicitHighlight == nil ? previousWordEnd : min(cueEnd, previousWordEnd)), starts: starts.map { $0 - first },
+                                highlight: explicitHighlight == false ? captionStyle.color : try ink(meta["highlight_color"], fallback: "#C5F82A"),
+                                style: dimmedStyle, fontURL: font, canvas: canvas), phases: phases))
+                        } else if let phases {
+                            text.append(try AuthoredTextLayout.compile(id: layerID, text: cue.text,
+                                start: spanStart, end: cueEnd, style: captionStyle, fontURL: font, canvas: canvas, phases: phases))
+                        } else {
+                            let captionPhases = try continuationPhases(appearance["animation_phases"].map {
+                                try JSONDecoder().decode(TextAnimationPhases.self, from: JSONEncoder().encode($0)).canonical
+                            })
+                            let layout = try AuthoredTextLayout.compile(id: layerID, text: cue.text,
+                                start: spanStart, end: cueEnd, style: captionStyle, fontURL: font, canvas: canvas, phases: captionPhases)
+                            if captionPhases != nil { text.append(layout); continue }
+                            text.append(PortableTextLayer(id: layout.id, start: layout.start, end: layout.end,
+                                anchorX: layout.anchorX, anchorY: layout.anchorY, rotationDegrees: 0, runs: layout.runs,
+                                effect: partIndex == 0 && (appearance["position_y_frac"] != nil || talkingCaptionFrame) ? .fadeIn : .none, background: layout.background))
+                        }
+                    }
+                }
+                if let translationTrack, let line = cue.translation, text.count > spokenLayerStart {
+                    let requested = translationTrack.font ?? cue.raw["font_family"]?.stringValue ?? family
+                    let face = translationFaces[requested] ?? requested
+                    let translationFont = try resolveFont(captionFont[face] ?? face)
+                    // The server twin animates a translated line with the cue's (or the all-captions) phases, else a
+                    // plain fade-in (`phone_captions._translation_layer`).
+                    let phases = Self.captionPhases(cue.raw["animation_phases"]) ?? defaultCaptionPhases
+                    text.append(contentsOf: try translationLayers(
+                        cueID: cue.id, index: renderedCues.firstIndex { $0.id == cue.id } ?? 0, line: line, track: translationTrack,
+                        spoken: Array(text[spokenLayerStart...]), spokenFont: font, spokenStyle: captionStyle, font: translationFont,
+                        fontID: try registerFont(translationFont), fontVariations: fontInstances[face] ?? [:],
+                        spans: captionSpans, canvas: canvas, phases: phases))
+                }
+            }
+        }
+        return text
     }
 
     /// Mirrors `_SPEECH_WORD_BRIDGE_S` (app/pipeline/phone_subtitled_plan.py): word gaps shorter than this read as one window.
@@ -1569,17 +1594,17 @@ enum CaptionGuides {
     }
 
     /// A valid `animation_phases` object, else nil: the server's `phone_captions._phases_or_none`.
-    static func captionPhases(_ value: JSONValue?) -> TextAnimationPhases? {
+    nonisolated static func captionPhases(_ value: JSONValue?) -> TextAnimationPhases? {
         guard let object = value?.objectValue, let data = try? JSONEncoder().encode(object) else { return nil }
         return (try? JSONDecoder().decode(TextAnimationPhases.self, from: data))?.canonical
     }
 
-    private static let defaultCaptionFont = "TikTok Sans"
-    private static let captionFont = ["Inter": "Inter-Bold", "Fraunces": "Fraunces-Bold", "Space Grotesk": "SpaceGrotesk-Bold"]
+    nonisolated private static let defaultCaptionFont = "TikTok Sans"
+    nonisolated private static let captionFont = ["Inter": "Inter-Bold", "Fraunces": "Fraunces-Bold", "Space Grotesk": "SpaceGrotesk-Bold"]
 
     /// Older edits have speech timing but no frame analysis for placement.
     /// Alternate between safe upper and lower bands and skip occupied shots.
-    func placeFrequentCaptions(in document: inout EditorDocument) {
+    func placeMixedCaptions(in document: inout EditorDocument) {
         let meta = document.captionMeta
         var appearance = meta["appearance"]?.objectValue ?? [:]
         var spots = appearance["line_overrides"]?.objectValue ?? [:]
@@ -1598,7 +1623,10 @@ enum CaptionGuides {
         let width = Double(canvas.width), height = Double(canvas.height)
         let maxWidth = min(0.66, appearance["max_width_frac"]?.numberValue ?? 0.68)
         let safe = NativeTextBlockGeometry.safeRect
-        let baseline = appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? 0.72
+        // A stack's height is known only after its words are sized, so keep every stack clear of the buttons.
+        let rightEdge = NativeTextBlockGeometry.buttonColumn.minX
+        let baseline = appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? 0.82
+        let clearance = max(0.07, (meta["size_px"]?.numberValue ?? 78) / height + 0.025)
         var nextStart = 0.0
         var reverse = false
         for (index, first) in cues.enumerated() {
@@ -1634,7 +1662,7 @@ enum CaptionGuides {
                 guard size >= 46 else { break }
                 let half = measured * size / (200 * width) + 0.018
                 let center = (i.isMultiple(of: 2) == reverse) ? 0.61 : 0.37
-                let x = min(safe.maxX - half, max(safe.minX + half, center))
+                let x = min(rightEdge - half, max(safe.minX + half, center))
                 let offset = rows.last.map { $0.offset + 0.55 * ($0.size + size) / height + 0.012 } ?? 0
                 rows.append((size, x, offset))
             }
@@ -1642,9 +1670,14 @@ enum CaptionGuides {
             let low = safe.minY + 0.65 * top.size / height
             let high = safe.maxY - 0.65 * bottom.size / height - bottom.offset
             guard low <= high else { continue }
-            let oppositeBand = baseline > 0.5 ? 0.23 : 0.68
-            let centerY = reverse ? oppositeBand : baseline
-            let y = max(low, min(high, centerY - bottom.offset / 2))
+            // Reserve the whole ordinary line, including its outline. Both
+            // ends of the stack must clear it, even on a short canvas.
+            let above = min(high, baseline - clearance - bottom.offset - 0.65 * bottom.size / height)
+            let below = max(low, baseline + clearance + 0.65 * top.size / height)
+            let bands = [(low, above), (below, high)].filter { $0.0 <= $0.1 }
+            guard let band = reverse ? bands.first : bands.last else { continue }
+            let centerY = reverse ? 0.23 : 0.61
+            let y = max(band.0, min(band.1, centerY - bottom.offset / 2))
             for (i, row) in rows.enumerated() {
                 spots[group[i].id] = .object(["scatter_group": .string(first.id), "size_px": .number(row.size),
                     "position_x_frac": .number(row.x), "position_y_frac": .number(y + row.offset)])
@@ -1662,13 +1695,14 @@ enum CaptionGuides {
 
     /// Mirror the server constants `_CAPTION_BOX_PAD_X_EM`, `_CAPTION_BOX_PAD_Y_EM`, `_CAPTION_BOX_RADIUS_EM` and
     /// `_CAPTION_DIM_FACTOR` in `src/apps/api/app/pipeline/phone_captions.py` (em = the caption font size).
-    static let captionBoxPadXEm = 0.40
-    static let captionBoxPadYEm = 0.18
-    static let captionBoxRadiusEm = 0.35
-    static let captionDimFactor = 0.65
+    nonisolated static let captionBoxPadXEm = 0.40
+    nonisolated static let captionBoxPadYEm = 0.18
+    nonisolated static let captionBoxRadiusEm = 0.35
+    nonisolated static let captionDimFactor = 0.65
 
     /// Match scattered_captions.hold_ends. Keep timeline edits sequential and extend only the ink.
-    static func scatteredCaptionEnds(_ cues: [EditorCaptionCue], overrides: [String: JSONValue],
+    nonisolated static func scatteredCaptionEnds(_ cues: [EditorCaptionCue], overrides: [String: JSONValue],
+                                      ordinaryY: Double? = nil, height: Double = 1920,
                                       wordHalfWidth: (EditorCaptionCue, Double) -> Double? = { _, _ in nil }) -> [String: Double] {
         var groups: [String: [Int]] = [:]
         for (index, cue) in cues.enumerated() {
@@ -1703,6 +1737,11 @@ enum CaptionGuides {
                 placed.append((y, size))
             }
             guard placed.count == indices.count else { continue }
+            // Keep saved positions, but never hold multiple rows across the ordinary line.
+            if !sameRow, let ordinaryY,
+               let top = placed.map({ $0.y - 0.65 * $0.size / height }).min(),
+               let bottom = placed.map({ $0.y + 0.65 * $0.size / height }).max(),
+               (top...bottom).contains(ordinaryY) { continue }
             let end = last + 1 < cues.count ? min(cues[last].endS, cues[last + 1].startS) : cues[last].endS
             for i in indices.dropLast() { ends[cues[i].id] = end }
         }
@@ -1713,7 +1752,7 @@ enum CaptionGuides {
     /// (`[[from, to], ...]`, seconds from the cue's own start, mapped onto the window like its words). Parts
     /// under 0.2 s are dropped, as the server does (`caption_legibility.trim_cue_out_of`); no spans, or none
     /// readable, is the whole window.
-    static func visibleCaptionSpans(_ value: JSONValue?, cueStart: Double, cueEnd: Double,
+    nonisolated static func visibleCaptionSpans(_ value: JSONValue?, cueStart: Double, cueEnd: Double,
                                     start: Double, end: Double) -> [(Double, Double)] {
         guard case .array(let rows) = value, !rows.isEmpty else { return [(start, end)] }
         let scale = (end - start) / max(0.01, cueEnd - cueStart)
@@ -1733,7 +1772,7 @@ enum CaptionGuides {
         return parts.filter { $0.1 - $0.0 >= 0.2 }
     }
 
-    private static func layer(_ layer: PortableTextLayer, phases: TextAnimationPhases?) -> PortableTextLayer {
+    nonisolated private static func layer(_ layer: PortableTextLayer, phases: TextAnimationPhases?) -> PortableTextLayer {
         var layer = layer
         if let phases { layer.animationPhases = phases }
         return layer
@@ -1879,7 +1918,7 @@ enum CaptionGuides {
     }
 
     /// The device watermark's rect plus its clearance gap, in canvas px. Mirrors `phone_captions.watermark_keepout_rect`.
-    static func watermarkKeepout(canvas: Canvas) -> CGRect {
+    nonisolated static func watermarkKeepout(canvas: Canvas) -> CGRect {
         let width = Double(canvas.width), height = Double(canvas.height)
         let scale = min(width / 1080, height / 1920)
         let bottom = height - 445 * scale, gap = 12 * scale
@@ -1893,10 +1932,15 @@ enum CaptionGuides {
         let style: AuthoredTextLayout.Style
     }
 
-    /// The same word-boundary and font-fit rule used by the phone recipe compiler.
-    private static func captionParts(_ cue: EditorCaptionCue, start: Double, end: Double,
+    /// KRI-1778: a Talking caption cue shown one row at a time, exactly as the phone recipe compiler shows it in the
+    /// saved video (`phone_captions._fit_single_line_cues`): `CaptionLineFit.pieces` at the creator's size, in the
+    /// caption box kept inside the frame (`AuthoredTextFit.safeWidth`, the room from the anchor to the frame edge) and
+    /// clear of the Kria mark. Ordinary pieces keep the chosen size; only a word too wide on its own is drawn smaller.
+    /// A piece starts when its first word is spoken (a piece of one split word, at its share of that word's time);
+    /// without word times, or with times out of order, the cue's time is shared out by word.
+    nonisolated private static func captionParts(_ cue: EditorCaptionCue, start: Double, end: Double,
                                      style: AuthoredTextLayout.Style, font: URL, canvas: Canvas) throws -> [CaptionPart] {
-        var words = cue.text.split(whereSeparator: \.isWhitespace).map(String.init)
+        let words = cue.text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }
         var fitted = style
         let width = Double(canvas.width), height = Double(canvas.height)
@@ -1918,44 +1962,15 @@ enum CaptionGuides {
                 limit = min(limit, 2 * (x - left))
             }
         }
+        limit = min(limit, AuthoredTextFit.safeWidth(canvasWidth: width, xFraction: x / width, alignment: fitted.alignment.rawValue))
         limit = max(1, limit - 2 * stroke)
         fitted.xFraction = x / width
-        fitted.widthFraction = (limit + 2 * stroke) / width
-        let floor = min(fitted.size, 44)
-        func measure(_ words: [String], size: Double) throws -> Double {
-            try AuthoredTextLayout.lineWidth(words.joined(separator: " "), style: fitted, fontURL: font, size: size)
+        // The layout box never narrows below the engine's 0.2 floor (the server's `resolve_max_width_frac`); every
+        // piece already measures within `limit`, so the wider box never wraps it.
+        fitted.widthFraction = max(0.2, (limit + 2 * stroke) / width)
+        let pieces = try CaptionLineFit.pieces(words: words, size: fitted.size, limit: limit) { text, size in
+            try AuthoredTextLayout.lineWidth(text, style: fitted, fontURL: font, size: size)
         }
-        var groups: [[String]] = [], current: [String] = []
-        if try measure(words, size: floor) <= limit {
-            groups = [words]
-        } else {
-            for word in words {
-                if !current.isEmpty {
-                    if try measure(current + [word], size: floor) > limit {
-                        groups.append(current); current = []
-                    }
-                }
-                if try measure([word], size: floor) > limit {
-                    var fragments: [String] = [], fragment = ""
-                    for cluster in word {
-                        let candidate = fragment + String(cluster)
-                        if !fragment.isEmpty, try measure([candidate], size: floor) > limit {
-                            fragments.append(fragment)
-                            fragment = String(cluster)
-                        } else {
-                            fragment = candidate
-                        }
-                    }
-                    if !fragment.isEmpty { fragments.append(fragment) }
-                    groups.append(contentsOf: fragments.dropLast().map { [$0] })
-                    current = fragments.suffix(1).map { $0 }
-                } else {
-                    current.append(word)
-                }
-            }
-            if !current.isEmpty { groups.append(current) }
-        }
-        words = groups.flatMap { $0 }
         let values: [JSONValue]
         if case .array(let stored) = cue.raw["words"] { values = stored } else { values = [] }
         let rows = values.compactMap(\.objectValue)
@@ -1963,45 +1978,41 @@ enum CaptionGuides {
             $0.0["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) == $0.1
         }
         let sourceStart = cue.startS, sourceEnd = cue.endS
-        var boundaries: [Double] = [], offset = 0
-        for group in groups.dropLast() {
-            offset += group.count
-            if timed { boundaries.append(rows[offset]["start_s"]?.numberValue ?? sourceStart) }
+        func time(_ place: CaptionLineFit.Place, timed: Bool) -> Double {
+            guard place.word < words.count else { return sourceEnd }
+            let begin: Double, finish: Double
+            if timed {
+                begin = rows[place.word]["start_s"]?.numberValue ?? sourceStart
+                finish = rows[place.word]["end_s"]?.numberValue ?? begin
+            } else {
+                begin = sourceStart + (sourceEnd - sourceStart) * Double(place.word) / Double(words.count)
+                finish = sourceStart + (sourceEnd - sourceStart) * Double(place.word + 1) / Double(words.count)
+            }
+            return begin + (finish - begin) * place.share
         }
-        if timed {
-            let edges = [sourceStart] + boundaries + [sourceEnd]
-            timed = edges.allSatisfy(\.isFinite) && zip(edges, edges.dropFirst()).allSatisfy { $0.0 < $0.1 }
+        var bounds = [sourceStart] + pieces.dropFirst().map { time($0.start, timed: timed) } + [sourceEnd]
+        if timed && !(bounds.allSatisfy(\.isFinite) && zip(bounds, bounds.dropFirst()).allSatisfy { $0.0 < $0.1 }) {
+            timed = false
+            bounds = [sourceStart] + pieces.dropFirst().map { time($0.start, timed: false) } + [sourceEnd]
         }
         let scale = (end - start) / max(0.01, sourceEnd - sourceStart)
-        // All pieces of a cue use one size, so the line does not jump between sizes.
-        var size = fitted.size
-        var widest = try groups.map { try measure($0, size: size) }.max() ?? 0
-        while size > 24 && widest > limit {
-            size = max(24, min(size - 1, (size * limit / widest).rounded(.down)))
-            widest = try groups.map { try measure($0, size: size) }.max() ?? 0
-        }
-        var result: [CaptionPart] = [], cursor = 0
-        for group in groups {
-            let next = cursor + group.count
-            let first = cursor == 0 ? sourceStart : (timed ? rows[cursor]["start_s"]?.numberValue ?? sourceStart : sourceStart + (sourceEnd - sourceStart) * Double(cursor) / Double(words.count))
-            let last = next == words.count ? sourceEnd : (timed ? rows[next]["start_s"]?.numberValue ?? sourceEnd : sourceStart + (sourceEnd - sourceStart) * Double(next) / Double(words.count))
+        return pieces.enumerated().map { number, piece in
+            let first = bounds[number], last = bounds[number + 1]
             var part = cue
-            part.text = group.joined(separator: " "); part.startS = first; part.endS = last
-            if groups.count > 1 {
-                if timed { part.raw["words"] = .array(Array(values[cursor..<next])) }
-                else if !values.isEmpty {
-                    part.raw["words"] = .array(group.enumerated().map { index, word in .object([
-                        "text": .string(word), "start_s": .number(first + (last - first) * Double(index) / Double(group.count)),
-                        "end_s": .number(first + (last - first) * Double(index + 1) / Double(group.count))]) })
-                }
+            part.text = piece.text; part.startS = first; part.endS = last
+            if timed && piece.isWholeWords {
+                if pieces.count > 1 { part.raw["words"] = .array(rows[piece.start.word..<piece.end.word].map(JSONValue.object)) }
+            } else if pieces.count > 1 && !values.isEmpty {
+                let shown = piece.text.split(whereSeparator: \.isWhitespace).map(String.init)
+                part.raw["words"] = .array(shown.enumerated().map { index, word in .object([
+                    "text": .string(word), "start_s": .number(first + (last - first) * Double(index) / Double(shown.count)),
+                    "end_s": .number(first + (last - first) * Double(index + 1) / Double(shown.count))]) })
             }
             var partStyle = fitted
-            partStyle.size = size
-            result.append(CaptionPart(cue: part, start: start + (first - sourceStart) * scale,
-                                      end: start + (last - sourceStart) * scale, style: partStyle))
-            cursor = next
+            partStyle.size = piece.size
+            return CaptionPart(cue: part, start: start + (first - sourceStart) * scale,
+                               end: start + (last - sourceStart) * scale, style: partStyle)
         }
-        return result
     }
 
     /// KRI-1501: the translated line for one cue: one row in plain fill + stroke (no shadow, the spoken stroke colour),
@@ -2019,7 +2030,7 @@ enum CaptionGuides {
     ///     ends inside 0.95 of the width. Neither placement usable ⇒ dropped.
     /// Known difference: the preview measures typographic blocks (`AuthoredTextLayout.blockBounds`), the server glyph
     /// ink, and the preview has no face boxes (the server also avoids faces).
-    private func translationLayers(cueID: String, index: Int, line: String, track: EditorCaptionTranslation, spoken: [PortableTextLayer],
+    nonisolated private func translationLayers(cueID: String, index: Int, line: String, track: EditorCaptionTranslation, spoken: [PortableTextLayer],
                                    spokenFont: URL, spokenStyle: AuthoredTextLayout.Style, font: URL, fontID: String,
                                    fontVariations: [String: Double], spans: [(Double, Double)], canvas: Canvas,
                                    phases: TextAnimationPhases?) throws -> [PortableTextLayer] {
@@ -2099,7 +2110,7 @@ enum CaptionGuides {
         }
     }
 
-    private func resolveFont(_ family: String) throws -> URL {
+    nonisolated private func resolveFont(_ family: String) throws -> URL {
         for name in [fontAliases[family], family + ".ttf", family + "-Regular.ttf", family + ".otf"].compactMap({ $0 }) {
             if let url = fontURLs[name] { return url }
         }
@@ -2124,7 +2135,7 @@ enum CaptionGuides {
         ])
     }
 
-    private func ink(_ value: JSONValue?, fallback: String, alpha: Double = 1) throws -> TextInk {
+    nonisolated private func ink(_ value: JSONValue?, fallback: String, alpha: Double = 1) throws -> TextInk {
         let hex = value?.stringValue ?? fallback
         guard hex.count == 7, hex.first == "#", let color = UInt32(hex.dropFirst(), radix: 16) else {
             throw RecipeError.invalidTimeline

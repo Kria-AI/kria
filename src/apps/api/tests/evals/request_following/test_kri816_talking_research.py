@@ -54,9 +54,9 @@ from app.services.researched_text import (
     ResearchCopyAgent,
     ResearchReviewAgent,
     ResearchReviewOutput,
-    evidence_from_response,
 )
 from tests.pipeline.test_phone_subtitled_plan import _binding
+from tests.research_grounding import evidence_from_response
 from tests.routes.test_phone_subtitled_editor_commit import _enable_subtitled_editor
 
 REQUEST = (

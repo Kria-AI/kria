@@ -48,6 +48,16 @@ final class SceneChangeTests: XCTestCase {
         coordinator.savePrompt(card: card)
     }
 
+    func testLibraryNamesEachSceneVersionInCreationOrder() {
+        func scene(_ id: String, _ title: String) -> CreationVisual {
+            CreationVisual(generatedScene: true, subject: title, id: id, kind: "video", status: "ready",
+                           sourceFilename: "scene.mp4", displayURL: nil, previewURL: nil, retryable: nil)
+        }
+        let library = CreationVisuals(assets: [scene("1", "Formation"), scene("2", "Pressing"), scene("3", "Formation")],
+                                      maxAssets: 12, occupiedAssets: 3)
+        XCTAssertEqual(library.versionedAssets.map(\.displayName), ["Formation_v1", "Pressing_v1", "Formation_v2"])
+    }
+
     func testAChangeIsReadAndAnUnreadableOneLeavesTheRowDrawn() throws {
         let parsed = set([
             row("a", "ready", change: ["id": "c1", "kind": "words", "state": "making", "prompt": "Prompt a", "error_code": NSNull()], undo: nil),

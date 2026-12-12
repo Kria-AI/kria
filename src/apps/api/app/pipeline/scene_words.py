@@ -30,11 +30,12 @@ from app.pipeline.scene_doc import (
     SceneIssue,
     TextNode,
     check_scene_doc,
+    expand_part,
 )
 
 # The checker refusals a word change can cause; any other refusal is reported as `not_drawable`.
 WORD_CODES = frozenset(
-    {"text_overflow", "emoji_not_offered", "glyphs_missing", "text_in_caption_zone"}
+    {"text_overflow", "emoji_not_offered", "glyphs_missing", "text_in_caption_zone", "empty_words"}
 )
 
 
@@ -105,7 +106,7 @@ def parse_stored(raw: Mapping[str, Any]) -> SceneDoc | None:
         return None
 
 
-def _set(document: dict[str, Any], key: str, text: str) -> None:
+def _set(document: dict[str, Any], key: str, text: str | None) -> None:
     *parents, last = key.split(".")
     target: Any = document
     for part in parents:
@@ -116,11 +117,49 @@ def _set(document: dict[str, Any], key: str, text: str) -> None:
         target[last] = text
 
 
+def _remove_lines(
+    nodes: list[dict[str, Any]], prefix: str, cleared: set[str], duration: int
+) -> None:
+    """Visit original indices backwards so one removal never retargets a sibling edit."""
+    for index in reversed(range(len(nodes))):
+        node = nodes[index]
+        path = f"{prefix}.{index}"
+        if node["type"] == "group":
+            _remove_lines(node["children"], f"{path}.children", cleared, duration)
+            if not node["children"]:
+                nodes.pop(index)
+        elif node["type"] == "text" and f"{path}.text" in cleared:
+            nodes.pop(index)
+        elif node["type"] == "list":
+            items = [
+                item for i, item in enumerate(node["items"]) if f"{path}.items.{i}" not in cleared
+            ]
+            if not items:
+                nodes.pop(index)
+            elif len(items) == 1:
+                # A designed list needs two rows. Keep the last row's layout and entrance
+                # as ordinary primitives, without changing what the designer can generate.
+                part = ListPart.model_validate(node).model_copy(update={"items": items})
+                nodes[index] = expand_part(part, duration).model_dump(mode="json")
+            else:
+                node["items"] = items
+
+
 def _drawn(doc: SceneDoc, edits: Mapping[str, str]) -> Reworded:
     """``doc`` with ``edits`` set, refused by the checker or by the fit and emoji rules."""
     document = copy.deepcopy(doc.model_dump(mode="json"))
+    cleared = {key for key, value in edits.items() if not value}
     for key, value in edits.items():
-        _set(document, key, value)
+        if value:
+            _set(document, key, value)
+        elif key.endswith((".label", ".start_label", ".end_label", ".vs_label", ".name")):
+            _set(document, key, None)
+        elif not key.endswith(".text") and ".items." not in key:
+            return Reworded(None, (SceneIssue("empty_words", key, "required field"),))
+    if cleared:
+        _remove_lines(document["nodes"], "nodes", cleared, doc.duration_frames)
+        if not document["nodes"]:
+            return Reworded(None, (SceneIssue("empty_words", min(cleared), "empty scene"),))
     check = check_scene_doc(document)
     if not check.ok:
         return Reworded(None, check.errors)
@@ -157,8 +196,6 @@ def reword(raw: Mapping[str, Any], edits: Mapping[str, str]) -> Reworded:
         value = text.strip()
         if word is None:
             issues.append(SceneIssue("unknown_word", key, "not a word of this scene"))
-        elif not value:
-            issues.append(SceneIssue("empty_words", key, "empty"))
         elif len(value) > word.max_chars:
             issues.append(SceneIssue("word_too_long", key, str(word.max_chars)))
         elif value != word.text:

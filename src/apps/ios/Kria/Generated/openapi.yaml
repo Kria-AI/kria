@@ -12058,6 +12058,18 @@
       "SlidePicture": {
         "additionalProperties": false,
         "properties": {
+          "corner": {
+            "default": null,
+            "enum": [
+              "top_left",
+              "top_right",
+              "bottom_left",
+              "bottom_right"
+            ],
+            "nullable": true,
+            "title": "Corner",
+            "type": "string"
+          },
           "slide_id": {
             "maxLength": 64,
             "minLength": 1,
@@ -12906,7 +12918,6 @@
           },
           "search_entry_html": {
             "maxLength": 100000,
-            "minLength": 1,
             "title": "Search Entry Html",
             "type": "string"
           },

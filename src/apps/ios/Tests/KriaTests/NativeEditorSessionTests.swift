@@ -1846,6 +1846,17 @@ final class NativeEditorSessionTests: XCTestCase {
         }
     }
 
+    func testReopeningInterruptedTalkingSaveRefreshesMissingSpeakerWithoutSelectingVisuals() async throws {
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, title: true,
+            talkingCutaways: [], interruptedSave: true)
+        XCTAssertEqual(session.sourcePreviewState, .ready)
+        XCTAssertEqual(session.timelineClips.map(\.sourceClipIndex), Array(repeating: 0, count: 32))
+        XCTAssertFalse(session.hasUnsavedChanges)
+        XCTAssertEqual(fake.commitCount, 0)
+        XCTAssertEqual(fake.editorVariantCalls, 2)
+        XCTAssertEqual(session.document.textElements.first?.id, "opening-title")
+    }
+
     func testPhoneTalkingEditPreviewsItsSourceVideoAsALockedClip() async throws {
         let (session, _) = try await Self.phoneTalkingSession(lanesEditable: true)
 
@@ -2200,6 +2211,201 @@ final class NativeEditorSessionTests: XCTestCase {
         return (offer, try XCTUnwrap(offer.options.first { $0.cards.count == 2 }))
     }
 
+    // MARK: KRI-1787 intro styles ready before the tap
+    //
+    // Ways the prefetch and its store could go wrong (written before the code):
+    // P1 the looks of another title show: an answer is kept per title (ids, words, window) and saved edit; her edit to the
+    //    words drops them, putting the words back brings the stored ones back without a request, a new saved edit drops them.
+    // P2 another account's looks show: the key carries the account (and the item and variant).
+    // P3 the prefetch changes what is on screen (a published state, an error she did not ask for) or reloads the editor on
+    //    a 409: nothing is published, a failure is forgotten, the open asks again and shows its own failure with a retry.
+    // P4 the prefetch spends her rate limit: one request per title, none while one is out, at most one every 10 s.
+    // P5 a pick from stored looks applies other rows, or is refused: it applies that option's rows, and the offer stays
+    //    the shown one for the title it set.
+    // Found by the PR's self-review (written before the fixes):
+    // P6 a prefetch hears the route is off for her (404) and the entry stays until something else redraws the editor:
+    //    the change is published, so the entry goes at once.
+    // P7 a "nothing fits" answer is kept and shown on every open for ten minutes, though a photo she adds to her cards
+    //    (which the key does not see) may make a look fit, and that line has no retry: only offers are kept.
+    // P8 with "nothing fits" no longer kept, and the prefetch following every edit (not only title edits), a title with
+    //    nothing to offer is asked for again after each edit: the prefetch asks once per title, kept or not.
+    // P9 the cold-open UI test turns the prefetch off, so nothing checks any more that an open while the prefetch is out
+    //    joins it (shows its wait, then its answer) instead of asking a second time.
+
+    private static func introStylesJSON(_ block: String) throws -> JSONValue {
+        let name = "KRI1633IntroStyles"
+        let url = Bundle(for: NativeEditorSessionTests.self).url(forResource: name, withExtension: "json")
+            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/\(name).json")
+        let fixture = try XCTUnwrap(JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: url)).objectValue)
+        return try XCTUnwrap(fixture[block])
+    }
+
+    private static func introStylesOffer(_ block: String = "offer_talking_en") throws -> (JSONValue, IntroStylesOffer) {
+        let json = try introStylesJSON(block)
+        guard case .offer(let offer) = IntroStylesOffer.parse(json) else { throw XCTSkip("\(block) is not an offer") }
+        return (json, offer)
+    }
+
+    func testPreparedIntroStylesAreKeptForTheirTitleEditAndAccountOnly() async throws {
+        IntroStylesStore.shared.removeAll()
+        defer { IntroStylesStore.shared.removeAll() }
+        let (json, offer) = try Self.introStylesOffer()
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, title: true, introStyles: true)
+        fake.mediaLibraryOwner = "account-a"
+        fake.introStylesAnswers = [.success(json)]
+        XCTAssertTrue(session.canOfferIntroStyles)
+        XCTAssertNil(session.introStylesCurrentOffer)
+
+        await session.prepareIntroStyles(projectID: nil)?.value
+        XCTAssertEqual(fake.introStylesRequests.count, 1)
+        XCTAssertEqual(session.introStylesState, .idle, "P3: a prefetch publishes nothing")
+        XCTAssertEqual(session.introStylesCurrentOffer, offer, "the panel opens on the stored looks")
+        await session.prepareIntroStyles(projectID: nil)?.value
+        XCTAssertEqual(fake.introStylesRequests.count, 1, "P4: a title with stored looks is not asked for again")
+
+        let title = try XCTUnwrap(session.introStyleTitleRows.first)
+        session.updateTextContent(id: title.id, content: "Completely different words here")
+        XCTAssertNil(session.introStylesCurrentOffer, "P1: looks for her old words never show for new ones")
+        XCTAssertEqual(session.introStylesState, .idle, "the panel waits on placeholders, not on the old looks")
+        session.updateTextContent(id: title.id, content: title.text)
+        XCTAssertEqual(session.introStylesCurrentOffer, offer, "P1: her words back, the stored looks back")
+        XCTAssertEqual(fake.introStylesRequests.count, 1, "without a request")
+
+        fake.mediaLibraryOwner = "account-b"
+        XCTAssertNil(session.introStylesCurrentOffer, "P2: another account never sees these looks")
+        fake.mediaLibraryOwner = "account-a"
+        XCTAssertEqual(session.introStylesCurrentOffer, offer)
+
+        // A new saved edit (another baseline) is another title as far as the looks go.
+        await session.loadIntroStyles()
+        XCTAssertEqual(session.introStylesState, .ready(offer), "the open shows the stored answer without asking")
+        XCTAssertEqual(fake.introStylesRequests.count, 1)
+        let baseline = session.document.revision.baseGeneration
+        session.updateTextContent(id: title.id, content: title.text + " now")
+        fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-1787",
+            sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false, mediaOverlays: false),
+            revisionNumber: nil, revisionHash: nil, expectedDuration: nil)
+        await session.save()
+        session.updateTextContent(id: title.id, content: title.text)
+        XCTAssertNotEqual(session.document.revision.baseGeneration, baseline, "the save moved the baseline")
+        XCTAssertNil(session.introStylesCurrentOffer, "P1: the same words on a newer saved edit are asked for again")
+    }
+
+    func testAFailedPrefetchIsQuietAndTheOpenAsksAgainShowsItsFailureAndRetries() async throws {
+        IntroStylesStore.shared.removeAll()
+        defer { IntroStylesStore.shared.removeAll() }
+        let (json, offer) = try Self.introStylesOffer()
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, title: true, introStyles: true)
+        let conflict = APIError.conflict(detail: ConflictDetail("baseline_conflict", code: ConflictDetail.baselineConflictCode, recovery: "reload"))
+        fake.introStylesAnswers = [.failure(conflict), .failure(URLError(.notConnectedToInternet)), .success(json)]
+        let variantReads = fake.editorVariantCalls
+        let document = session.document
+
+        await session.prepareIntroStyles(projectID: nil)?.value
+        XCTAssertEqual(session.introStylesState, .idle, "P3: a failed prefetch shows nothing")
+        XCTAssertFalse(session.introStylesHidden)
+        XCTAssertEqual(fake.editorVariantCalls, variantReads, "P3: a prefetch's 409 never reloads the editor")
+        XCTAssertEqual(session.document, document)
+        XCTAssertNil(session.prepareIntroStyles(projectID: nil), "P4: at most one prefetch every 10 s")
+        XCTAssertEqual(fake.introStylesRequests.count, 1)
+
+        await session.loadIntroStyles()
+        XCTAssertEqual(session.introStylesState, .failed, "the open asks again and shows its failure (the retry line)")
+        await session.loadIntroStyles(force: true)
+        XCTAssertEqual(session.introStylesState, .ready(offer), "retry, back online: the looks")
+        XCTAssertEqual(fake.introStylesRequests.count, 3)
+    }
+
+    func testAPickFromPreparedLooksAppliesThatLooksRowsAndStaysShown() async throws {
+        IntroStylesStore.shared.removeAll()
+        defer { IntroStylesStore.shared.removeAll() }
+        let (json, offer) = try Self.introStylesOffer()
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, title: true, introStyles: true)
+        fake.introStylesAnswers = [.success(json)]
+        await session.prepareIntroStyles(projectID: nil)?.value
+        XCTAssertEqual(session.introStylesState, .idle)
+
+        let look = try XCTUnwrap(offer.options.dropFirst().first)
+        XCTAssertTrue(session.applyIntroStyle(look), "P5: a stored look applies")
+        XCTAssertEqual(session.introStyleTitleRows, EditorDocument.textElements(fromRows: look.rows))
+        XCTAssertEqual(session.introStylesCurrentOffer, offer, "the offer stays shown for the title the pick set")
+        XCTAssertEqual(session.introStyleSelectedKey(in: offer), look.key)
+        XCTAssertEqual(fake.introStylesRequests.count, 1)
+    }
+
+    func testAPrefetchThatHearsTheRouteIsOffTakesTheEntryAwayAtOnce() async throws {
+        IntroStylesStore.shared.removeAll()
+        defer { IntroStylesStore.shared.removeAll() }
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, title: true, introStyles: true)
+        fake.introStylesAnswers = [.failure(APIError.requestFailed(status: 404, detail: .init("intro_styles_disabled")))]
+        XCTAssertTrue(session.canOfferIntroStyles)
+        var published = 0
+        let watch = session.objectWillChange.sink { _ in published += 1 }
+        defer { watch.cancel() }
+
+        await session.prepareIntroStyles(projectID: nil)?.value
+        XCTAssertFalse(session.canOfferIntroStyles, "P6: the route is off for her: no entry")
+        XCTAssertGreaterThan(published, 0, "P6: the editor hears it, so the entry goes now, not at the next redraw")
+        XCTAssertEqual(session.introStylesState, .idle, "P3: and no error she did not ask for")
+    }
+
+    func testNothingFitsIsNeverKeptSoEveryOpenAsksAgain() async throws {
+        IntroStylesStore.shared.removeAll()
+        defer { IntroStylesStore.shared.removeAll() }
+        let (json, offer) = try Self.introStylesOffer()
+        let nothingFits = try Self.introStylesJSON("unavailable_nothing_fits")
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, title: true, introStyles: true)
+        fake.introStylesAnswers = [.success(nothingFits), .success(nothingFits), .success(json)]
+
+        await session.prepareIntroStyles(projectID: nil)?.value
+        XCTAssertEqual(fake.introStylesRequests.count, 1)
+        await session.loadIntroStyles()
+        XCTAssertEqual(fake.introStylesRequests.count, 2, "P7: the prefetch's \"nothing fits\" was not kept: the open asks")
+        XCTAssertEqual(session.introStylesState, .unavailable(reason: "nothing_fits"))
+
+        // She adds a photo to her cards (nothing the key sees), closes the panel and opens it again.
+        await session.loadIntroStyles()
+        XCTAssertEqual(fake.introStylesRequests.count, 3, "P7: every open asks again")
+        XCTAssertEqual(session.introStylesState, .ready(offer), "the look that fits now shows")
+    }
+
+    func testThePrefetchAsksOncePerTitleEvenWhenNothingFits() async throws {
+        IntroStylesStore.shared.removeAll()
+        defer { IntroStylesStore.shared.removeAll() }
+        let nothingFits = try Self.introStylesJSON("unavailable_nothing_fits")
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, title: true, introStyles: true)
+        fake.introStylesAnswers = [.success(nothingFits)]
+
+        await session.prepareIntroStyles(projectID: nil)?.value
+        XCTAssertEqual(fake.introStylesRequests.count, 1)
+        session.introStylesLastPrefetch = Date(timeIntervalSinceNow: -60)
+        XCTAssertNil(session.prepareIntroStyles(projectID: nil), "P8: an edit later, the same title is not asked for again")
+        XCTAssertEqual(fake.introStylesRequests.count, 1)
+
+        let title = try XCTUnwrap(session.introStyleTitleRows.first)
+        session.updateTextContent(id: title.id, content: "Completely different words here")
+        await session.prepareIntroStyles(projectID: nil)?.value
+        XCTAssertEqual(fake.introStylesRequests.count, 2, "new words are a new title: asked for once")
+    }
+
+    func testAnOpenWhileThePrefetchIsOutJoinsItAndAsksOnce() async throws {
+        IntroStylesStore.shared.removeAll()
+        defer { IntroStylesStore.shared.removeAll() }
+        let (json, offer) = try Self.introStylesOffer()
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, title: true, introStyles: true)
+        fake.introStylesAnswers = [.success(json)]
+        fake.callDelay = .milliseconds(400)
+
+        let prefetch = session.prepareIntroStyles(projectID: nil)
+        let out = await waitUntil(timeout: .seconds(5)) { session.introStylesLoadContext != nil }
+        XCTAssertTrue(out, "the prefetch is out")
+        await session.loadIntroStyles()
+        XCTAssertEqual(session.introStylesState, .loading, "P9: the open shows the prefetch's wait as its own")
+        await prefetch?.value
+        XCTAssertEqual(session.introStylesState, .ready(offer), "P9: then its answer")
+        XCTAssertEqual(fake.introStylesRequests.count, 1, "P9: one request, not two")
+    }
+
     private static func showIntroCards(_ session: NativeEditorSession, offer: IntroStylesOffer) {
         session.introStylesState = .ready(offer)
         session.introStylesOfferContext = session.introStylesContext()
@@ -2510,9 +2716,9 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(session.sourcePreviewState, .ready)
         XCTAssertFalse(session.fallbackOffersRetry)
 
-        let (permanent, _) = try await Self.phoneTalkingSession(lanesEditable: false)
-        XCTAssertTrue(permanent.isShowingRenderedFallback)
-        XCTAssertFalse(permanent.fallbackOffersRetry, "no video track fails identically on every rebuild")
+        let (missingTrack, _) = try await Self.phoneTalkingSession(lanesEditable: false)
+        XCTAssertTrue(missingTrack.isShowingRenderedFallback)
+        XCTAssertTrue(missingTrack.fallbackOffersRetry, "a fresh status read may identify the speaker")
     }
 
     /// KRI-287: Visuals → "Add photo or video" on a phone Voiceover edit. The
@@ -2859,6 +3065,7 @@ final class NativeEditorSessionTests: XCTestCase {
     private static func phoneTalkingSession(lanesEditable: Bool, card: Bool = false, bindOriginal: Bool = true, title: Bool = false,
                                             unloadableCards: Bool = false, withholdPool: Bool = false,
                                             talkingCutaways: [JSONValue]? = nil,
+                                            interruptedSave: Bool = false,
                                             insertedClips: [JSONValue]? = nil,
                                             introStyles: Bool = false,
                                             visualPhotos: [(path: String, readable: Bool)] = [],
@@ -3005,6 +3212,19 @@ final class NativeEditorSessionTests: XCTestCase {
                 snapshot: [:], canUndo: false, createdAt: .now),
             authoritativeVariant: variant
         )
+        if interruptedSave {
+            variant["render_status"] = .string("awaiting_device")
+            let gaps: [JSONValue] = (1...31).map { index in
+                let start = Double(index) * 0.14
+                return .object(["start_s": .number(start), "end_s": .number(start + 0.04)])
+            }
+            variant["silence_cut"] = .object(["removed": .array(gaps)])
+            poolClips.append(.init(clipIndex: 2, nativeSource: .init(mediaID: "background", sourceURL: nil,
+                original: nil, localRequired: true), kind: "video"))
+            fake.authoritativeVariant = variant
+            variant.removeValue(forKey: "phone_talking_multi_clip")
+            fake.editorVariantScript = [.success(variant)]
+        }
         let pool = NativeEditorSourcePool(clips: poolClips, baseGeneration: "generation-1", nativeAssets: nativeAssets)
         // `withholdPool`: the first read of the source pool fails (a dropped connection); the test hands the
         // pool back and retries.
@@ -3012,6 +3232,11 @@ final class NativeEditorSessionTests: XCTestCase {
         fake.deviceRenderResponse = DeviceRenderStatusResponse(
             phase: "published", request: deviceRenderRequest(jobID: jobID, revision: 1, digest: "a"), publishedGeneration: "generation-1"
         )
+        if interruptedSave {
+            fake.deviceRenderResponse = DeviceRenderStatusResponse(
+                phase: "awaiting_device", request: deviceRenderRequest(jobID: jobID, revision: 1, digest: "a"),
+                baseGeneration: "generation-1")
+        }
         if !visuals.isEmpty { fake.visualPool = visuals }
         let session = NativeEditorSession()
         await session.load(api: fake, threadID: threadID)
@@ -4199,7 +4424,7 @@ final class NativeEditorSessionTests: XCTestCase {
     func testInvalidTimelineIsAPermanentFailureThatTellsTheCreatorToUndo() {
         let error = RecipeError.invalidTimeline
         XCTAssertEqual(NativeEditorSession.sourcePreviewMessage(for: error), "This change can’t be previewed. Undo it to get the preview back.")
-        XCTAssertTrue(NativeEditorSession.isPermanentSourcePreviewFailure(error), "Retry rebuilds the same document and fails the same way")
+        XCTAssertEqual(NativePreviewRecovery(error), .correctTimeline)
     }
 
     func testLegacyDraftPhotoWithFakeFootageLengthStillCompilesWhenExtended() throws {
@@ -11026,6 +11251,17 @@ final class EditorCommitSpy: KriaAPIClient {
         if let scripted = editorVariantsByJob[jobID] { return scripted }
         return [authoritativeVariant ?? ["variant_id": .string("initial"), "render_status": .string("ready")]]
     }
+    /// KRI-1787: the intro-styles route. Answers are used in order and the last one repeats; none means unsupported.
+    var introStylesRequests: [IntroStylesRequest] = []
+    var introStylesAnswers: [Result<JSONValue, Error>] = []
+    func introStyles(itemID: String, variantID: String, request: IntroStylesRequest) async throws -> IntroStylesResponse {
+        introStylesRequests.append(request)
+        if callDelay > .zero { try? await Task.sleep(for: callDelay) }
+        guard let answer = introStylesAnswers.first else { throw APIError.unsupported }
+        if introStylesAnswers.count > 1 { introStylesAnswers.removeFirst() }
+        return IntroStylesResponse(json: try answer.get())
+    }
+
     func editorCommit(itemID: String, variantID: String, request: EditorCommitRequest) async throws -> EditorCommitResponse {
         if callDelay > .zero { try? await Task.sleep(for: callDelay) }
         commitCount += 1; lastRequest = request; lastItemID = itemID

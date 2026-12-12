@@ -1,19 +1,46 @@
 import SwiftUI
 
-/// Product guidance, not platform guarantees: controls vary with device and post.
+/// Product guidance, not platform guarantees: controls vary with device, app version and post.
 /// Fractions belong to the video canvas, never the surrounding editor viewport.
+///
+/// KRI-1768: Emir's box, drawn over TikTok playback of a 9:16 grid post (iPhone 15, 2026-12-08), checked against
+/// Instagram Reels playback of the same post (iPhone 14, same day). Both apps fill the screen's height and crop
+/// 4.3% off each side.
+/// - Top 15%: TikTok's search bar ends 12.7% down, the Reels header 10.8%.
+/// - Bottom 12%: Emir drew 10%, but the Reels name line starts 11.2% up (TikTok's 6.9%).
+/// - Left and right 10%: the side crop plus a margin.
+/// - From 48% down the right edge steps in to 20%: TikTok's buttons start 51.7% down and 16.5% in from the
+///   right, the Reels buttons 63.2% down and 14.3% in.
+/// Not measured: long or expanded descriptions, other screen shapes, right-to-left layouts.
 enum NativePreviewDangerZones {
     enum Edge: String, CaseIterable { case top, bottom, left, right }
-    static let top: CGFloat = 0.10
-    static let bottom: CGFloat = 0.25
-    static let left: CGFloat = 0.05
-    static let right: CGFloat = 0.15
+    static let top: CGFloat = 0.15
+    static let bottom: CGFloat = 0.12
+    static let left: CGFloat = 0.10
+    static let right: CGFloat = 0.10
+    /// Where the apps' like/comment/share column starts, and how far in from the right it reaches.
+    static let buttonColumnTop: CGFloat = 0.48
+    static let buttonColumnRight: CGFloat = 0.20
 
+    /// The safe area's bounds. Its lower right corner, `buttonColumn`, is not safe.
     static func safeRect(in canvas: CGSize) -> CGRect {
         let origin = CGPoint(x: canvas.width * left, y: canvas.height * top)
         return CGRect(x: origin.x, y: origin.y,
                       width: canvas.width * (1 - right) - origin.x,
                       height: canvas.height * (1 - bottom) - origin.y)
+    }
+
+    /// The part of `safeRect` under the apps' button column.
+    static func buttonColumn(in canvas: CGSize) -> CGRect {
+        let safe = safeRect(in: canvas)
+        let corner = CGPoint(x: canvas.width * (1 - buttonColumnRight), y: canvas.height * buttonColumnTop)
+        return CGRect(x: corner.x, y: corner.y, width: safe.maxX - corner.x, height: safe.maxY - corner.y)
+    }
+
+    /// The safe area's right edge beside something whose lowest point is `maxY`. Resting on the column is clear.
+    static func safeMaxX(reachingDownTo maxY: CGFloat, in canvas: CGSize) -> CGFloat {
+        let column = buttonColumn(in: canvas)
+        return maxY > column.minY ? column.minX : safeRect(in: canvas).maxX
     }
 
     static func overlaps(frame: CGRect, rotation: Double, canvas: CGSize) -> Set<Edge> {
@@ -26,7 +53,7 @@ enum NativePreviewDangerZones {
         let safe = safeRect(in: canvas)
         var edges = Set<Edge>()
         if frame.midX - halfWidth < safe.minX { edges.insert(.left) }
-        if frame.midX + halfWidth > safe.maxX { edges.insert(.right) }
+        if frame.midX + halfWidth > safeMaxX(reachingDownTo: frame.midY + halfHeight, in: canvas) { edges.insert(.right) }
         if frame.midY - halfHeight < safe.minY { edges.insert(.top) }
         if frame.midY + halfHeight > safe.maxY { edges.insert(.bottom) }
         return edges
@@ -73,14 +100,21 @@ struct NativePreviewDangerGuide: View {
 
     var body: some View {
         let safe = NativePreviewDangerZones.safeRect(in: canvas)
+        let column = NativePreviewDangerZones.buttonColumn(in: canvas)
         ZStack(alignment: .topLeading) {
             band(.top, rect: CGRect(x: 0, y: 0, width: canvas.width, height: safe.minY))
             band(.bottom, rect: CGRect(x: 0, y: safe.maxY, width: canvas.width, height: canvas.height - safe.maxY))
             band(.left, rect: CGRect(x: 0, y: safe.minY, width: safe.minX, height: safe.height))
             band(.right, rect: CGRect(x: safe.maxX, y: safe.minY, width: canvas.width - safe.maxX, height: safe.height))
-            Rectangle().strokeBorder(.white.opacity(0.65), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                .frame(width: safe.width, height: safe.height)
-                .offset(x: safe.minX, y: safe.minY)
+            band(.right, rect: column)
+            Path { path in
+                path.addLines([CGPoint(x: safe.minX, y: safe.minY), CGPoint(x: safe.maxX, y: safe.minY),
+                               CGPoint(x: safe.maxX, y: column.minY), CGPoint(x: column.minX, y: column.minY),
+                               CGPoint(x: column.minX, y: safe.maxY), CGPoint(x: safe.minX, y: safe.maxY)])
+                path.closeSubpath()
+            }
+            .stroke(.white.opacity(0.65), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            .frame(width: canvas.width, height: canvas.height)
         }
         .frame(width: canvas.width, height: canvas.height, alignment: .topLeading)
         .overlay(alignment: .bottom) {

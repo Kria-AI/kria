@@ -710,7 +710,7 @@ import KriaMediaEngine
     func testMoreCuesThanTheEngineCapIsANamedPermanentFailure() throws {
         XCTAssertThrowsError(try wordCaptionProgram(words: 501, wordsPerCue: 1, highlighted: true)) { error in
             XCTAssertEqual(error as? NativeEditorRenderError, .tooManyTextLayers)
-            XCTAssertTrue(NativeEditorSession.isPermanentSourcePreviewFailure(error))
+            XCTAssertEqual(NativePreviewRecovery(error), .editText)
             XCTAssertTrue(NativeEditorSession.sourcePreviewMessage(for: error).contains("more on-screen text"))
         }
     }

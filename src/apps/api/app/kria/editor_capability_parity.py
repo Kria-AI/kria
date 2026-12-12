@@ -140,9 +140,10 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     "intro_styles_queries": _g(
         "not_an_edit",
         "isIntroStyleTitleRow introStylesContext introStyleSelectedKey introStyleStartTime "
-        "reloadLatestAfterPreviewConflict",
-        reason="Read-only lookups for the intro styles panel and the reload that follows a "
-        "stale-preview conflict.",
+        "reloadLatestAfterPreviewConflict introStylesStoreKey storedIntroStyles prepareIntroStyles",
+        reason="Read-only lookups for the intro styles panel, the reload that follows a "
+        "stale-preview conflict, and KRI-1787's fetch-ahead of the offered looks (a cache, never "
+        "an edit).",
     ),
     # --------------------------------------------------------------- timeline
     "clip_trim_and_move": _g(
@@ -486,8 +487,9 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "setSpeakerFrame clearSpeakerFrame "
         # KRI-1656: the editor's bars. Chat adds, recolours, retimes and removes the same lane
         # through set_background / set_background_sequence / set_background_color /
-        # retime_background_window / remove_background_window; making chat respect a lane made of
-        # bars (own gaps, hidden fill) is KRI-1658.
+        # retime_background_window / remove_background_window. KRI-1658: on a lane made of bars
+        # (own gaps, hidden fill) those ops keep the editor's rules, with a server port of
+        # `EditorSpeakerBackground+Bars.swift` both sides test on `background_bars.json`.
         "addSpeakerBackground replaceSpeakerBackground removeSpeakerBackgroundBar "
         "setSpeakerBackgroundColorFromPlayhead",
         (
@@ -573,10 +575,10 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "loadForEditorOpen setObserversVisible "
         "openOrWarm claimWarm cancelWarm releaseWarmForMemoryPressure "
         "beginPreviewPresentation endPreviewPresentation previewFrameWasShown "
-        "retainAdmittedPreview "
+        "retainAdmittedPreview prepareCaptionDisplays clearCaptionDisplays "
         "adoptLatestJob adoptActiveJobFromThread switchToLatestJob keepEditingCurrentJob "
         "synchronizePromptRevision resumeRefreshSync refreshDeviceRender retryRender "
-        "retryDeviceRender retryPreview retryPreviewRefresh rebaseCleanDraft "
+        "retryDeviceRender retryPreview resumeFailedPreview retryPreviewRefresh rebaseCleanDraft "
         "applyPreviewVariant exportEditorState exportEditorStateSyncingDraft "
         "exportDisplayedSourcePreview exportSavedRecipe prepareVideoDownloadRoute handingOff "
         "videoDownloadRoute showDeviceOutput useDeviceRendering "

@@ -566,7 +566,7 @@ def _install_real_agent(
     raw_text: str,
 ) -> tuple[SimpleNamespace, list[dict]]:
     """Route → real service → real agent parse, the model replaced by a recorded reply."""
-    from tests.evals.runners.eval_runner import CassetteModelClient  # noqa: PLC0415
+    from tests.evals.test_slide_research import _install_replay, _SliderReplay
 
     item = SimpleNamespace(
         id=uuid.uuid4(), edit_format="slides", slide_post=stored.model_dump(mode="json")
@@ -578,9 +578,10 @@ def _install_real_agent(
         return [by_id[i] for i in ids if i in by_id]
 
     monkeypatch.setattr(plan_items, "_owned_ready_slide_assets", owned)
-    monkeypatch.setattr(
-        "app.agents._model_client.default_client", lambda: CassetteModelClient(raw_text)
-    )
+    replay = _SliderReplay("", "", "", "")
+    replay.first = json.loads(raw_text)
+    replay.first.setdefault("ops", [])
+    _install_replay(monkeypatch, replay)
     snapshots: list[dict] = []
     real_build = slide_svc.build_slide_post_snapshot
 

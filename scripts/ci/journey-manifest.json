@@ -3592,6 +3592,23 @@
       ]
     },
     {
+      "id": "kri-1658-chat-background-bars",
+      "needs_native": true,
+      "api_tests": "tests/agents/test_background_bars_parity.py tests/routes/test_background_bars_chat_ops.py tests/kria/test_kri1558_section_layouts.py tests/routes/test_speaker_background_chat_ops.py tests/kria/test_editor_capability_parity.py tests/agents/test_editor_ops_v2.py tests/integration/test_background_gap_save_reopen_postgres.py",
+      "xctests": [
+        "KriaTests/BackgroundBarsParityTests/testTheEditorHelpersGiveTheSharedAnswer",
+        "KriaTests/BackgroundBarsTests/testRandomEditsKeepTheLaneSound",
+        "KriaTests/BackgroundGapSaveReopenTests/testAGapLeftByATrimStaysEmptyInTheTimelineAndThePreviewAfterSaveAndReopen"
+      ],
+      "paths": [
+        "src/apps/api/tests/fixtures/background_bars.json",
+        "src/apps/api/tests/agents/test_background_bars_parity.py",
+        "src/apps/api/tests/integration/test_background_gap_save_reopen_postgres.py",
+        "src/apps/ios/Tests/KriaTests/BackgroundGapSaveReopenTests.swift",
+        "src/apps/ios/Kria/Core/EditorSpeakerBackground+Bars.swift"
+      ]
+    },
+    {
       "id": "generated-image-autoplace",
       "needs_native": false,
       "api_tests": "tests/agents/test_overlay_placement_cross_language.py tests/agents/test_brief_extractor_generated_image.py tests/services/test_generated_image_grounding.py tests/services/test_phone_overlay_grounding.py tests/services/test_passage_placement_matrix.py tests/services/test_generated_media_admission.py tests/tasks/test_phone_overlay_spoken_language_worker.py",
@@ -4680,6 +4697,9 @@
       "needs_native": true,
       "api_tests": "tests/kria/test_editor_capability_parity.py",
       "xctests": [
+        "KriaTests/ChatStagedHydratedProvenanceTests/testChangingSceneKeepsFiveMatchedPhotosAndTheirTimings",
+        "KriaTests/NativeOverlayCardStyleTests/testGeneratedVideoOverlayCanMoveResizeZoomAndRotateAfterReopening",
+        "KriaTests/SceneChangeTests/testLibraryNamesEachSceneVersionInCreationOrder",
         "KriaTests/SceneChangeTests/testAChangeIsReadAndAnUnreadableOneLeavesTheRowDrawn",
         "KriaTests/SceneChangeTests/testOnlyAPlacedReadySceneIsACard",
         "KriaTests/SceneChangeTests/testTheChangeBodyEncodesTheRoutesShape",
@@ -4698,7 +4718,7 @@
         "KriaTests/NativeEditorSessionTests/testANewlyPlacedSceneCardPlaysFromHerVisuals",
         "KriaUITests/SceneChatUITests/testEditPromptMakesANewVersionInTheSameCardAndUndoBringsTheEarlierSceneBack",
         "KriaUITests/SceneChatUITests/testTryAgainWhileAnotherChangeIsInFlightSaysSoAndThatChangeFinishesFirst",
-        "KriaUITests/SceneChatUITests/testEditWordsShowsATurkishRefusalAtItsWordAndAnEmptyWordIsRefusedToo",
+        "KriaUITests/SceneChatUITests/testEditWordsShowsATurkishRefusalThenSavesWithOneLineRemoved",
         "KriaUITests/SceneChatUITests/testWordsAnOlderSceneCannotEditSayWhyAndTryAgainStillWorks",
         "KriaUITests/SceneChatUITests/testAFailedChangeSaysWhyKeepsTheSceneAndAnotherCanStart",
         "KriaUITests/SceneChatUITests/testRelaunchingMidChangeFinishesThatChangeWithoutSendingAnother",
