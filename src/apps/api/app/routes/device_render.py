@@ -1990,9 +1990,14 @@ async def _complete_device_export(
     timing: DeviceExportTiming | None = None,
     verification_token: str | None = None,
     unverified: bool = False,
+    server_initiated: bool = False,
 ) -> DeviceExportCompleteOut:
     """``unverified``: the output checks could not run for the whole recheck window, so the
-    finished export publishes without them (bytes still match the reserved upload)."""
+    finished export publishes without them (bytes still match the reserved upload).
+
+    ``server_initiated``: the upload reached storage but the phone never sent this call
+    (KRI-1693, `tasks.finalize_device_export`). No phone build is in context, so the
+    phone-build gate below does not apply; every other check is the phone's own."""
     job = await _owned_job(db, user_id, job_id)
     try:
         record, status = _record(job, body.identity, contract_advisory=[])
@@ -2018,7 +2023,7 @@ async def _complete_device_export(
         if verification_token is None:
             from app.services.client_protocol import current_client_protocol  # noqa: PLC0415
 
-            if (current_client_protocol() or 0) < 13:
+            if not server_initiated and (current_client_protocol() or 0) < 13:
                 raise HTTPException(
                     426,
                     detail={"code": "client_update_required", "feature": "background_verification"},

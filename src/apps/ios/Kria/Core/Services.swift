@@ -2066,8 +2066,10 @@ struct KriaAPI: KriaAPIClient {
                           bodyData: try JSONEncoder().encode(translation), decode: CaptionTranslationResponse.self)
     }
     func introStyles(itemID: String, variantID: String, request styles: IntroStylesRequest) async throws -> IntroStylesResponse {
+        // The route answers in well under a second; a stalled connection becomes the retry line, not a minute of
+        // placeholders (KRI-1787).
         try await request(path: "plan-items/\(itemID)/variants/\(variantID)/intro-styles", method: "POST",
-                          bodyData: try JSONEncoder().encode(styles), decode: IntroStylesResponse.self)
+                          bodyData: try JSONEncoder().encode(styles), decode: IntroStylesResponse.self, timeoutInterval: 20)
     }
     func registerEditorSource(_ target: EditorSourceRegistrationTarget, sourceID: String) async throws -> EditorSourceRegistrationResponse {
         struct Body: Encodable {

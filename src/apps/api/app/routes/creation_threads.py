@@ -1029,6 +1029,7 @@ async def _device_ready_visual_count(
     worker binds only ready Visuals.
     """
 
+    from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
     from app.services.phone_destination import phone_drawable_visual_kinds  # noqa: PLC0415
 
     drawable_kinds = phone_drawable_visual_kinds()
@@ -1046,6 +1047,7 @@ async def _device_ready_visual_count(
                     PlanItemAsset.deduplicated_to_asset_id.is_(None),
                     PlanItemAsset.kind.in_(sorted(drawable_kinds)),
                     *((PlanItemAsset.id.notin_(exclude_asset_ids),) if exclude_asset_ids else ()),
+                    not_a_scene(),  # KRI-1727: a post is never built from a scene
                 )
             )
         ).scalar_one()

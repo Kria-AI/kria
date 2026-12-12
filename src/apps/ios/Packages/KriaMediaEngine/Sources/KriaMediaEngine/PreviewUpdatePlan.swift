@@ -76,6 +76,8 @@ public struct PreviewInstructionPatch {
     /// One layer per source clip window of the built composition, without the old canvas fills.
     let sourceLayers: [RecipeVideoLayer]
     let movesSpeakerFrame: Bool
+    /// KRI-1767: the background's photo bars or its full-screen / layout rows moved; `sourceLayers` carries the new bars.
+    let retimesSpeakerBackground: Bool
     /// The new panel windows per clip id when only split dividers moved.
     let relaidViewports: [String: [PanelPlacement]]?
 }
@@ -130,12 +132,19 @@ public enum PreviewUpdatePlan {
         // the background track. Checked before the tracks: the editor names its speaker track after the background,
         // so a changed background also changes a track id, and the refusal should name the background. Moving or
         // resizing an existing speaker frame stays in place (SF5): the frame is read per instruction, and the
-        // background track and its matte are untouched.
+        // background track and its matte are untouched. KRI-1767: so does a trim, move or removal of a photo bar, or a
+        // change to the full-screen / layout rows (a gap that now shows her own take): the photo is already drawn for
+        // the canvas and those rows are read per frame. A video bar holds samples only inside its span (S31), so any
+        // change to one still re-inserts its track.
         let movesSpeakerFrame: Bool
+        var retimesSpeakerBackground = false
         switch (recipe.speakerBackground, next.speakerBackground) {
         case (nil, nil): movesSpeakerFrame = false
         case let (current?, updated?) where current == updated: movesSpeakerFrame = false
         case let (current?, updated?) where current.onlyMovesTheSpeakerFrame(to: updated): movesSpeakerFrame = true
+        case let (current?, updated?) where current.onlyRetimesPhotoBars(to: updated):
+            movesSpeakerFrame = false
+            retimesSpeakerBackground = true
         default: return .rebuild(.speakerBackgroundChanged)
         }
         func withoutVisuals(_ tracks: [TimelineTrack]) -> [TimelineTrack] {
@@ -159,7 +168,7 @@ public enum PreviewUpdatePlan {
         expected.textLayers = next.textLayers
         expected.drawingLayers = next.drawingLayers
         expected.requiredCapabilities = next.requiredCapabilities
-        if movesSpeakerFrame { expected.speakerBackground = next.speakerBackground }
+        if movesSpeakerFrame || retimesSpeakerBackground { expected.speakerBackground = next.speakerBackground }
         // Dragging a split divider changes only a section's weights or gutter, so it stays in place: each member
         // layer's panel viewport is recomputed. Any other section change is a layout built into the layers.
         let relayout = movesOnlySplitDividers(from: recipe.splitScreenSections, to: next.splitScreenSections)
@@ -177,9 +186,18 @@ public enum PreviewUpdatePlan {
         }
         let oldFillIDs = Set(recipe.visualFills.map(\.id))
         var seen = Set<String>()
-        let sourceLayers = builtLayers.filter { layer in
+        var sourceLayers = builtLayers.filter { layer in
             if let id = layer.clipID, oldFillIDs.contains(id) { return false }
             return seen.insert("\(layer.trackID ?? -1):\(layer.clipID ?? "clock"):\(layer.start)").inserted
+        }
+        if retimesSpeakerBackground {
+            // A split screen keeps each photo at source size with its span in the placement, so it is drawn per span.
+            guard recipe.splitScreenSections.isEmpty, next.splitScreenSections.isEmpty,
+                  let current = recipe.speakerBackground, let updated = next.speakerBackground,
+                  let retimed = AVPlayerPreviewComposer.retimedSpeakerBackgroundLayers(
+                      sourceLayers, from: current, to: updated, canvas: composition.renderSize, duration: TimelineMath.totalDuration(of: next))
+            else { return .rebuild(.speakerBackgroundChanged) }
+            sourceLayers = retimed
         }
         var relaidViewports: [String: [PanelPlacement]]?
         if relayout {
@@ -210,7 +228,8 @@ public enum PreviewUpdatePlan {
         }
         if observesNextFrame, !built.observesPlaybackFrames { return .rebuild(.playbackReceiptUnavailable) }
         return .instructions(PreviewInstructionPatch(composition: composition, instructions: instructions, sourceLayers: sourceLayers,
-                                                     movesSpeakerFrame: movesSpeakerFrame, relaidViewports: relaidViewports))
+                                                     movesSpeakerFrame: movesSpeakerFrame, retimesSpeakerBackground: retimesSpeakerBackground,
+                                                     relaidViewports: relaidViewports))
     }
 
     /// True when the sections differ, and only in the weights or gutter of sections that keep their ids, spans,

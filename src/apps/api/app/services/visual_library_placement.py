@@ -275,6 +275,7 @@ def library_plan(db, owner_id, item_id, body, ctx, *, allow_semantic):
     )
     from app.models import PlanItemAsset
     from app.services.generated_image_grounding import with_generated_grounding
+    from app.services.generated_scenes import is_generated_scene
     from app.services.overlay_generation import owned_edit, plan_context
 
     job, variant, item = owned_edit(db, owner_id, item_id, body)
@@ -298,7 +299,7 @@ def library_plan(db, owner_id, item_id, body, ctx, *, allow_semantic):
             analysis=with_generated_grounding(a.analysis, a.user_context),
         )
         for a in pool
-        if (a.analysis or {}).get("source") != "generated_scene"
+        if not is_generated_scene(a.analysis)
     ]
     context = plan_context(job, variant, item, body, [], library_placement=True)
 

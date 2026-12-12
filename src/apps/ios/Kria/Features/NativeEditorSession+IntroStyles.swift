@@ -56,34 +56,109 @@ extension NativeEditorSession {
         return document.revision.baseGeneration + "\u{3}" + rows
     }
 
-    /// Asks the route for the looks. Nothing is stored; an answer for a title that changed meanwhile is discarded.
+    /// KRI-1787: the `IntroStylesStore` key for a title of this account's item and variant; nil without a target.
+    func introStylesStoreKey(_ context: String) -> String? {
+        introStylesScope.map { $0 + "\u{5}" + context }
+    }
+
+    /// The looks the phone already has for the title on screen (a prefetch, or an earlier open).
+    func storedIntroStyles(context: String? = nil) -> IntroStylesOffer? {
+        introStylesStoreKey(context ?? introStylesContext()).flatMap { IntroStylesStore.shared.offer(for: $0) }
+    }
+
+    /// KRI-1787: fetches the looks before she taps "Try intro styles", and draws their stills, quietly: nothing on screen
+    /// changes, and a failure is forgotten (the panel asks again, and says so, when it opens). Asks the route at most
+    /// once per title (whatever the answer: "nothing fits" is not kept, and the editor calls this after every edit) and
+    /// at most every `introStylesPrefetchInterval` seconds; never while a request is out.
+    /// Returns the work it started (drawing stills, or the request then the stills), nil when there was nothing to do.
+    @discardableResult
+    func prepareIntroStyles(projectID: UUID?) -> Task<Void, Never>? {
+        guard canOfferIntroStyles, let scope = introStylesScope else { return nil }
+        let context = introStylesContext()
+        if let offer = introStylesCurrentOffer {
+            return Task { await IntroStylePreviewStore.shared.prepare(offer, scope: scope, projectID: projectID) }
+        }
+        guard let key = introStylesStoreKey(context), introStylesPrefetchedKey != key, introStylesLoadContext == nil
+        else { return nil }
+        if let last = introStylesLastPrefetch, Date().timeIntervalSince(last) < Self.introStylesPrefetchInterval { return nil }
+        introStylesLastPrefetch = Date()
+        introStylesPrefetchedKey = key
+        return Task {
+            await requestIntroStyles(context: context, shown: false)
+            if let offer = storedIntroStyles(context: context) {
+                await IntroStylePreviewStore.shared.prepare(offer, scope: scope, projectID: projectID)
+            }
+        }
+    }
+
+    /// The route allows 10 requests a minute per address and 60 an hour per account; a prefetch takes at most one of
+    /// them every this many seconds, so her own taps keep their room.
+    static let introStylesPrefetchInterval: TimeInterval = 10
+
+    /// The panel's ask (its `.task`, and the retry line with `force`): the stored answer at once; the request already out
+    /// for this title, now shown as loading; or a new request. Nothing is stored on the server; an answer for a title
+    /// that changed meanwhile is kept for that title and not shown.
     func loadIntroStyles(force: Bool = false) async {
         guard canOfferIntroStyles else { introStylesState = .idle; return }
-        guard let transport = introStylesAPI else { introStylesState = .failed; return }
         let context = introStylesContext()
-        if !force, case .ready = introStylesState, introStylesOfferContext == context { return }
-        if case .loading = introStylesState, introStylesLoadContext == context { return }
+        if !force {
+            if case .ready = introStylesState, introStylesOfferContext == context { return }
+            if let stored = storedIntroStyles(context: context) {
+                show(.offer(stored), for: context)
+                return
+            }
+            if introStylesLoadContext == context {
+                introStylesLoadShown = true
+                if introStylesState != .loading { introStylesState = .loading }
+                return
+            }
+        }
+        // Its own task: closing the panel mid-request no longer throws the answer away; it is stored for the next open.
+        await Task { await self.requestIntroStyles(context: context, shown: true) }.value
+    }
+
+    private func show(_ answer: IntroStylesOffer.Parsed, for context: String) {
+        switch answer {
+        case .offer(let offer):
+            introStylesOfferContext = context
+            introStylesState = .ready(offer)
+        case .unavailable(let reason):
+            introStylesOfferContext = nil
+            introStylesState = .unavailable(reason: reason)
+        }
+    }
+
+    /// Asks the route for the looks of `context`'s title. `shown` is false for a prefetch: its answer is stored, and
+    /// shown only if the panel opened on it meanwhile; its failure is shown only then too.
+    private func requestIntroStyles(context: String, shown: Bool) async {
+        guard let transport = introStylesAPI else {
+            if shown { introStylesState = .failed }
+            return
+        }
+        let key = introStylesStoreKey(context)
         let rows = introStyleTitleRows.map { document.textRowJSON($0) }
         let request = IntroStylesRequest(baseGeneration: document.revision.baseGeneration, titleRows: rows)
+        introStylesLoadID += 1
+        let id = introStylesLoadID
         introStylesLoadContext = context
-        introStylesState = .loading
+        introStylesLoadShown = shown
+        if shown { introStylesState = .loading }
         do {
-            let response = try await transport(request)
-            guard introStylesLoadContext == context, introStylesContext() == context else { return }
-            switch IntroStylesOffer.parse(response.json) {
-            case .offer(let offer):
-                introStylesOfferContext = context
-                introStylesState = .ready(offer)
-            case .unavailable(let reason):
-                introStylesOfferContext = nil
-                introStylesState = .unavailable(reason: reason)
-            }
+            let response = try await Perf.measureAsync("introStyles.fetch") { try await transport(request) }
+            let answer = IntroStylesOffer.parse(response.json)
+            // Kept for the title it was built for, whatever is on screen now. "Nothing fits" is not kept: the next open asks.
+            if let key, case .offer(let offer) = answer { IntroStylesStore.shared.store(offer, for: key) }
+            guard introStylesLoadID == id else { return }
+            introStylesLoadContext = nil
+            guard introStylesLoadShown, introStylesContext() == context else { return }
+            show(answer, for: context)
         } catch {
-            guard introStylesLoadContext == context else { return }
-            // The panel went away (or the title changed) mid-request: nothing to show.
-            if Task.isCancelled || error is CancellationError {
-                introStylesLoadContext = nil
-                introStylesState = .idle
+            guard introStylesLoadID == id else { return }
+            introStylesLoadContext = nil
+            // Nobody saw this wait (a prefetch), or the panel went away mid-request: nothing to show.
+            guard introStylesLoadShown, !Task.isCancelled, !(error is CancellationError) else {
+                if case .loading = introStylesState { introStylesState = .idle }
+                if case .hidden = IntroStylesFailure.from(error) { introStylesHidden = true }
                 return
             }
             introStylesOfferContext = nil
@@ -101,13 +176,13 @@ extension NativeEditorSession {
                 introStylesState = .failed
             }
         }
-        if introStylesLoadContext == context { introStylesLoadContext = nil }
     }
 
-    /// The looks, only while they are for the title on screen.
+    /// The looks, only while they are for the title on screen: the offer shown, else the one the phone already has.
     var introStylesCurrentOffer: IntroStylesOffer? {
-        guard case .ready(let offer) = introStylesState, introStylesOfferContext == introStylesContext() else { return nil }
-        return offer
+        let context = introStylesContext()
+        if case .ready(let offer) = introStylesState, introStylesOfferContext == context { return offer }
+        return storedIntroStyles(context: context)
     }
 
     /// The option whose rows are the title right now (a pick, or the title as it was when no pick has happened), and
@@ -158,6 +233,8 @@ extension NativeEditorSession {
             }
         }
         guard applied else { return false }
+        // The offer may be the stored one (a prefetch): it is the shown one from here, for the title it just set.
+        introStylesState = .ready(offer)
         introStylesOfferContext = introStylesContext()
         replayIntroStyle(titleID: incoming[0].id)
         return true

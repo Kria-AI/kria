@@ -18,10 +18,12 @@ from pathlib import Path
 import structlog
 from billiard.exceptions import SoftTimeLimitExceeded
 
+from app import storage
 from app.database import sync_session
 from app.pipeline.scene_render import SceneCheckError, render_scene
 from app.services import generated_scenes as scenes
 from app.services import scene_pictures
+from app.services.visual_pool_capacity import VISUALS_FULL, VisualsFull, has_room_sync
 from app.worker import celery_app
 
 log = structlog.get_logger()
@@ -55,7 +57,11 @@ def run_scene_render(operation_id: uuid.UUID, *, retry=None, render=render_scene
             return "busy"
         raise retry(countdown=claim.retry_in_s)
     failure = "storage_failed"
+    metadata = None
     try:
+        with sync_session() as db:
+            if not has_room_sync(db, claim.item_id):
+                raise VisualsFull()  # full already: neither render nor store (KRI-1727)
         with tempfile.TemporaryDirectory(prefix="kria_scene_") as directory:
             local = Path(directory) / "scene.mp4"
             try:
@@ -86,6 +92,9 @@ def run_scene_render(operation_id: uuid.UUID, *, retry=None, render=render_scene
                 if record["status"] == "fail":
                     return "failed"
             failure = "storage_failed"
+            with sync_session() as db:
+                if not has_room_sync(db, claim.item_id):
+                    raise VisualsFull()  # filled while it was drawn: never stored (KRI-1727)
             metadata = scenes.store_scene_video(claim, local, video)
         failure = "scene_admission_failed"
         with sync_session() as db:
@@ -97,6 +106,12 @@ def run_scene_render(operation_id: uuid.UUID, *, retry=None, render=render_scene
         return "ready"
     except SoftTimeLimitExceeded:
         failure = "scene_render_timeout"
+    except VisualsFull:
+        # Her Visuals filled while it was made (KRI-1727): no 101st row, and no file of it left
+        # in her pool. It fails retryable and is not counted against her day's scenes.
+        failure = VISUALS_FULL
+        if metadata is not None:
+            _drop_stored(operation_id, metadata)
     except Exception:
         log.warning(
             "generated_scene_failed",
@@ -107,6 +122,19 @@ def run_scene_render(operation_id: uuid.UUID, *, retry=None, render=render_scene
     with sync_session() as db:
         scenes.fail_claim(db, claim, failure)
     return "failed"
+
+
+def _drop_stored(operation_id: uuid.UUID, metadata: storage.ObjectMetadata) -> None:
+    """Delete the scene file the admission refused: exactly the generation this attempt stored,
+    which no Visuals row points at. A failed delete is logged, never raised."""
+    if not storage.delete_object_generation_best_effort(
+        metadata.path, generation=str(metadata.generation)
+    ):
+        log.warning(
+            "generated_scene_refused_file_kept",
+            operation_id=str(operation_id),
+            gcs_path=metadata.path,
+        )
 
 
 def _look(claim: scenes.Claim, local: Path) -> dict:
