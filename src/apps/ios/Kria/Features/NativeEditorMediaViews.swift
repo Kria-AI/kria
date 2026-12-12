@@ -3215,6 +3215,13 @@ struct NativeMiniStrip: View {
         return String(format: "start=%.3f;end=%.3f", span.start, span.end)
     }
 
+    /// UI testing only (KRI-1790): a card's span and the second of its file it starts on (`clip_trim_start_s`).
+    private func uiTestingSceneSpan(_ item: NativeEditorTimelineItem) -> String? {
+        guard item.kind == .mediaOverlay, ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-trim"),
+              let card = session.mediaOverlay(id: item.id) else { return nil }
+        return String(format: "start=%.3f;end=%.3f;from=%.3f", card.startS, card.endS, card.raw["clip_trim_start_s"]?.numberValue ?? 0)
+    }
+
     private func itemName(_ item: NativeEditorTimelineItem, laneTitle: String) -> String {
         switch item.kind {
         case .text:
@@ -3460,7 +3467,7 @@ struct NativeMiniStrip: View {
                         endTrimHaptics(); endAutoScroll()
                     },
                     onDragXChange: { x in updateAutoScrollX(x) },
-                    preciseSpan: uiTestingBackgroundBarSpan(item)
+                    preciseSpan: uiTestingBackgroundBarSpan(item) ?? uiTestingSceneSpan(item)
                 )
             }
         }
