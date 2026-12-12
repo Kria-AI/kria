@@ -132,6 +132,8 @@ import UserNotifications
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        // Exports that finished uploading while Kria was not running report here.
+        DeviceExportBackgroundUploads.shared.reconnect()
         return true
     }
 
@@ -162,6 +164,10 @@ import UserNotifications
     }
 
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        if identifier == DeviceExportBackgroundUploads.sessionIdentifier {
+            DeviceExportBackgroundUploads.shared.finishEvents(with: completionHandler)
+            return
+        }
         guard identifier == BackgroundUploadCoordinator.sessionIdentifier else {
             completionHandler()
             return
@@ -247,6 +253,9 @@ struct RootView: View {
             model.adoptLibraryOwner()
             model.adoptProjectsOwner()
             if previous != nil, previous != current { Task { await model.deviceRenders.stopAll() } }
+        }
+        .onChange(of: model.deviceRenders.keepsScreenAwake, initial: true) { _, awake in
+            DeviceRenderScreenAwake.hold(awake)
         }
     }
 
