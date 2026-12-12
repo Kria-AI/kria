@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.205.0] - 2026-12-12
+
+### Changed
+- fix(ios): keep timeline thumbnails warm, thumbnail-only split of #2738 (KRI-1788) (#2751) <!-- release-pr: 2751 -->
+
 ## [0.91.204.0] - 2026-12-12
 
 ### Changed
