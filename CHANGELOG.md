@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.203.0] - 2026-12-12
+
+### Changed
+- Let creators crop one main clip in the iPhone editor (KRI-1789) (#2741) <!-- release-pr: 2741 -->
+
 ## [0.91.202.0] - 2026-12-12
 
 ### Changed
