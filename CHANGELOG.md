@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.200.0] - 2026-12-12
+
+### Fixed
+- fix(ios): keep the chat from snapping back under a card taller than the screen (KRI-1780) (#2710) <!-- release-pr: 2710 -->
+
 ## [0.91.199.0] - 2026-12-12
 
 ### Changed
