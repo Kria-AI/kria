@@ -486,8 +486,9 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "setSpeakerFrame clearSpeakerFrame "
         # KRI-1656: the editor's bars. Chat adds, recolours, retimes and removes the same lane
         # through set_background / set_background_sequence / set_background_color /
-        # retime_background_window / remove_background_window; making chat respect a lane made of
-        # bars (own gaps, hidden fill) is KRI-1658.
+        # retime_background_window / remove_background_window. KRI-1658: on a lane made of bars
+        # (own gaps, hidden fill) those ops keep the editor's rules, with a server port of
+        # `EditorSpeakerBackground+Bars.swift` both sides test on `background_bars.json`.
         "addSpeakerBackground replaceSpeakerBackground removeSpeakerBackgroundBar "
         "setSpeakerBackgroundColorFromPlayhead",
         (

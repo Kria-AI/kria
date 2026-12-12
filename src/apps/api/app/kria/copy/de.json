@@ -2354,6 +2354,7 @@
     "Small credit": "Kleine Bildunterschrift",
     "Two panels": "Zwei Bilder",
     "Three panels": "Drei Bilder",
-    "One at a time": "Nacheinander"
+    "One at a time": "Nacheinander",
+    "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.": "Deine Hintergründe sind Fotos und Videos, die auf Teilen des Videos liegen, deshalb ist eine einfarbige Fläche noch nirgends zu sehen. Soll die Farbe alle für das ganze Video ersetzen? Für nur einen Teil wähle die Farbe im Editor im Hintergrund-Werkzeug an der Stelle aus."
   }
 }
