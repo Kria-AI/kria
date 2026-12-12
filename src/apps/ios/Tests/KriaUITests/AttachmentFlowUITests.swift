@@ -133,11 +133,12 @@ final class AttachmentFlowUITests: XCTestCase {
         app.buttons["attachment-back"].tap()
         XCTAssertTrue(photoRow.waitForExistence(timeout: 10))
         // The picked photos also show in the chat, in the order they were picked among the videos.
+        let videoName = String(addedVideo.firstMatch.label.dropFirst("Remove ".count))
         app.buttons["attachment-close"].tap()
         let chatPhoto = app.staticTexts["audit-good.png"]
         XCTAssertTrue(chatPhoto.waitForExistence(timeout: 20), "picked photos appear in the chat")
         XCTAssertTrue(app.staticTexts["audit-fail.png"].exists)
-        let chatVideo = app.staticTexts["kria-outro-paper.mp4"]
+        let chatVideo = app.staticTexts[videoName]
         XCTAssertTrue(chatVideo.exists)
         XCTAssertLessThan(chatPhoto.frame.minY, chatVideo.frame.minY)
         XCTAssertLessThan(chatVideo.frame.minY, app.staticTexts["audit-fail.png"].frame.minY)
