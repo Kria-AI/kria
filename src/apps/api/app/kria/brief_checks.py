@@ -19781,13 +19781,23 @@ def reply_and_lead_from_receipts(
     return trim_at_word(text, MAX_REPLY_CHARS), lead
 
 
-def outcome_lead(*, total: int, failed: int, completed: int, partial: bool, unchecked: bool) -> str:
+def outcome_lead(
+    *,
+    total: int,
+    failed: int,
+    completed: int,
+    partial: bool,
+    unchecked: bool,
+    changed: bool = False,
+) -> str:
     """The one line that says how a set of asks went, whatever the rows below it hold.
 
     Shared by an editor turn (`kria.editor_receipts.receipt_lead`) and a draft or render reply
-    (`reply_and_lead_from_receipts`) so the two read the same.
+    (`reply_and_lead_from_receipts`) so the two read the same. ``changed``: the turn changed
+    the draft beyond what the rows name (their "Also changed" line), so even when every ask
+    failed the lead never says the turn did nothing (KRI-1783).
     """
-    if failed == total:
+    if failed == total and not changed:
         return say(
             en="I couldn't do that." if total == 1 else "I couldn't do those.",
             tr="Bunu yapamadım." if total == 1 else "Bunları yapamadım.",

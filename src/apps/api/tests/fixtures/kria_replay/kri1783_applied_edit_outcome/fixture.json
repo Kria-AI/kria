@@ -1,0 +1,897 @@
+{
+  "fixture_id": "kri1783_applied_edit_outcome",
+  "incident": "KRI-1783: editor chat says \"I couldn't do that\" while the requested change is in the applied draft. 6 of 25 production editor drafts applied 2026-11-24..2026-12-08 led with a failure over a change the same draft made.",
+  "source": {
+    "recorded": [
+      "prod thread bd3d9b49 turn 7f662df9 (2026-12-03 10:44 UTC, draft rev 4): ask 'Place overlays'; ops two add_overlay pip; copilot declined one overlay ('not named in the speech'); reply 'Couldn't: place overlays (Nothing changed for this). Also changed: Added 2 pictures', lead \"I couldn't do that.\"",
+      "prod thread 216ffc4a turn cf685241 (2026-12-01 19:04 UTC, draft rev 7): ask 'place generated image overlays in the right moment'; ops three add_overlay pip; copilot declined one image ('isn't available as an overlay image'); reply 'Couldn't ... (It isn't available as an overlay image in this edit). Also changed: Added 3 pictures', lead \"I couldn't do that.\"",
+      "prod thread a92e8dff turns b1d4f608 / 1763e427 (2026-12-05, draft revs 5 and 18): asks 'Add an intro style' / 'Turn the title into an intro style'; op patch_text (font Anton, size, wordRelay entrance) on the one chat-written opening text; reply 'Couldn't: ... (Nothing changed for this). Also changed: Font -> Anton ...', lead \"I couldn't do that.\"",
+      "prod thread a92e8dff turn af06d635 (2026-12-05 09:00 UTC, draft rev 7): ask 'Place them all top left'; op patch_overlay on the one generated picture; copilot declined the uploaded pictures ('Chat can't change the position of uploaded pictures'); reply 'Couldn't: ... Also changed: Changed 1 picture', lead \"I couldn't do that.\"",
+      "prod thread e530360b turn 1c9504fd (2026-11-28 09:48 UTC, draft rev 9): ask 'Add a text there' on the first picture; ops add_text x12; reply 'Couldn't: ... (Nothing changed for this). Also changed: Added 12 texts', lead \"I couldn't do those.\""
+    ],
+    "reconstructed": [
+      "requirement kinds (the brief rows are not in the admin trace): the plain kinds the extractor gives these chip asks; tests/kria/test_kri1783_applied_edit_outcome.py runs every kind for the recorded asks",
+      "the draft: the phone Talking editor harness and the plain text harness of kri1563_ledger_cases.py, with synthetic pool pictures and synthetic text, never the creators' media or words",
+      "the copilot's declined sub-requests name synthetic subjects instead of the real people"
+    ],
+    "red_controls": [
+      "music-louder-font-only: an ask about one object whose turn changed an unrelated object must still read Couldn't",
+      "title-bigger-moved-only: a named dimension (size) of the asked object that did not change must still read Couldn't",
+      "voice-deeper-caption-size: the KRI-1563 mixed edit keeps its Couldn't for the part no op could do"
+    ]
+  },
+  "cases": [
+    {
+      "id": "place-overlays-en",
+      "incident": "prod bd3d9b49: two pictures placed, one declined by the copilot.",
+      "language": "en",
+      "harness": "talking",
+      "pool_assets": {
+        "pool-a": {
+          "gcs_path": "generated/test/pool-a.png",
+          "kind": "image"
+        },
+        "pool-b": {
+          "gcs_path": "generated/test/pool-b.png",
+          "kind": "image"
+        }
+      },
+      "requirements": [
+        {
+          "id": "r2",
+          "kind": "style",
+          "description": "Place overlays"
+        }
+      ],
+      "ops": [
+        {
+          "op": "add_overlay",
+          "asset_id": "pool-a",
+          "start_s": 0.33,
+          "end_s": 2.83,
+          "display_mode": "pip",
+          "x_frac": 0.5,
+          "y_frac": 0.45,
+          "scale": 0.35
+        },
+        {
+          "op": "add_overlay",
+          "asset_id": "pool-b",
+          "start_s": 4.0,
+          "end_s": 6.5,
+          "display_mode": "pip",
+          "x_frac": 0.5,
+          "y_frac": 0.45,
+          "scale": 0.35
+        }
+      ],
+      "unmet_requests": [
+        {
+          "request": "Place the stadium overlay",
+          "reason": "The stadium isn't named in the speech, so there's no clear moment for it."
+        }
+      ],
+      "expect": {
+        "states": {
+          "r2": "declined"
+        },
+        "status": {
+          "r2": "partial"
+        },
+        "changes": {
+          "media_overlays.added": [
+            "r2"
+          ]
+        },
+        "line_has": {
+          "r2": [
+            "Partly: Place overlays",
+            "Added 2 pictures",
+            "Place the stadium overlay",
+            "no clear moment"
+          ]
+        },
+        "reply_lacks": [
+          "Couldn't",
+          "Nothing changed for this",
+          "Also changed"
+        ],
+        "lead": "Partly done."
+      }
+    },
+    {
+      "id": "place-overlays-tr",
+      "incident": "prod bd3d9b49 with Turkish replies (the chip text stays English).",
+      "language": "tr",
+      "harness": "talking",
+      "pool_assets": {
+        "pool-a": {
+          "gcs_path": "generated/test/pool-a.png",
+          "kind": "image"
+        },
+        "pool-b": {
+          "gcs_path": "generated/test/pool-b.png",
+          "kind": "image"
+        }
+      },
+      "requirements": [
+        {
+          "id": "r2",
+          "kind": "style",
+          "description": "Place overlays"
+        }
+      ],
+      "ops": [
+        {
+          "op": "add_overlay",
+          "asset_id": "pool-a",
+          "start_s": 0.33,
+          "end_s": 2.83,
+          "display_mode": "pip"
+        },
+        {
+          "op": "add_overlay",
+          "asset_id": "pool-b",
+          "start_s": 4.0,
+          "end_s": 6.5,
+          "display_mode": "pip"
+        }
+      ],
+      "unmet_requests": [
+        {
+          "request": "Stadyum görselini yerleştir",
+          "reason": "Stadyum konuşmada geçmiyor, o yüzden net bir an yok."
+        }
+      ],
+      "expect": {
+        "states": {
+          "r2": "declined"
+        },
+        "status": {
+          "r2": "partial"
+        },
+        "changes": {
+          "media_overlays.added": [
+            "r2"
+          ]
+        },
+        "line_has": {
+          "r2": [
+            "Kısmen: Place overlays",
+            "Stadyum görselini yerleştir",
+            "net bir an yok"
+          ]
+        },
+        "reply_lacks": [
+          "Yapamadım",
+          "Bunun için bir şey değişmedi",
+          "Ayrıca değişti"
+        ],
+        "lead": "Kısmen yapıldı."
+      }
+    },
+    {
+      "id": "place-generated-overlays-en",
+      "incident": "prod 216ffc4a (the Greenwood thread): three pictures placed, one image declined by the copilot.",
+      "language": "en",
+      "harness": "talking",
+      "pool_assets": {
+        "pool-a": {
+          "gcs_path": "generated/test/pool-a.png",
+          "kind": "image"
+        },
+        "pool-b": {
+          "gcs_path": "generated/test/pool-b.png",
+          "kind": "image"
+        }
+      },
+      "requirements": [
+        {
+          "id": "r1",
+          "kind": "style",
+          "description": "place generated image overlays in the right moment"
+        }
+      ],
+      "ops": [
+        {
+          "op": "add_overlay",
+          "asset_id": "pool-a",
+          "start_s": 1.0,
+          "end_s": 3.5,
+          "display_mode": "pip"
+        },
+        {
+          "op": "add_overlay",
+          "asset_id": "pool-b",
+          "start_s": 4.0,
+          "end_s": 6.5,
+          "display_mode": "pip"
+        },
+        {
+          "op": "add_overlay",
+          "asset_id": "pool-b",
+          "start_s": 7.0,
+          "end_s": 9.5,
+          "display_mode": "pip"
+        }
+      ],
+      "unmet_requests": [
+        {
+          "request": "Place the player image",
+          "reason": "It isn't available as an overlay image in this edit."
+        }
+      ],
+      "expect": {
+        "states": {
+          "r1": "declined"
+        },
+        "status": {
+          "r1": "partial"
+        },
+        "changes": {
+          "media_overlays.added": [
+            "r1"
+          ]
+        },
+        "line_has": {
+          "r1": [
+            "Partly: place generated image overlays",
+            "Added 3 pictures",
+            "isn't available as an overlay image"
+          ]
+        },
+        "reply_lacks": [
+          "Couldn't",
+          "Also changed"
+        ],
+        "lead": "Partly done."
+      }
+    },
+    {
+      "id": "title-intro-style-en",
+      "incident": "prod a92e8dff turn 1763e427: the one opening text (written by chat earlier, so not classified as a title) restyled.",
+      "language": "en",
+      "variant": {
+        "text_elements": [
+          {
+            "id": "kria-opening",
+            "text": "Synthetic transfer news",
+            "start_s": 0.0,
+            "end_s": 3.0,
+            "font_family": "Inter",
+            "size_px": 118.8,
+            "color": "#FFFFFF",
+            "effect": "static",
+            "position": "custom",
+            "alignment": "center",
+            "x_frac": 0.5,
+            "y_frac": 0.3
+          }
+        ]
+      },
+      "requirements": [
+        {
+          "id": "r2",
+          "kind": "style",
+          "description": "Turn the title into an intro style"
+        }
+      ],
+      "ops": [
+        {
+          "op": "patch_text",
+          "selector": {
+            "ids": [
+              "kria-opening"
+            ]
+          },
+          "target_ids": [
+            "kria-opening"
+          ],
+          "expected_count": 1,
+          "patch": {
+            "font_family": "Anton",
+            "size_px": 110.0,
+            "animation_phases": {
+              "entrance": "wordRelay",
+              "exit": "fade",
+              "loop": "none",
+              "speed": 1
+            }
+          }
+        }
+      ],
+      "expect": {
+        "states": {
+          "r2": "done"
+        },
+        "status": {
+          "r2": "partial"
+        },
+        "changes": {
+          "text.font_family": [
+            "r2"
+          ],
+          "text.size": [
+            "r2"
+          ],
+          "text.entrance": [
+            "r2"
+          ]
+        },
+        "line_has": {
+          "r2": [
+            "Have a look: Turn the title into an intro style",
+            "Font → Anton"
+          ]
+        },
+        "reply_lacks": [
+          "Couldn't",
+          "Nothing changed for this",
+          "Also changed"
+        ],
+        "lead": "Here’s what changed."
+      }
+    },
+    {
+      "id": "title-intro-style-tr",
+      "incident": "prod a92e8dff (Turkish creator; the chip text stays English).",
+      "language": "tr",
+      "variant": {
+        "text_elements": [
+          {
+            "id": "kria-opening",
+            "text": "Sentetik transfer haberi",
+            "start_s": 0.0,
+            "end_s": 3.0,
+            "font_family": "Inter",
+            "size_px": 118.8,
+            "color": "#FFFFFF",
+            "effect": "static",
+            "position": "custom",
+            "alignment": "center",
+            "x_frac": 0.5,
+            "y_frac": 0.3
+          }
+        ]
+      },
+      "requirements": [
+        {
+          "id": "r2",
+          "kind": "style",
+          "description": "Add an intro style"
+        }
+      ],
+      "ops": [
+        {
+          "op": "patch_text",
+          "selector": {
+            "ids": [
+              "kria-opening"
+            ]
+          },
+          "target_ids": [
+            "kria-opening"
+          ],
+          "expected_count": 1,
+          "patch": {
+            "font_family": "Anton",
+            "size_px": 120.0,
+            "animation_phases": {
+              "entrance": "wordRelay",
+              "exit": "fade",
+              "loop": "none",
+              "speed": 1
+            }
+          }
+        }
+      ],
+      "expect": {
+        "states": {
+          "r2": "done"
+        },
+        "status": {
+          "r2": "partial"
+        },
+        "line_has": {
+          "r2": [
+            "Bir göz at: Add an intro style",
+            "Anton"
+          ]
+        },
+        "reply_lacks": [
+          "Yapamadım",
+          "Bunun için bir şey değişmedi",
+          "Ayrıca değişti"
+        ],
+        "lead": "İşte değişiklikler."
+      }
+    },
+    {
+      "id": "place-them-top-left-en",
+      "incident": "prod a92e8dff turn af06d635: the one generated picture moved top left, the uploaded ones declined by the copilot.",
+      "language": "en",
+      "harness": "talking",
+      "variant": {
+        "media_overlays": [
+          {
+            "id": "pool-card-1",
+            "kind": "image",
+            "src_gcs_path": "generated/test/pool-a.png",
+            "display_mode": "pip",
+            "position": "custom",
+            "start_s": 0.33,
+            "end_s": 2.83,
+            "z": 0,
+            "x_frac": 0.5,
+            "y_frac": 0.45,
+            "scale": 0.35
+          }
+        ]
+      },
+      "requirements": [
+        {
+          "id": "r3",
+          "kind": "style",
+          "description": "Place them all top left"
+        }
+      ],
+      "ops": [
+        {
+          "op": "patch_overlay",
+          "overlay_index": 0,
+          "patch": {
+            "x_frac": 0.2,
+            "y_frac": 0.2
+          }
+        }
+      ],
+      "unmet_requests": [
+        {
+          "request": "Place the uploaded pictures top left",
+          "reason": "Chat can't change the position of uploaded pictures."
+        }
+      ],
+      "expect": {
+        "states": {
+          "r3": "declined"
+        },
+        "status": {
+          "r3": "partial"
+        },
+        "line_has": {
+          "r3": [
+            "Partly: Place them all top left",
+            "Changed 1 picture",
+            "can't change the position of uploaded pictures"
+          ]
+        },
+        "reply_lacks": [
+          "Couldn't",
+          "Also changed"
+        ],
+        "lead": "Partly done."
+      }
+    },
+    {
+      "id": "text-on-first-picture-en",
+      "incident": "prod e530360b: a text added on the first picture, as asked.",
+      "language": "en",
+      "requirements": [
+        {
+          "id": "r7",
+          "kind": "text",
+          "description": "text on the first picture from the pregame in the apartment"
+        }
+      ],
+      "ops": [
+        {
+          "op": "add_text",
+          "text": "Pregame at the apartment",
+          "start_s": 3.5,
+          "end_s": 5.5,
+          "patch": {
+            "x_frac": 0.5,
+            "y_frac": 0.66,
+            "position": "custom",
+            "alignment": "center"
+          }
+        }
+      ],
+      "expect": {
+        "states": {
+          "r7": "done"
+        },
+        "line_has": {
+          "r7": [
+            "text on the first picture",
+            "Pregame at the apartment"
+          ]
+        },
+        "reply_lacks": [
+          "Couldn't",
+          "Nothing changed for this",
+          "Also changed"
+        ],
+        "lead_lacks": [
+          "couldn"
+        ]
+      }
+    },
+    {
+      "id": "music-louder-font-only-en",
+      "incident": "Red control: the ask names the music, the turn only changed a font. Nothing the creator asked for changed.",
+      "language": "en",
+      "requirements": [
+        {
+          "id": "r1",
+          "kind": "audio",
+          "description": "make the music louder"
+        }
+      ],
+      "ops": [
+        {
+          "op": "patch_text",
+          "selector": {
+            "ids": [
+              "label-1"
+            ]
+          },
+          "target_ids": [
+            "label-1"
+          ],
+          "expected_count": 1,
+          "patch": {
+            "font_family": "Anton"
+          }
+        }
+      ],
+      "expect": {
+        "states": {
+          "r1": "declined"
+        },
+        "status": {
+          "r1": "not_possible"
+        },
+        "changes": {
+          "text.font_family": []
+        },
+        "line_has": {
+          "r1": [
+            "Couldn't: make the music louder"
+          ]
+        },
+        "reply_has": [
+          "Also changed: "
+        ],
+        "lead": "Here’s what changed and what I couldn’t do."
+      }
+    },
+    {
+      "id": "title-bigger-moved-only-en",
+      "incident": "Red control: the ask names a dimension (size) of the title; the turn only moved the title, so the size did not change.",
+      "language": "en",
+      "requirements": [
+        {
+          "id": "r1",
+          "kind": "style",
+          "description": "make the title bigger"
+        }
+      ],
+      "ops": [
+        {
+          "op": "patch_text",
+          "selector": {
+            "ids": [
+              "title-1"
+            ]
+          },
+          "target_ids": [
+            "title-1"
+          ],
+          "expected_count": 1,
+          "patch": {
+            "position": "bottom"
+          }
+        }
+      ],
+      "expect": {
+        "states": {
+          "r1": "declined"
+        },
+        "status": {
+          "r1": "not_possible"
+        },
+        "line_has": {
+          "r1": [
+            "Couldn't: make the title bigger"
+          ]
+        },
+        "line_lacks": {
+          "r1": [
+            "Have a look",
+            "Partly"
+          ]
+        }
+      }
+    },
+    {
+      "id": "mixed-title-restyle-and-music-en",
+      "incident": "Mixed turn (Tadic's #2736 ask): two asks in one message, the title restyle applies and the music ask is declined. Each line names its own ask and outcome.",
+      "language": "en",
+      "variant": {
+        "text_elements": [
+          {
+            "id": "kria-opening",
+            "text": "Synthetic transfer news",
+            "start_s": 0.0,
+            "end_s": 3.0,
+            "font_family": "Inter",
+            "size_px": 118.8,
+            "color": "#FFFFFF",
+            "effect": "static",
+            "position": "custom",
+            "alignment": "center",
+            "x_frac": 0.5,
+            "y_frac": 0.3
+          }
+        ]
+      },
+      "requirements": [
+        {
+          "id": "r1",
+          "kind": "style",
+          "description": "Turn the title into an intro style"
+        },
+        {
+          "id": "r2",
+          "kind": "audio",
+          "description": "make the music louder"
+        }
+      ],
+      "ops": [
+        {
+          "op": "patch_text",
+          "selector": {
+            "ids": [
+              "kria-opening"
+            ]
+          },
+          "target_ids": [
+            "kria-opening"
+          ],
+          "expected_count": 1,
+          "patch": {
+            "font_family": "Anton",
+            "size_px": 110.0,
+            "animation_phases": {
+              "entrance": "wordRelay",
+              "exit": "fade",
+              "loop": "none",
+              "speed": 1
+            }
+          }
+        }
+      ],
+      "unmet_requests": [
+        {
+          "request": "make the music louder",
+          "reason": "This edit has no music to turn up."
+        }
+      ],
+      "expect": {
+        "status": {
+          "r1": "partial",
+          "r2": "not_possible"
+        },
+        "changes": {
+          "text.font_family": [
+            "r1"
+          ],
+          "text.size": [
+            "r1"
+          ],
+          "text.entrance": [
+            "r1"
+          ]
+        },
+        "line_has": {
+          "r1": [
+            "Have a look: Turn the title into an intro style",
+            "Font → Anton"
+          ],
+          "r2": [
+            "Couldn't: make the music louder",
+            "no music to turn up"
+          ]
+        },
+        "line_lacks": {
+          "r1": [
+            "Couldn't",
+            "music",
+            "Partly"
+          ],
+          "r2": [
+            "Have a look",
+            "Partly",
+            "Anton",
+            "Nothing changed for this"
+          ]
+        },
+        "reply_lacks": [
+          "Also changed"
+        ],
+        "lead": "Here’s what changed and what I couldn’t do."
+      }
+    },
+    {
+      "id": "mixed-place-overlays-and-title-en",
+      "incident": "Mixed turn: the pictures are placed, the title ask is declined (this Talking draft has no title).",
+      "language": "en",
+      "harness": "talking",
+      "pool_assets": {
+        "pool-a": {
+          "gcs_path": "generated/test/pool-a.png",
+          "kind": "image"
+        },
+        "pool-b": {
+          "gcs_path": "generated/test/pool-b.png",
+          "kind": "image"
+        }
+      },
+      "requirements": [
+        {
+          "id": "r1",
+          "kind": "style",
+          "description": "Place overlays"
+        },
+        {
+          "id": "r2",
+          "kind": "style",
+          "description": "make the title bigger"
+        }
+      ],
+      "ops": [
+        {
+          "op": "add_overlay",
+          "asset_id": "pool-a",
+          "start_s": 0.33,
+          "end_s": 2.83,
+          "display_mode": "pip",
+          "x_frac": 0.5,
+          "y_frac": 0.45,
+          "scale": 0.35
+        },
+        {
+          "op": "add_overlay",
+          "asset_id": "pool-b",
+          "start_s": 4.0,
+          "end_s": 6.5,
+          "display_mode": "pip",
+          "x_frac": 0.5,
+          "y_frac": 0.45,
+          "scale": 0.35
+        }
+      ],
+      "unmet_requests": [
+        {
+          "request": "make the title bigger",
+          "reason": "There's no title in this edit."
+        }
+      ],
+      "expect": {
+        "status": {
+          "r1": "partial",
+          "r2": "not_possible"
+        },
+        "changes": {
+          "media_overlays.added": [
+            "r1"
+          ]
+        },
+        "line_has": {
+          "r1": [
+            "Have a look: Place overlays",
+            "Added 2 pictures"
+          ],
+          "r2": [
+            "Couldn't: make the title bigger",
+            "no title in this edit"
+          ]
+        },
+        "line_lacks": {
+          "r1": [
+            "Couldn't",
+            "title",
+            "Partly"
+          ],
+          "r2": [
+            "Have a look",
+            "Partly",
+            "pictures",
+            "Nothing changed for this"
+          ]
+        },
+        "reply_lacks": [
+          "Also changed"
+        ],
+        "lead": "Here’s what changed and what I couldn’t do."
+      }
+    },
+    {
+      "id": "mixed-title-bigger-and-music-en",
+      "incident": "Mixed turn with a checked ask: the title is made bigger (met, \"Done\"), the music ask is declined.",
+      "language": "en",
+      "requirements": [
+        {
+          "id": "r1",
+          "kind": "style",
+          "description": "make the title bigger"
+        },
+        {
+          "id": "r2",
+          "kind": "audio",
+          "description": "make the music louder"
+        }
+      ],
+      "ops": [
+        {
+          "op": "patch_text",
+          "selector": {
+            "ids": [
+              "title-1"
+            ]
+          },
+          "target_ids": [
+            "title-1"
+          ],
+          "expected_count": 1,
+          "patch": {
+            "size_px": 96
+          }
+        }
+      ],
+      "unmet_requests": [
+        {
+          "request": "make the music louder",
+          "reason": "This edit has no music to turn up."
+        }
+      ],
+      "expect": {
+        "status": {
+          "r1": "met",
+          "r2": "not_possible"
+        },
+        "changes": {
+          "text.size": [
+            "r1"
+          ]
+        },
+        "line_has": {
+          "r1": [
+            "Done: Made the title bigger",
+            "64→96px"
+          ],
+          "r2": [
+            "Couldn't: make the music louder",
+            "no music to turn up"
+          ]
+        },
+        "line_lacks": {
+          "r1": [
+            "Couldn't",
+            "music"
+          ],
+          "r2": [
+            "Done",
+            "Have a look",
+            "96px"
+          ]
+        },
+        "reply_lacks": [
+          "Also changed"
+        ],
+        "lead": "I did 1 of your 2 asks."
+      }
+    }
+  ]
+}

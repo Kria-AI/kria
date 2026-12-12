@@ -3574,6 +3574,7 @@ def _complete_draft_turn(
                                 bound_receipts,
                                 notices=planned.policy_notices,
                                 notes=arguments.notes,
+                                also_changed=also_changed,
                             )
                             receipts, bound = bound_receipts, True
                             if ledger is not None:
