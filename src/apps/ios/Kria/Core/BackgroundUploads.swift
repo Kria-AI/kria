@@ -253,6 +253,9 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     var knownRevision: @MainActor (UUID) -> Int? = { _ in nil }
     /// Device-local display order. The server still owns the two source pools and montage planning.
     @Published private(set) var montageFootageOrder: [String: [String]] = [:]
+    /// Where a montage photo sits in the chat, by project then pool asset id. Kept with the order above so a relaunch
+    /// draws the photo where it was chosen instead of at the end of the thread.
+    @Published private(set) var montagePhotoAnchors: [String: [String: MontagePhotoAnchor]] = [:]
     /// Hands a thread the server just returned for a project-level change (the song's filming range, KRI-580) to
     /// the chat, exactly as an attach does: the workspace applies it through its stale-revision guard.
     func publishUpdatedThread(_ thread: CreationThread, projectID: UUID) {
@@ -362,6 +365,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         pendingEditorPlacements = Self.restoreEditorPlacements(key: defaultsKey)
         photoSelections = Self.restorePhotoSelections(key: defaultsKey)
         montageFootageOrder = UserDefaults.standard.object(forKey: defaultsKey + ".montage-footage-order") as? [String: [String]] ?? [:]
+        montagePhotoAnchors = UserDefaults.standard.data(forKey: defaultsKey + ".montage-photo-anchors")
+            .flatMap { try? JSONDecoder().decode([String: [String: MontagePhotoAnchor]].self, from: $0) } ?? [:]
         pruneOrphanedClaims()
         let configuration = sessionConfiguration ?? URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         configuration.isDiscretionary = false
@@ -837,7 +842,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Returns the work it started (through enqueue, or the failure it records), or nil when the choice
     /// started nothing. The picker ignores it; a test awaits it instead of polling for its effects.
     @discardableResult
-    func select(_ request: PhotoSelectionRequest, montageFootage: Bool = false, settlesAt: ContinuousClock.Instant = ContinuousClock.now + BackgroundUploadCoordinator.pickSettleDelay, loadFile: @escaping @MainActor () async throws -> URL) -> Task<Void, Never>? {
+    func select(_ request: PhotoSelectionRequest, montageFootage: Bool = false, orderSlot: UUID? = nil, settlesAt: ContinuousClock.Instant = ContinuousClock.now + BackgroundUploadCoordinator.pickSettleDelay, loadFile: @escaping @MainActor () async throws -> URL) -> Task<Void, Never>? {
         let key = Self.selectionKey(request.projectID, request.role, request.itemID, request.assetIdentifier)
         guard selectionTasks[key] == nil else { return nil }
         // Already failed and still shown as failed: a picker re-diff must not redo the whole export,
@@ -848,7 +853,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             return nil
         }
         let recordID = UUID()
-        if montageFootage { rememberMontageFootage([recordID.uuidString], projectID: request.projectID) }
+        if montageFootage { rememberMontageFootage([recordID.uuidString], projectID: request.projectID, replacing: orderSlot?.uuidString) }
         claim(request, recordID: recordID)
         startPickPreview(assetIdentifier: request.assetIdentifier, recordID: recordID)
         let work = Task { @MainActor [weak self] in
@@ -877,7 +882,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     // exported file is gone, and a re-pick is also what a failed key allows again).
                     if self.failures.contains(where: { $0.id == recordID && $0.cause == .uploadFailed }) {
                         self.intakeRetries[recordID] = { [weak self] in
-                            _ = self?.select(request, montageFootage: montageFootage, settlesAt: settlesAt, loadFile: loadFile)
+                            _ = self?.select(request, montageFootage: montageFootage, orderSlot: recordID, settlesAt: settlesAt, loadFile: loadFile)
                         }
                     }
                 }
@@ -1105,12 +1110,27 @@ struct PreparingUpload: Codable, Sendable, Equatable {
 
     func clearInFlight(_ recordID: UUID) { inFlight[recordID] = nil }
 
-    func rememberMontageFootage(_ keys: [String], projectID: UUID) {
+    /// `replacing` is a retried pick's old key: the new attempt keeps its place instead of moving to the end.
+    func rememberMontageFootage(_ keys: [String], projectID: UUID, replacing: String? = nil) {
         let project = projectID.uuidString
         var order = montageFootageOrder[project] ?? []
-        for key in keys where !order.contains(key) { order.append(key) }
+        if let replacing, keys.count == 1, let slot = order.firstIndex(of: replacing), !order.contains(keys[0]) {
+            order[slot] = keys[0]
+        } else {
+            for key in keys where !order.contains(key) { order.append(key) }
+        }
         montageFootageOrder[project] = order
         UserDefaults.standard.set(montageFootageOrder, forKey: defaultsKey + ".montage-footage-order")
+    }
+
+    /// First write wins: a photo keeps the place it was chosen at.
+    func rememberMontagePhotoAnchor(_ anchor: MontagePhotoAnchor, assetID: String, projectID: UUID) {
+        let project = projectID.uuidString
+        guard montagePhotoAnchors[project]?[assetID] == nil else { return }
+        montagePhotoAnchors[project, default: [:]][assetID] = anchor
+        if let data = try? JSONEncoder().encode(montagePhotoAnchors) {
+            UserDefaults.standard.set(data, forKey: defaultsKey + ".montage-photo-anchors")
+        }
     }
 
     private func bindMontageFootageOrder(record: UploadRecoveryRecord, to mediaID: String) {
@@ -1577,6 +1597,30 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// waits for it. Persisted, so a relaunch keeps waiting.
     func holdUntilReady(recordID: UUID) { setReadyHold(recordID, true) }
 
+    /// A registered montage photo whose record stays only so Send waits for the server's analysis. Its row is the pool
+    /// asset's now. A held record that is not registered (still uploading) or failed keeps its own row and Retry.
+    func isAwaitingReady(_ record: UploadRecoveryRecord) -> Bool {
+        guard readyHolds.contains(record.id.uuidString), record.uploadFailed != true,
+              let assetID = record.visualReservationID else { return false }
+        return montageFootageOrder[record.projectID.uuidString]?.contains(assetID) == true
+    }
+
+    /// The creator took a montage photo out: its place in the order and in the chat goes with it.
+    func forgetMontagePhoto(assetID: String, projectID: UUID) {
+        let project = projectID.uuidString
+        if var order = montageFootageOrder[project], order.contains(assetID) {
+            order.removeAll { $0 == assetID }
+            montageFootageOrder[project] = order
+            UserDefaults.standard.set(montageFootageOrder, forKey: defaultsKey + ".montage-footage-order")
+        }
+        if montagePhotoAnchors[project]?[assetID] != nil {
+            montagePhotoAnchors[project]?[assetID] = nil
+            if let data = try? JSONEncoder().encode(montagePhotoAnchors) {
+                UserDefaults.standard.set(data, forKey: defaultsKey + ".montage-photo-anchors")
+            }
+        }
+    }
+
     private var readyHoldKey: String { "\(defaultsKey).ready-hold" }
     private var readyHolds: Set<String> { Set(UserDefaults.standard.stringArray(forKey: readyHoldKey) ?? []) }
 
@@ -1603,6 +1647,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             guard let self else { return }
             self.readyWaits.remove(record.id)
             self.setReadyHold(record.id, false)
+            CreationMediaPreview.discard(recordID: record.id)
             guard self.records.contains(where: { $0.id == record.id }) else { return }
             self.remove(record.id, deleteLocalFile: true)
         }
@@ -1807,12 +1852,17 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     // it; no creation-thread attachment is part of this path.
                     return
                 }
+                // A montage photo is footage the render needs: Send waits for it like for a video, so the render
+                // never starts while the server is still analysing it.
+                if montageFootageOrder[record.projectID.uuidString]?.contains(record.id.uuidString) == true { setReadyHold(record.id, true) }
                 bindMontageFootageOrder(record: record, to: visual.id)
                 attachedThreads[record.projectID] = try await api.project(threadID: record.projectID)
                 bindSelection(recordID: record.id, projectID: record.projectID, mediaID: reservationID)
-                CreationMediaPreview.discard(recordID: record.id)   // visuals show the server's own preview
+                let holding = readyHolds.contains(record.id.uuidString) && visual.status != "ready" && visual.status != "failed"
+                // While held, the chat keeps drawing the local preview; the server's own takes over once it exists.
+                if !holding { CreationMediaPreview.discard(recordID: record.id) }
                 ClipCaptureStore.shared.remove(record.id)
-                if readyHolds.contains(record.id.uuidString), visual.status != "ready", visual.status != "failed" {
+                if holding {
                     awaitReadyVisual(record, itemID: itemID, visualID: visual.id)
                 } else {
                     setReadyHold(record.id, false)
@@ -2164,6 +2214,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     private func remove(_ id: UUID, deleteLocalFile: Bool) {
         guard let record = records.first(where: { $0.id == id }) else { return }
         records.removeAll { $0.id == id }
+        setReadyHold(id, false)
         progress[id] = nil
         drawnPreviewIDs.remove(id)
         // An attach/PUT failure keyed to this record's own id (KRI-194) must not outlive the
@@ -2470,4 +2521,12 @@ enum CreationUploadError: LocalizedError {
         }
         return nil
     }
+}
+
+struct MontagePhotoAnchor: Codable, Equatable, Sendable {
+    /// The chat row's identity from the first moment the pick showed ("upload-<record id>"), kept as it registers and
+    /// becomes ready so the row is never rebuilt.
+    var rowID: String
+    var afterSequence: Int
+    var localOrder: Int
 }

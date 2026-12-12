@@ -178,8 +178,8 @@ struct AttachmentSheet: View {
     private var songLeads: Bool { hasSongStep && resolvedFormat == .lipsync }
     private var hasOverlaysStep: Bool { usesVisualPoolOnly || (capabilities?.visualsEnabled == true && itemID != nil) }
     private var canAddMontagePhotos: Bool {
-        resolvedFormat == .montage && hasOverlaysStep && uploadDestination(for: .clip) == .phone
-            && uploadDestination(for: .visual).visualKinds?.contains(.image) == true
+        ProjectUploadDestination.allowsMontagePhotos(format: resolvedFormat, capabilities: capabilities, capabilitiesLoaded: capabilitiesLoaded,
+                                                     itemID: itemID, media: media, records: pendingRecords, projectID: projectID)
     }
 
     private var steps: [AttachmentStep] {
@@ -553,12 +553,7 @@ struct AttachmentSheet: View {
     private var montageFootage: some View {
         let rows = attachedMedia(for: .clip).map(MontageFootageRow.video)
             + (pool?.assets ?? []).filter { $0.kind == "image" }.map(MontageFootageRow.photo)
-        let order = model.uploads.montageFootageOrder[projectID.uuidString] ?? []
-        let sorted = rows.sorted { lhs, rhs in
-            let a = order.firstIndex { lhs.orderKeys.contains($0) } ?? -1
-            let b = order.firstIndex { rhs.orderKeys.contains($0) } ?? -1
-            return a < b
-        }
+        let sorted = MontageFootageOrder.sorted(rows, order: model.uploads.montageFootageOrder[projectID.uuidString] ?? [], keys: \.orderKeys)
         return VStack(alignment: .leading, spacing: 8) {
             ForEach(sorted) { row in
                 switch row {

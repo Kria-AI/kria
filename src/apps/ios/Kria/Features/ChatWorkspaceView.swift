@@ -600,6 +600,15 @@ private struct CreationWorkspaceView: View {
     @State private var mediaRemovalError: String?
     /// KRI-693: the plan item's Visuals, read only while a clip picker offers Visuals (`asset-…`) candidates.
     @State private var clipPoolVisuals: [CreationVisual] = []
+    /// The montage's photos as the visual pool holds them, so the chat shows each from the moment it is chosen.
+    @State private var photoPool: [CreationVisual] = []
+    /// A photo registered or left since the pool was last read: its row stays until the next read says otherwise.
+    @State private var photoPoolStale = true
+    /// Bumped when something that decides which photos exist changed, so the pool is read again.
+    @State private var photoPoolReload = 0
+    /// The coordinator's picked order and photo places, mirrored like its records so a write redraws the transcript.
+    @State private var pickedOrderByProject: [String: [String]] = [:]
+    @State private var photoAnchorsByProject: [String: [String: MontagePhotoAnchor]] = [:]
     @State private var afterSequence = -1
     @State private var threadRevision: Int
     @State private var projectionOrder = ThreadProjectionOrder()
@@ -889,6 +898,8 @@ private struct CreationWorkspaceView: View {
         let stage = stageAnchor
         let suppressed = suppressedTimelineMessages
         let uploads = activeUploadIDs.compactMap { uploadAnchors[$0] }
+        let photos = chatPhotoEntries
+        let pickedOrder = montagePickedOrder
         // A pending message that carries a song answer also changes how its card reads: always rebuild for those.
         let cacheable = !pendingMessages.contains { $0.songOrder != nil || $0.songRange != nil || $0.protectedRegion != nil || $0.momentOrder != nil }
         var hasher = Hasher()
@@ -903,6 +914,8 @@ private struct CreationWorkspaceView: View {
         hasher.combine(showsSceneSets)
         for id in suppressed.sorted() { hasher.combine(id) }
         for upload in uploads { hasher.combine(upload.id); hasher.combine(upload.afterSequence); hasher.combine(upload.localOrder) }
+        for photo in photos { hasher.combine(photo.rowID); hasher.combine(photo.assetID); hasher.combine(photo.afterSequence); hasher.combine(photo.localOrder) }
+        hasher.combine(pickedOrder)
         for requestID in completedThoughtSummaries.keys.sorted() {
             hasher.combine(requestID)
             for summary in completedThoughtSummaries[requestID] ?? [] {
@@ -918,7 +931,7 @@ private struct CreationWorkspaceView: View {
         Perf.event("timeline.build")
         let built = ChatTimeline.build(
             events: events, pending: pendingMessages.filter { $0.clientEventID != waitingClientEventID }, stage: stage,
-            suppressedMessageIDs: suppressed, uploads: uploads, thoughtSummaries: completedThoughtSummaries,
+            suppressedMessageIDs: suppressed, uploads: uploads, photos: photos, thoughtSummaries: completedThoughtSummaries,
             showsOverlaySets: showsOverlaySets, showsSceneSets: showsSceneSets
         )
         derived.timelineKey = cacheable ? key : nil
@@ -945,7 +958,7 @@ private struct CreationWorkspaceView: View {
     private var timelineRows: [ChatTimelineRow] {
         let entries = timeline
         if let cached = derived.timelineRows, derived.timelineKey != nil { return cached }
-        let rows = ChatTimelineRow.rows(entries)
+        let rows = ChatTimelineRow.rows(entries, order: montagePickedOrder)
         if derived.timelineKey != nil { derived.timelineRows = rows }
         return rows
     }
@@ -1628,6 +1641,7 @@ private struct CreationWorkspaceView: View {
                 }
             } else {
                 timelineRow(row.entry)
+                    .padding(.top, row.isFile && row.joinsMediaAbove ? ChatConversationSpacing.mediaStrip - ChatConversationSpacing.row : 0)
             }
         }
         if let mediaRemovalError {
@@ -1718,6 +1732,8 @@ private struct CreationWorkspaceView: View {
             }
             .accessibilityIdentifier("chat-upload-\(recordID.uuidString)")
             .id(entry.id)
+        case .photo(let assetID):
+            photoReceipt(entry, assetID: assetID)
         case .thoughts(let summaries):
             ThoughtSummaryDisclosure(summaries: summaries).id(entry.id)
         case .overlaySet(let set):
@@ -2150,6 +2166,123 @@ private struct CreationWorkspaceView: View {
             nextLocalOrder += 1
             uploadAnchors[id] = ChatPendingUpload(id: id, afterSequence: afterSequence, localOrder: nextLocalOrder)
         }
+        rememberPhotoAnchors()
+    }
+
+    private var showsMontagePhotos: Bool {
+        selectedFormat == .montage && capabilities?.visualsEnabled == true && fullThread?.activePlanItemID != nil
+    }
+
+    /// The picked order of this montage's photos and videos; empty for every other edit.
+    private var montagePickedOrder: [String] {
+        selectedFormat == .montage ? pickedOrderByProject[project.id.uuidString] ?? [] : []
+    }
+
+    /// A photo chosen for this montage keeps the place its upload row had. The record carries the pool asset's id from
+    /// the moment it is reserved, so the place is written down before the photo exists in the pool.
+    private func rememberPhotoAnchors() {
+        guard selectedFormat == .montage else { return }
+        let order = Set(montagePickedOrder)
+        for record in uploadRecords where record.projectID == project.id && record.role == .visual {
+            guard let assetID = record.visualReservationID, order.contains(record.id.uuidString) || order.contains(assetID),
+                  let anchor = uploadAnchors[record.id] else { continue }
+            model.uploads.rememberMontagePhotoAnchor(
+                MontagePhotoAnchor(rowID: "upload-\(record.id.uuidString)", afterSequence: anchor.afterSequence, localOrder: anchor.localOrder),
+                assetID: assetID, projectID: project.id)
+        }
+    }
+
+    private var chatPhotoEntries: [ChatPhotoEntry] {
+        guard showsMontagePhotos else { return [] }
+        let anchors = photoAnchorsByProject[project.id.uuidString] ?? [:]
+        let order = Set(montagePickedOrder)
+        let pool = Dictionary(photoPool.filter(\.isChosenPhoto).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return anchors.compactMap { assetID, anchor -> ChatPhotoEntry? in
+            let asset = pool[assetID]
+            guard asset != nil || (photoPoolStale && order.contains(assetID)) else { return nil }
+            let recordKey = anchor.rowID.hasPrefix("upload-") ? String(anchor.rowID.dropFirst("upload-".count)) : nil
+            return ChatPhotoEntry(assetID: assetID, rowID: anchor.rowID, afterSequence: anchor.afterSequence, localOrder: anchor.localOrder,
+                                  orderKeys: [assetID] + (recordKey.map { [$0] } ?? []) + (asset?.libraryAssetID.map { ["saved-\($0.uuidString)"] } ?? []))
+        }
+        .sorted { ($0.afterSequence, $0.localOrder, $0.rowID) < ($1.afterSequence, $1.localOrder, $1.rowID) }
+    }
+
+    /// Reads the photos of the plan item, and again every few seconds while one is still being prepared. A photo the
+    /// pool lists that was chosen elsewhere (the saved library, another device) takes its place at the end of the thread.
+    private func loadPhotoPool() async {
+        guard showsMontagePhotos, let itemID = fullThread?.activePlanItemID else { photoPool = []; return }
+        for _ in 0..<150 {
+            guard !Task.isCancelled else { return }
+            if let loaded = try? await model.api.visuals(itemID: itemID) {
+                photoPool = loaded.assets
+                photoPoolStale = false
+                for asset in loaded.assets where asset.isChosenPhoto && photoAnchorsByProject[project.id.uuidString]?[asset.id] == nil
+                    && model.uploads.montagePhotoAnchors[project.id.uuidString]?[asset.id] == nil {
+                    nextLocalOrder += 1
+                    model.uploads.rememberMontagePhotoAnchor(
+                        MontagePhotoAnchor(rowID: "photo-\(asset.id)", afterSequence: afterSequence, localOrder: nextLocalOrder),
+                        assetID: asset.id, projectID: project.id)
+                }
+                let settled = !loaded.assets.contains { $0.isChosenPhoto && ($0.preparationStage != nil || ($0.status != "ready" && $0.status != "failed")) }
+                if settled { return }
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    @ViewBuilder private func photoReceipt(_ entry: ChatTimelineEntry, assetID: String) -> some View {
+        let asset = photoPool.first { $0.id == assetID }
+        let recordID = entry.id.hasPrefix("upload-") ? UUID(uuidString: String(entry.id.dropFirst("upload-".count))) : nil
+        let name = asset?.sourceFilename.map(BackgroundUploadCoordinator.displayFilename) ?? String(localized: "Photo", comment: "Media kind")
+        let status: KriaMediaRow<AnyView>.Status = {
+            guard let asset else { return .preparing }
+            if asset.status == "failed" { return .failed(asset.statusCaption(retryingAutomatically: false)) }
+            if asset.preparationStage != nil || asset.status != "ready" { return .preparing }
+            return .ready(String(localized: "Photo · Ready"))
+        }()
+        let canRetry = asset?.status == "failed" && asset?.retryable != false
+        KriaMediaRow(name: name, status: status, trailing: asset?.status == "ready" ? .check : .none,
+                     onRetry: canRetry ? { retryPhoto(assetID) } : nil, onFill: true) {
+            AnyView(Group {
+                if let asset, let url = asset.thumbnailURL, let key = asset.thumbnailCacheKey {
+                    CachedPosterImage(url: url, key: key, variant: .thumb) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill() }
+                        else if let recordID { CreationRecordThumbnail(recordID: recordID, version: previewVersion) }
+                        else { KriaThumbnailPlaceholder(systemImage: "photo") }
+                    }
+                } else if let recordID {
+                    CreationRecordThumbnail(recordID: recordID, version: previewVersion)
+                } else {
+                    KriaThumbnailPlaceholder(systemImage: "photo")
+                }
+            })
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat-photo-\(assetID)")
+        .kriaSwipeToDelete(label: "Remove \(name)", identifier: "chat-photo-remove-\(assetID)", isEnabled: workspaceStage != .rendering) { removePhoto(assetID) }
+        .excludesDrawerGestureWhen(workspaceStage != .rendering)
+        .id(entry.id)
+    }
+
+    private func retryPhoto(_ assetID: String) {
+        guard let itemID = fullThread?.activePlanItemID else { return }
+        Task {
+            _ = try? await model.api.retryVisual(itemID: itemID, assetID: assetID)
+            photoPoolStale = true
+            await loadPhotoPool()
+        }
+    }
+
+    private func removePhoto(_ assetID: String) {
+        guard let itemID = fullThread?.activePlanItemID else { return }
+        mediaRemovalError = nil
+        photoPool.removeAll { $0.id == assetID }
+        model.uploads.forgetMontagePhoto(assetID: assetID, projectID: project.id)
+        Task {
+            do { try await model.api.removeVisual(itemID: itemID, assetID: assetID) }
+            catch { mediaRemovalError = String(localized: "Couldn’t remove this photo. \(error.localizedDescription)") }
+            await loadPhotoPool()
+        }
     }
 
     private func observeResponses() {
@@ -2389,7 +2522,9 @@ private struct CreationWorkspaceView: View {
                 dictationController = DictationController.make(api: model.api)
             }
         }
-        .onReceive(model.uploads.$records) { uploadRecords = $0; rememberUploadAnchors() }
+        .onReceive(model.uploads.$records) { uploadRecords = $0; photoPoolStale = true; photoPoolReload += 1; rememberUploadAnchors() }
+        .onReceive(model.uploads.$montageFootageOrder) { pickedOrderByProject = $0 }
+        .onReceive(model.uploads.$montagePhotoAnchors) { photoAnchorsByProject = $0 }
         .onReceive(model.uploads.$inFlight) { uploadInFlight = $0; rememberUploadAnchors() }
         .onReceive(model.uploads.$photoSelections) { photoSelections = $0; rememberUploadAnchors() }
         .onReceive(model.uploads.$failures) { uploadFailures = $0 }
@@ -2405,6 +2540,9 @@ private struct CreationWorkspaceView: View {
         }
         .task(id: "\(latestClipQuestionID ?? "")|\(fullThread?.activePlanItemID ?? "")") {
             await loadClipPoolVisuals()
+        }
+        .task(id: "\(showsMontagePhotos)|\(fullThread?.activePlanItemID ?? "")|\(photoPoolReload)|\(showsAttachments)|\(threadRevision)") {
+            await loadPhotoPool()
         }
         .task(id: latestReceiptEventID) {
             guard latestReceiptEventID != nil else { return }
@@ -2625,6 +2763,13 @@ private struct CreationWorkspaceView: View {
         }
     }
 
+    private var montageTakesPhotos: Bool {
+        ProjectUploadDestination.allowsMontagePhotos(
+            format: selectedFormat, capabilities: capabilities, capabilitiesLoaded: capabilitiesAreAuthoritative,
+            itemID: fullThread?.activePlanItemID, media: CreationAttachedMedia.parse(threadState),
+            records: uploadRecords, projectID: project.id)
+    }
+
     /// The composer's + offers Upload for every format, video recording and script for Talk to Camera,
     /// and a separate voiceover action for narrated edits.
     private var attachMenu: ChatAttachMenu {
@@ -2636,6 +2781,7 @@ private struct CreationWorkspaceView: View {
             disabledReason: attachBlockedReason,
             offersSaved: capabilities?.mediaLibrary == true,
             takesPhotos: takesPhotos,
+            takesMontagePhotos: montageTakesPhotos,
             room: room,
             record: selectedFormat == .talkingToCamera ? { openAttachments(launch: .record, origin: .composerTray) } : nil,
             upload: { openAttachments(launch: .source($0), origin: .composerTray) },
