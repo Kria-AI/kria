@@ -46,6 +46,17 @@ Both `NativeMainClipCropUITests` tests passed (2 of 2, 95 s):
 
 These UI tests do not run in this PR's CI: shared app files changed, so the PR selection is `full`, which PR CI runs as the smoke subset only. The class is in the `editor` group for later editor PRs and the full run.
 
+## Build 2219 (TestFlight) against this backend
+
+Tadic's rollout gate: Crop → Save → reopen → export with the signed older build 2219 on a supported authored timeline, since merging exposes Crop to it on the next Fly deploy. Automated, with no device install:
+
+- Build 2219 is TestFlight run 48200966758 (`CURRENT_PROJECT_VERSION=2219`), commit `c8fbc7700`. It sends the same `X-Kria-Client-Protocol` (74) and `X-Kria-Client-Features` as this branch's app, so the server cannot tell them apart and no protocol gate could keep Crop from it. It already shows Crop wherever the server lists `clips.source_crop` and writes the crop on the slot row as `source_crop`; between `c8fbc7700` and this branch the app's crop code differs only by the new Cancel button. Its engine sources differ from this branch's in four files, none of them crop code.
+- Server half, `tests/routes/test_kri1789_build_2219_crop_e2e.py::test_build_2219_crops_saves_reopens_and_exports_one_main_clip[talk-to-camera|montage]`: real app, real PostgreSQL, build 2219's exact headers, through the four calls it makes: the status read its editor opens from (Crop open), its editor-commit Save of the rows it read with `source_crop` on one row (200), the status read on reopen (crop on that row only), and the `/me/jobs/{id}/device-render` read its export compiles from (crop on that clip only, the next clip and the later placement of the same source uncropped, every clip's source window, place, speed and volume unchanged, `sourceCrop` among the verified capabilities, no 426). Red control: without this PR's clamp change, both cases fail at the first step (Crop greyed out).
+- The recipe that read returns is the engine fixture `Fixtures/main-clip-crop-build-2219-recipe.json`; the server test fails if the fixture drifts from it.
+- Engine half, `MainClipCropParityTests.testBuild2219ServerRecipeCropsOnlyThatClipInPreviewAndExport`: decodes that recipe, renders it with synthetic stand-ins for the two videos and the server's own title font, and checks the preview and the export: the cropped clip shows only the cropped region, the next clip and the later placement of the same source are uncropped, the length stays 9 s, and the cropped clip keeps its sound at the same level. Passed on this branch's engine and on build 2219's engine sources (`c8fbc7700`, swapped in). Red control: the same recipe without the crop fails 20 checks.
+
+What stays for TestFlight after merge: the real-phone smoke of Crop → Save → reopen → export on 2219, and the new Cancel/Undo on the next build.
+
 ## Talk to Camera range drafts: Crop limited to supported clips
 
 A Talk to Camera edit still on its range timeline (not authored) saves through the Talking range commit, which compiles window changes only. Crop stays off there on purpose:
