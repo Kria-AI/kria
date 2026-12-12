@@ -647,8 +647,19 @@ struct AttachmentSheet: View {
         model.uploads.dismissFailure(id: take.intakeID)
         let accepted = await model.uploads.enqueue(fileURL: url, projectID: projectID, source: .files,
             consentGiven: true, purpose: .analysisProxy, role: .clip, itemID: itemID,
-            limit: mediaLimit(for: .clip), recordID: take.intakeID, replacesMediaID: replaceTarget?.mediaID)
+            limit: mediaLimit(for: .clip), recordID: take.intakeID, replacesMediaID: replaceTarget?.mediaID,
+            drawnPreview: recordedLook(of: take, movie: url))
         return accepted ? .queued : .failed(model.uploads.failures.first(where: { $0.id == take.intakeID })?.message ?? String(localized: "Couldn’t add this take. Your recording is saved; try again."))
+    }
+
+    /// KRI-1764: a take filmed in front of a background shows the speaker over that background on its upload card, or a
+    /// placeholder until that picture exists, never the raw camera frame. Nil for a take with no background.
+    private func recordedLook(of take: TeleprompterTakeManifest, movie: URL) -> (@Sendable () async -> Data?)? {
+        guard take.speakerBackground != nil else { return nil }
+        guard let accountID = auth.localStorageIdentity,
+              let source = TalkingTakeLook.source(for: take, movie: movie, store: TeleprompterStore(accountID: accountID, projectID: projectID))
+        else { return { nil } }
+        return { await TalkingTakeLook.jpegData(source) }
     }
 
     /// The live background picker needs the server to offer it. UI tests force it on (the simulator has no server flag).

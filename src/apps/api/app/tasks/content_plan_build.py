@@ -1721,6 +1721,7 @@ def _v2_visuals_refusal(
     """
     from app.models import PlanItemAsset  # noqa: PLC0415
     from app.pipeline.unified_montage import selected_visual_ids  # noqa: PLC0415
+    from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
     from app.services.phone_destination import phone_drawable_visual_kinds  # noqa: PLC0415
 
     selected = selected_visual_ids(creator_strategy)
@@ -1731,6 +1732,7 @@ def _v2_visuals_refusal(
                 PlanItemAsset.plan_item_id == item.id,
                 PlanItemAsset.deduplicated_to_asset_id.is_(None),
                 PlanItemAsset.status.in_(("ready", *_VISUALS_IN_FLIGHT_STATES)),
+                not_a_scene(),  # KRI-1727: the rows the worker places
             )
         ).all()
         if selected is None or f"asset-{row.id}" in selected
@@ -1981,11 +1983,13 @@ def _dispatch_item_render(
         from sqlalchemy import func  # noqa: PLC0415
 
         from app.models import PlanItemAsset  # noqa: PLC0415
+        from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
 
         pool_count = session.execute(
             select(func.count())
             .select_from(PlanItemAsset)
-            .where(PlanItemAsset.plan_item_id == item.id)
+            # KRI-1727: a scene is no Visual a clip-only montage would drop.
+            .where(PlanItemAsset.plan_item_id == item.id, not_a_scene())
         ).scalar_one()
         if pool_count > 0:
             if not allow_phone_unapproved_montage:

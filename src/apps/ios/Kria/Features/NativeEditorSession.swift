@@ -154,6 +154,7 @@ enum EditorOpenIntent { case warm, open }
             // item, which the creator sees as a hitch. State that is not in the document (a staged chat draft, the
             // pending text) schedules its own rebuild through its own explicit call, not through this observer.
             guard document != oldValue else { return }
+            documentChangeCount &+= 1
             if let options = captionDisplays, !options.contains(document) { clearCaptionDisplays() }
             if let receipt = visualPlacementReceipt, receipt.result != document { visualPlacementReceipt = nil }
             if let offer = pendingGestureOffer, document != offer.result { pendingGestureOffer = nil }
@@ -172,6 +173,9 @@ enum EditorOpenIntent { case warm, open }
             scheduleSourcePreviewUpdate()
         }
     }
+    /// KRI-1787: how many times the document has changed (an equal assignment does not count). Not published (`document`
+    /// is): a cheap id for work that follows her edits, such as the intro-styles prefetch, so a redraw never walks the rows.
+    private(set) var documentChangeCount = 0
     /// Cross-kind selection is the source of truth. `selectedClipID` below is
     /// a source-compatible adapter for the first-pass clip views.
     @Published private(set) var selection: EditorSelection? {
@@ -10231,11 +10235,26 @@ enum EditorOpenIntent { case warm, open }
     func savedCaptionCue(id: String) -> EditorCaptionCue? { cleanDocument.captionCues.first { $0.id == id } }
     // KRI-1633 intro styles on tap (see `NativeEditorSession+IntroStyles.swift`).
     @Published var introStylesState: IntroStylesState = .idle
-    /// Set by a 404: the route is off for this account, so the entry goes away for this editor session.
-    var introStylesHidden = false
+    /// Set by a 404: the route is off for this account, so the entry goes away for this editor session. Published: a
+    /// prefetch's 404 changes nothing else the editor shows, and the entry must still go at once (KRI-1787).
+    @Published var introStylesHidden = false
     /// The title (baseline + words + window) the shown offer was built for, and the one a request is in flight for.
     var introStylesOfferContext: String?
     var introStylesLoadContext: String?
+    /// KRI-1787: the request in flight (`introStylesLoadContext`'s), and whether the panel is showing its wait. A prefetch
+    /// is not shown until the panel opens on it.
+    var introStylesLoadID = 0
+    var introStylesLoadShown = false
+    /// When the last prefetch asked the route (the route allows 10 a minute per address), and for which title
+    /// (`introStylesStoreKey`): a prefetch asks once per title.
+    var introStylesLastPrefetch: Date?
+    var introStylesPrefetchedKey: String?
+    /// KRI-1787: whose looks these are, the account, item and variant (`IntroStylesStore`'s key with the title); nil
+    /// without a signed-in target.
+    var introStylesScope: String? {
+        guard let api, let itemID, let variantKey else { return nil }
+        return [api.mediaLibraryOwner ?? "", itemID, variantKey].joined(separator: "\u{1}")
+    }
     /// The intro-styles route for this variant; nil without a signed-in target.
     var introStylesAPI: ((IntroStylesRequest) async throws -> IntroStylesResponse)? {
         guard let api, let itemID, let variantKey else { return nil }
