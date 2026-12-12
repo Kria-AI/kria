@@ -370,6 +370,11 @@ enum CreationMediaRole: String, Codable, CaseIterable, Sendable {
     }
 }
 
+extension CreationVisual {
+    /// A photo the creator chose, as opposed to a picture Kria made for them.
+    var isChosenPhoto: Bool { kind == "image" && generatedScene != true && generationPrompt == nil }
+}
+
 struct CreationVisual: Codable, Sendable, Identifiable {
     var generationPrompt: String? = nil
     var generatedScene: Bool? = nil
