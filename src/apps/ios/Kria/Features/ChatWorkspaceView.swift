@@ -1575,7 +1575,8 @@ private struct CreationWorkspaceView: View {
     }
 
     @ViewBuilder private var submissionStatus: some View {
-        if let receipt = sendReceipt, receipt.phase != .accepted {
+        // A message held for its footage has its own note (`heldSendNote`); Retry here would post it before the footage.
+        if let receipt = sendReceipt, receipt.phase != .accepted, !receipt.phase.waitsForFootage {
             HStack {
                 Text(isSending ? String(localized: "Sending your message…") : String(localized: "Message not confirmed"))
                     .accessibilityIdentifier("chat-submission-status")
@@ -2574,7 +2575,6 @@ private struct CreationWorkspaceView: View {
                     conversationActivity: editorAIActivity,
                     conversation: { AnyView(editorConversation) },
                     sceneSets: showsSceneSets ? sceneSets : nil,
-                    composeScene: sceneComposer,
                     onBack: close
                 )
                 .environmentObject(model)
@@ -3107,7 +3107,7 @@ private struct CreationWorkspaceView: View {
                 }.padding(.horizontal)
                 NativeVisualPanel(session: editorSession, uploads: model.uploads, projectID: project.id,
                     panelDrafts: editorSession.visualPanelDrafts, sceneSets: showsSceneSets ? sceneSets : nil,
-                    chatRequest: chatPictureRequest, composeScene: sceneComposer, composePicture: chatPictureComposer, onPlaced: {
+                    chatRequest: chatPictureRequest, composePicture: chatPictureComposer, onPlaced: {
                         showsChatVisuals = false
                         openEditor()
                     }, onDone: { showsChatVisuals = false })
@@ -3137,20 +3137,6 @@ private struct CreationWorkspaceView: View {
         pictures.configure(api: model.api, itemID: itemID, accountID: accountID)
         pictures.resumeScreen()
         reviewOverlaySet = pictures
-    }
-
-    private var sceneComposer: (() -> Void)? {
-        guard showsSceneSets else { return nil }
-        return { composeVisualScene() }
-    }
-
-    private func composeVisualScene() {
-        showsChatVisuals = false
-        // Preserve a message already in progress and let the creator review before sending.
-        let prefix = String(localized: "Create an animated scene about")
-        if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { prompt = prefix + " " }
-        else if !prompt.hasPrefix(prefix) { prompt = prefix + " " + prompt }
-        composerFocused = true
     }
 
     private func loadChatVisuals() async {
@@ -3247,7 +3233,10 @@ private struct CreationWorkspaceView: View {
         let set = sceneSets.shown(entry.set)
         if let phase = set.askPhase(standing: askFold.standing(entry.id, set.id), isSending: sceneSets.isSending(set.id),
                                     failure: sceneSets.failure(for: set.id)) {
-            SceneSetRow(current: set, phase: phase, coordinator: sceneSets, open: { openEditor() }, revealEditor: { scrollRequest += 1 })
+            SceneSetRow(current: set, phase: phase, coordinator: sceneSets, open: { scene in
+                editorSession.sceneToOpen = scene
+                openEditor()
+            }, revealEditor: { scrollRequest += 1 })
         }
     }
 

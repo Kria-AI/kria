@@ -313,6 +313,7 @@ class SceneDesignInput(_Model):
     # Try again (KRI-1713): the scene she has seen, so the next design differs from it.
     earlier: EarlierScene | None = None
     edit: SceneEdit | None = None
+    overlay_preview: bool = False
     repair: RepairAsk | None = None
 
     def passage_text(self) -> str:
@@ -615,6 +616,14 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
         }
         if input.pictures:
             payload["pictures"] = picture_offer(input.pictures)
+        if input.overlay_preview:
+            payload["catalogue"] = {**payload["catalogue"], "background transparent": {}}
+            payload["overlay"] = (
+                'Draw animated graphics over the video. Default to {"type":"transparent"} '
+                "with no canvas fill or text backing. Only use an opaque background if the creator "
+                "explicitly asks for one. In that case add background_request to the top-level "
+                "answer, quoting the exact background request from the prompt."
+            )
         if input.edit is not None:
             edit = input.edit
             payload["untrusted"]["previous_prompt"] = edit.previous_prompt
@@ -669,6 +678,8 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
         if not isinstance(data, dict):
             return SceneAnswer.refused("not_json", "the answer is not a JSON object")
         keys = ("scene", "facts", "pictures") if input.pictures else ("scene", "facts")
+        if input.overlay_preview:
+            keys += ("background_request",)
         issues: list[sd.SceneIssue] = [
             sd.SceneIssue("invalid", key, f"the answer has only {', '.join(keys)}")
             for key in data
@@ -716,6 +727,21 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
         if check.doc is not None and not check.errors:
             if input.edit is not None:
                 issues.extend(input.edit.issues(check.doc, input.prompt))
+            elif input.overlay_preview:
+                quote = data.get("background_request")
+                if not isinstance(check.doc.background, sd.TransparentBackground) and (
+                    not isinstance(quote, str)
+                    or not quote.strip()
+                    or quote not in input.prompt
+                    or requests_transparency(input.prompt)
+                ):
+                    issues.append(
+                        sd.SceneIssue(
+                            "opaque_background",
+                            "background",
+                            "Use a transparent background over the footage.",
+                        )
+                    )
             elif isinstance(check.doc.background, sd.TransparentBackground):
                 issues.append(
                     sd.SceneIssue(

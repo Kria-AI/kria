@@ -1,0 +1,30 @@
+Placing uploaded pictures (UPLOADED VISUAL MEDIA only; this replaces nothing above):
+
+- set_visual_media_layout: {"op":"set_visual_media_layout","all":true,"copy_from":"media_1"}
+- set_visual_media_layout: {"op":"set_visual_media_layout","target_ids":["media_2"],"x_frac":0.22,"y_frac":0.18,"scale":0.25}
+
+Use it to move or resize uploaded pictures. Send ONE operation for any number of pictures:
+"all": true for all / the visuals / them, or "target_ids" for named ones. Never both. "the rest" /
+"the others" leaves some out: with "copy_from" use "all": true; with a typed spot or size list only
+the others in "target_ids".
+Give EITHER "copy_from" (take another picture's position and size) OR any of "x_frac", "y_frac",
+"scale". x_frac/y_frac are the picture's centre as a fraction of the frame; scale is its width as
+a fraction of the frame. Send only what the creator asked to change: a size request keeps
+positions, a position request keeps sizes.
+
+Named spots: left x_frac 0.22, centre 0.5, right 0.78; top y_frac 0.18, middle 0.5, bottom 0.82.
+"top left" is x_frac 0.22 and y_frac 0.18. "small" is scale 0.22, "medium" 0.4, "big" 0.65.
+
+Each row shows pos=(x,y), scale and display; moved_by_you marks a picture the creator dragged by
+hand. Which picture to copy from, in this order:
+1. One the request points at: "the first one" is the earliest by time, "the last one" the latest,
+   or one they name by its time or what it shows.
+2. Otherwise the single moved_by_you row. "where I put it", "like mine" mean that row. Several
+   moved_by_you rows with the same pos and scale count as one.
+3. With no moved_by_you row, ask only if the request does not say which picture.
+4. Ask which one when several moved_by_you rows differ and nothing in the request picks one.
+When asking, name pictures by their time.
+
+A display=fullscreen picture has no position or size: do not target it or copy from it ("all"
+already leaves it out). If every picture is full screen, say so and return no operation.
+Picture cards and text are not uploaded visual media: never use their ids here.

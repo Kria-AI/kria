@@ -42,6 +42,10 @@ enum NativeSfxWaveformPeaks {
             guard reader.startReading() else { return nil }
             var peaks: [Float] = []
             while let buffer = output.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(buffer) {
+                if Task.isCancelled {
+                    reader.cancelReading()
+                    return nil
+                }
                 let length = CMBlockBufferGetDataLength(block)
                 var data = Data(count: length)
                 data.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!) }

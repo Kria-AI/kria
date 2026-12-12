@@ -244,6 +244,8 @@ protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeC
     func overlayPlan(itemID: String, body: OverlayPlanRequest) async throws -> OverlayPlan
     /// KRI-1763: real photos of a named person or place. Empty when none were found.
     func photoOptions(itemID: String, name: String, kind: PhotoSubject.Kind) async throws -> OverlayPhotoOptions
+    func previewScene(threadID: UUID, request: ScenePreviewRequest) async throws -> ScenePreviewResult
+    func sceneAsset(itemID: String, operationID: String) async throws -> ScenePreviewResult
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation
     func generatedNarrationScript(itemID: String) async throws -> GeneratedNarrationScript
     func generateMedia(itemID: String, body: GeneratedMediaRequest) async throws -> GeneratedMediaOperation
@@ -449,6 +451,8 @@ extension KriaAPIClient {
     func sceneWords(threadID: UUID, cardID: String) async throws -> SceneWords { throw APIError.unsupported }
     func changeScene(threadID: UUID, cardID: String, changeID: String, body: SceneChangeBody?) async throws -> SceneSet { throw APIError.unsupported }
     func undoSceneChange(threadID: UUID, cardID: String, changeID: String) async throws -> SceneSet { throw APIError.unsupported }
+    func previewScene(threadID: UUID, request: ScenePreviewRequest) async throws -> ScenePreviewResult { throw APIError.unsupported }
+    func sceneAsset(itemID: String, operationID: String) async throws -> ScenePreviewResult { throw APIError.unsupported }
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation { throw APIError.unsupported }
 
     func generatedNarrationScript(itemID: String) async throws -> GeneratedNarrationScript { throw APIError.unsupported }
@@ -1535,7 +1539,9 @@ enum KriaClientProtocolContract {
     /// 71 (KRI-1763): offers real photos for a plan row that carries `photo_subject`.
     /// 72 composites transparent scenes from synchronized color and mask tracks.
     /// 73 supports editorial layout choices, mixed caption rhythms and multi-panel slides.
-    static let version = 73
+    /// 74 (KRI-1778): previews a Talking caption in one-row pieces at the creator's size (`CaptionLineFit`), so the server
+    /// saves the same pieces (a build that also names `captionPieces`); older builds keep the whole cue shrunk to fit.
+    static let version = 74
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
@@ -1543,8 +1549,9 @@ enum KriaClientProtocolContract {
     /// `sceneSets` (KRI-1711) is the chat card, not a renderer: the server sends `scene_set` events only to a build naming it.
     /// `sceneSegments` (KRI-1737): this editor previews a take paused for a scene and locks the scene's row, so the server
     /// may place a scene as its own part of the video.
+    /// `captionPieces` (KRI-1778): this editor previews Talking captions in one-row pieces, so the server saves them so too.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
-                                     "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop"]
+                                     "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop", "captionPieces"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
@@ -1823,6 +1830,14 @@ struct KriaAPI: KriaAPIClient {
     func undoSceneChange(threadID: UUID, cardID: String, changeID: String) async throws -> SceneSet {
         try await sceneRequest(path: "creation-threads/\(threadID.uuidString)/scene-cards/\(cardID)/changes/\(changeID)/undo", body: nil)
     }
+    func previewScene(threadID: UUID, request body: ScenePreviewRequest) async throws -> ScenePreviewResult {
+        try await request(path: "creation-threads/\(threadID.uuidString)/scene-previews", method: "POST",
+                          bodyData: JSONEncoder().encode(body), decode: ScenePreviewResult.self, timeoutInterval: 180)
+    }
+    func sceneAsset(itemID: String, operationID: String) async throws -> ScenePreviewResult {
+        try await request(path: "plan-items/\(itemID)/generated-media/\(operationID)", method: "GET",
+                          bodyData: nil, decode: ScenePreviewResult.self)
+    }
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation {
         try await request(path: "plan-items/\(itemID)/generated-media/by-event/\(clientEventID)", method: "GET", bodyData: nil, decode: GeneratedMediaOperation.self)
     }
@@ -2049,8 +2064,10 @@ struct KriaAPI: KriaAPIClient {
                           bodyData: try JSONEncoder().encode(translation), decode: CaptionTranslationResponse.self)
     }
     func introStyles(itemID: String, variantID: String, request styles: IntroStylesRequest) async throws -> IntroStylesResponse {
+        // The route answers in well under a second; a stalled connection becomes the retry line, not a minute of
+        // placeholders (KRI-1787).
         try await request(path: "plan-items/\(itemID)/variants/\(variantID)/intro-styles", method: "POST",
-                          bodyData: try JSONEncoder().encode(styles), decode: IntroStylesResponse.self)
+                          bodyData: try JSONEncoder().encode(styles), decode: IntroStylesResponse.self, timeoutInterval: 20)
     }
     func registerEditorSource(_ target: EditorSourceRegistrationTarget, sourceID: String) async throws -> EditorSourceRegistrationResponse {
         struct Body: Encodable {

@@ -303,7 +303,7 @@ refuses one.
 | --- | --- | --- |
 | `GENERATED_SCENES_ENABLED` | `false` | Kill switch. Off: no scene is offered or made, and a queued render fails as `scenes_disabled`. |
 | `GENERATED_SCENES_USER_IDS` | `[]` | JSON list of account ids; `["*"]` admits every account. Never a comma list. |
-| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included. A remake or fallback after a failed frame check (KRI-1732) is part of the scene she started: it does not count and is never refused by the limit. A change of a made scene counts like any scene, an Edit words change included: it holds the render worker (decided by Emir, 2026-12-03). A scene she names in chat is made at once and counts like any make. |
+| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included, except one refused `visuals_full` (her Visuals filled while it was made, KRI-1727): she gets nothing for it, so only its Retry counts. A remake or fallback after a failed frame check (KRI-1732) is part of the scene she started: it does not count and is never refused by the limit. A change of a made scene counts like any scene, an Edit words change included: it holds the render worker (decided by Emir, 2026-12-03). A scene she names in chat is made at once and counts like any make. |
 
 `generated_scenes_available(user_id)` also needs the full-screen video card a
 Talking edit already has: `PHONE_SUBTITLED_FULLSCREEN_OVERLAYS_ENABLED` and
@@ -323,7 +323,7 @@ and pictures (KRI-1714) are paid and reserve their own calls.
 | Name | Module | What it does |
 | --- | --- | --- |
 | `SceneRequest(client_event_id, prompt, title, scene)` | `app.services.generated_scenes` | One scene to make. `scene` is the raw document. |
-| `request_scene(db, *, owner_id, item_id, body)` | same | Checks the document, records a `scene` operation and publishes the render. A repeat of the same event returns the first operation (and publishes again while it is still `pending`). Raises `SceneRefused(code, message)`: `scenes_unavailable`, `idempotency_conflict`, `scene_check_failed`, `scene_picture_missing` and `too_many_pictures` (a picture that is not a ready image of the item, more than two; KRI-1714, `scene-pictures.md`), `scene_limit_reached`. |
+| `request_scene(db, *, owner_id, item_id, body)` | same | Checks the document, records a `scene` operation and publishes the render. A repeat of the same event returns the first operation (and publishes again while it is still `pending`). Raises `SceneRefused(code, message)`: `scenes_unavailable`, `idempotency_conflict`, `scene_check_failed`, `scene_picture_missing` and `too_many_pictures` (a picture that is not a ready image of the item, more than two; KRI-1714, `scene-pictures.md`), `scene_limit_reached`, `visuals_full` (KRI-1727; a repeat of an earlier event still returns its operation). |
 | `operation_response(operation)` | `app.services.generated_media` | The status shape the generated-media routes already return. `GET /plan-items/{item}/generated-media/{operation}` and `/by-event/{event}` read scenes too. |
 | `scene_source(db, *, owner_id, item_id, asset_id)` | `app.services.generated_scenes` | The document, prompt and title a ready scene was made from. |
 | `scene_words(doc)`, `reword(raw, edits)` | `app.pipeline.scene_words` | A scene's words by key, and the stored document with new words, checked as a designed scene is (KRI-1713, see `scene-sets.md`). |
@@ -352,8 +352,16 @@ pending | rendering, untouched for 45 minutes --reconcile--> failed (scene_rende
   a file the phone could not compose), `scene_picture_missing` (a picture it draws left Visuals),
   `scene_frames_failed` (its frames failed the look, KRI-1732), `storage_failed`,
   `scene_admission_failed`, `scene_render_timeout`, `scenes_disabled`,
-  `scene_render_lost`, `enqueue_failed`. Storage retry does not apply: a scene
-  keeps no bytes, its document makes it again.
+  `scene_render_lost`, `enqueue_failed`, `visuals_full` (her Visuals filled
+  before its turn or while it was drawn, KRI-1727). Storage retry does not apply:
+  a scene keeps no bytes, its document makes it again.
+- `visuals_full` after the render (KRI-1727 review): the room is checked again before the file
+  is stored, so a scene that lost the 100th place while it was drawn is never stored. If the
+  place goes between storing and the admission's locked check, the admission refuses it and the
+  task deletes exactly the stored generation (`_drop_stored`; a failed delete is logged as
+  `generated_scene_refused_file_kept`). The phone shows "Your Visuals are full. Remove one, then
+  tap Retry." on the row. Race tests on real Postgres: `tests/routes/
+  test_scene_visuals_full_race_kri1727.py`.
 
 ### The Visuals row
 
@@ -368,15 +376,31 @@ with the codec facts a pool video records, `has_audio: false`, and the title
 the same task that backfills any video's. The operation keeps the checked
 document (`scene_doc`) and the prompt (`request_metadata.prompt`).
 
-Five readers skip rows with that source: the Talking transcript matcher, the
-cloud overlay matcher, the visual-block planner, the stale-analysis refresh
-(paid re-analysis that would also overwrite the row) and on-demand clip
-questions. Every other reader of ready pool rows still treats a scene as an
-ordinary Visuals video: the unified montage and guided story pools, the
-speaker-background pool, strategy-named cards and the ending clip, slides and
-Smart Captions. Chat's `set_overlay_display` and `patch_overlay` can still move a
-placed scene card on top of the video; only `add_overlay` refuses `pip`.
-Whether those should skip scenes too is open for KRI-1709. It lives under the
+A scene shows only where she places it: a scene card, a scene segment, or a
+Montage's own scene clip (KRI-1727). Every reader that picks Visuals on its own,
+or shows them to a model, skips rows with that source through
+`generated_scenes.not_a_scene()` (SQL) or `without_scenes()` (rows already
+loaded): the creator manifest and its mirrors (clip intents, the turn's media
+snapshot, the preparation snapshot, the phone destination's kinds), the unified
+montage and its dispatch gate, the guided story pool and the direction digest it
+is checked against, the edit guide, the speaker-background pool, slides from
+"all my Visuals", Smart Captions, the cloud and Talking overlay matchers, the
+visual-block planner, the stale-analysis refresh and on-demand clip questions.
+Readers by id (a scene card, a slide she picks, a background she names) and
+book-keeping (quota, retention, erasure, admin) still accept it. Mirrors skip it
+on both sides, so a new scene never changes the manifest hash or a proposal's
+media digest. `tests/test_scene_pool_readers.py` lists every pool reader with
+that decision and fails when a new one is not listed;
+`tests/services/test_scene_readers_kri1727.py` runs the skipping ones on
+Postgres. Chat cannot move a placed scene on top: `add_overlay`,
+`set_overlay_display` and `patch_overlay` refuse `pip` for a scene card, and
+"put my pictures on top" leaves it full screen. A card is known by its path
+(`scene_video_path`), since a Save's runtime passes no pool.
+
+A scene takes one of the item's 100 Visuals places, counted the way uploads are
+(`visual_pool_capacity`): a request for full Visuals is refused, the render
+checks again before drawing, and admission takes the place under the item's
+row lock the upload routes take, so it is never the 101st row. It lives under the
 owner's pool prefix, so retention and account erasure treat it like any other
 Visual.
 

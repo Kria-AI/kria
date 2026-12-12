@@ -151,7 +151,7 @@ def slide_post_prepared() -> dict:
         "agent_input": {"utterance": "make the caption shorter", "variant_snapshot": {}},
     }
     try:
-        asyncio.run(execute_prepared("chat_edit", {"snapshot": snapshot}))
+        outcome = asyncio.run(execute_prepared("chat_edit", {"snapshot": snapshot}))["outcome"]
     except Exception as exc:  # noqa: BLE001
         outcome = type(exc).__name__
     return {

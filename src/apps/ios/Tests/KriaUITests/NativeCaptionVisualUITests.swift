@@ -21,24 +21,41 @@ final class NativeCaptionVisualUITests: XCTestCase {
         app.buttons["native-editor-captions-tab-Style"].tap()
         let scope = app.segmentedControls["native-editor-caption-style-scope"]
         let scroll = app.scrollViews["native-editor-captions-scroll"]
-        for _ in 0..<5 where !scope.isHittable { scroll.swipeUp() }
+        // Scroll a control wholly inside the panel before using it. `isHittable` alone also passes when only a few
+        // points of a control show above the tool rail (an iPhone 17 Pro Max opens Style with the scope there): the
+        // tap lands on that sliver and can miss, and the size slider below it stays hidden (KRI-1786).
+        // Only the vertical extent counts (1 pt slack): the panel's reported x can be 36.000000000000036.
+        func inPanel(_ element: XCUIElement) -> Bool {
+            let panel = scroll.frame, frame = element.frame
+            return frame.minY >= panel.minY - 1 && frame.maxY <= panel.maxY + 1
+        }
+        func reveal(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            for _ in 0..<5 where !inPanel(element) {
+                if element.frame.midY > scroll.frame.midY { scroll.swipeUp() } else { scroll.swipeDown() }
+            }
+            XCTAssertTrue(inPanel(element), "\(element.frame) is not wholly inside the panel \(scroll.frame)", file: file, line: line)
+        }
+        reveal(scope)
         XCTAssertTrue(scope.isHittable)
         scope.buttons["Line 1"].tap()
         XCTAssertTrue(scope.buttons["Line 1"].isSelected)
         let size = app.sliders["native-editor-caption-size"]
+        reveal(size)
         XCTAssertTrue(size.isHittable)
         size.adjust(toNormalizedSliderPosition: 0.2)
         let top = app.buttons["native-editor-caption-position-top"]
-        for _ in 0..<3 where !top.isHittable { scroll.swipeUp() }
+        reveal(top)
         XCTAssertTrue(top.isHittable)
         top.tap()
         let lineShot = XCTAttachment(screenshot: app.screenshot())
         lineShot.name = "caption-style-line-size-position"; lineShot.lifetime = .keepAlways; add(lineShot)
-        for _ in 0..<3 where !scope.isHittable { scroll.swipeDown() }
+        reveal(scope)
         scope.buttons["All captions"].tap()
+        reveal(size)
         size.adjust(toNormalizedSliderPosition: 0.15)
-        for _ in 0..<3 where !top.isHittable { scroll.swipeUp() }
-        app.buttons["native-editor-caption-position-middle"].tap()
+        let middle = app.buttons["native-editor-caption-position-middle"]
+        reveal(middle)
+        middle.tap()
         let allShot = XCTAttachment(screenshot: app.screenshot())
         allShot.name = "caption-style-all-size-position"; allShot.lifetime = .keepAlways; add(allShot)
         app.buttons["native-editor-captions-done"].tap()
@@ -191,7 +208,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         for (edge, destination) in [("right", CGVector(dx: 0.9, dy: 0.5)),
                                     ("left", CGVector(dx: 0.06, dy: 0.5)),
                                     ("top", CGVector(dx: 0.5, dy: 0.08)),
-                                    ("bottom", CGVector(dx: 0.5, dy: 0.78))] {
+                                    ("bottom", CGVector(dx: 0.5, dy: 0.94))] {
             let center = CGVector(dx: 0.5, dy: 0.5)
             let mediaStart = picture.coordinate(withNormalizedOffset: center)
             let mediaEnd = preview.coordinate(withNormalizedOffset: destination)
@@ -584,5 +601,100 @@ final class NativeCaptionVisualUITests: XCTestCase {
         app.buttons["native-editor-tool-visuals"].tap()
         XCTAssertTrue(app.buttons["visuals-add-sources"].exists || app.buttons["native-editor-import-visual"].waitForExistence(timeout: 5), "media category (the only device category) still renders")
         XCTAssertFalse(app.buttons["Transitions"].exists)
+    }
+
+    // MARK: KRI-1784, one hand-placed picture places the rest
+
+    func testDraggingOnePictureOffersTheSamePlaceForAllAndOneUndoTakesItBack() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-picture-trio"]
+        app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launch()
+        let preview = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND value CONTAINS %@", "native-editor-preview", "pictures:"
+        )).firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 30))
+        func picture(_ id: String) -> XCUIElement { app.descendants(matching: .any)["native-editor-preview-visual_block-\(id)"].firstMatch }
+        XCTAssertTrue(picture("photo-a").waitForExistence(timeout: 10))
+        let original = pictureLayouts(preview)
+        XCTAssertEqual(original.count, 5)
+
+        dragPicture(picture("photo-a"), on: preview, to: CGVector(dx: 0.62, dy: 0.3))
+        let offer = app.buttons["Apply to all pictures"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 5))
+        let dragged = pictureLayouts(preview)
+        XCTAssertNotEqual(dragged["photo-a"], original["photo-a"])
+        XCTAssertTrue(dragged["photo-a"]!.hasSuffix("*"), "the picture she moved is marked")
+        for id in ["photo-b", "photo-c", "card-d", "photo-full"] { XCTAssertEqual(dragged[id], original[id], "the drag moves only its picture") }
+        // The button keeps a margin inside the picture, however narrow the preview is.
+        let video = app.descendants(matching: .any)["Video preview"].firstMatch.frame
+        XCTAssertGreaterThanOrEqual(offer.frame.minX, video.minX + 4)
+        XCTAssertLessThanOrEqual(app.buttons["Only this picture"].frame.maxX, video.maxX - 4)
+        keepPictureShot(app.screenshot(), as: "apply-to-all-pictures-offer")
+
+        offer.tap()
+        XCTAssertTrue(offer.waitForNonExistence(timeout: 5))
+        let applied = pictureLayouts(preview)
+        let placed = String(dragged["photo-a"]!.dropLast())
+        XCTAssertEqual(applied["photo-a"], dragged["photo-a"])
+        for id in ["photo-b", "photo-c", "card-d"] { XCTAssertEqual(applied[id], placed, "\(id) takes the place and size, without the hand-edit mark") }
+        XCTAssertEqual(applied["photo-full"], original["photo-full"], "a full-screen picture has no place to copy")
+        let source = picture("photo-a").frame
+        for id in ["photo-b", "photo-c"] {
+            XCTAssertEqual(picture(id).frame.midX, source.midX, accuracy: 1)
+            XCTAssertEqual(picture(id).frame.midY, source.midY, accuracy: 1)
+        }
+        // Two sizes before (0.24 and 0.4). Compared with each other: the dragged picture still shows its drop outline.
+        XCTAssertEqual(picture("photo-b").frame.width, picture("photo-c").frame.width, accuracy: 1)
+        keepPictureShot(app.screenshot(), as: "apply-to-all-pictures-applied")
+
+        app.buttons["native-editor-undo"].tap()
+        XCTAssertEqual(pictureLayouts(preview), original, "one Undo returns every picture")
+        XCTAssertFalse(offer.exists)
+    }
+
+    func testChoosingAnotherPictureDropsTheOfferAndMarksNothing() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-picture-trio"]
+        app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launch()
+        let preview = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND value CONTAINS %@", "native-editor-preview", "pictures:"
+        )).firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 30))
+        func picture(_ id: String) -> XCUIElement { app.descendants(matching: .any)["native-editor-preview-visual_block-\(id)"].firstMatch }
+        XCTAssertTrue(picture("photo-a").waitForExistence(timeout: 10))
+
+        dragPicture(picture("photo-a"), on: preview, to: CGVector(dx: 0.62, dy: 0.2))
+        let offer = app.buttons["Apply to all pictures"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 5))
+        let dragged = pictureLayouts(preview)
+        picture("photo-c").tap()
+        XCTAssertTrue(offer.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(pictureLayouts(preview), dragged, "looking at a picture is not moving it")
+    }
+
+    private func dragPicture(_ element: XCUIElement, on preview: XCUIElement, to destination: CGVector) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: preview.coordinate(withNormalizedOffset: destination),
+                   withVelocity: 100, thenHoldForDuration: 0.1)
+    }
+
+    private func pictureLayouts(_ preview: XCUIElement) -> [String: String] {
+        let value = preview.value as? String ?? ""
+        let rows = value.components(separatedBy: "pictures:").last?.components(separatedBy: ";").first ?? ""
+        return Dictionary(uniqueKeysWithValues: rows.components(separatedBy: "|").compactMap { row in
+            let parts = row.components(separatedBy: "=")
+            return parts.count == 2 ? (parts[0], parts[1]) : nil
+        })
+    }
+
+    private func keepPictureShot(_ screenshot: XCUIScreenshot, as name: String) {
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }

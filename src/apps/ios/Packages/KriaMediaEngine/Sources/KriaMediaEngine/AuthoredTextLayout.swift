@@ -41,11 +41,7 @@ public enum AuthoredTextLayout {
             throw RecipeError.invalidTimeline
         }
         let font = NativeFontIdentity.font(graphics, size: size, variations: style.fontVariations)
-        let attrs: [NSAttributedString.Key: Any] = [
-            NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTKernAttributeName as String): style.letterSpacing * size,
-        ]
-        return AuthoredTextFit.width(ordinarySpaces(text, graphics: graphics), attributes: attrs)
+        return AuthoredTextFit.width(ordinarySpaces(text, graphics: graphics), attributes: style.attributes(for: font))
     }
 
     public enum Alignment: String, Sendable { case left, center, right }
@@ -53,6 +49,17 @@ public enum AuthoredTextLayout {
         public var wrapsLines: Bool
         public var lineSpacing: Double
         public var letterSpacing: Double
+        public var usesFontKerning = false
+
+        fileprivate func attributes(for font: CTFont) -> [NSAttributedString.Key: Any] {
+            var attributes: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): font]
+            // An explicit zero disables pair kerning. Shaped caption exports measure with the font's own pairs.
+            if !usesFontKerning || letterSpacing != 0 {
+                attributes[NSAttributedString.Key(kCTKernAttributeName as String)] = letterSpacing * CTFontGetSize(font)
+            }
+            return attributes
+        }
+
         public var fontVariations: [String: Double]
         public var fontAssetID: String
         public var size: Double
@@ -115,10 +122,10 @@ public enum AuthoredTextLayout {
         let size = style.wrapsLines ? style.size : AuthoredTextFit.fittedSize(text: normalized, size: style.size,
             safeWidth: authoredWidth) { points in
                 let font = NativeFontIdentity.font(graphics, size: points, variations: style.fontVariations)
-                return [NSAttributedString.Key(kCTFontAttributeName as String): font, NSAttributedString.Key(kCTKernAttributeName as String): style.letterSpacing * points]
+                return style.attributes(for: font)
             }
         let font = NativeFontIdentity.font(graphics, size: size, variations: style.fontVariations)
-        let attributes: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): font, NSAttributedString.Key(kCTKernAttributeName as String): style.letterSpacing * size]
+        let attributes = style.attributes(for: font)
         let wrapWidth = style.wrapsLines ? Double(canvas.width) * style.widthFraction : authoredWidth
         var values: [String] = []
         for paragraph in normalized.components(separatedBy: "\n") {
@@ -301,9 +308,8 @@ public enum AuthoredTextLayout {
             if layout.runs.count != 1 {
                 // The box would break this word between lines: draw it as one line at its own fitted size.
                 func fits(_ points: Double) -> Bool {
-                    AuthoredTextFit.width(word, attributes: [
-                        NSAttributedString.Key(kCTFontAttributeName as String): NativeFontIdentity.font(graphics, size: points, variations: style.fontVariations),
-                        NSAttributedString.Key(kCTKernAttributeName as String): style.letterSpacing * points]) <= room
+                    let font = NativeFontIdentity.font(graphics, size: points, variations: style.fontVariations)
+                    return AuthoredTextFit.width(word, attributes: style.attributes(for: font)) <= room
                 }
                 var low = Swift.min(style.size, AuthoredTextFit.minimumSize), high = style.size.rounded(.up) - 1
                 while low < high {
@@ -352,10 +358,8 @@ public enum AuthoredTextLayout {
             var rows = style
             rows.wrapsLines = false
             let probe = NativeFontIdentity.font(graphics, size: style.size, variations: style.fontVariations)
-            let lines = AuthoredTextFit.wordRows(text, attributes: [
-                NSAttributedString.Key(kCTFontAttributeName as String): probe,
-                NSAttributedString.Key(kCTKernAttributeName as String): style.letterSpacing * style.size,
-            ], width: Double(canvas.width) * style.widthFraction)
+            let lines = AuthoredTextFit.wordRows(text, attributes: style.attributes(for: probe),
+                                                 width: Double(canvas.width) * style.widthFraction)
             layout = try compile(id: id, text: lines.joined(separator: "\n"), start: start, end: end, style: rows,
                                  fontURL: fontURL, canvas: canvas, keepsWordsWhole: true)
         }

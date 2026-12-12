@@ -118,6 +118,9 @@ struct RenderReceipt: Codable, Identifiable, Hashable, Sendable {
 
 @Model final class CachedProject {
     @Attribute(.unique) var id: UUID
+    /// The account the chat belongs to (`AuthStore.localStorageIdentity`). Nil for a row saved before chats had an owner
+    /// (KRI-1687), which no signed-in account is shown. Adding it is a lightweight SwiftData migration: older rows open as nil.
+    var ownerID: String? = nil
     var title: String
     var statusRaw: String
     var updatedAt: Date
@@ -220,17 +223,26 @@ enum ProjectListMerge {
     }
 }
 
+/// The phone's copy of the chat list. Every row carries its account, and a repository reads and writes only `owner`'s
+/// rows, so one account never lists another's chats (KRI-1687). `AppModel` switches owner with `owned(by:)`.
 @MainActor struct CacheRepository {
     let context: ModelContext
-    init(context: ModelContext) { self.context = context }
+    /// The signed-in account's local storage identity; nil reads and writes only rows that have no owner.
+    let owner: String?
+    init(context: ModelContext, owner: String? = nil) { self.context = context; self.owner = owner }
+    /// The same store, limited to another account's rows.
+    func owned(by owner: String?) -> CacheRepository { CacheRepository(context: context, owner: owner) }
     func upsert(_ projects: [ProjectSummary]) throws {
         for project in projects {
             let id = project.id
             let descriptor = FetchDescriptor<CachedProject>(predicate: #Predicate { $0.id == id })
             if let cached = try context.fetch(descriptor).first {
+                // The server listed this chat for `owner`, so the row is theirs whatever it said before.
+                cached.ownerID = owner
                 cached.title = project.title; cached.statusRaw = project.status.rawValue; cached.updatedAt = project.updatedAt; cached.posterURLString = project.posterURL?.absoluteString; cached.runtimeVersion = project.runtimeVersion; cached.serverRevision = project.serverRevision; cached.activeJobID = project.activeJobID; cached.outputVariantID = project.outputVariantID; cached.activePlanItemID = project.activePlanItemID; cached.editFormat = project.editFormat; cached.slideCount = project.slideCount
             } else {
                 let cached = CachedProject(id: id, title: project.title, status: project.status, updatedAt: project.updatedAt, posterURL: project.posterURL)
+                cached.ownerID = owner
                 cached.runtimeVersion = project.runtimeVersion; cached.serverRevision = project.serverRevision; cached.activeJobID = project.activeJobID; cached.outputVariantID = project.outputVariantID; cached.activePlanItemID = project.activePlanItemID; cached.editFormat = project.editFormat; cached.slideCount = project.slideCount
                 context.insert(cached)
             }
@@ -242,7 +254,7 @@ enum ProjectListMerge {
     /// must use this compare-and-set boundary instead.
     func update(_ project: ProjectSummary, expectedServerRevision: Int) throws {
         let id = project.id
-        guard let cached = try context.fetch(FetchDescriptor<CachedProject>(predicate: #Predicate { $0.id == id })).first else {
+        guard let cached = try context.fetch(FetchDescriptor<CachedProject>(predicate: #Predicate { $0.id == id })).first, cached.ownerID == owner else {
             guard expectedServerRevision == 0 else { throw CacheConflictError.staleProject(expected: expectedServerRevision, actual: -1) }
             try upsert([project]); return
         }
@@ -262,7 +274,16 @@ enum ProjectListMerge {
         try context.delete(model: CachedReceipt.self, where: #Predicate { $0.projectID == id })
         try context.save()
     }
-    func projects() throws -> [CachedProject] { try context.fetch(FetchDescriptor<CachedProject>(sortBy: [SortDescriptor(\.updatedAt, order: .reverse)])) }
+    func projects() throws -> [CachedProject] {
+        try context.fetch(FetchDescriptor<CachedProject>(sortBy: [SortDescriptor(\.updatedAt, order: .reverse)])).filter { $0.ownerID == owner }
+    }
+    /// Deletes every saved chat that is not `owner`'s: a signed-out account's, or one saved before chats had an owner.
+    func removeOtherAccounts() throws {
+        let others = try context.fetch(FetchDescriptor<CachedProject>()).filter { $0.ownerID != owner }
+        guard !others.isEmpty else { return }
+        for row in others { context.delete(row) }
+        try context.save()
+    }
     func store(_ receipt: RenderReceipt) throws { context.insert(CachedReceipt(receipt)); try context.save() }
 }
 

@@ -94,6 +94,7 @@
     "OverlayChatUITests/testLetKriaDecideFromTheEditorsOwnChatSheetClosesItOntoTheEditor": "editor",
     "OverlayChatUITests/testLetKriaDecideInTheChatCardOpensTheEditorsLetKriaChoose": "editor",
     "OverlayChatUITests/testLetKriaDecideInTheSheetOpensTheEditorsLetKriaChooseWithAPlan": "editor",
+    "OverlayChatUITests/testPreviewAnimatedOverlayBeforeAddingItInVisuals": "editor",
     "OverlayChatUITests/testTheResultsSheetAlsoSendsLetKriaDecideToTheEditor": "editor",
     "OverlayChatUITests/testWithTheCapabilityOffAndNoVideoTheSheetOffersOnlyDescribing": "editor",
     "OverlayChatUITests/testWithTheCapabilityOffTheEditorGenerateMediaOpensItsPanelAndAddsToTheTimeline": "editor",

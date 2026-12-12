@@ -90,6 +90,9 @@ struct NativeVideoPreview: View {
     /// session has no device-render identity to relink against, in which case
     /// the missing-originals state explains itself without offering the action.
     private let onFindOriginals: (() -> Void)?
+    private let onCorrectPreview: ((NativeEditorTool) -> Void)?
+    private let onReviewInChat: (() -> Void)?
+    @State private var slowPreview = false
     private let loadingProject: ProjectSummary?
     private let onAddClip: ((AddClipLaunch) -> Void)?
     /// Last time a drag or pinch changed on the canvas. A drag that also
@@ -145,11 +148,13 @@ struct NativeVideoPreview: View {
     @State private var textAlignmentHaptic = UISelectionFeedbackGenerator()
     @State private var splitPanelPick: NativeSplitPanelPick?
 
-    init(session: NativeEditorSession, loadingProject: ProjectSummary? = nil, onEmptyTap: (() -> Void)? = nil, onFindOriginals: (() -> Void)? = nil, onAddClip: ((AddClipLaunch) -> Void)? = nil) {
+    init(session: NativeEditorSession, loadingProject: ProjectSummary? = nil, onEmptyTap: (() -> Void)? = nil, onFindOriginals: (() -> Void)? = nil, onCorrectPreview: ((NativeEditorTool) -> Void)? = nil, onReviewInChat: (() -> Void)? = nil, onAddClip: ((AddClipLaunch) -> Void)? = nil) {
         self.session = session
         self.loadingProject = loadingProject
         self.onEmptyTap = onEmptyTap
         self.onFindOriginals = onFindOriginals
+        self.onCorrectPreview = onCorrectPreview
+        self.onReviewInChat = onReviewInChat
         self.onAddClip = onAddClip
         _clock = ObservedObject(wrappedValue: session.playbackClock)
     }
@@ -183,12 +188,7 @@ struct NativeVideoPreview: View {
         // KRI-1616: a card hanging past the side of the frame keeps its centre, so the handle sits on it.
         let across = session.mediaOverlayXRange(overlay.raw)
         let x = nativeRawNumber(overlay.raw, "x_frac").map { min(max($0, across.lowerBound), across.upperBound) } ?? Double(raw.x)
-        return CGPoint(x: x, y: clampedCardY(raw.y, raw: overlay.raw))
-    }
-
-    private func clampedCardY(_ y: CGFloat, raw: [String: JSONValue]) -> CGFloat {
-        guard session.rendersOnDevice, raw["display_mode"]?.stringValue != "fullscreen", raw["caption_clear"] != .bool(true) else { return y }
-        return min(y, CGFloat(NativeEditorRenderCompiler.deviceCardMaxYFraction))
+        return CGPoint(x: x, y: session.clampedCardY(raw.y, raw: overlay.raw))
     }
 
     private func makeLaneObjects() -> [NativeEditorPreviewObject] {
@@ -307,7 +307,25 @@ struct NativeVideoPreview: View {
         let captionStillReady = session.selection.map { selection in
             selection.kind == .captionCue && textFrame?.caption == session.captionStill(id: selection.id) && timeMatches
         } ?? false
-        return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewClockTime:\(clock.currentTime);dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
+        return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewClockTime:\(clock.currentTime);\(uiTestingPictureLayouts)dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
+    }
+
+    /// `id=x,y,scale` per picture, `*` after one the creator placed by hand; only for the picture-placement fixture.
+    private var uiTestingPictureLayouts: String {
+        guard ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-picture-trio") else { return "" }
+        let rows = session.document.visualBlocks.map { ($0.id, $0.raw) } + session.document.mediaOverlays.map { ($0.id, $0.raw) }
+        return "pictures:" + rows.map { id, raw in
+            let layout = ["x_frac", "y_frac", "scale"].map { String(format: "%.3f", raw[$0]?.numberValue ?? -1) }
+            return "\(id)=\(layout.joined(separator: ","))\(raw["layout_edited"] == .bool(true) ? "*" : "")"
+        }.joined(separator: "|") + ";"
+    }
+
+    private func gestureOfferObjectY(_ offer: NativeGestureOffer) -> CGFloat {
+        switch offer.kind {
+        case .caption: session.captionPosition(id: offer.id).y
+        case .captionTranslation: session.captionTranslationPosition(id: offer.id).y
+        case .picture: session.pictureCenterY(id: offer.id)
+        }
     }
 
     private func refreshObjects() {
@@ -834,7 +852,7 @@ struct NativeVideoPreview: View {
             }
             if object.item.kind == .mediaOverlay,
                let raw = session.mediaOverlay(id: object.item.id)?.raw {
-                landed.y = clampedCardY(landed.y, raw: raw)
+                landed.y = session.clampedCardY(landed.y, raw: raw)
                 // KRI-1616: past the side of the frame a drag carries on to the engine's bound, where the card stops.
                 let across = session.mediaOverlayXRange(raw)
                 let free = Double(baseline.x + value.translation.width / size.width)
@@ -986,7 +1004,7 @@ struct NativeVideoPreview: View {
         case .mediaOverlay:
             return { point in
                 let raw = session.mediaOverlay(id: object.item.id)?.raw ?? [:]
-                session.setMediaOverlayPosition(id: object.item.id, x: point.x, y: clampedCardY(point.y, raw: raw))
+                session.setMediaOverlayPosition(id: object.item.id, x: point.x, y: session.clampedCardY(point.y, raw: raw))
             }
         case .visualBlock:
             return { point in session.setVisualBlockOverlayLayout(id: object.item.id, x: point.x, y: point.y) }
@@ -1031,6 +1049,30 @@ struct NativeVideoPreview: View {
                 .font(textStyle.weight(.semibold))
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("native-editor-find-originals")
+        }
+    }
+
+    @ViewBuilder private var previewRecoveryActions: some View {
+        if session.canUndo, !session.previewRecovery.canRebuild {
+            Button("Undo") { session.undo() }
+                .accessibilityIdentifier("native-editor-preview-undo")
+        }
+        switch session.previewRecovery {
+        case .retry, .refreshSources:
+            Button("Retry") { Task { await session.retryPreview() } }
+                .accessibilityIdentifier("native-editor-retry-source-preview")
+        case .updateApp:
+            Link("Update Kria", destination: KriaUpdateLink.destination)
+        case .editText, .editCaptions, .correctTimeline:
+            if session.previewRecovery == .editText, session.canEdit(.text), let onCorrectPreview {
+                Button("Edit text") { onCorrectPreview(.text) }
+            } else if session.previewRecovery != .correctTimeline, session.canEditCaptionMeta, let onCorrectPreview {
+                Button("Edit captions") { onCorrectPreview(.captions) }
+            } else if !session.canUndo, let onReviewInChat {
+                Button("Review in chat", action: onReviewInChat)
+            }
+        case .relink:
+            EmptyView()
         }
     }
 
@@ -1093,7 +1135,12 @@ struct NativeVideoPreview: View {
                                     .multilineTextAlignment(.center)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .accessibilityIdentifier("native-editor-previous-preview-status")
-                                if previous.status != .updating {
+                                if session.sourcePreviewState == .originalsUnavailable {
+                                    originalsUnavailableBody(textStyle: KriaFont.body(12))
+                                } else if case .failed(let message) = session.sourcePreviewState, !session.previewRecovery.canRebuild {
+                                    Text(message).font(KriaFont.body(12))
+                                    previewRecoveryActions
+                                } else if previous.status != .updating {
                                     Button("Retry preview") { Task { await session.retryPreview() } }
                                         .foregroundStyle(.white).frame(minHeight: 44)
                                         .accessibilityIdentifier("native-editor-previous-preview-retry")
@@ -1131,7 +1178,7 @@ struct NativeVideoPreview: View {
                     Text("Preview unavailable").font(KriaFont.body(14).weight(.semibold))
                     Text(message).font(KriaFont.body(12)).multilineTextAlignment(.center)
                         .padding(.horizontal, 16)
-                    Button("Retry") { Task { await session.retryPreview() } }
+                    previewRecoveryActions
                 }
                 .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if session.sourcePreviewState == .originalsUnavailable {
@@ -1290,13 +1337,12 @@ struct NativeVideoPreview: View {
             .allowsHitTesting(false)
             .animation(KriaMotion.fade, value: session.showsEditApplied)
 
-            if let captionID = session.captionGestureOfferID, !session.isDirectManipulating, !session.isPlaying {
-                // On the half of the picture away from the caption, so it never covers the next grab.
-                let translation = session.captionGestureOfferIsTranslation
-                NativeCaptionScopeOffer(session: session, captionID: captionID, translation: translation)
+            if let offer = session.gestureOffer, !session.isDirectManipulating, !session.isPlaying {
+                // On the half of the picture away from the object, so it never covers the next grab.
+                NativeGestureScopeOffer(session: session, offer: offer)
                     .padding(10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
-                           alignment: (translation ? session.captionTranslationPosition(id: captionID) : session.captionPosition(id: captionID)).y > 0.5 ? .top : .bottom)
+                           alignment: gestureOfferObjectY(offer) > 0.5 ? .top : .bottom)
                     .transition(.opacity)
             }
 
@@ -1359,11 +1405,8 @@ struct NativeVideoPreview: View {
                     if case .failed(let message) = session.sourcePreviewState {
                         Text(message)
                             .font(KriaFont.body(11))
-                        if session.fallbackOffersRetry {
-                            Button("Retry") { Task { await session.retryPreview() } }
-                                .accessibilityIdentifier("native-editor-retry-source-preview")
-                                .font(KriaFont.body(11).weight(.semibold))
-                        }
+                        previewRecoveryActions
+                            .font(KriaFont.body(12).weight(.semibold))
                     } else {
                         originalsUnavailableBody(textStyle: KriaFont.body(11), alignment: .leading)
                     }
@@ -1378,6 +1421,22 @@ struct NativeVideoPreview: View {
                 .accessibilityIdentifier("native-editor-preview-fallback")
             }
 
+        }
+        .overlay(alignment: .bottom) {
+            if slowPreview, session.sourcePreviewState == .preparing, !session.isShowingPreviousPreview {
+                Button("Retry preview") {
+                    slowPreview = false
+                    Task { await session.retryPreview() }
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(8)
+            }
+        }
+        .task(id: session.previewPreparationID) {
+            slowPreview = false
+            guard session.previewPreparationID != nil else { return }
+            try? await Task.sleep(for: session.retainedPreviewPreparationBound)
+            if !Task.isCancelled { slowPreview = true }
         }
         .aspectRatio(session.previewAspectRatio, contentMode: .fit)
         .frame(maxWidth: .infinity)
@@ -2021,6 +2080,7 @@ struct NativeMiniStrip: View {
     /// A flick keeps the timeline gliding after release; any new touch, or leaving the screen, ends it.
     @State private var coastTask: Task<Void, Never>?
     @GestureState private var playheadActive = false
+    @State private var content = NativeTimelineContent()
     @State private var cachedItems: [NativeEditorTimelineItem] = []
     @State private var cachedRows: [TrackRow] = []
     @State private var blockBoundaries: [TimeInterval] = []
@@ -2232,12 +2292,28 @@ struct NativeMiniStrip: View {
                                 .simultaneousGesture(timelinePanGesture)
                                 .onChange(of: panActive) { _, active in
                                     if !active { verticalPanOrigin = nil }
-                                    if !active, panStartTime != nil { lastPanAt = .now; panStartTime = nil }
+                                    if !active, panStartTime != nil {
+                                        lastPanAt = .now
+                                        panStartTime = nil
+                                        session.finishScrubbing()
+                                    }
                                 }
                                 .onChange(of: playheadActive) { _, active in
-                                    if active { stopCoast() } else { playheadStartTime = nil }
+                                    if !active, playheadStartTime != nil {
+                                        playheadStartTime = nil
+                                        session.finishScrubbing()
+                                    }
                                 }
-                                .onDisappear { stopCoast() }
+                                .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+                                    if coastTask != nil { stopCoast() }
+                                })
+                                .onChange(of: session.isPlaying) { _, playing in
+                                    if playing { stopCoast() }
+                                }
+                                .onDisappear {
+                                    stopCoast()
+                                    session.finishScrubbing()
+                                }
                         }
                         .frame(maxWidth: .infinity, minHeight: max(0, viewport.size.height - bottomClearance), alignment: .topLeading)
                         .contentShape(Rectangle())
@@ -2642,9 +2718,9 @@ struct NativeMiniStrip: View {
                         .onChanged { value in
                             let start = playheadStartTime ?? clock.currentTime
                             playheadStartTime = start
-                            seek(to: start + Double(value.translation.width / pixelsPerSecond))
+                            seek(to: start + Double(value.translation.width / pixelsPerSecond), interactive: true)
                         }
-                        .onEnded { _ in playheadStartTime = nil })
+                        .onEnded { _ in playheadStartTime = nil; session.finishScrubbing() })
                     .accessibilityLabel("Playhead")
                     .accessibilityIdentifier("native-editor-playhead")
                 if session.splitTrimHint == nil,
@@ -2716,6 +2792,8 @@ struct NativeMiniStrip: View {
         }
         .frame(height: timelineHeight)
         .onAppear { refreshItems() }
+        .onChange(of: session.previewDisplayTicket) { _, _ in content = session.timelineContent(items: cachedItems) }
+        .onChange(of: session.sourcePreviewState) { _, _ in content = session.timelineContent(items: cachedItems) }
         // A change from elsewhere (undo, chat edit) mid-drag makes the lifted order stale: drop it uncommitted.
         .onChange(of: session.document) { _, _ in cancelClipReorder(); refreshItems() }
     }
@@ -2759,7 +2837,15 @@ struct NativeMiniStrip: View {
                 .font(KriaFont.body(11))
                 .lineLimit(1)
                 .padding(.horizontal, 10)
-                .frame(width: max(0, end - start), height: secondaryLaneHeight, alignment: .leading)
+                .padding(.top, 4)
+                .frame(width: max(0, end - start), height: secondaryLaneHeight, alignment: .topLeading)
+                .background {
+                    NativeTimelineArtwork(pictures: [], sounds: content.original,
+                        start: max(0, clock.currentTime - playheadX / pixelsPerSecond), pixelsPerSecond: pixelsPerSecond,
+                        visible: CGRect(x: 0, y: 0, width: viewport.size.width, height: secondaryLaneHeight))
+                        .padding(.top, 18)
+                        .padding(.bottom, 2)
+                }
                 .background(KriaColor.softZinc, in: RoundedRectangle(cornerRadius: 8))
                 .offset(x: start)
                 .accessibilityLabel(String(localized: "Original audio"))
@@ -2771,6 +2857,7 @@ struct NativeMiniStrip: View {
 
     private func filmstrip(width: CGFloat, playheadX: CGFloat, viewportGlobalRange: ClosedRange<CGFloat>) -> some View {
         let cleanupJoinSet = cleanupJoins
+        let visibleFootage = visibleClips(playheadX: playheadX)
         return ZStack(alignment: .topLeading) {
             Canvas { context, size in
                 let joins = clipReorder == nil ? cleanupJoinSet : []
@@ -2786,26 +2873,6 @@ struct NativeMiniStrip: View {
                         let blank = clips[index].slotID.flatMap { id in session.document.clips.first { $0.id == id } }?.blankColor
                         context.fill(Path(roundedRect: frame, cornerRadius: 8),
                                      with: .color(blank.map(nativeEditorColor) ?? (index.isMultiple(of: 2) ? KriaColor.mutedInk : KriaColor.zinc)))
-                        if blank == nil {
-                            let count = max(2, Int(frame.width / 24))
-                            for frameIndex in 1..<count {
-                                let x = frame.minX + frame.width * CGFloat(frameIndex) / CGFloat(count)
-                                guard x >= 0, x <= size.width else { continue }
-                                var line = Path()
-                                line.move(to: CGPoint(x: x, y: frame.minY + 8))
-                                line.addLine(to: CGPoint(x: x, y: frame.maxY - 8))
-                                context.stroke(line, with: .color(.white.opacity(0.12)), lineWidth: 1)
-                            }
-                            if last > index {
-                                for seam in (index + 1)...last {
-                                    let x = displayClipFrame(clips[seam], index: seam, playheadX: playheadX).minX
-                                    var mark = Path()
-                                    mark.move(to: CGPoint(x: x, y: frame.minY + 3))
-                                    mark.addLine(to: CGPoint(x: x, y: frame.maxY - 3))
-                                    context.stroke(mark, with: .color(.white.opacity(0.85)), lineWidth: 2)
-                                }
-                            }
-                        }
                     }
                     index = last + 1
                 }
@@ -2832,6 +2899,30 @@ struct NativeMiniStrip: View {
             }
             .frame(height: filmstripContentHeight)
             .allowsHitTesting(false)
+
+            ForEach(visibleFootage, id: \.element.id) { index, clip in
+                let frame = displayClipFrame(clip, index: index, playheadX: playheadX)
+                let key = EditorSelection(kind: .clip, id: clip.id.uuidString)
+                let joinedLeft = clipReorder == nil && cleanupJoinSet.contains(index)
+                let joinedRight = clipReorder == nil && cleanupJoinSet.contains(index + 1)
+                if let pictures = content.pictures[key] {
+                    NativeTimelineArtwork(pictures: pictures, sounds: [], start: clip.start, pixelsPerSecond: pixelsPerSecond,
+                        visible: CGRect(x: -frame.minX, y: 0, width: width, height: filmstripHeight))
+                        .frame(width: frame.width, height: frame.height)
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: joinedLeft ? 0 : 8,
+                            bottomLeadingRadius: joinedLeft ? 0 : 8, bottomTrailingRadius: joinedRight ? 0 : 8,
+                            topTrailingRadius: joinedRight ? 0 : 8))
+                        .position(x: frame.midX, y: frame.midY)
+                        .allowsHitTesting(false)
+                }
+                if joinedLeft {
+                    Rectangle().fill(.white.opacity(0.9))
+                        .frame(width: 2, height: frame.height - 6)
+                        .position(x: frame.minX, y: frame.midY)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
 
             ForEach(visibleSplitGaps(playheadX: playheadX)) { gap in
                 let frame = gapFrame(gap, playheadX: playheadX)
@@ -2860,7 +2951,7 @@ struct NativeMiniStrip: View {
                     .accessibilityIdentifier("native-editor-split-gap-\(gap.panel)-\(gap.index)")
             }
 
-            ForEach(visibleClips(playheadX: playheadX), id: \.element.id) { index, clip in
+            ForEach(visibleFootage, id: \.element.id) { index, clip in
                 // Only the trailing edge auto-scrolls — a clip's timeline
                 // start is fixed by slot order, so the leading handle never
                 // tracks the finger and clock-delta compensation would
@@ -2991,6 +3082,7 @@ struct NativeMiniStrip: View {
             session.canAddToSplitPanel(sectionID: sectionID, panel: panel)
         }
         cachedItems = makeItems()
+        content = session.timelineContent(items: cachedItems)
         didCacheItems = true
         if session.isTimingGestureActive, !cachedRows.isEmpty {
             // Keep the gesture's view in the same row while its times change.
@@ -3057,7 +3149,7 @@ struct NativeMiniStrip: View {
                 let visualFrame = itemFrame(item, playheadX: playheadX)
                 let hitWidth = max(44, visualFrame.width)
                 let laneOriginY = rowOriginY + CGFloat(lanes[item.selection] ?? 0) * (secondaryLaneHeight + rowGap)
-                // NativeTimelineBar centers a 44pt-high Button at the visual
+                // NativeTimelineBar centers a 44pt-high tap target at the visual
                 // item's midpoint, even when the rendered bar is shorter.
                 frames.append(CGRect(
                     x: visualFrame.midX - hitWidth / 2,
@@ -3272,6 +3364,12 @@ struct NativeMiniStrip: View {
             boundaries: boundaries, tolerance: 3 / max(1, Double(pixelsPerSecond)))
     }
 
+    private func barColor(_ item: NativeEditorTimelineItem, fallback: Color) -> Color {
+        guard item.kind == .speakerBackgroundWindow, session.backgroundBarMedia(id: item.id) == nil,
+              let hex = session.speakerBackground?.color else { return fallback }
+        return nativeEditorColor(hex)
+    }
+
     private func timedLane(title: String, items: [NativeEditorTimelineItem], color: Color, playheadX: CGFloat, viewportGlobalRange: ClosedRange<CGFloat>) -> some View {
         let packed = title == "TEXT" ? NativeEditorInteraction.packLanes(items) : []
         let lanes = Dictionary(uniqueKeysWithValues: packed.map { ($0.item.selection, $0.lane) })
@@ -3316,7 +3414,10 @@ struct NativeMiniStrip: View {
                     item: item,
                     frame: itemFrame,
                     name: itemName(item, laneTitle: title),
-                    color: color,
+                    pictures: content.pictures[item.selection] ?? [],
+                    sounds: content.sounds[item.selection] ?? [],
+                    viewportWidth: viewportWidth,
+                    color: barColor(item, fallback: color),
                     isSelected: session.selection == item.selection,
                     canMove: !isPinching && panStartTime == nil && canEditTimedOperation(item, operation: "timing"),
                     canTrim: !isPinching && canEditTimedOperation(item, operation: "trim"),
@@ -3593,7 +3694,7 @@ struct NativeMiniStrip: View {
                 let start = panStartTime ?? clock.currentTime
                 panStartTime = start
                 lastPanAt = .now
-                seek(to: start - Double(value.translation.width / pixelsPerSecond))
+                seek(to: start - Double(value.translation.width / pixelsPerSecond), interactive: true)
             }
             .onEnded { value in
                 verticalPanOrigin = nil
@@ -3616,11 +3717,20 @@ struct NativeMiniStrip: View {
     }()
 
     private func startCoast(pointsPerSecond: CGFloat) {
-        guard Self.coastAllowed, !reduceMotion, pointsPerSecond.isFinite, abs(pointsPerSecond) >= Self.coastMinimumSpeed else { return }
+        guard Self.coastAllowed, !reduceMotion, pointsPerSecond.isFinite, abs(pointsPerSecond) >= Self.coastMinimumSpeed else {
+            session.finishScrubbing()
+            return
+        }
         let scale = max(1, Double(pixelsPerSecond))
         var velocity = -Double(pointsPerSecond) / scale
-        stopCoast()
+        coastTask?.cancel()
         coastTask = Task { @MainActor in
+            defer {
+                if !Task.isCancelled {
+                    coastTask = nil
+                    session.finishScrubbing()
+                }
+            }
             var last = ContinuousClock.now
             while !Task.isCancelled, abs(velocity) * scale > 20 {
                 try? await Task.sleep(for: .milliseconds(16))
@@ -3629,7 +3739,7 @@ struct NativeMiniStrip: View {
                 let elapsed = (now - last) / .seconds(1)
                 last = now
                 let before = clock.currentTime
-                seek(to: before + velocity * elapsed)
+                seek(to: before + velocity * elapsed, interactive: true)
                 lastPanAt = .now
                 velocity *= pow(Self.coastRetention, elapsed * 1000)
                 if clock.currentTime == before { return }
@@ -3638,11 +3748,13 @@ struct NativeMiniStrip: View {
     }
 
     private func stopCoast() {
-        coastTask?.cancel()
-        coastTask = nil
+        guard let coastTask else { return }
+        coastTask.cancel()
+        session.finishScrubbing()
+        self.coastTask = nil
     }
 
-    private func seek(to value: TimeInterval) {
+    private func seek(to value: TimeInterval, interactive: Bool = false) {
         let target = TimelineMath.clamp(value, to: 0...timelineDuration)
         let previous = clock.currentTime
         let crossedBoundary = blockBoundaries.contains { boundary in
@@ -3653,7 +3765,7 @@ struct NativeMiniStrip: View {
             boundaryFeedback += 1
             lastBoundaryFeedbackAt = .now
         }
-        session.seek(to: target)
+        if interactive { session.scrub(to: target) } else { session.seek(to: target) }
     }
 
     // MARK: - Timeline edge auto-scroll
@@ -3786,6 +3898,9 @@ private struct NativeTimelineBar: View {
     let item: NativeEditorTimelineItem
     let frame: CGRect
     let name: String
+    let pictures: [TimelineSourceWindow]
+    let sounds: [TimelineSourceWindow]
+    let viewportWidth: CGFloat
     let color: Color
     let isSelected: Bool
     let canMove: Bool
@@ -3828,31 +3943,56 @@ private struct NativeTimelineBar: View {
 
     private var hitWidth: CGFloat { max(44, frame.width) }
 
+    private var icon: String? {
+        switch item.kind {
+        case .drawing: "scribble"
+        case .cameraEffect: "camera"
+        case .motionScene: "sparkles"
+        case .carousel: "rectangle.stack"
+        case .visualBlock: "photo.on.rectangle"
+        default: nil
+        }
+    }
+
     var body: some View {
         ZStack {
-            HStack(spacing: 5) {
-                if frame.width >= 66 {
-                    Text(name)
-                        .font(KriaFont.body(10).weight(.semibold))
-                        .lineLimit(1)
-                        .foregroundStyle(KriaColor.ink)
+            HStack(spacing: 4) {
+                if let icon, frame.width >= 32, pictures.isEmpty { Image(systemName: icon) }
+                if frame.width >= 36, pictures.isEmpty {
+                    Text(name).lineLimit(1)
                 }
             }
-            .padding(.horizontal, 8)
-            .frame(width: max(1, frame.width), height: max(8, frame.height - 8), alignment: .leading)
-            .background(color.opacity(isSelected ? 0.98 : 0.78), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .font(KriaFont.body(10).weight(.semibold))
+            .foregroundStyle(KriaColor.ink)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(item.kind == .speakerBackgroundWindow && pictures.isEmpty ? KriaColor.softZinc.opacity(0.88) : .clear,
+                        in: Capsule())
+            .padding(.leading, 2)
+            .frame(width: max(1, frame.width), height: max(8, frame.height - 8),
+                   alignment: sounds.isEmpty ? .leading : .topLeading)
+            .background {
+                NativeTimelineArtwork(pictures: pictures, sounds: sounds, start: item.start, pixelsPerSecond: pixelsPerSecond,
+                    visible: CGRect(x: -frame.minX, y: 0, width: viewportWidth, height: frame.height))
+                    .padding(.top, sounds.isEmpty || frame.width < 36 ? 0 : 16)
+            }
+            .background(color.opacity(isSelected ? 0.98 : 0.78))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(isSelected ? KriaColor.sky : .clear, lineWidth: isSelected ? 2 : 0)
             }
             .allowsHitTesting(false)
 
-            Button(action: onSelect) {
-                Color.clear
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            // A wide button can stay pressed while the bar follows a swipe.
+            // Use the same tap recognition as the footage row.
+            Color.clear
             .frame(width: hitWidth, height: 44)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onSelect)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default, onSelect)
             .accessibilityLabel(name)
             .accessibilityValue(spokenValue)
             .accessibilityIdentifier("native-editor-timeline-\(item.kind.rawValue)-\(item.id)")

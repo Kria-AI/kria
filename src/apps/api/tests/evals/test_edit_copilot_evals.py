@@ -298,6 +298,19 @@ def test_edit_copilot_eval(
         assert ops[0]["op"] == "remove_visual_media"
         assert set(ops[0]["target_ids"]) == set(fixture.meta["visual_media_targets"])
 
+    if "visual_layout" in fixture.meta:
+        assert result.output is not None
+        assert result.output["needs_clarification"] is False
+        [op] = result.output["ops"]
+        assert op["op"] == "set_visual_media_layout"
+        assert op["all"] is True
+        if fixture.meta["visual_layout"] == "copy":
+            assert op["copy_from"] == "photo-1"
+            assert not {"x_frac", "y_frac", "scale"} & set(op)
+        else:
+            assert op["x_frac"] < 0.5 and op["y_frac"] < 0.5
+            assert not {"copy_from", "scale"} & set(op)
+
     if "exact_component_ops" in fixture.meta:
         assert result.output is not None
         expected_intent = fixture.meta.get("expected_intent", "edit")

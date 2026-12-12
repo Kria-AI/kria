@@ -2089,6 +2089,11 @@
             "title": "Runtime Versions",
             "type": "array"
           },
+          "scene_previews": {
+            "default": false,
+            "title": "Scene Previews",
+            "type": "boolean"
+          },
           "scene_sets": {
             "default": false,
             "title": "Scene Sets",
@@ -8205,6 +8210,12 @@
             "title": "Kind",
             "type": "string"
           },
+          "layout_edited": {
+            "default": null,
+            "nullable": true,
+            "title": "Layout Edited",
+            "type": "boolean"
+          },
           "media_kind": {
             "enum": [
               "image",
@@ -12047,6 +12058,18 @@
       "SlidePicture": {
         "additionalProperties": false,
         "properties": {
+          "corner": {
+            "default": null,
+            "enum": [
+              "top_left",
+              "top_right",
+              "bottom_left",
+              "bottom_right"
+            ],
+            "nullable": true,
+            "title": "Corner",
+            "type": "string"
+          },
           "slide_id": {
             "maxLength": 64,
             "minLength": 1,
@@ -12895,7 +12918,6 @@
           },
           "search_entry_html": {
             "maxLength": 100000,
-            "minLength": 1,
             "title": "Search Entry Html",
             "type": "string"
           },

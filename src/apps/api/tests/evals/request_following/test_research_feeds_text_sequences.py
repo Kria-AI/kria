@@ -33,8 +33,8 @@ from app.services.researched_text import (
     ResearchLayersOutput,
     ResearchReviewAgent,
     ResearchReviewOutput,
-    evidence_from_response,
 )
+from tests.research_grounding import evidence_from_response
 
 REQUEST = (
     "I want a text that explains why Founders Day matters in Exampleland. One large text in "
@@ -996,24 +996,13 @@ def test_caption_review_prompt_is_unchanged_without_layers() -> None:
 _TITLE = "Founders Day"
 
 
-def _search_with_only_travel_sources(monkeypatch, raw: dict | str | None = None) -> None:
+def _search_citing_nothing(monkeypatch, raw: dict | str | None = None) -> None:
     from app.agents._runtime import SchemaError, TerminalSchemaError
 
     answer = raw or {
-        "facts": [
-            {
-                "id": "fact-0",
-                "text": "Founders Day is celebrated on 12 May.",
-                "sources": [
-                    {
-                        "title": "travel-guide.example.com",
-                        "url": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/Z",
-                    }
-                ],
-            }
-        ],
+        "facts": [],
         "retrieved_at": "2026-11-20T14:08:54+00:00",
-        "search_entry_html": "<div>Search</div>",
+        "search_entry_html": "",
     }
 
     def run(agent, request, *, ctx=None):  # noqa: ARG001
@@ -1050,7 +1039,7 @@ def _titled_plan_and_requirements():
 def test_no_qualifying_source_renders_the_title_and_names_each_unadded_layer(
     provider, monkeypatch
 ) -> None:
-    _search_with_only_travel_sources(monkeypatch)
+    _search_citing_nothing(monkeypatch)
     plan, requirements = _titled_plan_and_requirements()
     drops: list = []
 
@@ -1068,16 +1057,16 @@ def test_no_qualifying_source_renders_the_title_and_names_each_unadded_layer(
 def test_no_qualifying_source_with_nothing_else_asked_fails_with_the_research_reason(
     provider, monkeypatch
 ) -> None:
-    _search_with_only_travel_sources(monkeypatch)
+    _search_citing_nothing(monkeypatch)
 
-    with pytest.raises(CreationTextCompositionError, match="institutional sources"):
+    with pytest.raises(CreationTextCompositionError, match="source-backed facts"):
         _compose()
 
 
 def test_a_malformed_search_answer_is_not_a_source_limit(provider, monkeypatch) -> None:
     from app.agents._runtime import TerminalSchemaError
 
-    _search_with_only_travel_sources(monkeypatch, "not json")
+    _search_citing_nothing(monkeypatch, "not json")
     plan, requirements = _titled_plan_and_requirements()
 
     with pytest.raises(TerminalSchemaError):

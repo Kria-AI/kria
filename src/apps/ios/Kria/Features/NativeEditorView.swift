@@ -12,7 +12,6 @@ struct NativeEditorView: View {
     private let conversationActivity: NativeEditorAIActivity?
     /// The chat's scene sets (KRI-1713): a selected card that is a made scene can be changed from here. Nil when the
     /// editor was opened without its chat.
-    private let composeScene: (() -> Void)?
     private let sceneSets: SceneSetCoordinator?
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -92,12 +91,10 @@ struct NativeEditorView: View {
         conversationActivity: NativeEditorAIActivity? = nil,
         conversation: (() -> AnyView)? = nil,
         sceneSets: SceneSetCoordinator? = nil,
-        composeScene: (() -> Void)? = nil,
         onBack: @escaping () -> Void
     ) {
         self.project = project
         self.libraryJobID = libraryJobID
-        self.composeScene = composeScene
         self.sceneSets = sceneSets
         self.onBack = onBack
         self.conversation = conversation
@@ -198,7 +195,7 @@ struct NativeEditorView: View {
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: session.selectionRequest) { _, _ in routeSelection() }
-        .onChange(of: (session.wantsKriaOverlayChoice || session.hasReviewLibrarySelection) && session.loadState == .loaded, initial: true) { _, wanted in
+        .onChange(of: (session.wantsKriaOverlayChoice || session.hasReviewLibrarySelection || session.sceneToOpen != nil) && session.loadState == .loaded, initial: true) { _, wanted in
             guard wanted else { return }
             changePanel(to: .visuals)
             session.select(nil)
@@ -362,6 +359,13 @@ struct NativeEditorView: View {
             }
             #endif
             .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports() }
+            // KRI-1787: the looks (and their stills) are fetched before she taps "Try intro styles", once the editor has
+            // finished opening; sooner when the Text tool shows the entry.
+            .task(id: introStylesPrefetch) {
+                guard let prefetch = introStylesPrefetch else { return }
+                do { try await Task.sleep(for: prefetch.entryOnScreen ? .milliseconds(250) : .seconds(1.5)) } catch { return }
+                session.prepareIntroStyles(projectID: project.id)
+            }
             .onReceive(model.uploads.$pendingEditorPlacements) { _ in
                 Task { await session.resumePendingEditorPlacements() }
             }
@@ -376,12 +380,12 @@ struct NativeEditorView: View {
                 session.setObserversVisible(phase == .active)
                 if phase == .active {
                     Task { await session.resumeEditorImports() }
-                    Task { await session.resumeRefreshSync() }
+                    Task { await session.resumeRefreshSync(); await session.resumeFailedPreview() }
                 }
             }
             // A refresh waiting out its backoff runs as soon as the connection is back.
             .onReceive(NetworkReachability.shared.$isOnline.removeDuplicates()) { online in
-                if online { Task { await session.resumeRefreshSync() } }
+                if online { Task { await session.resumeRefreshSync(); await session.resumeFailedPreview() } }
             }
             .onAppear { session.beginPreviewPresentation() }
             .onDisappear {
@@ -475,6 +479,8 @@ struct NativeEditorView: View {
             NativeVideoPreview(
                 session: session, loadingProject: project, onEmptyTap: handleEmptyPreviewTap,
                 onFindOriginals: { showsOriginalsRecovery = true },
+                onCorrectPreview: { if panel?.tool != $0 { selectTool($0) } },
+                onReviewInChat: { reviewRetryInChat() },
                 onAddClip: { emptyAddClip = $0 }
             )
                 .frame(width: previewHeight * session.previewAspectRatio, height: previewHeight)
@@ -844,8 +850,7 @@ struct NativeEditorView: View {
         case .translation:
             NativeCaptionTranslationPanel(session: session) { changePanel(to: nil) }
         case .visuals:
-            NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: session.visualPanelDrafts, sceneSets: sceneSets,
-                composeScene: composeScene.map { compose in { changePanel(to: nil); compose(); showsConversation = true } }) { changePanel(to: nil) }
+            NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: session.visualPanelDrafts, sceneSets: sceneSets) { changePanel(to: nil) }
         case .background:
             NativeBackgroundPanel(session: session, uploads: model.uploads, projectID: project.id) { changePanel(to: nil) }
         case .speaker:
@@ -1008,9 +1013,22 @@ struct NativeEditorView: View {
         changePanel(to: .text(id))
     }
 
+    /// KRI-1787: when to fetch the looks ahead of the tap: once the editor has opened, again after each edit (the session
+    /// asks only for a title it has not asked for), sooner when the Text tool shows the entry. Nil while the editor is
+    /// opening. Read on every redraw, so it is built from counters, never from her text rows.
+    private var introStylesPrefetch: IntroStylesPrefetch? {
+        guard !session.isLoadingEditor, session.loadState == .loaded else { return nil }
+        #if DEBUG
+        if IntroStylesUITestFixture.prefetchOff { return nil }
+        #endif
+        return IntroStylesPrefetch(documentChange: session.documentChangeCount, entryOnScreen: panel == .textCreation)
+    }
+
     /// KRI-1633: "Try intro styles". Leaves the new-text draft (as opening a text row does) so the swap is its own undo step.
     private func openIntroStyles() {
         guard session.canOfferIntroStyles else { return }
+        // KRI-1787: tap to the panel's first frame, to the first look she can pick, and to every tile drawn.
+        NativeIntroStylesPanel.beginOpenIntervals()
         session.cancelTextCreation()
         withAnimation(shouldReduceMotion ? nil : KriaMotion.panel) {
             panelExpansion = max(panelExpansion, 0.55)

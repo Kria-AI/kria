@@ -68,7 +68,7 @@ from app.services.content_plan_persona import (
     load_owned_plan_persona_sync,
 )
 from app.services.generated_image_grounding import is_generated as is_generated_image
-from app.services.generated_scenes import is_generated_scene
+from app.services.generated_scenes import is_generated_scene, not_a_scene
 from app.services.job_phases import mark_reattempt, stamp_variant_attempt
 from app.worker import celery_app
 
@@ -214,6 +214,8 @@ def _materialize_extracted_frames(job_id: str, *, minimum_ready: int = 3) -> Non
                 select(PlanItemAsset).where(
                     PlanItemAsset.plan_item_id == job.content_plan_item_id,
                     PlanItemAsset.status == "ready",
+                    # KRI-1727: the block planner skips a scene, so it is no usable Visual here.
+                    not_a_scene(),
                 )
             )
             .scalars()
@@ -1057,6 +1059,7 @@ def _analyze_image(
     local_path: str,
     job_scope: str,
     *,
+    slider_photo: bool = False,
     creator_id: str | None = None,
     run_context: RunContext | None = None,
 ) -> tuple[dict | None, float | None, tuple[int, int] | None, bool]:
@@ -1099,9 +1102,18 @@ def _analyze_image(
 
     from app.config import settings  # noqa: PLC0415
 
-    if not settings.gemini_api_key:
+    if not slider_photo and not settings.gemini_api_key:
         return None, aspect, dims, has_alpha
     try:
+        if slider_photo:
+            from app.services.slide_post_vision import describe_photo
+
+            analysis = describe_photo(local_path, job_scope, creator_id, run_context)
+            analysis.update(
+                source="image_metadata", analysis_version=ANALYSIS_VERSION, has_alpha=has_alpha
+            )
+            return analysis, aspect, dims, has_alpha
+
         # INLINE bytes, not the Gemini File API: still images are small, and the
         # File API's processing step intermittently 500s on PNGs (observed
         # locally: ~170s of retries before falling back to the stub). Inline
@@ -1412,8 +1424,11 @@ def analyze_pool_image(
     local_path: str,
     job_scope: str,
     *,
+    slider_photo: bool = False,
     run_context: RunContext | None = None,
 ) -> tuple[dict | None, float | None, tuple[int, int] | None, bool]:
+    if slider_photo:
+        return _analyze_image(local_path, job_scope, slider_photo=True, run_context=run_context)
     if run_context is None:
         return _analyze_image(local_path, job_scope)
     return _analyze_image(local_path, job_scope, run_context=run_context)
@@ -1514,6 +1529,8 @@ def analyze_pool_asset(
 
     started_monotonic = time.monotonic()
     queue_wait_s: float | None = None
+    from sqlalchemy import select
+
     with _sync_session() as db:
         # Resolve child -> Item first without locks, then acquire the complete
         # global Plan -> Persona -> Item -> Asset lock chain before the first
@@ -1552,6 +1569,20 @@ def analyze_pool_asset(
         ownership_epoch = _plan_ownership_epoch(plan)
         scope = str(asset.plan_item_id)
         gcs_path, kind = asset.gcs_path, asset.kind
+        slider_photo = (
+            kind == "image"
+            and getattr(_item, "edit_format", None) == "slides"
+            and db.scalar(
+                select(PlanItemAsset.id)
+                .where(
+                    PlanItemAsset.plan_item_id == asset.plan_item_id,
+                    PlanItemAsset.kind == "video",
+                    not_a_scene(),  # KRI-1727: a Kria-made scene doesn't make it a video post
+                )
+                .limit(1)
+            )
+            is None
+        )
         upload_content_type = getattr(asset, "upload_content_type", None)
         gcs_generation = getattr(asset, "gcs_generation", None)
         correlation_id = getattr(asset, "correlation_id", None)
@@ -1754,6 +1785,7 @@ def analyze_pool_asset(
                     if library_source is not None:
                         reusable = ensure_media_asset_analysis(
                             asset_id=library_source.asset_id,
+                            **({"analyzer": "slider_photo"} if slider_photo else {}),
                             owner_id=library_source.owner_id,
                             source_id=library_source.source_id,
                             required_generation=str(gcs_generation),
@@ -1787,6 +1819,7 @@ def analyze_pool_asset(
                     analysis, aspect, dims, has_alpha = _analyze_image(
                         local,
                         scope,
+                        **({"slider_photo": True} if slider_photo else {}),
                         creator_id=str(plan.user_id),
                         run_context=RunContext(
                             creator_id=str(plan.user_id),
