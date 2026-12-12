@@ -571,6 +571,56 @@ def apply_chosen_videos(
     return strategy.model_copy(update=update)
 
 
+def apply_clips_only(
+    manifest: ResolvedCreatorManifest,
+    strategy: CreativeStrategy,
+    requirements: Iterable[Any],
+    *,
+    drop_visual_videos: bool = False,
+) -> CreativeStrategy:
+    """``strategy`` without the Visuals media a typed "video clips only" ask rules out.
+
+    The creator's typed ``only_media_kind: video`` ask (or the consent the planner recorded as
+    one) and the pick must agree: a pick that still names a Visuals photo is refused again by
+    the phone-media policy ("just this project's clips?") for a creator who already said so.
+    ``drop_visual_videos`` is the consent to that very question ("just the clips"): it also
+    leaves out Visuals videos, which "video clips only" alone keeps. An "all" scope or an empty
+    pick becomes the explicit list of the manifest media that stay. Unchanged without the ask,
+    when a guided voiceover contract keeps its scope, when nothing in the pick is ruled out,
+    when no own video would be left, or when a native edit's list would pass
+    ``MAX_MAIN_CREATOR_SELECTED_MEDIA``.
+    """
+    from app.kria.select_asks import only_video_ask  # noqa: PLC0415
+
+    if strategy.execution_contract is not None or not any(
+        getattr(req, "live", True) and only_video_ask(req) for req in requirements
+    ):
+        return strategy
+    ruled_out = {
+        media.media_id
+        for media in manifest.media
+        if media.media_id.startswith("asset-") and (media.kind != "video" or drop_visual_videos)
+    }
+    takes_everything = strategy.media_scope == "all" or not strategy.selected_media_ids
+    base = (
+        [media.media_id for media in manifest.media]
+        if takes_everything
+        else list(dict.fromkeys(strategy.selected_media_ids))
+    )
+    kept = [media_id for media_id in base if media_id not in ruled_out]
+    if kept == base:
+        return strategy
+    own = {media.media_id for media in _own_videos(manifest.media)}
+    if not own.intersection(kept):
+        return strategy
+    if strategy.render_program == "native" and len(kept) > MAX_MAIN_CREATOR_SELECTED_MEDIA:
+        return strategy
+    update: dict[str, object] = {"media_scope": "selected", "selected_media_ids": kept}
+    if strategy.hero_media_id in ruled_out:
+        update["hero_media_id"] = None
+    return strategy.model_copy(update=update)
+
+
 @dataclass(frozen=True)
 class SubjectScope:
     """What a subject scope did to the pick (KRI-993), for the log line and the tests."""
