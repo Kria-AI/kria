@@ -178,8 +178,8 @@ struct AttachmentSheet: View {
     private var songLeads: Bool { hasSongStep && resolvedFormat == .lipsync }
     private var hasOverlaysStep: Bool { usesVisualPoolOnly || (capabilities?.visualsEnabled == true && itemID != nil) }
     private var canAddMontagePhotos: Bool {
-        resolvedFormat == .montage && hasOverlaysStep && uploadDestination(for: .clip) == .phone
-            && uploadDestination(for: .visual).visualKinds?.contains(.image) == true
+        ProjectUploadDestination.allowsMontagePhotos(format: resolvedFormat, capabilities: capabilities, capabilitiesLoaded: capabilitiesLoaded,
+                                                     itemID: itemID, media: media, records: pendingRecords, projectID: projectID)
     }
 
     private var steps: [AttachmentStep] {

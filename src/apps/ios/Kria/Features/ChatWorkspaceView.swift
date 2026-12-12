@@ -2625,6 +2625,13 @@ private struct CreationWorkspaceView: View {
         }
     }
 
+    private var montageTakesPhotos: Bool {
+        ProjectUploadDestination.allowsMontagePhotos(
+            format: selectedFormat, capabilities: capabilities, capabilitiesLoaded: capabilitiesAreAuthoritative,
+            itemID: fullThread?.activePlanItemID, media: CreationAttachedMedia.parse(threadState),
+            records: uploadRecords, projectID: project.id)
+    }
+
     /// The composer's + offers Upload for every format, video recording and script for Talk to Camera,
     /// and a separate voiceover action for narrated edits.
     private var attachMenu: ChatAttachMenu {
@@ -2636,6 +2643,7 @@ private struct CreationWorkspaceView: View {
             disabledReason: attachBlockedReason,
             offersSaved: capabilities?.mediaLibrary == true,
             takesPhotos: takesPhotos,
+            takesMontagePhotos: montageTakesPhotos,
             room: room,
             record: selectedFormat == .talkingToCamera ? { openAttachments(launch: .record, origin: .composerTray) } : nil,
             upload: { openAttachments(launch: .source($0), origin: .composerTray) },
