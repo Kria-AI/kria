@@ -22,6 +22,16 @@ line says "Couldn't ... (Nothing changed for this)" and the lead says "I couldn'
 5. The lead never says "I couldn't do that." over a draft that changed. With every ask failed and
    something else changed it reads "Here’s what changed and what I couldn’t do."
 
+6. A mixed turn (one message, two asks: one applies, the copilot declines the other) gives each
+   ask its own line and outcome ("Have a look"/"Done" vs "Couldn't" with the copilot's reason),
+   names the applied change once (never under "Also changed"), leads "Here’s what changed and
+   what I couldn’t do." (or "I did 1 of your 2 asks." when the applied ask is checked), and a
+   retry of that turn writes no second draft, revision or line. Offline rows `mixed-*` in the
+   fixture; Postgres journey
+   `test_a_mixed_turn_names_each_outcome_and_a_retry_applies_nothing_twice`. All four fail on
+   the code before this fix ("Couldn't: Turn the title into an intro style (Nothing changed for
+   this)").
+
 ## Root cause (production evidence)
 
 Read-only admin trace of editor `draft_applied` events, 2026-11-24..2026-12-08: in 6 of 25 the

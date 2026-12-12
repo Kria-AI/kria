@@ -40,6 +40,14 @@ Failure modes, written before the code:
     only restyled a text did not add one: it stays "Couldn't", never "Have a look".
 11. Red control (review): an ask naming a place ("move it to the top") judged on texts by
     assumption is never answered by a change that has no place (a caption entrance).
+12. Mixed turn (two asks, one applied, one declined; the ``mixed-*`` rows): the declined ask's
+    line borrows the applied change ("Have a look" over the other ask's restyle or pictures),
+    or the applied ask's line borrows the decline ("Couldn't" over its own change).
+13. Mixed turn: the applied change is named twice (on its line and under "Also changed") or
+    under the declined ask.
+14. Mixed turn: the lead claims all ("Here's what changed.") or nothing ("I couldn't do
+    those."). The retry half (no second draft or line) is the Postgres journey's
+    ``test_a_mixed_turn_names_each_outcome_and_a_retry_applies_nothing_twice``.
 """
 
 from __future__ import annotations

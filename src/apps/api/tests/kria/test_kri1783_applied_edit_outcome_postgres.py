@@ -385,9 +385,9 @@ async def test_a_mixed_turn_names_each_outcome_and_a_retry_applies_nothing_twice
     restyle = BriefUpdate(
         kind="style", scope="global", description="Turn the title into an intro style"
     )
-    unmet = [{"request": "make the video shorter", "reason": "It is already as short as it gets."}]
-    _agents(monkeypatch, case, [restyle, SHORTER], [RESTYLE], unmet)
-    message = "Turn the title into an intro style and make the video shorter"
+    unmet = [{"request": "make the captions bigger", "reason": "This edit has no captions."}]
+    _agents(monkeypatch, case, [restyle, CAPTIONS_BIGGER], [RESTYLE], unmet)
+    message = "Turn the title into an intro style and make the captions bigger"
     client_event_id = str(uuid.uuid4())
     with sync_session() as db:
         sent_at_revision = db.get(CreationThread, case.thread_id).revision
@@ -405,22 +405,23 @@ async def test_a_mixed_turn_names_each_outcome_and_a_retry_applies_nothing_twice
     assert line.payload["draft_revision"] == head.draft_revision
     rows = [row for row in line.content.splitlines() if row.startswith("- ")]
     assert len(rows) == 2, line.content
-    restyled, shorter = rows
+    restyled, captions = rows
     assert restyled.startswith("- Have a look: Turn the title into an intro style"), line.content
     assert "Font → Anton" in restyled, line.content
-    assert "Couldn't" not in restyled and "shorter" not in restyled, line.content
-    assert shorter.startswith("- Couldn't: make the video shorter"), line.content
-    assert "already as short as it gets" in shorter, line.content
-    assert "Anton" not in shorter and "Have a look" not in shorter, line.content
+    assert "Couldn't" not in restyled and "captions" not in restyled, line.content
+    assert captions.startswith("- Couldn't: make the captions bigger"), line.content
+    assert "no captions" in captions, line.content
+    assert "Anton" not in captions and "Have a look" not in captions, line.content
     assert "Also changed" not in line.content, line.content
     assert line.payload["reply_lead"] == "Here’s what changed and what I couldn’t do."
+    # One row per ask, in the order asked, each with its own outcome and reason.
     receipts = line.payload["requirement_receipts"]
-    by_ask = {receipt["description"]: receipt for receipt in receipts}
-    assert len(receipts) == 2, receipts
-    assert by_ask["Turn the title into an intro style"]["status"] == "partial", receipts
-    declined = by_ask["make the video shorter"]
+    applied, declined = receipts
+    assert applied["requirement_id"] != declined["requirement_id"], receipts
+    assert applied["status"] == "partial", receipts
+    assert "Font → Anton" in applied["reason"], receipts
     assert declined["status"] == "not_possible", receipts
-    assert "already as short as it gets" in declined["reason"], receipts
+    assert declined["reason"] == "This edit has no captions.", receipts
 
     # Retry: a redelivered worker run, then the phone resending the same message (same
     # client_event_id, as its Retry does after a failed send or refresh). Same request: the
