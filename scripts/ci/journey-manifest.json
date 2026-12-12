@@ -4,7 +4,7 @@
     {
       "id": "kri-1651-montage-photo-timeline",
       "needs_native": true,
-      "api_tests": "tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py tests/kria/test_photo_placement.py tests/pipeline/test_unified_montage.py tests/tasks/test_phone_timed_cards_dispatch.py tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe",
+      "api_tests": "tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py tests/kria/test_photo_placement.py tests/kria/test_photo_per_photo_placement.py tests/kria/test_photo_placement_question.py tests/services/test_photo_placement_op.py tests/tasks/test_photo_placement_answer_dispatch.py tests/pipeline/test_unified_montage.py tests/tasks/test_phone_timed_cards_dispatch.py tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe",
       "xctests": [
         "KriaTests/NativeSplitScreenRowsTests/testSerialReorderMovesClipLocalLanesButKeepsSongAndSpanningOverlay",
         "KriaUITests/NativeEditorInspectorUITests/testReorderSheetAppliesTheWholeOrderInOneUndoStep",
@@ -59,7 +59,12 @@
         "src/apps/api/app/agents/editor_ops_v2/timed_overlays.py",
         "src/apps/api/prompts/edit_copilot_ops/timed_overlays.txt",
         "src/apps/api/app/kria/photo_placement.py",
-        "src/apps/api/tests/kria/test_photo_placement.py"
+        "src/apps/api/app/kria/photo_placement_ask.py",
+        "src/apps/api/tests/kria/test_photo_placement.py",
+        "src/apps/api/tests/kria/test_photo_per_photo_placement.py",
+        "src/apps/api/tests/kria/test_photo_placement_question.py",
+        "src/apps/api/tests/services/test_photo_placement_op.py",
+        "src/apps/api/tests/tasks/test_photo_placement_answer_dispatch.py"
       ]
     },
     {
