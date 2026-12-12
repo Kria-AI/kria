@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.198.0] - 2026-12-12
+
+### Changed
+- fix(ios): a held message shows only its footage note, not "Message not confirmed" (#2745) <!-- release-pr: 2745 -->
+
 ## [0.91.197.0] - 2026-12-12
 
 ### Changed
