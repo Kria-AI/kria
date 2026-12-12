@@ -86,6 +86,9 @@ READERS: dict[str, Skips | Accepts] = {
     ),
     "app/routes/plan_items.py::suggest_overlays": Skips("the matcher's precheck"),
     "app/tasks/autoplace.py::plan_visual_blocks": Skips("visual-block planner"),
+    "app/tasks/autoplace.py::analyze_pool_asset": Skips(
+        "whether a Slides photo sits beside the creator's own video; a scene is not hers"
+    ),
     "app/tasks/autoplace.py::_materialize_extracted_frames": Skips(
         "counts the Visuals the block planner can use"
     ),
