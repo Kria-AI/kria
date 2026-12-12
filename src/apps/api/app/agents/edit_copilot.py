@@ -3037,6 +3037,9 @@ class _ParseState:
         # KRI-1658: `remove_background` was accepted earlier in this reply, so a plain colour
         # after it has nothing over it (read by `set_background_color`'s coercer).
         self.background_removed = False
+        # KRI-1659: an accepted op of this reply rewrites the background lane, so a later
+        # `set_section_layout` is judged by its handler on that lane, not on the snapshot.
+        self.background_lane_touched = False
 
     def invalid_value(self, note: str | None = None) -> None:
         # Rejects the op being parsed, never the turn: the confidence gate reads only the

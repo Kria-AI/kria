@@ -490,6 +490,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         # retime_background_window / remove_background_window. KRI-1658: on a lane made of bars
         # (own gaps, hidden fill) those ops keep the editor's rules, with a server port of
         # `EditorSpeakerBackground+Bars.swift` both sides test on `background_bars.json`.
+        # KRI-1659: set_section_layout keeps them too (own trims the pictures under it; a gap
+        # is not re-framed, as the editor's `speakerControlSection` does not).
         "addSpeakerBackground replaceSpeakerBackground removeSpeakerBackgroundBar "
         "setSpeakerBackgroundColorFromPlayhead",
         (
