@@ -6695,8 +6695,11 @@ enum EditorOpenIntent { case warm, open }
     func timelineContent(items: [NativeEditorTimelineItem]) -> NativeTimelineContent {
         let live = sourcePreview.flatMap { player?.currentItem === $0.preview.playerItem ? $0.exportSnapshot() : nil }
         let rendered = finishedRenderIsCurrent ? (playableDeviceOutputURL ?? finishedRenderURL) : nil
-        return NativeTimelineContent(session: self, snapshot: live, rendered: rendered,
-                                     sources: resolvedSources ?? [:], items: items)
+        let content = NativeTimelineContent(session: self, snapshot: live, rendered: rendered,
+                                            sources: resolvedSources ?? [:], items: items)
+        // A file rewritten in place must not keep showing its old tiles (KRI-1788).
+        KriaSourceFilmstripLoader.shared.store.forgetChanged(content.pictures.values.joined().map(\.url))
+        return content
     }
 
     func clipOrderThumbnail(id: String) async -> UIImage? {
