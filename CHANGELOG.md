@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.191.0] - 2026-12-12
+
+### Changed
+- feat(ios): calibrate the Reels/TikTok safe-zone guide from real playback (KRI-1768) (#2732) <!-- release-pr: 2732 -->
+
 ## [0.91.190.0] - 2026-12-12
 
 ### Changed
