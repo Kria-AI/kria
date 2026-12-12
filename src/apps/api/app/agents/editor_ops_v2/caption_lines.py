@@ -9,7 +9,8 @@ all" of ``finishCaptionGesture``):
 * every line: ``size_px`` goes to ``caption_meta.size_px`` (and leaves each cue's own size), a
   position to ``caption_meta.appearance``; the same key leaves every line's override.
 
-The phone's clamps apply (size 36-160 px, x 0.05-0.95, y 0.10-0.90, the Save's
+The phone's clamps apply (size ``CAPTION_SIZE_MIN_PX`` up to what the sending build's editor
+shows, ``chat_caption_size_max_px`` (KRI-1779); x 0.05-0.95, y 0.10-0.90; the Save's
 ``EditorCaptionLinePlacement`` bounds). The device render reads ``line_overrides`` by cue id
 (``NativeEditorRenderCompiler``), so a line is addressed by a cue id the snapshot lists;
 captions kept as text rows (no cue list) are not offered.
@@ -26,6 +27,8 @@ from typing import Any
 
 from app.agents.editor_ops_v2 import OpSpec
 from app.kria.reply_language import say
+from app.services.client_protocol import chat_caption_size_max_px
+from app.services.editor_limits import CAPTION_SIZE_MIN_PX
 
 FAMILY = "caption_lines"
 CLOSED_NOTE = (
@@ -34,11 +37,19 @@ CLOSED_NOTE = (
     "taşıyamıyorum.",
 )
 # Field -> (low, high), the phone's clamps (`setCaptionGestureSize` / `setCaptionGesturePosition`).
-BOUNDS = {
-    "size_px": (36.0, 160.0),
+# A size's top is read per message (`_bounds`): it is the sending build's (KRI-1779).
+BOUNDS: dict[str, tuple[float, float] | None] = {
+    "size_px": None,
     "position_x_frac": (0.05, 0.95),
     "position_y_frac": (0.10, 0.90),
 }
+
+
+def _bounds(key: str) -> tuple[float, float]:
+    fixed = BOUNDS[key]
+    if fixed is not None:
+        return fixed
+    return float(CAPTION_SIZE_MIN_PX), float(chat_caption_size_max_px())
 
 
 def _clamp(key: str, value: object) -> float | int | None:
@@ -50,7 +61,7 @@ def _clamp(key: str, value: object) -> float | int | None:
         return None
     if not math.isfinite(number):
         return None
-    low, high = BOUNDS[key]
+    low, high = _bounds(key)
     clamped = min(max(number, low), high)
     return int(round(clamped)) if key == "size_px" else round(clamped, 4)
 

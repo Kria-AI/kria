@@ -581,7 +581,7 @@ private struct NativeSelectedCaptionInspector: View {
                     font = value
                     session.setCaptionFont(value)
                 }
-                NativeEditorSlider(session: session, value: $size, in: 36...160, step: 1) { Text("Caption size") }
+                NativeEditorSlider(session: session, value: $size, in: EditorLimits.captionSizePx, step: 1) { Text("Caption size") }
                     .onChange(of: size) { _, value in session.setCaptionSize(value) }
                 NativeEditorSlider(session: session, value: $y, in: 0.30...0.90, step: 0.01) { Text("Caption position") }
                     .onChange(of: y) { _, value in session.setCaptionPositionY(value) }
@@ -614,7 +614,7 @@ private struct NativeSelectedCaptionInspector: View {
             content = cue?.text ?? ""
             start = cue?.startS ?? 0; end = cue?.endS ?? 1
             font = nativeString(session.document.captionMeta["font"]) ?? "Inter"
-            size = min(max(36, nativeNumber(session.document.captionMeta["size_px"]) ?? 42), 160)
+            size = CaptionSize.clamped(nativeNumber(session.document.captionMeta["size_px"]) ?? 42)
             y = min(max(0.30, nativeNumber(session.document.captionMeta["y_frac"]) ?? 0.82), 0.90)
             shadow = nativeBool(session.document.captionMeta["shadow_enabled"]) ?? false
             stroke = nativeNumber(session.document.captionMeta["stroke_width"]) ?? 0

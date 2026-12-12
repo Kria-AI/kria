@@ -9898,7 +9898,7 @@ enum EditorOpenIntent { case warm, open }
             $0.captionMeta["font_set"] = .bool(true)
         }
     }
-    func setCaptionSize(_ sizePX: Double?) { setCaptionMeta(key: "size_px", value: sizePX.map { .number(min(max(36, $0.rounded()), 160)) }) }
+    func setCaptionSize(_ sizePX: Double?) { setCaptionMeta(key: "size_px", value: sizePX.map { .number(CaptionSize.clamped($0)) }) }
     func setCaptionColor(_ color: String?) { setCaptionMeta(key: "color", value: color.map(JSONValue.string)) }
     func setCaptionHighlightColor(_ color: String?) { setCaptionMeta(key: "highlight_color", value: color.map(JSONValue.string)) }
     func setCaptionStrokeWidth(_ width: Double?) { setCaptionMeta(key: "stroke_width", value: width.map(JSONValue.number)) }
@@ -9991,7 +9991,7 @@ enum EditorOpenIntent { case warm, open }
 
     func setCaptionGestureSize(id: String, size: Double) {
         guard size.isFinite else { return }
-        let values: [String: JSONValue] = ["size_px": .number(min(160, max(36, size.rounded())))]
+        let values: [String: JSONValue] = ["size_px": .number(CaptionSize.clamped(size))]
         writeCaptionStyle(.line(id), values: values)
         rememberCaptionGesture(id: id, values: values)
     }
@@ -10040,7 +10040,7 @@ enum EditorOpenIntent { case warm, open }
 
     func setCaptionStyleSize(_ scope: CaptionStyleScope, size: Double) {
         guard offersCaptionStyleScope, size.isFinite else { return }
-        let value = JSONValue.number(min(160, max(36, size.rounded())))
+        let value = JSONValue.number(CaptionSize.clamped(size))
         writeCaptionStyle(scope, values: ["size_px": value])
     }
 

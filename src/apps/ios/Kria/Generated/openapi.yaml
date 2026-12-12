@@ -4079,7 +4079,7 @@
           },
           "size_px": {
             "default": null,
-            "maximum": 160,
+            "maximum": 240,
             "minimum": 36,
             "nullable": true,
             "title": "Size Px",
@@ -4355,7 +4355,7 @@
           },
           "size_px": {
             "default": null,
-            "maximum": 160,
+            "maximum": 240,
             "minimum": 36,
             "nullable": true,
             "title": "Size Px",

@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from app.agents.prompt_vocab import render_vocab_tokens
+from app.services.client_protocol import chat_caption_size_max_px
 
 EDITOR_OPS_VERSION = 2
 LANES: tuple[str, ...] = (
@@ -124,9 +125,15 @@ _GATED_LANES = (
 )
 
 
-def read_fragment(name: str) -> str:
-    """A lane prompt fragment, stripped, with its ``{{TOKEN}}`` vocabularies rendered."""
-    return render_vocab_tokens((_FRAGMENT_DIR / name).read_text(encoding="utf-8").strip())
+def read_fragment(name: str, per_message: dict[str, str] | None = None) -> str:
+    """A lane prompt fragment, stripped, with its ``{{TOKEN}}`` vocabularies rendered.
+
+    ``per_message`` fills tokens whose value depends on the message, such as the sending build,
+    before the fixed vocabularies are rendered."""
+    text = (_FRAGMENT_DIR / name).read_text(encoding="utf-8").strip()
+    for token, value in (per_message or {}).items():
+        text = text.replace("{{" + token + "}}", value)
+    return render_vocab_tokens(text)
 
 
 # coerce(name, payload, snapshot, state) -> cleaned payload | None. Returning
@@ -255,10 +262,13 @@ def family_fragments(snapshot: object) -> str:
     if snapshot.get("split_full_screen"):
         # KRI-1394: only while a split section can play part full screen from chat.
         names.append("split_full_screen.txt")
+    # KRI-1779: the largest caption size is what the sending build's editor shows, so an older or
+    # unknown build reads the earlier top and its prompt is byte-identical.
+    per_message = {"CHAT_CAPTION_SIZE_MAX_PX": str(chat_caption_size_max_px())}
     parts: list[str] = []
     for name in names:
         try:
-            text = read_fragment(name)
+            text = read_fragment(name, per_message)
         except OSError:
             continue
         if text:

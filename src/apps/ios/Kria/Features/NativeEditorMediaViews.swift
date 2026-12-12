@@ -399,7 +399,7 @@ struct NativeVideoPreview: View {
     /// would not keep.
     private func resizeLiveCaption(by requested: Double, in canvas: CGSize) {
         guard let caption = liveCaption, caption.sizePx > 0, requested.isFinite else { return }
-        let range = caption.translation ? CaptionTranslationLook.sizeRange : 36...160
+        let range = caption.translation ? CaptionTranslationLook.sizeRange : EditorLimits.captionSizePx
         let scale = min(max(requested, range.lowerBound / caption.sizePx), range.upperBound / caption.sizePx)
         let baseline = TextTransformBaseline(id: caption.id, anchor: caption.position, sizePx: caption.sizePx, widthFrac: 1, rotationDeg: 0)
         liveText.resize(current: baseline, scale: scale, rotation: 0, snapRotation: false)

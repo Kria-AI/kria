@@ -52,7 +52,9 @@ from app.schemas.slide_picture_direction import (
     parse_picture_direction,
     requests_picture_direction,
 )
+from app.services.client_protocol import chat_caption_size_max_px
 from app.services.editor_limits import (
+    CAPTION_SIZE_MIN_PX,
     EDITOR_MAX_TIMELINE_SLOTS,
     EDITOR_MIN_CLIP_S,
     MAX_EDITOR_OPS,
@@ -194,7 +196,9 @@ log = structlog.get_logger()
 # v145 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
 # `own` gaps, a media fill nothing shows) and speaker_sections.txt says what the ops do on one,
 # including the colour question. Both only where the sections gate is open.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-08-v145"
+# v146 (KRI-1779): CAPTION LINE SIZE AND PLACE renders the size range from the sending build: 36-240
+# for a build at LARGE_CAPTION_SIZE_PROTOCOL, else 36-160, byte-identical to v145.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-12-v146"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -7819,7 +7823,8 @@ def _coerce_caption_meta_patch(patch: dict, snapshot: dict, state: _ParseState) 
             if num is None:
                 state.invalid_value()
                 return {}
-            out[key] = max(36, min(160, int(round(num))))
+            # KRI-1779: up to what the sending build's size control shows.
+            out[key] = max(CAPTION_SIZE_MIN_PX, min(chat_caption_size_max_px(), int(round(num))))
         elif key in {"color", "highlight_color"}:
             if not isinstance(value, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", value.strip()):
                 state.invalid_value()
