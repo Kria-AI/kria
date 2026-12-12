@@ -1847,7 +1847,7 @@ def _still_ids_in_plan_and_card(job) -> tuple[set[str], set[str]]:
     on_card = {
         row["media_id"].removeprefix("visual-")
         for row in plan_payloads.recipe_clips_raw(recipe)["clips"]
-        if str(row["media_id"]).startswith("visual-")
+        if row["kind"] == "image"
     }
     return {m.removeprefix("asset-") for m in in_plan}, on_card
 
