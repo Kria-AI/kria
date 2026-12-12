@@ -18,6 +18,21 @@ Failure modes, written before the test:
 5. Red control: an ask about one thing whose turn changed another ("make the captions bigger"
    on the opening text's font) must still read "Couldn't", over the draft it did write.
 6. A copilot that declined everything writes no draft, and its line names what did not change.
+
+Mixed turn (one message, two asks: one applies, the copilot declines the other), written before
+``test_a_mixed_turn_names_each_outcome_and_a_retry_applies_nothing_twice``:
+
+7. The declined ask's line borrows the applied change ("Have a look" / "Partly" over the restyle),
+   or the applied ask's line borrows the decline ("Couldn't" over the restyle): each line must
+   name its own ask and its own outcome.
+8. The restyle is named twice (on its ask's line and again under "Also changed"), or under the
+   wrong ask.
+9. The lead says everything worked ("Here's what changed.") or nothing did ("I couldn't do
+   those.") over a turn where one ask landed and one did not.
+10. Nothing is written for the declined ask: no row, or a row with no reason.
+11. A retry (worker redelivery, or the phone resending the same message after a failed refresh)
+    applies the restyle again: a second draft, a new draft revision, a second line, or receipts
+    that change between the first answer and the retry.
 """
 
 from __future__ import annotations
@@ -159,7 +174,8 @@ def _seed():  # noqa: ANN202
     return SimpleNamespace(user_id=user_id, thread_id=thread_id, item_id=item.id)
 
 
-def _agents(monkeypatch, case, update: BriefUpdate, ops, unmet=()):  # noqa: ANN001, ANN202
+def _agents(monkeypatch, case, update: BriefUpdate | list[BriefUpdate], ops, unmet=()):  # noqa: ANN001, ANN202
+    updates = update if isinstance(update, list) else [update]
     monkeypatch.setattr(settings, "kria_runtime_v2_enabled", True)
     monkeypatch.setattr("app.tasks.kria_runtime.nudge_kria_observer", lambda *args: None)
     monkeypatch.setattr(settings, "main_creator_agent_enabled", True)
@@ -181,7 +197,7 @@ def _agents(monkeypatch, case, update: BriefUpdate, ops, unmet=()):  # noqa: ANN
     )
 
     async def extractor(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
-        return SimpleNamespace(brief_updates=[update], request_scope="edit", clarification=None)
+        return SimpleNamespace(brief_updates=updates, request_scope="edit", clarification=None)
 
     monkeypatch.setattr(planner, "_call_brief_extractor", extractor)
 
@@ -359,3 +375,65 @@ async def test_a_declined_edit_writes_no_draft_and_names_what_did_not_change(mon
     (receipt,) = line.payload["requirement_receipts"]
     assert receipt["status"] == "not_possible", receipt
     assert "already as short as it gets" in receipt["reason"], receipt
+
+
+@pytest.mark.asyncio
+async def test_a_mixed_turn_names_each_outcome_and_a_retry_applies_nothing_twice(monkeypatch):
+    # Tadic's #2736 ask: one message, two asks. The title restyle applies; the copilot declines
+    # the other ask. Each line names its own ask and outcome, and a retry applies nothing twice.
+    case = _seed()
+    restyle = BriefUpdate(
+        kind="style", scope="global", description="Turn the title into an intro style"
+    )
+    unmet = [{"request": "make the video shorter", "reason": "It is already as short as it gets."}]
+    _agents(monkeypatch, case, [restyle, SHORTER], [RESTYLE], unmet)
+    message = "Turn the title into an intro style and make the video shorter"
+    client_event_id = str(uuid.uuid4())
+    with sync_session() as db:
+        sent_at_revision = db.get(CreationThread, case.thread_id).revision
+
+    accepted = await _submit(case, message, client_event_id, sent_at_revision)
+    result = await asyncio.to_thread(run_kria_turn.run, accepted.turn_id)
+
+    assert result["status"] == "completed", result
+    head = _head(case.thread_id)
+    assert head is not None
+    assert _opening(head)["font_family"] == "Anton"  # the applied ask is in the draft
+    (line,) = _lines(case.thread_id, accepted.turn_id)
+    assert line.event_type == "draft_applied"
+    assert line.payload["draft_id"] == str(head.id)
+    assert line.payload["draft_revision"] == head.draft_revision
+    rows = [row for row in line.content.splitlines() if row.startswith("- ")]
+    assert len(rows) == 2, line.content
+    restyled, shorter = rows
+    assert restyled.startswith("- Have a look: Turn the title into an intro style"), line.content
+    assert "Font → Anton" in restyled, line.content
+    assert "Couldn't" not in restyled and "shorter" not in restyled, line.content
+    assert shorter.startswith("- Couldn't: make the video shorter"), line.content
+    assert "already as short as it gets" in shorter, line.content
+    assert "Anton" not in shorter and "Have a look" not in shorter, line.content
+    assert "Also changed" not in line.content, line.content
+    assert line.payload["reply_lead"] == "Here’s what changed and what I couldn’t do."
+    receipts = line.payload["requirement_receipts"]
+    by_ask = {receipt["description"]: receipt for receipt in receipts}
+    assert len(receipts) == 2, receipts
+    assert by_ask["Turn the title into an intro style"]["status"] == "partial", receipts
+    declined = by_ask["make the video shorter"]
+    assert declined["status"] == "not_possible", receipts
+    assert "already as short as it gets" in declined["reason"], receipts
+
+    # Retry: a redelivered worker run, then the phone resending the same message (same
+    # client_event_id, as its Retry does after a failed send or refresh). Same request: the
+    # restyle is not applied again, no new draft or revision, one line, same receipts.
+    drafts = _draft_count(case.thread_id)
+    await asyncio.to_thread(run_kria_turn.run, accepted.turn_id)
+    again = await _submit(case, message, client_event_id, sent_at_revision)
+    assert again.turn_id == accepted.turn_id
+    await asyncio.to_thread(run_kria_turn.run, again.turn_id)
+    assert _draft_count(case.thread_id) == drafts
+    after = _head(case.thread_id)
+    assert (after.id, after.draft_revision) == (head.id, head.draft_revision)
+    assert _opening(after) == _opening(head)
+    (same,) = _lines(case.thread_id, accepted.turn_id)
+    assert same.id == line.id and same.content == line.content
+    assert same.payload["requirement_receipts"] == receipts
