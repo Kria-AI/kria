@@ -3,7 +3,7 @@
 Tadic's rollout gate (#prs, 2026-12-12): before the Crop capability reaches creators on the next
 Fly deploy, prove Crop -> Save -> reopen -> export with the signed older build 2219 on a supported
 authored timeline. Build 2219 is TestFlight run 48200966758 (commit c8fbc7700). It sends the same
-`X-Kria-Client-Protocol` (74) and `X-Kria-Client-Features` as this branch's app, already shows Crop
+`X-Kria-Client-Protocol` and `X-Kria-Client-Features` as this branch's app, already shows Crop
 wherever the server lists `clips.source_crop` (`NativeEditorComponents.swift`), and writes the crop
 onto the slot row as `source_crop` (`NativeEditorRetiming.swift`). Its media engine's crop code is
 unchanged on this branch.
@@ -19,7 +19,7 @@ Ways this round trip can fail, each asserted below (F1-F12 are in
 `test_kri1789_main_clip_crop.py`):
 
 F13. The status read build 2219 makes hides or greys Crop on an authored Talk to Camera or
-     Montage edit (for example a protocol gate above 74).
+     Montage edit (for example a protocol gate above build 2219's).
 F14. Build 2219's Save (the rows it read, with `source_crop` on one row) is refused: 409, 422 or
      a 426 `client_update_required`.
 F15. The Save keeps the crop, but the recipe build 2219 renders from drops it, or puts it on the
@@ -29,7 +29,9 @@ F17. The reopen read drops the crop, so build 2219's next Save would clear it.
 F18. The device-render read answers build 2219 with a 426, or requires a capability the device
      has not verified, so its export is refused.
 F19. The engine fixture drifts from what the server sends build 2219, so the engine test proves
-     a recipe build 2219 never receives.
+     a recipe build 2219 never receives. (The title's shaped glyph positions are left out of that
+     comparison: HarfBuzz places them in whole pixels on CI's Linux and in fractions on macOS, and
+     the engine test checks pixels away from the title.)
 """
 
 from __future__ import annotations
@@ -69,7 +71,7 @@ except (OperationalError, OSError) as exc:
 
 # `KriaClientProtocolContract` in `src/apps/ios/Kria/Core/Services.swift` at c8fbc7700.
 BUILD_2219 = {
-    "X-Kria-Client-Protocol": "74",
+    "X-Kria-Client-Protocol": "74",  # build 2219's own number, not the app's: protocol-literal-ok
     "X-Kria-Client-Features": ",".join(
         [
             "speakerSections",
@@ -291,13 +293,26 @@ def test_build_2219_crops_saves_reopens_and_exports_one_main_clip(make, archetyp
         _assert_engine_fixture(recipe)
 
 
+def _stable(recipe: dict) -> dict:
+    """The recipe in a fixed key and capability order (`required_capabilities` is a set)."""
+    return {**recipe, "required_capabilities": sorted(recipe["required_capabilities"])}
+
+
+def _comparable(recipe: dict) -> dict:
+    """Everything but the title's shaped glyph geometry, which differs by platform (F19)."""
+    result = copy.deepcopy(_stable(recipe))
+    for layer in result["text_layers"]:
+        for run in layer["runs"]:
+            run.pop("x", None)
+            run.pop("baseline_y", None)
+            run["glyphs"] = [glyph["glyph_id"] for glyph in run["glyphs"]]
+    return result
+
+
 def _assert_engine_fixture(recipe: dict) -> None:
-    # `required_capabilities` is a set the server lists in no fixed order.
-    stable = {**recipe, "required_capabilities": sorted(recipe["required_capabilities"])}
-    wire = json.dumps(stable, indent=2, sort_keys=True) + "\n"
     if os.environ.get("KRI1789_WRITE_ENGINE_FIXTURE") == "1":
-        FIXTURE.write_text(wire)
-    assert FIXTURE.read_text() == wire, (
+        FIXTURE.write_text(json.dumps(_stable(recipe), indent=2, sort_keys=True) + "\n")
+    assert _comparable(json.loads(FIXTURE.read_text())) == _comparable(recipe), (
         "The engine fixture is not what the server sends build 2219; rerun this test with "
         "KRI1789_WRITE_ENGINE_FIXTURE=1 and rerun the engine test on the new fixture."
     )
