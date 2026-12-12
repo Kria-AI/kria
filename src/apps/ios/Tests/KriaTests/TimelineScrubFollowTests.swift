@@ -25,6 +25,14 @@ import XCTest
 /// - A shown frame is counted as on time although the finger has moved on (the displayed frame's distance from the
 ///   finger at that moment is now measured separately).
 ///
+/// Second review follow-up (Tadic, 12 December): the flick (65–107 ms) and the turns right after it (54–71 ms) still
+/// missed 50 ms. Failure modes for keyframe-aimed lanes:
+/// - Every flick frame is a decode from its keyframe, so frames land too far apart to follow 400 frames a second.
+/// - Keyframe positions are wrong for a trimmed or moved segment, so the lane pays a full decode and gains nothing.
+/// - The keyframe lane's first render sets up its decoder at the start of the flick.
+/// - Renders aimed far ahead for the flick are still running when the finger stops and turns, delaying its frames.
+/// - A keyframe rendered ahead shows before the finger reaches it (counted as a frame moving away).
+///
 /// The edit is real: draft slots compiled by `NativeEditorRenderCompiler`, played through `LivePreviewComposition`
 /// (the editor's compositor), scrubbed through `NativeEditorSession.scrub(to:)` with the production frame renderer.
 /// Every shown frame is identified from its pixels, never from the timestamp the session reports.
@@ -76,6 +84,11 @@ final class TimelineScrubFollowTests: XCTestCase {
                            "Every leg of a rapid back-and-forth must show a new frame")
             if ProcessInfo.processInfo.environment["KRIA_TIMELINE_GATE"] == "1" {
                 XCTAssertLessThanOrEqual(report["input_to_frame_p95_ms"] as? Double ?? .infinity, 50)
+                // Review acceptance (12 December): the flick, and the turns right after it, each on its own.
+                let byPhase = report["input_to_frame_p95_ms_by_phase"] as? [String: Double] ?? [:]
+                for phase in ["flick", "back_and_forth"] {
+                    XCTAssertLessThanOrEqual(byPhase[phase] ?? .infinity, 50, "Input to frame p95 during \(phase)")
+                }
             }
         }
         let json = try JSONSerialization.data(withJSONObject: reports, options: [.sortedKeys])

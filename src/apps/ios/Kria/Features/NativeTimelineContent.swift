@@ -220,6 +220,9 @@ struct NativeTimelineTilePrefetch: View {
         Color.clear
             .frame(width: 0, height: 0)
             .task(id: Plan(strips: strips, pixelsPerSecond: pixelsPerSecond), priority: .utility) {
+                // One picture per file first, nearest the playhead: every tile of that file can show it until its own
+                // decodes. Then every tile, nearest the playhead first.
+                var firsts: [URL: (distance: Double, request: KriaSourceFilmstripLoader.Sample)] = [:]
                 var planned: [(distance: Double, request: KriaSourceFilmstripLoader.Sample)] = []
                 for strip in strips {
                     for source in strip.pictures {
@@ -227,12 +230,15 @@ struct NativeTimelineTilePrefetch: View {
                                                                       size: CGSize(width: strip.width, height: strip.height)) else { continue }
                         for index in 0..<row.count {
                             let time = strip.start + row.center(index) / pixelsPerSecond
-                            planned.append((abs(time - playhead), row.request(index, of: source, start: strip.start,
-                                                                              pixelsPerSecond: pixelsPerSecond)))
+                            let tile = (distance: abs(time - playhead),
+                                        request: row.request(index, of: source, start: strip.start, pixelsPerSecond: pixelsPerSecond))
+                            planned.append(tile)
+                            if tile.distance < firsts[source.url]?.distance ?? .infinity { firsts[source.url] = tile }
                         }
                     }
                 }
-                await KriaSourceFilmstripLoader.shared.prefetch(planned.sorted { $0.distance < $1.distance }.map(\.request))
+                let posters = firsts.values.sorted { $0.distance < $1.distance }.map(\.request)
+                await KriaSourceFilmstripLoader.shared.prefetch(posters + planned.sorted { $0.distance < $1.distance }.map(\.request))
             }
             .accessibilityHidden(true)
     }
@@ -249,11 +255,14 @@ private struct TimelineTile: View {
     }
 
     /// A picture decoded before draws on the tile's first frame. While a new sample of the same file loads (a zoom),
-    /// the tile keeps its previous picture instead of going blank.
+    /// the tile keeps its previous picture instead of going blank; with none, it shows the file's decoded picture
+    /// nearest in time until its own arrives (KRI-1788).
     private var image: UIImage? {
         if let loaded, loaded.sample == request { return loaded.image }
-        return KriaSourceFilmstripLoader.shared.store.image(for: request)
+        let store = KriaSourceFilmstripLoader.shared.store
+        return store.image(for: request)
             ?? loaded.flatMap { $0.sample.url == request.url ? $0.image : nil }
+            ?? store.nearest(to: request)
     }
 
     var body: some View {

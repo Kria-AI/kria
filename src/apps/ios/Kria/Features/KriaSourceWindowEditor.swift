@@ -271,6 +271,8 @@ final class TimelineThumbnailStore: @unchecked Sendable {
     private struct FileStamp: Equatable { let size: Int?; let modified: Date? }
     private let lock = NSLock()
     private var entries: [Sample: Entry] = [:]
+    /// The decoded samples of each file, for `nearest(to:)`.
+    private var samplesByFile: [URL: Set<Sample>] = [:]
     private var stills: [URL: Bool] = [:]
     private var durations: [URL: Double] = [:]
     private var stamps: [URL: FileStamp] = [:]
@@ -300,6 +302,15 @@ final class TimelineThumbnailStore: @unchecked Sendable {
         entry.used = clock
         entries[key] = entry
         return entry.image
+    }
+
+    /// KRI-1788: the decoded picture of the same file nearest in time, shown while a tile's own picture decodes, so a
+    /// tile is never blank once any picture of its file is in. Nil before the first one is.
+    func nearest(to request: Sample) -> UIImage? {
+        lock.lock(); defer { lock.unlock() }
+        guard let key = keyLocked(request), let samples = samplesByFile[key.url] else { return nil }
+        let closest = samples.min { abs($0.tick - key.tick) < abs($1.tick - key.tick) }
+        return closest.flatMap { entries[$0]?.image }
     }
 
     /// Whether a request's picture is held, without counting it as used.
@@ -344,11 +355,13 @@ final class TimelineThumbnailStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         clock += 1
         if let old = entries.updateValue(Entry(image: image, cost: bytes, used: clock), forKey: key) { cost -= old.cost }
+        samplesByFile[key.url, default: []].insert(key)
         cost += bytes
         guard cost > costLimit else { return }
         // Evict down to 90% so a full store does not sort on every insert.
         for (old, entry) in entries.sorted(by: { $0.value.used < $1.value.used }) where cost > costLimit * 9 / 10 {
             entries[old] = nil
+            samplesByFile[old.url]?.remove(old)
             cost -= entry.cost
         }
     }
@@ -364,7 +377,7 @@ final class TimelineThumbnailStore: @unchecked Sendable {
         guard !changed.isEmpty else { return [] }
         lock.lock(); defer { lock.unlock() }
         for url in changed {
-            stills[url] = nil; durations[url] = nil; stamps[url] = nil
+            stills[url] = nil; durations[url] = nil; stamps[url] = nil; samplesByFile[url] = nil
             for (key, entry) in entries where key.url == url {
                 entries[key] = nil
                 cost -= entry.cost
@@ -375,7 +388,7 @@ final class TimelineThumbnailStore: @unchecked Sendable {
 
     func removeAll() {
         lock.lock(); defer { lock.unlock() }
-        entries.removeAll(); stills.removeAll(); durations.removeAll(); stamps.removeAll()
+        entries.removeAll(); samplesByFile.removeAll(); stills.removeAll(); durations.removeAll(); stamps.removeAll()
         cost = 0
     }
 

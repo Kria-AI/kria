@@ -158,6 +158,58 @@ Still above target on the simulator:
 
 Saved reports: [`kri-1788-timeline-evidence/`](kri-1788-timeline-evidence/). These are the JSON lines each test prints. To reproduce, set `TEST_RUNNER_KRIA_TIMELINE_BENCH=1` for heavy media. Set `TEST_RUNNER_KRIA_SCRUB_READS=0` for lanes only.
 
+### Second review follow-up (12 December): keyframe-aimed lanes and borrowed tile pictures
+
+Review on 11 December kept the hold. The fast flick was 65–107 ms and the turns right after it 54–71 ms, against 50 ms. A flick 0.8 s after opening met 46 of 88 blank tiles. Review also asked for the same timing rule before and after, and pointed out that no blanks after the background pass is not the same as no blanks on open. This round's failure modes are at the top of both test files.
+
+What changed:
+
+- **Keyframe-aimed lanes.** When the edit changes, the session reads where each source's keyframes land on the timeline (`AVSampleCursor` over the composition's segments, off the main thread). A keyframe renders in one decode step, about 55–60% of the cost of a frame in the middle of a group. When the finger moves faster than reads can follow, a lane renders the next keyframe the finger will reach before anything else. A third lane renders only keyframes during a flick. At the start of a drag, it renders the keyframe nearest the finger once, so the flick does not pay for its decoder setup.
+- **Turns after a flick.** A lane aimed more than three render leads ahead of the finger is cancelled once the finger slows. A sudden speed-up resets the smoothed velocity at once instead of averaging it in. The in-flight read is kept when a flick starts. A version that cancelled it, before the warm-up existed, measured 121–152 ms for the flick.
+- **Borrowed tile pictures.** Until a tile's own picture decodes, it shows the decoded picture of the same file nearest in time (`TimelineThumbnailStore.nearest(to:)`), never another file's. The background pass decodes one picture per file first, nearest the playhead, then every tile. When a file changes on disk its pictures are dropped, so nothing stale is borrowed.
+- **Tests.** The warmth test asserts 0 blank tiles entering a flick 0.8 s after opening. It reports how many tiles showed a borrowed picture first. With `KRIA_TIMELINE_GATE=1`, the scrub test also asserts the flick and the back-and-forth right after it, each at p95 ≤ 50 ms.
+
+Same timing rule before and after: the previous head `98269a823` was built with today's test files, so the paused frame already on screen counts as shown in both. Runs alternated old, new, old, new… on the same simulator, with a load average of 6–8. Each cell gives the pass without thumbnails, then the pass with thumbnails loading.
+
+| Scrub, heavy (3 alternating runs each) | Previous head `98269a823` | This build |
+| --- | ---: | ---: |
+| Input to frame, p95, whole gesture | 67–76 / 81–90 ms | 27–52 / 32–36 ms |
+| p95, flick (13.7 s/s, 411 frames/s) | 86–93 / 92–103 ms | 54–72 / 54–73 ms |
+| p95, back-and-forth right after the flick | 72–106 / 91–124 ms | 34–146 / 19–29 ms |
+| p95, slow drag | 49–59 / 65–89 ms | 0–17 / 0–6 ms |
+| p95, slow drag back, quick turn | 35–54 / 19–37 ms | 0 / 0 ms |
+| Inputs over 50 ms, per pass (of about 290) | 30–43 / 37–52 | 5–16 / 5–10 |
+| Screen to finger, p95 (frames) | 14–15 / 15–21 | 4–7 / 4–6 |
+| Legs with no new frame / frames moving away | 0 / 0 | 0 / 0 |
+| Updates per second | 26–30 / 25–28 | 36–39 / 38–39 |
+| Release to exact frame at the cut | 51–52 / 53–54 ms | 50–69 / 50–55 ms |
+
+Over five runs of this build (ten passes), the flick p95 was 54–73 ms in every pass. The back-and-forth after it was 19–36 ms in eight passes. Two passes without thumbnails each had one hold mid back-and-forth (128 and 200 ms, near frame 320). The previous head shows the same hold (124 ms). Without the keyframe-only lane, three runs gave the same flick (53–73 ms) but a slower back-and-forth (35–55 ms), so the lane stays. A sixth run with `KRIA_TIMELINE_GATE=1` failed only on the flick (55 ms without thumbnails, 49 ms with them); the back-and-forth after it was 22 / 25 ms.
+
+| Thumbnails, heavy 12-clip lane | Previous head | This build |
+| --- | ---: | ---: |
+| Blank tiles entering a 30 s/s flick | 25 of 45 | 0 of 45 |
+| Blank tiles entering a flick 0.8 s after opening | 67 of 88 | 0 of 88 (47 borrowed first) |
+| Blank tiles entering a reverse scroll | 7 of 8 | none (all 46 already warm) |
+| Warm tiles blank on return / steady-scroll blanks | 0 / 0 | 0 / 0 |
+| Blank tile frames over the whole run | 169 | 24 |
+| Reload flashes / duplicate decodes | 0 / 0 | 0 / 0 |
+| Opening: visible tiles blank until the first decode | 253 ms | 254 ms |
+
+Light media on this build (the focused test run): p95 18 / 18 ms; flick 37 / 40 ms; back-and-forth 18 / 18 ms; no input over 50 ms. Thumbnails: 0 blank tiles anywhere, including 0 of 35 entering a flick 0.8 s after opening. Opening leaves visible tiles blank for 73 ms.
+
+Still above target on the simulator:
+
+- **Flick: 54–73 ms against 50.** In every pass, 3–7 of the flick's 21 inputs are over 50 ms. Their frames repeat every 30 frames (224, 247, 254, then 277, 284, then 307, 314), the keyframe spacing of this media. At 411 frames a second, a keyframe passes every 73 ms. Any frame between two keyframes is a decode from the keyframe through the editor's compositor, about 60 ms. Two or three generators together deliver about 20 frames a second. So frames land about every 70 ms, and with these decoders no lane plan gets under 50.
+- **Opening: zero blanks on open is not met.** A clip never decoded has no picture to borrow. Its visible tiles stay blank until the first decode: 254 ms on heavy media. Borrowing only removes blanks after each file's first picture.
+
+What would meet them (not in this PR):
+
+- A small scrub copy of each clip with a short keyframe interval, written at import and used only while the finger outruns reads. Every frame would cost about a keyframe at a fraction of the size.
+- A picture that exists before any decode: the Photos library's own thumbnail for library clips, or a poster saved at import.
+
+Saved reports: `1212-*` in [`kri-1788-timeline-evidence/`](kri-1788-timeline-evidence/).
+
 ### Not measured
 
 No physical iPhone was available. Phone decode speed, hardware HEVC, thermal state and display scanout are unmeasured. A phone check should compare this build with build 2213, side by side, on the same project.

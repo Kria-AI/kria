@@ -84,6 +84,14 @@ struct TimelineBenchGeometry {
     }
 
     struct TileKey: Hashable { let clip: Int; let tile: Int }
+
+    /// The loader request behind a visible tile, laid out by the production rule.
+    func request(_ key: TileKey, clips: [TimelineBenchClip]) -> KriaSourceFilmstripLoader.Sample? {
+        let clip = clips[key.clip]
+        let size = CGSize(width: CGFloat(clip.end - clip.start) * pixelsPerSecond, height: height)
+        return NativeTimelineArtwork.TileRow(clip.window, start: clip.start, pixelsPerSecond: pixelsPerSecond, size: size)
+            .map { $0.request(key.tile, of: clip.window, start: clip.start, pixelsPerSecond: pixelsPerSecond) }
+    }
 }
 
 /// Renders the hosted lane the way the screen will show it after the current update and reports, for every visible

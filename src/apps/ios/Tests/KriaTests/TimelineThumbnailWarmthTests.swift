@@ -18,6 +18,14 @@ import XCTest
 /// - A plan for an old zoom or edit keeps decoding, or decodes a picture twice.
 /// - A memory warning empties the store and the plan fills it straight back up.
 ///
+/// Second review follow-up (Tadic, 12 December: a flick 0.8 s after opening still met 46 of 88 blank tiles, and "no
+/// blanks after prefetch" is not "no blanks on open"). Written down before tiles borrow a decoded picture:
+/// - The background pass decodes tiles in playhead order, so at 0.8 s most clips have no picture at all.
+/// - A borrowed picture comes from another file, or from a stale entry of a file that changed on disk.
+/// - A tile keeps the borrowed picture after its own decodes, or flashes blank between the two.
+/// - Borrowing hides a decoder that never delivers: the report must still say how many tiles showed their own picture.
+/// - Opening still shows blank tiles until the first picture of each visible clip decodes.
+///
 /// The lane is the production artwork view, hosted in a window and snapshotted on the first frame after every move.
 @MainActor
 final class TimelineThumbnailWarmthTests: XCTestCase {
@@ -78,6 +86,7 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
         var loadedOnce = Set<Key>(), previous: [Key: Bool] = [:]
         var entries: [String: (cold: Int, coldMiss: Int, warm: Int, warmMiss: Int)] = [:]
         var flashes = 0, blankTileFrames = 0, visibleTileFrames = 0, frames = 0
+        var borrowed: [String: Int] = [:]
         var blankSince: [Key: Double] = [:], longestBlank = 0.0, coldOpenFilled: Double?
         let clock = ContinuousClock(), began = clock.now
         var phaseStart = 0.0
@@ -102,7 +111,12 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
                             if isBlank { tally.warmMiss += 1 }
                         } else {
                             tally.cold += 1
-                            if isBlank { tally.coldMiss += 1 }
+                            if isBlank {
+                                tally.coldMiss += 1
+                            } else if let request = geometry.request(tile.key, clips: clips),
+                                      !KriaSourceFilmstripLoader.shared.store.contains(request) {
+                                borrowed[phase.name, default: 0] += 1
+                            }
                         }
                     } else if previous[tile.key] == false, isBlank {
                         flashes += 1
@@ -136,7 +150,7 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
         let freshModel = TimelineBenchLaneModel()
         let fresh = TimelineBenchHost(TimelineBenchLane(model: freshModel, clips: clips, geometry: geometry))
         defer { fresh.close() }
-        var freshSeen = Set<Key>(), freshCold = 0, freshColdBlank = 0
+        var freshSeen = Set<Key>(), freshCold = 0, freshColdBlank = 0, freshBorrowed = 0
         let freshBegan = clock.now
         let openFor = 0.8, flickFor = flickEnd / 30
         while true {
@@ -146,7 +160,12 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
             let blank = fresh.blankTiles(at: tiles.map(\.center))
             for (index, tile) in tiles.enumerated() where freshSeen.insert(tile.key).inserted && now >= openFor {
                 freshCold += 1
-                if blank[index] { freshColdBlank += 1 }
+                if blank[index] {
+                    freshColdBlank += 1
+                } else if let request = geometry.request(tile.key, clips: clips),
+                          !KriaSourceFilmstripLoader.shared.store.contains(request) {
+                    freshBorrowed += 1
+                }
             }
             if now >= openFor + flickFor { break }
             try await Task.sleep(for: .milliseconds(16))
@@ -162,10 +181,11 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
             "loader_wait_ms": Int(stats.waitSeconds * 1000), "loader_decode_ms": Int(stats.decodeSeconds * 1000),
             "loader_idle_decodes": stats.idleDecodes,
             "flick-after-open": "cold \(freshColdBlank)/\(freshCold) blank on entry, flick starts 0.8 s after opening",
+            "flick-after-open_borrowed_on_entry": freshBorrowed,
         ]
         for phase in phases.map(\.name) {
             let tally = entries[phase] ?? (0, 0, 0, 0)
-            report[phase] = "cold \(tally.coldMiss)/\(tally.cold) blank on entry, warm \(tally.warmMiss)/\(tally.warm) blank on entry"
+            report[phase] = "cold \(tally.coldMiss)/\(tally.cold) blank on entry (\(borrowed[phase] ?? 0) borrowed), warm \(tally.warmMiss)/\(tally.warm) blank on entry"
         }
         let json = try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
         print("KRI1788-THUMBS " + String(decoding: json, as: UTF8.self))
@@ -182,5 +202,6 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
         XCTAssertEqual(steady.coldMiss, 0, "Tiles just past the edge must be ready before a steady scroll shows them")
         let flick = entries["flick"] ?? (0, 0, 0, 0)
         XCTAssertEqual(flick.coldMiss, 0, "A fast scroll into footage not yet shown must find its tiles decoded")
+        XCTAssertEqual(freshColdBlank, 0, "A flick 0.8 s after opening must not meet blank tiles")
     }
 }
