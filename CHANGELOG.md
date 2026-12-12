@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.201.0] - 2026-12-12
+
+### Changed
+- feat(kria): chat's per-part layout respects a lane made of bars (KRI-1659) (#2563) <!-- release-pr: 2563 -->
+
 ## [0.91.200.0] - 2026-12-12
 
 ### Fixed
