@@ -27,7 +27,9 @@ KRI-1173 (a plain colour behind the speaker), same family as ``set_background``:
 * ``set_background_color {color}``: a flat colour instead of a photo or video. ``color`` is a
   hex in any case or one of the named presets (EN and TR, `BACKGROUND_COLOR_PRESETS`), normalised to
   ``#RRGGBB`` uppercase here; anything else is refused in words. It keeps the timed
-  backgrounds and the corner the speaker sits in (windows play over the colour). While the
+  backgrounds and the corner the speaker sits in (windows play over the colour), except the
+  stretches of a paused background movie (KRI-1757, `take_synced_movie`), which are the fill
+  the colour replaces. While the
   snapshot says ``color_available: false`` it answers as an unmet request with the section's
   ``color_reason`` (S59), never the generic "can't change that" sentence.
 
@@ -69,7 +71,8 @@ shows. On such a lane (`is_bars_shaped`) the ops keep the editor's rules, with a
 their windows cover; ``remove_background_window`` and a retime put ``own`` over the span a window
 gave up (the last picture removed removes the background); ``set_speaker_frame`` keeps the ``own``
 rows (every other layout row gives way to the one corner); ``set_background_color`` asks where
-the colour should go, because the fill is hidden. Any
+the colour should go, because the fill is hidden. The pieces of a paused background movie
+(KRI-1757, `shown_lane`) are its fill, not bars, so the shape is read without them. Any
 other lane, and every lane while the gate is closed, is handled exactly as before.
 
 All of them compile into the editor Save's ``speaker_background`` section. The Save
@@ -781,9 +784,11 @@ def _op_set_background_color(state: Any, op: dict[str, Any]) -> None:
     # A colour only changes the fill: the timed backgrounds play over it and the corner the
     # speaker sits in stays (KRI-1173).
     if isinstance(working, dict):
-        if working.get("windows"):
-            # Windows are copied whole, so each keeps its focus (Qendresa item 18).
-            document["windows"] = [dict(window) for window in working["windows"]]
+        # Windows are copied whole, so each keeps its focus (Qendresa item 18). KRI-1757: the
+        # stretches of a paused background movie are its fill, so the colour replaces them too.
+        shown = shown_lane(state.job, working)
+        if shown.get("windows"):
+            document["windows"] = [dict(window) for window in shown["windows"]]
         if working.get("speaker_frame"):
             document["speaker_frame"] = dict(working["speaker_frame"])
     _keep_full_screen(document, working)
@@ -797,6 +802,45 @@ def _op_set_background_color(state: Any, op: dict[str, Any]) -> None:
 def _photo_key(media_id: object) -> str:
     """A pool photo's identity whether it is written ``asset-<id>`` or bare (S59)."""
     return str(media_id).removeprefix("asset-")
+
+
+def take_synced_movie(job: Any, document: dict[str, Any]) -> str | None:
+    """KRI-1757: ``document``'s fill media id when it is the take-length movie the phone baked from
+    the creator's background pauses (KRI-1752), else None.
+
+    After a speech cut the render lays that movie as one window per kept stretch, each naming the
+    fill's own media, and the editor document does not mark them. The job's approved strategy does
+    (``background_media.take_synced``, set only by the server repair), and on such a fill the
+    worker drops every other window of the same media, so a window of this media on this fill is
+    the movie itself (one background to the creator), not a picture the creator placed.
+    """
+    media_id = document.get("media_id")
+    if document.get("kind") != "video" or not isinstance(media_id, str):
+        return None
+    candidates = getattr(job, "all_candidates", None)
+    strategy = candidates.get("creator_strategy") if isinstance(candidates, dict) else None
+    wanted = strategy.get("background_media") if isinstance(strategy, dict) else None
+    if not isinstance(wanted, dict) or wanted.get("take_synced") is not True:
+        return None
+    named = wanted.get("media_id")
+    return (
+        media_id if isinstance(named, str) and _photo_key(named) == _photo_key(media_id) else None
+    )
+
+
+def shown_lane(job: Any, document: Any) -> Any:
+    """KRI-1757: ``document`` as the creator sees it, without the stretches of a paused
+    background movie (`take_synced_movie`): to the creator they are its fill, one background.
+    Anything that asks whether the fill shows (a colour replacing it, a lane read as made of
+    bars) asks it of this, never of the windows as stored. Anything but a dict is returned as
+    it is."""
+    if not isinstance(document, dict):
+        return document
+    movie = take_synced_movie(job, document)
+    if movie is None:
+        return document
+    windows = [w for w in document.get("windows") or () if w.get("media_id") != movie]
+    return {**document, "windows": windows}
 
 
 def _op_set_background_sequence(state: Any, op: dict[str, Any]) -> None:
@@ -1365,7 +1409,7 @@ def _bars_duration(state: Any, working: object) -> float | None:
     if not isinstance(working, dict) or not background_sections_open(state.job, state.variant):
         return None
     duration = background_duration_s(state.variant)
-    if duration < MIN_LAYOUT_S or not is_bars_shaped(working, duration):
+    if duration < MIN_LAYOUT_S or not is_bars_shaped(shown_lane(state.job, working), duration):
         return None
     return duration
 

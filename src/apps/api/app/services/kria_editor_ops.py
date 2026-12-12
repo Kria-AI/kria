@@ -1789,10 +1789,11 @@ def _background_snapshot(
         from app.agents.editor_ops_v2.background import (  # noqa: PLC0415
             MIN_LAYOUT_S,
             is_bars_shaped,
+            shown_lane,
         )
 
         duration = background_duration_s(variant)
-        if duration >= MIN_LAYOUT_S and is_bars_shaped(current, duration):
+        if duration >= MIN_LAYOUT_S and is_bars_shaped(shown_lane(job, current), duration):
             # KRI-1658: a lane made of bars (KRI-1656). Nothing shows `current`: it is a
             # placeholder under the windows and her own take, so the model must not call it
             # the background. Absent on every other lane, so their snapshots keep their shape.
