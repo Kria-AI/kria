@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.196.0] - 2026-12-12
+
+### Changed
+- perf(ios): patch Talk to Camera photo bar trims and moves in place (KRI-1767) (#2701) <!-- release-pr: 2701 -->
+
 ## [0.91.195.0] - 2026-12-12
 
 ### Changed
