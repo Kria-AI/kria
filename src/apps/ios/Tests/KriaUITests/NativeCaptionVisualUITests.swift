@@ -208,7 +208,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         for (edge, destination) in [("right", CGVector(dx: 0.9, dy: 0.5)),
                                     ("left", CGVector(dx: 0.06, dy: 0.5)),
                                     ("top", CGVector(dx: 0.5, dy: 0.08)),
-                                    ("bottom", CGVector(dx: 0.5, dy: 0.78))] {
+                                    ("bottom", CGVector(dx: 0.5, dy: 0.94))] {
             let center = CGVector(dx: 0.5, dy: 0.5)
             let mediaStart = picture.coordinate(withNormalizedOffset: center)
             let mediaEnd = preview.coordinate(withNormalizedOffset: destination)

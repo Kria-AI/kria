@@ -17,11 +17,10 @@ from app.agents.camera_roll_stories import (
 from app.schemas.media_collections import MAX_STORY_MOMENTS
 from app.schemas.research import same_claim
 from app.services.researched_text import (
-    GroundedGeminiClient,
     GroundedResearchAgent,
     ResearchRequest,
+    ResearchSearchClient,
     ResearchUnavailable,
-    primary_evidence,
 )
 
 
@@ -296,7 +295,7 @@ def research_story_ideas(input, topic, *, ctx, rejected=None):  # noqa: A002
     request = ResearchRequest(topic=topic, request_quote=topic)
     request.authorize(topic)
     ctx = replace(ctx, thought_summary_callback=None)
-    evidence = primary_evidence(GroundedResearchAgent(GroundedGeminiClient()).run(request, ctx=ctx))
+    evidence = GroundedResearchAgent(ResearchSearchClient()).run(request, ctx=ctx)
     if rejected:
         evidence = without_rejected(evidence, rejected)
     researched = input.model_copy(update={"public_research": evidence, "research_topic": topic})

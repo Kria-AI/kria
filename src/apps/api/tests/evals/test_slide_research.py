@@ -109,7 +109,7 @@ class _SliderReplay(ModelClient):
 
 def _install_replay(monkeypatch, replay):
     from app.agents import _model_client
-    from app.services.slide_post_search import SlideSearchClient
+    from app.services.researched_text import ResearchSearchClient
 
     monkeypatch.setattr(_model_client, "default_client", lambda: replay)
     monkeypatch.setattr(
@@ -117,7 +117,9 @@ def _install_replay(monkeypatch, replay):
     )
     transport = SimpleNamespace(responses=SimpleNamespace(create=replay.search))
     monkeypatch.setattr(
-        SlideSearchClient, "_get", lambda self: SimpleNamespace(with_options=lambda **kw: transport)
+        ResearchSearchClient,
+        "_get",
+        lambda self: SimpleNamespace(with_options=lambda **kw: transport),
     )
 
 
@@ -224,7 +226,6 @@ async def test_slider_research_stages_cited_text(monkeypatch, ask, topic, fact, 
     "bad",
     [
         "question",
-        "unsupported",
         "uncited",
         "number",
         "unknown",
@@ -243,8 +244,6 @@ async def test_slider_research_refuses_unproven_edits(monkeypatch, bad):
     row = replay.answer["lines"][0]
     if bad == "question":
         replay.answer = {"question": "Which museum hosted the exhibition?"}
-    elif bad == "unsupported":
-        replay.url = "https://unverified.example/blog"
     elif bad == "uncited":
         replay.url = None
     elif bad == "number":

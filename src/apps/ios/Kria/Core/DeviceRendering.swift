@@ -361,7 +361,11 @@ struct DeviceExportPublisher: DeviceRenderPublishing {
         guard await isAuthorized() else { throw CancellationError() }
     }
     // A separate session keeps API Bearer credentials out of storage PUT requests.
+    // Release storage is HTTPS and uploads through `DeviceExportBackgroundUploads`, so
+    // the PUT survives Kria leaving the screen (KRI-1693). This foreground session only
+    // serves the DEBUG QA/scratch storage that `acceptsStorageURL` allows over http.
     var uploadSession: URLSession = URLSession(configuration: .ephemeral)
+    var backgroundUploads: DeviceExportBackgroundUploads = .shared
     private static func acceptsStorageURL(_ url: URL) -> Bool {
         if url.scheme == "https" { return true }
         #if DEBUG
@@ -435,7 +439,13 @@ struct DeviceExportPublisher: DeviceRenderPublishing {
         put.httpMethod = "PUT"
         for (name, value) in reservation.uploadHeaders { put.setValue(value, forHTTPHeaderField: name) }
         let uploadStart = DispatchTime.now().uptimeNanoseconds
-        let (_, response) = try await Perf.measureAsync("talk.save.publishPut") { try await uploadSession.upload(for: put, fromFile: file) }
+        let response = try await Perf.measureAsync("talk.save.publishPut") {
+            if reservation.uploadURL.scheme == "https" {
+                try await backgroundUploads.upload(put, fromFile: file, marker: .init(path: marker.path(percentEncoded: false), text: markerText))
+            } else {
+                try await uploadSession.upload(for: put, fromFile: file).1
+            }
+        }
         guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         // A create-only PUT can return 412 after a lost success response. The server validates
         // the generation and checksum before attaching it, so this is safe to reconcile.
