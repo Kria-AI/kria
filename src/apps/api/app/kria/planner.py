@@ -151,6 +151,11 @@ from app.kria.photo_placement import (
     requirement_photo_placement,
     resolve_photo_uses,
 )
+from app.kria.photo_placement_ask import (
+    photo_overlay_answer,
+    photo_overlay_question,
+    photo_placement_updates,
+)
 from app.kria.removed_messages import is_removed, removed_turn_ids
 from app.kria.reply_language import (
     adopt_conversation_language,
@@ -5371,6 +5376,29 @@ async def _with_just_clips_consent(
     )
 
 
+async def _with_photo_placement_answer(
+    db: AsyncSession,
+    thread_id: uuid.UUID,
+    prior: CreativeBrief | None,
+    updates: tuple[BriefUpdate, ...],
+) -> tuple[BriefUpdate, ...]:
+    """``updates`` plus one placement per photo the creator's tap on the photo card decides.
+
+    Only the turn that carries the tap records it: the server writes the facts, never the
+    brief extractor reading the tap's label, and a later turn never re-derives them.
+    """
+    if not (
+        settings.kria_clip_selection_questions_enabled
+        and settings.kria_choice_questions_enabled
+        and isinstance(db, AsyncSession)
+    ):
+        return updates
+    answer = photo_overlay_answer(await _load_thread_events(db, thread_id))
+    if answer is None:
+        return updates
+    return (*updates, *photo_placement_updates(answer, prior))
+
+
 async def _phone_media_clips_consented(db: AsyncSession, thread_id: uuid.UUID) -> bool:
     """This turn answers the ``phone_media_unavailable`` refusal's card with "just the clips"."""
     if not settings.kria_choice_questions_enabled or not isinstance(db, AsyncSession):
@@ -8827,6 +8855,25 @@ async def _gate_unresolved_choices(
             choice_question=question,
         )
         return replace(planned, plan=asked)
+    photo_card = photo_overlay_question(
+        strategy=resolution.strategy,
+        manifest=planned.brief_manifest,
+        brief=brief,
+        brief_on=bool(
+            settings.creative_brief_for(creator_id) and settings.brief_binding_for(creator_id)
+        ),
+        events=events,
+    )
+    if photo_card is not None:
+        return replace(
+            planned,
+            plan=_clip_intent_resolution_plan(
+                question=photo_card[0],
+                status="needs_creator",
+                diagnostics={"stage": "photo_placement", "reason": "needs_creator"},
+                clip_question=photo_card[1],
+            ),
+        )
     # KRI-1736: a draft she handed every choice to (her brief, once read, asks for nothing) is
     # offered an opening title before its first render, where its look would then be asked.
     if (
@@ -10490,6 +10537,7 @@ async def _plan_live_turn(
     # Creator's paraphrase kept ("six moments, about 2 seconds each" became a bare order list).
     updates = carry_moment_ask(prior_brief, tuple(unique_updates.values()), user_message)
     updates = await _with_just_clips_consent(db, thread_id, prior_brief, updates)
+    updates = await _with_photo_placement_answer(db, thread_id, prior_brief, updates)
     intro_look_answered = answers_clip_question and answers_intro_look_card(thread_events)
     if intro_look_answered:
         updates = ()
