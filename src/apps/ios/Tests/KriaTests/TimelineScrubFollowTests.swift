@@ -32,6 +32,10 @@ import XCTest
 /// - The keyframe lane's first render sets up its decoder at the start of the flick.
 /// - Renders aimed far ahead for the flick are still running when the finger stops and turns, delaying its frames.
 /// - A keyframe rendered ahead shows before the finger reaches it (counted as a frame moving away).
+/// Found on CI's slower simulator (12 December): with thumbnails loading, no new frame for 1.5 s after the flick.
+/// - A read slows down on a busy device, but lanes keep skipping the frames it has yet to deliver, so nothing renders.
+/// - The keyframe lane's generator, made on the drag's first sample, delays the next samples enough that a burst reads
+///   as a fast move.
 ///
 /// The edit is real: draft slots compiled by `NativeEditorRenderCompiler`, played through `LivePreviewComposition`
 /// (the editor's compositor), scrubbed through `NativeEditorSession.scrub(to:)` with the production frame renderer.

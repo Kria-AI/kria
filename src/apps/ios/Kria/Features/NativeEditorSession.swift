@@ -618,7 +618,15 @@ enum EditorOpenIntent { case warm, open }
     private static let scrubReadMaxFramesPerSecond = 150.0
     private let readsScrubFramesInOrder: Bool
     private var scrubReader: ScrubFrameReader?
-    private struct ScrubRead { let frames: Range<Int>; let token: UInt64; var next: Int; let task: Task<Void, Never> }
+    private struct ScrubRead {
+        let frames: Range<Int>
+        let token: UInt64
+        var next: Int
+        let task: Task<Void, Never>
+        /// When the last frame arrived, and the smoothed time between frames.
+        var delivered: ContinuousClock.Instant?
+        var frameSeconds = 0.01
+    }
     private var scrubRead: ScrubRead?
     private var scrubLaneGenerators: [AVAssetImageGenerator] = []
     private var scrubLanes: [Int: ScrubLane] = [:]
@@ -6371,7 +6379,7 @@ enum EditorOpenIntent { case warm, open }
             scrubFingerSince = now
         }
         if scrubLaneGenerators.isEmpty {
-            scrubLaneGenerators = (0...Self.scrubKeyframeLane).map { _ in
+            scrubLaneGenerators = (0..<Self.scrubLaneCount).map { _ in
                 Self.scrubGenerator(asset: item.asset, composition: composition, longSide: Self.scrubLaneSize.long,
                                     shortSide: Self.scrubLaneSize.short)
             }
@@ -6456,13 +6464,20 @@ enum EditorOpenIntent { case warm, open }
 
     private func fillScrubLanes() {
         guard interactiveScrub else { return }
-        for slot in scrubLaneGenerators.indices where scrubLanes[slot] == nil {
-            let index = slot == Self.scrubKeyframeLane
-                ? nextFlickKeyframe() ?? (scrubKeyframeLaneWarm ? nil : nearestScrubKeyframe())
-                : nextScrubLaneIndex()
-            guard let index else { continue }
+        for slot in 0..<Self.scrubLaneCount where scrubLanes[slot] == nil {
+            guard let index = nextScrubLaneIndex() else { break }
             startScrubLane(slot, index: index)
         }
+        let slot = Self.scrubKeyframeLane
+        guard scrubLanes[slot] == nil,
+              let index = nextFlickKeyframe() ?? (scrubKeyframeLaneWarm ? nil : nearestScrubKeyframe()) else { return }
+        // Made the first time there is a keyframe to render, so the drag's first samples cost what they did before.
+        if scrubLaneGenerators.count == slot, let item = scrubFramePlayerItem, let composition = scrubFrameComposition {
+            scrubLaneGenerators.append(Self.scrubGenerator(asset: item.asset, composition: composition,
+                                                           longSide: Self.scrubLaneSize.long, shortSide: Self.scrubLaneSize.short))
+        }
+        guard scrubLaneGenerators.count > slot else { return }
+        startScrubLane(slot, index: index)
     }
 
     /// Frames per second the finger moves now (signed); 0 once it has rested for 80 ms.
@@ -6685,6 +6700,12 @@ enum EditorOpenIntent { case warm, open }
         let task = Task { @MainActor [weak self] in
             await reader.read(frames) { index, image in
                 guard let self, self.scrubRead?.token == token else { return }
+                let now = ContinuousClock.now
+                if let read = self.scrubRead, let delivered = read.delivered {
+                    let gap = (now - delivered) / .seconds(1)
+                    self.scrubRead?.frameSeconds = read.frameSeconds * 0.7 + gap * 0.3
+                }
+                self.scrubRead?.delivered = now
                 self.scrubRead?.next = index + 1
                 if self.scrubStills[index] == nil {
                     self.keepScrubStill(image, time: CMTimeMultiply(step, multiplier: Int32(clamping: index)).seconds, index: index)
@@ -6701,10 +6722,15 @@ enum EditorOpenIntent { case warm, open }
         scrubRead = ScrubRead(frames: frames, token: token, next: frames.lowerBound, task: task)
     }
 
-    /// A read that has delivered a frame decodes its next ones in a few milliseconds each; a lane would duplicate them.
+    /// A read that is delivering decodes its next frames in a few milliseconds each; a lane would duplicate them. A lane
+    /// gives way only while the read is still delivering and reaches `index` before a lane render would: on a busy
+    /// device the read slows down, and lanes skipping its frames would leave the preview without a new frame.
     private func scrubReadIsDelivering(_ index: Int) -> Bool {
-        guard let read = scrubRead, read.next > read.frames.lowerBound else { return false }
-        return (read.next..<read.frames.upperBound).contains(index)
+        guard let read = scrubRead, let delivered = read.delivered,
+              (read.next..<read.frames.upperBound).contains(index) else { return false }
+        let quiet = (ContinuousClock.now - delivered) / .seconds(1)
+        let due = Double(index - read.next + 1) * read.frameSeconds
+        return quiet < max(0.02, 3 * read.frameSeconds) && quiet + due < scrubRenderEstimate
     }
 
     private func cancelScrubRead() {
