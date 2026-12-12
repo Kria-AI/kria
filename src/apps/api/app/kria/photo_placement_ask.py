@@ -98,6 +98,9 @@ def photo_overlay_question(
     # `overlay_available` is the whole rollout gate: PHONE_TIMED_CARDS_ENABLED and
     # MEDIA_OVERLAYS_ENABLED and the verified device features (the `timed_cards` capability),
     # a base video to put a card over, and no voiceover.
+    capability = manifest.capabilities.get("timed_cards")
+    if capability is None or not capability.available:
+        return None
     evidence = draft_photo_placement(strategy, manifest, brief)
     if evidence is None or not evidence.expected or not evidence.overlay_available:
         return None
