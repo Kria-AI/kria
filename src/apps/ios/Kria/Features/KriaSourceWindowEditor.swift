@@ -27,64 +27,198 @@ actor KriaSourceFilmstripLoader {
         }
     }
 
-    private var thumbnails: [Sample: UIImage] = [:]
-    private var samples: [Sample] = []
-    private var generators: [URL: AVAssetImageGenerator] = [:]
-    private var stills: [URL: Bool] = [:]
-    private var durations: [URL: Double] = [:]
-    private var decoding = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    /// A tile on screen now, one just past the edge that should be ready before it scrolls in, or one elsewhere on the
+    /// timeline that a fast scroll may reach (`prefetch`).
+    enum Urgency: Int, Comparable, Sendable {
+        case visible, nearby, idle
+        static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
 
-    /// Limit timeline work to one decoder. The live preview always has its own generator.
-    func thumbnail(_ request: Sample) async -> UIImage? {
-        if let hit = thumbnails[request] { return hit }
-        if decoding { await withCheckedContinuation { waiters.append($0) } }
-        decoding = true
-        defer {
-            if waiters.isEmpty { decoding = false } else { waiters.removeFirst().resume() }
+    private struct Job {
+        var urgency: Urgency
+        var order: UInt64
+        var waiters: [UInt64: CheckedContinuation<UIImage?, Never>] = [:]
+        let queued = ContinuousClock.now
+    }
+
+    nonisolated let store: TimelineThumbnailStore
+    private var jobs: [Sample: Job] = [:]
+    private var running: Sample?
+    private var pumping = false
+    private var counter: UInt64 = 0
+    private var generators: [URL: AVAssetImageGenerator] = [:]
+    private var generatorOrder: [URL] = []
+    private var idle: [Sample] = []
+    private var idlePressure = 0
+
+    init(store: TimelineThumbnailStore = .shared) { self.store = store }
+
+    #if DEBUG
+    struct Stats: Sendable {
+        var requests = 0, rawHits = 0, normalizedHits = 0, decodes = 0, duplicateDecodes = 0, cancelled = 0, idleDecodes = 0
+        var waitSeconds = 0.0, decodeSeconds = 0.0
+    }
+    private(set) var stats = Stats()
+    private var decodedKeys: Set<Sample> = []
+    func resetForTesting() {
+        stats = Stats(); decodedKeys = []; generators = [:]; generatorOrder = []; idle = []
+        store.removeAll()
+    }
+    #endif
+
+    /// KRI-1788: one decoder serves every timeline tile (the live preview has its own). A picture decoded once is kept
+    /// in `store`, so a tile scrolling back in draws it on its first frame. Requests for the same picture share one
+    /// decode; visible tiles go before nearby ones and the newest request first; a request whose tile left the screen
+    /// is withdrawn instead of holding the queue.
+    func thumbnail(_ request: Sample, urgency: Urgency = .visible) async -> UIImage? {
+        #if DEBUG
+        stats.requests += 1
+        #endif
+        if let hit = store.image(for: request) {
+            #if DEBUG
+            stats.rawHits += 1
+            #endif
+            return hit
         }
-        guard !Task.isCancelled else { return nil }
-        let url = request.url
-        if stills.count > 64 { stills.removeAll(); durations.removeAll() }
-        let still = stills[url] ?? NativeDownloadedMedia.isStillImage(url)
-        stills[url] = still
-        var seconds = still ? 0 : Double(request.tick) / 600
-        if !still, let start = request.loopStart {
-            if durations[url] == nil { durations[url] = await duration(of: url) }
-            guard let duration = durations[url], duration > start else { return nil }
-            seconds = start + (seconds - start).truncatingRemainder(dividingBy: duration - start)
+        guard let key = await resolve(request) else { return nil }
+        if let hit = store.image(for: key) {
+            #if DEBUG
+            stats.normalizedHits += 1
+            #endif
+            return hit
         }
-        let key = Sample(url: url, time: seconds, loopStart: nil)
-        if let hit = thumbnails[key] { return hit }
-        let image: UIImage
-        if still {
-            guard let photo = KriaCropFrameLoader.photo(at: url, maxPixel: 192) else { return nil }
-            image = photo
-        } else {
-            let generator: AVAssetImageGenerator
-            if let existing = generators[url] {
-                generator = existing
-            } else {
-                generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-                generator.appliesPreferredTrackTransform = true
-                generator.maximumSize = CGSize(width: 192, height: 192)
-                generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 30)
-                generator.requestedTimeToleranceAfter = .zero
-                if generators.count >= 4, let oldest = generators.keys.first { generators[oldest] = nil }
-                generators[url] = generator
-            }
-            let frame: CGImage? = await withCheckedContinuation { continuation in
-                generator.generateCGImageAsynchronously(for: CMTime(value: key.tick, timescale: 600)) { image, _, _ in
-                    continuation.resume(returning: image)
+        counter += 1
+        let id = counter
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { continuation.resume(returning: nil); return }
+                var job = jobs[key] ?? Job(urgency: urgency, order: id)
+                job.urgency = min(job.urgency, urgency)
+                job.order = max(job.order, id)
+                job.waiters[id] = continuation
+                jobs[key] = job
+                if !pumping {
+                    pumping = true
+                    Task { await self.pump() }
                 }
             }
-            guard let frame else { return nil }
-            image = UIImage(cgImage: frame)
+        } onCancel: {
+            Task { await self.withdraw(id, from: key) }
         }
-        thumbnails[key] = image
-        samples.append(key)
-        if samples.count > 192 { thumbnails[samples.removeFirst()] = nil }
-        return image
+    }
+
+    /// KRI-1788: every tile of the timeline at its current zoom, nearest the playhead first, replacing the last plan.
+    /// They decode one at a time whenever no tile on screen or near it waits, while the store has room, so a fast
+    /// scroll into footage not yet shown finds its tiles ready. A memory warning drops the plan.
+    func prefetch(_ requests: [Sample]) {
+        idle = requests
+        idlePressure = store.pressure
+        if !pumping {
+            pumping = true
+            Task { await self.pump() }
+        }
+    }
+
+    /// Drops decoders for files that changed on disk (`TimelineThumbnailStore.forgetChanged`).
+    func forget(_ urls: [URL]) {
+        for url in urls {
+            generators[url] = nil
+            generatorOrder.removeAll { $0 == url }
+        }
+    }
+
+    /// The picture a request maps to: a photo has one frame, a loop repeats inside its file.
+    private func resolve(_ request: Sample) async -> Sample? {
+        if let key = store.key(for: request) { return key }
+        let url = request.url
+        let still = NativeDownloadedMedia.isStillImage(url)
+        let length = !still && request.loopStart != nil ? await duration(of: url) : nil
+        store.remember(url: url, still: still, duration: length)
+        return store.key(for: request)
+    }
+
+    private func withdraw(_ id: UInt64, from key: Sample) {
+        guard var job = jobs[key], let waiter = job.waiters.removeValue(forKey: id) else { return }
+        waiter.resume(returning: nil)
+        #if DEBUG
+        stats.cancelled += 1
+        #endif
+        // A decode already under way finishes into the store; a queued one nobody waits for is dropped.
+        jobs[key] = job.waiters.isEmpty && running != key ? nil : job
+    }
+
+    private func pump() async {
+        while true {
+            let key: Sample
+            if let waiting = jobs.filter({ $0.key != running }).min(by: { lhs, rhs in
+                lhs.value.urgency != rhs.value.urgency ? lhs.value.urgency < rhs.value.urgency : lhs.value.order > rhs.value.order
+            })?.key {
+                key = waiting
+            } else if let planned = await nextIdle() {
+                // A tile that asks for this picture meanwhile joins the decode instead of starting another.
+                key = planned
+                jobs[key] = Job(urgency: .idle, order: 0)
+                #if DEBUG
+                stats.idleDecodes += 1
+                #endif
+            } else {
+                break
+            }
+            running = key
+            #if DEBUG
+            if let queued = jobs[key]?.queued { stats.waitSeconds += (ContinuousClock.now - queued) / .seconds(1) }
+            #endif
+            let image = await decode(key)
+            running = nil
+            if let image { store.insert(image, for: key) }
+            jobs.removeValue(forKey: key)?.waiters.values.forEach { $0.resume(returning: image) }
+        }
+        pumping = false
+    }
+
+    private func nextIdle() async -> Sample? {
+        while !idle.isEmpty {
+            guard store.pressure == idlePressure, store.hasRoomForPrefetch else {
+                idle = []
+                return nil
+            }
+            let request = idle.removeFirst()
+            if store.contains(request) { continue }
+            guard let key = await resolve(request), !store.contains(key), jobs[key] == nil, running != key else { continue }
+            return key
+        }
+        return nil
+    }
+
+    private func decode(_ key: Sample) async -> UIImage? {
+        #if DEBUG
+        let started = ContinuousClock.now
+        stats.decodes += 1
+        if !decodedKeys.insert(key).inserted { stats.duplicateDecodes += 1 }
+        defer { stats.decodeSeconds += (ContinuousClock.now - started) / .seconds(1) }
+        #endif
+        let url = key.url
+        if store.isStill(url) { return KriaCropFrameLoader.photo(at: url, maxPixel: 192) }
+        let generator: AVAssetImageGenerator
+        if let existing = generators[url] {
+            generator = existing
+            generatorOrder.removeAll { $0 == url }
+        } else {
+            generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 192, height: 192)
+            generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 30)
+            generator.requestedTimeToleranceAfter = .zero
+            generators[url] = generator
+        }
+        generatorOrder.append(url)
+        if generatorOrder.count > 4 { generators[generatorOrder.removeFirst()] = nil }
+        let frame: CGImage? = await withCheckedContinuation { continuation in
+            generator.generateCGImageAsynchronously(for: CMTime(value: key.tick, timescale: 600)) { image, _, _ in
+                continuation.resume(returning: image)
+            }
+        }
+        return frame.map(UIImage.init(cgImage:))
     }
 
     private struct Key: Hashable { let url: URL; let count: Int; let height: Int }
@@ -123,6 +257,154 @@ actor KriaSourceFilmstripLoader {
             if order.count > capacity { cache[order.removeFirst()] = nil }
         }
         return result
+    }
+}
+
+/// KRI-1788: decoded timeline tiles, readable without waiting, so a tile that scrolls back into view draws its picture
+/// on its first frame. Bounded by decoded bytes with the least recently used out first, emptied on a memory warning,
+/// and a file that changed on disk loses its pictures (`forgetChanged`).
+final class TimelineThumbnailStore: @unchecked Sendable {
+    typealias Sample = KriaSourceFilmstripLoader.Sample
+    static let shared = TimelineThumbnailStore()
+
+    private struct Entry { let image: UIImage; let cost: Int; var used: UInt64 }
+    private struct FileStamp: Equatable { let size: Int?; let modified: Date? }
+    private let lock = NSLock()
+    private var entries: [Sample: Entry] = [:]
+    /// The decoded samples of each file, for `nearest(to:)`.
+    private var samplesByFile: [URL: Set<Sample>] = [:]
+    private var stills: [URL: Bool] = [:]
+    private var durations: [URL: Double] = [:]
+    private var stamps: [URL: FileStamp] = [:]
+    private var clock: UInt64 = 0
+    private var cost = 0
+    private var warnings = 0
+    let costLimit: Int
+    private var memoryWarning: NSObjectProtocol?
+
+    init(costLimit: Int = 32 << 20) {
+        self.costLimit = costLimit
+        memoryWarning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            self.removeAll()
+            self.lock.lock(); self.warnings += 1; self.lock.unlock()
+        }
+    }
+
+    deinit { memoryWarning.map(NotificationCenter.default.removeObserver) }
+
+    /// The picture for a tile when it was decoded before (a cheap, locked lookup: safe to call from a view body).
+    func image(for request: Sample) -> UIImage? {
+        lock.lock(); defer { lock.unlock() }
+        guard let key = keyLocked(request), var entry = entries[key] else { return nil }
+        clock += 1
+        entry.used = clock
+        entries[key] = entry
+        return entry.image
+    }
+
+    /// KRI-1788: the decoded picture of the same file nearest in time, shown while a tile's own picture decodes, so a
+    /// tile is never blank once any picture of its file is in. Nil before the first one is.
+    func nearest(to request: Sample) -> UIImage? {
+        lock.lock(); defer { lock.unlock() }
+        guard let key = keyLocked(request), let samples = samplesByFile[key.url] else { return nil }
+        let closest = samples.min { abs($0.tick - key.tick) < abs($1.tick - key.tick) }
+        return closest.flatMap { entries[$0]?.image }
+    }
+
+    /// Whether a request's picture is held, without counting it as used.
+    func contains(_ request: Sample) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return keyLocked(request).map { entries[$0] != nil } ?? false
+    }
+
+    /// Prefetching stops at three quarters of the budget, so it never evicts a picture a tile showed.
+    var hasRoomForPrefetch: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return cost < costLimit * 3 / 4
+    }
+
+    /// Memory warnings so far; a prefetch plan made before the latest one is dropped.
+    var pressure: Int {
+        lock.lock(); defer { lock.unlock() }
+        return warnings
+    }
+
+    /// The frame a request decodes to, once the file is known to be a photo or a video (and a loop's length).
+    func key(for request: Sample) -> Sample? {
+        lock.lock(); defer { lock.unlock() }
+        return keyLocked(request)
+    }
+
+    func isStill(_ url: URL) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return stills[url] == true
+    }
+
+    func remember(url: URL, still: Bool, duration: Double?) {
+        lock.lock(); defer { lock.unlock() }
+        if stills.count > 256 { stills.removeAll(); durations.removeAll() }
+        stills[url] = still
+        if let duration { durations[url] = duration }
+        if stamps[url] == nil { stamps[url] = Self.stamp(url) }
+    }
+
+    func insert(_ image: UIImage, for key: Sample) {
+        let bytes = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 192 * 192 * 4
+        lock.lock(); defer { lock.unlock() }
+        clock += 1
+        if let old = entries.updateValue(Entry(image: image, cost: bytes, used: clock), forKey: key) { cost -= old.cost }
+        samplesByFile[key.url, default: []].insert(key)
+        cost += bytes
+        guard cost > costLimit else { return }
+        // Evict down to 90% so a full store does not sort on every insert.
+        for (old, entry) in entries.sorted(by: { $0.value.used < $1.value.used }) where cost > costLimit * 9 / 10 {
+            entries[old] = nil
+            samplesByFile[old.url]?.remove(old)
+            cost -= entry.cost
+        }
+    }
+
+    /// Drops every picture of a file whose size or date changed since its first decode, and returns those files.
+    @discardableResult
+    func forgetChanged(_ urls: some Sequence<URL>) -> [URL] {
+        let known: [(URL, FileStamp)] = {
+            lock.lock(); defer { lock.unlock() }
+            return Set(urls).compactMap { url in stamps[url].map { (url, $0) } }
+        }()
+        let changed = known.filter { Self.stamp($0.0) != $0.1 }.map(\.0)
+        guard !changed.isEmpty else { return [] }
+        lock.lock(); defer { lock.unlock() }
+        for url in changed {
+            stills[url] = nil; durations[url] = nil; stamps[url] = nil; samplesByFile[url] = nil
+            for (key, entry) in entries where key.url == url {
+                entries[key] = nil
+                cost -= entry.cost
+            }
+        }
+        return changed
+    }
+
+    func removeAll() {
+        lock.lock(); defer { lock.unlock() }
+        entries.removeAll(); samplesByFile.removeAll(); stills.removeAll(); durations.removeAll(); stamps.removeAll()
+        cost = 0
+    }
+
+    private func keyLocked(_ request: Sample) -> Sample? {
+        guard let still = stills[request.url] else { return nil }
+        if still { return Sample(url: request.url, time: 0, loopStart: nil) }
+        guard let start = request.loopStart else { return request }
+        guard let duration = durations[request.url], duration > start else { return nil }
+        let seconds = Double(request.tick) / 600
+        return Sample(url: request.url, time: start + (seconds - start).truncatingRemainder(dividingBy: duration - start),
+                      loopStart: nil)
+    }
+
+    private static func stamp(_ url: URL) -> FileStamp {
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        return FileStamp(size: values?.fileSize, modified: values?.contentModificationDate)
     }
 }
 

@@ -583,20 +583,69 @@ enum EditorOpenIntent { case warm, open }
 
     @Published private(set) var scrubPreviewFrame: UIImage?
     private(set) var scrubPreviewTime: TimeInterval?
+    /// The exact still for a seek or a released drag, at full preview size; it also acknowledges a pending edit.
     private var scrubFrameGenerator: AVAssetImageGenerator?
     private weak var scrubFramePlayerItem: AVPlayerItem?
     private var scrubFrameComposition: AVVideoComposition?
     private var scrubFrameTask: Task<Void, Never>?
     private struct ScrubRequest {
         let time: TimeInterval
-        let directionRevision: Int
         let requestedAt = ContinuousClock.now
     }
     private var pendingScrub: ScrubRequest?
     private var scrubFrameGeneration = 0
     private var interactiveScrub = false
-    private var scrubForward: Bool?
-    private var scrubReversal = 0
+    private var scrubExactShown = false
+    /// A drag's renders (KRI-1788): composition frames by index on `scrubLaneCount` lanes of their own, and the stills
+    /// they produced for the current composition, bounded by `scrubStillBudget`.
+    private struct ScrubLane { let index: Int; let token: UInt64; let task: Task<Void, Never> }
+    private struct ScrubStill { let image: UIImage; let time: TimeInterval; let cost: Int; var used: UInt64 }
+    private static let scrubLaneCount = 2
+    /// One more lane, used only during a flick and only for keyframes: they decode in one step, so it puts a frame
+    /// on screen within a render of the flick starting, while the two lanes are still busy with the slow drag.
+    private static let scrubKeyframeLane = scrubLaneCount
+    /// A generator's first render also sets up its decoder; the keyframe lane does that at the start of a drag, on the
+    /// keyframe nearest the finger, so the first flick does not pay for it.
+    private var scrubKeyframeLaneWarm = false
+    /// About 52 drag-sized frames: the path ahead of the finger, a turn's worth behind it, and slack.
+    private static let scrubStillBudget = 48 << 20
+    /// A drag also reads composition frames in order (`ScrubFrameReader`): this many ahead of the finger, then this
+    /// many behind it for a turn, in chunks of `scrubReadChunk`. A finger faster than `scrubReadMaxFramesPerSecond`
+    /// outruns the reader's pre-roll, so it is left to the lanes.
+    private static let scrubReadAhead = 24
+    private static let scrubReadBehind = 12
+    private static let scrubReadChunk = 15
+    private static let scrubReadMaxFramesPerSecond = 150.0
+    private let readsScrubFramesInOrder: Bool
+    private var scrubReader: ScrubFrameReader?
+    private struct ScrubRead {
+        let frames: Range<Int>
+        let token: UInt64
+        var next: Int
+        let task: Task<Void, Never>
+        /// When the last frame arrived, and the smoothed time between frames.
+        var delivered: ContinuousClock.Instant?
+        var frameSeconds = 0.01
+    }
+    private var scrubRead: ScrubRead?
+    private var scrubLaneGenerators: [AVAssetImageGenerator] = []
+    private var scrubLanes: [Int: ScrubLane] = [:]
+    private var scrubStills: [Int: ScrubStill] = [:]
+    private var scrubStillBytes = 0
+    private var scrubCounter: UInt64 = 0
+    private var scrubFrameDuration = CMTime(value: 1, timescale: 30)
+    private var scrubFinger = 0
+    private var scrubDirection = 1
+    private var scrubFingerSince: ContinuousClock.Instant?
+    private var scrubMotion: (time: TimeInterval, at: ContinuousClock.Instant)?
+    private var scrubLastInput: ContinuousClock.Instant?
+    /// Timeline seconds per second of the finger, smoothed; and how long one lane render takes.
+    private var scrubVelocity = 0.0
+    private var scrubRenderEstimate = 0.04
+    /// Composition frames whose source frame is a keyframe, sorted: one decode each instead of a run from the last
+    /// keyframe, so a flick aims its lanes at them (`scrubKeyframeIndices`).
+    private var scrubKeyframes: [Int] = []
+    private var scrubKeyframeTask: Task<Void, Never>?
     /// KRI-95: measures the real editor's scrub-to-visible-frame latency.
     /// `MetricsCollector.record` is a lock + array append — cheap at the rate
     /// scrub gestures actually happen — so, matching how `MediaDiagnosticView`
@@ -1987,7 +2036,7 @@ enum EditorOpenIntent { case warm, open }
         guard let pending = inPlacePreviewFrame, pending.ticket == ticket, ticket == currentPreviewWork else { return }
         if isPlaying {
             acceptInPlaceFrame(ticket, item: pending.item, composition: pending.composition)
-        } else if scrubFrameTask == nil {
+        } else if scrubFrameTask == nil, !interactiveScrub {
             // A pause won the race with the playback receipt. Publish the current paused image first.
             _ = requestScrubFrame(at: currentTime)
         }
@@ -2446,6 +2495,7 @@ enum EditorOpenIntent { case warm, open }
         operations: any EditorOperations = LocalEditorOperations(),
         initialPlaybackURL: URL? = nil,
         trustsInitialPlaybackURL: Bool = true,
+        readsScrubFramesInOrder: Bool = true,
         previewFrameRenderer: @escaping NativePreviewFrameRenderer = NativePreviewImageRequest.render
     ) {
         var initialDocument = EditorDocument(snapshot: Self.snapshotPreservingClipMetadata(draft))
@@ -2456,6 +2506,7 @@ enum EditorOpenIntent { case warm, open }
         self.document = initialDocument
         self.cleanDocument = initialDocument
         self.previewFrameRenderer = previewFrameRenderer
+        self.readsScrubFramesInOrder = readsScrubFramesInOrder
         self.operations = operations
         self.seedIsTrusted = trustsInitialPlaybackURL
         rememberClipIDs(from: draft, in: initialDocument)
@@ -2764,6 +2815,9 @@ enum EditorOpenIntent { case warm, open }
         durationLoadTask?.cancel()
         seekRecoveryTask?.cancel()
         scrubFrameTask?.cancel()
+        for lane in scrubLanes.values { lane.task.cancel() }
+        scrubRead?.task.cancel()
+        scrubReader?.cancel()
         textInteractionTask?.cancel()
         observingPlayer?.pause()
         if let timeObserver, let observingPlayer { observingPlayer.removeTimeObserver(timeObserver) }
@@ -6171,11 +6225,6 @@ enum EditorOpenIntent { case warm, open }
 
     func scrub(to time: TimeInterval) {
         invalidatePreviewResumeIntent()
-        if time != currentTime {
-            let forward = time > currentTime
-            if interactiveScrub, let scrubForward, forward != scrubForward { scrubReversal += 1 }
-            self.scrubForward = forward
-        }
         positionPreview(to: time, interactive: true)
     }
 
@@ -6211,28 +6260,51 @@ enum EditorOpenIntent { case warm, open }
 
     /// Paused composition seeks can retain a previous cut's frame. Generate
     /// the still from the same immutable composition instead; AVPlayer remains
-    /// responsible for continuous playback. Keep one render in flight and
-    /// coalesce finger events into the latest requested position.
+    /// responsible for continuous playback. A seek or a released drag keeps one
+    /// exact render in flight and coalesces into the latest position; a drag
+    /// renders on its own lanes (`followScrub`).
     private func requestScrubFrame(at time: TimeInterval, interactive: Bool = false) -> Bool {
         guard let item = player?.currentItem, let composition = item.videoComposition else { return false }
-        if scrubFramePlayerItem !== item || scrubFrameComposition !== composition || interactiveScrub != interactive {
+        if scrubFramePlayerItem !== item || scrubFrameComposition !== composition {
             cancelScrubFrames(clearImage: false)
-            let generator = AVAssetImageGenerator(asset: item.asset)
-            generator.videoComposition = composition
-            generator.requestedTimeToleranceBefore = .zero
-            generator.requestedTimeToleranceAfter = .zero
-            interactiveScrub = interactive
-            let longSide: CGFloat = interactive ? 640 : 1280
-            let shortSide: CGFloat = interactive ? 360 : 720
-            generator.maximumSize = composition.renderSize.width > composition.renderSize.height
-                ? CGSize(width: longSide, height: shortSide) : CGSize(width: shortSide, height: longSide)
-            scrubFrameGenerator = generator
             scrubFramePlayerItem = item
             scrubFrameComposition = composition
+            let step = composition.frameDuration
+            scrubFrameDuration = step.isValid && step.seconds > 0 ? step : CMTime(value: 1, timescale: 30)
+            let segments = Self.scrubSegments(of: item.asset), frameDuration = scrubFrameDuration.seconds
+            scrubKeyframeTask = Task { [weak self, weak item, weak composition] in
+                let keyframes = await Self.scrubKeyframeIndices(of: segments, frameDuration: frameDuration)
+                guard let self, !Task.isCancelled, let item, let composition,
+                      self.scrubFramePlayerItem === item, self.scrubFrameComposition === composition else { return }
+                self.scrubKeyframes = keyframes
+            }
         }
         let target = min(time, max(0, playbackDuration - 1.0 / 600))
         playbackSeekTarget = target
-        pendingScrub = ScrubRequest(time: target, directionRevision: scrubReversal)
+        if interactive {
+            if !interactiveScrub {
+                // A drag supersedes an exact still still rendering for an earlier seek.
+                cancelExactScrubFrame()
+                interactiveScrub = true
+                scrubMotion = nil
+                scrubVelocity = 0
+            }
+            followScrub(to: target, item: item, composition: composition)
+            return true
+        }
+        if interactiveScrub {
+            // Released: a lane already rendering the finger's frame finishes; the exact still follows it.
+            interactiveScrub = false
+            pruneScrubLanes(keepingOnly: scrubIndex(target))
+        }
+        // The exact still has the decoder to itself; reading resumes around it once it lands.
+        cancelScrubRead()
+        scrubFinger = scrubIndex(target)
+        scrubExactShown = false
+        pendingScrub = ScrubRequest(time: target)
+        if scrubFrameGenerator == nil {
+            scrubFrameGenerator = Self.scrubGenerator(asset: item.asset, composition: composition, longSide: 1280, shortSide: 720)
+        }
         guard scrubFrameTask == nil, let generator = scrubFrameGenerator else { return true }
         let generation = scrubFrameGeneration
         let frameTicket = currentPreviewWork
@@ -6243,26 +6315,23 @@ enum EditorOpenIntent { case warm, open }
                     guard let renderer = self?.previewFrameRenderer else { return }
                     let frame = try await renderer(generator, CMTime(seconds: request.time, preferredTimescale: 600))
                     guard !Task.isCancelled, let self, self.scrubFrameGeneration == generation else { return }
-                    // A drag can outpace every decode. Show each completed step in the current
-                    // direction, but only let the final exact seek acknowledge a pending edit.
-                    guard request.directionRevision == self.scrubReversal else { continue }
-                    if !interactive, self.pendingScrub != nil { continue }
+                    // Only the newest position may acknowledge a pending edit.
+                    if self.pendingScrub != nil { continue }
+                    self.scrubExactShown = true
                     self.scrubPreviewTime = frame.actualTime.seconds
                     self.scrubPreviewFrame = UIImage(cgImage: frame.image)
                     self.seekLatencyMeter.request(at: request.requestedAt)
                     if let elapsed = self.seekLatencyMeter.visible() {
                         self.previewInstrumentation.record(MetricEvent(name: .seekLatency, value: elapsed))
                     }
-                    if !interactive {
-                        self.acceptInPlaceFrame(frameTicket, item: item, composition: composition, isStill: true)
-                        self.prepareInteractionLayers()
-                    }
+                    self.acceptInPlaceFrame(frameTicket, item: item, composition: composition, isStill: true)
+                    self.prepareInteractionLayers()
                 } catch {
                     guard !Task.isCancelled, let self, self.scrubFrameGeneration == generation else { return }
                     #if DEBUG
                     NativePreviewDiagnostics.failure("scrub-frame-failure", error: error)
                     #endif
-                    if !interactive, self.pendingScrub == nil {
+                    if self.pendingScrub == nil {
                         if self.inPlacePreviewFrame?.ticket == frameTicket, frameTicket == self.currentPreviewWork {
                             self.failSourcePreview(error)
                         } else {
@@ -6274,20 +6343,428 @@ enum EditorOpenIntent { case warm, open }
             }
             guard let self, self.scrubFrameGeneration == generation else { return }
             self.scrubFrameTask = nil
+            // Paused on an exact still: read the frames around it while the creator is not dragging yet.
+            if self.scrubExactShown { self.planScrubRead() }
         }
         return true
     }
 
-    private func cancelScrubFrames(clearImage: Bool = true) {
+    // MARK: Drag lanes (KRI-1788)
+
+    /// A drag used to keep one exact render in flight: every shown frame trailed the finger by a whole decode, and a
+    /// reversal first finished the old direction's frame. It now renders composition frames on two lanes, aimed where
+    /// the finger will be when the render lands, and keeps what it rendered so a reversal or a return trip shows them
+    /// at once. A frame only ever moves the picture toward the finger.
+    private func followScrub(to target: TimeInterval, item: AVPlayerItem, composition: AVVideoComposition) {
+        let now = ContinuousClock.now
+        if let motion = scrubMotion {
+            let elapsed = (now - motion.at) / .seconds(1)
+            // Finger samples can arrive in bursts; measure speed over at least 4 ms.
+            if elapsed >= 0.004 {
+                let speed = (target - motion.time) / elapsed
+                let turned = (speed >= 0) != (scrubVelocity >= 0)
+                // A flick starting from a slow drag is taken at once, so the lanes lead it from its first samples.
+                let flicked = abs(speed) > 2 * abs(scrubVelocity)
+                scrubVelocity = elapsed > 0.1 || turned || flicked ? speed : (scrubVelocity + speed) / 2
+                scrubMotion = (target, now)
+            }
+        } else {
+            scrubMotion = (target, now)
+        }
+        scrubLastInput = now
+        let finger = scrubIndex(target)
+        if finger != scrubFinger {
+            scrubDirection = finger > scrubFinger ? 1 : -1
+            scrubFinger = finger
+            scrubFingerSince = now
+        }
+        if scrubLaneGenerators.isEmpty {
+            scrubLaneGenerators = (0..<Self.scrubLaneCount).map { _ in
+                Self.scrubGenerator(asset: item.asset, composition: composition, longSide: Self.scrubLaneSize.long,
+                                    shortSide: Self.scrubLaneSize.short)
+            }
+        }
+        showNearestScrubStill()
+        pruneScrubLanes()
+        planScrubRead()
+        fillScrubLanes()
+    }
+
+    private static let scrubLaneSize: (long: CGFloat, short: CGFloat) = (640, 360)
+
+    private static func scrubGenerator(asset: AVAsset, composition: AVVideoComposition,
+                                       longSide: CGFloat, shortSide: CGFloat) -> AVAssetImageGenerator {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.videoComposition = composition
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        generator.maximumSize = composition.renderSize.width > composition.renderSize.height
+            ? CGSize(width: longSide, height: shortSide) : CGSize(width: shortSide, height: longSide)
+        return generator
+    }
+
+    /// The composition frame on screen at `time`.
+    private func scrubIndex(_ time: TimeInterval) -> Int {
+        Int((max(0, time) / scrubFrameDuration.seconds + 1e-3).rounded(.down))
+    }
+
+    private var shownScrubIndex: Int? {
+        scrubPreviewFrame == nil ? nil : scrubPreviewTime.map(scrubIndex)
+    }
+
+    /// Show the finger's own frame if it is rendered; during a drag otherwise the rendered frame nearest the finger
+    /// between it and the frame on screen. After release only the finger's frame may show, and only until the exact
+    /// still lands.
+    private func showNearestScrubStill() {
+        let finger = scrubFinger, shown = shownScrubIndex
+        var best: Int?
+        if scrubStills[finger] != nil {
+            best = finger
+        } else if interactiveScrub {
+            for index in scrubStills.keys where Self.scrubFrame(index, isBetween: shown, and: finger) {
+                if best.map({ abs(index - finger) < abs($0 - finger) }) ?? true { best = index }
+            }
+        }
+        guard let best, best != shown, interactiveScrub || !scrubExactShown, var still = scrubStills[best] else { return }
+        scrubCounter += 1
+        still.used = scrubCounter
+        scrubStills[best] = still
+        scrubPreviewTime = still.time
+        scrubPreviewFrame = still.image
+        if best == finger, let since = scrubFingerSince {
+            scrubFingerSince = nil
+            seekLatencyMeter.request(at: since)
+            if let elapsed = seekLatencyMeter.visible() {
+                previewInstrumentation.record(MetricEvent(name: .seekLatency, value: elapsed))
+            }
+        }
+    }
+
+    /// Strictly closer to the finger than the frame on screen, and on the same side of the finger as it.
+    private static func scrubFrame(_ index: Int, isBetween shown: Int?, and finger: Int) -> Bool {
+        guard let shown else { return true }
+        return abs(index - finger) < abs(shown - finger) && (index - finger).signum() == (shown - finger).signum()
+    }
+
+    /// Cancel renders whose frame can no longer show: behind the finger in the direction it now moves and not between
+    /// it and the frame on screen, or so far ahead that a finger that has slowed down will not get there for a while
+    /// (a flick's lead renders once it stops).
+    private func pruneScrubLanes(keepingOnly kept: Int? = nil) {
+        let shown = shownScrubIndex
+        let reach = max(12, 3 * abs(scrubLead))
+        for (slot, lane) in scrubLanes {
+            let ahead = (lane.index - scrubFinger) * scrubDirection
+            let useful = kept.map { lane.index == $0 }
+                ?? ((ahead >= 0 && Double(ahead) <= reach) || Self.scrubFrame(lane.index, isBetween: shown, and: scrubFinger))
+            guard !useful else { continue }
+            lane.task.cancel()
+            scrubLanes[slot] = nil
+        }
+    }
+
+    private func fillScrubLanes() {
+        guard interactiveScrub else { return }
+        for slot in 0..<Self.scrubLaneCount where scrubLanes[slot] == nil {
+            guard let index = nextScrubLaneIndex() else { break }
+            startScrubLane(slot, index: index)
+        }
+        let slot = Self.scrubKeyframeLane
+        guard scrubLanes[slot] == nil,
+              let index = nextFlickKeyframe() ?? (scrubKeyframeLaneWarm ? nil : nearestScrubKeyframe()) else { return }
+        // Made the first time there is a keyframe to render, so the drag's first samples cost what they did before.
+        if scrubLaneGenerators.count == slot, let item = scrubFramePlayerItem, let composition = scrubFrameComposition {
+            scrubLaneGenerators.append(Self.scrubGenerator(asset: item.asset, composition: composition,
+                                                           longSide: Self.scrubLaneSize.long, shortSide: Self.scrubLaneSize.short))
+        }
+        guard scrubLaneGenerators.count > slot else { return }
+        startScrubLane(slot, index: index)
+    }
+
+    /// Frames per second the finger moves now (signed); 0 once it has rested for 80 ms.
+    private var scrubFramesPerSecond: Double {
+        let moving = scrubLastInput.map { ContinuousClock.now - $0 < .milliseconds(80) } ?? false
+        return moving ? scrubVelocity / scrubFrameDuration.seconds : 0
+    }
+
+    /// How many frames the finger moves while one render runs. A flick crosses 400 frames a second, so a render lands
+    /// about 25 frames on.
+    private var scrubLead: Double { min(45, max(-45, scrubFramesPerSecond * scrubRenderEstimate)) }
+
+    /// Where the finger will be when a render started now lands; else the finger's own frame (it may stop there);
+    /// else further along its path, spaced so the lanes together keep up with it. A finger at rest needs only its own.
+    private func nextScrubLaneIndex() -> Int? {
+        let last = scrubIndex(max(0, playbackDuration - 1.0 / 600))
+        let framesPerSecond = scrubFramesPerSecond
+        let lead = scrubLead
+        var candidates = [scrubFinger]
+        if abs(lead) >= 0.5 {
+            let direction = lead < 0 ? -1 : 1
+            let stride = max(1, Int((abs(lead) / Double(Self.scrubLaneCount)).rounded(.up)))
+            let first = scrubFinger + Int(lead.rounded())
+            candidates = [first, scrubFinger] + (1...Self.scrubLaneCount).map { first + $0 * stride * direction }
+            // Too fast for in-order reads: a keyframe the finger reaches soon after a render lands costs one decode
+            // instead of a run from the last keyframe, so it comes first.
+            if abs(framesPerSecond) > Self.scrubReadMaxFramesPerSecond,
+               let keyframe = nextScrubKeyframe(from: scrubFinger + Int((lead / 2).rounded()),
+                                                through: scrubFinger + Int((lead + framesPerSecond * 0.1).rounded()),
+                                                direction: direction) {
+                candidates.insert(keyframe, at: 0)
+            }
+        }
+        return candidates.lazy.map { min(last, max(0, $0)) }.first { index in
+            scrubStills[index] == nil && !scrubLanes.values.contains { $0.index == index } && !scrubReadIsDelivering(index)
+        }
+    }
+
+    /// During a flick: the first keyframe the finger reaches after a one-step render lands, within the next 0.1 s.
+    private func nextFlickKeyframe() -> Int? {
+        let framesPerSecond = scrubFramesPerSecond
+        guard abs(framesPerSecond) > Self.scrubReadMaxFramesPerSecond else { return nil }
+        return nextScrubKeyframe(from: scrubFinger + Int((framesPerSecond * 0.03).rounded()),
+                                 through: scrubFinger + Int((framesPerSecond * 0.13).rounded()),
+                                 direction: framesPerSecond < 0 ? -1 : 1)
+    }
+
+    private func nearestScrubKeyframe() -> Int? {
+        guard let nearest = scrubKeyframes.min(by: { abs($0 - scrubFinger) < abs($1 - scrubFinger) }),
+              scrubStills[nearest] == nil, !scrubLanes.values.contains(where: { $0.index == nearest }) else { return nil }
+        return nearest
+    }
+
+    /// The first keyframe from `start` through `end` in `direction`, not yet rendered or on a lane.
+    private func nextScrubKeyframe(from start: Int, through end: Int, direction: Int) -> Int? {
+        guard !scrubKeyframes.isEmpty else { return nil }
+        let low = min(start, end), high = max(start, end)
+        var position = scrubKeyframes.firstIndex { $0 >= low } ?? scrubKeyframes.count
+        var found: [Int] = []
+        while position < scrubKeyframes.count, scrubKeyframes[position] <= high {
+            found.append(scrubKeyframes[position])
+            position += 1
+        }
+        if direction < 0 { found.reverse() }
+        return found.first { index in
+            scrubStills[index] == nil && !scrubLanes.values.contains { $0.index == index } && !scrubReadIsDelivering(index)
+        }
+    }
+
+    /// One video segment of the edit: a span of a source file placed on the composition's timeline, in seconds.
+    private struct ScrubSegment: Sendable {
+        let url: URL
+        let trackID: CMPersistentTrackID
+        let sourceStart: Double
+        let sourceEnd: Double
+        let targetStart: Double
+        let targetDuration: Double
+    }
+
+    private static func scrubSegments(of asset: AVAsset) -> [ScrubSegment] {
+        guard let edit = asset as? AVComposition else { return [] }
+        return edit.tracks(withMediaType: .video).flatMap { track in
+            track.segments.compactMap { segment -> ScrubSegment? in
+                guard !segment.isEmpty, let url = segment.sourceURL else { return nil }
+                let source = segment.timeMapping.source, target = segment.timeMapping.target
+                return ScrubSegment(url: url, trackID: segment.sourceTrackID, sourceStart: source.start.seconds,
+                                    sourceEnd: source.end.seconds, targetStart: target.start.seconds,
+                                    targetDuration: target.duration.seconds)
+            }
+        }
+    }
+
+    /// Composition frames whose source frame is a full keyframe, from the edit's segments and each source's samples.
+    nonisolated private static func scrubKeyframeIndices(of segments: [ScrubSegment], frameDuration: Double) async -> [Int] {
+        guard frameDuration > 0 else { return [] }
+        var indices = Set<Int>()
+        var sources: [URL: [AVAssetTrack]] = [:]
+        for segment in segments where segment.sourceEnd > segment.sourceStart {
+            guard !Task.isCancelled else { return [] }
+            let tracks: [AVAssetTrack]
+            if let known = sources[segment.url] {
+                tracks = known
+            } else {
+                tracks = (try? await AVURLAsset(url: segment.url).loadTracks(withMediaType: .video)) ?? []
+                sources[segment.url] = tracks
+            }
+            let start = CMTime(seconds: segment.sourceStart, preferredTimescale: 600_000)
+            let end = CMTime(seconds: segment.sourceEnd, preferredTimescale: 600_000)
+            guard let sourceTrack = tracks.first(where: { $0.trackID == segment.trackID }) ?? tracks.first,
+                  let cursor = sourceTrack.makeSampleCursor(presentationTimeStamp: start) else { continue }
+            let ratio = segment.targetDuration / (segment.sourceEnd - segment.sourceStart)
+            var steps = 0
+            repeat {
+                let stamp = cursor.presentationTimeStamp
+                if stamp >= start, stamp < end, cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue {
+                    let time = segment.targetStart + (stamp.seconds - segment.sourceStart) * ratio
+                    indices.insert(Int((time / frameDuration - 1e-3).rounded(.up)))
+                }
+                steps += 1
+            } while cursor.presentationTimeStamp < end && steps < 20_000 && cursor.stepInPresentationOrder(byCount: 1) == 1
+        }
+        return indices.sorted()
+    }
+
+    private func startScrubLane(_ slot: Int, index: Int) {
+        let generator = scrubLaneGenerators[slot]
+        let renderer = previewFrameRenderer
+        let time = CMTimeMultiply(scrubFrameDuration, multiplier: Int32(clamping: index))
+        let gridTime = time.seconds
+        scrubCounter += 1
+        let token = scrubCounter
+        let started = ContinuousClock.now
+        let task = Task { @MainActor [weak self, generator] in
+            var rendered: NativePreviewFrame?
+            do {
+                rendered = try await renderer(generator, time)
+            } catch {
+                #if DEBUG
+                if !(error is CancellationError) { NativePreviewDiagnostics.failure("scrub-lane-failure", error: error) }
+                #endif
+            }
+            guard let self, self.scrubLanes[slot]?.token == token else { return }
+            self.scrubLanes[slot] = nil
+            // A failed frame is not retried from here; the next finger sample asks again.
+            guard let rendered, !Task.isCancelled else { return }
+            let elapsed = (ContinuousClock.now - started) / .seconds(1)
+            // Keyframes decode in one step, so they would understate what the lanes' frames cost.
+            if slot == Self.scrubKeyframeLane {
+                self.scrubKeyframeLaneWarm = true
+            } else {
+                self.scrubRenderEstimate = min(0.25, max(0.008, self.scrubRenderEstimate * 0.7 + elapsed * 0.3))
+            }
+            self.keepScrubStill(rendered.image, time: gridTime, index: index)
+            self.showNearestScrubStill()
+            self.fillScrubLanes()
+        }
+        scrubLanes[slot] = ScrubLane(index: index, token: token, task: task)
+    }
+
+    /// Stills farthest from the finger go first once the budget is spent; the frame on screen stays.
+    private func keepScrubStill(_ image: CGImage, time: TimeInterval, index: Int) {
+        let cost = image.bytesPerRow * image.height
+        scrubCounter += 1
+        scrubStillBytes += cost - (scrubStills[index]?.cost ?? 0)
+        scrubStills[index] = ScrubStill(image: UIImage(cgImage: image), time: time, cost: cost, used: scrubCounter)
+        let shown = shownScrubIndex
+        while scrubStillBytes > Self.scrubStillBudget,
+              let farthest = scrubStills.keys.filter({ $0 != shown }).max(by: { abs($0 - scrubFinger) < abs($1 - scrubFinger) }) {
+            scrubStillBytes -= scrubStills.removeValue(forKey: farthest)?.cost ?? 0
+        }
+    }
+
+    // MARK: In-order reads (KRI-1788)
+
+    /// Keeps the frames ahead of the finger read in order, then a few behind it so a turn finds them; while paused,
+    /// the same around the paused frame. A read that still has frames to deliver in that reach is left to finish.
+    private func planScrubRead() {
+        guard readsScrubFramesInOrder, scrubFrameTask == nil || interactiveScrub,
+              let item = scrubFramePlayerItem, let composition = scrubFrameComposition else { return }
+        let moving = scrubLastInput.map { ContinuousClock.now - $0 < .milliseconds(80) } ?? false
+        let speed = interactiveScrub && moving ? abs(scrubVelocity) / scrubFrameDuration.seconds : 0
+        guard speed <= Self.scrubReadMaxFramesPerSecond else { return }
+        if scrubReader == nil {
+            scrubReader = ScrubFrameReader(asset: item.asset, composition: composition, frameDuration: scrubFrameDuration,
+                maximumSize: composition.renderSize.width > composition.renderSize.height
+                    ? CGSize(width: Self.scrubLaneSize.long, height: Self.scrubLaneSize.short)
+                    : CGSize(width: Self.scrubLaneSize.short, height: Self.scrubLaneSize.long))
+        }
+        guard let reader = scrubReader else { return }
+        let last = scrubIndex(max(0, playbackDuration - 1.0 / 600))
+        let direction = scrubDirection
+        func reach(_ way: Int, _ count: Int) -> [Int] {
+            (1...count).map { scrubFinger + $0 * way }.filter { $0 >= 0 && $0 <= last }
+        }
+        let ahead = [scrubFinger] + reach(direction, Self.scrubReadAhead)
+        let behind = reach(-direction, Self.scrubReadBehind)
+        let gap: (index: Int, way: Int)
+        let needed: [Int]
+        if let index = ahead.first(where: { scrubStills[$0] == nil }) {
+            gap = (index, direction)
+            needed = ahead
+        } else if let index = behind.first(where: { scrubStills[$0] == nil }) {
+            gap = (index, -direction)
+            needed = behind
+        } else {
+            return
+        }
+        // After a turn, a read for the old direction gives way to the new one.
+        if let read = scrubRead, (read.next..<read.frames.upperBound).contains(where: needed.contains) { return }
+        let frames = gap.way > 0 ? gap.index..<min(last + 1, gap.index + Self.scrubReadChunk)
+            : max(0, gap.index + 1 - Self.scrubReadChunk)..<(gap.index + 1)
+        startScrubRead(frames, reader: reader)
+    }
+
+    private func startScrubRead(_ frames: Range<Int>, reader: ScrubFrameReader) {
+        scrubRead?.task.cancel()
+        scrubCounter += 1
+        let token = scrubCounter
+        let step = scrubFrameDuration
+        let task = Task { @MainActor [weak self] in
+            await reader.read(frames) { index, image in
+                guard let self, self.scrubRead?.token == token else { return }
+                let now = ContinuousClock.now
+                if let read = self.scrubRead, let delivered = read.delivered {
+                    let gap = (now - delivered) / .seconds(1)
+                    self.scrubRead?.frameSeconds = read.frameSeconds * 0.7 + gap * 0.3
+                }
+                self.scrubRead?.delivered = now
+                self.scrubRead?.next = index + 1
+                if self.scrubStills[index] == nil {
+                    self.keepScrubStill(image, time: CMTimeMultiply(step, multiplier: Int32(clamping: index)).seconds, index: index)
+                }
+                self.showNearestScrubStill()
+            }
+            // Deliveries are queued on the main thread behind the read's end; let them land first.
+            await Task.yield()
+            guard let self, self.scrubRead?.token == token else { return }
+            self.scrubRead = nil
+            self.planScrubRead()
+            self.fillScrubLanes()
+        }
+        scrubRead = ScrubRead(frames: frames, token: token, next: frames.lowerBound, task: task)
+    }
+
+    /// A read that is delivering decodes its next frames in a few milliseconds each; a lane would duplicate them. A lane
+    /// gives way only while the read is still delivering and reaches `index` before a lane render would: on a busy
+    /// device the read slows down, and lanes skipping its frames would leave the preview without a new frame.
+    private func scrubReadIsDelivering(_ index: Int) -> Bool {
+        guard let read = scrubRead, let delivered = read.delivered,
+              (read.next..<read.frames.upperBound).contains(index) else { return false }
+        let quiet = (ContinuousClock.now - delivered) / .seconds(1)
+        let due = Double(index - read.next + 1) * read.frameSeconds
+        return quiet < max(0.02, 3 * read.frameSeconds) && quiet + due < scrubRenderEstimate
+    }
+
+    private func cancelScrubRead() {
+        scrubRead?.task.cancel()
+        scrubRead = nil
+    }
+
+    private func cancelExactScrubFrame() {
         playbackHandoffInFlight = false
-        interactiveScrub = false
         scrubFrameGeneration += 1
         scrubFrameTask?.cancel()
         scrubFrameTask = nil
+        pendingScrub = nil
+    }
+
+    private func cancelScrubFrames(clearImage: Bool = true) {
+        cancelExactScrubFrame()
+        interactiveScrub = false
         scrubFrameGenerator = nil
         scrubFramePlayerItem = nil
         scrubFrameComposition = nil
-        pendingScrub = nil
+        scrubKeyframeTask?.cancel()
+        scrubKeyframeTask = nil
+        scrubKeyframes = []
+        for lane in scrubLanes.values { lane.task.cancel() }
+        scrubLanes = [:]
+        scrubLaneGenerators = []
+        scrubKeyframeLaneWarm = false
+        cancelScrubRead()
+        scrubReader = nil
+        scrubStills = [:]
+        scrubStillBytes = 0
+        scrubMotion = nil
+        scrubFingerSince = nil
         if clearImage {
             scrubPreviewFrame = nil
             scrubPreviewTime = nil
@@ -6695,8 +7172,12 @@ enum EditorOpenIntent { case warm, open }
     func timelineContent(items: [NativeEditorTimelineItem]) -> NativeTimelineContent {
         let live = sourcePreview.flatMap { player?.currentItem === $0.preview.playerItem ? $0.exportSnapshot() : nil }
         let rendered = finishedRenderIsCurrent ? (playableDeviceOutputURL ?? finishedRenderURL) : nil
-        return NativeTimelineContent(session: self, snapshot: live, rendered: rendered,
-                                     sources: resolvedSources ?? [:], items: items)
+        let content = NativeTimelineContent(session: self, snapshot: live, rendered: rendered,
+                                            sources: resolvedSources ?? [:], items: items)
+        // A file rewritten in place must not keep showing its old tiles (KRI-1788).
+        let changed = KriaSourceFilmstripLoader.shared.store.forgetChanged(content.pictures.values.joined().map(\.url))
+        if !changed.isEmpty { Task { await KriaSourceFilmstripLoader.shared.forget(changed) } }
+        return content
     }
 
     func clipOrderThumbnail(id: String) async -> UIImage? {
