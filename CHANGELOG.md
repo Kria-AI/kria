@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.195.0] - 2026-12-12
+
+### Changed
+- fix(ios): open Intro Styles on its looks, fetched and drawn before the tap (KRI-1787) (#2737) <!-- release-pr: 2737 -->
+
 ## [0.91.194.0] - 2026-12-12
 
 ### Changed
