@@ -147,8 +147,9 @@ from app.kria.narration_notes import (
 from app.kria.order_replacement import OrderReplacementProof
 from app.kria.paid_call_scope import paid_call_request_id
 from app.kria.photo_placement import (
-    photo_placement_of,
+    overlay_photo_ids,
     requirement_photo_placement,
+    resolve_photo_uses,
 )
 from app.kria.removed_messages import is_removed, removed_turn_ids
 from app.kria.reply_language import (
@@ -381,8 +382,6 @@ def _held_visual_pool(
 
     if strategy.get("edit_format") != "montage" or strategy.get("audio_strategy") == "voiceover":
         return None
-    if photo_placement_of(brief) == "overlay":
-        return ()
     photos = [
         media.media_id
         for media in getattr(manifest, "media", None) or ()
@@ -391,7 +390,9 @@ def _held_visual_pool(
     kept = turn_visuals(
         ((media_id, PHOTO_KIND) for media_id in photos), strategy=strategy, brief=brief
     )
-    return tuple(media_id for media_id in photos if media_id in kept)
+    # A photo placed on top is a card over the video: it takes no seconds off the total.
+    on_top = set(overlay_photo_ids(resolve_photo_uses(brief, photos)))
+    return tuple(media_id for media_id in photos if media_id in kept and media_id not in on_top)
 
 
 def _attached_visual_ids(manifest: Any) -> tuple[str, ...]:
