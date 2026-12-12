@@ -150,7 +150,7 @@ enum ChatTimeline {
         let photoRowIDs = Set(photos.map(\.rowID))
         for upload in uploads where !attachedRecordIDs.contains(upload.id) && !photoRowIDs.contains("upload-\(upload.id.uuidString)") {
             entries.append(ChatTimelineEntry(id: "upload-\(upload.id.uuidString)", sequence: upload.afterSequence,
-                position: 2 + upload.localOrder, content: .pendingUpload(upload.id)))
+                position: 2 + upload.localOrder, content: .pendingUpload(upload.id), orderKeys: [upload.id.uuidString]))
         }
         for photo in photos {
             entries.append(ChatTimelineEntry(id: photo.rowID, sequence: photo.afterSequence,
@@ -255,7 +255,7 @@ struct ChatTimelineRow: Identifiable {
                     rows.append(Self(id: index == 0 ? entry.id : "\(entry.id)#\(index)", entry: entry, mediaIndex: index,
                                      joinsMediaAbove: rows.last?.isFile == true))
                 }
-            case .photo:
+            case .photo, .pendingUpload:
                 rows.append(Self(id: entry.id, entry: entry, mediaIndex: nil, joinsMediaAbove: rows.last?.isFile == true))
             default:
                 rows.append(Self(id: entry.id, entry: entry, mediaIndex: nil, joinsMediaAbove: false))
@@ -267,13 +267,15 @@ struct ChatTimelineRow: Identifiable {
     /// A row that is one file of the strip: a received file or a montage photo.
     var isFile: Bool {
         if mediaIndex != nil { return true }
-        if case .photo = entry.content { return true }
-        return false
+        switch entry.content {
+        case .photo, .pendingUpload: return true
+        default: return false
+        }
     }
 
     private var orderKeys: [String] {
         switch entry.content {
-        case .photo: return entry.orderKeys
+        case .photo, .pendingUpload: return entry.orderKeys
         case .media(let event):
             guard let index = mediaIndex else { return [] }
             let media = CreationAttachedMedia.parse(event.payload ?? [:])

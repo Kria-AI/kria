@@ -604,6 +604,11 @@ private struct CreationWorkspaceView: View {
     @State private var photoPool: [CreationVisual] = []
     /// A photo registered or left since the pool was last read: its row stays until the next read says otherwise.
     @State private var photoPoolStale = true
+    /// Bumped when something that decides which photos exist changed, so the pool is read again.
+    @State private var photoPoolReload = 0
+    /// The coordinator's picked order and photo places, mirrored like its records so a write redraws the transcript.
+    @State private var pickedOrderByProject: [String: [String]] = [:]
+    @State private var photoAnchorsByProject: [String: [String: MontagePhotoAnchor]] = [:]
     @State private var afterSequence = -1
     @State private var threadRevision: Int
     @State private var projectionOrder = ThreadProjectionOrder()
@@ -2170,7 +2175,7 @@ private struct CreationWorkspaceView: View {
 
     /// The picked order of this montage's photos and videos; empty for every other edit.
     private var montagePickedOrder: [String] {
-        selectedFormat == .montage ? model.uploads.montageFootageOrder[project.id.uuidString] ?? [] : []
+        selectedFormat == .montage ? pickedOrderByProject[project.id.uuidString] ?? [] : []
     }
 
     /// A photo chosen for this montage keeps the place its upload row had. The record carries the pool asset's id from
@@ -2189,7 +2194,7 @@ private struct CreationWorkspaceView: View {
 
     private var chatPhotoEntries: [ChatPhotoEntry] {
         guard showsMontagePhotos else { return [] }
-        let anchors = model.uploads.montagePhotoAnchors[project.id.uuidString] ?? [:]
+        let anchors = photoAnchorsByProject[project.id.uuidString] ?? [:]
         let order = Set(montagePickedOrder)
         let pool = Dictionary(photoPool.filter(\.isChosenPhoto).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return anchors.compactMap { assetID, anchor -> ChatPhotoEntry? in
@@ -2211,7 +2216,8 @@ private struct CreationWorkspaceView: View {
             if let loaded = try? await model.api.visuals(itemID: itemID) {
                 photoPool = loaded.assets
                 photoPoolStale = false
-                for asset in loaded.assets where asset.isChosenPhoto && model.uploads.montagePhotoAnchors[project.id.uuidString]?[asset.id] == nil {
+                for asset in loaded.assets where asset.isChosenPhoto && photoAnchorsByProject[project.id.uuidString]?[asset.id] == nil
+                    && model.uploads.montagePhotoAnchors[project.id.uuidString]?[asset.id] == nil {
                     nextLocalOrder += 1
                     model.uploads.rememberMontagePhotoAnchor(
                         MontagePhotoAnchor(rowID: "photo-\(asset.id)", afterSequence: afterSequence, localOrder: nextLocalOrder),
@@ -2271,6 +2277,7 @@ private struct CreationWorkspaceView: View {
         guard let itemID = fullThread?.activePlanItemID else { return }
         mediaRemovalError = nil
         photoPool.removeAll { $0.id == assetID }
+        model.uploads.forgetMontagePhoto(assetID: assetID, projectID: project.id)
         Task {
             do { try await model.api.removeVisual(itemID: itemID, assetID: assetID) }
             catch { mediaRemovalError = String(localized: "Couldn’t remove this photo. \(error.localizedDescription)") }
@@ -2515,7 +2522,9 @@ private struct CreationWorkspaceView: View {
                 dictationController = DictationController.make(api: model.api)
             }
         }
-        .onReceive(model.uploads.$records) { uploadRecords = $0; photoPoolStale = true; rememberUploadAnchors() }
+        .onReceive(model.uploads.$records) { uploadRecords = $0; photoPoolStale = true; photoPoolReload += 1; rememberUploadAnchors() }
+        .onReceive(model.uploads.$montageFootageOrder) { pickedOrderByProject = $0 }
+        .onReceive(model.uploads.$montagePhotoAnchors) { photoAnchorsByProject = $0 }
         .onReceive(model.uploads.$inFlight) { uploadInFlight = $0; rememberUploadAnchors() }
         .onReceive(model.uploads.$photoSelections) { photoSelections = $0; rememberUploadAnchors() }
         .onReceive(model.uploads.$failures) { uploadFailures = $0 }
@@ -2532,7 +2541,7 @@ private struct CreationWorkspaceView: View {
         .task(id: "\(latestClipQuestionID ?? "")|\(fullThread?.activePlanItemID ?? "")") {
             await loadClipPoolVisuals()
         }
-        .task(id: "\(showsMontagePhotos)|\(fullThread?.activePlanItemID ?? "")|\(uploadRecords.count)|\(showsAttachments)|\(threadRevision)") {
+        .task(id: "\(showsMontagePhotos)|\(fullThread?.activePlanItemID ?? "")|\(photoPoolReload)|\(showsAttachments)|\(threadRevision)") {
             await loadPhotoPool()
         }
         .task(id: latestReceiptEventID) {

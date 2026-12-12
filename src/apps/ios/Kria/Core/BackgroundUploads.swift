@@ -1597,8 +1597,29 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// waits for it. Persisted, so a relaunch keeps waiting.
     func holdUntilReady(recordID: UUID) { setReadyHold(recordID, true) }
 
-    /// A registered visual whose record stays only so Send waits for the server's analysis. Its row is the pool asset's now.
-    func isAwaitingReady(_ recordID: UUID) -> Bool { readyHolds.contains(recordID.uuidString) }
+    /// A registered montage photo whose record stays only so Send waits for the server's analysis. Its row is the pool
+    /// asset's now. A held record that is not registered (still uploading) or failed keeps its own row and Retry.
+    func isAwaitingReady(_ record: UploadRecoveryRecord) -> Bool {
+        guard readyHolds.contains(record.id.uuidString), record.uploadFailed != true,
+              let assetID = record.visualReservationID else { return false }
+        return montageFootageOrder[record.projectID.uuidString]?.contains(assetID) == true
+    }
+
+    /// The creator took a montage photo out: its place in the order and in the chat goes with it.
+    func forgetMontagePhoto(assetID: String, projectID: UUID) {
+        let project = projectID.uuidString
+        if var order = montageFootageOrder[project], order.contains(assetID) {
+            order.removeAll { $0 == assetID }
+            montageFootageOrder[project] = order
+            UserDefaults.standard.set(montageFootageOrder, forKey: defaultsKey + ".montage-footage-order")
+        }
+        if montagePhotoAnchors[project]?[assetID] != nil {
+            montagePhotoAnchors[project]?[assetID] = nil
+            if let data = try? JSONEncoder().encode(montagePhotoAnchors) {
+                UserDefaults.standard.set(data, forKey: defaultsKey + ".montage-photo-anchors")
+            }
+        }
+    }
 
     private var readyHoldKey: String { "\(defaultsKey).ready-hold" }
     private var readyHolds: Set<String> { Set(UserDefaults.standard.stringArray(forKey: readyHoldKey) ?? []) }
@@ -2193,6 +2214,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     private func remove(_ id: UUID, deleteLocalFile: Bool) {
         guard let record = records.first(where: { $0.id == id }) else { return }
         records.removeAll { $0.id == id }
+        setReadyHold(id, false)
         progress[id] = nil
         drawnPreviewIDs.remove(id)
         // An attach/PUT failure keyed to this record's own id (KRI-194) must not outlive the

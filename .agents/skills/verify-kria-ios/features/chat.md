@@ -22,3 +22,11 @@ both runtime versions. Read its result bundle and screenshots.
 The fixture account replaces API responses and model calls. It cannot prove
 that a real provider follows the request. Repeat the original prompt on the
 named release candidate and inspect its exported picture, text and sound.
+
+## Montage photos in the chat
+
+A montage that allows photos shows each picked photo in the chat from the moment it is chosen
+(local picture, then the server's thumbnail), in the order it was picked among the videos, and the
+composer's Send waits until every photo is ready or failed. A failed photo shows Retry.
+`AttachmentFlowUITests/testMixedMontageFootageConfirmsOnceAndKeepsSuccessfulPicksInOrder` runs the
+pick; the analysing and failed states come from the fixture's visual statuses.
