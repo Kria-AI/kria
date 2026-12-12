@@ -90,6 +90,7 @@ from tests.kria.test_runtime_postgres_integration import (
     _seed_runtime_project,
     _submit,
 )
+from tests.research_grounding import evidence_from_response
 
 T06 = json.loads(
     (
@@ -237,7 +238,7 @@ INSTITUTIONAL = [
         "Troy Museum",
     ),
 ]
-BLOG_ONLY = [("Troy is over 5,000 years old.", BLOG, "Troy travel blog")]
+NO_CITED_FACTS: list[tuple[str, str, str]] = []
 
 
 class _Recorded(ModelClient):
@@ -279,7 +280,7 @@ class _Recorded(ModelClient):
 
                 raise ProviderOutcomeUnknownError("grounded search timed out")
             try:
-                evidence = researched_text.evidence_from_response(_grounding(self.grounding))
+                evidence = evidence_from_response(_grounding(self.grounding))
                 raw = evidence.model_dump_json()
             except researched_text.ResearchUnavailable as exc:
                 raw = json.dumps({"unavailable": str(exc)})
@@ -372,7 +373,7 @@ _LAST_CLIENT: dict[str, _Recorded] = {}
 def _record(monkeypatch, grounding, **behaviour) -> dict[str, int]:  # noqa: ANN001, ANN003
     calls = {"search": 0, "copy": 0, "review": 0, "composer": 0}
     client = _Recorded(calls, grounding, **behaviour)
-    monkeypatch.setattr(researched_text, "GroundedGeminiClient", lambda: client)
+    monkeypatch.setattr(researched_text, "ResearchSearchClient", lambda: client)
     monkeypatch.setattr(researched_text, "default_client", lambda: client)
     monkeypatch.setattr(text_lane, "default_client", lambda: client)
     _LAST_CLIENT["client"] = client
@@ -847,7 +848,7 @@ async def test_unproven_research_still_holds_a_researched_animation_ask(
 ) -> None:
     """The fix never weakens research: with no institutional source there is no proof, so the
     precise limit and the choice come first, animation ask or not."""
-    _record(monkeypatch, BLOG_ONLY)
+    _record(monkeypatch, NO_CITED_FACTS)
     result, accepted, thread_id = await _turn(
         monkeypatch,
         updates=_assos_live_updates(),
@@ -953,8 +954,8 @@ def test_a_truncated_model_answer_is_never_filed_as_a_source_limit() -> None:
 
 
 @pytest.mark.asyncio
-async def test_no_institutional_source_is_a_precise_limit_before_approval(monkeypatch) -> None:
-    calls = _record(monkeypatch, BLOG_ONLY)
+async def test_no_cited_source_is_a_precise_limit_before_approval(monkeypatch) -> None:
+    calls = _record(monkeypatch, NO_CITED_FACTS)
     result, accepted, thread_id = await _turn(monkeypatch)
 
     # F3: no ready card; the reason and the choice come first.
@@ -963,14 +964,14 @@ async def test_no_institutional_source_is_a_precise_limit_before_approval(monkey
     reply = _reply(thread_id)
     content = str(reply.content)
     assert "Sources could not be confirmed before approval" in content
-    assert "institutional" in content
+    assert "no usable cited facts" in content
     assert content.endswith(
         "Should I make it without these, or do you want to change your request?"
     )
     question = (reply.payload or {}).get("choice_question") or {}
     assert {option["key"] for option in question.get("options", [])} >= {"simpler_version"}
     assert (calls["copy"], calls["review"]) == (0, 0)
-    _REPORT["no_institutional_source"] = {"verdict": "pass", "reply": content, "calls": calls}
+    _REPORT["no_cited_source"] = {"verdict": "pass", "reply": content, "calls": calls}
 
 
 @pytest.mark.asyncio
@@ -1170,6 +1171,44 @@ async def test_a_deferred_turn_drafts_exactly_what_the_background_task_researche
     assert binding.prepared_research["status"] == "ready"
     assert "Sourced on-screen explanations" in str(_reply(thread_id).content)
     _REPORT["deferred_then_continued"] = {"verdict": "pass", "calls": calls}
+
+
+@pytest.mark.asyncio
+async def test_the_inline_search_and_the_background_search_pay_under_different_ledger_keys(
+    monkeypatch,
+) -> None:
+    """The turn's inline run and the task it defers to research one basis. A key that named
+    only the basis made the task's search a duplicate of one the ledger had already counted:
+    refused in milliseconds as "already settled", reported as "not finished", never cached
+    (prod 2026-12-12, nova.research.public_facts 20 ms terminal_unknown)."""
+    from app.agents.model_registry import SOL  # noqa: PLC0415
+    from app.kria import research_preview  # noqa: PLC0415
+    from app.services.ai_cost_control import logical_call_id  # noqa: PLC0415
+
+    contexts: list = []
+    real_run = researched_text.GroundedResearchAgent.run
+
+    def spy(self, input, *, ctx=None):  # noqa: A002, ANN001
+        contexts.append(ctx)
+        return real_run(self, input, ctx=ctx)
+
+    monkeypatch.setattr(researched_text.GroundedResearchAgent, "run", spy)
+    _record(monkeypatch, INSTITUTIONAL, search_failures=1)
+    tasks = _defer_to_background(monkeypatch)
+    monkeypatch.setattr(research_preview, "INLINE_MIN_S", 100.0)
+    first, _accepted, _thread_id = await _turn(monkeypatch)
+    assert first["status"] == "continued", first
+
+    assert research_preview.run_task_body(tasks[0]["args"][0]) == "ready"
+
+    assert len(contexts) == 2
+    keys = {
+        logical_call_id(
+            feature="nova.research.public_facts", model=SOL, prompt="p", ctx=ctx, attempt=1
+        )
+        for ctx in contexts
+    }
+    assert len(keys) == 2
 
 
 @pytest.mark.asyncio
