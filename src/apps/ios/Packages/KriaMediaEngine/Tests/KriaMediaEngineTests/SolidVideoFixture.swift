@@ -4,10 +4,11 @@ import XCTest
 
 /// A solid-colour H.264 clip with a quiet AAC tone, written and muxed the way `TalkingHeadCutawayCompositionTests` does.
 /// `videoStartOffset` muxes the video track later than the audio (a leading empty edit), the shape of
-/// an original whose picture starts ~21 ms after its sound (KRI-811).
+/// an original whose picture starts ~21 ms after its sound (KRI-811). `preferredTransform` stores the picture turned.
 enum SolidVideoFixture {
     @MainActor static func make(directory: URL, name: String, color: CGColor, seconds: Double, size: (Int, Int) = (96, 160), fps: Int32 = 30, videoStartOffset: Double = 0,
-                                frameColor: ((Int) -> CGColor)? = nil, audioFrequency: Double = 440, framePaint: ((CGContext, Int) -> Void)? = nil) async throws -> URL {
+                                frameColor: ((Int) -> CGColor)? = nil, audioFrequency: Double = 440, framePaint: ((CGContext, Int) -> Void)? = nil,
+                                preferredTransform: CGAffineTransform = .identity) async throws -> URL {
         let (width, height) = size
         let (w, h) = (width, height)
         let videoURL = directory.appendingPathComponent("\(name)-video.mp4")
@@ -50,6 +51,8 @@ enum SolidVideoFixture {
             let destination = try XCTUnwrap(composition.addMutableTrack(withMediaType: kind, preferredTrackID: kCMPersistentTrackID_Invalid))
             let at = kind == .video ? CMTime(seconds: videoStartOffset, preferredTimescale: 1_000_000) : .zero
             try destination.insertTimeRange(try await track.load(.timeRange), of: track, at: at)
+            // A phone portrait clip is stored sideways with a rotating track transform (KRI-1789).
+            if kind == .video { destination.preferredTransform = preferredTransform }
         }
         let output = directory.appendingPathComponent("\(name).mov")
         let exporter = try XCTUnwrap(AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough))

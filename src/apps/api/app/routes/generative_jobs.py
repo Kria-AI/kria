@@ -8559,10 +8559,15 @@ def _device_clamped_editor_capabilities(job: Job, variant: dict) -> dict:
             background_music=_phone_talking_music_available(
                 variant, subtitled_lanes=subtitled_lanes
             ),
+            # KRI-1789: an authored timeline compiles a clip's crop too
+            # (`compile_phone_authored_timeline`), and `_ensure_source_crop_capability` already
+            # opened it there; without this the clamp re-closed Crop on authored Talk to Camera
+            # and Montage edits.
             source_crop=(
                 "sourceCrop" in settings.phone_render_verified_features
                 and (
                     variant.get("resolved_archetype") == "guided_story"
+                    or variant.get("editor_timeline_mode") == "authored"
                     or _phone_voiceover_crop_edits_enabled(job, variant)
                 )
             ),

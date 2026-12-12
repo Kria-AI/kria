@@ -601,7 +601,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "select selectClip selectSplitPanel cycleSelection "
         "selectedObject inspectorSelection inspectorRoute previewSelectionBounds timelineTime "
         "timelineX "
-        "beginTransaction endTransaction beginEditTransaction endEditTransaction "
+        "beginTransaction endTransaction cancelTransaction beginEditTransaction endEditTransaction "
         "beginDirectManipulation endDirectManipulation transactDocument markDirty isDirty "
         "cancelTimingGesture setTimelinePinching",
         reason="Playback, selection and the undo transaction brackets are not creative edits.",
