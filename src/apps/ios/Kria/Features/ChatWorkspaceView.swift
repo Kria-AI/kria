@@ -1594,42 +1594,77 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    @ViewBuilder private var conversationContent: some View {
-        // The video type leads the transcript while footage is being chosen, so the timeline reads in order.
-        if workspaceStage == .footage, let selectedFormat {
+    /// How many of the newest timeline rows the chat draws eagerly (`ChatConversationScroll`, KRI-1780): enough for
+    /// the open card, the creator's message and Kria's reply around it. Older rows stay lazy.
+    static let latestTimelineRows = 8
+
+    /// The timeline split into lazy history and the eagerly drawn newest rows. Read once per redraw: every read of
+    /// `timelineRows` hashes the event log.
+    private var conversationRows: (history: ArraySlice<ChatTimelineRow>, latest: ArraySlice<ChatTimelineRow>) {
+        let rows = timelineRows
+        let start = max(0, rows.count - Self.latestTimelineRows)
+        return (rows[..<start], rows[start...])
+    }
+
+    private var showsVideoTypeRow: Bool { workspaceStage == .footage && selectedFormat != nil }
+
+    /// The video type leads the transcript while footage is being chosen, so the timeline reads in order.
+    @ViewBuilder private var conversationLeading: some View {
+        if showsVideoTypeRow, let selectedFormat {
             VideoTypeRow(format: selectedFormat) { isChoosingFormat = true }
         }
-        let fold = askFold
-        let echoes = choiceAnswerEchoIDs
-        ForEach(timelineRows) { row in
-            if let index = row.mediaIndex {
-                if !isBeingRemoved(row.entry, index: index) {
-                    mediaReceipt(row.entry, index: index)
-                        .padding(.top, row.joinsMediaAbove ? ChatConversationSpacing.mediaStrip - ChatConversationSpacing.row : 0)
-                }
-            } else if case .message(let message) = row.entry.content {
-                if !fold.holdsRow(message.id) {
-                    if !echoes.contains(message.id) {
-                        ChatBubbleContent { messageRow(message) }
-                            .id(row.entry.id)
-                            .transition(Self.rowTransition(for: message, reduceMotion: reduceMotion))
-                    }
-                    heldSendNote(for: message)
-                    if let request = message.visualRequest, canOpenVideoEditor {
-                        Button(request["asset_ids"] == nil ? String(localized: "Review picture") : String(localized: "Review visuals")) {
-                            showChatLibrary(request)
-                        }
-                        .buttonStyle(KriaButtonStyle(role: .secondary))
-                        .accessibilityIdentifier("chat-review-visual-variation")
-                    }
-                    if let operationID = message.memoryOperationID {
-                        SavedTextPreferenceUndo(operationID: operationID, api: model.api)
-                    }
-                }
-            } else {
-                timelineRow(row.entry)
-            }
+    }
+
+    /// `fold` and `echoes` walk the whole timeline: read them once per redraw, not once per row.
+    @ViewBuilder private func conversationHistory(_ rows: ArraySlice<ChatTimelineRow>, fold: AskFold,
+                                                  echoes: Set<String>) -> some View {
+        // A row gets here only by leaving the newest rows, so a sent message never rises out of the composer again.
+        ForEach(rows) { row in
+            conversationRow(row, fold: fold, echoes: echoes, entersWithMotion: false)
         }
+    }
+
+    @ViewBuilder private func conversationLatest(_ rows: ArraySlice<ChatTimelineRow>, fold: AskFold,
+                                                 echoes: Set<String>) -> some View {
+        ForEach(rows) { row in
+            conversationRow(row, fold: fold, echoes: echoes, entersWithMotion: true)
+        }
+        conversationFooter
+    }
+
+    @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, fold: AskFold, echoes: Set<String>,
+                                              entersWithMotion: Bool) -> some View {
+        if let index = row.mediaIndex {
+            if !isBeingRemoved(row.entry, index: index) {
+                mediaReceipt(row.entry, index: index)
+                    .padding(.top, row.joinsMediaAbove ? ChatConversationSpacing.mediaStrip - ChatConversationSpacing.row : 0)
+            }
+        } else if case .message(let message) = row.entry.content {
+            if !fold.holdsRow(message.id) {
+                if !echoes.contains(message.id) {
+                    ChatBubbleContent { messageRow(message) }
+                        .id(row.entry.id)
+                        .transition(entersWithMotion ? Self.rowTransition(for: message, reduceMotion: reduceMotion) : .identity)
+                }
+                heldSendNote(for: message)
+                if let request = message.visualRequest, canOpenVideoEditor {
+                    Button(request["asset_ids"] == nil ? String(localized: "Review picture") : String(localized: "Review visuals")) {
+                        showChatLibrary(request)
+                    }
+                    .buttonStyle(KriaButtonStyle(role: .secondary))
+                    .accessibilityIdentifier("chat-review-visual-variation")
+                }
+                if let operationID = message.memoryOperationID {
+                    SavedTextPreferenceUndo(operationID: operationID, api: model.api)
+                }
+            }
+        } else {
+            timelineRow(row.entry)
+        }
+    }
+
+    /// Status, suggestions and recovery under the newest row.
+    @ViewBuilder private var conversationFooter: some View {
         if let mediaRemovalError {
             Text(mediaRemovalError).kriaType(.label).foregroundStyle(KriaColor.failureText)
                 .accessibilityIdentifier("chat-media-remove-error")
@@ -1982,7 +2017,7 @@ private struct CreationWorkspaceView: View {
     private func jumpToQuestion() {
         guard let id = composerAnswering else { return }
         composerFocused = false
-        questionJump = ChatQuestionJump(messageID: id)
+        questionJump = ChatQuestionJump(messageID: id, isNewest: conversationRows.latest.contains { $0.entry.id == id })
     }
 
     /// KRI-1560: the pencil beside a title Kria wrote from the creator's words. The words go in the composer
@@ -2554,8 +2589,15 @@ private struct CreationWorkspaceView: View {
     /// drawer is open; the insets are added after that so the header's menu
     /// button stays tappable.
     private var genericChatWorkspace: some View {
-        ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
-            conversationContent
+        let rows = conversationRows
+        let fold = askFold
+        let echoes = choiceAnswerEchoIDs
+        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
+            conversationLeading
+        } content: {
+            conversationHistory(rows.history, fold: fold, echoes: echoes)
+        } latest: {
+            conversationLatest(rows.latest, fold: fold, echoes: echoes)
             firstPromptSuggestions
         }
         .accessibilityHidden(projectsDrawerOpen)
@@ -2655,8 +2697,15 @@ private struct CreationWorkspaceView: View {
     }
 
     private var editorConversation: some View {
-        ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
-            conversationContent
+        let rows = conversationRows
+        let fold = askFold
+        let echoes = choiceAnswerEchoIDs
+        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
+            conversationLeading
+        } content: {
+            conversationHistory(rows.history, fold: fold, echoes: echoes)
+        } latest: {
+            conversationLatest(rows.latest, fold: fold, echoes: echoes)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
