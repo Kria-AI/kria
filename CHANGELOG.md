@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.193.0] - 2026-12-12
+
+### Changed
+- fix(scenes): Visuals readers skip a generated scene; generated media counts toward the 100-visual cap (KRI-1727) (#2703) <!-- release-pr: 2703 -->
+
 ## [0.91.192.0] - 2026-12-12
 
 ### Fixed
