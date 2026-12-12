@@ -2164,6 +2164,9 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
                             # Pace provenance is server-owned too; the route re-stamps it from
                             # the creator's words (`_apply_explicit_render_intent`).
                             "pacing_requested": None,
+                            # Server-owned like the pace marker: the planner stamps who wrote
+                            # the pick; the model's own value is never trusted.
+                            "selection_author": None,
                             "selected_music_section": None,
                             # Preserve the actual requested target rather than a
                             # conflicting model-selected duration.

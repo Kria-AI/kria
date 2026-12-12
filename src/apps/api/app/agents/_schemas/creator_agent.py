@@ -771,6 +771,12 @@ class CreativeStrategy(_CreatorModel):
     pacing_requested: SkipJsonSchema[bool | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # Server-owned: who wrote ``media_scope`` / ``selected_media_ids`` (``creator``: a worded
+    # select ask stood; ``server``: a narrower shaped it; ``model``: its own pick). Stamped by
+    # the planner, read by ``turn_visuals``; absent (None) on every strategy stored before it.
+    selection_author: SkipJsonSchema[Literal["model", "creator", "server"] | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     target_duration_s: ProposalDuration = Field(default=24, exclude_if=lambda value: value == 24)
     # Server-owned provenance for the duration field.  The public/default 24s
     # value is deliberately omitted from stored strategies, but a creator may

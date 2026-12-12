@@ -149,6 +149,19 @@ def _strategy(*, seated: bool, uploaded: bool) -> dict[str, Any]:
     if not seated:
         orders = [i for i in orders if i["intent_id"] != "order_ticket_first"]
         strategy["selected_media_ids"] = [m for m in strategy["selected_media_ids"] if m != TICKET]
+        # The creator's "leave the ticket out", as the intent planner records it: a resolved
+        # `exclude` (the pick alone never takes a photo out of the edit, `turn_visuals`).
+        orders.append(
+            {
+                "intent_id": "skip_ticket",
+                "op": "exclude",
+                "attribute": "the ticket",
+                "status": "resolved",
+                "assignments": [
+                    {"media_id": TICKET, "evidence": "a photo of a ticket", "confidence": 0.95}
+                ],
+            }
+        )
     strategy["resolved_clip_intents"] = [*orders, _tor_on_named_goals(snapshot)]
     return strategy
 

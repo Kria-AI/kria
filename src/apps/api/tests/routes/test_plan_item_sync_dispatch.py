@@ -800,12 +800,19 @@ def test_v2_phone_montage_with_photos_renders_the_ready_ones(monkeypatch) -> Non
             )
         )
         s.commit()
-    visuals = generative_build._load_unified_montage_visuals(str(job.id), selected=None)
+    visuals = generative_build._load_unified_montage_visuals(str(job.id), strategy=None, brief=None)
     assert [visual.media_id for visual in visuals] == [str(ids["first"]), str(ids["second"])]
     assert {(visual.lane, visual.kind) for visual in visuals} == {("asset", "image")}
     assert visuals[0].manifest_id == f"asset-{ids['first']}"
+    # A pick the creator wrote names the photos that stay (`selection_author`, the plan's stamp).
     narrowed = generative_build._load_unified_montage_visuals(
-        str(job.id), selected=frozenset({f"asset-{ids['second']}", "proxy-0"})
+        str(job.id),
+        strategy={
+            "media_scope": "selected",
+            "selected_media_ids": [f"asset-{ids['second']}", "proxy-0"],
+            "selection_author": "creator",
+        },
+        brief=None,
     )
     assert [visual.media_id for visual in narrowed] == [str(ids["second"])]
 
@@ -859,7 +866,9 @@ def test_unified_visuals_loader_pins_a_missing_generation(monkeypatch) -> None:
 
     metadata = ObjectMetadata(path="p", generation="99", etag=None, size=1, content_type=None)
     with patch("app.storage.object_metadata", return_value=metadata):
-        [visual] = generative_build._load_unified_montage_visuals(str(job.id), selected=None)
+        [visual] = generative_build._load_unified_montage_visuals(
+            str(job.id), strategy=None, brief=None
+        )
 
     assert visual.generation == "99"
     with sync_session() as s:

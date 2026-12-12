@@ -539,6 +539,18 @@ def _recipe_track_clips(recipe: Any, *, kind: str | None = None) -> list[Any]:
     return clips
 
 
+def _still_asset_ids(recipe: Any) -> frozenset[str]:
+    """Ids of the recipe's photo assets: a Visuals still plays as an ordinary video-track clip
+    (no ``hold_duration``), so the asset's own ``media_kind`` is what says it is a photo."""
+    manifest = getattr(recipe, "asset_manifest", None)
+    return frozenset(
+        str(getattr(asset, "id", ""))
+        for asset in getattr(manifest, "assets", None) or ()
+        if getattr(asset, "kind", None) == "visual"
+        and getattr(asset, "media_kind", None) == "image"
+    )
+
+
 def recipe_clips_raw(recipe: Any, *, clip_count: int | None = None) -> dict[str, Any] | None:
     """Clips on the video track in output order. `transition` leaves a clip into the next:
     a recipe stores the INCOMING transition on each clip, so shift it back by one."""
@@ -551,6 +563,7 @@ def recipe_clips_raw(recipe: Any, *, clip_count: int | None = None) -> dict[str,
         return None
     video.sort(key=lambda clip: float(clip.timeline_start))
     rows: list[dict[str, Any]] = []
+    stills = _still_asset_ids(recipe)
     for index, clip in enumerate(video):
         rate = _f(getattr(clip, "rate", None)) or 1.0
         hold = _f(getattr(clip, "hold_duration", None))
@@ -568,7 +581,9 @@ def recipe_clips_raw(recipe: Any, *, clip_count: int | None = None) -> dict[str,
             {
                 "index": index,
                 "media_id": _s(getattr(clip, "source_asset_id", None), 160),
-                "kind": "image" if hold else "video",
+                "kind": "image"
+                if hold or getattr(clip, "source_asset_id", None) in stills
+                else "video",
                 "start_s": _r(max(0.0, start)),
                 "end_s": _r(max(0.0, start + length)),
                 "source_start_s": _r(source_start),
@@ -601,6 +616,7 @@ def recipe_sfx_overlays(recipe: Any) -> tuple[dict | None, dict | None]:
         )
     ]
     overlay_rows: list[dict[str, Any]] = []
+    stills = _still_asset_ids(recipe)
     for track in getattr(recipe, "tracks", None) or []:
         if getattr(track, "kind", None) != "overlay" or getattr(track, "id", None) == cutaways:
             continue
@@ -612,7 +628,9 @@ def recipe_sfx_overlays(recipe: Any) -> tuple[dict | None, dict | None]:
             overlay_rows.append(
                 {
                     "id": str(getattr(clip, "id", "") or f"{track.id}-{i}"),
-                    "kind": "image" if hold else "video",
+                    "kind": "image"
+                    if hold or getattr(clip, "source_asset_id", None) in stills
+                    else "video",
                     "start_s": start,
                     "end_s": start + length,
                     "display_mode": "pip",

@@ -147,7 +147,7 @@ def _draft(seconds: int | None, *extra: BriefRequirement, photos: bool = True) -
     brief = _brief(seconds, *extra)
     strategy = _strategy(seconds, photos=photos)
     manifest = _manifest()
-    placed = _held_visual_pool(manifest, strategy)
+    placed = _held_visual_pool(manifest, strategy, brief)
     snapshot = {
         "clip_assignments": copy.deepcopy(FIXTURE["clip_assignments"]),
         "visuals": copy.deepcopy(FIXTURE["visuals"]),

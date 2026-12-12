@@ -113,6 +113,7 @@ _MEDIA_FIELDS = frozenset(
     {
         "selected_media_ids",
         "media_scope",
+        "selection_author",
         "hero_media_id",
         "clip_intents",
         "resolved_clip_intents",
@@ -955,7 +956,7 @@ def assess_readiness(
         plan_facts_from_editor_payload(editor_payload, editor_text_diff)
         if editor_payload is not None
         else dataclasses.replace(
-            plan_facts_from_strategy(strategy, clip_ids=ids, manifest=manifest),
+            plan_facts_from_strategy(strategy, clip_ids=ids, manifest=manifest, brief=brief),
             contract_drawn_texts=contract_drawn_texts(
                 contract, strategy, media=media, manifest=manifest, creator_id=creator_id
             ),

@@ -1875,6 +1875,7 @@ def plan_facts_from_strategy(
     speech_cleanup_enabled: bool | None = None,
     speech_cleanup_offered: bool | None = None,
     client_protocol: int | None = None,
+    brief: CreativeBrief | None = None,
 ) -> PlanFacts:
     """Read verifiable facts off a serialized ``CreativeStrategy``.
 
@@ -1946,7 +1947,7 @@ def plan_facts_from_strategy(
     if manifest is not None:
         extra = _beat_facts(strategy, manifest)
         extra.update(_timed_card_facts(strategy, manifest))
-        extra["photo_placement"] = draft_photo_placement(strategy, manifest)
+        extra["photo_placement"] = draft_photo_placement(strategy, manifest, brief)
         extra.update(_speaker_background_facts(strategy, manifest, client_protocol))
         extra["fullscreen_sequence"] = _draft_fullscreen_sequence(strategy, manifest)
         extra["talking_cards_at_render"] = _draft_talking_cards(strategy, manifest)

@@ -2297,6 +2297,23 @@ def phone_timed_cards_supported() -> bool:
     )
 
 
+def phone_photo_cutaways_supported() -> bool:
+    """Can a speech-driven phone montage (voiceover, spoken-excerpt, voice-behind-footage) seat a
+    Visuals photo as a full-screen still over its picture lane right now?
+
+    The one predicate the dispatch gate, the three writers' backstop and the seat step share.
+    Needs the generic overlay kill switch (`media_overlays_enabled`) and the device features the
+    overlay lane compiles against (`PHONE_TIMED_CARD_FEATURES`: a still, a visual block, alpha, the
+    audio mix). Deliberately not `phone_timed_cards_enabled`: that flag gates the creator's
+    exact-timed small cards, not a photo the creator already picked and must not lose.
+    """
+    verified = set(settings.phone_render_verified_features)
+    return bool(
+        settings.media_overlays_enabled
+        and all(feature in verified for feature in PHONE_TIMED_CARD_FEATURES)
+    )
+
+
 def phone_clip_sound_windows_supported() -> bool:
     """Can a phone montage silence PART of a clip's own sound right now (KRI-942)?
 

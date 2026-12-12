@@ -98,6 +98,8 @@ def world(monkeypatch):
         gb, "_load_unified_montage_inputs", lambda _id: (job.user_id, assignments, None)
     )
     monkeypatch.setattr(gb, "_first_user_message", lambda _id: state.request)
+    # The item's Visuals pool: none by default (the writer reads it to refuse an unplaceable photo).
+    monkeypatch.setattr(gb, "_load_unified_montage_visuals", lambda *_a, **_k: [])
     monkeypatch.setattr(gb, "_phone_rendering_globally_available", lambda: True)
     monkeypatch.setattr(gb, "_sync_session", lambda: contextlib.nullcontext(db))
     monkeypatch.setattr(gb, "_lock_owned_entry_job", lambda _db, _id: (job, 3))
@@ -276,6 +278,55 @@ def test_ready_plan_pins_a_speech_montage_variant(world) -> None:
     pinned = job.assembly_plan[DEVICE_RENDER_FIELD]["speech_montage"]
     tracks = {t["id"]: t for t in pinned["status"]["request"]["recipe"]["tracks"]}
     assert set(tracks) == {"speech-montage", "speech-audio"}
+
+
+def _pool_photo(job, index: int = 0):
+    from app.pipeline.unified_montage import UnifiedClip
+
+    row_id = str(uuid.uuid4())
+    return UnifiedClip(
+        media_id=row_id,
+        proxy_path=f"users/{job.user_id}/pool/p{index}.jpg",
+        generation="17",
+        duration_s=0.0,
+        lane="asset",
+        kind="image",
+        manifest_id=f"asset-{row_id}",
+        aspect=1.0,
+    )
+
+
+# A picked photo is never silently dropped: the excerpt montage seats it as a full-screen still
+# over b-roll (never over the speaker while they talk), and refuses visibly where the phone cannot
+# draw one. Failure modes: the montage is pinned with the photos missing; the voice or length
+# moves; a still covers the speaker's section; the montage that declines (not requested) is
+# refused over photos the ordinary montage would have placed.
+def test_a_pool_photo_the_phone_cannot_draw_is_refused_not_dropped(world, monkeypatch):
+    from app.pipeline.phone_guided_plan import UnsupportedPhonePlan
+
+    monkeypatch.setattr(
+        gb, "_load_unified_montage_visuals", lambda *_a, **_k: [_pool_photo(world.job)]
+    )
+    plan = _plan(
+        {"kind": "montage", "duration_s": 3.0},
+        {"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"},
+    )
+
+    with pytest.raises(UnsupportedPhonePlan, match="photo"):
+        _run(world, plan)
+
+    assert world.db.commits == 0 and "variants" not in world.job.assembly_plan
+
+
+def test_a_montage_that_is_not_an_excerpt_request_keeps_its_photos_for_the_ordinary_lane(
+    world, monkeypatch
+):
+    monkeypatch.setattr(
+        gb, "_load_unified_montage_visuals", lambda *_a, **_k: [_pool_photo(world.job)]
+    )
+    world.request = "fast montage with city names"
+
+    assert _run(world, SpeechMontagePlan(wants_speech_excerpts=False)) is False
 
 
 def test_server_editor_commit_fails_closed_with_a_reason(world) -> None:
@@ -653,3 +704,58 @@ def test_a_label_for_a_clip_the_edit_never_shows_still_refuses(world):
     with pytest.raises(CreatorRenderContractError):
         _run(world, plan)
     assert world.db.commits == 0
+
+
+def _prod_phone_with_photos(world, monkeypatch, count: int = 2) -> None:
+    from app.services import phone_visuals
+    from tests._prod_profile import PROD_VERIFIED_FEATURES
+    from tests._speech_photos import fake_bind, pool_photos
+
+    monkeypatch.setattr(
+        gb, "_load_unified_montage_visuals", lambda *_a, **_k: pool_photos(world.job.user_id, count)
+    )
+    monkeypatch.setattr(phone_visuals, "bind_phone_visual_assets", lambda _s, **kw: fake_bind(**kw))
+    monkeypatch.setattr(settings, "media_overlays_enabled", True)
+    monkeypatch.setattr(settings, "phone_render_verified_features", list(PROD_VERIFIED_FEATURES))
+
+
+def test_pool_photos_are_seated_over_broll_and_the_voice_and_length_do_not_move(world, monkeypatch):
+    from app.services.device_render import device_status
+
+    plan = _plan(
+        {"kind": "montage", "duration_s": 6.0, "cut_s": 1.5},
+        {"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"},
+        {"kind": "montage", "duration_s": 6.0, "cut_s": 1.5},
+    )
+    assert _run(world, plan)
+    before = device_status(world.job, "speech_montage").request.recipe
+    world.job.assembly_plan.pop("variants")
+    world.job.assembly_plan.pop(DEVICE_RENDER_FIELD)
+    world.job.assembly_plan.pop("speech_montage")
+    world.snapshot = {k: v for k, v in world.job.assembly_plan.items() if k != "speech_montage"}
+
+    _prod_phone_with_photos(world, monkeypatch)
+    assert _run(world, plan)
+    recipe = device_status(world.job, "speech_montage").request.recipe
+
+    stills = sorted(
+        next(t for t in recipe.tracks if t.id == "subtitled-fullscreen").clips,
+        key=lambda c: c.timeline_start,
+    )
+    assert len(stills) == 2
+    audio = lambda r: [t.model_dump(mode="json") for t in r.tracks if t.kind == "audio"]  # noqa: E731
+    assert audio(recipe) == audio(before), "the voice moved"
+    assert recipe.duration == before.duration
+    main = lambda r: [  # noqa: E731
+        c.model_dump(mode="json")
+        for c in next(t for t in r.tracks if t.id == "speech-montage").clips
+    ]
+    assert main(recipe) == main(before), "the picture lane changed"
+    speaker = next(
+        c for c in next(t for t in recipe.tracks if t.id == "speech-montage").clips if c.volume > 0
+    )
+    on_camera = (speaker.timeline_start, speaker.timeline_start + speaker.source_duration)
+    for still in stills:
+        end = still.timeline_start + still.source_duration
+        assert end <= on_camera[0] + 1e-6 or still.timeline_start >= on_camera[1] - 1e-6
+    assert len(world.job.assembly_plan["speech_montage"]["photo_seats"]) == 2

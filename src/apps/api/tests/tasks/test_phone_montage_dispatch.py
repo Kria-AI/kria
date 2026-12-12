@@ -112,6 +112,9 @@ def setup(monkeypatch, *, edit_format="montage", archetype="voiceover", track=No
 
     monkeypatch.setattr(gb, "_sync_session", sessions)
     monkeypatch.setattr(gb, "_lock_owned_entry_job", lambda *args: (job, 3))
+    # The item's pool: no Visuals (the voiceover route reads it to refuse an unplaceable photo).
+    monkeypatch.setattr(gb, "_load_unified_montage_inputs", lambda _id: (job.user_id, [], None))
+    monkeypatch.setattr(gb, "_load_unified_montage_visuals", lambda *_a, **_k: [])
     monkeypatch.setattr(
         gb,
         "_ingest_clips",
@@ -645,3 +648,58 @@ def test_a_vertical_choice_keeps_the_portrait_canvas(monkeypatch):
     assert seen["orientation"] == "portrait"
     recipe = device_status(job, "voiceover_only").request.recipe
     assert (recipe.canvas.width, recipe.canvas.height) == (1080, 1920)
+
+
+# The creator's photos on the voiceover montage: full-screen stills over the picture lane that
+# take picture time and add none. Failure modes: the photos vanish; the voice, the length or
+# the picture lane move; the job renders with the photos missing where the phone cannot draw one.
+def _voiceover_recipe(monkeypatch, *, photos: int, features=None, overlays=True):
+    from app.config import settings
+    from app.services import phone_visuals
+    from tests._prod_profile import PROD_VERIFIED_FEATURES
+    from tests._speech_photos import fake_bind, pool_photos
+
+    job, snapshot, _session, _bindings, _cloud = setup(monkeypatch)
+    if photos:
+        monkeypatch.setattr(
+            gb, "_load_unified_montage_visuals", lambda *_a, **_k: pool_photos(job.user_id, photos)
+        )
+        monkeypatch.setattr(
+            phone_visuals, "bind_phone_visual_assets", lambda _s, **kw: fake_bind(**kw)
+        )
+        monkeypatch.setattr(settings, "media_overlays_enabled", overlays)
+        monkeypatch.setattr(
+            settings,
+            "phone_render_verified_features",
+            list(features or (*PROD_VERIFIED_FEATURES, "narrationAudio")),
+        )
+    gb._run_phone_voiceover_montage_job(
+        str(job.id), snapshot, dict(job.all_candidates), ownership_epoch=3
+    )
+    return job
+
+
+def test_photos_are_seated_on_the_voiceover_montage_without_moving_the_voice(monkeypatch):
+    plain = device_status(_voiceover_recipe(monkeypatch, photos=0), "voiceover_only")
+    seated_job = _voiceover_recipe(monkeypatch, photos=2)
+    seated = device_status(seated_job, "voiceover_only")
+
+    before, after = plain.request.recipe, seated.request.recipe
+    stills = next(t for t in after.tracks if t.id == "subtitled-fullscreen").clips
+    assert len(stills) == 2
+    audio = lambda r: [t.model_dump(mode="json") for t in r.tracks if t.kind == "audio"]  # noqa: E731
+    assert audio(after) == audio(before), "the voice or the music bed moved"
+    assert after.duration == before.duration
+    picture = lambda r: [  # noqa: E731
+        c.model_dump(mode="json") for c in next(t for t in r.tracks if t.id == "montage").clips
+    ]
+    assert picture(after) == picture(before), "the picture lane changed"
+    receipt = seated_job.assembly_plan["variants"][0]["phone_photo_seat_receipt"]
+    assert len(receipt) == 2
+
+
+def test_photos_the_phone_cannot_draw_refuse_the_voiceover_montage(monkeypatch):
+    from app.pipeline.phone_guided_plan import PhotosHaveNoSeat
+
+    with pytest.raises(PhotosHaveNoSeat):
+        _voiceover_recipe(monkeypatch, photos=2, overlays=False)

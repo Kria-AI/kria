@@ -122,6 +122,8 @@ def _world(monkeypatch, *, voice_s=60.0, count=4, clip_s=9.0, strategy=None, sta
     monkeypatch.setattr(gb, "_phone_rendering_globally_available", lambda: True)
     monkeypatch.setattr(gb, "_sync_session", lambda: contextlib.nullcontext(db))
     monkeypatch.setattr(gb, "_lock_owned_entry_job", lambda _db, _id: (job, 3))
+    # The item's Visuals pool: none by default (the writer seats any it finds).
+    monkeypatch.setattr(gb, "_load_unified_montage_visuals", lambda *_a, **_k: [])
     monkeypatch.setattr(type(settings), "phone_rendering_for", lambda self, uid: True)
     monkeypatch.setattr(
         settings,
@@ -412,3 +414,61 @@ def test_clips_sharing_a_capture_time_are_disclosed_not_asked(monkeypatch):
     assert (
         "2 clips share a capture time, so I kept them in the order they were added" in adjustments
     )
+
+
+# The creator's photos on this writer: a full-screen still takes picture time and adds none, so
+# the voice, the length and the picture lane must come out exactly as they do without photos.
+# Failure modes: the photos vanish (a dropped pick), the voice moves, the contract verifier
+# counts a still as a picture clip and declines, a photo opens the edit.
+def _with_photos(monkeypatch, world, count: int = 2) -> None:
+    from app.services import phone_visuals
+    from tests._prod_profile import PROD_VERIFIED_FEATURES
+    from tests._speech_photos import fake_bind, pool_photos
+
+    monkeypatch.setattr(
+        gb, "_load_unified_montage_visuals", lambda *_a, **_k: pool_photos(world.job.user_id, count)
+    )
+    monkeypatch.setattr(phone_visuals, "bind_phone_visual_assets", lambda _s, **kw: fake_bind(**kw))
+    monkeypatch.setattr(settings, "media_overlays_enabled", True)
+    monkeypatch.setattr(settings, "phone_render_verified_features", list(PROD_VERIFIED_FEATURES))
+
+
+def test_photos_are_seated_between_the_clips_and_the_voice_and_length_do_not_move(monkeypatch):
+    plain = _world(monkeypatch)
+    assert _run(plain) is True
+    before = _recipe(plain)
+
+    world = _world(monkeypatch)
+    _with_photos(monkeypatch, world)
+    assert _run(world) is True
+    recipe = _recipe(world)
+
+    stills = next(t for t in recipe.tracks if t.id == "subtitled-fullscreen").clips
+    assert len(stills) == 2
+    voice = lambda r: next(t for t in r.tracks if t.id == "voice").model_dump(mode="json")  # noqa: E731
+    assert voice(recipe) == voice(before), "the voice moved"
+    assert recipe.duration == before.duration
+    picture = lambda r: [  # noqa: E731
+        c.model_dump(mode="json")
+        for c in next(t for t in r.tracks if t.id == "voice-footage").clips
+    ]
+    assert picture(recipe) == picture(before), "the picture lane changed"
+    assert min(c.timeline_start for c in stills) > 0
+    record = world.job.assembly_plan["speech_montage"]
+    assert [row["visual_id"] for row in record["photo_seats"]] == [
+        "asset-11111111-1111-4111-8111-111111111111",
+        "asset-22222222-2222-4222-8222-222222222222",
+    ]
+
+
+def test_photos_the_phone_cannot_draw_refuse_the_job_not_the_photo(monkeypatch):
+    from app.pipeline.phone_guided_plan import PhotosHaveNoSeat
+
+    world = _world(monkeypatch)
+    _with_photos(monkeypatch, world)
+    monkeypatch.setattr(settings, "media_overlays_enabled", False)
+
+    with pytest.raises(PhotosHaveNoSeat, match="photo"):
+        _run(world)
+
+    assert world.db.commits == 0 and "variants" not in world.job.assembly_plan

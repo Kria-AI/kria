@@ -2355,6 +2355,10 @@
     "Two panels": "Zwei Bilder",
     "Three panels": "Drei Bilder",
     "One at a time": "Nacheinander",
-    "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.": "Deine Hintergründe sind Fotos und Videos, die auf Teilen des Videos liegen, deshalb ist eine einfarbige Fläche noch nirgends zu sehen. Soll die Farbe alle für das ganze Video ersetzen? Für nur einen Teil wähle die Farbe im Editor im Hintergrund-Werkzeug an der Stelle aus."
+    "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.": "Deine Hintergründe sind Fotos und Videos, die auf Teilen des Videos liegen, deshalb ist eine einfarbige Fläche noch nirgends zu sehen. Soll die Farbe alle für das ganze Video ersetzen? Für nur einen Teil wähle die Farbe im Editor im Hintergrund-Werkzeug an der Stelle aus.",
+    "Photos and videos from Visuals are left out.": "Fotos und Videos aus den Visuals bleiben draußen.",
+    "Should I make it with just this project's clips?": "Soll ich es nur mit den Clips dieses Projekts machen?",
+    "This edit is made on your iPhone, and it can't use some of the media you picked.": "Dieser Schnitt entsteht auf deinem iPhone und kann einige der Medien, die du gewählt hast, nicht verwenden.",
+    "Use just the clips": "Nur die Clips verwenden"
   }
 }

@@ -1704,39 +1704,61 @@ def _lands_on_unified_phone_montage(
     )
 
 
+def _edit_asset_rows(
+    session,  # noqa: ANN001
+    item: PlanItem,
+    creator_strategy: dict | None,
+    brief: Any,
+    *,
+    statuses: tuple[str, ...],
+) -> list:
+    """The item's Visuals rows (``statuses``) that belong to the edit (``turn_visuals``).
+
+    The rows the manifest shows, not a dedupe receipt and not a generated scene: the same
+    ones the unified worker places (`_load_unified_montage_visuals`), so the gate waits for
+    and refuses exactly the photos the render would otherwise hold.
+    """
+    from app.kria.turn_visuals import edit_pool_rows  # noqa: PLC0415
+    from app.models import PlanItemAsset  # noqa: PLC0415
+    from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
+
+    rows = session.execute(
+        select(PlanItemAsset.id, PlanItemAsset.kind, PlanItemAsset.status).where(
+            PlanItemAsset.plan_item_id == item.id,
+            PlanItemAsset.deduplicated_to_asset_id.is_(None),
+            PlanItemAsset.status.in_(statuses),
+            not_a_scene(),  # KRI-1727: the rows the worker places
+        )
+    ).all()
+    return edit_pool_rows(
+        rows,
+        clip_assignments=getattr(item, "clip_assignments", None),
+        strategy=creator_strategy,
+        brief=brief,
+    )
+
+
 def _v2_visuals_refusal(
     session,  # noqa: ANN001
     item: PlanItem,
     creator_strategy: dict | None,
     *,
     unified_phone_montage: bool,
+    brief: Any = None,
 ) -> DispatchOutcome | None:
     """Why a runtime-v2 montage cannot render with this item's Visuals, if so.
 
-    Only the creator's Visuals count: rows the manifest shows, not a dedupe
-    receipt, narrowed to an explicit `selected` scope, the same rows the unified
-    worker places (`_load_unified_montage_visuals`). The unified phone montage
+    Only the creator's Visuals count: the rows that belong to the edit
+    (``turn_visuals``), the same rows the unified worker places
+    (`_load_unified_montage_visuals`). The unified phone montage
     waits for one still being prepared and refuses a kind the phone cannot draw;
     every other v2 montage lane is clip-only, so it refuses any.
     """
-    from app.models import PlanItemAsset  # noqa: PLC0415
-    from app.pipeline.unified_montage import selected_visual_ids  # noqa: PLC0415
-    from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
     from app.services.phone_destination import phone_drawable_visual_kinds  # noqa: PLC0415
 
-    selected = selected_visual_ids(creator_strategy)
-    rows = [
-        row
-        for row in session.execute(
-            select(PlanItemAsset.id, PlanItemAsset.kind, PlanItemAsset.status).where(
-                PlanItemAsset.plan_item_id == item.id,
-                PlanItemAsset.deduplicated_to_asset_id.is_(None),
-                PlanItemAsset.status.in_(("ready", *_VISUALS_IN_FLIGHT_STATES)),
-                not_a_scene(),  # KRI-1727: the rows the worker places
-            )
-        ).all()
-        if selected is None or f"asset-{row.id}" in selected
-    ]
+    rows = _edit_asset_rows(
+        session, item, creator_strategy, brief, statuses=("ready", *_VISUALS_IN_FLIGHT_STATES)
+    )
     if not rows:
         return None
     if not unified_phone_montage:
@@ -1747,6 +1769,69 @@ def _v2_visuals_refusal(
     if any(row.kind not in drawable for row in rows):
         return "guided_edit_bypass_unsafe"
     return None
+
+
+def _photos_without_a_seat_refusal(
+    session,  # noqa: ANN001
+    item: PlanItem,
+    job: Any,
+    creator_strategy: dict | None,
+    brief: Any,
+) -> DispatchOutcome | None:
+    """A picked photo is never silently dropped by a phone writer that cannot seat it.
+
+    The voiceover montage, the spoken-excerpt montage and voice-behind-footage seat each photo as
+    a full-screen still over the picture lane (`speech_photo_seats`), which takes picture time
+    and adds none. Where the phone cannot draw that still (`phone_photo_cutaways_supported`) a
+    photo of the edit that no timed card of the strategy seats would vanish from the finished
+    video, so refuse with the visible Visuals copy instead. The writer is the one the job will
+    use: the stamped route, else a recorded voiceover.
+    """
+    from app.services.render_route import (  # noqa: PLC0415
+        ROUTE_STAMP_FIELD,
+        Route,
+        platform_for,
+    )
+
+    assembly = job.assembly_plan or {}
+    if platform_for(assembly) != "phone":
+        return None
+    stamp = assembly.get(ROUTE_STAMP_FIELD)
+    route = stamp.get("route") if isinstance(stamp, dict) else None
+    voiceover = getattr(item, "audio_mode", None) == "voiceover" and bool(
+        getattr(item, "voiceover_gcs_path", None)
+    )
+    if route is not None:
+        seatless = route in {
+            Route.SPEECH_MONTAGE.value,
+            Route.VOICE_BEHIND_FOOTAGE.value,
+            Route.VOICEOVER_MONTAGE.value,
+        }
+    else:
+        seatless = voiceover
+    if not seatless:
+        return None
+    from app.services.phone_rollout import phone_photo_cutaways_supported  # noqa: PLC0415
+
+    if phone_photo_cutaways_supported():
+        return None
+    seated = {
+        str(card.get("visual_id"))
+        for card in (creator_strategy or {}).get("timed_cards") or []
+        if isinstance(card, dict)
+    }
+    unseated = [
+        row
+        for row in _edit_asset_rows(
+            session,
+            item,
+            creator_strategy,
+            brief,
+            statuses=("ready", *_VISUALS_IN_FLIGHT_STATES),
+        )
+        if row.kind == "image" and f"asset-{row.id}" not in seated
+    ]
+    return "guided_edit_bypass_unsafe" if unseated else None
 
 
 def _story_matches_prepared_execution(session, job, story) -> bool:  # noqa: ANN001
@@ -1864,6 +1949,7 @@ def _dispatch_item_render(
     )
     from app.tasks.generative_build import orchestrate_generative_job  # noqa: PLC0415
 
+    gate_brief = None
     if creator_brief_binding is not None:
         from app.kria.brief_binding import (  # noqa: PLC0415
             BriefBinding,
@@ -1873,6 +1959,7 @@ def _dispatch_item_render(
 
         try:
             pinned = BriefBinding.model_validate(creator_brief_binding)
+            gate_brief = pinned.brief
             if pinned.media_snapshot and media_identity(pinned.media_snapshot) != media_identity(
                 snapshot_media(item)
             ):
@@ -2002,6 +2089,7 @@ def _dispatch_item_render(
                 session,
                 item,
                 creator_strategy,
+                brief=gate_brief,
                 unified_phone_montage=_lands_on_unified_phone_montage(
                     item,
                     plan,
@@ -3077,6 +3165,14 @@ def _dispatch_item_render(
     job.assembly_plan = stamp_route(
         job.assembly_plan or {}, getattr(job, "all_candidates", None) or {}
     )
+    # A picked photo is never silently dropped by the writer this job will use.
+    if (
+        refusal := _photos_without_a_seat_refusal(session, item, job, creator_strategy, gate_brief)
+    ) is not None:
+        log.info(
+            "plan_item_render.photos_without_a_seat", plan_item_id=str(item.id), outcome=refusal
+        )
+        return DispatchResult(refusal)
     # KRI-479: the composition commitments, keyed by the contract digest, copying the route
     # stamped just above (one source of truth). Plan-authority jobs only; same object back
     # for every other job.

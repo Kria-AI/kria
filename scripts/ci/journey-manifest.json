@@ -802,6 +802,11 @@
       "api_tests": "tests/agents/test_n2_fullscreen_contract.py tests/kria/test_brief_marathon_receipts.py tests/pipeline/test_phone_narrated_fullscreen.py tests/routes/test_phone_narrated_editor_commit.py tests/services/test_n2_fullscreen_grounding.py tests/tasks/test_n2_fullscreen_dispatch.py",
       "paths": [
         "src/apps/api/app/kria/voiceover_scope.py",
+        "src/apps/api/app/kria/turn_visuals.py",
+        "src/apps/api/app/pipeline/speech_photo_seats.py",
+        "src/apps/api/tests/pipeline/test_speech_photo_seats.py",
+        "src/apps/api/tests/kria/test_phone_media_just_clips_consent.py",
+        "src/apps/api/tests/kria/test_selection_provenance.py",
         "src/apps/api/prompts/clip_intent_planner.txt",
         "src/apps/api/tests/fixtures/agent_evals/clip_intent_planner/",
         "src/apps/api/tests/fixtures/kri598_tigre_voiceover_turns.json",

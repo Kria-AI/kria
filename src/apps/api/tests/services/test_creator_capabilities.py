@@ -263,32 +263,88 @@ def test_phone_item_with_recorded_voiceover_compiles_native_when_verified(
     assert [c.command for c in plan.commands] == ["set_item_intent", "dispatch_render"]
 
 
-def test_phone_voiceover_with_selected_pool_media_fails_closed(monkeypatch) -> None:
-    """The montage-family phone compiler only binds clip-lane sources -- an
-    explicit Visuals-pool ("asset-*") selection alongside a voiceover must
-    fail closed with a typed phone error instead of silently resolving
-    "native" and dropping the selected pool media."""
+def _voiceover_pool_manifest(monkeypatch, *, features, pool_kind="image"):
     _enable_guided(monkeypatch)
     monkeypatch.setattr(capabilities.settings, "phone_narration_rendering_enabled", True)
-    monkeypatch.setattr(
-        capabilities.settings,
-        "phone_render_verified_features",
-        ["narrationAudio", "stillImages", "visualVideos"],
-    )
-    manifest = capabilities.resolve_creator_manifest(
+    monkeypatch.setattr(capabilities.settings, "phone_render_verified_features", features)
+    return capabilities.resolve_creator_manifest(
         item_id="item-phone",
         edit_format="montage",
         media=[
             {"media_id": "phone-a", "kind": "video"},
-            {"media_id": "asset-photo1", "kind": "image"},
+            {"media_id": "asset-pool1", "kind": pool_kind},
         ],
         phone_source_media_ids=["phone-a"],
         phone_rendering_allowed=True,
         has_voiceover=True,
     )
-    with pytest.raises(PhoneMediaUnavailableError, match="not Visuals"):
+
+
+def test_phone_voiceover_with_a_selected_pool_photo_resolves_native_and_seats_it(
+    monkeypatch,
+) -> None:
+    """The voiceover writer seats a Visuals photo as a full-screen still
+    (`speech_photo_seats`), so an explicit photo selection no longer fails closed."""
+    manifest = _voiceover_pool_manifest(
+        monkeypatch, features=["narrationAudio", "stillImages", "visualVideos"]
+    )
+
+    plan = capabilities.compile_strategy_to_plan(
+        manifest, CreativeStrategy(selected_media_ids=["phone-a", "asset-pool1"])
+    )
+
+    assert plan.strategy.render_program == "native"
+
+
+def test_the_native_voiceover_parse_keeps_the_photos_the_strategy_selected(monkeypatch) -> None:
+    """The parse used to filter `selected_media_ids` to the project's own clips, so a photo the
+    creator picked vanished from the strategy with no word. A photo the voiceover writer seats
+    stays in the pick (after the clips, in the order picked); a pool video is refused above."""
+    from app.agents._schemas.creator_policy import normalize_creator_strategy_media
+
+    manifest = _voiceover_pool_manifest(
+        monkeypatch, features=["narrationAudio", "stillImages", "visualVideos"]
+    )
+
+    normalized = normalize_creator_strategy_media(
+        manifest, CreativeStrategy(selected_media_ids=["asset-pool1", "phone-a"])
+    )
+
+    assert normalized.selected_media_ids == ["phone-a", "asset-pool1"]
+
+
+def test_a_photo_alone_is_still_not_a_native_voiceover_edit(monkeypatch) -> None:
+    from app.agents._schemas.creator_policy import normalize_creator_strategy_media
+
+    manifest = _voiceover_pool_manifest(
+        monkeypatch, features=["narrationAudio", "stillImages", "visualVideos"]
+    )
+
+    with pytest.raises(ValueError, match="at least one attached clip"):
+        normalize_creator_strategy_media(
+            manifest, CreativeStrategy(selected_media_ids=["asset-pool1"])
+        )
+
+
+@pytest.mark.parametrize(
+    ("features", "pool_kind"),
+    [
+        (["narrationAudio", "stillImages", "visualVideos"], "video"),
+        (["narrationAudio"], "image"),
+    ],
+    ids=["a-pool-video-has-no-seat", "the-phone-cannot-draw-a-still"],
+)
+def test_phone_voiceover_with_selected_pool_media_it_cannot_seat_fails_closed(
+    monkeypatch, features, pool_kind
+) -> None:
+    """A Visuals video (or any pool media on a phone that cannot draw stills) has no seat on
+    the voiceover writer: fail closed with a typed phone error instead of resolving "native" and
+    dropping the selected pool media."""
+    manifest = _voiceover_pool_manifest(monkeypatch, features=features, pool_kind=pool_kind)
+
+    with pytest.raises(PhoneMediaUnavailableError, match="not Visuals|bound video"):
         capabilities.compile_strategy_to_plan(
-            manifest, CreativeStrategy(selected_media_ids=["phone-a", "asset-photo1"])
+            manifest, CreativeStrategy(selected_media_ids=["phone-a", "asset-pool1"])
         )
 
 
@@ -853,6 +909,29 @@ def test_unused_pool_media_does_not_disable_phone_clips_but_cannot_be_selected(
         assert isinstance(exc.value, PhoneMediaUnavailableError)
         assert exc.value.still_images_available is ("stillImages" in verified_features)
         assert exc.value.visual_videos_available is ("visualVideos" in verified_features)
+
+
+# A picked photo is never silently dropped. Failure modes written first: the Main Creator's own
+# answer that names a photo the phone cannot draw fails the PARSE, so its retry is told "bound
+# video sources only" and answers with videos alone (the photo vanishes with no word to the
+# creator); the planner's policy check is the place that asks, and it never gets to run.
+def test_a_photo_the_phone_cannot_draw_reaches_the_ask_not_a_videos_only_retry(
+    monkeypatch,
+) -> None:
+    from app.agents._schemas.creator_policy import normalize_creator_strategy_media
+    from app.kria.strategy_policy import RefusedStrategy, check_strategy_for_runtime_v2
+
+    manifest = _phone_manifest_with_pool(
+        monkeypatch, [{"media_id": "asset-photo", "kind": "image"}], verified_features=[]
+    )
+    picked = CreativeStrategy(media_scope="selected", selected_media_ids=["phone-a", "asset-photo"])
+
+    parsed = normalize_creator_strategy_media(manifest, picked, repair_model_output=True)
+
+    assert "asset-photo" in parsed.selected_media_ids
+    refused = check_strategy_for_runtime_v2(manifest, parsed)
+    assert isinstance(refused, RefusedStrategy)
+    assert refused.code == "phone_media_unavailable"
 
 
 def test_phone_still_images_capability_requires_verified_device_stills(monkeypatch) -> None:
