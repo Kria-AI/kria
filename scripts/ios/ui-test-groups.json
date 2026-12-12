@@ -31,6 +31,7 @@
     "NativeDualCaptionUITests": "editor",
     "NativeEditorInspectorUITests": "editor",
     "NativeEditorPlaybackAdmissionUITests": "editor",
+    "NativeMainClipCropUITests": "editor",
     "NativeMontageLayoutUITests": "editor",
     "NativeMontagePreviewPlaybackUITests": "editor",
     "NativeQuickAddMenuUITests": "editor",

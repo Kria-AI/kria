@@ -2826,6 +2826,17 @@ enum EditorOpenIntent { case warm, open }
         guard transactionBaseline == nil else { return }
         transactionBaseline = document
     }
+    /// A screen's Cancel (KRI-1789 Crop): puts back the document `beginTransaction` saw, leaving no undo step.
+    /// False when no transaction is open, so the caller can restore its own value instead.
+    @discardableResult func cancelTransaction() -> Bool {
+        guard let baseline = transactionBaseline else { return false }
+        transactionBaseline = nil
+        if document != baseline {
+            document = baseline; refreshDirtyState(); refreshDuration()
+        }
+        prunePendingTimelineAdds()
+        return true
+    }
     func endTransaction() {
         if let baseline = transactionBaseline, document != baseline {
             appendUndo(baseline); redoStack.removeAll()
