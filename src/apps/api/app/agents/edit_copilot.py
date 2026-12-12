@@ -191,7 +191,10 @@ log = structlog.get_logger()
 # set_visual_media_layout places or sizes them in bulk (prompts/edit_copilot_ops/visual_layout.txt),
 # printed only where the snapshot offers the `visual_media` family, so every other prompt is
 # byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-07-v144"
+# v145 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
+# `own` gaps, a media fill nothing shows) and speaker_sections.txt says what the ops do on one,
+# including the colour question. Both only where the sections gate is open.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-08-v145"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -2484,6 +2487,14 @@ def _format_snapshot(snapshot: dict) -> str:
                 )
             else:
                 lines.append("current: (none)")
+            if background.get("fill_hidden") is True:
+                # KRI-1658: a lane made of bars; printed only for one, so every other prompt
+                # is byte-identical.
+                lines.append(
+                    'fill_hidden: yes: nothing shows "current", it is only a placeholder. The '
+                    "backgrounds are the WINDOWS; where none shows, the speaker's own video "
+                    'plays (own in LAYOUT WINDOWS). Never call "current" the background.'
+                )
             if background.get("opening_removable") is True:
                 from app.agents.editor_ops_v2.background import is_opening  # noqa: PLC0415
 
@@ -3023,6 +3034,9 @@ class _ParseState:
         self.reorder_noop = False
         # The creator's message, for guards that need its wording (set by `parse`).
         self.utterance = ""
+        # KRI-1658: `remove_background` was accepted earlier in this reply, so a plain colour
+        # after it has nothing over it (read by `set_background_color`'s coercer).
+        self.background_removed = False
 
     def invalid_value(self, note: str | None = None) -> None:
         # Rejects the op being parsed, never the turn: the confidence gate reads only the

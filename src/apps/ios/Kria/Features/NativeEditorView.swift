@@ -359,6 +359,13 @@ struct NativeEditorView: View {
             }
             #endif
             .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports() }
+            // KRI-1787: the looks (and their stills) are fetched before she taps "Try intro styles", once the editor has
+            // finished opening; sooner when the Text tool shows the entry.
+            .task(id: introStylesPrefetch) {
+                guard let prefetch = introStylesPrefetch else { return }
+                do { try await Task.sleep(for: prefetch.entryOnScreen ? .milliseconds(250) : .seconds(1.5)) } catch { return }
+                session.prepareIntroStyles(projectID: project.id)
+            }
             .onReceive(model.uploads.$pendingEditorPlacements) { _ in
                 Task { await session.resumePendingEditorPlacements() }
             }
@@ -1006,9 +1013,22 @@ struct NativeEditorView: View {
         changePanel(to: .text(id))
     }
 
+    /// KRI-1787: when to fetch the looks ahead of the tap: once the editor has opened, again after each edit (the session
+    /// asks only for a title it has not asked for), sooner when the Text tool shows the entry. Nil while the editor is
+    /// opening. Read on every redraw, so it is built from counters, never from her text rows.
+    private var introStylesPrefetch: IntroStylesPrefetch? {
+        guard !session.isLoadingEditor, session.loadState == .loaded else { return nil }
+        #if DEBUG
+        if IntroStylesUITestFixture.prefetchOff { return nil }
+        #endif
+        return IntroStylesPrefetch(documentChange: session.documentChangeCount, entryOnScreen: panel == .textCreation)
+    }
+
     /// KRI-1633: "Try intro styles". Leaves the new-text draft (as opening a text row does) so the swap is its own undo step.
     private func openIntroStyles() {
         guard session.canOfferIntroStyles else { return }
+        // KRI-1787: tap to the panel's first frame, to the first look she can pick, and to every tile drawn.
+        NativeIntroStylesPanel.beginOpenIntervals()
         session.cancelTextCreation()
         withAnimation(shouldReduceMotion ? nil : KriaMotion.panel) {
             panelExpansion = max(panelExpansion, 0.55)

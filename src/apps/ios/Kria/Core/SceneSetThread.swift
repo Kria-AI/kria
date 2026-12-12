@@ -40,6 +40,8 @@ struct SceneSet: Equatable, Identifiable, Sendable {
         var waitsForVideo = false
         /// KRI-1732: what the frame check did to the scene the row shows. A value this build does not know reads as none.
         var frames: Frames? = nil
+        /// Why a failed row's last attempt failed, as the server wrote it (`visuals_full`, KRI-1727). Nil when it is not failed.
+        var errorCode: String? = nil
 
         enum Frames: String, Sendable { case pass, remade, fallback, unchecked }
 
@@ -122,7 +124,8 @@ struct SceneSet: Equatable, Identifiable, Sendable {
                 picturesMade: number(row["pictures_made"]).map { max(Int($0), 0) } ?? 0,
                 picturesNote: row["pictures_note"]?.stringValue.flatMap(Scene.PictureNote.init(rawValue:)),
                 waitsForVideo: row["waits_for_video"] == .bool(true),
-                frames: row["frames"]?.stringValue.flatMap(Scene.Frames.init(rawValue:))))
+                frames: row["frames"]?.stringValue.flatMap(Scene.Frames.init(rawValue:)),
+                errorCode: row["error_code"]?.stringValue))
         }
         return SceneSet(id: id, phase: phase, maxScenes: number(payload["max_scenes"]).map(Int.init) ?? 4,
                         skipped: payload["skipped"]?.stringValue, scenes: scenes,
@@ -160,6 +163,7 @@ struct SceneChange: Equatable, Sendable {
     static func reason(_ code: String?) -> String {
         switch code {
         case "scene_limit_reached": String(localized: "You’ve made all the scenes you can today.")
+        case "visuals_full": String(localized: "Your Visuals are full. Remove one, then try again.")
         case "budget_reached": String(localized: "Scenes are paused for now. Try again later.")
         case "scenes_unavailable": String(localized: "Scenes aren’t available right now.")
         case "scene_update_required": String(localized: "Update Kria to use transparent scenes.")

@@ -624,7 +624,11 @@ private struct SceneProgressRow: View {
                     }
                     .foregroundStyle(KriaColor.success)
                 case .failed:
-                    Text("Couldn’t make this one").kriaType(.label).foregroundStyle(KriaColor.failureText)
+                    // KRI-1727: her Visuals filled while it was made; Retry works once one is removed.
+                    Text(scene.errorCode == "visuals_full"
+                         ? String(localized: "Your Visuals are full. Remove one, then tap Retry.")
+                         : String(localized: "Couldn’t make this one"))
+                        .kriaType(.label).foregroundStyle(KriaColor.failureText)
                 case .undone:
                     Text("Taken out").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
                 default:
