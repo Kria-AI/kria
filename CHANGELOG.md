@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.197.0] - 2026-12-12
+
+### Changed
+- fix(scenes): Slides photo check ignores a Kria-made scene; main green again (#2746) <!-- release-pr: 2746 -->
+
 ## [0.91.196.0] - 2026-12-12
 
 ### Changed
