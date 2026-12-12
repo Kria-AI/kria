@@ -553,12 +553,7 @@ struct AttachmentSheet: View {
     private var montageFootage: some View {
         let rows = attachedMedia(for: .clip).map(MontageFootageRow.video)
             + (pool?.assets ?? []).filter { $0.kind == "image" }.map(MontageFootageRow.photo)
-        let order = model.uploads.montageFootageOrder[projectID.uuidString] ?? []
-        let sorted = rows.sorted { lhs, rhs in
-            let a = order.firstIndex { lhs.orderKeys.contains($0) } ?? -1
-            let b = order.firstIndex { rhs.orderKeys.contains($0) } ?? -1
-            return a < b
-        }
+        let sorted = MontageFootageOrder.sorted(rows, order: model.uploads.montageFootageOrder[projectID.uuidString] ?? [], keys: \.orderKeys)
         return VStack(alignment: .leading, spacing: 8) {
             ForEach(sorted) { row in
                 switch row {

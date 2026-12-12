@@ -171,7 +171,7 @@ struct FootagePickerView: View {
     }
     private var montagePhotoRemaining: Int? {
         montagePhotos.map {
-            let pending = uploads.records.filter { $0.projectID == projectID && $0.role == .visual }.count
+            let pending = uploads.records.filter { $0.projectID == projectID && $0.role == .visual && !uploads.isAwaitingReady($0.id) }.count
             return max(0, $0.maximum - $0.attached - pending - uploads.reservedCount(projectID: projectID, role: .visual))
         }
     }
@@ -257,7 +257,7 @@ struct FootagePickerView: View {
     }
 
     private var pendingRecords: [UploadRecoveryRecord] {
-        uploads.records.filter { $0.projectID == projectID && matchesRole($0.role) }
+        uploads.records.filter { $0.projectID == projectID && matchesRole($0.role) && !uploads.isAwaitingReady($0.id) }
     }
 
     private func clearMatchingLegacyError(for id: UUID) {
