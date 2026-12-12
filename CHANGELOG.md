@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.192.0] - 2026-12-12
+
+### Fixed
+- fix(device-render): first iPhone exports no longer stop halfway when Kria leaves the screen (KRI-1693) (#2704) <!-- release-pr: 2704 -->
+
 ## [0.91.191.0] - 2026-12-12
 
 ### Changed
