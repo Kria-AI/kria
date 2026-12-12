@@ -140,9 +140,10 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     "intro_styles_queries": _g(
         "not_an_edit",
         "isIntroStyleTitleRow introStylesContext introStyleSelectedKey introStyleStartTime "
-        "reloadLatestAfterPreviewConflict",
-        reason="Read-only lookups for the intro styles panel and the reload that follows a "
-        "stale-preview conflict.",
+        "reloadLatestAfterPreviewConflict introStylesStoreKey storedIntroStyles prepareIntroStyles",
+        reason="Read-only lookups for the intro styles panel, the reload that follows a "
+        "stale-preview conflict, and KRI-1787's fetch-ahead of the offered looks (a cache, never "
+        "an edit).",
     ),
     # --------------------------------------------------------------- timeline
     "clip_trim_and_move": _g(
