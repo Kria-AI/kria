@@ -58,7 +58,7 @@ READERS: dict[str, Skips | Accepts] = {
     "app/services/phone_destination.py::_pool_kinds_query": Skips(MANIFEST),
     # ── unified montage: the worker, its preflight and its dispatch gates ──
     "app/tasks/generative_build.py::ready_visual_rows": Skips("unified montage pool"),
-    "app/tasks/content_plan_build.py::_v2_visuals_refusal": Skips("mirrors the montage pool"),
+    "app/tasks/content_plan_build.py::_edit_asset_rows": Skips("mirrors the montage pool"),
     "app/tasks/content_plan_build.py::_dispatch_item_render": Skips(
         "a scene is no Visual a clip-only montage would drop"
     ),

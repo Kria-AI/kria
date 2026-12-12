@@ -146,7 +146,9 @@ def compiled_order_preflight_sync(
             brief=brief,
             strategy=strategy,
             media_snapshot=media_snapshot,
-            visuals=lambda: _ready_visuals(db, item=item, user_id=creator_id, strategy=strategy),
+            visuals=lambda: _ready_visuals(
+                db, item=item, user_id=creator_id, strategy=strategy, brief=brief
+            ),
             client_protocol=client_protocol,
         )
         if planned is None or planned is MontagePreflightSkip.OTHER_WRITER:

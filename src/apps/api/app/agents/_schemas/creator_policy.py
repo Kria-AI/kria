@@ -534,7 +534,13 @@ def effective_render_program(
             else set()
         )
         if any(
-            not phone_renderable(media) and media.media_id in all_scope_ids | selected_ids
+            not phone_renderable(media)
+            and media.media_id in all_scope_ids | selected_ids
+            # At the Main Creator parse a refusal only makes the model retry "bound video
+            # sources only", which drops the creator's photo with no word to them; the
+            # planner's policy check (`strategy_policy`) asks instead. A photo named as an
+            # audio or cadence source is the model's own mistake, so it still retries.
+            and (not model_boundary or media.media_id in source_ids)
             for media in manifest.media
         ):
             raise PhoneMediaUnavailableError(
@@ -648,7 +654,7 @@ def effective_render_program(
                 for media in manifest.media
                 if media.media_id.startswith("asset-") and media.media_id in selected_ids
             }
-            if selected_pool_media:
+            if selected_pool_media and not model_boundary:
                 # Mirrors the wording `_phone_media_unavailable_message` in
                 # `routes/creator_agent.py` renders for the no-capability
                 # case — accurate here regardless of whether stillImages/

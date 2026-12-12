@@ -3415,8 +3415,14 @@ def _run_phone_dispatch(
     plan = SimpleNamespace(
         id=uuid.uuid4(), user_id=uuid.uuid4(), preference_summary="", ownership_epoch=0
     )
+    from app.services.phone_sources import PHONE_SOURCES_FIELD
+
     job = SimpleNamespace(
-        id=uuid.uuid4(), assembly_plan={}, user_id=plan.user_id, all_candidates={}
+        id=uuid.uuid4(),
+        # `build_generative_job` records the bound phone sources on a phone job.
+        assembly_plan={PHONE_SOURCES_FIELD: []} if phone_rendering_enabled else {},
+        user_id=plan.user_id,
+        all_candidates={},
     )
     session = MagicMock()
     # `bypass_guided_edit_gate` re-counts pool assets under the item lock; the
@@ -3676,20 +3682,36 @@ def test_v2_phone_montage_refuses_a_visual_the_phone_cannot_draw(
     mock_build.assert_not_called()
 
 
-def test_v2_phone_montage_ignores_visuals_outside_an_explicit_selection(
+def test_v2_phone_montage_ignores_a_photo_the_creator_tapped_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """With "only use the videos", a photo still analysing must not block the render."""
+    """A photo the creator tapped out of the picker must not block the render while it prepares.
+
+    The creator's own exclusion is what leaves a photo out of the edit; the Main Creator's
+    `selected` list never does (``turn_visuals``).
+    """
+    row = _pool_row(status="analyzing")
     strategy = {
         "edit_format": "montage",
         "render_program": "guided",
         "pacing": "fast",
         "media_scope": "selected",
         "selected_media_ids": ["registered-spine-0"],
+        "resolved_clip_intents": [
+            {
+                "intent_id": "skip-the-photo",
+                "attribute": "the photo",
+                "op": "exclude",
+                "status": "resolved",
+                "assignments": [
+                    {"media_id": f"asset-{row.id}", "evidence": "creator selected", "confidence": 1}
+                ],
+            }
+        ],
     }
     result, *_ = _run_v2_visuals_dispatch(
         monkeypatch,
-        [_pool_row(status="analyzing")],
+        [row],
         dispatch_kwargs={**_V2_PHONE_DISPATCH, "creator_strategy": strategy},
     )
 
@@ -3767,12 +3789,9 @@ def test_v2_phone_montage_does_not_wait_for_a_photo_the_creator_ruled_out(
 def test_v2_voiceover_montage_refuses_a_photo_its_writer_cannot_place(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    result, _job, mock_build, _bind = _run_v2_visuals_dispatch(
-        monkeypatch, [_pool_row(), _pool_row()], voiceover=True
-    )
+    result, *_ = _run_v2_visuals_dispatch(monkeypatch, [_pool_row(), _pool_row()], voiceover=True)
 
     assert result.outcome == "guided_edit_bypass_unsafe"
-    mock_build.assert_not_called()
 
 
 def test_v2_voiceover_montage_without_photos_still_dispatches(

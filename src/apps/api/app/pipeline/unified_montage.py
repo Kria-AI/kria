@@ -1953,22 +1953,6 @@ def _scatter(clips: Sequence[UnifiedClip], visuals: Sequence[UnifiedClip]) -> li
     return merged
 
 
-def selected_visual_ids(strategy: Mapping[str, Any] | None) -> frozenset[str] | None:
-    """Manifest ids of the media an explicit ``selected`` scope names, else None.
-
-    None means every ready Visual. The guided strategy leaves
-    ``selected_media_ids`` empty when it takes everything
-    (``normalize_creator_strategy_media``), so only a non-empty explicit subset
-    narrows the Visuals a unified montage places.
-    """
-    if not isinstance(strategy, Mapping) or strategy.get("media_scope") != "selected":
-        return None
-    ids = strategy.get("selected_media_ids")
-    if not isinstance(ids, list) or not ids:
-        return None
-    return frozenset(str(media_id) for media_id in ids)
-
-
 # ── background song (KRI-374) ────────────────────────────────────────────────
 # A beat prefers to be hit exactly; a boundary no beat can serve (sparse beats,
 # a reading-time floor in the way) keeps its nominal place at this cost, so a
@@ -4828,7 +4812,6 @@ __all__ = [
     "brief_view",
     "min_display_s",
     "plan_unified_montage",
-    "selected_visual_ids",
     "montage_title",
     "skia_font_covers",
     "title_from_facts",

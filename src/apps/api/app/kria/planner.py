@@ -368,24 +368,25 @@ def _held_visual_pool(
     """KRI-824: the Visual stills (``asset-*`` pool photos) a unified montage places.
 
     Only the montage family without a recorded voiceover places Visuals beside the
-    footage (``_run_phone_unified_montage_job``), narrowed to an explicit ``selected``
-    scope as the worker narrows it. None for every other format: no Visual plays there,
-    so no held seconds come off the creator's total.
+    footage (``_run_phone_unified_montage_job``), the stills ``turn_visuals`` keeps as the
+    worker keeps them. None for every other format: no Visual plays there, so no held
+    seconds come off the creator's total.
     """
-    from app.pipeline.unified_montage import selected_visual_ids  # noqa: PLC0415
+    from app.kria.turn_visuals import PHOTO_KIND, turn_visuals  # noqa: PLC0415
 
     if strategy.get("edit_format") != "montage" or strategy.get("audio_strategy") == "voiceover":
         return None
     if photo_placement_of(brief) == "overlay":
         return ()
-    selected = selected_visual_ids(strategy)
-    return tuple(
+    photos = [
         media.media_id
         for media in getattr(manifest, "media", None) or ()
-        if media.kind == "image"
-        and media.media_id.startswith("asset-")
-        and (selected is None or media.media_id in selected)
+        if media.kind == PHOTO_KIND and media.media_id.startswith("asset-")
+    ]
+    kept = turn_visuals(
+        ((media_id, PHOTO_KIND) for media_id in photos), strategy=strategy, brief=brief
     )
+    return tuple(media_id for media_id in photos if media_id in kept)
 
 
 def _attached_visual_ids(manifest: Any) -> tuple[str, ...]:

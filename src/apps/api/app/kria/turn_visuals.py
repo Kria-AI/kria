@@ -1,0 +1,127 @@
+"""Which of an item's Visuals belong to this turn's edit: one decision for every reader.
+
+The planner's length budget, the plan card's Visuals, the approval gate, the preflight and the
+render worker each used to re-read ``media_scope`` / ``selected_media_ids`` from the strategy.
+Those fields are the Main Creator's own pick, and the server narrowers (length, exclusions,
+subject scope) write into the same two fields with no provenance. A pick that named only the
+videos therefore took every photo out of the budget, the card and the render while the creator's
+attachments still held them.
+
+A photo is out of the edit only by a creator signal:
+
+* the brief's typed "video clips only" ask (``only_media_kind: video``, ``select_asks``);
+* a resolved ``exclude`` intent (the creator's own words, located by a tap, a file name or a
+  confident resolver match);
+* a live brief ``select`` ask the extractor left in plain words ("skip the photo of the empty
+  seat, use only one of the two view photos"): the strategy's own subset is then the only
+  record of which photos the creator named, so it stands (a real replay,
+  ``leverkusen_m1_run2_simpler_order``, renders only through it). A typed "include this
+  photo" ask or a typed own-video pick (``selected_media_ids`` fact) names no photo subset and
+  does not count.
+
+With none of those, the Main Creator's own pick (``selected_media_ids``) never removes a
+photo. A caller with no brief (a legacy job) can only see the strategy, and keeps every photo.
+Known gap: an untyped ``select`` ask about something else (a dark clip) lets the pick narrow
+photos too; no stored field tells the two apart. Visuals that are not photos keep the explicit
+``selected`` scope as before.
+
+Dependency-light on purpose: ``creator_policy`` and the gates import this module.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any
+
+from app.kria.select_asks import SELECTED_MEDIA_FACT, include_photo_ask, only_video_ask
+from app.schemas.clip_intents import CREATOR_EVIDENCE, MEMBERSHIP_MIN_CONFIDENCE
+
+if TYPE_CHECKING:
+    from app.kria.brief import CreativeBrief
+
+PHOTO_KIND = "image"
+
+
+def _assigned(intent: Mapping[str, Any], *, creator_only: bool = False) -> set[str]:
+    """Media ids a resolved intent assigns (a confident match; the creator's own tap if asked)."""
+    return {
+        str(assignment["media_id"])
+        for assignment in intent.get("assignments") or []
+        if isinstance(assignment, Mapping)
+        and assignment.get("media_id")
+        and (
+            assignment.get("evidence") in CREATOR_EVIDENCE
+            if creator_only
+            else float(assignment.get("confidence", 1.0)) >= MEMBERSHIP_MIN_CONFIDENCE
+        )
+    }
+
+
+def _ruled_out(intents: Iterable[Any]) -> set[str]:
+    """Media the creator's resolved ``exclude`` asks leave out (as ``clip_scope`` reads them).
+
+    The intent planner extracts an exclusion from the creator's own words and the resolver
+    only locates the clip, so a confident match is the creator's call, however it matched. Any
+    other ask that names the clip keeps it (two asks contradict; keeping footage is the safe
+    side) unless the creator tapped it out and the other ask is only a resolver match. A
+    whole-set order names every clip and protects none.
+    """
+    resolved = [
+        i for i in intents if isinstance(i, Mapping) and i.get("status", "resolved") == "resolved"
+    ]
+    excluded = {m for i in resolved if i.get("op") == "exclude" for m in _assigned(i)}
+    tapped = {
+        m for i in resolved if i.get("op") == "exclude" for m in _assigned(i, creator_only=True)
+    }
+    named = {
+        m
+        for i in resolved
+        if i.get("op") not in ("exclude", "order")
+        for m in _assigned(i)
+        if m not in tapped or m in _assigned(i, creator_only=True)
+    }
+    return excluded - named
+
+
+def _worded_selection(brief: CreativeBrief | None) -> bool:
+    """A live ``select`` ask only the creator's words carry (no typed fact the server reads)."""
+    return brief is not None and any(
+        req.kind == "select"
+        and not only_video_ask(req)
+        and not include_photo_ask(req)
+        and SELECTED_MEDIA_FACT not in (req.facts or {})
+        for req in brief.live()
+    )
+
+
+def turn_visuals(
+    visuals: Iterable[tuple[str, str]],
+    *,
+    strategy: Mapping[str, Any] | None,
+    brief: CreativeBrief | None,
+) -> frozenset[str]:
+    """The manifest ids (``asset-<row id>``) of ``visuals`` that belong to the edit.
+
+    ``visuals`` is ``(manifest id, kind)`` for each candidate; ``kind`` is ``image`` for a photo.
+    """
+    strategy = strategy if isinstance(strategy, Mapping) else {}
+    intents = [row for row in strategy.get("resolved_clip_intents") or [] if row]
+    ruled_out = _ruled_out(intents)
+    videos_only = brief is not None and any(only_video_ask(req) for req in brief.live())
+    picked = strategy.get("selected_media_ids")
+    scope = (
+        frozenset(str(media_id) for media_id in picked)
+        if strategy.get("media_scope") == "selected" and isinstance(picked, list) and picked
+        else None
+    )
+    photos_follow_pick = _worded_selection(brief)
+    return frozenset(
+        media_id
+        for media_id, kind in visuals
+        if media_id not in ruled_out
+        and (
+            (not videos_only and (not photos_follow_pick or scope is None or media_id in scope))
+            if kind == PHOTO_KIND
+            else (scope is None or media_id in scope)
+        )
+    )

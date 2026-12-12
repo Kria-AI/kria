@@ -55,6 +55,22 @@ def _videos_only() -> CreativeBrief:
     )
 
 
+def _worded_skip() -> CreativeBrief:
+    """A `select` ask the extractor left in plain words (no typed fact)."""
+    return CreativeBrief(
+        version=1,
+        requirements=[
+            BriefRequirement(
+                id="skip-photo",
+                kind="select",
+                scope="global",
+                description="skip the photo of the empty seat",
+                facts={},
+            )
+        ],
+    )
+
+
 def _tapped_out(photo: str) -> dict:
     return {
         "op": "exclude",
@@ -87,3 +103,23 @@ class TestEveryReaderAgrees:
     def test_a_photo_the_creator_tapped_out_is_the_only_one_left_out(self, read) -> None:
         strategy = {**VIDEO_PICK, "resolved_clip_intents": [_tapped_out(PHOTOS[1])]}
         assert read(strategy) == [PHOTOS[0]]
+
+    def test_a_worded_select_ask_lets_the_pick_name_the_photos(self, read) -> None:
+        """Replay `leverkusen_m1_run2_simpler_order`: the creator's photo subset is only worded."""
+        pick = {**VIDEO_PICK, "selected_media_ids": [*VIDEO_PICK["selected_media_ids"], PHOTOS[0]]}
+        assert read(pick, _worded_skip()) == [PHOTOS[0]]
+
+    def test_a_typed_include_ask_names_no_photo_subset(self, read) -> None:
+        include = CreativeBrief(
+            version=1,
+            requirements=[
+                BriefRequirement(
+                    id="use-photo",
+                    kind="select",
+                    scope="global",
+                    description="use my steak photo too",
+                    facts={"include_media_kind": "photo"},
+                )
+            ],
+        )
+        assert read(VIDEO_PICK, include) == list(PHOTOS)

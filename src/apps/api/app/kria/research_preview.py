@@ -943,7 +943,11 @@ def selection_basis_sync(
         creator_id=creator_id,
         edit_format=strategy.get("edit_format") or item.edit_format,
         visuals=lambda: _ready_visuals(
-            db, item=item, user_id=_uuid(creator_id), strategy=document.strategy
+            db,
+            item=item,
+            user_id=_uuid(creator_id),
+            strategy=document.strategy,
+            brief=binding.resolve(),
         ),
         client_protocol=stamped_client_protocol(payload.get("client_protocol")),
     )
@@ -1005,7 +1009,9 @@ def load_inputs_sync(planned: Any, snapshot: Mapping[str, Any], *, turn_id: uuid
             if planned.media_snapshot is not None
             else snapshot_media(item)
         )
-        visuals = _ready_visuals(db, item=item, user_id=_uuid(creator_id), strategy=strategy)
+        visuals = _ready_visuals(
+            db, item=item, user_id=_uuid(creator_id), strategy=strategy, brief=brief
+        )
         inputs = ResearchInputs(
             creator_id=str(creator_id),
             thread_id=str(thread_id),
@@ -1042,6 +1048,7 @@ def visuals_for_task(inputs: ResearchInputs) -> list:
             item=item,
             user_id=_uuid(inputs.creator_id),
             strategy=inputs.strategy,
+            brief=inputs.brief,
         )
 
 

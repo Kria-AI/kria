@@ -2710,6 +2710,41 @@ def _refuse_sfx_on_speech_writer(candidates: dict) -> None:
         )
 
 
+def _refuse_photos_on_seatless_writer(
+    job_id: str, candidates: Mapping[str, Any], *, brief: Any = None, load_brief: bool = False
+) -> None:
+    """A picked photo is never silently dropped by a phone writer with no seat for it.
+
+    The voiceover montage, the spoken-excerpt montage and voice-behind-footage cut around one
+    voice and place no full-screen still (``narrated_photo_sequence`` does not fit: it seats a
+    still in narrated picture time). A photo of the edit that no timed card of the approved
+    strategy seats would vanish from the finished video, so refuse with the Visuals copy instead
+    (the dispatch gate refuses the same shape up front; this is the worker's backstop).
+    """
+    strategy = candidates.get("creator_strategy")
+    strategy = strategy if isinstance(strategy, dict) else None
+    if load_brief:
+        _owner, _assignments, brief = _load_unified_montage_inputs(job_id)
+    seated = {
+        str(card.get("visual_id"))
+        for card in (strategy or {}).get("timed_cards") or []
+        if isinstance(card, dict)
+    }
+    unseated = [
+        visual
+        for visual in _load_unified_montage_visuals(job_id, strategy=strategy, brief=brief)
+        if visual.kind == "image" and visual.ref_id not in seated
+    ]
+    if unseated:
+        from app.pipeline.phone_guided_plan import PhotosHaveNoSeat  # noqa: PLC0415
+
+        raise PhotosHaveNoSeat(
+            "The photos you added can't go into an edit cut around your voice yet. Remove them "
+            "from Visuals, then tap Refresh project to make this edit from your clips.",
+            capability="stillImages",
+        )
+
+
 def _voice_behind_footage_route(snapshot: dict, candidates: dict) -> bool:
     """KRI-479: does this STAMPED plan resolve to ``voice_behind_footage``?
 
@@ -2917,6 +2952,7 @@ def _run_generative_job_impl(
                     )
 
                     _refuse_sfx_on_speech_writer(candidates)
+                    _refuse_photos_on_seatless_writer(job_id, candidates, load_brief=True)
                     _shadow_route(
                         job_id,
                         phone_snapshot,
@@ -2936,6 +2972,7 @@ def _run_generative_job_impl(
                         # mix, trim-to-voice and the intro hook are not in the
                         # unified planner yet). See agents/DECISIONS.md "Two montage
                         # writers by design".
+                        _refuse_photos_on_seatless_writer(job_id, candidates, load_brief=True)
                         _shadow_route(
                             job_id,
                             phone_snapshot,
@@ -7480,13 +7517,13 @@ def _landmark_creator_text(view: Any, first_message: str) -> str:
     return " ".join(" ".join(str(part).split()) for part in parts if part)[:400]
 
 
-def _load_unified_montage_visuals(job_id: str, *, selected: frozenset[str] | None) -> list:
+def _load_unified_montage_visuals(job_id: str, *, strategy: Any, brief: Any) -> list:
     """The ready Visuals a unified montage places (KRI-217), in upload order.
 
     The rows the dispatch gate cleared: this item's and its owner's, not a dedupe
     receipt, registered before the job was minted (a later upload was not part of
-    the approved draft), and narrowed to an explicit ``selected`` scope. A row
-    with no stored generation gets the object's current one pinned, as the
+    the approved draft), and the ones that belong to this edit (``turn_visuals``).
+    A row with no stored generation gets the object's current one pinned, as the
     guided proposal's ``_pool_refs`` does, so the phone binder's exact
     generation recheck matches it.
     """
@@ -7496,11 +7533,12 @@ def _load_unified_montage_visuals(job_id: str, *, selected: frozenset[str] | Non
         job = db.get(Job, uuid.UUID(job_id))
         if job is None or job.content_plan_item_id is None:
             return []
-        rows = ready_visual_rows(
+        rows = edit_visual_rows(
             db,
             plan_item_id=job.content_plan_item_id,
             user_id=job.user_id,
-            selected=selected,
+            strategy=strategy,
+            brief=brief,
             created_before=job.created_at,
         )
         missing_generation = [row for row in rows if not row.gcs_generation]
@@ -7512,18 +7550,43 @@ def _load_unified_montage_visuals(job_id: str, *, selected: frozenset[str] | Non
     return visuals
 
 
+def edit_visual_rows(
+    db: Any,
+    *,
+    plan_item_id: Any,
+    user_id: Any,
+    strategy: Any,
+    brief: Any,
+    created_before: Any = None,
+) -> list:
+    """The item's ready ``PlanItemAsset`` rows that belong to the edit, in upload order.
+
+    Read-only. ``created_before`` (the job's mint time) leaves out a later upload; the
+    pre-approval check (KRI-775) passes none: whatever is ready now is what approval pins.
+    Which rows belong is ``turn_visuals``' call, the same one the plan card, the length
+    budget and the dispatch gate make.
+    """
+    from app.kria.turn_visuals import turn_visuals  # noqa: PLC0415
+
+    rows = ready_visual_rows(
+        db, plan_item_id=plan_item_id, user_id=user_id, created_before=created_before
+    )
+    kept = turn_visuals(
+        ((f"asset-{row.id}", row.kind) for row in rows), strategy=strategy, brief=brief
+    )
+    return [row for row in rows if f"asset-{row.id}" in kept]
+
+
 def ready_visual_rows(
     db: Any,
     *,
     plan_item_id: Any,
     user_id: Any,
-    selected: frozenset[str] | None,
     created_before: Any = None,
 ) -> list:
-    """The item's ready ``PlanItemAsset`` rows a unified montage places, in upload order.
+    """The item's ready ``PlanItemAsset`` rows, in upload order (``edit_visual_rows`` narrows).
 
-    Read-only. ``created_before`` (the job's mint time) leaves out a later upload; the
-    pre-approval check (KRI-775) passes none: whatever is ready now is what approval pins.
+    Read-only. ``created_before`` (the job's mint time) leaves out a later upload.
     """
     from sqlalchemy import select  # noqa: PLC0415
 
@@ -7540,11 +7603,7 @@ def ready_visual_rows(
     )
     if created_before is not None:
         query = query.where(PlanItemAsset.created_at <= created_before)
-    return [
-        row
-        for row in db.execute(query.order_by(PlanItemAsset.created_at, PlanItemAsset.id)).scalars()
-        if selected is None or f"asset-{row.id}" in selected
-    ]
+    return list(db.execute(query.order_by(PlanItemAsset.created_at, PlanItemAsset.id)).scalars())
 
 
 def unified_visual(row: Any) -> Any:
@@ -8403,7 +8462,6 @@ def _run_phone_unified_montage_job(
     from app.pipeline.phone_guided_plan import UnsupportedPhonePlan  # noqa: PLC0415
     from app.pipeline.unified_montage import (  # noqa: PLC0415
         brief_view,
-        selected_visual_ids,
         skia_font_covers,
     )
     from app.services.clip_facts import enrich_clip_facts  # noqa: PLC0415
@@ -8466,25 +8524,27 @@ def _run_phone_unified_montage_job(
     if duplicate_aliases and isinstance(strategy, dict):
         strategy = collapse_strategy(strategy, duplicate_aliases)
     visuals = _load_unified_montage_visuals(
-        job_id, selected=selected_visual_ids(strategy if isinstance(strategy, dict) else None)
+        job_id, strategy=strategy if isinstance(strategy, dict) else None, brief=brief
     )
     approved_visuals = _approved_visual_manifest_ids(snapshot)
     if approved_visuals is not None and view.photo_placement == "overlay":
+        from app.kria.turn_visuals import PHOTO_KIND, turn_visuals  # noqa: PLC0415
+
         available_visuals = {visual.ref_id for visual in visuals}
         visuals = [visual for visual in visuals if visual.ref_id in approved_visuals]
-        if view.photo_placement == "overlay":
-            binding = snapshot.get("creator_brief_binding")
-            media = binding.get("media_snapshot") if isinstance(binding, Mapping) else None
-            approved_images = {
-                str(row.get("media_id"))
+        binding = snapshot.get("creator_brief_binding")
+        media = binding.get("media_snapshot") if isinstance(binding, Mapping) else None
+        required = turn_visuals(
+            (
+                (str(row.get("media_id")), PHOTO_KIND)
                 for row in (media.get("visuals") or [])
-                if isinstance(row, Mapping) and row.get("kind") == "image"
-            }
-            selected = selected_visual_ids(strategy if isinstance(strategy, dict) else None)
-            required = approved_images if selected is None else approved_images & set(selected)
-            missing = required - available_visuals
-            if missing:
-                raise UnsupportedPhonePlan("an approved photo overlay is no longer available")
+                if isinstance(row, Mapping) and row.get("kind") == PHOTO_KIND
+            ),
+            strategy=strategy if isinstance(strategy, dict) else None,
+            brief=brief,
+        )
+        if required - available_visuals:
+            raise UnsupportedPhonePlan("an approved photo overlay is no longer available")
     drawable = phone_drawable_visual_kinds()
     for visual in visuals:
         if visual.kind not in drawable:

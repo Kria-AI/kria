@@ -29,6 +29,9 @@ from app.tasks import generative_build as gb
 from tests.tasks.test_route_shadow_dispatch import Harness, _job, _strategy
 from tests.tasks.test_voice_behind_footage_dispatch import VOICE_STRATEGY
 
+# The Harness stubs the pool loader; these cases drive the real one over a faked row query.
+_REAL_VISUALS_LOADER = gb._load_unified_montage_visuals
+
 PHOTO_IDS = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222")
 
 
@@ -61,6 +64,7 @@ def _world(monkeypatch, job, *, photos: bool = True, brief: CreativeBrief | None
         yield session
 
     monkeypatch.setattr(gb, "_sync_session", sessions)
+    monkeypatch.setattr(gb, "_load_unified_montage_visuals", _REAL_VISUALS_LOADER)
     monkeypatch.setattr(gb, "_load_unified_montage_inputs", lambda _id: (job.user_id, [], brief))
     rows = _photo_rows(job) if photos else []
     monkeypatch.setattr(gb, "ready_visual_rows", lambda *_a, **_k: rows)

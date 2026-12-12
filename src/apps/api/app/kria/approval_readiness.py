@@ -955,7 +955,7 @@ def assess_readiness(
         plan_facts_from_editor_payload(editor_payload, editor_text_diff)
         if editor_payload is not None
         else dataclasses.replace(
-            plan_facts_from_strategy(strategy, clip_ids=ids, manifest=manifest),
+            plan_facts_from_strategy(strategy, clip_ids=ids, manifest=manifest, brief=brief),
             contract_drawn_texts=contract_drawn_texts(
                 contract, strategy, media=media, manifest=manifest, creator_id=creator_id
             ),

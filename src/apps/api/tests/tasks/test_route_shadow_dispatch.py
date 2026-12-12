@@ -116,6 +116,11 @@ class Harness:
             yield SimpleNamespace(commit=lambda: None)
 
         monkeypatch.setattr(gb, "_sync_session", session)
+        # The item's pool: no Visuals (the seatless speech routes read it to refuse a photo).
+        monkeypatch.setattr(
+            gb, "_load_unified_montage_inputs", lambda _id: (job.user_id, [], None), raising=False
+        )
+        monkeypatch.setattr(gb, "_load_unified_montage_visuals", lambda *_a, **_k: [])
         # Epoch None on purpose: a real epoch makes the impl set the module-level
         # _CONTENT_PLAN_FENCE contextvar, which only the public wrapper resets, and it
         # would leak into later tests in the same process.

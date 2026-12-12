@@ -946,25 +946,6 @@ def test_a_photo_the_phone_cannot_draw_fails_instead_of_being_dropped(harness, m
         )
 
 
-def test_the_worker_narrows_visuals_to_an_explicit_selection(harness, monkeypatch):
-    job, snapshot, *_ = harness(brief=None)
-    job.all_candidates["creator_strategy"] = {
-        **job.all_candidates["creator_strategy"],
-        "media_scope": "selected",
-        "selected_media_ids": ["clip-0", "asset-x"],
-    }
-    calls: list = []
-
-    def load(_job_id, *, selected):  # noqa: ANN001, ANN202
-        calls.append(selected)
-        return []
-
-    monkeypatch.setattr(gb, "_load_unified_montage_visuals", load)
-    gb._run_phone_unified_montage_job(str(job.id), snapshot, job.all_candidates, ownership_epoch=3)
-
-    assert calls == [frozenset({"clip-0", "asset-x"})]
-
-
 def test_a_clip_shorter_than_any_cut_reaches_the_phone_recipe(harness):
     """Thread 6BF1213E carried a 0.3s iPhone clip: it plays whole on the phone."""
     job, *_ = harness(brief=None)

@@ -299,6 +299,9 @@ def run_phone_speech_montage_job(
             resolution.question or "Which part of what you say should I use?"
         )
 
+    # The photos of the edit have no seat in a montage cut around the spoken excerpts.
+    gb._refuse_photos_on_seatless_writer(job_id, all_candidates, brief=brief)
+
     binding_by_media = {b.media_id: b for b in bindings}
     sections = []
     for section in resolution.sections:

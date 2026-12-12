@@ -112,6 +112,9 @@ def setup(monkeypatch, *, edit_format="montage", archetype="voiceover", track=No
 
     monkeypatch.setattr(gb, "_sync_session", sessions)
     monkeypatch.setattr(gb, "_lock_owned_entry_job", lambda *args: (job, 3))
+    # The item's pool: no Visuals (the voiceover route reads it to refuse an unplaceable photo).
+    monkeypatch.setattr(gb, "_load_unified_montage_inputs", lambda _id: (job.user_id, [], None))
+    monkeypatch.setattr(gb, "_load_unified_montage_visuals", lambda *_a, **_k: [])
     monkeypatch.setattr(
         gb,
         "_ingest_clips",
