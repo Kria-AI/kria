@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.204.0] - 2026-12-12
+
+### Changed
+- feat(ios): trim a placed AI scene with the clip edge handles (KRI-1790) (#2743) <!-- release-pr: 2743 -->
+
 ## [0.91.203.0] - 2026-12-12
 
 ### Changed
