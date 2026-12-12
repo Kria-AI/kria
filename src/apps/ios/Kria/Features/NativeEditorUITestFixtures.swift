@@ -633,9 +633,21 @@ enum NativeEditorUITestFixtures {
                 trimOut: (row["in_s"]?.numberValue ?? 0) + duration,
                 sourceDuration: row["source_duration_s"]?.numberValue, slotID: row["slot_id"]?.stringValue)
         }
+        // The photo-placement flow also needs the visual lane, so a photo can become an overlay and come back.
+        let placement = ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-photo-placement")
         return draft(clips: clips, text: [], captions: false, music: false, sections: [
             "timeline_slots": .array(rows.map(JSONValue.object)), "split_screen_sections": .array([]),
-        ])
+        ].merging(placement ? ["visual_blocks": .array([])] : [:]) { first, _ in first },
+        rootExtras: placement ? ["editor_capabilities": .object(["timeline": .bool(true), "visual_blocks": .bool(true)])] : [:])
+    }
+
+    /// The pool photos behind `photoHold`'s two stills, as the library lists them.
+    static var photoPlacementLibrary: [CreationVisual] {
+        (0..<2).map { index in
+            CreationVisual(id: "fixture-source-\(index)", kind: "image", status: "ready", sourceFilename: "Photo \(index + 1).png",
+                displayURL: nil, previewURL: nil, retryable: nil, gcsPath: "users/fixture/photo-\(index).png",
+                sourceURL: FileManager.default.temporaryDirectory.appendingPathComponent("scrub-color-\(index).png"))
+        }
     }
 
     static let sourceText: EditorDraft = {

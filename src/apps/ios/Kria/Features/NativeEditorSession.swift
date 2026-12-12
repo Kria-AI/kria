@@ -1622,6 +1622,8 @@ enum EditorOpenIntent { case warm, open }
     /// Clock seam so a test can step the automatic-retry and preparation schedules.
     var visualAutoRetryClock: () -> Date = { Date() }
     @Published private(set) var isAddingVisual = false
+    /// A creator photo is changing between a full-screen cut and an overlay (admitting its file first).
+    @Published private(set) var isConvertingPhoto = false
     @Published var visualError: String?
     @Published private(set) var isAddingClip = false
     /// Seam over `UIApplication.beginBackgroundTask` so a test can drive expiration.
@@ -7426,6 +7428,10 @@ enum EditorOpenIntent { case warm, open }
                     sourceFilename: "Gallery video \(index)", displayURL: nil, previewURL: nil, retryable: nil,
                     sourceURL: Bundle.main.url(forResource: "montage", withExtension: "mp4"))
             }
+            return true
+        }
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-photo-placement") {
+            visualLibrary = NativeEditorUITestFixtures.photoPlacementLibrary
             return true
         }
         // KRI-1118: the Background fixture's canned pool.
@@ -14807,5 +14813,265 @@ extension NativeEditorSession {
         return CGRect(x: viewport.minX + local.minX * viewport.width, y: viewport.minY + local.minY * viewport.height,
                       width: local.width * viewport.width, height: local.height * viewport.height)
             .intersection(viewport)
+    }
+}
+
+// MARK: - Creator photos: full-screen cut <-> overlay
+
+extension NativeEditorSession {
+    /// A photo's windows on the timeline when it is converted, and the lanes' move that goes with it. Lanes that were
+    /// timed to the photo's own seconds follow the ripple like every other time-losing edit (`removeTime`); the change
+    /// is one undo step, so a lane that collapsed comes back with it.
+    struct PhotoPlacementMove: Equatable {
+        /// Where the cut sat (slot -> overlay) or will sit (overlay -> slot), in base seconds.
+        var start: Double
+        /// How much the timeline loses (slot -> overlay) or gains (overlay -> slot).
+        var delta: Double
+        /// The overlay's window. Slot -> overlay: the slot's window, cut to what is left of the timeline.
+        var overlay: (start: Double, end: Double)
+        /// Overlay -> slot only: the clip the overlay's start falls inside, split there. nil when it lands on a cut.
+        var split: (index: Int, local: Double)?
+        /// Overlay -> slot only: where the new slot goes in `clips`.
+        var insertIndex: Int
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.start == rhs.start && lhs.delta == rhs.delta && lhs.overlay == rhs.overlay
+                && lhs.split?.index == rhs.split?.index && lhs.split?.local == rhs.split?.local && lhs.insertIndex == rhs.insertIndex
+        }
+    }
+
+    private static func serialProjection(_ slots: [EditorTimelineSlot]) -> NativeEditorTimelineProjection {
+        NativeEditorInteraction.timelineProjection(slots: slots, carousel: nil, splitSections: [])
+    }
+
+    /// Why the document cannot change a photo at all, whatever the photo is. Split-screen sections and carousels place
+    /// footage by panel or by a moving insertion point, which this edit does not rewrite.
+    static func photoPlacementBlocker(_ document: EditorDocument) -> String? {
+        if !document.splitScreenSections.isEmpty { return "split" }
+        if document.carouselMoment != nil { return "carousel" }
+        if document.clips.contains(where: { $0.id?.hasPrefix("native-phone-talking-source") == true }) { return "talking" }
+        if document.clips.contains(where: { $0.splitSectionID != nil || $0.isBlank }) { return "split" }
+        return nil
+    }
+
+    /// Slot -> overlay. nil refuses: not a live full-screen photo, the only clip, a photo with nothing left to lie over
+    /// (it was the last cut and nothing plays under its window), or a window shorter than a clip may be.
+    static func photoSlotToOverlayMove(_ document: EditorDocument, slotID: String) -> PhotoPlacementMove? {
+        guard photoPlacementBlocker(document) == nil, document.clips.count > 1,
+              let index = document.clips.firstIndex(where: { $0.id == slotID }),
+              let window = serialProjection(document.clips).baseClipWindows.first(where: { $0.sourceIndex == index }) else { return nil }
+        let before = serialProjection(document.clips).totalDuration
+        var rest = document.clips; rest.remove(at: index)
+        let after = serialProjection(rest).totalDuration
+        let end = min(window.end, after)
+        guard end - window.start >= EditorLimits.minClipSeconds - 0.000_001, before - after > 0 else { return nil }
+        return PhotoPlacementMove(start: window.start, delta: before - after, overlay: (window.start, end), split: nil, insertIndex: index)
+    }
+
+    /// Overlay -> slot. The still takes the overlay's length at the overlay's start; a clip the start falls inside is
+    /// cut there, and one the start lands within a clip's minimum of an edge is not cut: the photo goes at that edge.
+    static func overlayToPhotoSlotMove(_ document: EditorDocument, blockID: String) -> PhotoPlacementMove? {
+        guard photoPlacementBlocker(document) == nil, document.clips.count < NativeEditorSession.maxTimelineClips,
+              let block = document.visualBlocks.first(where: { $0.id == blockID }), block.endS - block.startS >= EditorLimits.minClipSeconds - 0.000_001
+        else { return nil }
+        let minimum = EditorLimits.minClipSeconds
+        let projection = serialProjection(document.clips)
+        let length = block.endS - block.startS
+        var move = PhotoPlacementMove(start: block.startS, delta: 0, overlay: (block.startS, block.endS), split: nil, insertIndex: document.clips.count)
+        if let hit = projection.baseClipWindows.first(where: { $0.start - 0.000_001 <= block.startS && block.startS < $0.end - 0.000_001 }) {
+            if block.startS - hit.start < minimum { move.start = hit.start; move.insertIndex = hit.sourceIndex }
+            else if hit.end - block.startS < minimum { move.start = hit.end; move.insertIndex = hit.sourceIndex + 1 }
+            else { move.split = (hit.sourceIndex, block.startS - hit.start); move.insertIndex = hit.sourceIndex + 1 }
+        } else if block.startS < projection.totalDuration - 0.000_001 { return nil }
+        else { move.start = projection.totalDuration }
+        var probe = document.clips
+        if let split = move.split { probe[split.index].durationS = split.local; probe.insert(probe[split.index], at: split.index + 1) }
+        probe.insert(EditorTimelineSlot(id: "probe", clipIndex: 0, inS: 0, durationS: length, raw: ["media_kind": .string("image")]), at: move.insertIndex)
+        move.delta = serialProjection(probe).totalDuration - projection.totalDuration
+        return move.delta > 0 ? move : nil
+    }
+
+    /// The same one undo step the session runs, on any document. `block` is nil for overlay -> slot; `slot` for slot -> overlay.
+    static func applyPhotoSlotToOverlay(_ value: inout EditorDocument, slotID: String, move: PhotoPlacementMove,
+                                        block: EditorVisualBlock, recordsDeletion: Bool) {
+        guard let index = value.clips.firstIndex(where: { $0.id == slotID }) else { return }
+        var removed = value.clips.remove(at: index)
+        removed.removed = true
+        value.tombstones.append(removed)
+        if recordsDeletion, !value.deletions.contains(EditorDeletion(kind: "clip", id: slotID)) {
+            value.deletions.append(EditorDeletion(kind: "clip", id: slotID))
+        }
+        value.editorState = "renderable"
+        NativeSplitTimelineRebase.removeTime([(move.start, move.start + move.delta)], from: &value)
+        value.visualBlocks.append(block)
+    }
+
+    static func applyOverlayToPhotoSlot(_ value: inout EditorDocument, blockID: String, move: PhotoPlacementMove,
+                                        slot: EditorTimelineSlot, recordsDeletion: Bool) {
+        guard let blockIndex = value.visualBlocks.firstIndex(where: { $0.id == blockID }) else { return }
+        value.visualBlocks.remove(at: blockIndex)
+        if recordsDeletion, !value.deletions.contains(EditorDeletion(kind: "visual_block", id: blockID)) {
+            value.deletions.append(EditorDeletion(kind: "visual_block", id: blockID))
+        }
+        var insertIndex = move.insertIndex
+        if let split = move.split {
+            let original = value.clips[split.index]
+            let length = original.durationS ?? 0
+            let rate = original.raw["playback_rate"]?.numberValue ?? 1
+            let still = original.raw["media_kind"]?.stringValue == "image" || original.raw["source_kind"]?.stringValue == "image"
+            var right = piece(of: original, from: split.local, to: length, length: length, rate: rate, still: still)
+            right.id = UUID().uuidString; right.parentSegmentID = still ? nil : original.id
+            let left = piece(of: original, from: 0, to: split.local, length: length, rate: rate, still: still)
+            value.clips.replaceSubrange(split.index...split.index, with: [left, right])
+            insertIndex = split.index + 1
+        }
+        value.clips.insert(slot, at: min(insertIndex, value.clips.count))
+        value.editorState = "renderable"
+        NativeSplitTimelineRebase.insertTime(at: move.start, length: move.delta, into: &value)
+    }
+
+    // MARK: Gates
+
+    /// The selected clip's slot id, for the context strip's photo button.
+    var selectedPhotoSlotID: String? {
+        guard let selection, selection.kind == .clip, let index = clipSlotIndex(selection.id) else { return nil }
+        return document.clips[index].id
+    }
+
+    private var photoPlacementIdle: Bool {
+        canEditTimeline && canAuthorVisuals && canAddTimelinePhotos && ridesGuidedTimeline && !isSaving && !isAddingVisual
+            && !isConvertingPhoto && (!rendersOnDevice || canImportVisuals)
+    }
+
+    /// The still-slot inspector's "Show as overlay".
+    func canShowPhotoAsOverlay(slotID: String) -> Bool {
+        guard photoPlacementIdle, document.visualBlocks.count < 20,
+              let slot = document.clips.first(where: { $0.id == slotID }), !slot.isBlank, isStillSlot(slot) else { return false }
+        return Self.photoSlotToOverlayMove(document, slotID: slotID) != nil
+    }
+
+    /// The media block inspector's "Make full screen": a creator photo shown as an overlay.
+    func canMakePhotoFullScreen(blockID: String) -> Bool {
+        guard photoPlacementIdle, let block = document.visualBlocks.first(where: { $0.id == blockID }), block.kind == "media",
+              block.raw["media_kind"]?.stringValue == "image", block.raw["display_mode"]?.stringValue != "fullscreen",
+              block.raw["asset_id"]?.stringValue?.isEmpty == false else { return false }
+        return Self.overlayToPhotoSlotMove(document, blockID: blockID) != nil
+    }
+
+    // MARK: Identity
+
+    /// The library photo a full-screen slot plays: the slot's source names its media, and the media is the asset.
+    private func photoAsset(forSlot slot: EditorTimelineSlot) -> CreationVisual? {
+        let mediaID = slot.raw["media_id"]?.stringValue ?? mediaIDsByClipIndex[slot.clipIndex]
+        guard let mediaID else { return nil }
+        let bare = mediaID.hasPrefix("asset-") ? String(mediaID.dropFirst("asset-".count)) : mediaID
+        return visualLibrary.first { ($0.id == mediaID || $0.id == bare) && $0.kind == "image" && $0.status == "ready" }
+    }
+
+    /// The pool index that already plays `asset`'s file, so a photo that went to an overlay and back is the same source.
+    private func sourceIndex(of asset: CreationVisual) -> Int? {
+        let named: (String?) -> Bool = { $0 == asset.id || $0 == "asset-" + asset.id }
+        if let key = mediaIDsByClipIndex.first(where: { named($0.value) })?.key { return key }
+        // A slot that went to an overlay still names its source, so the way back keeps the same pool entry.
+        return (document.clips + document.tombstones).first { named($0.raw["media_id"]?.stringValue) }?.clipIndex
+    }
+
+    // MARK: Actions
+
+    func showPhotoAsOverlay(slotID: String) async {
+        guard canShowPhotoAsOverlay(slotID: slotID), let slot = document.clips.first(where: { $0.id == slotID }),
+              let move = Self.photoSlotToOverlayMove(document, slotID: slotID) else { return }
+        isConvertingPhoto = true
+        defer { isConvertingPhoto = false }
+        let snapshot = document
+        do {
+            if photoAsset(forSlot: slot) == nil { await refreshVisualLibrary() }
+            guard let asset = photoAsset(forSlot: slot), let url = asset.originalMediaURL, let api else { throw APIError.invalidResponse }
+            let z = 1 + Int(document.visualBlocks.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0)
+            guard var block = NativeVisualAuthoring.media(asset: asset, start: move.overlay.start, end: move.overlay.end, z: z) else { throw APIError.invalidResponse }
+            let source: ResolvedEditorSource
+            #if DEBUG
+            let fixturePlacement = ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-photo-placement")
+            #else
+            let fixturePlacement = false
+            #endif
+            if fixturePlacement, let resolved = resolvedSources?[slot.clipIndex] {
+                // The fixture has no server to prepare the photo: it plays the file the cut already resolved.
+                block.raw["src_gcs_path"] = .string(asset.gcsPath ?? "")
+                source = resolved
+            } else if let sourceResolver, rendersOnDevice {
+                let (path, prepared) = try await preparedLibrarySource(asset, targetID: block.id, generation: document.revision.baseGeneration,
+                                                                         api: api, resolver: sourceResolver, originalURL: url)
+                block.raw["src_gcs_path"] = .string(path); source = prepared
+            } else if let resolved = resolvedSources?[slot.clipIndex] {
+                source = resolved
+            } else if let sourceResolver {
+                source = try await sourceResolver.resolveMedia(id: asset.id, url: url, generation: document.revision.baseGeneration)
+            } else {
+                throw APIError.invalidResponse
+            }
+            guard !Task.isCancelled, !isSaving, document == snapshot else { throw APIError.conflict }
+            authoredVisualSources["visual:" + block.id + ":" + block.id] = source
+            let recordsDeletion = isBaselineSelection(EditorSelection(kind: .clip, id: slotID))
+            guard transactDocument(sections: [.timeline, .visualBlocks], rebasesSplitLanes: false, { value in
+                Self.applyPhotoSlotToOverlay(&value, slotID: slotID, move: move, block: block, recordsDeletion: recordsDeletion)
+            }), document.visualBlocks.contains(where: { $0.id == block.id }) else { throw APIError.conflict }
+            visualError = nil
+            select(.init(kind: .visualBlock, id: block.id))
+        } catch {
+            visualError = String(localized: "This photo couldn’t be changed. Your edit is unchanged.")
+        }
+    }
+
+    func makePhotoFullScreen(blockID: String) async {
+        guard canMakePhotoFullScreen(blockID: blockID), let block = document.visualBlocks.first(where: { $0.id == blockID }),
+              let assetID = block.raw["asset_id"]?.stringValue,
+              let move = Self.overlayToPhotoSlotMove(document, blockID: blockID) else { return }
+        isConvertingPhoto = true
+        defer { isConvertingPhoto = false }
+        let snapshot = document
+        do {
+            if !visualLibrary.contains(where: { $0.id == assetID }) { await refreshVisualLibrary() }
+            guard let asset = visualLibrary.first(where: { $0.id == assetID && $0.kind == "image" && $0.status == "ready" }),
+                  asset.originalMediaURL != nil else { throw APIError.invalidResponse }
+            let index: Int
+            if let known = sourceIndex(of: asset), resolvedSources?[known] != nil { index = known }
+            else { index = try await admitPhotoSource(asset) }
+            guard !Task.isCancelled, !isSaving, document == snapshot else { throw APIError.conflict }
+            let slotID = UUID().uuidString
+            let slot = EditorTimelineSlot(id: slotID, clipIndex: index, inS: 0, durationS: block.endS - block.startS,
+                                          raw: ["media_kind": .string("image")])
+            let recordsDeletion = isBaselineSelection(EditorSelection(kind: .visualBlock, id: blockID))
+            guard transactDocument(sections: [.timeline, .visualBlocks], rebasesSplitLanes: false, { value in
+                Self.applyOverlayToPhotoSlot(&value, blockID: blockID, move: move, slot: slot, recordsDeletion: recordsDeletion)
+            }), document.clips.contains(where: { $0.id == slotID }) else { throw APIError.conflict }
+            visualError = nil
+            select(.init(kind: .clip, id: slotID))
+        } catch {
+            visualError = String(localized: "This photo couldn’t be changed. Your edit is unchanged.")
+        }
+    }
+
+    /// Registers `asset` as a source of this edit (the server answers a repeat with the same index) and makes it playable.
+    private func admitPhotoSource(_ asset: CreationVisual) async throws -> Int {
+        guard rendersOnDevice, let api, let jobID, let variantKey, let original = editorSourceTarget(kind: .visual),
+              let resolver = sourceResolver, let generation = Optional(document.revision.baseGeneration), !generation.isEmpty else { throw APIError.unsupported }
+        let importID = OverlayProposal.stableID("kria.photo-fullscreen/" + asset.id)
+        let target = EditorSourceRegistrationTarget(itemID: original.itemID, variantID: original.variantID, clientImportID: importID,
+            baseGeneration: original.baseGeneration, guidedRevisionNumber: original.guidedRevisionNumber, sourceKind: .visual)
+        var response = try await api.registerEditorSource(target, sourceID: asset.id)
+        for _ in 0..<120 where response.status == "preparing" {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .seconds(1))
+            response = try await api.editorSource(itemID: target.itemID, variantID: target.variantID, importID: importID)
+        }
+        guard response.status == "ready", let index = response.sourceIndex else { throw APIError.invalidResponse }
+        let pool = try await api.editorSourcePool(jobID: jobID, variantID: variantKey)
+        guard pool.baseGeneration == generation, pool.clips.first(where: { $0.clipIndex == index })?.nativeSource != nil else { throw APIError.invalidResponse }
+        let needed = Set(timelineClips.compactMap(\.sourceClipIndex) + document.clipAudio.map(\.sourceClipIndex)).union([index])
+        let sources = try await resolver.resolve(pool, generation: generation, requiredIndices: needed.subtracting(pendingClipIndices))
+        guard !Task.isCancelled, document.revision.baseGeneration == generation, sources[index] != nil else { throw APIError.invalidResponse }
+        sourcePool = pool; originalsRecoveryPool = pool
+        resolvedSources = (resolvedSources ?? [:]).merging(sources) { _, new in new }
+        return index
     }
 }

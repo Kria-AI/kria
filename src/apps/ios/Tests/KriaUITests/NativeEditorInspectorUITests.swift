@@ -439,6 +439,89 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["native-editor-preview-fallback"].exists)
     }
 
+    /// A creator photo changes between a full-screen cut and an overlay in one undo step, keeping its time window.
+    func testCreatorPhotoSwitchesBetweenFullScreenAndOverlayWithUndoAndSave() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-photo-hold", "-ui-testing-editor-photo-placement",
+            "-ui-testing-editor-photo-hold-reset", "-ui-testing-editor-live-preview", "-ui-testing-editor-document-snapshot"]
+        app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launch()
+        func capture(_ name: String) {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+        }
+        func lanes() throws -> (slots: [[String: Any]], blocks: [[String: Any]]) {
+            let snapshot = app.descendants(matching: .any)["native-editor-test-document"].firstMatch
+            XCTAssertTrue(snapshot.waitForExistence(timeout: 10))
+            let data = try XCTUnwrap((snapshot.value as? String)?.data(using: .utf8))
+            let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let sections = try XCTUnwrap((root["editor_payload"] as? [String: Any])?["sections"] as? [String: Any])
+            let slots = try XCTUnwrap(sections["timeline_slots"] as? [[String: Any]]).filter { $0["removed"] as? Bool != true }
+            return (slots, sections["visual_blocks"] as? [[String: Any]] ?? [])
+        }
+        func settle(_ condition: @escaping () -> Bool, _ message: String) {
+            let met = NSPredicate { _, _ in condition() }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: met, object: nil)], timeout: 20), .completed, message)
+        }
+        let before = try lanes()
+        XCTAssertEqual(before.slots.count, 3)
+        XCTAssertTrue(before.blocks.isEmpty)
+        let photo = app.descendants(matching: .any)["native-editor-clip-2"].firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 10)); photo.tap()
+        capture("01-photo-selected")
+        let show = app.buttons["native-editor-photo-show-overlay"]
+        XCTAssertTrue(show.waitForExistence(timeout: 5), "A full-screen photo offers Show as overlay")
+        let start = (before.slots[0]["duration_s"] as? Double) ?? 0
+        let held = (before.slots[1]["duration_s"] as? Double) ?? 0
+        show.tap()
+        settle({ ((try? lanes())?.blocks.count ?? 0) == 1 }, "The photo became an overlay")
+        let overlaid = try lanes()
+        XCTAssertEqual(overlaid.slots.count, 2, "The slot is gone")
+        XCTAssertFalse(overlaid.slots.contains { $0["slot_id"] as? String == "slot-1" })
+        let block = try XCTUnwrap(overlaid.blocks.first)
+        XCTAssertEqual(block["media_kind"] as? String, "image")
+        XCTAssertEqual(block["asset_id"] as? String, "fixture-source-1", "Same photo")
+        XCTAssertEqual(block["start_s"] as? Double ?? -1, start, accuracy: 0.01)
+        XCTAssertEqual((block["end_s"] as? Double ?? 0) - (block["start_s"] as? Double ?? 0), held, accuracy: 0.01, "Same window")
+        capture("02-shown-as-overlay")
+
+        let done = app.buttons["Done"]
+        if done.exists { done.tap() }
+        app.buttons["native-editor-undo"].tap()
+        settle({ ((try? lanes())?.blocks.count ?? 1) == 0 }, "One Undo takes the overlay back")
+        let undone = try lanes()
+        XCTAssertEqual(undone.slots.map { $0["slot_id"] as? String }, before.slots.map { $0["slot_id"] as? String })
+        XCTAssertEqual(undone.slots.map { $0["duration_s"] as? Double }, before.slots.map { $0["duration_s"] as? Double })
+        capture("03-undone")
+        app.buttons["native-editor-redo"].tap()
+        settle({ ((try? lanes())?.blocks.count ?? 0) == 1 }, "Redo brings the overlay back")
+        app.buttons["native-editor-undo"].tap()
+        settle({ ((try? lanes())?.blocks.count ?? 1) == 0 }, "Undo again")
+        photo.tap()
+        XCTAssertTrue(show.waitForExistence(timeout: 10)); show.tap()
+        settle({ ((try? lanes())?.blocks.count ?? 0) == 1 }, "The photo became an overlay again")
+
+        let fullScreen = app.buttons["native-editor-photo-make-fullscreen"]
+        XCTAssertTrue(fullScreen.waitForExistence(timeout: 10), "The overlay offers Make full screen")
+        fullScreen.tap()
+        settle({ ((try? lanes())?.blocks.count ?? 1) == 0 }, "The overlay became a cut again")
+        let restored = try lanes()
+        XCTAssertEqual(restored.slots.count, 3)
+        XCTAssertEqual(restored.slots[1]["clip_index"] as? Int, 1, "Same photo source")
+        XCTAssertEqual(restored.slots[1]["duration_s"] as? Double ?? 0, held, accuracy: 0.01, "Same length")
+        XCTAssertEqual(restored.slots.map { $0["clip_index"] as? Int }, [0, 1, 2], "Back in the same place")
+        capture("04-made-full-screen")
+
+        if done.exists { done.tap() }
+        let save = app.buttons["native-editor-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@ AND isEnabled == false", "Saved"), object: save)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 40), .completed)
+        capture("05-saved")
+    }
+
     func testSplitPanelTrimCutDuplicateAndUndoKeepPeersExact() throws {
         let (app, original) = try launchTwoPanelAcceptance()
         let editedID = try XCTUnwrap(original.rows[0]["slot_id"] as? String)

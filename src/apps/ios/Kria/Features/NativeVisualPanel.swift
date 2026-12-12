@@ -704,6 +704,17 @@ struct NativeVisualPanel: View {
         }.padding(.horizontal).background(KriaColor.paper)
     }
 
+    @ViewBuilder private var fullScreenAction: some View {
+        if let selected, selected.kind == .visualBlock, session.canMakePhotoFullScreen(blockID: selected.id) {
+            Button { Task { await session.makePhotoFullScreen(blockID: selected.id) } } label: {
+                Label("Make full screen", systemImage: "arrow.up.left.and.arrow.down.right")
+            }
+            .buttonStyle(.kriaSecondary)
+            .accessibilityIdentifier("native-editor-photo-make-fullscreen")
+            .disabled(session.isConvertingPhoto || session.isSaving)
+        }
+    }
+
     @ViewBuilder private var duplicateAction: some View {
         if let asset = selectedAsset, canEditSelection {
             if session.canAuthorVisuals || (asset.generatedScene == true && session.canEdit(.mediaOverlays)) {
@@ -991,7 +1002,7 @@ struct NativeVisualPanel: View {
         if let selected {
             VStack(spacing: 8) {
                 if mediaSelected {
-                    NativeFootagePanel(session: session, selection: selected) { duplicateAction } sourceActions: { selectedSourceActions }
+                    NativeFootagePanel(session: session, selection: selected) { duplicateAction; fullScreenAction } sourceActions: { selectedSourceActions }
                 } else if selected.kind == .cameraEffect {
                     slider(String(localized: "Intensity"), id: "native-editor-visual-intensity", value: Binding(get: { raw["intensity"]?.numberValue ?? 0.04 }, set: { session.setCameraEffectIntensity(id: selected.id, intensity: $0) }), range: 0.01...0.08)
                 } else if let element = cardElement {

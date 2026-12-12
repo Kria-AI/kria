@@ -6182,6 +6182,54 @@
         }
       }
     },
+    "This photo couldn’t be changed. Your edit is unchanged." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Foto konnte nicht geändert werden. Dein Edit ist unverändert."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotoğraf değiştirilemedi. Düzenlemen değişmedi."
+          }
+        }
+      }
+    },
+    "Make full screen" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vollbild machen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tam ekran yap"
+          }
+        }
+      }
+    },
+    "Show as overlay" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als Einblendung zeigen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Katman olarak göster"
+          }
+        }
+      }
+    },
     "Photo · Ready" : {
       "localizations" : {
         "de" : {
