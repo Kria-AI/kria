@@ -15,6 +15,7 @@ from typing import Any
 
 from app.pipeline.ass_utils import format_ass_time, sanitize_ass_text
 from app.pipeline.transcribe import Transcript, Word
+from app.services.editor_limits import CAPTION_SIZE_MAX_PX, CAPTION_SIZE_MIN_PX
 from app.text_fold import same_word
 
 # A word ends a sentence when its text ends in terminal punctuation, allowing a
@@ -536,7 +537,9 @@ class CaptionStyleOverrides:
         color = _clean_hex(value.get("color"))
         highlight = _clean_hex(value.get("highlight_color"))
         return cls(
-            font_size_px=_clamp_optional_int(value.get("font_size_px"), 36, 160),
+            font_size_px=_clamp_optional_int(
+                value.get("font_size_px"), CAPTION_SIZE_MIN_PX, CAPTION_SIZE_MAX_PX
+            ),
             color=color,
             highlight_color=highlight,
             alignment=value.get("alignment")
@@ -878,8 +881,8 @@ def _cue_font_family_override(cue: dict[str, Any]) -> str | None:
 
 def _cue_size_override(cue: dict[str, Any]) -> int | None:
     """A cue's explicit size_px override, or None. Bounds are enforced at the API
-    edge (``CaptionCue.size_px``, ge=36 le=160) — trusted here like other persisted
-    JSONB cue fields (smart_style, smart_render_font_size_px, ...)."""
+    edge (``CaptionCue.size_px``, the ``editor_limits.CAPTION_SIZE_*_PX`` range) — trusted here
+    like other persisted JSONB cue fields (smart_style, smart_render_font_size_px, ...)."""
     value = cue.get("size_px")
     if value is None:
         return None

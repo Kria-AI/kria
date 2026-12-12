@@ -36,6 +36,8 @@ from typing import Any
 
 import pytest
 
+from app.services.editor_limits import CAPTION_SIZE_EARLIER_MAX_PX, CAPTION_SIZE_MAX_PX
+
 FIXTURE = (
     Path(__file__).resolve().parents[5] / "src/apps/ios/Tests/Fixtures/KRI1703CaptionAlignment.json"
 )
@@ -53,9 +55,12 @@ _CUE_DURATION_S = 2.8
 # The low default spot (`_place_default_caption`), level with the mark on a portrait canvas.
 _POSITION_Y = 0.78
 _STORED_WIDTH = 0.68
-# The most outline and size the caption look accepts (`caption_look_from_variant`).
+# The most outline and size the caption look accepts (`caption_look_from_variant`), the
+# default outline, and the top before KRI-1779 raised it.
 _MAX_OUTLINE_PX = 12
-_MAX_SIZE_PX = 160
+_DEFAULT_OUTLINE_PX = 4
+_MAX_SIZE_PX = CAPTION_SIZE_MAX_PX
+_EARLIER_MAX_SIZE_PX = CAPTION_SIZE_EARLIER_MAX_PX
 # Ink against an anchor: the outline (4 px, half of it outside the glyph) plus a glyph's side
 # bearing. A cue pushed off its guide moves by tens of pixels.
 _EDGE_TOLERANCE_PX = 6.0
@@ -167,8 +172,15 @@ def test_the_guides_are_mirrored_about_the_frame_centre() -> None:
 @pytest.mark.parametrize("orientation", sorted(_CANVASES))
 def test_the_left_guide_clears_the_mark_for_the_largest_caption_look(orientation: str) -> None:
     """The saved video moves a left caption whose ink meets the mark's keep-out right of it
-    (`_make_room_for_watermark`); the preview never does. A guide that already clears the mark at
-    the widest outline and the largest size the look accepts is never moved, so both agree."""
+    (`_make_room_for_watermark`); the preview never does. A guide that already clears the mark,
+    with a first glyph inked up to `_LEFT_EDGE_SAFETY_EM` left of its origin, is never moved, so
+    both agree. That holds at every outline up to the earlier 160 px top, and at the default
+    outline up to the largest size.
+
+    KRI-1779: the largest sizes with an outline past about 8 px clear a slightly smaller overhang
+    (0.085 em at 240 px and 12 px on a portrait canvas). Should such a glyph meet the mark, the
+    saved video moves the caption by at most the gap below, inside the edge tolerance every cue is
+    held to on its guide (`test_every_cue_sits_on_its_guide_in_the_saved_video`)."""
     from app.pipeline.phone_captions import (
         _LEFT_EDGE_SAFETY_EM,
         CaptionGuides,
@@ -177,10 +189,17 @@ def test_the_left_guide_clears_the_mark_for_the_largest_caption_look(orientation
 
     width, height = _CANVASES[orientation]
     keepout_right = watermark_keepout_rect(width, height)[2]
-    ink_left = (
-        CaptionGuides.LEFT_EDGE * width - _MAX_OUTLINE_PX - _LEFT_EDGE_SAFETY_EM * _MAX_SIZE_PX
-    )
-    assert ink_left >= keepout_right, (orientation, ink_left, keepout_right)
+
+    def ink_left(outline: float, size: float) -> float:
+        return CaptionGuides.LEFT_EDGE * width - outline - _LEFT_EDGE_SAFETY_EM * size
+
+    for outline in range(_MAX_OUTLINE_PX + 1):
+        clear = ink_left(outline, _EARLIER_MAX_SIZE_PX)
+        assert clear >= keepout_right, (orientation, outline, clear, keepout_right)
+    clear = ink_left(_DEFAULT_OUTLINE_PX, _MAX_SIZE_PX)
+    assert clear >= keepout_right, (orientation, clear, keepout_right)
+    gap = keepout_right - ink_left(_MAX_OUTLINE_PX, _MAX_SIZE_PX)
+    assert gap <= _EDGE_TOLERANCE_PX, (orientation, gap)
 
 
 @pytest.fixture(scope="module")
