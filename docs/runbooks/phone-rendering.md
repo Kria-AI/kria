@@ -88,6 +88,14 @@ Phone render lifecycle (killer-screens train):
   settle it). Only bytes that differ from the reserved upload, a source/policy digest
   mismatch, a superseded attempt or an expired upload reservation withhold a video. A recipe the verifier cannot cover renders with verification off. A check whose
   record the fence moved past is closed as `superseded` and never fails the newer attempt.
+- At device-recipe pin, an unconfirmed text, ordering, duration or audio requirement is
+  recorded as an advisory and the recipe can render. The finished video carries a note
+  that its requested details could not all be confirmed. Source identity, approved
+  revision and hidden footage checks still guard the recipe. If an admitted version-2
+  editor save cannot compile, its draft is saved and render preparation can be retried.
+  Device responses omit the requested duration limit so older iPhone builds do not
+  stop the export; the server still measures the finished video's duration.
+  Other creation and preparation failures are not covered by these recovery paths.
 - The phone waits on a running check with 2-30 s backoff for 15 min, then parks
   the finished MP4 without re-uploading; parked renders resume on foreground.
 - A failure on an edit whose variant has an accepted output never relabels the

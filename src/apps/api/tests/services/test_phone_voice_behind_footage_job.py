@@ -202,6 +202,21 @@ def test_the_kri469_shape_a_long_voice_is_trimmed_to_the_length_and_disclosed(mo
     assert any("first" in a for a in world.job.assembly_plan["speech_montage"]["adjustments"])
 
 
+def test_composition_quality_advisory_is_carried_to_the_device(monkeypatch):
+    from app.services import creator_render_contract
+    from app.services.device_render import device_record
+
+    world = _world(monkeypatch)
+
+    def uncertain_composition(*args, **kwargs):
+        raise creator_render_contract._phone_decline("duration_s", "Unconfirmed shot timing")
+
+    monkeypatch.setattr(creator_render_contract, "_verify_composition", uncertain_composition)
+    assert _run(world)
+    receipts = device_record(world.job, "speech_montage")["contract_receipts"]
+    assert any(row.get("status") == "advisory" for row in receipts)
+
+
 def test_an_implicit_length_follows_the_voice_up_to_the_plans_pick(monkeypatch):
     strategy = _strategy(target_duration_requested=None, target_duration_s=30)
     strategy.pop("target_duration_requested", None)

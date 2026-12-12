@@ -702,9 +702,8 @@ async def stage_prepared_editor_draft(
 def prepare_saved_render_windows(job: Job, variant_id: str, prep: dict[str, Any]) -> None:
     """Assess geometry only AFTER complete section/source admission validation.
 
-    No HTTP or schema exception is converted into Save success. Only an
-    admitted source's inability to supply a finite requested window is a
-    durable render-recovery state.
+    Admission still rejects invalid requests. A validated edit whose render
+    cannot be prepared remains a durable render-recovery state.
     """
     from app.pipeline.editor_render_window import (
         RenderWindowUnavailable,
@@ -713,9 +712,13 @@ def prepare_saved_render_windows(job: Job, variant_id: str, prep: dict[str, Any]
     )
 
     variant = _variant(job, variant_id)
-    if variant.get("editor_timeline_mode") != "authored":
+    if variant.get("editor_timeline_mode") != "authored" and not prep.get("render_recovery"):
         return
-    rows = (variant.get("user_timeline") or {}).get("slots") or []
+    rows = (
+        (variant.get("user_timeline") or {}).get("slots") or []
+        if variant.get("editor_timeline_mode") == "authored"
+        else []
+    )
     mappings = []
     recovery = prep.get("render_recovery")
     for row in rows:

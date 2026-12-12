@@ -23,7 +23,7 @@ from app.services.creator_render_contract import (
     CreatorRenderContractError,
     decline_payload,
     read_render_contract,
-    verify_phone_recipe,
+    verify_phone_recipe_with_advisories,
 )
 from app.services.export_duration_policy import approved_export_maximum
 from app.services.phone_editor_sources import editor_source_bindings
@@ -516,7 +516,7 @@ def _verify_contract_pin(
     )
     from app.services.length_policy_state import read_length_policy  # noqa: PLC0415
 
-    return contract.digest, verify_phone_recipe(
+    receipts = verify_phone_recipe_with_advisories(
         contract,
         request.recipe,
         source_audio=source_audio,
@@ -524,6 +524,7 @@ def _verify_contract_pin(
         max_export_duration_s=approved_export_maximum(assembly, contract),
         brand_tail_s=None if reserve_standard_ending else 0.0,
     )
+    return contract.digest, receipts
 
 
 def verify_device_record_contract(job: Any, record: dict, status: DeviceRenderStatus) -> None:

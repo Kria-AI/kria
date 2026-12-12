@@ -9533,6 +9533,9 @@ def _approved_generation_review(
     text_notes = finished_render_notes(
         job.assembly_plan or {}, _plan_record_generations(job, variant)
     )
+    export_notes = variant.get("export_check_notes")
+    if isinstance(export_notes, list):
+        text_notes.extend(note for note in export_notes if isinstance(note, str) and note.strip())
     look_note = unfitted_look_note(job.assembly_plan or {}, variant)
     text = _with_left_out(text, "\n".join([*text_notes, *([look_note] if look_note else [])]))
     contract = (job.assembly_plan or {}).get("speech_cleanup_contract")

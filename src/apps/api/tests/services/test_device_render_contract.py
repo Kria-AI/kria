@@ -170,3 +170,50 @@ def test_recipe_digest_is_stable_across_worker_hash_seeds() -> None:
         for seed in ("0", "1", "2")
     }
     assert len(digests) == 1, "The same approved recipe must survive a different worker process"
+
+
+def test_missing_confirmed_text_is_advisory_when_pinning_and_rechecking(monkeypatch):
+    """Quality uncertainty must not stop a render; identity fences still apply."""
+    from app.cli import intro_styles_fixtures as fx
+    from app.config import settings
+    from app.services.creator_render_contract import TextRequirement
+    from app.services.device_render import device_status, verify_device_record_contract
+
+    for key, value in fx.flag_overrides().items():
+        monkeypatch.setattr(settings, key, value)
+    job, variant_id, _ = fx.talking_job("A visible title")
+    contract = CreatorRenderContract(generation_id="first").rebind(
+        exact_texts=(TextRequirement(role="opening", text="A different confirmed title"),)
+    )
+    job.assembly_plan[CONTRACT_FIELD] = contract.model_dump(mode="json")
+    old = device_status(job, variant_id).request
+    request = make_device_request(
+        job_id=job.id, variant_id=variant_id, revision=2, recipe=old.recipe
+    )
+    assert pin_device_request(job, request, base_generation="first")
+    record = device_record(job, variant_id)
+    assert record["contract_receipts"][0]["status"] == "advisory"
+    assert record["contract_receipts"][0]["field_path"] == "opening_title"
+    verify_device_record_contract(job, record, device_status(job, variant_id))
+
+
+def test_quality_advisory_cannot_mask_a_hidden_speaker_picture(monkeypatch):
+    from app.cli import intro_styles_fixtures as fx
+    from app.config import settings
+    from app.services.creator_render_contract import (
+        CompositionCommitments,
+        verify_phone_recipe_with_advisories,
+    )
+    from app.services.device_render import device_status
+
+    for key, value in fx.flag_overrides().items():
+        monkeypatch.setattr(settings, key, value)
+    job, variant_id, _ = fx.talking_job("Title")
+    recipe = device_status(job, variant_id).request.recipe
+    contract = CreatorRenderContract(generation_id="first").rebind(
+        duration_s=30, audio_source_ids=("clip-0",)
+    )
+    with pytest.raises(CreatorRenderContractError, match="only meant to be heard"):
+        verify_phone_recipe_with_advisories(
+            contract, recipe, composition=CompositionCommitments(voice_picture="hidden")
+        )

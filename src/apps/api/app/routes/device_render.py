@@ -365,6 +365,30 @@ def _record_export_advisory(
         )
 
 
+def _recipe_quality_notes(job: Job, receipts: list[dict], warning: dict | None = None) -> list[str]:
+    if not any(
+        row.get("kind") == "creator_requirement" and row.get("status") == "advisory"
+        for row in receipts
+    ) and "duration" not in (warning or {}).get("failed_checks", []):
+        return []
+    from app.kria.reply_language import reply_language_for, say  # noqa: PLC0415
+
+    language = (job.assembly_plan or {}).get("creator_reply_language")
+    with reply_language_for(language if isinstance(language, str) else None):
+        return [
+            say(
+                en=(
+                    "I couldn't confirm every requested detail in this video. "
+                    "Please check it and tell me what to fix."
+                ),
+                tr=(
+                    "Bu videoda istediğin her ayrıntıyı doğrulayamadım. "
+                    "Kontrol edip neyi düzeltmemi istediğini söyle."
+                ),
+            )
+        ]
+
+
 def _nudge_kria_observer(job_id: uuid.UUID) -> None:
     """The phone's report just settled this render: post Kria's chat card now."""
     from app.tasks.kria_runtime import nudge_kria_observer  # noqa: PLC0415
@@ -1018,18 +1042,14 @@ async def _device_render_status(
         raise _client_update_required(update, status)
     if update is not None:
         raise _client_update_required(update, status)
-    from app.services.device_render import device_export_maximum  # noqa: PLC0415
-
     response_fields = status.model_dump()
+    response_fields["request"].pop("max_export_duration_s", None)
     if settings.phone_watermark_exempt_for(user_id):
         from app.kria.device_render import WatermarkExemption
 
         response_fields["request"]["watermark_exemption"] = WatermarkExemption.for_account(
             user_id
         ).model_dump()
-    maximum = device_export_maximum(job, variant_id)
-    if maximum is not None:
-        response_fields["request"]["max_export_duration_s"] = maximum
     from app.services.phone_destination import phone_rendering_allowed_for_job  # noqa: PLC0415
 
     # A rollout pause (cohort/flag off) holds a recipe the phone has not started:
@@ -2319,7 +2339,9 @@ async def _complete_device_export(
         "identity": status.request.identity.model_dump(mode="json"),
         "source_receipts_digest": sources_digest,
     }
-    export_text_notes = _export_text_notes(job, verification_report)
+    export_text_notes = _export_text_notes(job, verification_report) + _recipe_quality_notes(
+        job, record.get("contract_receipts") or [], quality_warning
+    )
     status.phase = "published"
     record.update(
         status=status.model_dump(mode="json"),

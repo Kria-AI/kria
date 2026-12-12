@@ -354,7 +354,10 @@ async def prepare_story_snapshot(db, owner, story, item):
     # can execute this same source-bound snapshot. No media or model I/O occurs.
     from app.pipeline.guided_story import GuidedStoryExecutionPlan
     from app.pipeline.phone_guided_plan import UnsupportedPhonePlan, compile_phone_guided_plan
-    from app.services.creator_render_contract import build_render_contract, verify_phone_recipe
+    from app.services.creator_render_contract import (
+        build_render_contract,
+        verify_phone_recipe_with_advisories,
+    )
     from app.services.phone_rollout import validate_phone_pilot_recipe
 
     try:
@@ -363,7 +366,7 @@ async def prepare_story_snapshot(db, owner, story, item):
         )
         validate_phone_pilot_recipe(recipe)
         contract = build_render_contract(strategy, generation_id="camera-roll-preflight")
-        verify_phone_recipe(
+        verify_phone_recipe_with_advisories(
             contract,
             recipe,
             source_audio={key: value.original.has_audio for key, value in phone_bindings.items()},

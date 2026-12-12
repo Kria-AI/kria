@@ -165,7 +165,7 @@ def test_per_clip_camera_audio_is_not_sent_to_the_spoken_excerpt_planner(world):
 
 
 def test_approved_source_and_duration_reach_planner_without_live_request(world, monkeypatch):
-    from app.services.creator_render_contract import CreatorRenderContractError
+    from app.services.device_render import device_record
 
     _contract(world, audio_source_ids=("talk",), original_audio="require", duration_s=30)
     monkeypatch.setattr(gb, "_first_user_message", lambda _: pytest.fail("live text reread"))
@@ -175,17 +175,18 @@ def test_approved_source_and_duration_reach_planner_without_live_request(world, 
         seen.append(value)
         return _plan({"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"})
 
-    with pytest.raises(CreatorRenderContractError, match="length"):
-        job_module.run_phone_speech_montage_job(
-            JOB_ID,
-            world.snapshot,
-            world.candidates,
-            ownership_epoch=3,
-            run_planner=planner,
-            load_words=lambda _: (_words(), "en"),
-        )
+    assert job_module.run_phone_speech_montage_job(
+        JOB_ID,
+        world.snapshot,
+        world.candidates,
+        ownership_epoch=3,
+        run_planner=planner,
+        load_words=lambda _: (_words(), "en"),
+    )
     assert seen[0].target_duration_s == 30
-    assert world.db.commits == 0
+    assert (
+        device_record(world.job, "speech_montage")["contract_receipts"][0]["status"] == "advisory"
+    )
 
 
 def test_approved_speech_never_falls_through_when_switch_disabled(world, monkeypatch):
@@ -633,8 +634,9 @@ def test_a_chapter_title_is_drawn_once_on_the_chapters_first_cut(world, monkeypa
     assert title.end <= first.timeline_start + first.source_duration / first.rate + 1e-3
 
 
-def test_a_label_for_a_clip_the_edit_never_shows_still_refuses(world):
-    from app.services.creator_render_contract import CreatorRenderContractError, TextRequirement
+def test_a_label_for_a_clip_the_edit_never_shows_is_advisory(world):
+    from app.services.creator_render_contract import TextRequirement
+    from app.services.device_render import device_record
 
     _contract(
         world,
@@ -650,6 +652,7 @@ def test_a_label_for_a_clip_the_edit_never_shows_still_refuses(world):
             "visual": "cutaways",
         }
     )
-    with pytest.raises(CreatorRenderContractError):
-        _run(world, plan)
-    assert world.db.commits == 0
+    assert _run(world, plan)
+    assert (
+        device_record(world.job, "speech_montage")["contract_receipts"][0]["status"] == "advisory"
+    )
