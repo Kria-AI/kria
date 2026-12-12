@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.202.0] - 2026-12-12
+
+### Changed
+- feat(captions): caption size goes up to 240 px end to end (KRI-1779) (#2714) <!-- release-pr: 2714 -->
+
 ## [0.91.201.0] - 2026-12-12
 
 ### Changed
