@@ -4265,6 +4265,26 @@
    "app/services/choice_questions.py",
    "Use just the clips",
    "Sadece klipleri kullan"
+  ],
+  [
+   "app/kria/photo_placement_ask.py",
+   "On top of a video",
+   "Bir videonun üzerinde"
+  ],
+  [
+   "app/kria/photo_placement_ask.py",
+   "Photos full screen",
+   "Fotoğraflar tam ekran"
+  ],
+  [
+   "app/kria/photo_placement_ask.py",
+   "Photos on top of a video",
+   "Fotoğraflar bir videonun üzerinde"
+  ],
+  [
+   "app/kria/photo_placement_ask.py",
+   "Which photos go on top of a video?",
+   "Hangi fotoğraflar bir videonun üzerinde olsun?"
   ]
  ],
  "retired": [
