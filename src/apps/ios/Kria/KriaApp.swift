@@ -250,6 +250,9 @@ struct RootView: View {
         }
         #endif
         .onChange(of: auth.localStorageIdentity) { previous, current in
+            // KRI-1787: looks fetched for one account are never another's (their keys carry the account too).
+            IntroStylesStore.shared.removeAll()
+            IntroStylePreviewStore.shared.removeAll()
             model.adoptLibraryOwner()
             model.adoptProjectsOwner()
             if previous != nil, previous != current { Task { await model.deviceRenders.stopAll() } }
