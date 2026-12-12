@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.206.0] - 2026-12-12
+
+### Fixed
+- fix(kria): never say "Couldn't" over an edit the draft applied (KRI-1783) (#2736) <!-- release-pr: 2736 -->
+
 ## [0.91.205.0] - 2026-12-12
 
 ### Changed
