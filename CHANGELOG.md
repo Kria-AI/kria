@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.190.0] - 2026-12-12
+
+### Changed
+- feat(kria): chat background ops respect a lane made of bars (KRI-1658) (#2559) <!-- release-pr: 2559 -->
+
 ## [0.91.189.0] - 2026-12-10
 
 ### Changed
