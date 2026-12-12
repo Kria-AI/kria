@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.194.0] - 2026-12-12
+
+### Changed
+- fix(ios): Talking take upload card keeps the recorded background (KRI-1764) (#2700) <!-- release-pr: 2700 -->
+
 ## [0.91.193.0] - 2026-12-12
 
 ### Changed
