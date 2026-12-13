@@ -14,6 +14,9 @@ that exists before any decode. This branch adds one. The 50 ms flick belongs to 
     moves on app updates; a changed file never finds its old poster.
   - Read from disk once per file, then held; a miss is remembered too, so a view body never reads the disk twice.
   - Written atomically. Older versions of a file's poster are deleted; the folder is pruned to 600 files (~8 MB).
+- `NativeEditorSources.swift`: the source resolver writes each source clip's poster once the clip is resolved. The
+  timeline draws no tile before its sources resolve, so a clip downloaded from the server (no import poster) has its
+  poster on its very first open. After a clip's first open this is a check of the file's name.
 - `BackgroundUploads.swift`: right after import keeps a clip's original (`SourceAssetStore.bind`, both paths), the
   clip's first frame becomes its poster in a detached utility task. It is off the upload path; a failure means only
   no poster.
@@ -32,6 +35,8 @@ that exists before any decode. This branch adds one. The 50 ms flick belongs to 
 - Not found when the editor opens: keyed by an absolute path that moved, or only held in memory.
 - A changed file shows its old poster: in this session (held) or after a relaunch (on disk).
 - A file without an import poster never gets one, so every open of it starts blank.
+- A server download's first open is blank: a poster kept from its first decode only helps the next open (Tadic,
+  13 December). Covered in `TimelineThumbnailWarmthTests`.
 - Posters grow on disk without bound.
 - A memory warning drops posters for good instead of until the next look.
 - A missing, unreadable or not-yet-local file breaks the import or leaves a half-written poster.
@@ -74,6 +79,27 @@ Heavy media (12 files, 1080x1920 HEVC, `KRIA_TIMELINE_BENCH=1`; ~45 ms per decod
 
 Per-run numbers: `kri-1788-timeline-evidence/1213-posters-*.json`; the table: `1213-posters-old-vs-new.tsv`.
 
+## The first open of a server download
+
+Review asked for the true first open of a server download with no cached poster. The warmth test serves its
+footage from a storage bucket (`URLProtocol`), resolves it the way the editor does (`NativeEditorSourceResolver`:
+download, then import into the preview cache) and opens the timeline over the downloaded files, which no import has
+seen. Decodes are held 75 ms for the whole pass. Old = this branch's first commit (posters from import and from a
+first decode only); new = with the resolver writing the poster. Alternating, 3 rounds each:
+
+| | without the resolver step | with it |
+| --- | --- | --- |
+| Light: blank tiles on the first frame | 5/5, 5/5, 5/5 | 0/5, 0/5, 0/5 |
+| Light: flick 0.8 s after opening (~87 ms per decode) | 21/35, 21/35, 20/35 blank | 0/35, 0/35, 0/35 |
+| Light: sources resolved in | 89, 90, 93 ms | 103, 111, 112 ms |
+| Heavy: blank tiles on the first frame | 5/5, 5/5, 5/5 | 0/5, 0/5, 0/5 |
+| Heavy: flick 0.8 s after opening (~120 ms per decode) | 72/88, 76/88, 78/88 blank | 0/88, 0/88, 0/88 |
+| Heavy: sources resolved in | 20.0, 17.9, 17.6 s | 17.2, 17.0, 17.9 s |
+
+The poster step adds about 15 ms to resolving eight light clips (three resolve at a time). On heavy media it is
+within the noise of this setup's resolve, where the fake bucket download and hashing take 17-20 s. Per-run numbers:
+`1213-served-*.json`; the table: `1213-served-first-open.tsv`.
+
 Disk: ~13 KB per poster (167 written by the test runs: 2.2 MB). That is ~13 KB per clip, not per minute of footage,
 since a poster is one frame.
 
@@ -81,6 +107,8 @@ since a poster is one frame.
 
 - Before the editor resolves a project's sources there are no tiles at all (a plain fill), so a poster cannot help
   that interval.
+- Overlay and visual media resolve on another path (`resolveMedia`). Their tiles get a poster from their first decode,
+  so their first open still waits on a decode.
 - A tile on its poster shows the clip's first frame, not the frame at its time, until its own decode lands. Seen
   only when decoding is slower than the scroll.
 - The 50 ms p95 heavy fast flick is preview-frame work (the scrub copy) and stays with #2738.

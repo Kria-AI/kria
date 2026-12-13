@@ -1,0 +1,13 @@
+label	ver	bench	result	fail_lines	served_open_first_frame_blank	served_flick_slow_blank	served_poster_on_entry	served_resolve_ms	ms_per_decode	rc
+nores-b0-r1	old	0	failed	225,226	5/5	21/35	0	89	11.7	65
+res-b0-r1	new	0	passed	-	0/5	0/35	14	103	12.5	0
+nores-b1-r1	old	1	failed	225,226	5/5	72/88	0	20044	45.0	65
+res-b1-r1	new	1	passed	-	0/5	0/88	75	17192	46.0	0
+nores-b0-r2	old	0	failed	225,226	5/5	21/35	0	90	11.9	65
+res-b0-r2	new	0	passed	-	0/5	0/35	20	111	12.2	0
+nores-b1-r2	old	1	failed	225,226	5/5	76/88	0	17929	44.9	65
+res-b1-r2	new	1	passed	-	0/5	0/88	73	16977	45.1	0
+nores-b0-r3	old	0	failed	225,226	5/5	20/35	0	93	11.6	65
+res-b0-r3	new	0	passed	-	0/5	0/35	15	112	11.6	0
+nores-b1-r3	old	1	failed	225,226	5/5	78/88	0	17555	44.2	65
+res-b1-r3	new	1	passed	-	0/5	0/88	71	17890	45.2	0
