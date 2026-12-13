@@ -63,6 +63,21 @@ def _without_none(value: object) -> object:
     return value
 
 
+def _kept_selection_author(head: Mapping[str, Any], saved: CreativeStrategy) -> str | None:
+    """The head draft's ``selection_author`` while the saved pick is still the head's pick.
+
+    A client that changed ``media_scope`` or ``selected_media_ids`` wrote the new pick itself,
+    so the old stamp no longer describes it and readers fall back to the brief (None).
+    """
+    author = head.get("selection_author")
+    if author not in ("model", "creator", "server"):
+        return None
+    same = head.get("media_scope") == saved.media_scope and list(
+        head.get("selected_media_ids") or []
+    ) == list(saved.selected_media_ids or [])
+    return author if same else None
+
+
 def _sanitize_strategy_duration_provenance(
     raw: dict[str, Any],
     *,
@@ -110,6 +125,7 @@ def _sanitize_strategy_duration_provenance(
                     "choice_answers",
                     "selected_music_section",
                     "pacing_requested",
+                    "selection_author",
                     "planner_declines",
                 )
             },
@@ -130,6 +146,8 @@ def _sanitize_strategy_duration_provenance(
         "choice_answers": authoritative_answers or None,
         # Server-owned like the duration marker: only the head draft's own stamp survives.
         "pacing_requested": True if authoritative_pacing_requested is True else None,
+        # Server-owned too: the head's stamp survives only while the pick it describes does.
+        "selection_author": _kept_selection_author(head, strategy),
     }
     if brief_binding is not None:
         length_plan = brief_binding.media_snapshot.get("length_plan")

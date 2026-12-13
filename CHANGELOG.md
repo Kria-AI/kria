@@ -2,6 +2,56 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.208.0] - 2026-12-13
+
+### Added
+- feat(kria): choose which photos go on top of a video, in chat (KRI-1799) (#2749) <!-- release-pr: 2749 -->
+
+## [0.91.207.0] - 2026-12-13
+
+### Fixed
+- fix(kria): a photo picked with videos is never silently dropped (KRI-1798) (#2748) <!-- release-pr: 2748 -->
+
+## [0.91.206.0] - 2026-12-12
+
+### Fixed
+- fix(kria): never say "Couldn't" over an edit the draft applied (KRI-1783) (#2736) <!-- release-pr: 2736 -->
+
+## [0.91.205.0] - 2026-12-12
+
+### Changed
+- fix(ios): keep timeline thumbnails warm, thumbnail-only split of #2738 (KRI-1788) (#2751) <!-- release-pr: 2751 -->
+
+## [0.91.204.0] - 2026-12-12
+
+### Changed
+- feat(ios): trim a placed AI scene with the clip edge handles (KRI-1790) (#2743) <!-- release-pr: 2743 -->
+
+## [0.91.203.0] - 2026-12-12
+
+### Changed
+- Let creators crop one main clip in the iPhone editor (KRI-1789) (#2741) <!-- release-pr: 2741 -->
+
+## [0.91.202.0] - 2026-12-12
+
+### Changed
+- feat(captions): caption size goes up to 240 px end to end (KRI-1779) (#2714) <!-- release-pr: 2714 -->
+
+## [0.91.201.0] - 2026-12-12
+
+### Changed
+- feat(kria): chat's per-part layout respects a lane made of bars (KRI-1659) (#2563) <!-- release-pr: 2563 -->
+
+## [0.91.200.0] - 2026-12-12
+
+### Fixed
+- fix(ios): keep the chat from snapping back under a card taller than the screen (KRI-1780) (#2710) <!-- release-pr: 2710 -->
+
+## [0.91.199.0] - 2026-12-12
+
+### Changed
+- fix(kria): video research searches on OpenAI, accepts any cited source, and pays under its own key (KRI-1797) (#2747) <!-- release-pr: 2747 -->
+
 ## [0.91.198.0] - 2026-12-12
 
 ### Changed

@@ -2411,7 +2411,7 @@ def test_caption_cue_rejects_malformed_text_color() -> None:
         CaptionCue(text="x", start_s=0.0, end_s=1.0, text_color="#12345")  # too short
 
 
-@pytest.mark.parametrize("size_px", [35, 161])
+@pytest.mark.parametrize("size_px", [35, 241])
 def test_caption_cue_rejects_out_of_range_size_px(size_px: int) -> None:
     from pydantic import ValidationError
 
@@ -2425,7 +2425,7 @@ def test_caption_cue_accepts_bounds_of_size_px_range() -> None:
     from app.routes.generative_jobs import CaptionCue
 
     CaptionCue(text="x", start_s=0.0, end_s=1.0, size_px=36)
-    CaptionCue(text="x", start_s=0.0, end_s=1.0, size_px=160)
+    CaptionCue(text="x", start_s=0.0, end_s=1.0, size_px=240)  # KRI-1779: was 160
 
 
 def test_edit_captions_rejects_unknown_cue_font_via_route(client: TestClient) -> None:

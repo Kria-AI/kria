@@ -319,6 +319,7 @@ private struct ScenePromptField: View {
     let changed: (String) -> Void
     @FocusState private var focused: Bool
     @State private var text: String
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(kept: String, identifier: String, changed: @escaping (String) -> Void) {
         self.kept = kept
@@ -345,7 +346,9 @@ private struct ScenePromptField: View {
                     .accessibilityIdentifier("\(identifier)-count")
             }
         }
-        .onAppear { focused = true }
+        // At the accessibility text sizes the keyboard leaves the chat a strip about 190 pt tall: a field that raised
+        // it on opening was scrolled into view and pushed Save and Cancel under the composer. There a tap types.
+        .onAppear { if !typeSize.isAccessibilitySize { focused = true } }
         .onChange(of: text) { _, value in
             let capped = ScenePickDraft.capped(value)
             if capped != value { text = capped }

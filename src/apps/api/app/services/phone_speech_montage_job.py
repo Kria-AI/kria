@@ -140,6 +140,7 @@ def run_phone_speech_montage_job(
 
     from app.kria.device_render import make_device_request  # noqa: PLC0415
     from app.pipeline.phone_speech_montage_plan import (  # noqa: PLC0415
+        MAIN_TRACK_ID,
         PhoneSpeechSection,
         compile_phone_speech_montage_plan,
     )
@@ -299,6 +300,10 @@ def run_phone_speech_montage_job(
             resolution.question or "Which part of what you say should I use?"
         )
 
+    # The photos of the edit are seated as full-screen stills below, or refused here when the
+    # phone cannot draw one (never dropped).
+    speech_photos = gb._speech_writer_photos(job_id, all_candidates, brief=brief)
+
     binding_by_media = {b.media_id: b for b in bindings}
     sections = []
     for section in resolution.sections:
@@ -367,7 +372,11 @@ def run_phone_speech_montage_job(
         strategy=strategy,
     )
     recipe, pin_rows, pins_drawn, pin_notes = _with_creator_pins(recipe, strategy)
-    validate_phone_pilot_recipe(recipe)
+    # A photo covers b-roll only: a speaker section's picture is what its voice is for.
+    recipe, photo_receipt, _cards, _bound = gb._seat_speech_writer_photos(
+        job_id, recipe, speech_photos, video_track_id=MAIN_TRACK_ID, brief=brief, muted_only=True
+    )
+    validate_phone_pilot_recipe(recipe, allow_editor_media=bool(photo_receipt))
     if contract:
         from app.services.export_duration_policy import approved_export_maximum  # noqa: PLC0415
         from app.services.length_policy_state import read_length_policy  # noqa: PLC0415
@@ -393,6 +402,8 @@ def run_phone_speech_montage_job(
         record["ordering_basis"] = ordering_basis
     if pins_drawn:
         record["pinned_texts"] = pins_drawn
+    if photo_receipt:
+        record["photo_seats"] = photo_receipt
     if brief is not None and brief.live():
         from app.kria.brief_checks import (  # noqa: PLC0415
             build_receipts,
@@ -626,6 +637,7 @@ def run_phone_voice_behind_footage_job(
     from app.kria.device_render import make_device_request  # noqa: PLC0415
     from app.pipeline.phone_recipe_shared import EXPORT_SAFETY_MARGIN_S  # noqa: PLC0415
     from app.pipeline.phone_speech_montage_plan import (  # noqa: PLC0415
+        VOICE_FOOTAGE_TRACK_ID,
         compile_phone_voice_behind_footage_plan,
         implicit_picture_duration,
         select_voice_window,
@@ -778,8 +790,14 @@ def run_phone_voice_behind_footage_job(
     recipe, pin_rows, pins_drawn, pin_notes = _with_creator_pins(
         recipe, all_candidates.get("creator_strategy")
     )
+    # The creator's photos take picture time between the clips and add none: the voice and the
+    # approved length are untouched (`verify_phone_recipe` below still proves it).
+    speech_photos = gb._speech_writer_photos(job_id, all_candidates, brief=brief)
+    recipe, photo_receipt, _cards, _bound = gb._seat_speech_writer_photos(
+        job_id, recipe, speech_photos, video_track_id=VOICE_FOOTAGE_TRACK_ID, brief=brief
+    )
 
-    validate_phone_pilot_recipe(recipe)
+    validate_phone_pilot_recipe(recipe, allow_editor_media=bool(photo_receipt))
     verified = composition
     if composition.voice_span_s is not None:
         # A chosen silent tail promises the voice plays what it has: the clip's length at
@@ -827,6 +845,7 @@ def run_phone_voice_behind_footage_job(
             *pin_notes,
         ],
         **({"pinned_texts": pins_drawn} if pins_drawn else {}),
+        **({"photo_seats": photo_receipt} if photo_receipt else {}),
     }
     if brief is not None and brief.live():
         from app.kria.brief_checks import (  # noqa: PLC0415

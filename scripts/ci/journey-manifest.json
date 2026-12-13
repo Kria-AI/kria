@@ -4,7 +4,7 @@
     {
       "id": "kri-1651-montage-photo-timeline",
       "needs_native": true,
-      "api_tests": "tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py tests/kria/test_photo_placement.py tests/pipeline/test_unified_montage.py tests/tasks/test_phone_timed_cards_dispatch.py tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe",
+      "api_tests": "tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py tests/kria/test_photo_placement.py tests/kria/test_photo_per_photo_placement.py tests/kria/test_photo_placement_question.py tests/services/test_photo_placement_op.py tests/tasks/test_photo_placement_answer_dispatch.py tests/pipeline/test_unified_montage.py tests/tasks/test_phone_timed_cards_dispatch.py tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe",
       "xctests": [
         "KriaTests/NativeSplitScreenRowsTests/testSerialReorderMovesClipLocalLanesButKeepsSongAndSpanningOverlay",
         "KriaUITests/NativeEditorInspectorUITests/testReorderSheetAppliesTheWholeOrderInOneUndoStep",
@@ -59,7 +59,12 @@
         "src/apps/api/app/agents/editor_ops_v2/timed_overlays.py",
         "src/apps/api/prompts/edit_copilot_ops/timed_overlays.txt",
         "src/apps/api/app/kria/photo_placement.py",
-        "src/apps/api/tests/kria/test_photo_placement.py"
+        "src/apps/api/app/kria/photo_placement_ask.py",
+        "src/apps/api/tests/kria/test_photo_placement.py",
+        "src/apps/api/tests/kria/test_photo_per_photo_placement.py",
+        "src/apps/api/tests/kria/test_photo_placement_question.py",
+        "src/apps/api/tests/services/test_photo_placement_op.py",
+        "src/apps/api/tests/tasks/test_photo_placement_answer_dispatch.py"
       ]
     },
     {
@@ -802,6 +807,11 @@
       "api_tests": "tests/agents/test_n2_fullscreen_contract.py tests/kria/test_brief_marathon_receipts.py tests/pipeline/test_phone_narrated_fullscreen.py tests/routes/test_phone_narrated_editor_commit.py tests/services/test_n2_fullscreen_grounding.py tests/tasks/test_n2_fullscreen_dispatch.py",
       "paths": [
         "src/apps/api/app/kria/voiceover_scope.py",
+        "src/apps/api/app/kria/turn_visuals.py",
+        "src/apps/api/app/pipeline/speech_photo_seats.py",
+        "src/apps/api/tests/pipeline/test_speech_photo_seats.py",
+        "src/apps/api/tests/kria/test_phone_media_just_clips_consent.py",
+        "src/apps/api/tests/kria/test_selection_provenance.py",
         "src/apps/api/prompts/clip_intent_planner.txt",
         "src/apps/api/tests/fixtures/agent_evals/clip_intent_planner/",
         "src/apps/api/tests/fixtures/kri598_tigre_voiceover_turns.json",
@@ -3141,7 +3151,7 @@
     {
       "id": "reference-style-save",
       "needs_native": true,
-      "api_tests": "tests/routes/test_authored_empty_caption_metadata.py tests/kria/test_reference_style_receipts.py tests/integration/test_reference_style_save_postgres.py tests/kria/test_kri1563_ask_ledger.py",
+      "api_tests": "tests/routes/test_authored_empty_caption_metadata.py tests/kria/test_reference_style_receipts.py tests/integration/test_reference_style_save_postgres.py tests/kria/test_kri1563_ask_ledger.py tests/kria/test_kri1783_applied_edit_outcome.py tests/kria/test_kri1783_applied_edit_outcome_postgres.py",
       "xctests": [
         "KriaTests/ReferenceStyleSaveTests/testSavedReferenceStyleAndLocalUndoRecipesPreviewAndExport"
       ],
@@ -3156,6 +3166,9 @@
         "src/apps/api/tests/kria/test_kri1563_ask_ledger.py",
         "src/apps/api/tests/kria/kri1563_ledger_cases.py",
         "src/apps/api/tests/fixtures/kria_replay/kri1563_ask_ledger/",
+        "src/apps/api/tests/kria/test_kri1783_applied_edit_outcome.py",
+        "src/apps/api/tests/kria/test_kri1783_applied_edit_outcome_postgres.py",
+        "src/apps/api/tests/fixtures/kria_replay/kri1783_applied_edit_outcome/",
         "src/apps/api/tests/integration/test_reference_style_save_postgres.py",
         "src/apps/ios/Tests/KriaTests/ReferenceStyleSaveTests.swift",
         "src/apps/ios/Tests/Fixtures/ReferenceStyleSave.json"
@@ -3603,6 +3616,16 @@
         "src/apps/api/tests/integration/test_background_gap_save_reopen_postgres.py",
         "src/apps/ios/Tests/KriaTests/BackgroundGapSaveReopenTests.swift",
         "src/apps/ios/Kria/Core/EditorSpeakerBackground+Bars.swift"
+      ]
+    },
+    {
+      "id": "kri-1659-section-layout-bars",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_section_layout_bars_chat_ops.py tests/routes/test_background_gap_flow.py tests/integration/test_section_layout_gap_save_reopen_postgres.py tests/routes/test_background_bars_chat_ops.py tests/agents/test_background_bars_parity.py tests/kria/test_kri1558_section_layouts.py tests/kria/test_copy_catalog.py tests/agents/test_editor_ops_v2.py",
+      "paths": [
+        "src/apps/api/tests/routes/test_section_layout_bars_chat_ops.py",
+        "src/apps/api/tests/routes/test_background_gap_flow.py",
+        "src/apps/api/tests/integration/test_section_layout_gap_save_reopen_postgres.py"
       ]
     },
     {

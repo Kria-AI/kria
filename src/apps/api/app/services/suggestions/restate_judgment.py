@@ -283,6 +283,7 @@ async def _receipts_facts(
         manifest=manifest,
         # The tap flips the setting before it judges the draft; mute leaves it alone.
         speech_cleanup_enabled=cleanup,
+        brief=brief,
     )
     checked = requirements_to_check_at_draft(
         brief.live(),

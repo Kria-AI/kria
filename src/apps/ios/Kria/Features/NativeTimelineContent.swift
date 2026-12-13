@@ -125,21 +125,27 @@ struct NativeTimelineArtwork: View {
     let pixelsPerSecond: CGFloat
     let visible: CGRect
 
+    /// KRI-1788: tiles this far past either screen edge are mounted, so they decode before they scroll in.
+    static func prefetchMargin(viewportWidth: CGFloat) -> CGFloat { viewportWidth * 0.75 }
+
     var body: some View {
         GeometryReader { proxy in
             let bounds = CGRect(origin: .zero, size: proxy.size)
             let viewport = bounds.intersection(visible)
-            if !viewport.isNull, viewport.width > 0, bounds.height > 0 {
+            let reach = bounds.intersection(visible.insetBy(dx: -Self.prefetchMargin(viewportWidth: visible.width), dy: 0))
+            if !reach.isNull, reach.width > 0, bounds.height > 0 {
                 ForEach(pictures, id: \.self) { source in
-                    tiles(source, in: bounds, viewport: viewport)
+                    tiles(source, in: bounds, viewport: viewport, reach: reach)
                 }
-                ForEach(sounds, id: \.self) { source in
-                    let left = max(viewport.minX, (source.start - start) * pixelsPerSecond)
-                    let right = min(viewport.maxX, (source.end - start) * pixelsPerSecond)
-                    if right > left {
-                        TimelineWaveform(source: source, start: start + left / pixelsPerSecond, pixelsPerSecond: pixelsPerSecond)
-                            .frame(width: right - left, height: bounds.height)
-                            .offset(x: left)
+                if !viewport.isNull, viewport.width > 0 {
+                    ForEach(sounds, id: \.self) { source in
+                        let left = max(viewport.minX, (source.start - start) * pixelsPerSecond)
+                        let right = min(viewport.maxX, (source.end - start) * pixelsPerSecond)
+                        if right > left {
+                            TimelineWaveform(source: source, start: start + left / pixelsPerSecond, pixelsPerSecond: pixelsPerSecond)
+                                .frame(width: right - left, height: bounds.height)
+                                .offset(x: left)
+                        }
                     }
                 }
             }
@@ -149,19 +155,43 @@ struct NativeTimelineArtwork: View {
         .accessibilityHidden(true)
     }
 
-    @ViewBuilder private func tiles(_ source: TimelineSourceWindow, in bounds: CGRect, viewport: CGRect) -> some View {
-        let left = max(0, (source.start - start) * pixelsPerSecond)
-        let right = min(bounds.width, (source.end - start) * pixelsPerSecond)
-        if right > left, right > viewport.minX, left < viewport.maxX {
-            let count = max(1, Int(((right - left) / bounds.height).rounded(.up)))
-            let width = (right - left) / CGFloat(count)
-            let first = max(0, Int((viewport.minX - left) / width) - 1)
-            let limit = min(count, Int(ceil((viewport.maxX - left) / width)) + 1)
+    /// One picture's tiles across an artwork: square-ish, filling the picture's span. The tiles a lane mounts and the
+    /// ones `NativeTimelineTilePrefetch` plans come from here, so they ask for the same pictures.
+    struct TileRow {
+        let left: CGFloat
+        let width: CGFloat
+        let count: Int
+
+        init?(_ source: TimelineSourceWindow, start: Double, pixelsPerSecond: CGFloat, size: CGSize) {
+            let left = max(0, (source.start - start) * pixelsPerSecond)
+            let right = min(size.width, (source.end - start) * pixelsPerSecond)
+            guard right > left, size.height > 0 else { return nil }
+            count = max(1, Int(((right - left) / size.height).rounded(.up)))
+            width = (right - left) / CGFloat(count)
+            self.left = left
+        }
+
+        var right: CGFloat { left + width * CGFloat(count) }
+        func center(_ index: Int) -> CGFloat { left + (CGFloat(index) + 0.5) * width }
+
+        func request(_ index: Int, of source: TimelineSourceWindow, start: Double,
+                     pixelsPerSecond: CGFloat) -> KriaSourceFilmstripLoader.Sample {
+            .init(url: source.url, time: source.sourceTime(at: start + center(index) / pixelsPerSecond),
+                  loopStart: source.loops ? source.sourceStart : nil)
+        }
+    }
+
+    @ViewBuilder private func tiles(_ source: TimelineSourceWindow, in bounds: CGRect, viewport: CGRect, reach: CGRect) -> some View {
+        if let row = TileRow(source, start: start, pixelsPerSecond: pixelsPerSecond, size: bounds.size),
+           row.right > reach.minX, row.left < reach.maxX {
+            let first = max(0, Int((reach.minX - row.left) / row.width) - 1)
+            let limit = min(row.count, Int(ceil((reach.maxX - row.left) / row.width)) + 1)
             ForEach(first..<limit, id: \.self) { index in
-                let center = left + (CGFloat(index) + 0.5) * width
-                let sample = source.sourceTime(at: start + center / pixelsPerSecond)
-                TimelineTile(request: .init(url: source.url, time: sample, loopStart: source.loops ? source.sourceStart : nil))
-                    .frame(width: width, height: bounds.height)
+                let center = row.center(index)
+                let onScreen = !viewport.isNull && center + row.width / 2 >= viewport.minX && center - row.width / 2 <= viewport.maxX
+                TimelineTile(request: row.request(index, of: source, start: start, pixelsPerSecond: pixelsPerSecond),
+                             urgency: onScreen ? .visible : .nearby)
+                    .frame(width: row.width, height: bounds.height)
                     .clipped()
                     .position(x: center, y: bounds.midY)
             }
@@ -169,19 +199,81 @@ struct NativeTimelineArtwork: View {
     }
 }
 
+/// KRI-1788: plans every tile of a footage lane at its current zoom, nearest the playhead first, for the loader to
+/// decode while nothing on screen waits. Tiles only mount near the screen, so without this a fast scroll into footage
+/// not yet shown outruns the decoder and shows blank tiles. A new zoom or edit replaces the plan.
+struct NativeTimelineTilePrefetch: View {
+    struct Strip: Hashable {
+        let pictures: [TimelineSourceWindow]
+        let start: Double
+        let width: CGFloat
+        let height: CGFloat
+    }
+
+    let strips: [Strip]
+    let pixelsPerSecond: CGFloat
+    let playhead: Double
+
+    private struct Plan: Equatable { let strips: [Strip]; let pixelsPerSecond: CGFloat }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .task(id: Plan(strips: strips, pixelsPerSecond: pixelsPerSecond), priority: .utility) {
+                // One picture per file first, nearest the playhead: every tile of that file can show it until its own
+                // decodes. Then every tile, nearest the playhead first.
+                var firsts: [URL: (distance: Double, request: KriaSourceFilmstripLoader.Sample)] = [:]
+                var planned: [(distance: Double, request: KriaSourceFilmstripLoader.Sample)] = []
+                for strip in strips {
+                    for source in strip.pictures {
+                        guard let row = NativeTimelineArtwork.TileRow(source, start: strip.start, pixelsPerSecond: pixelsPerSecond,
+                                                                      size: CGSize(width: strip.width, height: strip.height)) else { continue }
+                        for index in 0..<row.count {
+                            let time = strip.start + row.center(index) / pixelsPerSecond
+                            let tile = (distance: abs(time - playhead),
+                                        request: row.request(index, of: source, start: strip.start, pixelsPerSecond: pixelsPerSecond))
+                            planned.append(tile)
+                            if tile.distance < firsts[source.url]?.distance ?? .infinity { firsts[source.url] = tile }
+                        }
+                    }
+                }
+                let posters = firsts.values.sorted { $0.distance < $1.distance }.map(\.request)
+                await KriaSourceFilmstripLoader.shared.prefetch(posters + planned.sorted { $0.distance < $1.distance }.map(\.request))
+            }
+            .accessibilityHidden(true)
+    }
+}
+
 private struct TimelineTile: View {
     let request: KriaSourceFilmstripLoader.Sample
-    @State private var result: (KriaSourceFilmstripLoader.Sample, UIImage)?
+    let urgency: KriaSourceFilmstripLoader.Urgency
+    @State private var loaded: (sample: KriaSourceFilmstripLoader.Sample, image: UIImage)?
+
+    private struct Work: Equatable {
+        let request: KriaSourceFilmstripLoader.Sample
+        let urgency: KriaSourceFilmstripLoader.Urgency
+    }
+
+    /// A picture decoded before draws on the tile's first frame. While a new sample of the same file loads (a zoom),
+    /// the tile keeps its previous picture instead of going blank; with none, it shows the file's decoded picture
+    /// nearest in time until its own arrives (KRI-1788).
+    private var image: UIImage? {
+        if let loaded, loaded.sample == request { return loaded.image }
+        let store = KriaSourceFilmstripLoader.shared.store
+        return store.image(for: request)
+            ?? loaded.flatMap { $0.sample.url == request.url ? $0.image : nil }
+            ?? store.nearest(to: request)
+    }
 
     var body: some View {
         Color.clear.overlay {
-            if let (key, image) = result, key == request {
-                Image(uiImage: image).resizable().scaledToFill()
-            }
+            if let image { Image(uiImage: image).resizable().scaledToFill() }
         }
-        .task(id: request, priority: .utility) {
-            guard let image = await KriaSourceFilmstripLoader.shared.thumbnail(request), !Task.isCancelled else { return }
-            result = (request, image)
+        .task(id: Work(request: request, urgency: urgency), priority: urgency == .visible ? .userInitiated : .utility) {
+            if loaded?.sample == request { return }
+            guard let image = await KriaSourceFilmstripLoader.shared.thumbnail(request, urgency: urgency),
+                  !Task.isCancelled else { return }
+            loaded = (request, image)
         }
     }
 }

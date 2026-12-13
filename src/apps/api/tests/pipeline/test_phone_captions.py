@@ -20,6 +20,7 @@ from app.pipeline.phone_captions import (
 )
 from app.pipeline.phone_guided_plan import UnsupportedPhonePlan
 from app.pipeline.text_overlay import _FONT_REGISTRY
+from app.services.editor_limits import CAPTION_SIZE_MAX_PX
 
 pytestmark = pytest.mark.journey("kri-548-caption-watermark")
 
@@ -429,7 +430,7 @@ def test_caption_look_from_variant_deprecated_font_falls_back():
 
 def test_caption_look_from_variant_size_px_is_clamped():
     assert caption_look_from_variant({"caption_size_px": 10}).text_size_px == 36
-    assert caption_look_from_variant({"caption_size_px": 999}).text_size_px == 160
+    assert caption_look_from_variant({"caption_size_px": 999}).text_size_px == CAPTION_SIZE_MAX_PX
     assert caption_look_from_variant({"caption_size_px": 92}).text_size_px == 92
 
 
@@ -773,7 +774,7 @@ def test_wide_captions_never_ink_the_mark_wherever_the_caption_sits(anchor, styl
             _assert_shows_whole_cue(layers, cue)
 
 
-@pytest.mark.parametrize("size", [36, 120, 160])
+@pytest.mark.parametrize("size", [36, 120, 160, CAPTION_SIZE_MAX_PX])
 def test_custom_caption_sizes_never_ink_the_mark(size):
     cues = _cues(_WIDE_CAPTIONS)
     for anchor in (None, "left"):

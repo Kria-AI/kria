@@ -52,7 +52,9 @@ from app.schemas.slide_picture_direction import (
     parse_picture_direction,
     requests_picture_direction,
 )
+from app.services.client_protocol import chat_caption_size_max_px
 from app.services.editor_limits import (
+    CAPTION_SIZE_MIN_PX,
     EDITOR_MAX_TIMELINE_SLOTS,
     EDITOR_MIN_CLIP_S,
     MAX_EDITOR_OPS,
@@ -194,7 +196,13 @@ log = structlog.get_logger()
 # v145 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
 # `own` gaps, a media fill nothing shows) and speaker_sections.txt says what the ops do on one,
 # including the colour question. Both only where the sections gate is open.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-08-v145"
+# v146 (KRI-1779): CAPTION LINE SIZE AND PLACE renders the size range from the sending build: 36-240
+# for a build at LARGE_CAPTION_SIZE_PROTOCOL, else 36-160, byte-identical to v145.
+# v147: set_photo_placement {placement, media_ids?} replaces convert_sequential_photos_to_overlays
+# (both directions, one or many photos) and the TIMED OVERLAY block prints timed_overlay_photos;
+# only where the snapshot offers the `timed_overlay` family, so every other prompt is
+# byte-identical.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-13-v147"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -1653,6 +1661,17 @@ def _format_snapshot(snapshot: dict) -> str:
                 "timed_overlay_repair: "
                 + ", ".join(f"{key}={count}" for key, count in counts.items())
             )
+            photos = timed_overlays.get("photos")
+            if isinstance(photos, list) and photos:
+                lines.append(
+                    "timed_overlay_photos: "
+                    + ", ".join(
+                        f"{_field(row.get('media_id'), max_chars=100)}={row.get('placement')}"
+                        for row in photos[:100]
+                        if isinstance(row, dict)
+                        and row.get("placement") in ("full_screen", "overlay", "fixed_overlay")
+                    )
+                )
     timeline_fields = snapshot.get("timeline_patch_capabilities")
     if isinstance(timeline_fields, dict):
         lines.append("timeline_patch_capabilities: " + json.dumps(timeline_fields, sort_keys=True))
@@ -3037,6 +3056,9 @@ class _ParseState:
         # KRI-1658: `remove_background` was accepted earlier in this reply, so a plain colour
         # after it has nothing over it (read by `set_background_color`'s coercer).
         self.background_removed = False
+        # KRI-1659: an accepted op of this reply rewrites the background lane, so a later
+        # `set_section_layout` is judged by its handler on that lane, not on the snapshot.
+        self.background_lane_touched = False
 
     def invalid_value(self, note: str | None = None) -> None:
         # Rejects the op being parsed, never the turn: the confidence gate reads only the
@@ -3460,8 +3482,8 @@ def _exact_native_photo_placement(input: EditCopilotInput) -> dict[str, Any] | N
         }
     return {
         "intent": "edit",
-        "ops": [{"op": "convert_sequential_photos_to_overlays"}],
-        "claimed_ops": ["convert_sequential_photos_to_overlays"],
+        "ops": [{"op": "set_photo_placement", "placement": "overlay"}],
+        "claimed_ops": ["set_photo_placement"],
         "confidence": 0.99,
         "reply": say(
             en="I prepared the photos as overlays on the existing videos.",
@@ -7819,7 +7841,8 @@ def _coerce_caption_meta_patch(patch: dict, snapshot: dict, state: _ParseState) 
             if num is None:
                 state.invalid_value()
                 return {}
-            out[key] = max(36, min(160, int(round(num))))
+            # KRI-1779: up to what the sending build's size control shows.
+            out[key] = max(CAPTION_SIZE_MIN_PX, min(chat_caption_size_max_px(), int(round(num))))
         elif key in {"color", "highlight_color"}:
             if not isinstance(value, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", value.strip()):
                 state.invalid_value()

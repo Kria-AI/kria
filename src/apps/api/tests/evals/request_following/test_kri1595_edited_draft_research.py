@@ -60,9 +60,9 @@ from app.services.researched_text import (
     ResearchReviewOutput,
     design_opening,
     design_windows,
-    evidence_from_response,
     research_windows,
 )
+from tests.research_grounding import evidence_from_response
 
 REQUEST = "Kyoto'daki Toroko treni hakkında bilgilendirici alt yazı ekle"
 QUOTE = "Toroko treni hakkında bilgilendirici alt yazı"
