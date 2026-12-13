@@ -101,6 +101,17 @@ def test_all_photos_go_on_top_then_photo_two_comes_back_full_screen(native, monk
     assert back.payload.timeline_slots[3].duration_s == 2.0
 
 
+def test_a_stored_full_screen_op_without_photo_ids_brings_every_card_back(native):
+    """An op stored before the parser always named photos means every photo that can move."""
+    job, variant, _ = native
+    saved = _saved(job, variant, compile_editor_ops(job, variant, [ON_TOP]))
+    back = compile_editor_ops(
+        job, saved, [{"op": "set_photo_placement", "placement": "full_screen"}]
+    )
+    assert _removed(back) == [False, False, False, False]
+    assert _cards(back) == []
+
+
 def test_naming_one_photo_moves_only_that_photo(native):
     job, variant, _ = native
     one = compile_editor_ops(job, variant, [{**ON_TOP, "media_ids": ["m3"]}])

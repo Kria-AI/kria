@@ -130,7 +130,7 @@ def _op_set_placement(state: Any, op: dict) -> None:
             media_ids = {
                 row["media_id"]
                 for row in timed_overlay_photos(
-                    {**state.variant, "phone_timed_cards": cards}, state.slots
+                    state.job, {**state.variant, "phone_timed_cards": cards}, state.slots
                 )
                 if row["placement"] == "overlay"
             }
