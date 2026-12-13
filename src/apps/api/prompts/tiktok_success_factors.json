@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-29-research-23",
+  "version": "2026-12-13-research-24",
   "_comment": "Codified 'why short-form videos perform' levers, injected into generate_persona.txt, generate_content_plan.txt and write_intro_text.txt so plan/hook decisions cite real strategy. Two provenances, NEVER conflated: 'corpus' = observed in our own fetched engagement data (view_index = views / account median); 'public' = curated from public TikTok Creator docs. Body fields carry NO @handles/captions verbatim — attribution lives in `source`. PERSONA_PROMPT_VERSION and CONTENT_PLAN_PROMPT_VERSION are fingerprints of this file; bumping `version` still requires bumping IntroTextWriterAgent.spec.prompt_version (the coupling guard).",
   "factors": [
     {
@@ -317,6 +317,18 @@
       "provenance": "corpus",
       "evidence": "In our Nov 2026 fetched lifestyle-educator set, a 130s matcha preparation tutorial framed as 'how to actually make [ritual] right' indexed ~2.0x the account median; a styling-equivalent post indexed ~1.2x. Both outperformed their baseline; causal effects of the educator framing are not isolated",
       "source": "tiktok market research 2026-11-22 (lifestyle-educator account)"
+    },
+    {
+      "id": "seasonal-struggle-empathy-corpus-20",
+      "factor": "Open with a season-tied physical or emotional struggle before introducing a solution — the shared burden creates outsized identification",
+      "why": "Viewers who face the same seasonal problem feel immediately seen; the hook earns their watch time before any product mention, so the recommendation lands with higher trust",
+      "applies_to": [
+        "hook",
+        "plan"
+      ],
+      "provenance": "corpus",
+      "evidence": "A skincare-struggle-in-winter video indexed ~48x the account median while engagement rate stayed low — consistent with broad algorithmic push to new viewers who do not yet follow the account; the hook carried the reach",
+      "source": "tiktok:@nermozdemir (2026-12)"
     }
   ]
 }

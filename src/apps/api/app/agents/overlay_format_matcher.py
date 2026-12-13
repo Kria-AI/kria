@@ -137,7 +137,9 @@ class OverlayFormatMatcherAgent(Agent[OverlayFormatMatcherInput, OverlayFormatMa
         # 2026-07-17 — added `behind_subject` occlusion-flag decision (text-behind-subject).
         # 2026-08-05 — bank content edit (plans/015 anti-slop): transformation-before-
         #              after-karaoke-01 retexted; no matcher-prompt text change.
-        prompt_version="2026-11-29-research-23",
+        # 2026-12-13-research-24 — added beauty-struggle-karaoke-01 (seasonal-struggle
+        #              empathy hook form for beauty/skincare content).
+        prompt_version="2026-12-13-research-24",
         model="gemini-2.5-flash",
         cost_per_1k_input_usd=0.000075,
         cost_per_1k_output_usd=0.0003,

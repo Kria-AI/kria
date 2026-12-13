@@ -417,9 +417,11 @@ class IntroTextWriterAgent(Agent[IntroWriterInput, IntroWriterOutput]):
         #              from tiktok_success_factors.json) for evidence-grounded hooks.
         # 2026-05-30 — added $persona_context block (content-plan persona tone/
         #              pillars + plan item theme/idea) for persona-coherent hooks.
+        # 2026-12-13-research-24 — added beauty-struggle-karaoke-01 overlay example
+        #              (seasonal-struggle empathy hook form for beauty/skincare content).
         # 2026-05-29 — overlay_examples.json grown with market-research hooks.
         # 2026-05-28 — added $language_instruction block (en|tr).
-        prompt_version="2026-11-29-research-23",
+        prompt_version="2026-12-13-research-24",
         model="gemini-2.5-flash",
         cost_per_1k_input_usd=0.000075,
         cost_per_1k_output_usd=0.0003,
