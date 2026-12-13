@@ -408,6 +408,50 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the prompt takes typing")
     }
 
+    /// KRI-1729 review: at the largest text size an idea's prompt still stops at 500, and Cancel leaves the idea as it was.
+    /// Failure modes pinned here: the limit not applied when the field was focused by a tap (at the accessibility sizes it
+    /// does not focus itself); the count missing or disagreeing with the field; the keyboard covering Cancel, or Cancel
+    /// scrolled under the composer, so it exists but cannot be tapped; Cancel keeping the typed text in the idea's row,
+    /// marking it edited or ticking it; the reopened editor showing the typed text instead of the idea's own words.
+    func testAtTheLargestTextAnIdeaPromptStopsAtTheLimitAndCancelLeavesTheIdeaAsItWas() {
+        let app = launch(["KRIA_CHAT_SCENE_IDEAS": "long"], language: "tr", largestText: true)
+        openIdeas(app, language: "tr")
+        let idea = app.buttons["scene-idea-0"]
+        XCTAssertTrue(idea.waitForExistence(timeout: 5))
+        let rowBefore = idea.label, pickedBefore = idea.isSelected
+
+        app.buttons["scene-idea-0-edit"].tap()
+        XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        let original = field(app).value as? String ?? ""
+        XCTAssertFalse(original.isEmpty, "the editor opens on the idea's words")
+        field(app).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "a tap on the field brings the keyboard")
+        field(app).typeText(String(repeating: " Gol.", count: 110))
+        let typed = field(app).value as? String ?? ""
+        XCTAssertNotEqual(typed, original, "the prompt can be changed")
+        XCTAssertEqual(typed.unicodeScalars.count, 500, "the field stops at the server's limit")
+        let count = element(app, "scene-editor-count")
+        XCTAssertTrue(count.waitForExistence(timeout: 5), "the count shows near the limit")
+        XCTAssertTrue(count.label.hasPrefix("500"), "the count reads the field: \(count.label)")
+        shot(app, "kri1729-largest-limit")
+
+        let cancel = app.buttons["scene-editor-cancel"]
+        reveal(cancel, in: app)
+        settle(cancel)
+        XCTAssertTrue(cancel.isHittable, "Cancel can be reached above the keyboard and the composer")
+        shot(app, "kri1729-largest-cancel")
+        cancel.tap()
+
+        XCTAssertTrue(idea.waitForExistence(timeout: 5), "Cancel brings the ideas back")
+        XCTAssertFalse(field(app).exists, "Cancel closes the editor")
+        XCTAssertEqual(idea.label, rowBefore, "Cancel keeps nothing: the row reads as before, not edited")
+        XCTAssertEqual(idea.isSelected, pickedBefore, "Cancel does not tick or untick the idea")
+        app.buttons["scene-idea-0-edit"].tap()
+        XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(field(app).value as? String, original, "the reopened editor shows the idea's own words")
+        shot(app, "kri1729-largest-reopened")
+    }
+
     // MARK: Pictures inside scenes (KRI-1738)
 
     func testTheCardSaysPicturesMayBeMadeBeforeTheConfirmAndItsPickAgreesToThem() {
