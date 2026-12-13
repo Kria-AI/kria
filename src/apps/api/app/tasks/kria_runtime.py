@@ -3243,6 +3243,7 @@ def _complete_draft_turn(
                         manifest=planned.brief_manifest,
                         speech_cleanup_enabled=bool(getattr(item, "speech_cleanup_enabled", False)),
                         speech_cleanup_offered=_speech_cleanup_offered(item, document.strategy),
+                        brief=brief,
                     )
                     # KRI-705: a phone Talking draft answers every ask plainly, so the
                     # approval text cannot promise a cut or a mix change no receipt backs.
@@ -3427,6 +3428,7 @@ def _complete_draft_turn(
                             item=item,
                             user_id=thread.creator_id,
                             strategy=document.strategy,
+                            brief=brief,
                         ),
                         client_protocol=client_protocol,
                     )
@@ -3574,6 +3576,7 @@ def _complete_draft_turn(
                                 bound_receipts,
                                 notices=planned.policy_notices,
                                 notes=arguments.notes,
+                                also_changed=also_changed,
                             )
                             receipts, bound = bound_receipts, True
                             if ledger is not None:

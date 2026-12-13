@@ -13,9 +13,9 @@ import pytest
 from app.services.researched_text import (
     ResearchRequest,
     ResearchUnavailable,
-    evidence_from_response,
     research_operations,
 )
+from tests.research_grounding import evidence_from_response
 
 
 def response(url="https://museum.example.org/collection"):
@@ -351,46 +351,6 @@ def test_missing_output_window_returns_actionable_failure():
         research_operations([caption()], evidence_from_response(response()), snap, "Research this")
 
 
-def test_primary_evidence_excludes_secondary_only_claims_and_spoofed_domains():
-    from app.services.researched_text import (
-        ResearchEvidence,
-        ResearchFact,
-        ResearchSource,
-        primary_evidence,
-    )
-
-    def fact(key, host, title=None):
-        return ResearchFact(
-            id=key,
-            text=key,
-            sources=[ResearchSource(title=title or host, url=f"https://{host}/page")],
-        )
-
-    evidence = ResearchEvidence(
-        facts=[
-            fact("official", "museum.gov.tr"),
-            fact("university", "research.ac.uk"),
-            fact("blog", "travel.example.com"),
-            fact("spoof", "gov.tr.evil.com"),
-            fact("title-spoof", "evil.com", "museum.gov.tr"),
-        ],
-        retrieved_at="2026-10-19",
-        search_entry_html="<div>Search</div>",
-    )
-    assert [row.id for row in primary_evidence(evidence).facts] == ["official", "university"]
-    evidence.facts = evidence.facts[2:]
-    with pytest.raises(ResearchUnavailable):
-        primary_evidence(evidence)
-
-
-def test_primary_evidence_accepts_provider_display_domain_only_for_google_redirects():
-    from app.services.researched_text import primary_evidence
-
-    result = response("https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc")
-    result.candidates[0].grounding_metadata.grounding_chunks[0].web.title = "museum.gov.tr"
-    assert primary_evidence(evidence_from_response(result)).facts
-
-
 def test_copy_input_does_not_recycle_existing_caption_as_artifact_identity():
     from app.services.researched_text import ResearchCopyAgent, ResearchCopyInput
 
@@ -563,49 +523,41 @@ def test_research_caption_binds_to_a_grouped_montage_window():
     assert ops[0]["end_s"] - ops[0]["start_s"] >= 2
 
 
-def test_primary_evidence_sources_for_a_travel_route_topic():
-    """Kyoto Toroko train (prod 2e76b62f): the search cited the operator, a city government,
-    the national tourism organization and travel sites. Government registries and the national
-    tourism organization are primary; the operator's own site, wikipedia and travel sites are not;
-    open `go.<tld>` registrations are not."""
-    from app.services.researched_text import (
-        ResearchEvidence,
-        ResearchFact,
-        ResearchSource,
-        primary_evidence,
+def test_a_match_cited_only_from_news_and_club_sites_is_usable():
+    import json
+    from types import SimpleNamespace as NS
+
+    from app.services.researched_text import GroundedResearchAgent, cited_facts
+
+    text = (
+        "Fenerbahce beat Galatasaray 2-1 in the derby (ntvspor.net)\n"
+        "The winner came in the 88th minute (fenerbahce.org)"
     )
-
-    accepted = [
-        "japan.travel",
-        "www.japan.travel",
-        "www.city.example.lg.jp",
-        "www.mlit.go.jp",
-        "www.culture.go.kr",
-        "www.culture.gouv.fr",
-        "www.gob.mx",
-        "www.tourism.govt.nz",
+    first, second = text.index("(ntvspor"), text.index("(fenerbahce")
+    refs = [
+        NS(
+            type="url_citation",
+            start_index=first,
+            end_index=first + 12,
+            url="https://www.ntvspor.net/derby",
+            title="NTV Spor",
+        ),
+        NS(
+            type="url_citation",
+            start_index=second,
+            end_index=second + 16,
+            url="https://www.fenerbahce.org/report",
+            title="Fenerbahce",
+        ),
     ]
-    refused = [
-        "sagano-kanko.co.jp",
-        "wikipedia.org",
-        "kyoto.travel",
-        "japan-guide.com",
-        "evil-go.jp",
-        "go.jp.evil.com",
-        "foo.go.io",
-        "foo.lg.jp.evil.com",
-        "japan.travel.evil.com",
-        "notjapan.travel",
-    ]
-
-    def fact(host):
-        return ResearchFact(
-            id=host, text=host, sources=[ResearchSource(title=host, url=f"https://{host}/p")]
-        )
-
-    evidence = ResearchEvidence(
-        facts=[fact(host) for host in [*accepted, *refused]],
-        retrieved_at="2026-11-20",
-        search_entry_html="<div>Search</div>",
+    response = NS(
+        output=[NS(type="message", content=[NS(type="output_text", text=text, annotations=refs)])]
     )
-    assert [row.id for row in primary_evidence(evidence).facts] == accepted
+    facts = cited_facts(response)
+    assert [f["sources"][0]["url"] for f in facts] == [
+        "https://www.ntvspor.net/derby",
+        "https://www.fenerbahce.org/report",
+    ]
+    raw = json.dumps({"facts": facts, "retrieved_at": "2026-12-12", "search_entry_html": ""})
+    request = ResearchRequest(topic="Fenerbahce Galatasaray derby", request_quote="the match")
+    assert len(GroundedResearchAgent(None).parse(raw, request).facts) == 2

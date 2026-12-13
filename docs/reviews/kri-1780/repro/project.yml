@@ -1,0 +1,37 @@
+name: ScrollRepro
+options:
+  bundleIdPrefix: dev.repro
+targets:
+  ScrollRepro:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [Repro]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.repro.scroll
+        SWIFT_VERSION: "6.0"
+        CODE_SIGNING_ALLOWED: NO
+  ReproUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [ReproUITests]
+    dependencies:
+      - target: ScrollRepro
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGNING_ALLOWED: NO
+        TEST_TARGET_NAME: ScrollRepro
+schemes:
+  ScrollRepro:
+    build:
+      targets:
+        ScrollRepro: all
+        ReproUITests: [test]
+    test:
+      targets: [ReproUITests]

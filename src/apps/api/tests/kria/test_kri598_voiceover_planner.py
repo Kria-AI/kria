@@ -121,6 +121,19 @@ def _manifest(*, runs_guided_voiceover: bool = False, media: list[dict] | None =
     )
 
 
+def _manifest_that_cannot_draw_a_still():
+    """The Tigre manifest on a phone that has not verified still images: the voiceover writer
+    cannot seat the photo, so the all-media asks about it stay."""
+
+    manifest = _manifest()
+    capabilities_ = {
+        name: cap
+        for name, cap in manifest.capabilities.items()
+        if name != capabilities.CAPABILITY_PHONE_STILL_IMAGES
+    }
+    return manifest.model_copy(update={"capabilities": capabilities_})
+
+
 def _agent_input(turn: dict[str, Any], manifest) -> MainCreatorInput:
     return MainCreatorInput.model_validate(
         {
@@ -432,11 +445,15 @@ async def test_use_all_seven_clips_plans_every_own_clip_with_the_photo_beat(
 # 7 ---------------------------------------------------------------------------
 
 
-async def test_all_scope_says_which_visuals_no_word_places(prod_profile, monkeypatch) -> None:
+async def test_all_scope_does_not_say_a_photo_is_left_out_when_the_writer_seats_it(
+    prod_profile, monkeypatch
+) -> None:
+    """A Visuals photo the voiceover writer seats as a still (`speech_photo_seats`) is in the
+    edit, so the "left out the ones not tied to a word" notice would be false for it."""
     drafted = _drafted(await _plan(monkeypatch, _raw(_strategy(reaction_beats=None))))
 
     assert sorted(drafted["strategy"]["selected_media_ids"]) == sorted(OWN)
-    assert VOICEOVER_VISUALS_LEFT_OUT_NOTICE in drafted["summary"]
+    assert VOICEOVER_VISUALS_LEFT_OUT_NOTICE not in drafted["summary"]
 
 
 def _with_own_clips(count: int):
@@ -561,8 +578,8 @@ async def test_a_contract_on_a_v2_voiceover_is_repaired_into_a_plan(
     assert strategy["render_program"] == "native"
     assert strategy["media_scope"] == "selected"
     assert sorted(strategy["selected_media_ids"]) == sorted(OWN)
-    # Nobody asked for the bathtub photo: said, not asked.
-    assert VOICEOVER_VISUALS_LEFT_OUT_NOTICE in drafted["summary"]
+    # Nobody asked for the bathtub photo: the writer seats it, so nothing is said or asked.
+    assert VOICEOVER_VISUALS_LEFT_OUT_NOTICE not in drafted["summary"]
 
 
 # 11 + 12 (PR 1556 review) ------------------------------------------------------------
@@ -702,7 +719,7 @@ async def test_a_visual_nobody_asked_for_is_only_a_notice(prod_profile, monkeypa
     )
 
     drafted = _drafted(planned)
-    assert VOICEOVER_VISUALS_LEFT_OUT_NOTICE in drafted["summary"]
+    assert VOICEOVER_VISUALS_LEFT_OUT_NOTICE not in drafted["summary"]
     assert PHOTO_ASK not in drafted["summary"]
     checked = check_strategy_for_runtime_v2(
         _manifest(),
@@ -769,15 +786,31 @@ def test_v1_all_scope_voiceover_still_needs_the_contract(prod_profile) -> None:
     "creator_text",
     ["Use all my photos and videos", "Fotoğrafların ve videoların hepsini kullan", "use all 8"],
 )
-def test_an_all_media_ask_asks_when_a_visual_cannot_be_placed(prod_profile, creator_text) -> None:
-    """Parity with the KRI-594 guided downgrade: "all" that is not just the own clips asked
-    for the Visuals photo too, so a native edit that cannot place it asks first."""
+def test_an_all_media_ask_does_not_ask_about_a_photo_the_writer_seats(
+    prod_profile, creator_text
+) -> None:
+    """The KRI-594 parity ask existed because a native voiceover edit could not place a
+    Visuals photo. It seats one as a still now, so "all" that includes the photo is met."""
 
     checked = check_strategy_for_runtime_v2(
         _manifest(),
         CreativeStrategy.model_validate(_strategy(reaction_beats=None, media_scope="all")),
         ask_before_simplifying=True,
         creator_text=creator_text,
+        requested_media={},
+    )
+
+    assert isinstance(checked, CheckedStrategy), getattr(checked, "question", None)
+
+
+def test_an_all_media_ask_still_asks_about_a_photo_a_phone_cannot_draw(prod_profile) -> None:
+    """Where the phone cannot draw a still the photo has no seat, so an "all" ask asks."""
+
+    checked = check_strategy_for_runtime_v2(
+        _manifest_that_cannot_draw_a_still(),
+        CreativeStrategy.model_validate(_strategy(reaction_beats=None, media_scope="all")),
+        ask_before_simplifying=True,
+        creator_text="Use all my photos and videos",
         requested_media={},
     )
 
@@ -826,6 +859,7 @@ async def test_an_all_media_ask_reaches_the_native_check_through_the_planner(
         _raw(_strategy(reaction_beats=None, media_scope="all", opening_title=None)),
         turn=turn,
         brief=BRIEF_WITHOUT_PHOTO_ASK,
+        manifest=_manifest_that_cannot_draw_a_still(),
     )
 
     assert planned.plan.mode == "respond", planned.plan
@@ -844,7 +878,7 @@ async def test_an_all_media_ask_reaches_the_native_check_through_the_planner(
 )
 def test_the_latest_scope_words_decide_on_the_native_path(prod_profile, creator_text, asks) -> None:
     checked = check_strategy_for_runtime_v2(
-        _manifest(),
+        _manifest_that_cannot_draw_a_still(),
         CreativeStrategy.model_validate(_strategy(reaction_beats=None, media_scope="all")),
         ask_before_simplifying=True,
         creator_text=creator_text,
@@ -877,6 +911,7 @@ async def test_the_latest_scope_words_decide_through_the_planner(
         _raw(_strategy(reaction_beats=None, media_scope="all", opening_title=None)),
         turn=turn,
         brief=BRIEF_WITHOUT_PHOTO_ASK,
+        manifest=_manifest_that_cannot_draw_a_still(),
     )
 
     assert (planned.plan.mode == "respond") is asks, planned.plan

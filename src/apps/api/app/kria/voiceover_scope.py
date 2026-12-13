@@ -26,6 +26,7 @@ from app.agents._schemas.creator_policy import (
 from app.agents._schemas.edit_format import NARRATED_EDIT_FORMATS
 from app.kria.reply_language import say
 from app.services.creator_capabilities import (
+    CAPABILITY_PHONE_STILL_IMAGES,
     CAPABILITY_REACTION_BEATS,
     resolve_creator_image_media_ref,
     resolve_creator_visual_video_media_ref,
@@ -66,6 +67,24 @@ def _placed_visuals(manifest: ResolvedCreatorManifest, strategy: CreativeStrateg
         ) or resolve_creator_visual_video_media_ref(manifest, ref)
         placed.add(media.media_id if media is not None else ref)
     return placed
+
+
+def _seated_photos(manifest: ResolvedCreatorManifest) -> set[str]:
+    """Visuals photos the voiceover writer seats as full-screen stills over the picture lane.
+
+    ``speech_photo_seats`` places each one between the clips with the voice untouched, so an
+    "all" ask or a notice must not call them left out. Only where the phone can draw a still
+    (the same `stillImages` capability the policy admits a photo selection on).
+    """
+
+    stills = manifest.capabilities.get(CAPABILITY_PHONE_STILL_IMAGES)
+    if not manifest.has_voiceover or stills is None or not stills.available:
+        return set()
+    return {
+        media.media_id
+        for media in manifest.media
+        if media.kind == "image" and media.media_id.startswith("asset-")
+    }
 
 
 def lost_visual_asks(
@@ -130,7 +149,7 @@ def resolve_native_all_scope(
         return strategy, [], [], []
     own = own_video_ids(manifest)
     notices: list[str] = []
-    placed = _placed_visuals(manifest, strategy)
+    placed = _placed_visuals(manifest, strategy) | _seated_photos(manifest)
     unplaced = [
         media.media_id
         for media in manifest.media

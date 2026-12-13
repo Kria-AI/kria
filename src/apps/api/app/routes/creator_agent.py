@@ -2583,6 +2583,8 @@ def _model_strategy_hygiene(strategy: CreativeStrategy) -> CreativeStrategy:
         "creator_duration_s": None,
         # Pace provenance is server-owned the same way (re-stamped from the creator's words).
         "pacing_requested": None,
+        # Who wrote the pick is stamped by the Kria planner only (`selection_author`).
+        "selection_author": None,
         # KRI-476: conflict answers are written only by the Kria planner gate.
         "choice_answers": None,
     }

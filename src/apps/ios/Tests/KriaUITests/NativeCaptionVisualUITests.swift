@@ -52,6 +52,10 @@ final class NativeCaptionVisualUITests: XCTestCase {
         reveal(scope)
         scope.buttons["All captions"].tap()
         reveal(size)
+        // KRI-1779: the far end of the size slider goes past the earlier 160 px top.
+        size.adjust(toNormalizedSliderPosition: 1)
+        let largest = Int((size.value as? String)?.split(separator: " ").first ?? "") ?? 0
+        XCTAssertGreaterThan(largest, 200, "size slider value: \(String(describing: size.value))")
         size.adjust(toNormalizedSliderPosition: 0.15)
         let middle = app.buttons["native-editor-caption-position-middle"]
         reveal(middle)

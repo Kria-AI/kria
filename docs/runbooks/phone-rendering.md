@@ -2925,6 +2925,11 @@ Voiceover edits (`narrated` and montage `voiceover`) and authored timelines, sti
 only while `sourceCrop` is in `PHONE_RENDER_VERIFIED_FEATURES`. The server opens
 `clips.source_crop` per variant in `_ensure_source_crop_capability` (an absent key means
 "no crop"; the app must not fall back to the section being editable).
+KRI-1789: the device clamp (`_device_clamped_editor_capabilities`) keeps that key open on
+every authored timeline too; it used to re-close it unless the edit was a guided story or
+Voiceover, so authored Talk to Camera and Montage edits showed a greyed-out Crop. A Talk to
+Camera edit that has not become authored still has no crop (its Range Save refuses
+`source_crop`). The editor's Crop screen is one undo step per visit and has Cancel.
 `resolve_phone_voiceover_slots` accepts a slot `source_crop` (key omitted keeps the
 pinned crop, explicit null clears) and `replace_voiceover_cut` sets it on the clip
 with an identity transform (the device cover-fits the crop, so a letterbox transform

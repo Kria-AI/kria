@@ -55,7 +55,9 @@ def phone_preflight(stored, monkeypatch):
         brief=brief,
         strategy=strategy,
         media_snapshot=media,
-        visuals=lambda: _ready_visuals(db, item=item, user_id=owner.id, strategy=strategy),
+        visuals=lambda: _ready_visuals(
+            db, item=item, user_id=owner.id, strategy=strategy, brief=brief
+        ),
     )
     assert isinstance(planned, tuple), planned
     offered = compile_execution_plan(planned[0].guided_edit(), track=None)
@@ -199,7 +201,7 @@ def mixed_visual_preflight(phone_preflight):
     strategy.pop("confirmed_order_replacement")
     strategy.update(media_scope="selected", selected_media_ids=["take", f"asset-{asset.id}"])
     brief = CreativeBrief(version=3, requirements=[requirement(req_id="r2")])
-    visuals = _ready_visuals(db, item=item, user_id=owner_id, strategy=strategy)
+    visuals = _ready_visuals(db, item=item, user_id=owner_id, strategy=strategy, brief=brief)
     assert [row.media_id for row in visuals] == [str(asset.id)]
     planned = preflight_montage_plan(
         creator_id=owner_id,

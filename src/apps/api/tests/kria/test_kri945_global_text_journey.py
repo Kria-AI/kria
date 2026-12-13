@@ -70,13 +70,13 @@ from app.models import (
     PlanItemAsset,
 )
 from app.services import clip_intent_resolution as resolution
-from app.services import researched_text
 from app.services.creator_render_contract import build_render_contract
 from app.tasks import kria_runtime
 from app.tasks.kria_runtime import run_kria_turn
 from tests._prod_profile import apply_prod_profile
 from tests.kria.test_kri775_merope_m2_replay import FIXTURE as MEROPE
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
+from tests.research_grounding import evidence_from_response
 
 CASE: dict[str, Any] = json.loads(
     (Path(__file__).resolve().parents[1] / "fixtures" / "kri945_cunda_island_turns.json").read_text(
@@ -197,7 +197,7 @@ class _Models(ModelClient):
     def invoke(self, *, model: str, prompt: str, **_: Any) -> ModelInvocation:  # noqa: ARG002
         if prompt.startswith("Research this public topic"):
             self.calls["search"] += 1
-            evidence = researched_text.evidence_from_response(_grounding(CASE["research"]["facts"]))
+            evidence = evidence_from_response(_grounding(CASE["research"]["facts"]))
             return ModelInvocation(raw_text=evidence.model_dump_json())
         if prompt.startswith("Write SHORT researched"):
             self.calls["copy"] += 1
@@ -252,7 +252,7 @@ def _wire(monkeypatch: pytest.MonkeyPatch) -> _Models:
         "app.kria.planner.default_client",
         "app.services.clip_intent_planning.default_client",
         "app.services.clip_intent_resolution.default_client",
-        "app.services.researched_text.GroundedGeminiClient",
+        "app.services.researched_text.ResearchSearchClient",
         "app.services.researched_text.default_client",
         "app.services.creation_text_composition.default_client",
     ):

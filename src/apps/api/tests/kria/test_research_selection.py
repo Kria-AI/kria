@@ -137,7 +137,7 @@ def _selection_on(monkeypatch: pytest.MonkeyPatch) -> None:
 def _record_three(monkeypatch) -> dict[str, int]:  # noqa: ANN001
     calls = {"search": 0, "copy": 0, "review": 0, "composer": 0}
     client = _ThreeFacts(calls, THREE_SOURCES)
-    monkeypatch.setattr(researched_text, "GroundedGeminiClient", lambda: client)
+    monkeypatch.setattr(researched_text, "ResearchSearchClient", lambda: client)
     monkeypatch.setattr(researched_text, "default_client", lambda: client)
     monkeypatch.setattr(text_lane, "default_client", lambda: client)
     return calls

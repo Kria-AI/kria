@@ -4240,6 +4240,41 @@
    "app/agents/editor_ops_v2/background.py",
    "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.",
    "Arka planların videonun bölümlerine yerleştirilmiş fotoğraf ve videolar, bu yüzden düz bir rengin görüneceği bir yer yok. Renk hepsinin yerine, tüm video boyunca mı gelsin? Yalnızca bir bölüm için rengi düzenleyicideki Arka Plan aracında o noktada seç."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Change my request",
+   "İsteğimi değiştir"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Photos and videos from Visuals are left out.",
+   "Visuals'taki fotoğraf ve videolar dışarıda kalır."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Should I make it with just this project's clips?",
+   "Sadece bu projenin kliplerini kullanarak yapayım mı?"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "This edit is made on your iPhone, and it can't use some of the media you picked.",
+   "Bu düzenleme iPhone'unda hazırlanıyor ve seçtiğin bazı medyayı kullanamıyor."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Use just the clips",
+   "Sadece klipleri kullan"
+  ],
+  [
+   "app/agents/editor_ops_v2/background.py",
+   "There's no photo or video behind you in that part: it shows your own video. Add one there in the editor's Background tool first, then I can change how you appear over it.",
+   "O bölümde arkanda fotoğraf ya da video yok: kendi videon görünüyor. Önce düzenleyicideki Arka Plan aracında oraya bir tane ekle, sonra onun önünde nasıl görüneceğini değiştirebilirim."
+  ],
+  [
+   "app/agents/editor_ops_v2/background.py",
+   "Where no photo or video is behind you, I left your own video as it is.",
+   "Arkanda fotoğraf ya da video olmayan yerlerde kendi videonu olduğu gibi bıraktım."
   ]
  ],
  "retired": [
