@@ -1,5 +1,6 @@
 import SwiftUI
 import XCTest
+import KriaMediaEngine
 @testable import Kria
 
 /// KRI-1788, thumbnails. Failure modes written down before the change:
@@ -33,6 +34,8 @@ import XCTest
 /// - The detector check ("all blank on the first frame") passes vacuously once posters exist, so it needs files that
 ///   have none.
 /// - The slowed-decode pass leaves its hold on the shared loader and slows every later test.
+/// - A clip downloaded from the server has no import poster, so its first open is blank, and a poster kept from its
+///   first decode only helps the next open (Tadic: measure the true first open of a server download).
 ///
 /// The lane is the production artwork view, hosted in a window and snapshotted on the first frame after every move.
 @MainActor
@@ -163,12 +166,17 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
         // phone decodes like that (KRI-1788 matched replay, 13 December). Posters need no decoding, so it must hold.
         let slowLoader = KriaSourceFilmstripLoader.shared
         await slowLoader.setAfterDecodeForTesting { _ in try? await Task.sleep(for: .milliseconds(75)) }
-        let slowResult: Result<FlickTally, Error>
-        do { slowResult = .success(try await flickAfterOpen(clips, geometry: geometry, flickEnd: flickEnd)) } catch {
+        let slowResult: Result<(FlickTally, ServedOpen), Error>
+        do {
+            let slow = try await flickAfterOpen(clips, geometry: geometry, flickEnd: flickEnd)
+            // The first open of the same footage downloaded from the server: no import, no poster cached before it.
+            let served = try await serverDownloadFirstOpen(clips, in: directory, geometry: geometry, flickEnd: flickEnd)
+            slowResult = .success((slow, served))
+        } catch {
             slowResult = .failure(error)
         }
         await slowLoader.setAfterDecodeForTesting(nil)
-        let slow = try slowResult.get()
+        let (slow, served) = try slowResult.get()
         var report: [String: Any] = [
             "media": "\(spec.width)x\(spec.height) \(spec.hevc ? "hevc" : "h264") \(kinds.joined(separator: ","))",
             "frames": frames, "visible_tile_frames": visibleTileFrames, "blank_tile_frames": blankTileFrames,
@@ -186,6 +194,9 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
             "flick-after-open-slow-decode_poster_on_entry": slow.poster,
             "open_first_frame": "\(openBlank.blank)/\(openBlank.tiles) blank",
             "import_posters_ms": posterMs,
+            "server-download-first-open": "\(served.tally.openBlank)/\(served.tally.openTiles) blank on the first frame; flick 0.8 s after opening cold \(served.tally.blank)/\(served.tally.cold) blank on entry, each decode held 75 ms",
+            "server-download-first-open_poster_on_entry": served.tally.poster,
+            "server_download_resolve_ms": served.resolveMs,
         ]
         for phase in phases.map(\.name) {
             let tally = entries[phase] ?? (0, 0, 0, 0)
@@ -210,9 +221,47 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
         XCTAssertEqual(openBlank.blank, 0, "Opening must show no blank tile, before any frame of its own decodes")
         XCTAssertGreaterThan(openBlank.tiles, 0)
         XCTAssertEqual(slow.blank, 0, "A flick 0.8 s after opening must not meet blank tiles when decoding is slow")
+        XCTAssertGreaterThan(served.tally.openTiles, 0)
+        XCTAssertEqual(served.tally.openBlank, 0, "The first open of a server download must show no blank tile")
+        XCTAssertEqual(served.tally.blank, 0, "A flick 0.8 s after the first open of a server download must not meet blank tiles")
     }
 
-    struct FlickTally { var cold = 0, blank = 0, borrowed = 0, poster = 0 }
+    /// `openTiles`/`openBlank`: the tiles on the first frame of the open, before anything can have decoded.
+    struct FlickTally { var cold = 0, blank = 0, borrowed = 0, poster = 0, openTiles = 0, openBlank = 0 }
+    struct ServedOpen { var tally: FlickTally; var resolveMs: Int }
+
+    /// Serves the clips from a storage bucket and resolves them as the editor does for media it does not have
+    /// (`NativeEditorSourceResolver`: download, import into the preview cache), then opens a lane over the downloaded
+    /// files. Nothing has seen those files before, so any poster comes from the open itself.
+    private func serverDownloadFirstOpen(_ clips: [TimelineBenchClip], in directory: URL, geometry: TimelineBenchGeometry,
+                                         flickEnd: Double) async throws -> ServedOpen {
+        let root = directory.appendingPathComponent("served", isDirectory: true)
+        TimelineBucketProtocol.files = Dictionary(uniqueKeysWithValues: clips.enumerated().map {
+            ("/bucket/\($0.offset)/\($0.element.window.url.lastPathComponent)", $0.element.window.url)
+        })
+        defer { TimelineBucketProtocol.files = [:] }
+        let pool = NativeEditorSourcePool(clips: clips.indices.map { index in
+            .init(clipIndex: index, nativeSource: .init(mediaID: "served-\(index)", sourceURL: URL(string:
+                "https://bucket.example/bucket/\(index)/\(clips[index].window.url.lastPathComponent)")!, original: nil,
+                localRequired: false))
+        }, baseGeneration: "served-1")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [TimelineBucketProtocol.self]
+        let resolver = NativeEditorSourceResolver(project: ProjectDirectory(root: root.appendingPathComponent("project")),
+            cacheDirectory: root.appendingPathComponent("cache"), jobID: UUID(), identityKeyed: true,
+            downloads: URLSession(configuration: configuration))
+        let began = ContinuousClock.now
+        let resolved = try await resolver.resolve(pool, generation: "served-1")
+        let resolveMs = Int((ContinuousClock.now - began) / .milliseconds(1))
+        let downloaded = try clips.enumerated().map { index, clip in
+            let window = clip.window, url = try XCTUnwrap(resolved[index]?.url)
+            XCTAssertTrue(url.path.hasPrefix(root.path), "The lane must read the downloaded copy, not the fixture")
+            return TimelineBenchClip(start: clip.start, end: clip.end, window: TimelineSourceWindow(
+                url: url, start: window.start, end: window.end, sourceStart: window.sourceStart, span: window.span,
+                rate: window.rate, loops: window.loops))
+        }
+        return ServedOpen(tally: try await flickAfterOpen(downloaded, geometry: geometry, flickEnd: flickEnd), resolveMs: resolveMs)
+    }
 
     /// Opens a new lane on a cleared loader (posters stay on disk, as after a relaunch) and flicks to `flickEnd` at
     /// 30 s/s from 0.8 s after opening, counting each tile when it first comes into view.
@@ -232,6 +281,7 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
             model.time = min(flickEnd, max(0, (now - openFor) * 30))
             let tiles = geometry.visibleTiles(clips, time: model.time)
             let blank = host.blankTiles(at: tiles.map(\.center))
+            if tally.openTiles == 0 { (tally.openTiles, tally.openBlank) = (blank.count, blank.filter { $0 }.count) }
             for (index, tile) in tiles.enumerated() where seen.insert(tile.key).inserted && now >= openFor {
                 tally.cold += 1
                 guard !blank[index] else { tally.blank += 1; continue }
@@ -264,4 +314,24 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
         XCTAssertFalse(blank.isEmpty)
         XCTAssertTrue(blank.allSatisfy { $0 }, "Detector check: with no poster, nothing can be drawn on the first frame")
     }
+}
+
+/// A storage bucket for `serverDownloadFirstOpen`: each path serves its file with the content type a bucket sends.
+private final class TimelineBucketProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var files: [String: URL] = [:]
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "bucket.example" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url, let file = Self.files[url.path], let data = try? Data(contentsOf: file),
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
+                  "Content-Type": file.pathExtension == "png" ? "image/png" : "video/mp4"]) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.fileDoesNotExist))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
