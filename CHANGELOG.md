@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.208.0] - 2026-12-13
+
+### Added
+- feat(kria): choose which photos go on top of a video, in chat (KRI-1799) (#2749) <!-- release-pr: 2749 -->
+
 ## [0.91.207.0] - 2026-12-13
 
 ### Fixed
