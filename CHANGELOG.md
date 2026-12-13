@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.209.0] - 2026-12-13
+
+### Added
+- feat(ios): photos in chat and a full-screen/overlay switch in the editor (KRI-1799) (#2750) <!-- release-pr: 2750 -->
+
 ## [0.91.208.0] - 2026-12-13
 
 ### Added
