@@ -886,6 +886,24 @@ private struct SceneTextField: View {
     }
 }
 
+/// The UIKit font of a scene text field.
+enum SceneFieldFont {
+    /// The face `.kriaType(type)` draws, at its size, scaled like body text. `traits` picks a text size other than the
+    /// current one. The app bundles Inter 400, 500 and 700 only: for `.button`'s and `.heading`'s semibold SwiftUI draws
+    /// Inter-Medium, while a UIKit descriptor asking for semibold resolves to Inter-Bold, so the field asks for medium
+    /// (pinned by `SceneTextFontTests`).
+    static func font(_ type: KriaType, compatibleWith traits: UITraitCollection? = nil) -> UIFont {
+        let weight: UIFont.Weight = switch type {
+        case .title, .display: .bold
+        case .heading, .button, .label: .medium
+        case .body, .caption: .regular
+        }
+        let inter = UIFontDescriptor(fontAttributes: [.family: "Inter", .traits: [UIFontDescriptor.TraitKey.weight: weight]])
+        let base = UIFont(descriptor: inter, size: type.size), metrics = UIFontMetrics(forTextStyle: .body)
+        return traits.map { metrics.scaledFont(for: base, compatibleWith: $0) } ?? metrics.scaledFont(for: base)
+    }
+}
+
 private struct SceneTextView: UIViewRepresentable {
     let label: String
     @Binding var text: String
@@ -897,17 +915,7 @@ private struct SceneTextView: UIViewRepresentable {
     let tint: Color
     @Binding var focused: Bool
 
-    /// `KriaType.button` is Inter semibold 15 and `.body` Inter regular 15, both scaled like body text.
-    private var font: UIFont {
-        let weight: UIFont.Weight = switch type {
-        case .title, .display: .bold
-        case .heading, .button: .semibold
-        case .label: .medium
-        case .body, .caption: .regular
-        }
-        let inter = UIFontDescriptor(fontAttributes: [.family: "Inter", .traits: [UIFontDescriptor.TraitKey.weight: weight]])
-        return UIFontMetrics(forTextStyle: .body).scaledFont(for: UIFont(descriptor: inter, size: type.size))
-    }
+    private var font: UIFont { SceneFieldFont.font(type) }
 
     func makeUIView(context: Context) -> FocusingTextView {
         let view = FocusingTextView()
