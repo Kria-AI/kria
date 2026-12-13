@@ -164,6 +164,9 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     var durationS: Double? = nil
     /// Same meaning as `UploadRecoveryRecord.replacesMediaID`, carried across a kill during preparation.
     var replacesMediaID: String? = nil
+    /// KRI-1764: the caller draws this upload's picture (`enqueue(drawnPreview:)`), so a resume never writes a frame of the
+    /// file in its place. Absent for every other upload.
+    var drawnPreview: Bool? = nil
     var state: PreparationState
     var lastHeartbeatAt: Date
     /// Identifies the process that most recently wrote/touched this entry.
@@ -209,6 +212,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         editorSourceTarget = try container.decodeIfPresent(EditorSourceRegistrationTarget.self, forKey: .editorSourceTarget)
         durationS = try container.decodeIfPresent(Double.self, forKey: .durationS).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         replacesMediaID = try container.decodeIfPresent(String.self, forKey: .replacesMediaID)
+        drawnPreview = try container.decodeIfPresent(Bool.self, forKey: .drawnPreview)
         state = try container.decodeIfPresent(PreparationState.self, forKey: .state) ?? .interrupted
         lastHeartbeatAt = try container.decodeIfPresent(Date.self, forKey: .lastHeartbeatAt) ?? .distantPast
         launchToken = try container.decodeIfPresent(UUID.self, forKey: .launchToken) ?? UUID()
@@ -296,6 +300,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     private var selectionTasks: [String: Task<Void, Never>] = [:]
     private var earlyPreviewTasks: [UUID: Task<Void, Never>] = [:]
     private var pickPreviewTasks: [UUID: Task<Void, Never>] = [:]
+    /// KRI-1764: uploads whose picture the caller draws. A frame of the file is never written for them.
+    private var drawnPreviewIDs: Set<UUID> = []
     /// Crash-resume tasks, so un-choosing a clip that a relaunch is resuming can stop it. Without this
     /// the resumed upload would carry on and attach a clip the user had already un-ticked.
     private var resumeTasks: [UUID: Task<Void, Never>] = [:]
@@ -319,6 +325,9 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Where a Photos pick's thumbnail comes from at the tap: the picker's own image cache, keyed by asset identifier.
     /// The upload bench swaps the source; whatever it yields goes through the same write as a real pick.
     var pickThumbnails: @MainActor (String) -> AsyncStream<UIImage> = { GalleryThumbnailLoader.shared.images(assetIdentifier: $0) }
+    /// Writes the frame an uploading clip's row shows, read from its file; true when one was written. A seam so tests can
+    /// hold it, the way a slow decode would.
+    var saveFileFrame: @MainActor (URL, UUID) async -> Bool = { await CreationMediaPreview.saveEarly(localURL: $0, recordID: $1) }
     /// Re-runs the intake of a clip that never got an upload record because the server stayed busy
     /// (nothing for `retryUpload(recordID:)` to find). Keyed by the failure's id; only honored while
     /// that failure is still listed.
@@ -462,7 +471,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// clip's `enqueue` would erase an earlier clip's failure before anyone saw it. Callers that
     /// want a clean slate call `clearLastError()` once per batch.
     @discardableResult
-    func enqueue(fileURL: URL, projectID: UUID, source: UploadSource, consentGiven: Bool, purpose: UploadPurpose, role: CreationMediaRole = .clip, itemID: String? = nil, limit: CreationMediaLimit? = nil, editorSourceTarget: EditorSourceRegistrationTarget? = nil, recordID: UUID = UUID(), failureKey: String? = nil, replacesMediaID: String? = nil, settlesAt: ContinuousClock.Instant? = nil) async -> Bool {
+    func enqueue(fileURL: URL, projectID: UUID, source: UploadSource, consentGiven: Bool, purpose: UploadPurpose, role: CreationMediaRole = .clip, itemID: String? = nil, limit: CreationMediaLimit? = nil, editorSourceTarget: EditorSourceRegistrationTarget? = nil, recordID: UUID = UUID(), failureKey: String? = nil, replacesMediaID: String? = nil, settlesAt: ContinuousClock.Instant? = nil, drawnPreview: (@Sendable () async -> Data?)? = nil) async -> Bool {
         var recoveryCopy: URL?
         var accepted = false
         var staged = false
@@ -509,6 +518,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             try await CreationUploadError.checkLength(of: fileURL, role: role, limit: limit)
             // A thumbnail from the moment the asset is chosen, not after it has uploaded and attached.
             // (Clips are done just below from the staged copy; visuals aren't staged, so from the file.)
+            if let drawnPreview { startDrawnPreview(drawnPreview, recordID: recordID) }
             if role == .visual { startEarlyPreview(of: fileURL, recordID: recordID) }
             // `fileURL` (from PhotosPicker/fileImporter) is transient and may not
             // survive an app relaunch; `prepare()` below (import + proxy transcode
@@ -521,8 +531,10 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 let copy = try await Perf.measureAsync("talk.use.stageCopy") { try await Self.stageIntoRecoveryDirectory(fileURL) }
                 stagedURL = copy
                 startEarlyPreview(of: copy, recordID: recordID)
-                Self.persistPreparingUpload(PreparingUpload(id: recordID, projectID: projectID, localFilePath: copy.path,
-                    filename: fileURL.lastPathComponent, source: source, purpose: purpose, role: role, itemID: itemID, editorSourceTarget: editorSourceTarget, replacesMediaID: replacesMediaID, launchToken: launchToken), key: defaultsKey)
+                var preparing = PreparingUpload(id: recordID, projectID: projectID, localFilePath: copy.path,
+                    filename: fileURL.lastPathComponent, source: source, purpose: purpose, role: role, itemID: itemID, editorSourceTarget: editorSourceTarget, replacesMediaID: replacesMediaID, launchToken: launchToken)
+                if drawnPreview != nil { preparing.drawnPreview = true }
+                Self.persistPreparingUpload(preparing, key: defaultsKey)
                 staged = true
                 probeAndCacheFootageDuration(at: copy, recordID: recordID)
                 activePreparationIDs.insert(recordID)
@@ -655,6 +667,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// can be shown while it is still being prepared and uploaded. Best-effort: on failure there is
     /// simply no thumbnail yet, and the attach step tries again.
     private func startEarlyPreview(of file: URL, recordID: UUID) {
+        // KRI-1764: the caller draws this one. Until its picture exists, or if it never does, the row keeps its placeholder.
+        guard !drawnPreviewIDs.contains(recordID) else { return }
         // The file's own frame becomes the clip's poster once attached (`finalize`), so the picker's image stops here.
         // If no frame can be read, the picker's image stays.
         pickPreviewTasks.removeValue(forKey: recordID)?.cancel()
@@ -662,7 +676,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         earlyPreviewTasks[recordID] = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { earlyPreviewTasks[recordID] = nil }
-            if await CreationMediaPreview.saveEarly(localURL: file, recordID: recordID) { previewVersion += 1 }
+            if await saveFileFrame(file, recordID) { previewVersion += 1 }
         }
     }
 
@@ -678,9 +692,26 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         }
     }
 
+    /// KRI-1764: the row shows the picture `draw` makes (a Talking take over the background it was filmed with) instead of
+    /// a frame of the file, which it never gets: a nil picture leaves the placeholder. The picture also becomes the clip's
+    /// poster once attached (`finalize`), as the file's frame would have.
+    private func startDrawnPreview(_ draw: @escaping @Sendable () async -> Data?, recordID: UUID) {
+        drawnPreviewIDs.insert(recordID)
+        pickPreviewTasks.removeValue(forKey: recordID)?.cancel()
+        guard earlyPreviewTasks[recordID] == nil else { return }
+        earlyPreviewTasks[recordID] = Task { @MainActor [weak self] in
+            defer { self?.earlyPreviewTasks[recordID] = nil }
+            let picture = await draw()
+            // Checked after the wait: a cancel or failure may have discarded this row's preview meanwhile.
+            guard !Task.isCancelled, let self, let picture else { return }
+            if CreationMediaPreview.write(picture, recordID: recordID) { previewVersion += 1 }
+        }
+    }
+
     private func discardEarlyPreview(recordID: UUID) {
         pickPreviewTasks.removeValue(forKey: recordID)?.cancel()
         earlyPreviewTasks[recordID]?.cancel()
+        drawnPreviewIDs.remove(recordID)
         CreationMediaPreview.discard(recordID: recordID)
     }
 
@@ -1352,7 +1383,9 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         // attempt, a definitive one drops everything), it just shouldn't leak.
         var recoveryCopy: URL?
         var preparedToDiscard: (URL, MediaAsset?)?
-        // A resumed upload was chosen in a previous launch; give it its thumbnail back straight away.
+        // A resumed upload was chosen in a previous launch; give it its thumbnail back straight away. A drawn one keeps the
+        // picture it already has, or its placeholder: its drawing did not survive the relaunch, and its frame is never shown.
+        if entry.drawnPreview == true { drawnPreviewIDs.insert(recordID) }
         if !FileManager.default.fileExists(atPath: CreationMediaPreview.url(recordID: recordID).path) {
             startEarlyPreview(of: stagedURL, recordID: recordID)
         }
@@ -1878,8 +1911,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 if record.role == .clip {
                     // Reuse the thumbnail made when the clip was chosen; only generate one here if that
                     // never happened (or failed), so a clip can't end up attached without a thumbnail.
-                    await CreationMediaPreview.finalize(recordID: record.id, localURL: URL(fileURLWithPath: record.localFilePath), mediaID: mediaID)
-                    previewVersion += 1
+                    await finalizePreview(of: record, mediaID: mediaID)
                 }
                 await retainLibraryOriginal(in: attachedThread, record: record, mediaID: mediaID, ownerAtStart: libraryOwnerAtStart)
                 bindMontageFootageOrder(record: record, to: mediaID)
@@ -1904,6 +1936,16 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         reportFailure(id: record.id, projectID: record.projectID, role: record.role, filename: record.filename, message: message, cause: .uploadFailed)
     }
 
+    /// Hands the row's thumbnail to the attached clip. A drawn picture still being made is waited for first (KRI-1764: it
+    /// would otherwise land on a row nobody reads, and the clip would get a frame of the file instead). An ordinary clip
+    /// never waits for its frame: `finalize` reads one itself when the early one isn't there yet, as before.
+    private func finalizePreview(of record: UploadRecoveryRecord, mediaID: String) async {
+        if drawnPreviewIDs.contains(record.id) { await earlyPreviewTasks[record.id]?.value }
+        await CreationMediaPreview.finalize(recordID: record.id, localURL: URL(fileURLWithPath: record.localFilePath), mediaID: mediaID)
+        drawnPreviewIDs.remove(record.id)
+        previewVersion += 1
+    }
+
     private func retainLibraryOriginal(in thread: CreationThread, record: UploadRecoveryRecord, mediaID: String, ownerAtStart: String?) async {
         guard let owner = ownerAtStart, api.mediaLibraryOwner == owner,
               let assetID = CreationAttachedMedia.parse(thread.state ?? [:]).first(where: { $0.id == mediaID })?.libraryAssetID,
@@ -1926,8 +1968,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     threadID: record.projectID, replacedMediaID: replaced, mediaID: mediaID, gcsPath: gcsPath, filename: record.filename,
                     contentType: contentType, expectedRevision: current.revision, clientEventID: "ios-replace-\(record.id.uuidString)", capture: capture
                 ) }
-                await CreationMediaPreview.finalize(recordID: record.id, localURL: URL(fileURLWithPath: record.localFilePath), mediaID: mediaID)
-                previewVersion += 1
+                await finalizePreview(of: record, mediaID: mediaID)
                 await retainLibraryOriginal(in: swapped, record: record, mediaID: mediaID, ownerAtStart: libraryOwnerAtStart)
                 attachedThreads[record.projectID] = swapped
                 bindSelection(recordID: record.id, projectID: record.projectID, mediaID: mediaID)
@@ -2124,6 +2165,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         guard let record = records.first(where: { $0.id == id }) else { return }
         records.removeAll { $0.id == id }
         progress[id] = nil
+        drawnPreviewIDs.remove(id)
         // An attach/PUT failure keyed to this record's own id (KRI-194) must not outlive the
         // record: otherwise a successful retry, or an explicit Remove, leaves a stale failure
         // line for a clip the picker no longer shows.

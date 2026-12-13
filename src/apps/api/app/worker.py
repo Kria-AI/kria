@@ -86,6 +86,7 @@ celery_app = Celery(
         "app.tasks.billing_reconciliation",
         "app.tasks.template_upload_promotion",
         "app.tasks.device_render_reaper",
+        "app.tasks.device_export_finalizer",
         "app.tasks.export_verification",
         "app.tasks.editor_sources",
         # Deliberately NOT in MAINTENANCE_TASK_NAMES: repair_job_poster downloads
@@ -152,6 +153,10 @@ MAINTENANCE_TASK_NAMES: tuple[str, ...] = (
     "tasks.reconcile_ai_billing",
     "tasks.reconcile_template_upload_promotions",
     "tasks.reap_stale_device_renders",
+    # KRI-1693: DB read + one storage HEAD per candidate. The completion it finds
+    # (`tasks.finalize_device_export`) downloads the MP4, so it is published to the
+    # `celery` queue explicitly and is NOT listed here.
+    "tasks.finalize_uploaded_device_exports",
     # Published with a 24h countdown. An ETA message held by the render worker
     # counts as scheduled, not active/reserved, so render_worker_idle stops the
     # machine, the message returns to the queue, and the lifecycle backstop
@@ -392,6 +397,13 @@ celery_app.conf.update(
         "reap-stale-device-renders-every-10-min": {
             "task": "tasks.reap_stale_device_renders",
             "schedule": 600.0,
+        },
+        # KRI-1693: a phone that uploaded its export but was suspended before it
+        # sent `complete` (screen locked, app switched) leaves the record `syncing`
+        # until the creator reopens the project. Finish it from the uploaded bytes.
+        "finalize-uploaded-device-exports-every-2-min": {
+            "task": "tasks.finalize_uploaded_device_exports",
+            "schedule": 120.0,
         },
     },
 )

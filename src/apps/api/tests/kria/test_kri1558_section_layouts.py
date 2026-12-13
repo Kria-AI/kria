@@ -169,13 +169,11 @@ def test_alanur_session_pictures_corner_back_full_then_no_constant_picture(
         first["background"],
         {"op": "set_section_layout", "speaker_layout": "own", "section_numbers": numbers},
     )
-    own_after_intro = third["background"]["layout_windows"]
-    for section in sections[1:]:
-        middle = (section.start_s + section.end_s) / 2
-        assert any(
-            row["start_s"] <= middle < row["end_s"] and row["layout"] == "own"
-            for row in own_after_intro
-        ), (section, own_after_intro)
+    # KRI-1659: the one picture sits on the part after the intro and the intro is her own take,
+    # so her own take there leaves no picture to show: the background goes (as removing the last
+    # bar does in the editor) and the whole video is her own take, with nothing hidden under it.
+    assert third["background"] is None, third["background"]
+    assert third["said"] == ["Removed the background behind you"], third["said"]
 
 
 def test_keep_me_in_the_corner_the_whole_time_is_one_fixed_corner(prod_profile) -> None:
@@ -184,7 +182,10 @@ def test_keep_me_in_the_corner_the_whole_time_is_one_fixed_corner(prod_profile) 
     cornered = _turn(
         setup, arranged["background"], {"op": "set_speaker_frame", "preset": "small_bottom_right"}
     )["background"]
-    assert "layout_windows" not in cornered
+    # KRI-1658: the parts drawn small or as the picture alone give way to the one corner. The
+    # parts with no picture behind her (her own video, first and last) stay her own video: a
+    # corner there would show her over a picture nobody put there.
+    assert {row["layout"] for row in cornered.get("layout_windows", [])} <= {"own"}
     assert cornered["speaker_frame"] == {
         "width_fraction": 0.42,
         "x_fraction": 0.76,

@@ -1575,7 +1575,8 @@ private struct CreationWorkspaceView: View {
     }
 
     @ViewBuilder private var submissionStatus: some View {
-        if let receipt = sendReceipt, receipt.phase != .accepted {
+        // A message held for its footage has its own note (`heldSendNote`); Retry here would post it before the footage.
+        if let receipt = sendReceipt, receipt.phase != .accepted, !receipt.phase.waitsForFootage {
             HStack {
                 Text(isSending ? String(localized: "Sending your message…") : String(localized: "Message not confirmed"))
                     .accessibilityIdentifier("chat-submission-status")

@@ -12,6 +12,13 @@ enum NativeTextBlockPlacement: String, CaseIterable, Sendable {
 enum NativeTextBlockGeometry {
     static let tolerance = 0.002
     static var safeRect: CGRect { NativePreviewDangerZones.safeRect(in: CGSize(width: 1, height: 1)) }
+    /// The lower right part of `safeRect` that the apps' buttons cover.
+    static var buttonColumn: CGRect { NativePreviewDangerZones.buttonColumn(in: CGSize(width: 1, height: 1)) }
+
+    /// The safe area's right edge beside `block`: nearer the middle once the block reaches the button column.
+    static func safeMaxX(beside block: CGRect) -> CGFloat {
+        NativePreviewDangerZones.safeMaxX(reachingDownTo: block.maxY, in: CGSize(width: 1, height: 1))
+    }
 
     /// How far along the block its anchor sits: left edge, centre, right edge.
     static func anchorFactor(_ alignment: String?) -> Double {
@@ -31,7 +38,7 @@ enum NativeTextBlockGeometry {
         switch placement {
         case .left: return CGPoint(x: anchor.x + safe.minX - block.minX, y: anchor.y)
         case .center: return CGPoint(x: anchor.x + 0.5 - block.midX, y: anchor.y)
-        case .right: return CGPoint(x: anchor.x + safe.maxX - block.maxX, y: anchor.y)
+        case .right: return CGPoint(x: anchor.x + safeMaxX(beside: block) - block.maxX, y: anchor.y)
         case .top: return CGPoint(x: anchor.x, y: anchor.y + safe.minY - block.minY)
         case .middle: return CGPoint(x: anchor.x, y: anchor.y + 0.5 - block.midY)
         case .bottom: return CGPoint(x: anchor.x, y: anchor.y + safe.maxY - block.maxY)
@@ -45,7 +52,7 @@ enum NativeTextBlockGeometry {
         func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) <= tolerance }
         if near(block.minX, safe.minX) { result.insert(.left) }
         if near(block.midX, 0.5) { result.insert(.center) }
-        if near(block.maxX, safe.maxX) { result.insert(.right) }
+        if near(block.maxX, safeMaxX(beside: block)) { result.insert(.right) }
         if near(block.minY, safe.minY) { result.insert(.top) }
         if near(block.midY, 0.5) { result.insert(.middle) }
         if near(block.maxY, safe.maxY) { result.insert(.bottom) }

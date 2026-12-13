@@ -45,10 +45,12 @@ import CoreImage
 
     // MARK: Cue-native captions (narrated, subtitled)
 
-    private func cueLayers(meta: [String: JSONValue], cuePhases: [JSONValue?], cueStyles: [[String: JSONValue]] = []) throws -> [PortableTextLayer] {
+    private func cueLayers(meta: [String: JSONValue], cuePhases: [JSONValue?], cueStyles: [[String: JSONValue]] = [],
+                           texts: [String] = []) throws -> [PortableTextLayer] {
         let (source, clip) = source(duration: 4)
         let cues = cuePhases.enumerated().map { index, value in
-            EditorCaptionCue(id: "cue-\(index)", startS: Double(index), endS: Double(index + 1), text: "Line \(index) words",
+            EditorCaptionCue(id: "cue-\(index)", startS: Double(index), endS: Double(index + 1),
+                             text: texts.indices.contains(index) ? texts[index] : "Line \(index) words",
                              raw: (value.map { ["animation_phases": $0] } ?? [:]).merging(cueStyles.indices.contains(index) ? cueStyles[index] : [:]) { _, value in value })
         }
         let items = cues.map { NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: $0.id), start: $0.startS, end: $0.endS) }
@@ -271,8 +273,30 @@ import CoreImage
         XCTAssertEqual(Double(reopened.captionPosition(id: "cue-2").y), try XCTUnwrap(own["position_y_frac"]?.numberValue))
     }
 
+    // KRI-1779 (Tadic, #prs 2026-12-07): the new build's top size survives the preview, Save and reopen. A short line
+    // is drawn at the top; a line too wide for one row at it shrinks to stay on one row, as the export does
+    // (the server's side of the round trip is `tests/routes/test_kri1779_caption_size_e2e.py`).
+    func testTheLargestCaptionSizeSurvivesPreviewSaveAndReopen() async throws {
+        let top = EditorLimits.captionSizePx.upperBound
+        let cues: [(id: String, text: String)] = [(id: "cue-1", text: "Hey"), (id: "cue-2", text: "Simit ve cay")]
+        let (session, fake) = await loaded(storedCues: cues)
+        session.setCaptionStyleSize(.all, size: top)
+        XCTAssertEqual(session.captionStyleSize(.line("cue-1")), top)
+        let preview = try cueLayers(meta: session.document.captionMeta, cuePhases: [nil], texts: ["Hey"])
+        XCTAssertEqual(preview.first?.runs.first?.fontSize, top)
+        await session.save()
+        let meta = try XCTUnwrap(fake.lastRequest?.captionMeta)
+        XCTAssertEqual(meta["size_px"], .number(top))
+        let (reopened, _) = await loaded(storedAppearance: meta["appearance"]?.objectValue, storedSize: meta["size_px"]?.numberValue,
+                                         storedCues: cues)
+        XCTAssertEqual(reopened.captionStyleSize(.line("cue-1")), top)
+        XCTAssertEqual(reopened.captionStyleSize(.line("cue-2")), top)
+        XCTAssertEqual(reopened.document.captionMeta["size_px"], .number(top))
+        XCTAssertFalse(reopened.hasUnsavedChanges)
+    }
+
     func testCaptionSizeAndPositionReachTheNativeRecipeAtBoundarySizes() throws {
-        for size in [36.0, 78, 150, 160] {
+        for size in [36.0, 78, 150, 160, 200, EditorLimits.captionSizePx.upperBound] {
             let layers = try cueLayers(meta: [
                 "size_px": .number(78),
                 "appearance": .object([

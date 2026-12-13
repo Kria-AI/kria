@@ -303,7 +303,7 @@ refuses one.
 | --- | --- | --- |
 | `GENERATED_SCENES_ENABLED` | `false` | Kill switch. Off: no scene is offered or made, and a queued render fails as `scenes_disabled`. |
 | `GENERATED_SCENES_USER_IDS` | `[]` | JSON list of account ids; `["*"]` admits every account. Never a comma list. |
-| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included. A remake or fallback after a failed frame check (KRI-1732) is part of the scene she started: it does not count and is never refused by the limit. A change of a made scene counts like any scene, an Edit words change included: it holds the render worker (decided by Emir, 2026-12-03). A scene she names in chat is made at once and counts like any make. |
+| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included, except one refused `visuals_full` (her Visuals filled while it was made, KRI-1727): she gets nothing for it, so only its Retry counts. A remake or fallback after a failed frame check (KRI-1732) is part of the scene she started: it does not count and is never refused by the limit. A change of a made scene counts like any scene, an Edit words change included: it holds the render worker (decided by Emir, 2026-12-03). A scene she names in chat is made at once and counts like any make. |
 
 `generated_scenes_available(user_id)` also needs the full-screen video card a
 Talking edit already has: `PHONE_SUBTITLED_FULLSCREEN_OVERLAYS_ENABLED` and
@@ -323,7 +323,7 @@ and pictures (KRI-1714) are paid and reserve their own calls.
 | Name | Module | What it does |
 | --- | --- | --- |
 | `SceneRequest(client_event_id, prompt, title, scene)` | `app.services.generated_scenes` | One scene to make. `scene` is the raw document. |
-| `request_scene(db, *, owner_id, item_id, body)` | same | Checks the document, records a `scene` operation and publishes the render. A repeat of the same event returns the first operation (and publishes again while it is still `pending`). Raises `SceneRefused(code, message)`: `scenes_unavailable`, `idempotency_conflict`, `scene_check_failed`, `scene_picture_missing` and `too_many_pictures` (a picture that is not a ready image of the item, more than two; KRI-1714, `scene-pictures.md`), `scene_limit_reached`. |
+| `request_scene(db, *, owner_id, item_id, body)` | same | Checks the document, records a `scene` operation and publishes the render. A repeat of the same event returns the first operation (and publishes again while it is still `pending`). Raises `SceneRefused(code, message)`: `scenes_unavailable`, `idempotency_conflict`, `scene_check_failed`, `scene_picture_missing` and `too_many_pictures` (a picture that is not a ready image of the item, more than two; KRI-1714, `scene-pictures.md`), `scene_limit_reached`, `visuals_full` (KRI-1727; a repeat of an earlier event still returns its operation). |
 | `operation_response(operation)` | `app.services.generated_media` | The status shape the generated-media routes already return. `GET /plan-items/{item}/generated-media/{operation}` and `/by-event/{event}` read scenes too. |
 | `scene_source(db, *, owner_id, item_id, asset_id)` | `app.services.generated_scenes` | The document, prompt and title a ready scene was made from. |
 | `scene_words(doc)`, `reword(raw, edits)` | `app.pipeline.scene_words` | A scene's words by key, and the stored document with new words, checked as a designed scene is (KRI-1713, see `scene-sets.md`). |
@@ -352,8 +352,16 @@ pending | rendering, untouched for 45 minutes --reconcile--> failed (scene_rende
   a file the phone could not compose), `scene_picture_missing` (a picture it draws left Visuals),
   `scene_frames_failed` (its frames failed the look, KRI-1732), `storage_failed`,
   `scene_admission_failed`, `scene_render_timeout`, `scenes_disabled`,
-  `scene_render_lost`, `enqueue_failed`. Storage retry does not apply: a scene
-  keeps no bytes, its document makes it again.
+  `scene_render_lost`, `enqueue_failed`, `visuals_full` (her Visuals filled
+  before its turn or while it was drawn, KRI-1727). Storage retry does not apply:
+  a scene keeps no bytes, its document makes it again.
+- `visuals_full` after the render (KRI-1727 review): the room is checked again before the file
+  is stored, so a scene that lost the 100th place while it was drawn is never stored. If the
+  place goes between storing and the admission's locked check, the admission refuses it and the
+  task deletes exactly the stored generation (`_drop_stored`; a failed delete is logged as
+  `generated_scene_refused_file_kept`). The phone shows "Your Visuals are full. Remove one, then
+  tap Retry." on the row. Race tests on real Postgres: `tests/routes/
+  test_scene_visuals_full_race_kri1727.py`.
 
 ### The Visuals row
 
@@ -368,15 +376,31 @@ with the codec facts a pool video records, `has_audio: false`, and the title
 the same task that backfills any video's. The operation keeps the checked
 document (`scene_doc`) and the prompt (`request_metadata.prompt`).
 
-Five readers skip rows with that source: the Talking transcript matcher, the
-cloud overlay matcher, the visual-block planner, the stale-analysis refresh
-(paid re-analysis that would also overwrite the row) and on-demand clip
-questions. Every other reader of ready pool rows still treats a scene as an
-ordinary Visuals video: the unified montage and guided story pools, the
-speaker-background pool, strategy-named cards and the ending clip, slides and
-Smart Captions. Chat's `set_overlay_display` and `patch_overlay` can still move a
-placed scene card on top of the video; only `add_overlay` refuses `pip`.
-Whether those should skip scenes too is open for KRI-1709. It lives under the
+A scene shows only where she places it: a scene card, a scene segment, or a
+Montage's own scene clip (KRI-1727). Every reader that picks Visuals on its own,
+or shows them to a model, skips rows with that source through
+`generated_scenes.not_a_scene()` (SQL) or `without_scenes()` (rows already
+loaded): the creator manifest and its mirrors (clip intents, the turn's media
+snapshot, the preparation snapshot, the phone destination's kinds), the unified
+montage and its dispatch gate, the guided story pool and the direction digest it
+is checked against, the edit guide, the speaker-background pool, slides from
+"all my Visuals", Smart Captions, the cloud and Talking overlay matchers, the
+visual-block planner, the stale-analysis refresh and on-demand clip questions.
+Readers by id (a scene card, a slide she picks, a background she names) and
+book-keeping (quota, retention, erasure, admin) still accept it. Mirrors skip it
+on both sides, so a new scene never changes the manifest hash or a proposal's
+media digest. `tests/test_scene_pool_readers.py` lists every pool reader with
+that decision and fails when a new one is not listed;
+`tests/services/test_scene_readers_kri1727.py` runs the skipping ones on
+Postgres. Chat cannot move a placed scene on top: `add_overlay`,
+`set_overlay_display` and `patch_overlay` refuse `pip` for a scene card, and
+"put my pictures on top" leaves it full screen. A card is known by its path
+(`scene_video_path`), since a Save's runtime passes no pool.
+
+A scene takes one of the item's 100 Visuals places, counted the way uploads are
+(`visual_pool_capacity`): a request for full Visuals is refused, the render
+checks again before drawing, and admission takes the place under the item's
+row lock the upload routes take, so it is never the 101st row. It lives under the
 owner's pool prefix, so retention and account erasure treat it like any other
 Visual.
 
@@ -393,6 +417,49 @@ end, and a longer passage gets the speaker back when the scene ends
 exact bytes as a video visual; the device recipe plays it on the
 `subtitled-fullscreen` track, muted, while the speaker's own track and audio run
 unchanged under it.
+
+### Trimming a placed scene (KRI-1790)
+
+On the iPhone a placed scene's edges trim it the way a clip's edges trim its footage. What a trim
+may change depends on how the scene plays:
+
+| Mode | Where it lives | Trim | Underlying footage and neighbours |
+| --- | --- | --- | --- |
+| Over the video: full screen (a cover) or on top, Talking and Voiceover | `media_overlays` video card | Both edges, inside the scene's own first and last frame | None move. The speaker (or her footage) and her voice play on under the card, so a second trimmed away shows her take. Captions, text, sounds and other cards stay where they are. |
+| Its own part of the video (a paused take, KRI-1715) | `media_overlays` row, `display_mode: segment` | Locked | The pause is always the whole scene: the Save refuses any other length (`length_changed`) and every later lane was rippled by `L`. A trim would need a source window on the insert and a re-ripple first. |
+| A clip of a Montage (KRI-1717) | guided v2 slot `scene-<asset id>` | Locked, and not shown by any iPhone build yet (KRI-1741) | The Save refuses a changed length (`length_changed`); every later clip and the song's cuts moved by `L`. |
+
+For a scene over the video (`NativeSceneTrim`, `NativeEditorSession.sceneTrimContext`):
+
+- **Leading edge.** `start_s` and `clip_trim_start_s` move by the same amount, so the scene's frames
+  stay on the video's clock: in drops its first frames, back out brings them back. It stops at the
+  scene's first frame (`clip_trim_start_s` 0).
+- **Trailing edge.** `end_s` moves. It stops at the scene's last frame
+  (`clip_trim_start_s + end_s - start_s` = the scene's length), so the scene is never held,
+  stretched or looped. A card already longer than its scene may only shrink.
+- **Room.** Either edge also stops at the video's ends and at a card the Save would refuse it to
+  overlap (`validate_fullscreen_constraints`: anything, for a full-screen scene; a full-screen card
+  or a paused-take row, for one on top). The window never drops under 0.3 s (`_MIN_FULLSCREEN_S`).
+- **Feedback.** While the finger holds an edge at a limit the timeline says "Start of the scene",
+  "End of the scene" or "Another visual is here" (EN/DE/TR).
+- **Undo.** One drag is one Undo step, as for any timed item. A drag that lands where it began
+  writes nothing.
+- **Which cards.** A card is a scene when her Visuals list its file as `generated_scene`; nothing on
+  the card itself says so. The editor reads them in the background when an edit has a video card it
+  does not know yet. Until a read answers for that card its edges wait: the timeline says "Checking
+  this visual…", nothing moves, and a drag that ends meanwhile lands when the answer comes (as a trim
+  for a scene, as Timing for an upload, one Undo step), unless the edit changed in between. A failed
+  read drops the waiting drag with "Couldn’t check this visual. Try again." A guess would save a
+  slide for a trim, so the scene would replay from its first frame. An uploaded video
+  keeps Timing (edges) and Trim (the source window) apart (KRI-1769). The asset and any other
+  placement of it are untouched: only the dragged card's row changes.
+- **Server.** Nothing new. The Save already reads `clip_trim_start_s` and the window
+  (`_overlays_from_sections`), the export plays the scene from that second for the window and ends it
+  at the scene's last frame (`_compile_fullscreen_track`, `_compile_video_overlay_clip`), and the
+  editor read projects `clip_trim_start_s` back, so a reopen shows the trim. Inside these bounds the
+  preview plays the same frames (`NativeEditorRenderCompiler` holds a last frame only past the
+  scene's end). A KRI-1713 change designs the new scene for the trimmed window and resets
+  `clip_trim_start_s` to 0 (`replace_overlay_media`).
 
 ### Verification
 
@@ -842,7 +909,8 @@ is keeps the scene. A Save from a build without the feature that moves or delete
   opens or closes the gap; Undo restores the document before it, gap and all.
 - **Lock.** A segment row is listed on the timeline and can be selected, but it has no move or trim
   handles, no canvas gestures, no layer order, style, rotation or remove; Range is closed while one
-  is in the document. Removal is Undo or chat (`remove_overlay`).
+  is in the document. Removal is Undo or chat (`remove_overlay`). The panel says it keeps its whole
+  length; a scene over the video trims (KRI-1790, "Trimming a placed scene" above).
 - **Cards.** An idea that plays on its own says so and how much longer the video gets; a made
   scene says so when it was placed that way (`placement_id` `scene-segment-`). A cover says nothing
   new.

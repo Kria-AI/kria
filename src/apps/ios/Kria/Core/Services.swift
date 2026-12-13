@@ -1541,7 +1541,9 @@ enum KriaClientProtocolContract {
     /// 73 supports editorial layout choices, mixed caption rhythms and multi-panel slides.
     /// 74 (KRI-1778): previews a Talking caption in one-row pieces at the creator's size (`CaptionLineFit`), so the server
     /// saves the same pieces (a build that also names `captionPieces`); older builds keep the whole cue shrunk to fit.
-    static let version = 74
+    /// 75 (KRI-1779): the caption size slider and pinch go up to `EditorLimits.captionSizePx` (240 px); the server's
+    /// chat sizes captions past the earlier 160 px top only for this build.
+    static let version = 75
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
@@ -2064,8 +2066,10 @@ struct KriaAPI: KriaAPIClient {
                           bodyData: try JSONEncoder().encode(translation), decode: CaptionTranslationResponse.self)
     }
     func introStyles(itemID: String, variantID: String, request styles: IntroStylesRequest) async throws -> IntroStylesResponse {
+        // The route answers in well under a second; a stalled connection becomes the retry line, not a minute of
+        // placeholders (KRI-1787).
         try await request(path: "plan-items/\(itemID)/variants/\(variantID)/intro-styles", method: "POST",
-                          bodyData: try JSONEncoder().encode(styles), decode: IntroStylesResponse.self)
+                          bodyData: try JSONEncoder().encode(styles), decode: IntroStylesResponse.self, timeoutInterval: 20)
     }
     func registerEditorSource(_ target: EditorSourceRegistrationTarget, sourceID: String) async throws -> EditorSourceRegistrationResponse {
         struct Body: Encodable {

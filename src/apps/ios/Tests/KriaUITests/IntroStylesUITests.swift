@@ -39,15 +39,27 @@ final class IntroStylesUITests: XCTestCase {
         try XCTUnwrap((try XCTUnwrap(fixture()[block] as? [String: Any]))["options"] as? [[String: Any]])
     }
 
-    private func launch(_ extra: [String] = [], capture: URL) -> XCUIApplication {
+    private func launch(_ extra: [String] = [], capture: URL, environment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-intro-styles"] + extra
         app.launchEnvironment = [
             "KRIA_EDITOR_INTRO_STYLES": "1", "KRIA_EDITOR_INTRO_STYLES_FIXTURE": Self.fixturePath,
             "KRIA_EDITOR_INTRO_STYLES_CAPTURE": capture.path, "UI_TEST_REDUCE_MOTION": "1",
-        ]
+        ].merging(environment) { $1 }
         app.launch()
         return app
+    }
+
+    /// KRI-1787: the intro-styles requests the app has sent (`KRIA_EDITOR_INTRO_STYLES_REQUESTS`), oldest first.
+    private func introRequests(_ log: URL) -> [[String: Any]] { commits(log) }
+
+    private func waitForRequests(_ log: URL, count: Int, timeout: TimeInterval = 15) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if introRequests(log).count >= count { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return false
     }
 
     /// The editor-commit bodies the app has sent, oldest first.
@@ -157,6 +169,105 @@ final class IntroStylesUITests: XCTestCase {
         XCTAssertTrue(waitFor(turkish.buttons["intro-style-option-grotesk_hand"], "value != nil AND value != ''", timeout: 20))
         attach(turkish, "Intro styles panel (Turkish)")
         turkish.terminate()
+    }
+
+    // MARK: Opening fast (KRI-1787)
+
+    /// KRI-1787: the looks are fetched and drawn while she is still in the editor, so the panel's first frame has them.
+    ///
+    /// Failure modes pinned here: the panel opens on placeholders (or nothing) although the looks were fetched before the
+    /// tap; a tile opens as a label and draws later; a reopen asks the route again or redraws; the prefetch asks more
+    /// than once for one title. The route answers after 800 ms, so a tap that waited on it could not show tiles at once.
+    func testAPreparedOpenShowsDrawnLooksOnItsFirstFrameAndAsksTheRouteOnce() throws {
+        executionTimeAllowance = 240
+        let capture = FileManager.default.temporaryDirectory.appendingPathComponent("kri1787-commits-\(UUID().uuidString).jsonl")
+        let requests = FileManager.default.temporaryDirectory.appendingPathComponent("kri1787-requests-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: capture); try? FileManager.default.removeItem(at: requests) }
+        let app = launch(capture: capture, environment: ["KRIA_EDITOR_INTRO_STYLES_LATENCY_MS": "800",
+                                                         "KRIA_EDITOR_INTRO_STYLES_REQUESTS": requests.path])
+        XCTAssertTrue(element(app, "native-editor-preview").waitForExistence(timeout: 30))
+        XCTAssertTrue(waitForRequests(requests, count: 1), "the editor fetches the looks once it has opened, before any tap")
+        // The answer (800 ms) and the stills land while she watches.
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+
+        let looks = try options("offer_talking_en")
+        for pass in ["first open", "reopen"] {
+            openPanel(app)
+            // No wait: what the panel shows right after the tap is what its first frames showed.
+            XCTAssertFalse(element(app, "intro-styles-loading").exists, "\(pass): no placeholders, the looks were ready")
+            for look in looks {
+                let key = try XCTUnwrap(look["key"] as? String)
+                let tile = app.buttons["intro-style-option-\(key)"]
+                XCTAssertTrue(tile.exists, "\(pass): \(key) is on the panel at once")
+                XCTAssertEqual(tile.value as? String, "Preview drawn over your clip", "\(pass): \(key) opens drawn")
+            }
+            attach(app, "Intro styles, \(pass)")
+            app.buttons["native-editor-intro-styles-done"].tap()
+        }
+        XCTAssertEqual(introRequests(requests).count, 1, "one request for one title: the prefetch; the opens reuse it")
+
+        // A pick from the prefetched offer is applied and saved as that look's rows.
+        openPanel(app)
+        let second = try XCTUnwrap(looks[1]["key"] as? String)
+        app.buttons["intro-style-option-\(second)"].tap()
+        XCTAssertTrue(waitFor(app.buttons["intro-style-option-\(second)"], "selected == true", timeout: 10))
+        app.buttons["native-editor-intro-styles-done"].tap()
+        save(app)
+        let sent = try XCTUnwrap(commits(capture).last?["text_elements"] as? [Any])
+        XCTAssertTrue(NSArray(array: sent).isEqual(to: looks[1]["rows"] as? [Any] ?? []), "the saved rows are the picked look's, raw")
+        app.terminate()
+    }
+
+    /// KRI-1787: the true cold miss (Text and "Try intro styles" tapped before anything could be fetched). The panel's
+    /// first frame is its placeholders, never blank, and the looks fill them in place; the open asks once.
+    func testAColdOpenShowsPlaceholdersAtOnceAndTheLooksFillThemIn() throws {
+        executionTimeAllowance = 240
+        let capture = FileManager.default.temporaryDirectory.appendingPathComponent("kri1787-commits-\(UUID().uuidString).jsonl")
+        let requests = FileManager.default.temporaryDirectory.appendingPathComponent("kri1787-requests-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: capture); try? FileManager.default.removeItem(at: requests) }
+        // No fetch-ahead, so the open is cold however long the simulator takes to reach the tap; the route answers 12 s
+        // after the tap (under the 20 s request timeout), well after the placeholders are checked. Joining a prefetch
+        // already out: `NativeEditorSessionTests.testAnOpenWhileThePrefetchIsOutJoinsItAndAsksOnce`.
+        let app = launch(capture: capture, environment: ["KRIA_EDITOR_INTRO_STYLES_LATENCY_MS": "12000",
+                                                         "KRIA_EDITOR_INTRO_STYLES_PREFETCH": "0",
+                                                         "KRIA_EDITOR_INTRO_STYLES_REQUESTS": requests.path])
+        XCTAssertTrue(element(app, "native-editor-preview").waitForExistence(timeout: 30))
+        openPanel(app)
+        XCTAssertTrue(element(app, "intro-styles-loading").exists, "the first frame shows where the looks will be")
+        attach(app, "Intro styles, cold open placeholders")
+        XCTAssertTrue(app.buttons["intro-style-option-none"].waitForExistence(timeout: 30), "the looks arrive")
+        XCTAssertFalse(element(app, "intro-styles-loading").exists, "the looks replace the placeholders")
+        XCTAssertEqual(introRequests(requests).count, 1, "the open asks once")
+        app.terminate()
+    }
+
+    /// KRI-1787: offline. A prefetch that fails says nothing; the open shows the retry line (not placeholders forever),
+    /// and a tap on it loads the looks once the connection is back. "Nothing fits" is its own line, not a failure.
+    func testOfflineShowsTheRetryLineAndRetryLoadsTheLooks() throws {
+        executionTimeAllowance = 240
+        let capture = FileManager.default.temporaryDirectory.appendingPathComponent("kri1787-commits-\(UUID().uuidString).jsonl")
+        let requests = FileManager.default.temporaryDirectory.appendingPathComponent("kri1787-requests-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: capture); try? FileManager.default.removeItem(at: requests) }
+        let app = launch(capture: capture, environment: ["KRIA_EDITOR_INTRO_STYLES_FAIL_FIRST": "2",
+                                                         "KRIA_EDITOR_INTRO_STYLES_REQUESTS": requests.path])
+        XCTAssertTrue(element(app, "native-editor-preview").waitForExistence(timeout: 30))
+        XCTAssertTrue(waitForRequests(requests, count: 1), "the prefetch went out (and failed, offline)")
+        XCTAssertFalse(element(app, "intro-styles-failed").exists, "a failed prefetch shows nothing")
+        openPanel(app)
+        let retry = element(app, "intro-styles-failed")
+        XCTAssertTrue(retry.waitForExistence(timeout: 10), "the open's own request fails too: the retry line, not a blank panel")
+        attach(app, "Intro styles offline")
+        retry.tap()
+        XCTAssertTrue(app.buttons["intro-style-option-none"].waitForExistence(timeout: 15), "back online, retry loads the looks")
+        XCTAssertEqual(introRequests(requests).count, 3, "prefetch, the open, the retry")
+        app.terminate()
+
+        let unavailable = launch(["-ui-testing-editor-intro-styles-unavailable"], capture: capture)
+        XCTAssertTrue(element(unavailable, "native-editor-preview").waitForExistence(timeout: 30))
+        openPanel(unavailable)
+        XCTAssertTrue(element(unavailable, "intro-styles-unavailable").waitForExistence(timeout: 10), "nothing fits: its own line")
+        XCTAssertFalse(element(unavailable, "intro-styles-failed").exists)
+        unavailable.terminate()
     }
 
     /// KRI-1615: a card look on a Talking edit that already has a card of hers. The pick's Save carries the look's title

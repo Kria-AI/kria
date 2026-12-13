@@ -30,6 +30,9 @@ from app.services.device_render import device_status
 from app.services.phone_sources import PHONE_SOURCES_FIELD, PhoneSourceBinding
 from app.tasks import generative_build as gb
 
+# The loader the harness replaces with an empty one; the photo tests below run the real one.
+_REAL_VISUALS_LOADER = gb._load_unified_montage_visuals
+
 PLACES = [
     "Arnavutköy",
     "Bebek",
@@ -943,25 +946,6 @@ def test_a_photo_the_phone_cannot_draw_fails_instead_of_being_dropped(harness, m
         )
 
 
-def test_the_worker_narrows_visuals_to_an_explicit_selection(harness, monkeypatch):
-    job, snapshot, *_ = harness(brief=None)
-    job.all_candidates["creator_strategy"] = {
-        **job.all_candidates["creator_strategy"],
-        "media_scope": "selected",
-        "selected_media_ids": ["clip-0", "asset-x"],
-    }
-    calls: list = []
-
-    def load(_job_id, *, selected):  # noqa: ANN001, ANN202
-        calls.append(selected)
-        return []
-
-    monkeypatch.setattr(gb, "_load_unified_montage_visuals", load)
-    gb._run_phone_unified_montage_job(str(job.id), snapshot, job.all_candidates, ownership_epoch=3)
-
-    assert calls == [frozenset({"clip-0", "asset-x"})]
-
-
 def test_a_clip_shorter_than_any_cut_reaches_the_phone_recipe(harness):
     """Thread 6BF1213E carried a 0.3s iPhone clip: it plays whole on the phone."""
     job, *_ = harness(brief=None)
@@ -1765,3 +1749,197 @@ def test_after_opening_venue_never_uses_the_model_briefs_unproven_place():
 
     assert not anchored
     assert bound == brief
+
+
+# --- a picked photo is never silently dropped (KRI-1651 follow-up) ---------------------------
+#
+# Failure modes, written before the fix (what could make a photo the creator picked vanish):
+#   1. the Main Creator answers `media_scope: selected` naming only videos (or only some
+#      photos), and the worker's loader reads that model pick as the creator's word;
+#   2. a model pick that DID name every photo while the creator said "videos only": the
+#      creator's own ask must still win (negative control, 0 stills);
+#   3. one photo the creator tapped out is the only one left out (negative control, 1 still);
+#   4. a job with no bound brief (legacy) cannot say "videos only": it keeps every photo;
+#   5. the plan card's clips and the recipe disagree about how many stills the edit holds.
+# The row fetch is the only fake: the real loader, planner and compiler decide what is placed.
+
+
+def _pool_rows(job, kinds: tuple[str, ...] = ("image", "image")) -> list:
+    rows = []
+    for index, kind in enumerate(kinds):
+        rows.append(
+            SimpleNamespace(
+                id=uuid.uuid4(),
+                kind=kind,
+                status="ready",
+                gcs_path=f"users/{job.user_id}/plan/{job.content_plan_item_id}/pool/p{index}.jpg",
+                gcs_generation="17",
+                duration_s=0.0 if kind == "image" else 4.0,
+                analysis={},
+                capture=None,
+                aspect=4 / 3,
+                source_filename=f"p{index}.jpg",
+                user_context="",
+                content_hash=None,
+            )
+        )
+    return rows
+
+
+def _serve_pool(monkeypatch, rows: list) -> None:
+    def fetch(_db, *, plan_item_id, user_id, created_before=None, selected=None):  # noqa: ANN001, ANN202
+        return [row for row in rows if selected is None or f"asset-{row.id}" in selected]
+
+    monkeypatch.setattr(gb, "_load_unified_montage_visuals", _REAL_VISUALS_LOADER)
+    monkeypatch.setattr(gb, "ready_visual_rows", fetch)
+
+
+def _bind_every_still(monkeypatch, pool: list) -> list[set[str]]:
+    from app.services import phone_visuals
+    from app.services.phone_sources import PhoneVisualBinding
+
+    placed: list[set[str]] = []
+
+    def bind(_open, *, job_id, story_timeline, kinds):  # noqa: ANN001, ANN202
+        rows = [m for m in story_timeline if m.lane == "asset"]
+        placed.append({m.media_id for m in rows})
+        row_of = {m.media_id: next(r for r in pool if str(r.id) in m.media_id) for m in rows}
+        return tuple(
+            PhoneVisualBinding(
+                media_id=m.media_id,
+                gcs_path=row_of[m.media_id].gcs_path,
+                generation=m.generation,
+                sha256="b" * 64,
+                byte_count=2048,
+                kind="image",
+            )
+            for m in rows
+        )
+
+    monkeypatch.setattr(phone_visuals, "bind_phone_visuals", bind)
+    return placed
+
+
+def _run_with_pool(harness, monkeypatch, *, strategy: dict, brief=None, rows=None):
+    from tests._prod_profile import PROD_VERIFIED_FEATURES
+
+    job, *_ = harness(brief=brief)
+    monkeypatch.setattr(gb.settings, "phone_render_verified_features", list(PROD_VERIFIED_FEATURES))
+    pool = rows if rows is not None else _pool_rows(job)
+    _serve_pool(monkeypatch, pool)
+    placed = _bind_every_still(monkeypatch, pool)
+    job.all_candidates["creator_strategy"] = {**job.all_candidates["creator_strategy"], **strategy}
+    gb._run_generative_job(str(job.id))
+    return job, pool, placed
+
+
+def _still_ids_in_plan_and_card(job) -> tuple[set[str], set[str]]:
+    """The photo row ids the pinned plan holds, and the ones the plan card's clip strip shows."""
+    from app.kria import plan_payloads
+
+    plan = job.assembly_plan["guided_story_execution_plan"]
+    in_plan = {
+        row["media_id"]
+        for row in plan_payloads.guided_clips_raw(plan)["clips"]
+        if row["kind"] == "image"
+    }
+    recipe = device_status(job, "guided_story").request.recipe
+    on_card = {
+        row["media_id"].removeprefix("visual-")
+        for row in plan_payloads.recipe_clips_raw(recipe)["clips"]
+        if row["kind"] == "image"
+    }
+    return {m.removeprefix("asset-") for m in in_plan}, on_card
+
+
+def _placed_visual_ids(job) -> set[str]:
+    record = job.assembly_plan["unified_montage"]
+    return {v.removeprefix("asset-") for v in record.get("visual_ids") or []}
+
+
+_ALL_CLIPS = [f"clip-{i}" for i in range(CLIPS)]
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        pytest.param({}, id="empty-selection"),
+        pytest.param(
+            {"media_scope": "selected", "selected_media_ids": _ALL_CLIPS}, id="model-picked-videos"
+        ),
+    ],
+)
+def test_both_photos_play_whatever_the_model_picked(harness, monkeypatch, scope):
+    job, pool, placed = _run_with_pool(harness, monkeypatch, strategy=scope)
+
+    assert job.status == "awaiting_device"
+    expected = {str(row.id) for row in pool}
+    assert _placed_visual_ids(job) == expected
+    in_plan, on_card = _still_ids_in_plan_and_card(job)
+    assert in_plan == expected, "the pinned plan lost a photo"
+    assert on_card == expected, "the plan card's clip strip lost a photo"
+    assert len(placed[0]) == 2
+
+
+def test_a_model_pick_naming_one_photo_does_not_drop_the_other(harness, monkeypatch):
+    job, *_ = harness(brief=None)
+    pool = _pool_rows(job)
+    scope = {
+        "media_scope": "selected",
+        "selected_media_ids": [*_ALL_CLIPS, f"asset-{pool[0].id}"],
+    }
+    job, pool, _placed = _run_with_pool(harness, monkeypatch, strategy=scope, rows=pool)
+
+    assert _placed_visual_ids(job) == {str(row.id) for row in pool}
+
+
+def _only_videos_brief() -> CreativeBrief:
+    return CreativeBrief(
+        version=1,
+        requirements=[
+            BriefRequirement(
+                id="clips-only",
+                kind="select",
+                scope="global",
+                description="make it from the video clips only",
+                facts={"only_media_kind": "video"},
+            )
+        ],
+    )
+
+
+def test_a_creator_who_asked_for_videos_only_gets_no_photos(harness, monkeypatch):
+    job, _pool, placed = _run_with_pool(
+        harness,
+        monkeypatch,
+        strategy={"media_scope": "selected", "selected_media_ids": _ALL_CLIPS},
+        brief=_only_videos_brief(),
+    )
+
+    assert job.status == "awaiting_device"
+    assert _placed_visual_ids(job) == set()
+    assert not any(placed)
+
+
+def test_a_photo_the_creator_tapped_out_is_the_only_one_left_out(harness, monkeypatch):
+    job, *_ = harness(brief=None)
+    pool = _pool_rows(job)
+    tapped = f"asset-{pool[1].id}"
+    exclusion = {
+        "op": "exclude",
+        "attribute": "the second photo",
+        "status": "resolved",
+        "assignments": [{"media_id": tapped, "evidence": "creator selected", "confidence": 1.0}],
+    }
+    job, pool, _placed = _run_with_pool(
+        harness,
+        monkeypatch,
+        strategy={
+            "media_scope": "selected",
+            "selected_media_ids": [*_ALL_CLIPS, f"asset-{pool[0].id}"],
+            "resolved_clip_intents": [exclusion],
+        },
+        rows=pool,
+    )
+
+    assert _placed_visual_ids(job) == {str(pool[0].id)}

@@ -2,6 +2,101 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.208.0] - 2026-12-13
+
+### Added
+- feat(kria): choose which photos go on top of a video, in chat (KRI-1799) (#2749) <!-- release-pr: 2749 -->
+
+## [0.91.207.0] - 2026-12-13
+
+### Fixed
+- fix(kria): a photo picked with videos is never silently dropped (KRI-1798) (#2748) <!-- release-pr: 2748 -->
+
+## [0.91.206.0] - 2026-12-12
+
+### Fixed
+- fix(kria): never say "Couldn't" over an edit the draft applied (KRI-1783) (#2736) <!-- release-pr: 2736 -->
+
+## [0.91.205.0] - 2026-12-12
+
+### Changed
+- fix(ios): keep timeline thumbnails warm, thumbnail-only split of #2738 (KRI-1788) (#2751) <!-- release-pr: 2751 -->
+
+## [0.91.204.0] - 2026-12-12
+
+### Changed
+- feat(ios): trim a placed AI scene with the clip edge handles (KRI-1790) (#2743) <!-- release-pr: 2743 -->
+
+## [0.91.203.0] - 2026-12-12
+
+### Changed
+- Let creators crop one main clip in the iPhone editor (KRI-1789) (#2741) <!-- release-pr: 2741 -->
+
+## [0.91.202.0] - 2026-12-12
+
+### Changed
+- feat(captions): caption size goes up to 240 px end to end (KRI-1779) (#2714) <!-- release-pr: 2714 -->
+
+## [0.91.201.0] - 2026-12-12
+
+### Changed
+- feat(kria): chat's per-part layout respects a lane made of bars (KRI-1659) (#2563) <!-- release-pr: 2563 -->
+
+## [0.91.200.0] - 2026-12-12
+
+### Fixed
+- fix(ios): keep the chat from snapping back under a card taller than the screen (KRI-1780) (#2710) <!-- release-pr: 2710 -->
+
+## [0.91.199.0] - 2026-12-12
+
+### Changed
+- fix(kria): video research searches on OpenAI, accepts any cited source, and pays under its own key (KRI-1797) (#2747) <!-- release-pr: 2747 -->
+
+## [0.91.198.0] - 2026-12-12
+
+### Changed
+- fix(ios): a held message shows only its footage note, not "Message not confirmed" (#2745) <!-- release-pr: 2745 -->
+
+## [0.91.197.0] - 2026-12-12
+
+### Changed
+- fix(scenes): Slides photo check ignores a Kria-made scene; main green again (#2746) <!-- release-pr: 2746 -->
+
+## [0.91.196.0] - 2026-12-12
+
+### Changed
+- perf(ios): patch Talk to Camera photo bar trims and moves in place (KRI-1767) (#2701) <!-- release-pr: 2701 -->
+
+## [0.91.195.0] - 2026-12-12
+
+### Changed
+- fix(ios): open Intro Styles on its looks, fetched and drawn before the tap (KRI-1787) (#2737) <!-- release-pr: 2737 -->
+
+## [0.91.194.0] - 2026-12-12
+
+### Changed
+- fix(ios): Talking take upload card keeps the recorded background (KRI-1764) (#2700) <!-- release-pr: 2700 -->
+
+## [0.91.193.0] - 2026-12-12
+
+### Changed
+- fix(scenes): Visuals readers skip a generated scene; generated media counts toward the 100-visual cap (KRI-1727) (#2703) <!-- release-pr: 2703 -->
+
+## [0.91.192.0] - 2026-12-12
+
+### Fixed
+- fix(device-render): first iPhone exports no longer stop halfway when Kria leaves the screen (KRI-1693) (#2704) <!-- release-pr: 2704 -->
+
+## [0.91.191.0] - 2026-12-12
+
+### Changed
+- feat(ios): calibrate the Reels/TikTok safe-zone guide from real playback (KRI-1768) (#2732) <!-- release-pr: 2732 -->
+
+## [0.91.190.0] - 2026-12-12
+
+### Changed
+- feat(kria): chat background ops respect a lane made of bars (KRI-1658) (#2559) <!-- release-pr: 2559 -->
+
 ## [0.91.189.0] - 2026-12-10
 
 ### Changed

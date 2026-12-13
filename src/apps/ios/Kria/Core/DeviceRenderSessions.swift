@@ -242,6 +242,13 @@ enum DeviceRenderGate: Equatable {
     static let waitRecheck: Duration = .seconds(30)
 
     private(set) var presentations: [DeviceRenderKey: DeviceRenderPresentation] = [:]
+    /// KRI-1693: an export renders and uploads only while Kria is in front (iOS gives a
+    /// suspended app ~30 s), so auto-lock stopped first exports halfway. True while a
+    /// render is actually working; a wait (network, server, heat, storage) or a parked,
+    /// finished or failed render does not hold the screen on.
+    var keepsScreenAwake: Bool {
+        presentations.values.contains { [.preparing, .rendering, .syncing].contains($0.phase) && $0.waiting == nil }
+    }
     private(set) var retryApprovalKeys: Set<DeviceRenderKey> = []
     /// Keys with no device render behind them any more (job or record gone,
     /// editor draft empty). Callers show the job's own status instead.

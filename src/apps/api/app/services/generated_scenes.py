@@ -15,16 +15,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import tempfile
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, literal, select, text, update
+from sqlalchemy import ColumnElement, func, literal, select, text, update
 from sqlalchemy.orm import Session
 
 from app import storage
@@ -32,6 +34,7 @@ from app.config import settings
 from app.models import GeneratedMediaOperation, PlanItemAsset
 from app.pipeline.scene_doc import CANVAS_H, CANVAS_W, SCENE_FPS, SceneDoc, check_scene_doc
 from app.services.phone_sources import SCENE_ALPHA_SUFFIX
+from app.services.visual_pool_capacity import VISUALS_FULL, has_room_sync, require_room_sync
 
 log = structlog.get_logger()
 
@@ -43,12 +46,57 @@ MAX_RENDER_ATTEMPTS = 2
 # Past the broker's 1900 s redelivery and one more full attempt, nothing will finish it.
 STALE_AFTER = timedelta(minutes=45)
 _DURATION_SLACK_S = 0.1
+_Row = TypeVar("_Row")
 
 
 def is_generated_scene(analysis: object) -> bool:
-    """A Visuals row Kria rendered from a scene document. The overlay and block matchers skip
-    it (it was made for the passage the creator picked) and it never goes to paid re-analysis."""
+    """A Visuals row Kria rendered from a scene document. It was made for one passage, so it
+    shows only where it is placed: every reader that picks Visuals on its own skips it, and it
+    never goes to paid re-analysis. Which reader skips it: ``tests/test_scene_pool_readers.py``."""
     return isinstance(analysis, dict) and analysis.get("source") == GENERATED_SCENE_SOURCE
+
+
+def not_a_scene() -> ColumnElement[bool]:
+    """``is_generated_scene`` in SQL, negated: a row with no analysis is not a scene."""
+    return PlanItemAsset.analysis["source"].astext.is_distinct_from(GENERATED_SCENE_SOURCE)
+
+
+def without_scenes(rows: Iterable[_Row]) -> list[_Row]:
+    """The Visuals rows (or row dicts) that are not scenes, in their order."""
+    return [
+        row
+        for row in rows
+        if not is_generated_scene(
+            row.get("analysis") if isinstance(row, dict) else getattr(row, "analysis", None)
+        )
+    ]
+
+
+def scene_video_path(
+    owner_id: object,
+    item_id: object,
+    operation_id: object,
+    sha256: str,
+    *,
+    transparent: bool = False,
+) -> str:
+    """Where a scene's MP4 lives: its operation's folder under the owner's pool prefix. A
+    see-through scene carries the alpha suffix the phone keys its mask track on (KRI-1713)."""
+    suffix = SCENE_ALPHA_SUFFIX if transparent else ".mp4"
+    return f"users/{owner_id}/plan/{item_id}/pool/{operation_id}/{sha256}{suffix}"
+
+
+_SCENE_PATH = re.compile(
+    r"users/[^/]+/plan/[^/]+/pool/"
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{64}"
+    rf"(?:{re.escape(SCENE_ALPHA_SUFFIX)}|\.mp4)"
+)
+
+
+def is_scene_video_path(path: object) -> bool:
+    """Does an editor card show a scene? Only ``scene_video_path`` writes this shape (an upload
+    is ``pool/{id}-{name}``, a generated picture ``.png``), so a card is known without a read."""
+    return isinstance(path, str) and _SCENE_PATH.fullmatch(path) is not None
 
 
 class SceneRefused(ValueError):
@@ -188,7 +236,8 @@ def scene_clips_available(user_id: object) -> bool:
 
 def scenes_started_today(db: Session, owner_id) -> int:  # noqa: ANN001
     """Scenes started in 24 hours, failed ones included, remakes and fallbacks not
-    (`FOLLOW_UP_STAGES`)."""
+    (`FOLLOW_UP_STAGES`). A scene refused because her Visuals filled while it was made is not
+    counted either (KRI-1727): she gets nothing for it, and its Retry is counted instead."""
     stage = GeneratedMediaOperation.request_metadata["frame_check"]["stage"].astext
     return db.scalar(
         select(func.count())
@@ -198,6 +247,7 @@ def scenes_started_today(db: Session, owner_id) -> int:  # noqa: ANN001
             GeneratedMediaOperation.capability == "scene",
             GeneratedMediaOperation.created_at > func.now() - timedelta(hours=24),
             func.coalesce(stage, literal("first")).notin_(FOLLOW_UP_STAGES),
+            GeneratedMediaOperation.failure_code.is_distinct_from(VISUALS_FULL),
         )
     )
 
@@ -267,6 +317,8 @@ def request_scene(db: Session, *, owner_id, item_id, body: SceneRequest):
     follow_up = body.frame_check is not None and body.frame_check.stage in FOLLOW_UP_STAGES
     if not follow_up and not scenes_left_today(db, owner_id):
         raise SceneRefused("scene_limit_reached", "That's all the scenes for today")
+    if not has_room_sync(db, item_id):
+        raise SceneRefused(VISUALS_FULL, "Her Visuals are full, so a scene has no place to go")
     operation = GeneratedMediaOperation(
         user_id=owner_id,
         plan_item_id=item_id,
@@ -491,10 +543,12 @@ def scene_analysis(video: SceneVideo, *, prompt: str, title: str) -> dict[str, A
 
 
 def store_scene_video(claim: Claim, local: Path, video: SceneVideo) -> storage.ObjectMetadata:
-    suffix = SCENE_ALPHA_SUFFIX if claim.doc["background"]["type"] == "transparent" else ".mp4"
-    path = (
-        f"users/{claim.owner_id}/plan/{claim.item_id}/pool/{claim.operation_id}/"
-        f"{video.sha256}{suffix}"
+    path = scene_video_path(
+        claim.owner_id,
+        claim.item_id,
+        claim.operation_id,
+        video.sha256,
+        transparent=claim.doc["background"]["type"] == "transparent",
     )
     metadata = storage.upload_local_file_immutable(str(local), path, "video/mp4")
     if not metadata.generation or metadata.size != video.byte_count:
@@ -511,7 +565,11 @@ def store_scene_video(claim: Claim, local: Path, video: SceneVideo) -> storage.O
 def admit_scene(
     db: Session, claim: Claim, video: SceneVideo, metadata: storage.ObjectMetadata
 ) -> GeneratedMediaOperation | None:
-    """Write the Visuals row and mark the operation ready, once, for the claim that holds it."""
+    """Write the Visuals row and mark the operation ready, once, for the claim that holds it.
+
+    Raises ``VisualsFull`` when the pool filled while the scene was made (KRI-1727). The item's
+    row is locked first, as the upload routes lock it, then the operation."""
+    require_room_sync(db, claim.item_id)
     operation = _held(db, claim)
     if operation is None:
         db.commit()

@@ -19,6 +19,24 @@ enum IntroStylesUITestFixture {
 
     static var isEnabled: Bool { args.contains("-ui-testing-editor-intro-styles") && env["KRIA_EDITOR_INTRO_STYLES"] == "1" }
 
+    /// KRI-1787: how long the route takes to answer (network plus server work), `KRIA_EDITOR_INTRO_STYLES_LATENCY_MS`.
+    static var latency: TimeInterval { (Double(env["KRIA_EDITOR_INTRO_STYLES_LATENCY_MS"] ?? "") ?? 0) / 1000 }
+
+    /// KRI-1787: `KRIA_EDITOR_INTRO_STYLES_PREFETCH=0` turns the editor's fetch-ahead off, so a test's open is cold however
+    /// long the simulator takes to reach the tap.
+    static var prefetchOff: Bool { isEnabled && env["KRIA_EDITOR_INTRO_STYLES_PREFETCH"] == "0" }
+
+    private static let failures = NSLock()
+    nonisolated(unsafe) private static var failed = 0
+
+    /// KRI-1787: the first `KRIA_EDITOR_INTRO_STYLES_FAIL_FIRST` requests fail as if the phone were offline.
+    static func failsOffline() -> Bool {
+        failures.lock(); defer { failures.unlock() }
+        guard failed < (Int(env["KRIA_EDITOR_INTRO_STYLES_FAIL_FIRST"] ?? "") ?? 0) else { return false }
+        failed += 1
+        return true
+    }
+
     /// The suffix of the `editor_*` / `offer_*` blocks this launch uses.
     static var block: String {
         if args.contains("-ui-testing-editor-intro-styles-tr") { return "montage_tr" }
@@ -58,6 +76,8 @@ enum IntroStylesUITestFixture {
             capture(body)
             return nil
         }
+        // KRI-1787: every request, one JSON object per line, so a UI test can count them and read what each sent.
+        if path.hasSuffix("/intro-styles") { capture(body, to: env["KRIA_EDITOR_INTRO_STYLES_REQUESTS"]) }
         guard path.hasSuffix("/intro-styles"), let sent = try? JSONDecoder().decode(JSONValue.self, from: body).objectValue,
               sent["version"] == .number(1), let rows = sent["title_rows"]?.arrayValue, !rows.isEmpty else { return nil }
         var offer = args.contains("-ui-testing-editor-intro-styles-unavailable")
@@ -68,8 +88,8 @@ enum IntroStylesUITestFixture {
         return (200, data)
     }
 
-    private static func capture(_ body: Data) {
-        guard let path = env["KRIA_EDITOR_INTRO_STYLES_CAPTURE"], !body.isEmpty else { return }
+    private static func capture(_ body: Data, to path: String? = env["KRIA_EDITOR_INTRO_STYLES_CAPTURE"]) {
+        guard let path, !body.isEmpty else { return }
         // One compact JSON object per line.
         guard let value = try? JSONDecoder().decode(JSONValue.self, from: body), let line = try? JSONEncoder().encode(value) else { return }
         let url = URL(fileURLWithPath: path)

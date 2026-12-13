@@ -66,6 +66,7 @@ from app.services.generated_image_grounding import (
     is_generated,
     with_generated_grounding,
 )
+from app.services.generated_scenes import not_a_scene
 from app.services.intent_review_legacy import (
     LEGACY_REVIEW_RETIRED,
     OBSERVER_WINDOW,
@@ -578,6 +579,9 @@ async def resolve_item_creator_context(
                 PlanItemAsset.user_id == persona.user_id,
                 PlanItemAsset.status.in_(CREATOR_VISIBLE_ASSET_STATES),
                 PlanItemAsset.deduplicated_to_asset_id.is_(None),
+                # KRI-1727: a scene Kria made shows only where it was placed; listed here, the
+                # planner could name it as a card, an ending, a background or a story beat.
+                not_a_scene(),
             )
             .order_by(PlanItemAsset.created_at)
             .limit(50)
@@ -794,6 +798,7 @@ async def creator_media_truncation_notice(
                     PlanItemAsset.user_id == persona.user_id,
                     PlanItemAsset.status.in_(CREATOR_VISIBLE_ASSET_STATES),
                     PlanItemAsset.deduplicated_to_asset_id.is_(None),
+                    not_a_scene(),  # KRI-1727: the rows the manifest lists
                 )
             )
         ).scalar_one()
@@ -871,6 +876,7 @@ async def load_intent_clips_for_item(
                     PlanItemAsset.user_id == persona.user_id,
                     PlanItemAsset.status.in_(CREATOR_VISIBLE_ASSET_STATES),
                     PlanItemAsset.deduplicated_to_asset_id.is_(None),
+                    not_a_scene(),  # KRI-1727: the rows the manifest lists
                 )
                 .order_by(PlanItemAsset.created_at)
                 .limit(50)

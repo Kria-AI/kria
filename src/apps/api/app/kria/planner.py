@@ -119,6 +119,7 @@ from app.kria.clip_scope import (
     apply_chosen_videos,
     apply_clip_exclusions,
     apply_clip_scope,
+    apply_clips_only,
     apply_subject_scope,
 )
 from app.kria.clip_ties import left_out, tie_question, voiceover_ties, with_tie_categories
@@ -146,8 +147,14 @@ from app.kria.narration_notes import (
 from app.kria.order_replacement import OrderReplacementProof
 from app.kria.paid_call_scope import paid_call_request_id
 from app.kria.photo_placement import (
-    photo_placement_of,
+    overlay_photo_ids,
     requirement_photo_placement,
+    resolve_photo_uses,
+)
+from app.kria.photo_placement_ask import (
+    photo_overlay_answer,
+    photo_overlay_question,
+    photo_placement_updates,
 )
 from app.kria.removed_messages import is_removed, removed_turn_ids
 from app.kria.reply_language import (
@@ -156,6 +163,7 @@ from app.kria.reply_language import (
     is_client_stock_message,
     say,
 )
+from app.kria.select_asks import ONLY_KIND_FACT, only_video_ask, selection_author
 from app.kria.strategy_policy import (
     RefusedStrategy,
     check_strategy_for_runtime_v2,
@@ -227,6 +235,7 @@ from app.services.choice_questions import (
     CONFLICT_TEXT_DESIGN,
     CONTENT_KEY,
     ORDER_VS_GROUP_OPTIONS,
+    PHONE_MEDIA_REASON,
     SIMPLER_OMITTED_IDS_KEY,
     SIMPLER_VERSION_REASON,
     ChoiceCapability,
@@ -241,6 +250,8 @@ from app.services.choice_questions import (
     follows_change_request,
     length_inputs_waiting,
     opening_title_offer_open,
+    phone_media_clips_accepted,
+    phone_media_clips_question,
     resolve_choices,
     simpler_version_accepted,
     simpler_version_carried,
@@ -368,24 +379,25 @@ def _held_visual_pool(
     """KRI-824: the Visual stills (``asset-*`` pool photos) a unified montage places.
 
     Only the montage family without a recorded voiceover places Visuals beside the
-    footage (``_run_phone_unified_montage_job``), narrowed to an explicit ``selected``
-    scope as the worker narrows it. None for every other format: no Visual plays there,
-    so no held seconds come off the creator's total.
+    footage (``_run_phone_unified_montage_job``), the stills ``turn_visuals`` keeps as the
+    worker keeps them. None for every other format: no Visual plays there, so no held
+    seconds come off the creator's total.
     """
-    from app.pipeline.unified_montage import selected_visual_ids  # noqa: PLC0415
+    from app.kria.turn_visuals import PHOTO_KIND, turn_visuals  # noqa: PLC0415
 
     if strategy.get("edit_format") != "montage" or strategy.get("audio_strategy") == "voiceover":
         return None
-    if photo_placement_of(brief) == "overlay":
-        return ()
-    selected = selected_visual_ids(strategy)
-    return tuple(
+    photos = [
         media.media_id
         for media in getattr(manifest, "media", None) or ()
-        if media.kind == "image"
-        and media.media_id.startswith("asset-")
-        and (selected is None or media.media_id in selected)
+        if media.kind == PHOTO_KIND and media.media_id.startswith("asset-")
+    ]
+    kept = turn_visuals(
+        ((media_id, PHOTO_KIND) for media_id in photos), strategy=strategy, brief=brief
     )
+    # A photo placed on top is a card over the video: it takes no seconds off the total.
+    on_top = set(overlay_photo_ids(resolve_photo_uses(brief, photos)))
+    return tuple(media_id for media_id in photos if media_id in kept and media_id not in on_top)
 
 
 def _attached_visual_ids(manifest: Any) -> tuple[str, ...]:
@@ -409,6 +421,7 @@ async def _snapshot_visual_rows(db: AsyncSession, item: PlanItem) -> list:
     """
     from app.models import PlanItemAsset  # noqa: PLC0415
     from app.services.creator_sessions import CREATOR_VISIBLE_ASSET_STATES  # noqa: PLC0415
+    from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
 
     owner = select(ContentPlan.user_id).where(ContentPlan.id == item.content_plan_id)
     rows = await db.execute(
@@ -418,6 +431,7 @@ async def _snapshot_visual_rows(db: AsyncSession, item: PlanItem) -> list:
             PlanItemAsset.user_id == owner.scalar_subquery(),
             PlanItemAsset.status.in_(CREATOR_VISIBLE_ASSET_STATES),
             PlanItemAsset.deduplicated_to_asset_id.is_(None),
+            not_a_scene(),  # KRI-1727: the rows the manifest lists
         )
         .order_by(PlanItemAsset.created_at, PlanItemAsset.id)
     )
@@ -2557,6 +2571,7 @@ async def _background_pool_rows(db: AsyncSession, item: PlanItem) -> list[dict]:
     The speaker's own clips are not Visuals and never appear here.
     """
     from app.models import PlanItemAsset  # noqa: PLC0415
+    from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
 
     owner = select(ContentPlan.user_id).where(ContentPlan.id == item.content_plan_id)
     async with db.begin_nested():
@@ -2570,6 +2585,7 @@ async def _background_pool_rows(db: AsyncSession, item: PlanItem) -> list[dict]:
                         PlanItemAsset.status == "ready",
                         PlanItemAsset.kind.in_(("image", "video")),
                         PlanItemAsset.deduplicated_to_asset_id.is_(None),
+                        not_a_scene(),  # KRI-1727: a scene is no background
                     )
                     .order_by(PlanItemAsset.created_at, PlanItemAsset.id)
                     .limit(MAX_BACKGROUND_POOL_ROWS)
@@ -5316,6 +5332,80 @@ def _simpler_version_consented(events: Sequence[tuple[str, Any]], fields: Sequen
     )
 
 
+def _refusal_choice_question(refused: RefusedStrategy) -> dict[str, Any] | None:
+    """The buttons a refusal's question needs, or None when its reply is plain text."""
+    if not settings.kria_choice_questions_enabled:
+        return None
+    if refused.code == SIMPLER_VERSION_REASON:
+        return simpler_version_question(refused.fields)
+    if refused.code == PHONE_MEDIA_REASON:
+        return phone_media_clips_question()
+    return None
+
+
+async def _with_just_clips_consent(
+    db: AsyncSession,
+    thread_id: uuid.UUID,
+    prior: CreativeBrief | None,
+    updates: tuple[BriefUpdate, ...],
+) -> tuple[BriefUpdate, ...]:
+    """``updates`` plus the typed "video clips only" ask the creator's "just the clips" is.
+
+    The answer path records it itself: a yes the brief extractor happens not to turn into a
+    typed ask would plan the same media and refuse again. Nothing is added when this turn is
+    not that answer, or the brief already holds a live clips-only ask.
+    """
+    if not await _phone_media_clips_consented(db, thread_id):
+        return updates
+    if prior is not None and any(only_video_ask(req) for req in prior.live()):
+        return updates
+    if any(
+        update.kind == "select" and update.facts.get(ONLY_KIND_FACT) == "video"
+        for update in updates
+    ):
+        return updates
+    return (
+        *updates,
+        BriefUpdate(
+            operation="add",
+            kind="select",
+            scope="global",
+            description="Use only video clips, no photos",
+            facts={ONLY_KIND_FACT: "video"},
+        ),
+    )
+
+
+async def _with_photo_placement_answer(
+    db: AsyncSession,
+    thread_id: uuid.UUID,
+    prior: CreativeBrief | None,
+    updates: tuple[BriefUpdate, ...],
+) -> tuple[BriefUpdate, ...]:
+    """``updates`` plus one placement per photo the creator's tap on the photo card decides.
+
+    Only the turn that carries the tap records it: the server writes the facts, never the
+    brief extractor reading the tap's label, and a later turn never re-derives them.
+    """
+    if not (
+        settings.kria_clip_selection_questions_enabled
+        and settings.kria_choice_questions_enabled
+        and isinstance(db, AsyncSession)
+    ):
+        return updates
+    answer = photo_overlay_answer(await _load_thread_events(db, thread_id))
+    if answer is None:
+        return updates
+    return (*updates, *photo_placement_updates(answer, prior))
+
+
+async def _phone_media_clips_consented(db: AsyncSession, thread_id: uuid.UUID) -> bool:
+    """This turn answers the ``phone_media_unavailable`` refusal's card with "just the clips"."""
+    if not settings.kria_choice_questions_enabled or not isinstance(db, AsyncSession):
+        return False
+    return phone_media_clips_accepted(await _load_thread_events(db, thread_id))
+
+
 def _change_request_context(events: Sequence[tuple[str, Any]]) -> bool:
     """KRI-1360: this message answers a "Change my request" tap, so the brief model reads it
     as the creator's new request (it decides which earlier asks it drops, never the server)."""
@@ -5850,6 +5940,7 @@ async def _plan_creator_action(
             action=None,
         )
     if isinstance(action, ProposeStrategy):
+        model_pick = (action.strategy.media_scope, tuple(action.strategy.selected_media_ids))
         # KRI-593: a Voiceover cue ("show X when I say Y") places a clip; it never
         # chooses which clips exist. Every attached video stays unless the creator
         # limited them (their words, any turn, or a brief `select` ask).
@@ -5902,6 +5993,42 @@ async def _plan_creator_action(
                 selected=len(chosen.selected_media_ids),
             )
             action = action.model_copy(update={"strategy": chosen})
+        # The typed "video clips only" ask (the creator's own, or the consent to "just this
+        # project's clips?" the planner recorded as one) leaves the pick no Visuals media for
+        # the phone-media policy to refuse a second time.
+        clips_only = apply_clips_only(
+            manifest,
+            action.strategy,
+            effective_brief.live() if effective_brief is not None else (),
+            drop_visual_videos=await _phone_media_clips_consented(db, thread_id),
+        )
+        if clips_only is not action.strategy:
+            log.info(
+                "kria_clips_only_applied",
+                thread_id=str(thread_id),
+                model_selected=len(action.strategy.selected_media_ids),
+                selected=len(clips_only.selected_media_ids),
+            )
+            action = action.model_copy(update={"strategy": clips_only})
+        # Who wrote the pick, frozen with the plan: `turn_visuals` reads this instead of
+        # re-deriving it from a brief that may have changed by the time the edit renders.
+        if action.strategy.media_scope == "selected":
+            action = action.model_copy(
+                update={
+                    "strategy": action.strategy.model_copy(
+                        update={
+                            "selection_author": selection_author(
+                                effective_brief,
+                                server_narrowed=model_pick
+                                != (
+                                    action.strategy.media_scope,
+                                    tuple(action.strategy.selected_media_ids),
+                                ),
+                            )
+                        }
+                    )
+                }
+            )
         from app.kria.draft_sound_carry import (  # noqa: PLC0415
             asks_camera_sound,
             asks_no_music,
@@ -6020,12 +6147,7 @@ async def _plan_creator_action(
                 checked,
                 # KRI-759: a "simpler version?" needs buttons, or a "yes" is only a new
                 # message that replans into the same refusal.
-                choice_question=(
-                    simpler_version_question(checked.fields)
-                    if checked.code == SIMPLER_VERSION_REASON
-                    and settings.kria_choice_questions_enabled
-                    else None
-                ),
+                choice_question=_refusal_choice_question(checked),
             )
         song_caption_text = "\n".join(
             text
@@ -8733,6 +8855,25 @@ async def _gate_unresolved_choices(
             choice_question=question,
         )
         return replace(planned, plan=asked)
+    photo_card = photo_overlay_question(
+        strategy=resolution.strategy,
+        manifest=planned.brief_manifest,
+        brief=brief,
+        brief_on=bool(
+            settings.creative_brief_for(creator_id) and settings.brief_binding_for(creator_id)
+        ),
+        events=events,
+    )
+    if photo_card is not None:
+        return replace(
+            planned,
+            plan=_clip_intent_resolution_plan(
+                question=photo_card[0],
+                status="needs_creator",
+                diagnostics={"stage": "photo_placement", "reason": "needs_creator"},
+                clip_question=photo_card[1],
+            ),
+        )
     # KRI-1736: a draft she handed every choice to (her brief, once read, asks for nothing) is
     # offered an opening title before its first render, where its look would then be asked.
     if (
@@ -10395,6 +10536,8 @@ async def _plan_live_turn(
     # KRI-776: the creator's own moment numbers ride on the brief, whatever the Main
     # Creator's paraphrase kept ("six moments, about 2 seconds each" became a bare order list).
     updates = carry_moment_ask(prior_brief, tuple(unique_updates.values()), user_message)
+    updates = await _with_just_clips_consent(db, thread_id, prior_brief, updates)
+    updates = await _with_photo_placement_answer(db, thread_id, prior_brief, updates)
     intro_look_answered = answers_clip_question and answers_intro_look_card(thread_events)
     if intro_look_answered:
         updates = ()

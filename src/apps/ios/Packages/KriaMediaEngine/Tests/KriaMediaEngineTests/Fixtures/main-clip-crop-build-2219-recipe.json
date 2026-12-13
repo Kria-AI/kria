@@ -1,0 +1,345 @@
+{
+  "asset_manifest": {
+    "assets": [
+      {
+        "fingerprint": {
+          "byte_count": 1000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "id": "old",
+        "kind": "original",
+        "media_id": "old"
+      },
+      {
+        "fingerprint": {
+          "byte_count": 1000,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "id": "v2",
+        "kind": "original",
+        "media_id": "v2"
+      },
+      {
+        "catalog": "font",
+        "catalog_id": "PlayfairDisplay-Bold.ttf",
+        "fingerprint": {
+          "byte_count": 123536,
+          "sha256": "adefc53e7b3d483f1fa5e85edd82b7689ca79db25a1f6786bd7949cdcfeec601"
+        },
+        "generation": "adefc53e7b3d483f1fa5e85edd82b7689ca79db25a1f6786bd7949cdcfeec601",
+        "id": "font-PlayfairDisplay-Bold.ttf",
+        "kind": "library"
+      }
+    ],
+    "version": 1
+  },
+  "assets": [
+    {
+      "duration": 12.0,
+      "fingerprint": {
+        "algorithm": "sha256",
+        "byte_count": 1000,
+        "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "frame_rate": null,
+      "id": "old",
+      "is_proxy_available": true,
+      "natural_size": {
+        "height": 1920.0,
+        "width": 1080.0
+      },
+      "orientation_degrees": 0,
+      "relative_path": "old"
+    },
+    {
+      "duration": 20.0,
+      "fingerprint": {
+        "algorithm": "sha256",
+        "byte_count": 1000,
+        "hex": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "frame_rate": null,
+      "id": "v2",
+      "is_proxy_available": true,
+      "natural_size": {
+        "height": 1920.0,
+        "width": 1080.0
+      },
+      "orientation_degrees": 0,
+      "relative_path": "v2"
+    },
+    {
+      "duration": null,
+      "fingerprint": {
+        "algorithm": "sha256",
+        "byte_count": 123536,
+        "hex": "adefc53e7b3d483f1fa5e85edd82b7689ca79db25a1f6786bd7949cdcfeec601"
+      },
+      "frame_rate": null,
+      "id": "font-PlayfairDisplay-Bold.ttf",
+      "is_proxy_available": false,
+      "natural_size": null,
+      "orientation_degrees": 0,
+      "relative_path": "font-PlayfairDisplay-Bold.ttf"
+    }
+  ],
+  "audio": {
+    "duck_original_during_music": false,
+    "fade_in": 0.0,
+    "fade_out": 0.0,
+    "music_asset_id": null,
+    "music_volume": 1.0,
+    "original_volume": 1.0
+  },
+  "canvas": {
+    "height": 1920,
+    "width": 1080
+  },
+  "frame_rate": 30.0,
+  "renderer_version": "kria-ios-2",
+  "required_capabilities": [
+    "animatedText",
+    "audioMix",
+    "basicComposition",
+    "local1080Export",
+    "positionedText",
+    "sourceCrop"
+  ],
+  "schema_version": 2,
+  "text_layers": [
+    {
+      "anchor_x": 540.0,
+      "anchor_y": 864.0,
+      "discrete_reveal": null,
+      "dissolve_seed": null,
+      "effect": "static",
+      "end": 3.0,
+      "fade": null,
+      "giant_title": null,
+      "handwriting": null,
+      "id": "authored-text-0",
+      "karaoke": null,
+      "motion": null,
+      "reveal_bounds": null,
+      "rotation_degrees": 0.0,
+      "runs": [
+        {
+          "baseline_y": 794.3181457519531,
+          "blur_layers": [
+            {
+              "alpha_power": 1,
+              "color": {
+                "alpha": 0.6274509803921569,
+                "blue": 0.0,
+                "green": 0.0,
+                "red": 0.0
+              },
+              "dx": 0.0,
+              "dy": 6.0,
+              "sigma": 12.0
+            }
+          ],
+          "fill": {
+            "alpha": 1.0,
+            "blue": 1.0,
+            "green": 1.0,
+            "red": 1.0
+          },
+          "font_asset_id": "font-PlayfairDisplay-Bold.ttf",
+          "font_size": 199.0,
+          "glyphs": [
+            {
+              "glyph_id": 132,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 225,
+              "x": 116.21600341796875,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 280,
+              "x": 216.51200103759766,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 225,
+              "x": 278.4010009765625,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 215,
+              "x": 378.6969985961914,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 334,
+              "x": 477.4010009765625,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 225,
+              "x": 547.4489974975586,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 221,
+              "x": 647.7449951171875,
+              "y": 0.0
+            }
+          ],
+          "gradient": null,
+          "letter_spacing": 0.0,
+          "shaped": false,
+          "stroke": {
+            "alpha": 0.9019607843137255,
+            "blue": 0.0,
+            "green": 0.0,
+            "red": 0.0
+          },
+          "stroke_width": 0.0,
+          "text": "Selected",
+          "x": 156.62649536132812
+        },
+        {
+          "baseline_y": 1099.3181457519531,
+          "blur_layers": [
+            {
+              "alpha_power": 1,
+              "color": {
+                "alpha": 0.6274509803921569,
+                "blue": 0.0,
+                "green": 0.0,
+                "red": 0.0
+              },
+              "dx": 0.0,
+              "dy": 6.0,
+              "sigma": 12.0
+            }
+          ],
+          "fill": {
+            "alpha": 1.0,
+            "blue": 1.0,
+            "green": 1.0,
+            "red": 1.0
+          },
+          "font_asset_id": "font-PlayfairDisplay-Bold.ttf",
+          "font_size": 199.0,
+          "glyphs": [
+            {
+              "glyph_id": 190,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 215,
+              "x": 103.08200073242188,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 334,
+              "x": 201.78600311279297,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 259,
+              "x": 271.83399963378906,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 294,
+              "x": 334.5190010070801,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 287,
+              "x": 446.9539985656738,
+              "y": 0.0
+            }
+          ],
+          "gradient": null,
+          "letter_spacing": 0.0,
+          "shaped": false,
+          "stroke": {
+            "alpha": 0.9019607843137255,
+            "blue": 0.0,
+            "green": 0.0,
+            "red": 0.0
+          },
+          "stroke_width": 0.0,
+          "text": "action",
+          "x": 255.42999267578125
+        }
+      ],
+      "smooth_reveal": null,
+      "staggered": null,
+      "start": 0.0
+    }
+  ],
+  "tracks": [
+    {
+      "clips": [
+        {
+          "id": "3ec93cce-d60d-5c97-89f1-c8e068ec5f44",
+          "rate": 1.0,
+          "source_asset_id": "old",
+          "source_crop": {
+            "height": 0.9,
+            "width": 0.5,
+            "x": 0.3,
+            "y": 0.05
+          },
+          "source_duration": 3.0,
+          "source_start": 0.0,
+          "text": null,
+          "timeline_start": 0.0,
+          "transform": {
+            "position_x": 0.0,
+            "position_y": 0.0,
+            "rotation_degrees": 0.0,
+            "scale": 1.0
+          },
+          "transition": null,
+          "volume": 1.0
+        },
+        {
+          "id": "445ecbb1-0d87-5eda-8296-38ac455b4741",
+          "rate": 1.0,
+          "source_asset_id": "v2",
+          "source_duration": 3.0,
+          "source_start": 1.0,
+          "text": null,
+          "timeline_start": 3.0,
+          "transform": {
+            "position_x": 0.0,
+            "position_y": 0.0,
+            "rotation_degrees": 0.0,
+            "scale": 1.0
+          },
+          "transition": null,
+          "volume": 1.0
+        },
+        {
+          "id": "db9f89a7-d2ee-59a5-9e48-1b7bd34769e7",
+          "rate": 1.0,
+          "source_asset_id": "old",
+          "source_duration": 3.0,
+          "source_start": 5.0,
+          "text": null,
+          "timeline_start": 6.0,
+          "transform": {
+            "position_x": 0.0,
+            "position_y": 0.0,
+            "rotation_degrees": 0.0,
+            "scale": 1.0
+          },
+          "transition": null,
+          "volume": 1.0
+        }
+      ],
+      "id": "authored",
+      "kind": "video"
+    }
+  ]
+}

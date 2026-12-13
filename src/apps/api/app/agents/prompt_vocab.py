@@ -22,6 +22,7 @@ from app.agents._schemas.text_animation_phases import (
 from app.services.editor_limits import (
     ANIMATION_SPEED_MAX,
     ANIMATION_SPEED_MIN,
+    CAPTION_SIZE_MIN_PX,
     EDITOR_MIN_CLIP_S,
     MOTION_FPS,
     PLAYBACK_RATE_MAX,
@@ -74,6 +75,7 @@ PROMPT_VOCABULARIES: dict[str, PromptVocabulary] = {
     "ANIMATION_SPEED_MIN": _number(ANIMATION_SPEED_MIN),
     "ANIMATION_SPEED_MAX": _number(ANIMATION_SPEED_MAX),
     "MOTION_FPS": _number(MOTION_FPS),
+    "CAPTION_SIZE_MIN_PX": _number(CAPTION_SIZE_MIN_PX),
 }
 
 # The file each vocabulary is built from (relative to src/apps/api). A prompt whose
@@ -92,6 +94,7 @@ PROMPT_VOCABULARY_SOURCES: dict[str, str] = {
     "ANIMATION_SPEED_MIN": "app/services/editor_limits.py",
     "ANIMATION_SPEED_MAX": "app/services/editor_limits.py",
     "MOTION_FPS": "app/services/editor_limits.py",
+    "CAPTION_SIZE_MIN_PX": "app/services/editor_limits.py",
 }
 
 _TOKEN = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")

@@ -26,8 +26,9 @@ enum NativeEditorRenderError: Error, Equatable {
 ///
 /// The saved video is drawn from the server's compile, which moves every left caption right of the Kria mark
 /// (bottom-left, to 0.19 of a portrait width) once any cue's ink meets it; this preview never does. The left
-/// guide therefore clears the mark at the widest outline (12 px) and largest size (160 px) a caption takes, so
-/// that move never happens and both show the caption on the guide (KRI-1703). The server's `CaptionGuides` in
+/// guide therefore clears the mark at the widest outline (12 px) up to 160 px, and at the default outline up to the
+/// largest size (`EditorLimits.captionSizePx`, KRI-1779; the widest outline there is within the compile's 6 px edge
+/// tolerance), so that move never happens and both show the caption on the guide (KRI-1703). The server's `CaptionGuides` in
 /// `phone_captions.py` holds the same numbers; `CaptionAlignmentParityTests` checks both.
 enum CaptionGuides {
     static let leftEdge = 0.22
@@ -1623,6 +1624,8 @@ enum CaptionGuides {
         let width = Double(canvas.width), height = Double(canvas.height)
         let maxWidth = min(0.66, appearance["max_width_frac"]?.numberValue ?? 0.68)
         let safe = NativeTextBlockGeometry.safeRect
+        // A stack's height is known only after its words are sized, so keep every stack clear of the buttons.
+        let rightEdge = NativeTextBlockGeometry.buttonColumn.minX
         let baseline = appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? 0.82
         let clearance = max(0.07, (meta["size_px"]?.numberValue ?? 78) / height + 0.025)
         var nextStart = 0.0
@@ -1660,7 +1663,7 @@ enum CaptionGuides {
                 guard size >= 46 else { break }
                 let half = measured * size / (200 * width) + 0.018
                 let center = (i.isMultiple(of: 2) == reverse) ? 0.61 : 0.37
-                let x = min(safe.maxX - half, max(safe.minX + half, center))
+                let x = min(rightEdge - half, max(safe.minX + half, center))
                 let offset = rows.last.map { $0.offset + 0.55 * ($0.size + size) / height + 0.012 } ?? 0
                 rows.append((size, x, offset))
             }

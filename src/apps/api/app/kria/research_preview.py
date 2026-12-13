@@ -19,7 +19,7 @@ request_quote}``):
    before the approval card, and the result rides the approved brief binding (its digest
    covers it). The render replays it (`researched_text.pinned_research_operations`) with no
    new search and no rewrite.
-3. ``failed`` (no institutional source, review rejected, an explicit ask left unmet): the
+3. ``failed`` (no cited source, review rejected, an explicit ask left unmet): the
    requirement gets a checked ``not_possible`` receipt with the precise reason, so the
    existing KRI-775 hold-back asks "a different approach, or this simpler version?" and no
    approval card goes out.
@@ -456,7 +456,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
                     request,
                     requirement.id,
                     basis,
-                    "The source search returned no usable cited facts from institutional sources.",
+                    "The source search returned no usable cited facts.",
                 )
             raise ResearchNotFinished(str(exc)) from exc
         uncovered = uncovered_layer_asks(written.layers, inputs.brief.live())
@@ -497,7 +497,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
                 request,
                 requirement.id,
                 basis,
-                "The source search returned no usable cited facts from institutional sources.",
+                "The source search returned no usable cited facts.",
             )
         raise ResearchNotFinished(str(exc)) from exc
     unmet = [str(row.get("reason") or "") for row in output.unmet_requests if row.get("reason")]
@@ -943,7 +943,11 @@ def selection_basis_sync(
         creator_id=creator_id,
         edit_format=strategy.get("edit_format") or item.edit_format,
         visuals=lambda: _ready_visuals(
-            db, item=item, user_id=_uuid(creator_id), strategy=document.strategy
+            db,
+            item=item,
+            user_id=_uuid(creator_id),
+            strategy=document.strategy,
+            brief=binding.resolve(),
         ),
         client_protocol=stamped_client_protocol(payload.get("client_protocol")),
     )
@@ -1005,7 +1009,9 @@ def load_inputs_sync(planned: Any, snapshot: Mapping[str, Any], *, turn_id: uuid
             if planned.media_snapshot is not None
             else snapshot_media(item)
         )
-        visuals = _ready_visuals(db, item=item, user_id=_uuid(creator_id), strategy=strategy)
+        visuals = _ready_visuals(
+            db, item=item, user_id=_uuid(creator_id), strategy=strategy, brief=brief
+        )
         inputs = ResearchInputs(
             creator_id=str(creator_id),
             thread_id=str(thread_id),
@@ -1042,7 +1048,25 @@ def visuals_for_task(inputs: ResearchInputs) -> list:
             item=item,
             user_id=_uuid(inputs.creator_id),
             strategy=inputs.strategy,
+            brief=inputs.brief,
         )
+
+
+def _search_request_id(basis: str, where: str, execution: str) -> str:
+    """The ledger identity of one research execution.
+
+    The paid-call key is built from this id. The turn's inline run and the background task
+    research the same basis, so a key that names only the basis made the task's search a
+    duplicate of the inline one the ledger had already settled: refused in milliseconds,
+    reported as "not finished", never cached. Each inline run and each task enqueue is its
+    own execution; a redelivery of one task keeps its id and stays fenced."""
+    return f"research-preview:{basis[:24]}:{where}:{execution}"
+
+
+def _celery_task_id() -> str:
+    from celery import current_task  # noqa: PLC0415
+
+    return str(getattr(getattr(current_task, "request", None), "id", None) or uuid.uuid4().hex)
 
 
 def run_task_body(payload: Mapping[str, Any]) -> str:
@@ -1063,7 +1087,7 @@ def run_task_body(payload: Mapping[str, Any]) -> str:
         ctx = RunContext(
             creator_id=inputs.creator_id,
             plan_item_id=inputs.item_id,
-            request_id=f"research-preview:{basis[:24]}",
+            request_id=_search_request_id(basis, "task", _celery_task_id()),
             usage_purpose="kria_research_preview",
         )
         try:
@@ -1182,7 +1206,7 @@ def with_research(
                 ctx=RunContext(
                     creator_id=inputs.creator_id,
                     plan_item_id=inputs.item_id,
-                    request_id=f"research-preview:{basis[:24]}",
+                    request_id=_search_request_id(basis, "turn", uuid.uuid4().hex),
                     usage_purpose="kria_research_preview",
                     deadline_monotonic=deadline - _COMPLETION_RESERVE_S,
                 ),

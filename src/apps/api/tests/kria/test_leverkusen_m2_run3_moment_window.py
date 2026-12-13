@@ -162,7 +162,7 @@ def _length_planned(
         strategy,
         unplanned,
         brief,
-        visual_photo_ids=_held_visual_pool(manifest, strategy),
+        visual_photo_ids=_held_visual_pool(manifest, strategy, brief),
         attached_visual_ids=_attached_visual_ids(manifest),
     )
 

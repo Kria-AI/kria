@@ -28,7 +28,6 @@ from app.pipeline.unified_montage import (
     brief_view,
     min_display_s,
     plan_unified_montage,
-    selected_visual_ids,
     skia_font_covers,
     title_from_facts,
 )
@@ -873,21 +872,32 @@ def test_visuals_must_come_from_the_pool_and_be_unique():
         plan_unified_montage([clip(0)], visuals=[visual(1), visual(1)])
 
 
+_INTENT_TAPPED_OUT = {
+    "op": "exclude",
+    "status": "resolved",
+    "assignments": [{"media_id": "asset-x", "evidence": "creator selected", "confidence": 1.0}],
+}
+
+
 @pytest.mark.parametrize(
     ("strategy", "expected"),
     [
-        (None, None),
-        ({"media_scope": "all", "selected_media_ids": ["asset-x"]}, None),
-        ({"media_scope": "selected", "selected_media_ids": []}, None),
-        ({"media_scope": "selected"}, None),
+        (None, {"asset-x", "asset-y", "asset-v"}),
+        # A model-picked subset never removes a photo; it still narrows non-photo Visuals.
         (
             {"media_scope": "selected", "selected_media_ids": ["c0", "asset-x"]},
-            frozenset({"c0", "asset-x"}),
+            {"asset-x", "asset-y"},
         ),
+        ({"media_scope": "selected", "selected_media_ids": []}, {"asset-x", "asset-y", "asset-v"}),
+        # The creator's own tap on a photo is the only thing that removes it.
+        ({"resolved_clip_intents": [_INTENT_TAPPED_OUT]}, {"asset-y", "asset-v"}),
     ],
 )
-def test_only_an_explicit_selection_narrows_the_visuals(strategy, expected):
-    assert selected_visual_ids(strategy) == expected
+def test_only_a_creator_signal_removes_a_photo_from_the_visuals(strategy, expected):
+    from app.kria.turn_visuals import turn_visuals
+
+    pool = [("asset-x", "image"), ("asset-y", "image"), ("asset-v", "video")]
+    assert turn_visuals(pool, strategy=strategy, brief=None) == expected
 
 
 @pytest.mark.parametrize("duration", [0.298, 0.2983333, 0.21, 0.35])

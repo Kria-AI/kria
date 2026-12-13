@@ -34,7 +34,6 @@ from app.services.researched_text import (
     ungrounded_numbers,
 )
 from app.services.slide_post_agents import PHOTO_VOICE, photo_spec, photos_only
-from app.services.slide_post_search import photo_facts
 
 
 class Presentation(BaseModel):
@@ -312,8 +311,7 @@ def resolve_slide_research(
     research_ctx = replace(ctx, thought_summary_callback=None)
     try:
         photo_post = photos_only(draft.slides)
-        search = photo_facts if photo_post else research_facts
-        evidence = search(request, utterance=message, ctx=research_ctx)
+        evidence = research_facts(request, utterance=message, ctx=research_ctx)
         snapshot = agent_input.variant_snapshot
         context = ResearchCopyInput(
             request=message,

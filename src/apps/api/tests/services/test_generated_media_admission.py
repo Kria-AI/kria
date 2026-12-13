@@ -18,6 +18,7 @@ from PIL import Image
 
 from app import storage
 from app.models import GeneratedMediaOperation
+from app.services import generated_media_admission as admission
 from app.services.generated_asset_contracts import GeneratedAsset
 from app.services.generated_media_admission import admit_generated_asset, persist_generated_asset
 from app.services.phone_visuals import bind_phone_visual_assets
@@ -51,6 +52,9 @@ def setup(monkeypatch):
 
     monkeypatch.setattr(storage, "upload_local_file_immutable", upload)
     monkeypatch.setattr(storage, "download_generation_to_file", download)
+    # The 100-visual cap counts real rows: tests/services/test_generated_media_service.py.
+    monkeypatch.setattr(admission, "has_room_sync", lambda db, item_id: True)
+    monkeypatch.setattr(admission, "require_room_sync", lambda db, item_id: None)
     monkeypatch.setattr(
         storage,
         "object_metadata",

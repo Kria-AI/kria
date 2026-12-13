@@ -3103,7 +3103,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         for (edge, destination) in [("right", CGVector(dx: 0.92, dy: 0.28)),
                                     ("left", CGVector(dx: 0.08, dy: 0.28)),
                                     ("top", CGVector(dx: 0.5, dy: 0.08)),
-                                    ("bottom", CGVector(dx: 0.5, dy: 0.78))] {
+                                    ("bottom", CGVector(dx: 0.5, dy: 0.94))] {
             let boundaryStart = preview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.28))
             let boundaryEnd = preview.coordinate(withNormalizedOffset: destination)
             boundaryStart.press(forDuration: 0.1, thenDragTo: boundaryEnd, withVelocity: 100, thenHoldForDuration: 0.1)

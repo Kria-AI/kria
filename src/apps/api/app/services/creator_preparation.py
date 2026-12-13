@@ -27,6 +27,7 @@ from app.models import (
     PlanItemAsset,
 )
 from app.services.creator_clip_analysis import clip_analysis_ready, source_media_kind
+from app.services.generated_scenes import not_a_scene
 from app.services.pool_analysis_deadline import is_expired
 
 log = structlog.get_logger()
@@ -107,6 +108,7 @@ def asset_query(item: PlanItem, creator_id: uuid.UUID):
             PlanItemAsset.user_id == creator_id,
             PlanItemAsset.deduplicated_to_asset_id.is_(None),
             PlanItemAsset.status.in_(("uploaded", "queued", "analyzing", "ready", "failed")),
+            not_a_scene(),  # KRI-1727: the rows the creator context lists
         )
         .order_by(PlanItemAsset.created_at, PlanItemAsset.id)
         .limit(50)

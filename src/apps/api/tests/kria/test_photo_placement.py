@@ -339,10 +339,10 @@ def test_direct_editor_model_only_sees_the_conversion_operation_when_offered():
     }
     agent = EditCopilotAgent(None)
     open_prompt = agent.render_prompt(EditCopilotInput(utterance="Edit", variant_snapshot=snapshot))
-    assert "convert_sequential_photos_to_overlays" in open_prompt
+    assert "set_photo_placement" in open_prompt
     assert "convertible_images=3" in open_prompt and "existing_cards=2" in open_prompt
 
     closed = {**snapshot, "allowed_op_families": []}
     closed_prompt = agent.render_prompt(EditCopilotInput(utterance="Edit", variant_snapshot=closed))
-    assert "convert_sequential_photos_to_overlays" not in closed_prompt
+    assert "set_photo_placement" not in closed_prompt
     assert "convertible_images=3" not in closed_prompt

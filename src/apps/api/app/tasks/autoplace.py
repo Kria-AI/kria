@@ -68,7 +68,7 @@ from app.services.content_plan_persona import (
     load_owned_plan_persona_sync,
 )
 from app.services.generated_image_grounding import is_generated as is_generated_image
-from app.services.generated_scenes import is_generated_scene
+from app.services.generated_scenes import is_generated_scene, not_a_scene
 from app.services.job_phases import mark_reattempt, stamp_variant_attempt
 from app.worker import celery_app
 
@@ -214,6 +214,8 @@ def _materialize_extracted_frames(job_id: str, *, minimum_ready: int = 3) -> Non
                 select(PlanItemAsset).where(
                     PlanItemAsset.plan_item_id == job.content_plan_item_id,
                     PlanItemAsset.status == "ready",
+                    # KRI-1727: the block planner skips a scene, so it is no usable Visual here.
+                    not_a_scene(),
                 )
             )
             .scalars()
@@ -1575,6 +1577,7 @@ def analyze_pool_asset(
                 .where(
                     PlanItemAsset.plan_item_id == asset.plan_item_id,
                     PlanItemAsset.kind == "video",
+                    not_a_scene(),  # KRI-1727: a Kria-made scene doesn't make it a video post
                 )
                 .limit(1)
             )

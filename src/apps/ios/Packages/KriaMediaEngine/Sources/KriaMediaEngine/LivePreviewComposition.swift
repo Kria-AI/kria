@@ -458,10 +458,12 @@ public struct LivePreviewExportSnapshot: Sendable {
         replacement.instructions = RecipeInstructionTiming.tiledRanges(total: total, layers: layers).map { range, active in
             RecipeVideoInstruction(timeRange: range, layers: active, text: painted, canvas: current.renderSize,
                 cameraPulses: next.cameraPulses, motionScenes: motion, textStore: textStore, drawings: drawings, subjectMatte: subjectMatte,
-                // The background is unchanged apart from a moved frame (the plan's rule), so its layer, its matte and its
-                // full-screen windows carry over.
+                // The background is unchanged apart from a moved frame or retimed photo bars and rows (the plan's rule), so
+                // its fill, its video bars and its matte carry over; the bars themselves are in `patch.sourceLayers`.
                 speakerMatte: first.speakerMatte, speakerFrame: patch.movesSpeakerFrame ? next.speakerBackground?.speakerFrame : first.speakerFrame,
-                fullScreenWindows: first.fullScreenWindows, layoutWindows: first.layoutWindows, playbackRevision: playbackRevision,
+                fullScreenWindows: patch.retimesSpeakerBackground ? next.speakerBackground?.fullScreenWindows ?? [] : first.fullScreenWindows,
+                layoutWindows: patch.retimesSpeakerBackground ? next.speakerBackground?.layoutWindows ?? [] : first.layoutWindows,
+                playbackRevision: playbackRevision,
                 colorMoments: ColorMomentProgram(recipe: next, total: total))
         }
         return (replacement, playbackRevision)

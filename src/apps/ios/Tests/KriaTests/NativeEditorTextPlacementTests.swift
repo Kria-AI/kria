@@ -128,6 +128,10 @@ import KriaMediaEngine
 
     private func safe() -> CGRect { NativePreviewDangerZones.safeRect(in: CGSize(width: 1, height: 1)) }
 
+    /// KRI-1768: from 48% down the safe area's right edge steps in from 0.90 to 0.80, clear of the apps'
+    /// like/comment/share buttons. `free` and `reflow` sit at y 0.55, the `top` preset at 0.15.
+    private static let rightEdge: [String: Double] = ["free": 0.80, "reflow": 0.80, "preset": 0.90]
+
     func testPlacementButtonsLandTheBlockFlushOnTheSafeRect() throws {
         for json in [Self.freeJSON, Self.presetJSON, Self.reflowJSON] {
             let session = try session(json)
@@ -142,7 +146,8 @@ import KriaMediaEngine
 
             session.placeTextBlock(id: id, .right)
             block = try drawnBlock(session, id: id)
-            XCTAssertEqual(block.maxX, safe().maxX, accuracy: Self.pixel, "right lands on the safe rect")
+            XCTAssertEqual(block.maxX, try XCTUnwrap(Self.rightEdge[id]), accuracy: Self.pixel, "right lands on the safe area beside \(id)")
+            XCTAssertTrue(session.textBlockPlacements(id: id).contains(.right), "the Right button shows as selected for \(id)")
 
             session.placeTextBlock(id: id, .center)
             block = try drawnBlock(session, id: id)

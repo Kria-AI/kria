@@ -356,9 +356,25 @@ struct NativeEditorView: View {
                             .accessibilityIdentifier("gameday-fixture-save")
                     }
                 }
+                // KRI-1790: her Visuals answer arrives only when the test lets it through.
+                if NativeEditorUITestFixtures.sceneTrimSlowVisuals {
+                    SwiftUI.TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                        Button("Release visuals") { NativeEditorUITestCommitTransport.releaseSceneTrimVisuals() }
+                            .font(.system(size: 6)).frame(width: 8, height: 8)
+                            .disabled(!NativeEditorUITestCommitTransport.sceneTrimVisualsWaiting)
+                            .accessibilityIdentifier("scene-trim-release-visuals")
+                    }
+                }
             }
             #endif
             .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports() }
+            // KRI-1787: the looks (and their stills) are fetched before she taps "Try intro styles", once the editor has
+            // finished opening; sooner when the Text tool shows the entry.
+            .task(id: introStylesPrefetch) {
+                guard let prefetch = introStylesPrefetch else { return }
+                do { try await Task.sleep(for: prefetch.entryOnScreen ? .milliseconds(250) : .seconds(1.5)) } catch { return }
+                session.prepareIntroStyles(projectID: project.id)
+            }
             .onReceive(model.uploads.$pendingEditorPlacements) { _ in
                 Task { await session.resumePendingEditorPlacements() }
             }
@@ -1006,9 +1022,22 @@ struct NativeEditorView: View {
         changePanel(to: .text(id))
     }
 
+    /// KRI-1787: when to fetch the looks ahead of the tap: once the editor has opened, again after each edit (the session
+    /// asks only for a title it has not asked for), sooner when the Text tool shows the entry. Nil while the editor is
+    /// opening. Read on every redraw, so it is built from counters, never from her text rows.
+    private var introStylesPrefetch: IntroStylesPrefetch? {
+        guard !session.isLoadingEditor, session.loadState == .loaded else { return nil }
+        #if DEBUG
+        if IntroStylesUITestFixture.prefetchOff { return nil }
+        #endif
+        return IntroStylesPrefetch(documentChange: session.documentChangeCount, entryOnScreen: panel == .textCreation)
+    }
+
     /// KRI-1633: "Try intro styles". Leaves the new-text draft (as opening a text row does) so the swap is its own undo step.
     private func openIntroStyles() {
         guard session.canOfferIntroStyles else { return }
+        // KRI-1787: tap to the panel's first frame, to the first look she can pick, and to every tile drawn.
+        NativeIntroStylesPanel.beginOpenIntervals()
         session.cancelTextCreation()
         withAnimation(shouldReduceMotion ? nil : KriaMotion.panel) {
             panelExpansion = max(panelExpansion, 0.55)
@@ -1192,8 +1221,10 @@ struct NativeEditorView: View {
                 ? URL(fileURLWithPath: "/tmp/kria-missing-source-preview.mp4")
                 : Bundle.main.url(forResource: "montage", withExtension: "mp4")!
             let scenes = arguments.contains("-ui-testing-editor-scene-segments")
+            let sceneTrim = arguments.contains("-ui-testing-editor-scene-trim")
             await session.prepareFixtureSourcePreview(
-                url: url, delayedLoad: delayed, mediaSources: scenes ? Self.sceneSegmentFixtureMedia() : [:],
+                url: url, delayedLoad: delayed,
+                mediaSources: scenes ? Self.sceneSegmentFixtureMedia() : sceneTrim ? Self.sceneTrimFixtureMedia() : [:],
                 forceFailure: forcedFailure != nil, failure: forcedFailure ?? NativeEditorRenderError.missingVideoTrack
             )
             if scenes { session.stageSceneSegmentFixtureDrafts() }
@@ -1214,6 +1245,19 @@ struct NativeEditorView: View {
                   let fingerprint = try? SHA256Fingerprinter().fingerprint(file: url) else { continue }
             media["overlay:scene-segment-" + scene] = ResolvedEditorSource(clipIndex: -1, mediaID: file, asset: MediaAsset(id: file,
                 relativePath: url.lastPathComponent, fingerprint: fingerprint, duration: 10, naturalSize: MediaSize(width: 640, height: 1138)), url: url)
+        }
+        return media
+    }
+
+    /// KRI-1790: the scene is the first 2 s of a bundled portrait clip; the uploaded video on top is another.
+    private static func sceneTrimFixtureMedia() -> [String: ResolvedEditorSource] {
+        var media: [String: ResolvedEditorSource] = [:]
+        for (card, file, length) in [("scene-cover", "featured-bosphorus", NativeEditorUITestFixtures.sceneTrimSceneS),
+                                     ("upload-on-top", "featured-talking", 4.0)] {
+            guard let url = Bundle.main.url(forResource: file, withExtension: "mp4"),
+                  let fingerprint = try? SHA256Fingerprinter().fingerprint(file: url) else { continue }
+            media["overlay:" + card] = ResolvedEditorSource(clipIndex: -1, mediaID: file, asset: MediaAsset(id: file,
+                relativePath: url.lastPathComponent, fingerprint: fingerprint, duration: length, naturalSize: MediaSize(width: 640, height: 1138)), url: url)
         }
         return media
     }
@@ -1370,7 +1414,7 @@ private struct NativeEditorInspectorView: View {
                 case .tool(.sounds): NativeSoundsInspector(session: session)
                 case .tool: NativeEditorUnavailableView(title: String(localized: "Editor"), reason: String(localized: "This tool is not available for the current render."), systemImage: "lock")
                 case .selection(let selection): NativeSelectionInspector(selection: selection, session: session)
-                case .crop(let selection): NativeCropSheet(session: session, selection: selection, embedded: true)
+                case .crop(let selection): NativeCropSheet(session: session, selection: selection, embedded: true, cancellable: true)
                 case .tilt(let selection): NativeTiltSheet(session: session, uploads: uploads, projectID: projectID, selection: selection)
                 case .dim(let selection): NativeDimSheet(session: session, selection: selection)
                 case .sourceWindow(let selection): NativeSourceWindowSheet(session: session, selection: selection, embedded: true)

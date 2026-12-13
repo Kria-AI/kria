@@ -14,6 +14,9 @@ Failure list (written before the code; each row is a test below):
       and a Save of the card is refused as any unpinned visual is.
   S6  a deleted scene is no longer offered and its card cannot be placed.
   S7  with scenes off the snapshot is byte-identical to the image-only pool (guard).
+  S8  (KRI-1727) after a Save, chat moves a placed scene card on top: by index through
+      `set_overlay_display` or `patch_overlay`, or in bulk ("put my pictures on top"). The
+      runtime passes no pool here, so the card must be known by its own path.
 """
 
 from __future__ import annotations
@@ -243,3 +246,60 @@ def test_s7_with_scenes_off_the_pool_snapshot_is_the_image_pool(talking, monkeyp
     assert snapshot["overlays"]["asset_pool"] == [
         {"id": str(image), "kind": "image", "subject": "red card"}
     ]
+
+
+# ── S8 ─────────────────────────────────────────────────────────────────────────────
+
+
+def saved_change(job, seeded, op):  # noqa: ANN001, ANN201
+    """One chat op on the saved edit, compiled as the runtime does: no pool assets passed."""
+    parsed = parse(op, snapshot_with(job, pool_rows(seeded)))
+    assert parsed is not None, op
+    return compile_editor_ops(job, projected_variant(job), [parsed]).payload.media_overlays
+
+
+def test_s8_a_saved_scene_card_stays_full_screen_whatever_chat_asks(talking, monkeypatch):  # noqa: ANN001
+    from tests.e2e_suggestions.test_r9_place_generated_image import make_image
+
+    scene = make_scene(talking)
+    monkeypatch.setattr(settings, "kria_suggestion_generated_overlay_enabled", True)
+    picture = make_image(talking, "red", accepted=True)
+    job, rows = load_job(talking), pool_rows(talking)
+    snapshot = snapshot_with(job, rows)
+    placed = compile_editor_ops(
+        job,
+        projected_variant(job),
+        [
+            parse(add_scene(scene, 4.0, 8.0), snapshot),
+            parse(add_scene(picture, 9.0, 11.0, display_mode="fullscreen"), snapshot),
+        ],
+        pool_assets=generated_overlay_pool.pool_by_asset_id(rows),
+    ).payload.media_overlays
+    commit(job, talking, media_overlays=list(placed))
+
+    saved = projected_variant(job)["media_overlays"]
+    on_scene = saved.index(scene_card(saved, scene))
+    assert scene_card(saved, picture)["display_mode"] == "fullscreen"
+
+    for op in (
+        {"op": "set_overlay_display", "overlay_index": on_scene, "display_mode": "pip"},
+        {"op": "patch_overlay", "overlay_index": on_scene, "patch": {"display_mode": "pip"}},
+    ):
+        with pytest.raises(KriaEditorOpError, match="always plays full screen"):
+            saved_change(job, talking, op)
+    with pytest.raises(KriaEditorOpError, match="no pictures to change"):
+        saved_change(
+            job, talking, {"op": "set_overlay_display", "kind": "video", "display_mode": "pip"}
+        )
+
+    moved = saved_change(job, talking, {"op": "set_overlay_display", "display_mode": "pip"})
+    assert scene_card(moved, picture)["display_mode"] == "pip", "control: her picture moves"
+    assert scene_card(moved, scene)["display_mode"] == "fullscreen", "the scene stays"
+
+    retimed = saved_change(
+        job, talking, {"op": "patch_overlay", "overlay_index": on_scene, "patch": {"end_s": 7.0}}
+    )
+    assert (scene_card(retimed, scene)["end_s"], scene_card(retimed, scene)["display_mode"]) == (
+        7.0,
+        "fullscreen",
+    ), "a timing change still works"

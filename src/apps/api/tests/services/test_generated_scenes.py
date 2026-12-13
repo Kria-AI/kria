@@ -25,6 +25,12 @@ Failure list (written before the code; each row is a test below):
   L11 (added after the audit of pool readers, not before the code) the pool's stale-analysis
       sweep never sends a scene to (paid) re-analysis, and the Talking transcript matcher never
       places it on its own.
+  L12 (KRI-1727) the 100-visual cap: a scene for a full Visuals is refused before anything is
+      made, a repeat of one already started still answers, and the 100th place is taken. Only
+      rows the upload routes count fill it (a dedupe receipt or a lapsed reservation does not;
+      a live reservation does).
+  L13 (KRI-1727) Visuals already full when a queued scene's turn comes, or filled while it is
+      drawn: it fails as `visuals_full`, is never the 101st row, and a full one is not drawn.
 """
 
 from __future__ import annotations
@@ -406,3 +412,86 @@ def test_l11_a_scene_is_never_reanalysed_or_auto_matched(owner, monkeypatch):  #
         )
         assert result.cards == [], layout
         assert str(asset.id) not in json.dumps(result.receipt), layout
+
+
+# ── L12 + L13: the 100-visual cap (KRI-1727) ─────────────────────────────────────────
+
+
+def fill(owner, count: int, status: str = "ready", expires_in: timedelta | None = None) -> None:  # noqa: ANN001
+    from datetime import UTC, datetime
+
+    with sync_session() as db:
+        for _ in range(count):
+            asset_id = uuid.uuid4()
+            db.add(
+                PlanItemAsset(
+                    id=asset_id,
+                    user_id=owner.user_id,
+                    plan_item_id=owner.item_id,
+                    kind="image",
+                    status=status,
+                    gcs_path=f"users/{owner.user_id}/plan/{owner.item_id}/pool/{asset_id}-p.jpg",
+                    upload_expires_at=datetime.now(UTC) + expires_in if expires_in else None,
+                )
+            )
+        db.commit()
+
+
+def operations(owner) -> int:  # noqa: ANN001
+    with sync_session() as db:
+        return db.scalar(
+            select(func.count())
+            .select_from(GeneratedMediaOperation)
+            .where(GeneratedMediaOperation.plan_item_id == owner.item_id)
+        )
+
+
+def made_scenes(owner) -> list[PlanItemAsset]:  # noqa: ANN001
+    return [
+        asset
+        for asset in scene_assets(owner)
+        if generated_scenes.is_generated_scene(asset.analysis)
+    ]
+
+
+def test_l12_a_full_visuals_refuses_a_new_scene_and_the_100th_place_is_taken(owner):  # noqa: ANN001
+    earlier = body()
+    waiting = start(owner, earlier)
+    fill(owner, 97)
+    fill(owner, 3, status="deduped")  # a dedupe receipt takes no place
+    fill(owner, 2, status="preparing", expires_in=-timedelta(hours=1))  # a lapsed reservation
+    ninety_eighth = start(owner, body())
+    assert run_scene_render(ninety_eighth, render=encoder()) == "ready"
+    fill(owner, 1, status="preparing", expires_in=timedelta(minutes=5))  # live: takes a place
+    assert run_scene_render(waiting, render=encoder()) == "ready", "the 100th place is hers"
+    assert len(made_scenes(owner)) == 2
+
+    started = operations(owner)
+    with pytest.raises(SceneRefused) as refused:
+        start(owner, body())
+    assert refused.value.code == "visuals_full"
+    assert operations(owner) == started, "refused before an operation exists"
+    assert start(owner, earlier) == waiting, "a repeat of one already started still answers"
+
+
+def test_l13_visuals_that_fill_before_or_during_the_render_fail_the_scene(owner):  # noqa: ANN001
+    before = start(owner, body())
+    during = start(owner, body())
+    fill(owner, 99)
+    stored = set(owner.bucket.objects)
+
+    def fill_then_render(doc, out_path, **options):  # noqa: ANN001, ANN003, ANN202
+        fill(owner, 1)  # an upload takes the last place while the scene is drawn
+        return encoder()(doc, out_path, **options)
+
+    assert run_scene_render(during, render=fill_then_render) == "failed"
+    assert run_scene_render(before, render=_broken) == "failed", "full already: never drawn"
+    for operation_id in (before, during):
+        assert (row(operation_id).state, row(operation_id).failure_code) == (
+            "failed",
+            "visuals_full",
+        )
+    assert made_scenes(owner) == [], "never the 101st row"
+    assert not any(str(before) in path for path in set(owner.bucket.objects) - stored), (
+        "full already: nothing stored"
+    )
