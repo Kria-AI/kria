@@ -595,7 +595,8 @@ projection), `tests/services/test_phone_speaker_background_pin.py` and
 `tests/tasks/test_speaker_background_take_sync_worker.py` (worker, cuts, gate closed),
 `tests/kria/test_speaker_background_take_sync_plan.py` (state, manifest, repair, schema),
 `tests/routes/test_take_synced_background_colour_chat.py` (KRI-1757: a chat colour over the paused movie, also after a Save and a
-reopen) and the `take_synced`
+reopen), `tests/integration/test_take_synced_colour_gap_save_reopen_postgres.py` (the same colour on a lane where the
+creator trimmed a gap: the gap still shows her own take after Save and reopen, real Postgres) and the `take_synced`
 cases in `tests/integration/test_speaker_background_camera_pick_postgres.py`.
 
 ## Evidence
