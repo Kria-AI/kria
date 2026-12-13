@@ -53,7 +53,11 @@ from app.kria.brief_route import fold_text, loose_text, wants_filming_time_text
 from app.kria.compose_with_ops import compose_unmet_with_ops
 from app.kria.duplicate_send import is_duplicate_answer
 from app.kria.order_replacement import OrderReplacementProof
-from app.kria.photo_placement import requirement_photo_placement
+from app.kria.photo_placement import (
+    is_photo_placement_requirement,
+    requirement_photo_placement,
+    requirement_photo_placement_for_photo,
+)
 from app.kria.removed_messages import is_removed, removed_turn_ids_sync
 from app.kria.reply_language import detect_chat_language
 from app.kria.select_asks import withdrawn_photo_asks
@@ -793,6 +797,35 @@ def _holds_on_scope(
     ]
 
 
+def _placement_superseded_by(
+    placed: BriefRequirement,
+    prior_live: Iterable[BriefRequirement],
+    changed: Mapping[str, BriefRequirement],
+    known_scopes: Collection[str],
+) -> set[str]:
+    """Ids of the live placement requirements a new one replaces.
+
+    A global rule replaces every earlier one (a later "all photos on top" outranks the
+    per-photo answers it follows). A per-photo rule replaces only the earlier rule for the
+    same photo, so "photo 2 full screen" never wipes the other photos' placements.
+    """
+    if requirement_photo_placement(placed) is not None:
+        return {
+            req.id
+            for req in prior_live
+            if req.id not in changed and is_photo_placement_requirement(req)
+        }
+    if requirement_photo_placement_for_photo(placed) is None:
+        return set()
+    return {
+        req.id
+        for req in prior_live
+        if req.id not in changed
+        and requirement_photo_placement_for_photo(req) is not None
+        and same_clip_scope(req.scope, placed.scope, known_scopes)
+    }
+
+
 def apply_updates(
     prior: CreativeBrief | None,
     updates: Iterable[BriefUpdate],
@@ -919,15 +952,8 @@ def apply_updates(
         if added.authority is not None:
             replaced.update(req.id for req in earlier)
         incoming.append(added)
-    placement_updates = [
-        req for req in [*incoming, *changed.values()] if requirement_photo_placement(req)
-    ]
-    if placement_updates:
-        replaced.update(
-            req.id
-            for req in prior.live()
-            if req.id not in changed and requirement_photo_placement(req)
-        )
+    for placed in [*incoming, *changed.values()]:
+        replaced.update(_placement_superseded_by(placed, prior.live(), changed, known_scopes))
     # KRI-994: a later typed "video clips only" ask withdraws an earlier typed photo ask.
     withdrawn = withdrawn_photo_asks(
         prior.live(),
@@ -1531,7 +1557,8 @@ def requested_media(brief: CreativeBrief | None, media_ids: Iterable[str]) -> di
     ids = list(dict.fromkeys(media_ids))
     asked: dict[str, str] = {}
     for req in brief.live():
-        if not req.scope.startswith("clip:"):
+        # Where a photo goes is not a request to show it.
+        if not req.scope.startswith("clip:") or is_photo_placement_requirement(req):
             continue
         media_id = resolve_clip_scope(req.scope.split(":", 1)[1], ids)
         if media_id is None:
