@@ -111,6 +111,15 @@ class UserSongPlanDeclined(_AuthoredForCreator):
     """
 
 
+class PhotosHaveNoSeat(_AuthoredForCreator):
+    """The edit has photos the chosen writer cannot place (a speech-driven phone montage).
+
+    The voiceover montage, the spoken-excerpt montage and voice-behind-footage cut around one
+    voice and seat no full-screen still, so rendering would quietly leave the photos out. The
+    message is creator-facing copy (what to do next), stored on ``error_detail``.
+    """
+
+
 class SilentAudioPlanDeclined(_AuthoredForCreator):
     """The talking take has no sound at all (KRI-653).
 

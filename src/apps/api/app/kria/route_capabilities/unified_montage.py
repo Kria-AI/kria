@@ -94,8 +94,8 @@ FIELD_HANDLING: dict[str, Handling] = {
     "edit_format": Applied(via=lines.APPROVAL),
     "render_program": Applied(via=lines.RENDER_POLICY),
     "audio_strategy": Applied(via=lines.CONTRACT),
-    "media_scope": Applied(via="pipeline/unified_montage.py:selected_visual_ids"),
-    "selected_media_ids": Applied(via="pipeline/unified_montage.py:selected_visual_ids"),
+    "media_scope": Applied(via="kria/turn_visuals.py:turn_visuals"),
+    "selected_media_ids": Applied(via="kria/turn_visuals.py:turn_visuals"),
     # Gated by creator proof (`length_policy`): partial by design.
     "target_duration_s": Applied(via=_PLAN),
     "font_family": Applied(via=_PLAN),
@@ -117,6 +117,7 @@ READERS = RouteReaders(
         "services/length_policy.py",
         "services/length_planning.py",
         "kria/duplicate_uploads.py",
+        "kria/turn_visuals.py",
         "services/phone_montage_preflight.py",
         "pipeline/phone_plan_repair.py",
     ),

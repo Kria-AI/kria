@@ -396,6 +396,12 @@ FIELD_MATRIX: dict[str, FieldRule] = {
         "pacing_requested",
         note="server-owned: the creator's own words named a pace (cut-length pace unit)",
     ),
+    **_rules(
+        "upstream_resolved",
+        "turn_visuals:selection_author",
+        "selection_author",
+        note="server-owned: who wrote the pick (read by turn_visuals; never a render input)",
+    ),
     # Hard requirements projected by build_render_contract.
     **_rules(
         "upstream_resolved",
@@ -1490,11 +1496,11 @@ def _edit_visuals(
     """KRI-1069: the Visuals a phone montage shows beside the clips, as the snapshot lists them.
 
     Mirrors the unified montage worker: only the montage family without a recorded voiceover
-    places Visuals (``planner._held_visual_pool``), narrowed to an explicit ``selected``
-    scope (``unified_montage.selected_visual_ids``). A snapshot that lists no Visuals (one
-    written before KRI-1069) gives none.
+    places Visuals (``planner._held_visual_pool``), the ones ``turn_visuals`` keeps. A snapshot
+    that lists no Visuals (one written before KRI-1069) gives none.
     """
     from app.kria.photo_placement import photo_placement_of  # noqa: PLC0415
+    from app.kria.turn_visuals import turn_visuals  # noqa: PLC0415
 
     rows = (media_snapshot or {}).get(SNAPSHOT_VISUALS_KEY)
     overlay_photos = photo_placement_of(brief) == "overlay"
@@ -1504,21 +1510,20 @@ def _edit_visuals(
         or strategy.get("audio_strategy") == "voiceover"
     ):
         return []
-    ids = strategy.get("selected_media_ids")
-    selected = (
-        {str(media_id) for media_id in ids}
-        if strategy.get("media_scope") == "selected" and isinstance(ids, list) and ids
-        else None
-    )
-    return [
+    candidates = [
         row
         for row in rows
         if isinstance(row, Mapping)
         and str(row.get("media_id") or "").startswith("asset-")
         and str(row["media_id"]) not in hidden_ids
         and (not overlay_photos or row.get("kind") != "image")
-        and (selected is None or str(row["media_id"]) in selected)
     ]
+    kept = turn_visuals(
+        ((str(row["media_id"]), str(row.get("kind"))) for row in candidates),
+        strategy=strategy,
+        brief=brief,
+    )
+    return [row for row in candidates if str(row["media_id"]) in kept]
 
 
 def _clip_intents_on() -> bool:
@@ -2134,12 +2139,16 @@ def build_render_contract(
         selected = set(typed.selected_media_ids or ()) - hidden_ids if typed else set()
         # KRI-1069: the Visuals the montage shows sit in the chronology by their own capture
         # time, after the clips on a tie, exactly as the planner orders them.
+        from app.kria.photo_placement import photo_placement_of  # noqa: PLC0415
+
         visuals = _edit_visuals(media_snapshot, raw, hidden_ids, brief=brief)
-        if brief is not None:
+        if brief is not None and photo_placement_of(brief) == "overlay":
             # The photo overlay requirement changes the primary picture order, not the
             # creator's media selection.
             removed = {
-                str(row["media_id"]) for row in _edit_visuals(media_snapshot, raw, hidden_ids)
+                str(row["media_id"])
+                for row in _edit_visuals(media_snapshot, raw, hidden_ids)
+                if row.get("kind") == "image"
             } - {str(row["media_id"]) for row in visuals}
             selected -= removed
         dates = {}

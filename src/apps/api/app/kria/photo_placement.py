@@ -45,19 +45,37 @@ class PhotoPlacementEvidence:
 
 
 def draft_photo_placement(
-    strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest
+    strategy: Mapping[str, Any],
+    manifest: ResolvedCreatorManifest,
+    brief: CreativeBrief | None = None,
 ) -> PhotoPlacementEvidence | None:
     from app.agents._schemas.edit_format import GUIDED_EDIT_FORMATS
+    from app.kria.turn_visuals import turn_visuals
 
     if (strategy.get("edit_format") or manifest.edit_format) not in GUIDED_EDIT_FORMATS:
         return None
+    # The edit's photos are the ones `turn_visuals` keeps: a model pick naming only videos
+    # does not make a photo "not expected".
+    kept = turn_visuals(
+        ((m.media_id, m.kind) for m in manifest.media if m.kind == "image"),
+        strategy=strategy,
+        brief=brief,
+    )
+    expected = frozenset(kept)
     selected = (
         frozenset(str(value) for value in strategy.get("selected_media_ids") or [])
         if strategy.get("media_scope") == "selected"
         else None
     )
-    media = [m for m in manifest.media if selected is None or m.media_id in selected]
-    expected = frozenset(m.media_id for m in media if m.kind == "image")
+    media = [
+        m
+        for m in manifest.media
+        if (
+            m.media_id in expected
+            if m.kind == "image"
+            else selected is None or m.media_id in selected
+        )
+    ]
     base_video = any(m.kind == "video" and not m.media_id.startswith("asset-") for m in media)
     capability = manifest.capabilities.get("timed_cards")
     return PhotoPlacementEvidence(

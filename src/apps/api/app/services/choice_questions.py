@@ -654,6 +654,64 @@ def simpler_version_question(refusal_fields: Sequence[str] | None = None) -> dic
     return question
 
 
+# A strategy that picks media the phone cannot draw is refused with "just this project's clips?"
+# (`strategy_policy`, code ``phone_media_unavailable``). This question is that refusal's answer
+# the server can read: the creator's yes (a tap or a typed "yes") is recorded as the typed
+# "video clips only" ask by the planner, never left to the brief extractor to turn into one.
+PHONE_MEDIA_REASON = "phone_media_unavailable"
+OPT_JUST_CLIPS = "just_clips"
+_JUST_CLIPS_YES = ("evet", "yes", "yes please", "evet lütfen", "tamam", "yes just the clips")
+
+
+def phone_media_clips_question() -> dict[str, Any]:
+    """ "Use just the clips" / "Change my request" for the ``phone_media_unavailable`` refusal."""
+    return build_choice_question(
+        ConflictCandidate(
+            conflict_id=PHONE_MEDIA_REASON,
+            intro=say(
+                en="This edit is made on your iPhone, and it can't use some of the media "
+                "you picked.",
+                tr="Bu düzenleme iPhone'unda hazırlanıyor ve seçtiğin bazı medyayı kullanamıyor.",
+            ),
+            reason=say(
+                en="Should I make it with just this project's clips?",
+                tr="Sadece bu projenin kliplerini kullanarak yapayım mı?",
+            ),
+            options=(
+                _option(
+                    OPT_JUST_CLIPS,
+                    label=("Use just the clips", "Sadece klipleri kullan"),
+                    description=(
+                        "Photos and videos from Visuals are left out.",
+                        "Visuals'taki fotoğraf ve videolar dışarıda kalır.",
+                    ),
+                    recommended=True,
+                    aliases=("just the clips", *_JUST_CLIPS_YES),
+                    tr_aliases=("sadece klipler", "sadece klipleri kullan"),
+                ),
+                _option(
+                    CHANGE_REQUEST_KEY,
+                    label=("Change my request", "İsteğimi değiştir"),
+                    aliases=("Change my request", "İsteğimi değiştir"),
+                ),
+            ),
+        )
+    )
+
+
+def phone_media_clips_accepted(events: Events) -> bool:
+    """Did THIS turn's answer take "just the clips" on the open ``phone_media_unavailable`` card?
+
+    True only for a ``choice_selection`` of ``just_clips`` for the question that was open just
+    before the creator's latest message, and that question must be this refusal's. The other
+    button, a plain message, an older tap or another question's tap never count.
+    """
+    return (
+        _simpler_question_answered(events, {OPT_JUST_CLIPS}, conflict=PHONE_MEDIA_REASON)
+        is not None
+    )
+
+
 def simpler_version_ask() -> str:
     """The held-draft reply's last sentence, which the card's two options answer."""
     return say(en=_SIMPLER_ASK[0], tr=_SIMPLER_ASK[1])
@@ -969,7 +1027,9 @@ def change_request_selected(events: Events) -> dict[str, Any] | None:
     return _simpler_question_answered(events, _CHANGE_REQUEST_KEYS)
 
 
-def _simpler_question_answered(events: Events, option_keys: Iterable[str]) -> dict[str, Any] | None:
+def _simpler_question_answered(
+    events: Events, option_keys: Iterable[str], *, conflict: str = SIMPLER_VERSION_REASON
+) -> dict[str, Any] | None:
     rows = [(role, payload) for role, payload in events if isinstance(payload, dict)]
     last_user = next(
         (i for i in range(len(rows) - 1, -1, -1) if rows[i][0] == "user"),
@@ -984,7 +1044,7 @@ def _simpler_question_answered(events: Events, option_keys: Iterable[str]) -> di
     if (
         question is None
         or question.get("question_id") != selection.get("question_id")
-        or question.get("conflict") != SIMPLER_VERSION_REASON
+        or question.get("conflict") != conflict
     ):
         return None
     return question
