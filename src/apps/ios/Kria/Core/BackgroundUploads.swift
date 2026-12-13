@@ -595,6 +595,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             preparedToDiscard = nil   // the upload owns these files from here on
             if let original = prepared.1 {
                 try SourceAssetStore(project: Self.projectDirectory(projectID)).bind(mediaID: reservation.mediaID, original: original)
+                Self.prepareTimelinePoster(projectID: projectID, original: original)
             }
             // The staging entry (if any) is superseded by the real task record
             // `startTask` persists below under the same `recordID` — clear it and
@@ -1434,6 +1435,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             preparedToDiscard = nil   // the upload owns these files from here on
             if let original = prepared.1 {
                 try SourceAssetStore(project: Self.projectDirectory(entry.projectID)).bind(mediaID: reservation.mediaID, original: original)
+                Self.prepareTimelinePoster(projectID: entry.projectID, original: original)
             }
             Self.clearPreparingUpload(id: recordID, key: defaultsKey, deleteLocalFile: true)
             try startTask(
@@ -2125,6 +2127,13 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "KriaProjects/\(projectID.uuidString)", directoryHint: .isDirectory)
         return ProjectDirectory(root: root)
+    }
+
+    /// KRI-1788: the timeline poster of a clip whose original was just kept, so the editor's first open of it shows a
+    /// picture before any thumbnail decodes. Off the upload path; a failure only means no poster.
+    private static func prepareTimelinePoster(projectID: UUID, original: MediaAsset) {
+        let url = projectDirectory(projectID).root.appending(path: original.relativePath)
+        Task.detached(priority: .utility) { await TimelinePosterCache.shared.prepare(for: url) }
     }
 
     private func prepare(fileURL: URL, prewarmedFrom origin: URL? = nil, projectID: UUID, purpose: UploadPurpose, recordID: UUID) async throws -> (URL, MediaAsset?, ProjectMediaUploadContract?) {

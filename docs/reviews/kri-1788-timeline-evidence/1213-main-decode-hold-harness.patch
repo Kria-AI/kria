@@ -1,0 +1,15 @@
+diff --git a/src/apps/ios/Tests/KriaTests/TimelineThumbnailWarmthTests.swift b/src/apps/ios/Tests/KriaTests/TimelineThumbnailWarmthTests.swift
+index 11bdedaec..321b4bf6d 100644
+--- a/src/apps/ios/Tests/KriaTests/TimelineThumbnailWarmthTests.swift
++++ b/src/apps/ios/Tests/KriaTests/TimelineThumbnailWarmthTests.swift
+@@ -65,6 +65,10 @@ final class TimelineThumbnailWarmthTests: XCTestCase {
+         }
+         let total = Double(kinds.count) * slot
+         await KriaSourceFilmstripLoader.shared.resetForTesting()
++        // Replay harness only (KRI-1788 matched replay): hold each decode for N ms, as a slower decoder would.
++        if let delay = ProcessInfo.processInfo.environment["KRIA_THUMB_DECODE_DELAY_MS"].flatMap(Int.init), delay > 0 {
++            await KriaSourceFilmstripLoader.shared.setAfterDecodeForTesting { _ in try? await Task.sleep(for: .milliseconds(delay)) }
++        }
+ 
+         let model = TimelineBenchLaneModel()
+         let geometry = TimelineBenchGeometry()

@@ -65,6 +65,7 @@ enum ProfileFetchState: Equatable, Sendable {
         Task { await TranscriptCache.shared.removeAccount(owner: identity) }
         Task { await AccountSnapshots.shared.removeAccount(owner: identity) }
         Task.detached { SlidePostImageCache.library.removeAll() }
+        Task.detached { await TimelinePosterCache.shared.removeAll() }
     }
     private let tokenStore: TokenStore
     private let api: KriaAPIClient
@@ -129,6 +130,7 @@ enum ProfileFetchState: Equatable, Sendable {
             Task { await AccountSnapshots.shared.removeAccount(owner: identity) }
         }
         Task.detached { SlidePostImageCache.library.removeAll() }
+        Task.detached { await TimelinePosterCache.shared.removeAll() }
         // Persist the logical logout before touching Keychain. If secure-item
         // deletion fails, a process restart must not resurrect that session.
         defaults.set(true, forKey: Self.invalidatedSessionKey)
