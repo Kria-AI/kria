@@ -256,7 +256,9 @@ def test_native_guided_photo_overlay_repair_turns_sequential_images_into_editabl
         },
     )
 
-    compiled = compile_editor_ops(job, variant, [{"op": "convert_sequential_photos_to_overlays"}])
+    compiled = compile_editor_ops(
+        job, variant, [{"op": "set_photo_placement", "placement": "overlay"}]
+    )
 
     assert [slot.removed for slot in compiled.payload.timeline_slots] == [False, True, False, True]
     cards = [
@@ -495,7 +497,7 @@ async def test_overlay_placement_shared_chat_saves_and_reopens_actual_native_rec
     assert not raw_only.ops
     assert raw_only.outcome != "proposed"
     direct_model_op = await _photo_chat_turn(
-        monkeypatch, mixed, request, [{"op": "convert_sequential_photos_to_overlays"}]
+        monkeypatch, mixed, request, [{"op": "set_photo_placement", "placement": "overlay"}]
     )
     assert direct_model_op.outcome == "proposed"
 
@@ -532,7 +534,10 @@ async def test_overlay_placement_shared_chat_saves_and_reopens_actual_native_rec
         photo_placement=photo_placement_of(brief),
     )
     assert response.outcome == "proposed"
-    assert response.ops == [{"op": "convert_sequential_photos_to_overlays"}]
+    # The parser names the photos it will move, so what Save shows is what the op did.
+    [op] = response.ops
+    assert op["op"] == "set_photo_placement" and op["placement"] == "overlay"
+    assert len(op["media_ids"]) == 1
     compiled = compile_editor_ops(job, variant, response.ops)
     prepared = gj.prepare_editor_commit(job, "guided_story", compiled.payload)
     updated = job.assembly_plan["variants"][0]

@@ -140,7 +140,7 @@ def readiness_plan_blockers(
     rendering in the wrong order.
     """
     from app.kria.brief_checks import _wants_whole_take, needs_creator_choice  # noqa: PLC0415
-    from app.kria.photo_placement import requirement_photo_placement  # noqa: PLC0415
+    from app.kria.photo_placement import is_photo_placement_requirement  # noqa: PLC0415
     from app.kria.speed_ask import asks_clip_speed  # noqa: PLC0415
     from app.services.order_mode import unstated_order_default_on  # noqa: PLC0415
 
@@ -153,7 +153,7 @@ def readiness_plan_blockers(
         if (
             asks_clip_speed(req)
             or _wants_whole_take(req)
-            or requirement_photo_placement(req) is not None
+            or is_photo_placement_requirement(req)
             or (orders and req.kind == "order")
         )
     }
@@ -203,7 +203,7 @@ def montage_blockers(
     # The worker only refuses a draft whose brief was bound at approval.
     if brief is None or not settings.brief_binding_for(creator_id):
         return None
-    from app.kria.photo_placement import requirement_photo_placement  # noqa: PLC0415
+    from app.kria.photo_placement import is_photo_placement_requirement  # noqa: PLC0415
     from app.kria.speed_ask import asks_clip_speed  # noqa: PLC0415
     from app.kria.text_shape_ask import CURVED, text_shape  # noqa: PLC0415
 
@@ -212,7 +212,7 @@ def montage_blockers(
         for req in brief.live()
         if req.kind in PREFLIGHT_KINDS
         or _wants_whole_take(req)
-        or requirement_photo_placement(req) is not None
+        or is_photo_placement_requirement(req)
     }
     # KRI-689: a clip-speed ask is settled by the same plan (which cuts, which rate, or why
     # not). Its receipt is returned whatever its status, so the draft says "Done: ... (clips 1
@@ -293,6 +293,10 @@ def _photo_overlay_preflight_problem(
             brief=brief,
         )
     )
+    from app.kria.photo_placement import overlay_photo_ids, resolve_photo_uses  # noqa: PLC0415
+
+    # Only the photos the creator placed on top are cards; the rest play as full-screen cuts.
+    expected = set(overlay_photo_ids(resolve_photo_uses(brief, sorted(expected))))
     planned = set(plan.photo_overlay_ids)
     if expected and planned != expected:
         return "photo_not_ready"

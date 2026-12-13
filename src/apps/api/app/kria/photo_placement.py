@@ -11,17 +11,49 @@ if TYPE_CHECKING:
     from app.agents._schemas.creator_agent import ResolvedCreatorManifest
     from app.kria.brief import BriefRequirement, BriefUpdate, CreativeBrief
 
+# "sequence" is the stored word for a full-screen cut on the main track.
 PhotoPlacement = Literal["overlay", "sequence"]
 PHOTO_PLACEMENT_FACT = "photo_placement"
+# The ``op`` of the chat card that asks which photos go on top of a video.
+PHOTO_OVERLAY_OP = "photo_overlay"
+
+
+def _placement_fact(requirement: BriefRequirement | BriefUpdate) -> PhotoPlacement | None:
+    if requirement.kind != "style":
+        return None
+    value = requirement.facts.get(PHOTO_PLACEMENT_FACT)
+    return value if value in ("overlay", "sequence") else None
 
 
 def requirement_photo_placement(
     requirement: BriefRequirement | BriefUpdate,
 ) -> PhotoPlacement | None:
-    if requirement.kind != "style" or requirement.scope != "global":
+    """The placement a GLOBAL requirement sets for every photo (the "all photos" default)."""
+    if requirement.scope != "global":
         return None
-    value = requirement.facts.get(PHOTO_PLACEMENT_FACT)
-    return value if value in ("overlay", "sequence") else None
+    return _placement_fact(requirement)
+
+
+def requirement_photo_placement_for_photo(
+    requirement: BriefRequirement | BriefUpdate,
+) -> PhotoPlacement | None:
+    """The placement a requirement scoped ``clip:<photo id>`` sets for that one photo.
+
+    Same scoping ``asset_holds`` uses for one photo's length. Which photo the scope names is
+    the reader's to resolve (``resolve_clip_scope``), so this only reads the fact.
+    """
+    scope = requirement.scope
+    if not isinstance(scope, str) or not scope.startswith("clip:"):
+        return None
+    return _placement_fact(requirement)
+
+
+def is_photo_placement_requirement(requirement: BriefRequirement | BriefUpdate) -> bool:
+    """A global or a per-photo placement requirement (the readers that treat both alike)."""
+    return (
+        requirement_photo_placement(requirement) is not None
+        or requirement_photo_placement_for_photo(requirement) is not None
+    )
 
 
 def photo_placement_of(brief: CreativeBrief | None) -> PhotoPlacement | None:
@@ -35,6 +67,91 @@ def photo_placement_of(brief: CreativeBrief | None) -> PhotoPlacement | None:
 
 
 @dataclass(frozen=True)
+class PhotoUse:
+    """What one photo of the edit does: a card on top of a video, or a full-screen cut."""
+
+    media_id: str
+    placement: PhotoPlacement
+    order: int
+
+
+def own_photo_placements(
+    requirements: Iterable[BriefRequirement], visuals: Iterable[str]
+) -> dict[str, PhotoPlacement]:
+    """Each photo of ``visuals`` a per-photo requirement names, with its placement.
+
+    A scope that names no photo of ``visuals`` (or two of them, by an ambiguous tail) decides
+    nothing. The latest requirement wins, as ``asset_holds`` reads holds.
+    """
+    from app.kria.asset_holds import resolve_clip_scope  # noqa: PLC0415 - import cycle
+
+    ids = list(dict.fromkeys(str(media_id) for media_id in visuals))
+    own: dict[str, PhotoPlacement] = {}
+    for req in requirements:
+        if (placement := requirement_photo_placement_for_photo(req)) is None:
+            continue
+        media_id = resolve_clip_scope(req.scope.split(":", 1)[1], ids)
+        if media_id is not None:
+            own[media_id] = placement
+    return own
+
+
+def place_photos(
+    visuals: Iterable[str],
+    *,
+    default: PhotoPlacement | None,
+    own: Mapping[str, PhotoPlacement],
+    footage_order: Sequence[str] = (),
+) -> list[PhotoUse]:
+    """One ``PhotoUse`` per photo: its own rule, else ``default``, else full screen.
+
+    ``order`` is the photo's place in the creator's picked ``footage_order``; a photo it does
+    not list follows the listed ones in ``visuals`` order.
+    """
+    ids = list(dict.fromkeys(str(media_id) for media_id in visuals))
+    listed = {str(media_id): index for index, media_id in enumerate(footage_order)}
+    uses = [
+        PhotoUse(
+            media_id=media_id,
+            placement=own.get(media_id, default or "sequence"),
+            order=listed.get(media_id, len(listed) + index),
+        )
+        for index, media_id in enumerate(ids)
+    ]
+    return sorted(uses, key=lambda use: use.order)
+
+
+def photo_uses_from(
+    requirements: Iterable[BriefRequirement],
+    visuals: Iterable[str],
+    footage_order: Sequence[str] = (),
+) -> list[PhotoUse]:
+    """``place_photos`` over live ``requirements``: the photo's own fact, then the global one
+    (the latest wins), then ``"sequence"``."""
+    reqs = list(requirements)
+    ids = list(visuals)
+    default: PhotoPlacement | None = None
+    for req in reqs:
+        default = requirement_photo_placement(req) or default
+    return place_photos(
+        ids,
+        default=default,
+        own=own_photo_placements(reqs, ids),
+        footage_order=footage_order,
+    )
+
+
+def resolve_photo_uses(
+    brief: CreativeBrief | None, visuals: Iterable[str], footage_order: Sequence[str] = ()
+) -> list[PhotoUse]:
+    return photo_uses_from(brief.live() if brief is not None else (), visuals, footage_order)
+
+
+def overlay_photo_ids(uses: Iterable[PhotoUse]) -> list[str]:
+    return [use.media_id for use in uses if use.placement == "overlay"]
+
+
+@dataclass(frozen=True)
 class PhotoPlacementEvidence:
     expected: frozenset[str]
     overlay_ids: frozenset[str] = frozenset()
@@ -42,6 +159,8 @@ class PhotoPlacementEvidence:
     overlay_available: bool = True
     unavailable_reason: str | None = None
     draft: bool = False
+    # The photos a rule of their own governs, so the global rule's receipt leaves them out.
+    own_ids: frozenset[str] = frozenset()
 
 
 def draft_photo_placement(
@@ -67,6 +186,7 @@ def draft_photo_placement(
         if strategy.get("media_scope") == "selected"
         else None
     )
+    own = own_photo_placements(brief.live() if brief is not None else (), expected)
     media = [
         m
         for m in manifest.media
@@ -89,6 +209,7 @@ def draft_photo_placement(
             and strategy.get("render_program") != "native"
         ),
         draft=True,
+        own_ids=frozenset(own),
     )
 
 
@@ -108,6 +229,7 @@ def planned_photo_placement(record: Mapping[str, Any]) -> PhotoPlacementEvidence
         sequence_ids=expected & _ids(record.get("clip_ids")),
         overlay_available=not bool(record.get("photo_placement_unavailable")),
         unavailable_reason=record.get("photo_placement_unavailable"),
+        own_ids=_ids(record.get("photo_own_ids")),
     )
 
 
@@ -169,6 +291,7 @@ def rendered_photo_placement(
         expected=planned.expected,
         overlay_ids=overlays,
         sequence_ids=sequence,
+        own_ids=planned.own_ids,
     )
 
 
