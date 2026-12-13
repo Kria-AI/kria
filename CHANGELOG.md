@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.207.0] - 2026-12-13
+
+### Fixed
+- fix(kria): a photo picked with videos is never silently dropped (KRI-1798) (#2748) <!-- release-pr: 2748 -->
+
 ## [0.91.206.0] - 2026-12-12
 
 ### Fixed
