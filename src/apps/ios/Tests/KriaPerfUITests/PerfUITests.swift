@@ -295,6 +295,7 @@ final class PerfUITests: XCTestCase {
             if Date().timeIntervalSince(picked) > 0.3, send.isEnabled {
                 enabledMS = Int(Date().timeIntervalSince(picked) * 1000)
                 send.tap()
+                if sendWhilePutHeld { observed.merge(heldSendRows(app)) { _, new in new } }
                 break
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
@@ -314,6 +315,15 @@ final class PerfUITests: XCTestCase {
         // How often a pending row drew its thumbnail depends on how the list happened to redraw; whether one did does not.
         reading["upload.thumbnail.shown"] = min(1, reading["upload.thumbnail.shown"] ?? 0)
         return reading
+    }
+
+    /// While the message waits for its footage: is its own note shown (`send.heldNoteShown`), and is the "Message not
+    /// confirmed" row with its Retry button absent (`send.unconfirmedWhileHeld`, 0)? Retry there would post it early.
+    private func heldSendRows(_ app: XCUIApplication) -> [String: Int] {
+        let note = app.staticTexts["held-send-waiting"]
+        let shown = note.waitForExistence(timeout: 5)
+        let unconfirmed = app.staticTexts["chat-submission-status"].exists || app.buttons["chat-retry-message"].exists
+        return ["send.heldNoteShown": shown ? 1 : 0, "send.unconfirmedWhileHeld": shown && unconfirmed ? 1 : 0]
     }
 
     /// Five clips picked from Photos (one of them two seconds late, as from iCloud) on a paced uplink: the waits from
@@ -367,7 +377,8 @@ final class PerfUITests: XCTestCase {
     /// out? Send is tapped as soon as it is enabled, which today is after the clips attach.
     func testPickFiveClipsPutBlocked() {
         pickFiveClipsVariant("testPickFiveClipsPutBlocked", ["KRIA_FIXTURE_PUT_HOLD_MS": "4000"], sendWhilePutHeld: true,
-                             always: ["send.enabledWhilePutBlocked", "send.readWhilePutHeld", "put.holdMs"])
+                             always: ["send.enabledWhilePutBlocked", "send.readWhilePutHeld", "put.holdMs",
+                                      "send.heldNoteShown", "send.unconfirmedWhileHeld"])
     }
 
     // MARK: Zero-wait: one request per delta

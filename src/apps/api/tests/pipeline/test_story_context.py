@@ -4,42 +4,12 @@ import pytest
 
 from app.pipeline.guided_story import compile_proposal_execution_plan
 from app.pipeline.unified_montage import BriefView, UnifiedClip, plan_unified_montage
-from app.schemas.research import ResearchEvidence
 from app.services.creation_text_composition import _lanes, creation_model_snapshot
 from app.services.kria_editor_ops import apply_text_lane_ops
 from app.services.researched_text import (
-    ResearchUnavailable,
     design_windows,
-    primary_evidence,
     research_windows,
 )
-
-
-def test_only_official_event_sources_survive():
-    def report(host):
-        return {"title": "uefa.com", "url": f"https://{host}/report"}
-
-    evidence = ResearchEvidence(
-        retrieved_at="2026-12-06",
-        search_entry_html="Search",
-        facts=[
-            {
-                "id": "game",
-                "text": "Full time",
-                "sources": [
-                    report("www.uefa.com"),
-                    report("uefa.com.example.org"),
-                    report("fakeuefa.com"),
-                ],
-            }
-        ],
-    )
-    assert [s.url for s in primary_evidence(evidence).facts[0].sources] == [
-        "https://www.uefa.com/report"
-    ]
-    evidence.facts[0].sources.pop(0)
-    with pytest.raises(ResearchUnavailable):
-        primary_evidence(evidence)
 
 
 @pytest.mark.parametrize("design", [None, "A2", "B1"])

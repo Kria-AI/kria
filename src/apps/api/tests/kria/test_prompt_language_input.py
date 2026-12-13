@@ -53,9 +53,6 @@ LANGUAGE_NEUTRAL: dict[str, str] = {
     "agents/detect_plan_relevance.py::DetectPlanRelevanceAgent": "relevance verdict",
     "agents/image_metadata.py::ImageMetadataAgent": "machine metadata, never on-screen text",
     "services/slide_post_vision.py::SliderPhotoAgent": "internal photo and placement observations",
-    "services/slide_post_search.py::SlideSearchAgent": (
-        "internal evidence only, the language-aware SlideCopyAgent writes the captions"
-    ),
     "agents/intent_review.py::IntentReviewAgent": "closed enums and aliases only; no prose",
     "agents/intro_scene_designer.py::IntroSceneDesignerAgent": "option ids only; no prose",
     "agents/lyric_style_selector.py::LyricStyleSelectorAgent": "picks a style id",

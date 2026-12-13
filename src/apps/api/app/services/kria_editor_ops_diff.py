@@ -639,6 +639,32 @@ def _focuses(document: Mapping[str, Any] | None) -> list[Any]:
     ]
 
 
+def _hidden_fill_swap(
+    job: Any,
+    variant: dict[str, Any],
+    before: Mapping[str, Any] | None,
+    after: Mapping[str, Any] | None,
+) -> bool:
+    """KRI-1659: on a lane made of bars (KRI-1656) the fill is a placeholder nothing shows, and an
+    edit that takes its picture's last bar away moves it to a picture a bar still shows. Nothing
+    the creator sees changed, so it is not "a new picture behind you". False while the sections
+    gate is closed, so every other reply is unchanged."""
+    from app.agents.editor_ops_v2.background import MIN_LAYOUT_S, is_bars_shaped  # noqa: PLC0415
+    from app.services.kria_editor_ops import (  # noqa: PLC0415
+        background_duration_s,
+        background_sections_open,
+    )
+
+    if before is None or after is None or not background_sections_open(job, variant):
+        return False
+    duration = background_duration_s(variant)
+    return (
+        duration >= MIN_LAYOUT_S
+        and is_bars_shaped(before, duration)
+        and is_bars_shaped(after, duration)
+    )
+
+
 def _background_entries(job: Any, variant: dict[str, Any], state: Any) -> list[DiffEntry]:
     """KRI-1563: what the bundle changed behind a Talking speaker. The pictures behind them, the
     fill, the corner they sit in and the full-screen windows reach the video, so each one has an
@@ -666,7 +692,11 @@ def _background_entries(job: Any, variant: dict[str, Any], state: Any) -> list[D
     old_windows, new_windows = _window_pictures(before), _window_pictures(after)
     if old_windows != new_windows:
         out.append(entry("windows", len(set(old_windows)), len(set(new_windows))))
-    if _fill_of(before) != _fill_of(after) and not (before is None and new_windows):
+    if (
+        _fill_of(before) != _fill_of(after)
+        and not (before is None and new_windows)
+        and not _hidden_fill_swap(job, variant, before, after)
+    ):
         # A first set of timed pictures picks its own fill: the windows entry already says it.
         out.append(entry("fill", _fill_of(before), _fill_of(after)))
     old_frame = background_frame_preset((before or {}).get("speaker_frame"))

@@ -1172,7 +1172,11 @@ async def test_research_ideas_keep_public_search_private_and_reuse_reviewed_evid
     """Prerecorded provider boundaries; no live research or quality claim."""
     from app.agents.camera_roll_stories import CameraRollStoriesAgent
     from app.services import story_idea_research as research
-    from app.services.researched_text import GroundedResearchAgent, ResearchEvidence
+    from app.services.researched_text import (
+        GroundedResearchAgent,
+        NoUsableSources,
+        ResearchEvidence,
+    )
 
     client, assets, sources, owner, _app = collection_world
     path = f"/me/media-collections/{uuid.uuid4()}"
@@ -1181,6 +1185,7 @@ async def test_research_ideas_keep_public_search_private_and_reuse_reviewed_evid
     calls = []
     approved = True
     source_approved = True
+    cites_nothing = False
     source_url = "https://si.edu/terminal"
 
     def search(self, value, *, ctx):
@@ -1188,6 +1193,8 @@ async def test_research_ideas_keep_public_search_private_and_reuse_reviewed_evid
         assert value.topic == "History of the public ferry terminal"
         assert "private direction" not in value.model_dump_json()
         assert ctx.deadline_monotonic is not None
+        if cites_nothing:
+            raise NoUsableSources("The search cited nothing")
         return ResearchEvidence(
             facts=[
                 dict(
@@ -1297,7 +1304,7 @@ async def test_research_ideas_keep_public_search_private_and_reuse_reviewed_evid
     assert unsupported.status_code == 200 and unsupported.json()["stories"] == []
     assert len(calls) == 11
     assert [row[0] for row in calls[-3:]] == ["search", "ideas", "source_review"]
-    source_url = "https://travel-blog.example/terminal"
+    cites_nothing = True
     ungrounded = await client.post(f"{path}/stories", json={**body, "query": "A third direction"})
     assert ungrounded.status_code == 503 and len(calls) == 12
 

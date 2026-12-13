@@ -121,6 +121,8 @@ from app.services.editor_deletions import (
     canonical_caption_rows,
 )
 from app.services.editor_limits import (
+    CAPTION_SIZE_MAX_PX,
+    CAPTION_SIZE_MIN_PX,
     EDITOR_MAX_TIMELINE_SLOTS,
     PLAYBACK_RATE_MAX,
     PLAYBACK_RATE_MIN,
@@ -1507,7 +1509,7 @@ class EditorCommitBackgroundMusic(BaseModel):
 class EditorCaptionLinePlacement(BaseModel):
     scatter_group: str | None = Field(None, min_length=1, max_length=160)
     model_config = {"extra": "forbid"}
-    size_px: int | None = Field(None, ge=36, le=160)
+    size_px: int | None = Field(None, ge=CAPTION_SIZE_MIN_PX, le=CAPTION_SIZE_MAX_PX)
     position_x_frac: float | None = Field(None, ge=0.05, le=0.95, allow_inf_nan=False)
     position_y_frac: float | None = Field(None, ge=0.10, le=0.90, allow_inf_nan=False)
 
@@ -1607,7 +1609,7 @@ class EditorCommitCaptionMeta(BaseModel):
     font: str | None = None
     font_set: bool = False
     y_frac: float | None = Field(None, ge=0.30, le=0.90)
-    size_px: int | None = Field(None, ge=36, le=160)
+    size_px: int | None = Field(None, ge=CAPTION_SIZE_MIN_PX, le=CAPTION_SIZE_MAX_PX)
     color: str | None = None
     highlight_color: str | None = None
     stroke_width: int | None = Field(None, ge=0, le=12)
@@ -3840,7 +3842,7 @@ class CaptionCue(BaseModel):
     # TextElement font allowlist, which is a different renderer.
     font_family: str | None = None
     text_color: str | None = None
-    size_px: int | None = Field(None, ge=36, le=160)
+    size_px: int | None = Field(None, ge=CAPTION_SIZE_MIN_PX, le=CAPTION_SIZE_MAX_PX)
     stroke_width: int | None = Field(None, ge=0, le=12)
     shadow_enabled: bool | None = Field(None, strict=True)
     # KRI-1007: this line's own animation; absent inherits `caption_animation_phases`.
@@ -8559,10 +8561,15 @@ def _device_clamped_editor_capabilities(job: Job, variant: dict) -> dict:
             background_music=_phone_talking_music_available(
                 variant, subtitled_lanes=subtitled_lanes
             ),
+            # KRI-1789: an authored timeline compiles a clip's crop too
+            # (`compile_phone_authored_timeline`), and `_ensure_source_crop_capability` already
+            # opened it there; without this the clamp re-closed Crop on authored Talk to Camera
+            # and Montage edits.
             source_crop=(
                 "sourceCrop" in settings.phone_render_verified_features
                 and (
                     variant.get("resolved_archetype") == "guided_story"
+                    or variant.get("editor_timeline_mode") == "authored"
                     or _phone_voiceover_crop_edits_enabled(job, variant)
                 )
             ),

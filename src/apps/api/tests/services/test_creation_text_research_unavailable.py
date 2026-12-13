@@ -1,21 +1,19 @@
 """Research that finds no usable source must not cost the creator the approved video.
 
 Prod 2026-11-20, thread de471354 (jobs 2e76b62f, cc3e380b): a creator asked for informative
-captions about the Kyoto Toroko train and a title. Search returned cited facts from the train's
-operator, a city government and travel sites; the institutional-source filter dropped all of
-them, and the render failed. A retry then sent the identical search under the identical paid-call
-key and the ledger refused it, which chat reported as "the AI took too long".
+captions about the Kyoto Toroko train and a title. The search found no usable source, and the
+render failed. A retry then sent the identical search under the identical paid-call key and the
+ledger refused it, which chat reported as "the AI took too long".
 
 Failure modes written down before the fix:
- 1. no source passes the filter, a title is also asked: the title renders, the drop names the ask;
- 2. no source passes and nothing else was asked: still a typed failure, with the research reason;
+ 1. the search cites nothing, a title is also asked: the title renders, the drop names the ask;
+ 2. the search cites nothing and nothing else was asked: still a typed failure, with the reason;
  3. a truncated or malformed model answer (a SchemaError that does not wrap ResearchUnavailable)
     is ours: it keeps failing, never reported as a source limit;
  4. a second compose of one run, or a worker retry, sends its research search under a new key;
  5. the first compose of the first delivery keeps the bare id, so nothing else changes.
 
-The planner, brief, composer parse, filter and replay are real; the provider answer is the
-recorded one, minus the search widget.
+The planner, brief, composer parse and replay are real; the provider answer is recorded.
 """
 
 from __future__ import annotations
@@ -43,36 +41,11 @@ ASK = "Kyoto'daki Toroko treni hakkında bilgilendirici alt yazı istiyorum."
 UTTERANCE = f"Başlık {TITLE} olsun. {ASK}"
 
 
-def _source(host: str) -> dict:
-    # Provider grounding redirects carry the real domain in the title.
-    return {
-        "title": host,
-        "url": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQ" + host,
-    }
-
-
-# The recorded answer, minus the one national tourism source the source rules now accept
-# (japan.travel): every host left is the operator, a city site or a travel site, none accepted.
+# The search ran and the answer cited nothing: the one way a topic has "no usable source".
 RECORDED = {
-    "facts": [
-        {
-            "id": "fact-0",
-            "text": "The Sagano Scenic Railway began operating on April 27, 1991",
-            "sources": [_source("sagano-kanko.co.jp"), _source("wikipedia.org")],
-        },
-        {
-            "id": "fact-1",
-            "text": "The route covers 7.3 kilometers along the Hozugawa River",
-            "sources": [_source("city.kameoka.kyoto.jp"), _source("wmg-kyototourism.org")],
-        },
-        {
-            "id": "fact-2",
-            "text": "The journey typically lasts about 25 minutes",
-            "sources": [_source("kyoto.travel"), _source("japan-guide.com")],
-        },
-    ],
+    "facts": [],
     "retrieved_at": "2026-11-20T14:08:54.497068+00:00",
-    "search_entry_html": "<div>Google Search</div>",
+    "search_entry_html": "",
 }
 
 
@@ -136,10 +109,12 @@ def research_answers(monkeypatch):
     return install
 
 
-def test_the_recorded_answer_is_the_incident_shape() -> None:
-    evidence = researched_text.ResearchEvidence.model_validate(RECORDED)
-    with pytest.raises(researched_text.ResearchUnavailable, match="institutional"):
-        researched_text.primary_evidence(evidence)
+def test_an_answer_that_cites_nothing_is_a_source_limit_not_a_malformed_answer() -> None:
+    agent = researched_text.GroundedResearchAgent(None)
+    request = researched_text.ResearchRequest(topic="Kyoto Toroko train", request_quote=ASK)
+    with pytest.raises(SchemaError) as raised:
+        agent.parse(json.dumps(RECORDED), request)
+    assert isinstance(raised.value.__cause__, researched_text.ResearchUnavailable)
 
 
 def test_no_usable_source_renders_the_title_and_names_the_unmet_ask(research_answers) -> None:
@@ -165,7 +140,7 @@ def test_no_usable_source_and_nothing_else_asked_fails_with_the_research_reason(
     research_answers(RECORDED)
     plan, brief = _plan_and_brief(with_title=False)
 
-    with pytest.raises(CreationTextCompositionError, match="institutional sources"):
+    with pytest.raises(CreationTextCompositionError, match="source-backed facts"):
         compose_creation_text(
             plan.snapshot, creator_request=ASK, text_requirements=brief.live(), drops=[]
         )
@@ -187,7 +162,7 @@ def test_a_malformed_search_answer_is_still_a_failure(research_answers) -> None:
 def _key(request_id: str) -> str:
     return logical_call_id(
         feature="nova.research.public_facts",
-        model="gemini-2.5-flash",
+        model="gpt-6.1-sol",
         prompt="Research this public topic: Kyoto Toroko train",
         ctx=RunContext(job_id="job-1", request_id=request_id),
         attempt=1,

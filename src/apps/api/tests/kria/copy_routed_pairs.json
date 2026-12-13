@@ -4265,6 +4265,16 @@
    "app/services/choice_questions.py",
    "Use just the clips",
    "Sadece klipleri kullan"
+  ],
+  [
+   "app/agents/editor_ops_v2/background.py",
+   "There's no photo or video behind you in that part: it shows your own video. Add one there in the editor's Background tool first, then I can change how you appear over it.",
+   "O bölümde arkanda fotoğraf ya da video yok: kendi videon görünüyor. Önce düzenleyicideki Arka Plan aracında oraya bir tane ekle, sonra onun önünde nasıl görüneceğini değiştirebilirim."
+  ],
+  [
+   "app/agents/editor_ops_v2/background.py",
+   "Where no photo or video is behind you, I left your own video as it is.",
+   "Arkanda fotoğraf ya da video olmayan yerlerde kendi videonu olduğu gibi bıraktım."
   ]
  ],
  "retired": [

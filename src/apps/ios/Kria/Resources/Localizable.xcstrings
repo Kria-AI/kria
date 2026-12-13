@@ -7739,6 +7739,23 @@
         }
       }
     },
+    "Another visual is here" : {
+      "comment" : "Timeline hint: a scene's edge stopped at another visual it may not overlap",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hier ist schon ein anderes Visual"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Burada başka bir görsel var"
+          }
+        }
+      }
+    },
     "Answer or skip the %lld questions above to use this idea." : {
       "localizations" : {
         "de" : {
@@ -10965,6 +10982,23 @@
         }
       }
     },
+    "Checking this visual…" : {
+      "comment" : "Timeline hint: a video's edge waits while the editor learns whether it is a generated scene",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Visual wird geprüft…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsel kontrol ediliyor…"
+          }
+        }
+      }
+    },
     "Checking video formats…" : {
       "localizations" : {
         "de" : {
@@ -13653,6 +13687,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kullanılabilirlik kontrol edilemedi. Bağlandığında tekrar dene."
+          }
+        }
+      }
+    },
+    "Couldn’t check this visual. Try again." : {
+      "comment" : "Timeline hint: the editor could not learn whether a video is a generated scene, so its edge did not move",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Das Visual konnte nicht geprüft werden. Versuch es erneut."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsel kontrol edilemedi. Tekrar dene."
           }
         }
       }
@@ -17704,6 +17755,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Metnin sonu"
+          }
+        }
+      }
+    },
+    "End of the scene" : {
+      "comment" : "Timeline hint: a scene's edge can't be dragged past its last frame",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ende der Szene"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahnenin sonu"
           }
         }
       }
@@ -33838,6 +33906,22 @@
         }
       }
     },
+    "Release visuals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visuals freigeben"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Görselleri serbest bırak"
+          }
+        }
+      }
+    },
     "Reload" : {
       "localizations" : {
         "de" : {
@@ -40417,6 +40501,23 @@
         }
       }
     },
+    "Start of the scene" : {
+      "comment" : "Timeline hint: a scene's edge can't be dragged past its first frame",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Anfang der Szene"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahnenin başı"
+          }
+        }
+      }
+    },
     "Start prompter" : {
       "localizations" : {
         "de" : {
@@ -46412,7 +46513,24 @@
         }
       }
     },
+    "This scene plays as its own part of the video, so it keeps its whole length. To take it out, use Undo or ask Kria." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Szene läuft als eigener Teil des Videos und behält deshalb ihre ganze Länge. Nimm sie mit Rückgängig heraus oder frag Kria."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu sahne videonun ayrı bir bölümü olarak oynar, bu yüzden tüm uzunluğunu korur. Çıkarmak için Geri Al'ı kullan ya da Kria'ya sor."
+          }
+        }
+      }
+    },
     "This scene plays as its own part of the video. To take it out, use Undo or ask Kria." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {

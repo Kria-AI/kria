@@ -1577,6 +1577,7 @@ def analyze_pool_asset(
                 .where(
                     PlanItemAsset.plan_item_id == asset.plan_item_id,
                     PlanItemAsset.kind == "video",
+                    not_a_scene(),  # KRI-1727: a Kria-made scene doesn't make it a video post
                 )
                 .limit(1)
             )
