@@ -46,7 +46,9 @@ actor KriaSourceFilmstripLoader {
     private var running: Sample?
     private var pumping = false
     private var counter: UInt64 = 0
-    private var generators: [URL: AVAssetImageGenerator] = [:]
+    /// A decoder reads the file as it was when it opened it, so each one is tagged with the store's generation of
+    /// that file and is replaced once the file changes on disk.
+    private var generators: [URL: (generator: AVAssetImageGenerator, generation: Int)] = [:]
     private var generatorOrder: [URL] = []
     private var idle: [Sample] = []
     private var idlePressure = 0
@@ -60,6 +62,9 @@ actor KriaSourceFilmstripLoader {
     }
     private(set) var stats = Stats()
     private var decodedKeys: Set<Sample> = []
+    private var afterDecode: (@Sendable (Sample) async -> Void)?
+    /// Runs after each decode, before its picture is kept, so a test can rewrite the file in between.
+    func setAfterDecodeForTesting(_ hook: (@Sendable (Sample) async -> Void)?) { afterDecode = hook }
     func resetForTesting() {
         stats = Stats(); decodedKeys = []; generators = [:]; generatorOrder = []; idle = []
         store.removeAll()
@@ -119,14 +124,6 @@ actor KriaSourceFilmstripLoader {
         }
     }
 
-    /// Drops decoders for files that changed on disk (`TimelineThumbnailStore.forgetChanged`).
-    func forget(_ urls: [URL]) {
-        for url in urls {
-            generators[url] = nil
-            generatorOrder.removeAll { $0 == url }
-        }
-    }
-
     /// The picture a request maps to: a photo has one frame, a loop repeats inside its file.
     private func resolve(_ request: Sample) async -> Sample? {
         if let key = store.key(for: request) { return key }
@@ -168,9 +165,19 @@ actor KriaSourceFilmstripLoader {
             #if DEBUG
             if let queued = jobs[key]?.queued { stats.waitSeconds += (ContinuousClock.now - queued) / .seconds(1) }
             #endif
-            let image = await decode(key)
+            // A file forgotten because it changed is looked at again, so its new picture can be found once decoded.
+            if store.key(for: key) == nil { _ = await resolve(key) }
+            let generation = store.generation(of: key.url)
+            let image = await decode(key, generation: generation)
+            #if DEBUG
+            if let afterDecode { await afterDecode(key) }
+            #endif
             running = nil
-            if let image { store.insert(image, for: key) }
+            // The file changed on disk while it decoded: keep nothing, and decode it again for any tile still waiting.
+            if let image, !store.insert(image, for: key, generation: generation) {
+                if jobs[key]?.waiters.isEmpty ?? true { jobs[key] = nil }
+                continue
+            }
             jobs.removeValue(forKey: key)?.waiters.values.forEach { $0.resume(returning: image) }
         }
         pumping = false
@@ -190,7 +197,7 @@ actor KriaSourceFilmstripLoader {
         return nil
     }
 
-    private func decode(_ key: Sample) async -> UIImage? {
+    private func decode(_ key: Sample, generation: Int) async -> UIImage? {
         #if DEBUG
         let started = ContinuousClock.now
         stats.decodes += 1
@@ -200,8 +207,8 @@ actor KriaSourceFilmstripLoader {
         let url = key.url
         if store.isStill(url) { return KriaCropFrameLoader.photo(at: url, maxPixel: 192) }
         let generator: AVAssetImageGenerator
-        if let existing = generators[url] {
-            generator = existing
+        if let existing = generators[url], existing.generation == generation {
+            generator = existing.generator
             generatorOrder.removeAll { $0 == url }
         } else {
             generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
@@ -209,7 +216,8 @@ actor KriaSourceFilmstripLoader {
             generator.maximumSize = CGSize(width: 192, height: 192)
             generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 30)
             generator.requestedTimeToleranceAfter = .zero
-            generators[url] = generator
+            generators[url] = (generator, generation)
+            generatorOrder.removeAll { $0 == url }
         }
         generatorOrder.append(url)
         if generatorOrder.count > 4 { generators[generatorOrder.removeFirst()] = nil }
@@ -276,6 +284,8 @@ final class TimelineThumbnailStore: @unchecked Sendable {
     private var stills: [URL: Bool] = [:]
     private var durations: [URL: Double] = [:]
     private var stamps: [URL: FileStamp] = [:]
+    /// Raised each time a file's pictures are dropped because it changed on disk.
+    private var generations: [URL: Int] = [:]
     private var clock: UInt64 = 0
     private var cost = 0
     private var warnings = 0
@@ -350,20 +360,32 @@ final class TimelineThumbnailStore: @unchecked Sendable {
         if stamps[url] == nil { stamps[url] = Self.stamp(url) }
     }
 
-    func insert(_ image: UIImage, for key: Sample) {
+    /// How many times a file's pictures were dropped because it changed; a decode started under an older value read
+    /// the old file.
+    func generation(of url: URL) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return generations[url, default: 0]
+    }
+
+    /// Keeps a decoded picture, unless its file changed since `generation` was read: then the picture shows the old
+    /// file and is refused.
+    @discardableResult
+    func insert(_ image: UIImage, for key: Sample, generation: Int) -> Bool {
         let bytes = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 192 * 192 * 4
         lock.lock(); defer { lock.unlock() }
+        guard generations[key.url, default: 0] == generation else { return false }
         clock += 1
         if let old = entries.updateValue(Entry(image: image, cost: bytes, used: clock), forKey: key) { cost -= old.cost }
         samplesByFile[key.url, default: []].insert(key)
         cost += bytes
-        guard cost > costLimit else { return }
+        guard cost > costLimit else { return true }
         // Evict down to 90% so a full store does not sort on every insert.
         for (old, entry) in entries.sorted(by: { $0.value.used < $1.value.used }) where cost > costLimit * 9 / 10 {
             entries[old] = nil
             samplesByFile[old.url]?.remove(old)
             cost -= entry.cost
         }
+        return true
     }
 
     /// Drops every picture of a file whose size or date changed since its first decode, and returns those files.
@@ -378,6 +400,7 @@ final class TimelineThumbnailStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         for url in changed {
             stills[url] = nil; durations[url] = nil; stamps[url] = nil; samplesByFile[url] = nil
+            generations[url, default: 0] += 1
             for (key, entry) in entries where key.url == url {
                 entries[key] = nil
                 cost -= entry.cost

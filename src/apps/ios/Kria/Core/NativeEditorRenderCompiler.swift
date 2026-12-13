@@ -26,8 +26,9 @@ enum NativeEditorRenderError: Error, Equatable {
 ///
 /// The saved video is drawn from the server's compile, which moves every left caption right of the Kria mark
 /// (bottom-left, to 0.19 of a portrait width) once any cue's ink meets it; this preview never does. The left
-/// guide therefore clears the mark at the widest outline (12 px) and largest size (160 px) a caption takes, so
-/// that move never happens and both show the caption on the guide (KRI-1703). The server's `CaptionGuides` in
+/// guide therefore clears the mark at the widest outline (12 px) up to 160 px, and at the default outline up to the
+/// largest size (`EditorLimits.captionSizePx`, KRI-1779; the widest outline there is within the compile's 6 px edge
+/// tolerance), so that move never happens and both show the caption on the guide (KRI-1703). The server's `CaptionGuides` in
 /// `phone_captions.py` holds the same numbers; `CaptionAlignmentParityTests` checks both.
 enum CaptionGuides {
     static let leftEdge = 0.22

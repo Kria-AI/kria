@@ -1,5 +1,6 @@
 import XCTest
 @testable import Kria
+import KriaMediaEngine
 
 #if DEBUG
 @MainActor
@@ -143,13 +144,15 @@ final class NativeEditorInspectorTests: XCTestCase {
         XCTAssertEqual(session.document.music?.alignment, "resync_beats")
 
         session.setClipTransition(clipID: clipID, transition: "crossfade", durationS: 2)
-        session.setCaptionSize(200)
+        session.setCaptionSize(999)
         session.setCaptionPositionY(1)
         // KRI-167: the server's ceiling is 0.3s everywhere (guided_edit_revision.py's
         // le=0.3); anything requested above that is clamped at the mutation,
         // not silently shrunk later at Save.
         XCTAssertEqual(session.document.clips[0].transitionDurationS, 0.3)
-        XCTAssertEqual(session.document.captionMeta["size_px"], .number(160))
+        XCTAssertEqual(session.document.captionMeta["size_px"], .number(EditorLimits.captionSizePx.upperBound))
+        session.setCaptionSize(200)
+        XCTAssertEqual(session.document.captionMeta["size_px"], .number(200), "KRI-1779: sizes past the earlier 160 px top are kept")
         XCTAssertEqual(session.document.captionMeta["y_frac"], .number(0.90))
     }
 
