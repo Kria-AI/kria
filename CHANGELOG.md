@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.212.0] - 2026-12-14
+
+### Changed
+- KRI-1808 Allow verified support reviewers to watch retained creator outputs (#2757) <!-- release-pr: 2757 -->
+
 ## [0.91.211.0] - 2026-12-14
 
 ### Changed
