@@ -152,4 +152,66 @@ final class IntroLookAskUITests: XCTestCase {
     func testAMontageLookIsDrawnOverHerClipAndSendsItsKey() {
         pickAndCheck(2, shot: "Intro looks: a montage look chosen", fixture: Self.montageFixture)
     }
+
+    func testZZHittabilityProbe() {
+        // TEMPORARY hosted diagnostic for the "can be tapped" failures (draft PR only, never merged). For 30 s after
+        // the card appears it records each tile's hittability, element address, frame, XCTest's visible frame and hit
+        // point, and dumps the app's tree the first times a tile is not hittable.
+        continueAfterFailure = true
+        let format = DateFormatter()
+        format.dateFormat = "HH:mm:ss.SSS"
+        func now() -> String { format.string(from: Date()) }
+        func methods(_ name: String) -> String {
+            guard let cls: AnyClass = NSClassFromString(name) else { return "<none>" }
+            var count: UInt32 = 0
+            guard let list = class_copyMethodList(cls, &count) else { return "<empty>" }
+            defer { free(list) }
+            return (0..<Int(count)).map { NSStringFromSelector(method_getName(list[$0])) }
+                .filter { $0.range(of: "[Hh]it|[Vv]isible|[Pp]oint|[Ss]napshot", options: .regularExpression) != nil }
+                .sorted().joined(separator: " ")
+        }
+        for name in ["XCUIElement", "XCElementSnapshot", "XCUIHitPointResult", "XCAXClient_iOS", "XCUIApplication"] {
+            print("PROBE-METHODS \(name): \(methods(name))")
+        }
+        func privateState(_ tile: XCUIElement) -> String {
+            let element = tile as NSObject
+            guard element.responds(to: NSSelectorFromString("lastSnapshot")),
+                  let snapshot = element.value(forKey: "lastSnapshot") as? NSObject else { return "no-lastSnapshot" }
+            var parts: [String] = []
+            if snapshot.responds(to: NSSelectorFromString("visibleFrame")), let frame = snapshot.value(forKey: "visibleFrame") as? NSValue {
+                parts.append("visible=\(frame.cgRectValue)")
+            }
+            let hitPoint = NSSelectorFromString("hitPoint:")
+            var returnsObject = false
+            if let method = class_getInstanceMethod(type(of: snapshot), hitPoint) {
+                var buffer = [CChar](repeating: 0, count: 16)
+                method_getReturnType(method, &buffer, buffer.count)
+                returnsObject = String(cString: buffer) == "@"
+            }
+            if returnsObject, let result = snapshot.perform(hitPoint, with: nil)?.takeUnretainedValue() {
+                parts.append("hitPoint=\(String(describing: result).replacingOccurrences(of: "\n", with: " "))")
+            }
+            return parts.joined(separator: " ")
+        }
+        let app = launch(Self.montageFixture)
+        print("PROBE \(now()) sent")
+        let card = element(app, "choice-card")
+        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        print("PROBE \(now()) card")
+        let start = Date()
+        var dumps = 0
+        while Date().timeIntervalSince(start) < 30 {
+            for key in ["serif_italic", "grotesk_loop", "grotesk_pen", "plain"] {
+                let tile = app.buttons["choice-option-\(key)"]
+                let hit = tile.isHittable
+                let line = tile.debugDescription.split(separator: "\n").first { $0.contains("choice-option-\(key)") } ?? "?"
+                print("PROBE \(now()) \(key) hit=\(hit) \(line.trimmingCharacters(in: .whitespaces).prefix(140)) \(privateState(tile))")
+                if !hit, dumps < 2 {
+                    dumps += 1
+                    print("PROBE-TREE-BEGIN \(now())\n\(app.debugDescription)\nPROBE-TREE-END")
+                }
+            }
+        }
+        app.terminate()
+    }
 }
