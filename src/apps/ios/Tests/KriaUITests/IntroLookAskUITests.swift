@@ -181,6 +181,10 @@ final class IntroLookAskUITests: XCTestCase {
             if snapshot.responds(to: NSSelectorFromString("visibleFrame")), let frame = snapshot.value(forKey: "visibleFrame") as? NSValue {
                 parts.append("visible=\(frame.cgRectValue)")
             }
+            for key in ["activationPoint", "suggestedHitpoints", "_visibleFrameActingParent"]
+            where snapshot.responds(to: NSSelectorFromString(key)) {
+                parts.append("\(key)=\(String(describing: snapshot.value(forKey: key) ?? "nil"))")
+            }
             let hitPoint = NSSelectorFromString("hitPoint:")
             var returnsObject = false
             if let method = class_getInstanceMethod(type(of: snapshot), hitPoint) {
@@ -190,16 +194,31 @@ final class IntroLookAskUITests: XCTestCase {
             }
             if returnsObject, let result = snapshot.perform(hitPoint, with: nil)?.takeUnretainedValue() as? NSObject {
                 parts.append("hitPoint=\(String(describing: result).replacingOccurrences(of: "\n", with: " "))")
-                if result.responds(to: NSSelectorFromString("hitPoint")), let value = result.value(forKey: "hitPoint") as? NSValue {
-                    let point = value.cgPointValue
-                    if snapshot.responds(to: NSSelectorFromString("accessibilityElement")) {
-                        parts.append("self=\(String(describing: snapshot.value(forKey: "accessibilityElement")))")
-                    }
-                    parts.append(callAtPoint(snapshot, "hitTest:", point))
-                    if let device = (XCUIDevice.shared as NSObject).perform(NSSelectorFromString("accessibilityInterface"))?
-                        .takeUnretainedValue() as? NSObject {
-                        parts.append(callAtPoint(device, "accessibilityElementForElementAtPoint:error:", point))
-                    }
+            }
+            return parts.joined(separator: " ").replacingOccurrences(of: "\n", with: " ")
+        }
+        // What XCTest's own hit test finds at the tile's hit point (risky private calls: printed on a separate line).
+        func hitTestState(_ tile: XCUIElement) -> String {
+            guard let snapshot = (tile as NSObject).value(forKey: "lastSnapshot") as? NSObject,
+                  let result = snapshot.perform(NSSelectorFromString("hitPoint:"), with: nil)?.takeUnretainedValue() as? NSObject,
+                  let value = result.value(forKey: "hitPoint") as? NSValue else { return "no-hitPoint" }
+            let point = value.cgPointValue
+            let element = snapshot.responds(to: NSSelectorFromString("accessibilityElement"))
+                ? snapshot.value(forKey: "accessibilityElement") as? NSObject : nil
+            var parts = ["point=\(point)", "self=\(element.map { String(describing: $0) } ?? "nil")"]
+            parts.append(callAtPoint(snapshot, "hitTest:", point))
+            if let element, let client = (XCUIDevice.shared as NSObject).perform(NSSelectorFromString("accessibilityInterface"))?
+                .takeUnretainedValue() as? NSObject {
+                let selector = NSSelectorFromString("hitTestElement:withPoint:error:")
+                if let method = class_getInstanceMethod(type(of: client), selector), let encoding = method_getTypeEncoding(method),
+                   String(cString: encoding).hasPrefix("@"), String(cString: encoding).contains("@16{CGPoint=dd}24^@40") {
+                    typealias Call = @convention(c) (AnyObject, Selector, AnyObject, CGPoint, AutoreleasingUnsafeMutablePointer<NSError?>?) -> Unmanaged<AnyObject>?
+                    var error: NSError?
+                    let found = unsafeBitCast(method_getImplementation(method), to: Call.self)(client, selector, element, point, &error)?.takeUnretainedValue()
+                    parts.append("clientHit=\(found.map { String(describing: $0) } ?? "nil") error=\(error?.localizedDescription ?? "-")")
+                } else {
+                    let types = class_getInstanceMethod(type(of: client), selector).flatMap { method_getTypeEncoding($0) }.map { String(cString: $0) }
+                    parts.append("clientHit=<types \(types ?? "missing")>")
                 }
             }
             return parts.joined(separator: " ").replacingOccurrences(of: "\n", with: " ")
@@ -232,6 +251,7 @@ final class IntroLookAskUITests: XCTestCase {
         print("PROBE \(now()) card")
         let start = Date()
         var dumps = 0
+        var hitTested = false
         while Date().timeIntervalSince(start) < 30 {
             for key in ["serif_italic", "grotesk_loop", "grotesk_pen", "plain"] {
                 let tile = app.buttons["choice-option-\(key)"]
@@ -241,6 +261,10 @@ final class IntroLookAskUITests: XCTestCase {
                 if !hit, dumps < 2 {
                     dumps += 1
                     print("PROBE-TREE-BEGIN \(now())\n\(app.debugDescription)\nPROBE-TREE-END")
+                }
+                if !hit || !hitTested {
+                    hitTested = true
+                    print("PROBE-HIT \(now()) \(key) hit=\(hit) \(hitTestState(tile))")
                 }
             }
         }
