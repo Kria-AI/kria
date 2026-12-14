@@ -12,7 +12,7 @@ import XCTest
 /// cuts the title at its top edge; "Just the title" sits off the card behind a scroll; a look starts chosen for her,
 /// or a "Use" or "Type my own" button asks for a second tap; an option is marked recommended, or a "Let Kria decide"
 /// button appears with nothing to decide; the tap sends no structured answer, or the wrong key; the receipt does not
-/// show the look she chose; the draft is not offered after her answer.
+/// show the look she chose; the draft is not offered after her answer; a tile reads drawn but has no tap point.
 @MainActor
 final class IntroLookAskUITests: XCTestCase {
     private static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -151,5 +151,28 @@ final class IntroLookAskUITests: XCTestCase {
 
     func testAMontageLookIsDrawnOverHerClipAndSendsItsKey() {
         pickAndCheck(2, shot: "Intro looks: a montage look chosen", fixture: Self.montageFixture)
+    }
+
+    /// A tile can be tapped from the moment its preview is drawn. When the preview arrived as a new accessibility child,
+    /// SwiftUI swapped the tile's accessibility node and hit tests kept finding the old one, so `isHittable` was false
+    /// (activation point -1,-1) for about a second on a Mac and for 8 s or more on CI's slower Macs, while the tile looked
+    /// and worked normally under a finger. The other tests here wait a second per tile before asking, so on a fast Mac
+    /// they miss that window; this one asks on every pass, without waiting.
+    func testEveryTileCanBeTappedTheMomentItsPreviewIsDrawn() {
+        let keys = Self.options(Self.montageFixture).map(\.key)
+        let app = launch(Self.montageFixture)
+        XCTAssertTrue(element(app, "choice-card").waitForExistence(timeout: 20), "the looks show as a card")
+        var checks: [String: Int] = [:]
+        let deadline = Date().addingTimeInterval(30)
+        while keys.contains(where: { checks[$0, default: 0] < 3 }), Date() < deadline {
+            for key in keys {
+                let tile = app.buttons["choice-option-\(key)"]
+                guard tile.exists, tile.value as? String == "Preview drawn over your clip" else { continue }
+                checks[key, default: 0] += 1
+                XCTAssertTrue(tile.isHittable, "\(key) can be tapped once its preview is drawn (check \(checks[key, default: 0]))")
+            }
+        }
+        XCTAssertTrue(keys.allSatisfy { checks[$0, default: 0] >= 3 }, "every preview was drawn and checked three times: \(checks)")
+        app.terminate()
     }
 }
