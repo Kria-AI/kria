@@ -76,6 +76,12 @@ Times are UTC, 2026-12-14. The stale threshold was the production value, 10 min.
 | Waiting export `published` | after 133 s (first finalizer tick after Beat restarts) | after 96 s |
 | One more finalizer tick (2 min later) | both exports: 1 "video ready" activity, 1 attached upload, 1 server claim, `published_attempt` = the uploaded attempt | same, for both exports |
 
+The script was run again after the self-review fixes, at `61c5464af` (the final
+script): all 9 checks passed. Clean export published after 84 s; Beat frozen at
+20:41:13; `/health/beat` 503 at 20:51:23 (age 613 s) with the export still
+`syncing`; after the 20:52:03 restart, health was 200 in 36 s and the export
+published in 91 s, exactly once.
+
 The script's output stays local (`.dev/` is ignored): run
 `bash scripts/dev/rehearse-beat-stall.sh` to reproduce it. It exits non-zero if
 any check fails.
