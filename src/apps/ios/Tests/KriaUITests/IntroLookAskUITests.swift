@@ -188,10 +188,42 @@ final class IntroLookAskUITests: XCTestCase {
                 method_getReturnType(method, &buffer, buffer.count)
                 returnsObject = String(cString: buffer) == "@"
             }
-            if returnsObject, let result = snapshot.perform(hitPoint, with: nil)?.takeUnretainedValue() {
+            if returnsObject, let result = snapshot.perform(hitPoint, with: nil)?.takeUnretainedValue() as? NSObject {
                 parts.append("hitPoint=\(String(describing: result).replacingOccurrences(of: "\n", with: " "))")
+                if result.responds(to: NSSelectorFromString("hitPoint")), let value = result.value(forKey: "hitPoint") as? NSValue {
+                    let point = value.cgPointValue
+                    if snapshot.responds(to: NSSelectorFromString("accessibilityElement")) {
+                        parts.append("self=\(String(describing: snapshot.value(forKey: "accessibilityElement")))")
+                    }
+                    parts.append(callAtPoint(snapshot, "hitTest:", point))
+                    if let device = (XCUIDevice.shared as NSObject).perform(NSSelectorFromString("accessibilityInterface"))?
+                        .takeUnretainedValue() as? NSObject {
+                        parts.append(callAtPoint(device, "accessibilityElementForElementAtPoint:error:", point))
+                    }
+                }
             }
-            return parts.joined(separator: " ")
+            return parts.joined(separator: " ").replacingOccurrences(of: "\n", with: " ")
+        }
+        // Calls a private method that takes a CGPoint (and optionally an NSError**) and returns an object, after checking
+        // its type encoding so a different signature on this Xcode is reported instead of crashing.
+        func callAtPoint(_ target: NSObject, _ name: String, _ point: CGPoint) -> String {
+            let selector = NSSelectorFromString(name)
+            guard let method = class_getInstanceMethod(type(of: target), selector),
+                  let encoding = method_getTypeEncoding(method) else { return "\(name)=<missing>" }
+            let types = String(cString: encoding)
+            let implementation = method_getImplementation(method)
+            guard types.hasPrefix("@"), types.contains("{CGPoint=dd}") else { return "\(name)=<types \(types)>" }
+            if name.hasSuffix("error:") {
+                guard types.contains("^@") else { return "\(name)=<types \(types)>" }
+                typealias Call = @convention(c) (AnyObject, Selector, CGPoint, AutoreleasingUnsafeMutablePointer<NSError?>?) -> Unmanaged<AnyObject>?
+                var error: NSError?
+                let found = unsafeBitCast(implementation, to: Call.self)(target, selector, point, &error)?.takeUnretainedValue()
+                return "\(name)=\(found.map { String(describing: $0) } ?? "nil") error=\(error?.localizedDescription ?? "-")"
+            }
+            guard !types.contains("^") else { return "\(name)=<types \(types)>" }
+            typealias Call = @convention(c) (AnyObject, Selector, CGPoint) -> Unmanaged<AnyObject>?
+            let found = unsafeBitCast(implementation, to: Call.self)(target, selector, point)?.takeUnretainedValue()
+            return "\(name)=\(found.map { String(describing: $0) } ?? "nil")"
         }
         let app = launch(Self.montageFixture)
         print("PROBE \(now()) sent")
