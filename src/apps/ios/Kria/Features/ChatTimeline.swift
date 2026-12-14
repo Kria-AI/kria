@@ -68,11 +68,23 @@ struct ChatPendingUpload: Identifiable {
     let localOrder: Int
 }
 
+/// A montage photo the chat shows from the moment it is chosen. `orderKeys` are the names the picked order may know it by.
+struct ChatPhotoEntry: Identifiable {
+    let assetID: String
+    let rowID: String
+    let afterSequence: Int
+    let localOrder: Int
+    let orderKeys: [String]
+    var id: String { rowID }
+}
+
 struct ChatTimelineEntry: Identifiable {
     enum Content {
         case message(ChatTranscriptMessage)
         case media(ThreadEvent)
         case pendingUpload(UUID)
+        /// A montage photo in the project's visual pool (its asset id); drawn from the pool the workspace loaded.
+        case photo(String)
         case thoughts([KriaThoughtSummary])
         case overlaySet(OverlaySetEntry)
         case sceneSet(SceneSetEntry)
@@ -82,6 +94,8 @@ struct ChatTimelineEntry: Identifiable {
     let sequence: Int
     let position: Int
     let content: Content
+    /// The names the creator's picked order may know this file by (photos only; a receipt reads them off its media).
+    var orderKeys: [String] = []
 }
 
 enum ChatTimeline {
@@ -91,6 +105,7 @@ enum ChatTimeline {
         stage: ChatTimelineStageAnchor?,
         suppressedMessageIDs: Set<String> = [],
         uploads: [ChatPendingUpload] = [],
+        photos: [ChatPhotoEntry] = [],
         thoughtSummaries: [String: [KriaThoughtSummary]] = [:],
         showsOverlaySets: Bool = false,
         showsSceneSets: Bool = false
@@ -131,9 +146,15 @@ enum ChatTimeline {
             ))
         }
         let attachedRecordIDs = Set(events.compactMap(uploadRecordID))
-        for upload in uploads where !attachedRecordIDs.contains(upload.id) {
+        // A photo takes over its upload's row: the same id, so the strip never rebuilds it.
+        let photoRowIDs = Set(photos.map(\.rowID))
+        for upload in uploads where !attachedRecordIDs.contains(upload.id) && !photoRowIDs.contains("upload-\(upload.id.uuidString)") {
             entries.append(ChatTimelineEntry(id: "upload-\(upload.id.uuidString)", sequence: upload.afterSequence,
-                position: 2 + upload.localOrder, content: .pendingUpload(upload.id)))
+                position: 2 + upload.localOrder, content: .pendingUpload(upload.id), orderKeys: [upload.id.uuidString]))
+        }
+        for photo in photos {
+            entries.append(ChatTimelineEntry(id: photo.rowID, sequence: photo.afterSequence,
+                position: 2 + photo.localOrder, content: .photo(photo.assetID), orderKeys: photo.orderKeys))
         }
         return entries.sorted {
             if $0.sequence != $1.sequence { return $0.sequence < $1.sequence }
@@ -223,19 +244,66 @@ struct ChatTimelineRow: Identifiable {
     /// this is not an upload or submission batch.
     let joinsMediaAbove: Bool
 
-    static func rows(_ entries: [ChatTimelineEntry]) -> [Self] {
+    /// `order` is the creator's picked order of a montage's photos and videos. Files that sit next to each other in the
+    /// transcript are shown in that order; a file the order does not name (a song, a voiceover) keeps its own place.
+    static func rows(_ entries: [ChatTimelineEntry], order: [String] = []) -> [Self] {
         var rows: [Self] = []
         for entry in entries {
-            guard case .media(let event) = entry.content else {
+            switch entry.content {
+            case .media(let event):
+                for index in 0..<CreationAttachedMedia.parse(event.payload ?? [:]).count {
+                    rows.append(Self(id: index == 0 ? entry.id : "\(entry.id)#\(index)", entry: entry, mediaIndex: index,
+                                     joinsMediaAbove: rows.last?.isFile == true))
+                }
+            case .photo, .pendingUpload:
+                rows.append(Self(id: entry.id, entry: entry, mediaIndex: nil, joinsMediaAbove: rows.last?.isFile == true))
+            default:
                 rows.append(Self(id: entry.id, entry: entry, mediaIndex: nil, joinsMediaAbove: false))
-                continue
-            }
-            for index in 0..<CreationAttachedMedia.parse(event.payload ?? [:]).count {
-                rows.append(Self(id: index == 0 ? entry.id : "\(entry.id)#\(index)", entry: entry, mediaIndex: index,
-                                 joinsMediaAbove: rows.last?.mediaIndex != nil))
             }
         }
-        return rows
+        return order.isEmpty ? rows : sortedRuns(rows, order: order)
+    }
+
+    /// A row that is one file of the strip: a received file or a montage photo.
+    var isFile: Bool {
+        if mediaIndex != nil { return true }
+        switch entry.content {
+        case .photo, .pendingUpload: return true
+        default: return false
+        }
+    }
+
+    private var orderKeys: [String] {
+        switch entry.content {
+        case .photo, .pendingUpload: return entry.orderKeys
+        case .media(let event):
+            guard let index = mediaIndex else { return [] }
+            let media = CreationAttachedMedia.parse(event.payload ?? [:])
+            guard media.indices.contains(index) else { return [] }
+            return [media[index].id] + (media[index].libraryAssetID.map { ["saved-\($0.uuidString)"] } ?? [])
+        default: return []
+        }
+    }
+
+    private static func sortedRuns(_ rows: [Self], order: [String]) -> [Self] {
+        var result = rows
+        var start = 0
+        while start < result.count {
+            guard result[start].isFile else { start += 1; continue }
+            var end = start
+            while end + 1 < result.count, result[end + 1].isFile { end += 1 }
+            let run = Array(result[start...end])
+            let named = run.indices.filter { MontageFootageOrder.rank(of: run[$0].orderKeys, in: order) != nil }
+            let sorted = MontageFootageOrder.sorted(named.map { run[$0] }, order: order, keys: \.orderKeys)
+            var slots = run
+            for (slot, row) in zip(named, sorted) { slots[slot] = row }
+            result.replaceSubrange(start...end, with: slots)
+            start = end + 1
+        }
+        // `joinsMediaAbove` follows the new neighbours, not the old ones.
+        return result.enumerated().map { index, row in
+            Self(id: row.id, entry: row.entry, mediaIndex: row.mediaIndex, joinsMediaAbove: row.isFile && index > 0 && result[index - 1].isFile)
+        }
     }
 }
 

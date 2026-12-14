@@ -576,6 +576,16 @@ struct NativeEditorContextStrip: View {
                 .accessibilityIdentifier("native-editor-clip-range")
                 .accessibilityHint(rangeBlocked ?? String(localized: "Choose which part of the original clip plays"))
 
+                if let slotID = session.selectedPhotoSlotID, session.canShowPhotoAsOverlay(slotID: slotID) {
+                    Button { Task { await session.showPhotoAsOverlay(slotID: slotID) } } label: {
+                        Label("Show as overlay", systemImage: "rectangle.inset.filled.on.rectangle")
+                            .frame(minHeight: 44)
+                            .padding(.horizontal, 16)
+                    }
+                    .buttonStyle(NativeEditorContextButtonStyle(isAccent: false))
+                    .accessibilityIdentifier("native-editor-photo-show-overlay")
+                }
+
                 // KRI-44: only where the server explicitly lists `clips.source_crop`; legacy cloud variants never show it.
                 if session.serverOffersClipCrop {
                     let blocked = session.cropBlockedReason(for: session.selection)

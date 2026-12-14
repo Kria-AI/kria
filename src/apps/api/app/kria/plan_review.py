@@ -189,6 +189,7 @@ NEVER_IN_SCOPE = frozenset(
         # stripped from every scoped commit.
         "set_video_shape",
         # This explicit conversion changes both the primary timeline and the photo lane.
+        "set_photo_placement",
         "convert_sequential_photos_to_overlays",
         # KRI-1730: a scene ask starts work outside the draft, never a section edit.
         "request_scenes",

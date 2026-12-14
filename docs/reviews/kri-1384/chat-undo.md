@@ -51,14 +51,15 @@ head lock at commit):
    differ; the undo keeps them.
 
 Which turns seal is pinned by `src/apps/api/tests/kria/test_chat_undo_seal_table.py`. It compiles
-every phone probe of the parity guard (88 probes; the 7 in groups a phone cannot run are skipped)
+every phone probe of the parity guard (114 probes; the 7 in groups a phone cannot run are skipped)
 and seals each record over a clean editor the way `kria_runtime` does.
 
 These seal: text (add, edit, remove, timing, style), captions (text, timing, emphasis, meta,
 the animation default, one line's or all lines' size and position), the timeline (trim,
 duration, in point, reorder, split, remove, duplicate, transitions, tilt, crop, speed, source
 gain, replace), split screens, sound effects, picture cards and picture blocks (including their
-layer order), mix and music, the speaker background, its frame and focus, removing the
+layer order), photo placement (`set_photo_placement`: photos on top of the video and back full
+screen, the card lane and the cuts' removed flags), mix and music, the speaker background, its frame and focus, removing the
 full-screen opening (`remove_full_screen_opening`), the video's shape (`set_video_shape`:
 orientation and landscape fit) and the creator's own song (`set_user_song`: volume, window and
 removal, and a lip-sync song's volume and removal). A lip-sync song's window has nothing to undo:
@@ -192,6 +193,32 @@ The gaps closed after #2311 add these, in `src/apps/api/tests/kria/test_chat_und
 | U12 | The restored draft drops the flat `user_song` key the phone reads | `test_a_song_undo_leaves_the_flat_section_the_phone_reads_as_put_back` (`{removed: false}`, all four cases) |
 | U13 | The undo loses the creator's own song edit from before the turn | `test_a_song_undo_keeps_the_song_edit_the_creator_had_before_the_turn` |
 | U14 | A hand edit to the song after the turn is overwritten | `test_a_hand_edit_after_the_chat_turn_takes_the_undo_away`, the four song cases |
+
+Photo placement (KRI-1799) adds these. The compiler recorded the timeline's pre-turn cuts but not
+the card lane (`phone_timed_cards`), so the record had no value to put back and `seal` refused
+every photo turn. `_before_lanes` now records the cards the bundle started from. A video with no
+cards before records an empty lane, which a commit writes, so the undo clears the chat's cards
+instead of leaving them (a commit's None means "leave it"). `project_editor_draft` also projects
+the draft's `phone_timed_cards` now, so the next turn, the seal's copilot-view check and an undo
+read the cards the draft holds, not the saved edit's. The phone already stages the lane
+(`stagedLaneKeys` has `phone_timed_cards`), so `_untouched` sees it.
+
+The seal table pins the first four in `test_chat_undo_seal_table.py`. The phone path runs in
+`test_chat_undo_seal_gaps_postgres.py` (the phone sends the turn's card and timeline lanes).
+
+| Id | Failure mode | Covered by |
+| --- | --- | --- |
+| P1 | The card lane comes back with other ids, order or times | `test_undoing_a_photo_placement_turn_puts_back_the_cards_and_the_cuts` (overlay and full screen); `test_undo_puts_back_exactly_what_the_creator_had[photos on top]`, `[photos back full screen]` |
+| P2 | A cut the turn removed (or restored) keeps the chat's removed flag | the same cases, on `timeline_slots` |
+| P3 | A video with no card lane before keeps the chat's cards after the undo | `[overlay, no card lane before]` (the lane is present and empty) |
+| P4 | Two photo ops in one bundle undo only the second | `[two photo ops in one bundle]` |
+| P5 | `seal` raises on a card lane the commit schema rejects | `test_sealing_a_photo_turn_answers_none_on_a_card_lane_the_commit_schema_rejects` |
+| P6 | The photo turn stops sealing and chat quietly refuses to undo it | `test_a_phone_chat_edit_seals_unless_listed[photo_placement.set_photo_placement-...]` |
+| P7 | A hand edit to the card lane after the turn is overwritten | `test_a_hand_edit_after_the_chat_turn_takes_the_undo_away[photos on top]`, `[photos back full screen]` |
+
+The commit schema takes any dict as a card, so `seal` cannot judge a card row the Save route
+(`SubtitledOverlayCard` plus the approved-source check) would refuse. The undo only writes rows the
+creator had before the turn, which that route already accepted, or an empty lane.
 
 ## Evidence
 

@@ -4,12 +4,20 @@
     {
       "id": "kri-1651-montage-photo-timeline",
       "needs_native": true,
-      "api_tests": "tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py tests/kria/test_photo_placement.py tests/pipeline/test_unified_montage.py tests/tasks/test_phone_timed_cards_dispatch.py tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe",
+      "api_tests": "tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py tests/kria/test_photo_placement.py tests/kria/test_photo_per_photo_placement.py tests/kria/test_photo_placement_question.py tests/services/test_photo_placement_op.py tests/tasks/test_photo_placement_answer_dispatch.py tests/pipeline/test_unified_montage.py tests/tasks/test_phone_timed_cards_dispatch.py tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe",
       "xctests": [
         "KriaTests/NativeSplitScreenRowsTests/testSerialReorderMovesClipLocalLanesButKeepsSongAndSpanningOverlay",
         "KriaUITests/NativeEditorInspectorUITests/testReorderSheetAppliesTheWholeOrderInOneUndoStep",
         "KriaUITests/NativeEditorInspectorUITests/testReorderToolbarFitsAllFiveToolsInNarrowEditor",
         "KriaUITests/NativeEditorInspectorUITests/testStandalonePhotoHoldDragSaveAndReopen",
+        "KriaUITests/NativeEditorInspectorUITests/testCreatorPhotoSwitchesBetweenFullScreenAndOverlayWithUndoAndSave",
+        "KriaTests/NativePhotoPlacementTests/testInsertedTimeMovesWhatStartsAtOrAfterTheBoundaryAndExtendsWhatCrosses",
+        "KriaTests/NativePhotoPlacementTests/testCutToOverlayKeepsTheWindowAndLaneAfterTheCutFollowsTheRipple",
+        "KriaTests/NativePhotoPlacementTests/testCutToOverlayIsRefusedWhenThereIsNothingToLieOver",
+        "KriaTests/NativePhotoPlacementTests/testOverlayToCutLandsOnACutWithoutCuttingAndRipplesLanesAfterIt",
+        "KriaTests/NativePhotoPlacementTests/testOverlayToCutSplitsTheClipItStartsInsideAndNothingIsLost",
+        "KriaTests/NativePhotoPlacementTests/testOverlayToCutSnapsToACutRatherThanMakeASliver",
+        "KriaTests/NativePhotoPlacementTests/testCutToOverlayAndBackKeepsCutsOrderAndLanes",
         "KriaTests/NativeSplitGapTests/testStandalonePhotoHoldExtendsFromEitherEdgeWithoutChangingItsSource",
         "KriaTests/NativeEditorSessionTests/testAdmittedTimelinePhotoAppendsThreeSecondPlacementAndUndoRedo",
         "KriaTests/RenderedOriginalClockTests/testExtendedPhotoHoldReopensAndExportsEveryFrameBeforeVideo",
@@ -27,6 +35,7 @@
         "src/apps/api/app/services/phone_editor.py",
         "src/apps/api/app/services/kria_editor_ops.py",
         "src/apps/api/prompts/edit_copilot.txt",
+        "src/apps/api/tests/fixtures/request_following/threads/action_photo_placement.json",
         "src/apps/api/tests/routes/test_phone_guided_photo_order_commit.py",
         "src/apps/api/tests/services/test_photo_timeline_duration.py",
         "src/apps/ios/Kria/Core/NativeSplitTimelineRebase.swift",
@@ -59,7 +68,12 @@
         "src/apps/api/app/agents/editor_ops_v2/timed_overlays.py",
         "src/apps/api/prompts/edit_copilot_ops/timed_overlays.txt",
         "src/apps/api/app/kria/photo_placement.py",
-        "src/apps/api/tests/kria/test_photo_placement.py"
+        "src/apps/api/app/kria/photo_placement_ask.py",
+        "src/apps/api/tests/kria/test_photo_placement.py",
+        "src/apps/api/tests/kria/test_photo_per_photo_placement.py",
+        "src/apps/api/tests/kria/test_photo_placement_question.py",
+        "src/apps/api/tests/services/test_photo_placement_op.py",
+        "src/apps/api/tests/tasks/test_photo_placement_answer_dispatch.py"
       ]
     },
     {
@@ -802,6 +816,11 @@
       "api_tests": "tests/agents/test_n2_fullscreen_contract.py tests/kria/test_brief_marathon_receipts.py tests/pipeline/test_phone_narrated_fullscreen.py tests/routes/test_phone_narrated_editor_commit.py tests/services/test_n2_fullscreen_grounding.py tests/tasks/test_n2_fullscreen_dispatch.py",
       "paths": [
         "src/apps/api/app/kria/voiceover_scope.py",
+        "src/apps/api/app/kria/turn_visuals.py",
+        "src/apps/api/app/pipeline/speech_photo_seats.py",
+        "src/apps/api/tests/pipeline/test_speech_photo_seats.py",
+        "src/apps/api/tests/kria/test_phone_media_just_clips_consent.py",
+        "src/apps/api/tests/kria/test_selection_provenance.py",
         "src/apps/api/prompts/clip_intent_planner.txt",
         "src/apps/api/tests/fixtures/agent_evals/clip_intent_planner/",
         "src/apps/api/tests/fixtures/kri598_tigre_voiceover_turns.json",

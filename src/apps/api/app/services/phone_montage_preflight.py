@@ -87,7 +87,9 @@ def phone_montage_blockers(
             brief=brief,
             strategy=strategy,
             media_snapshot=media_snapshot,
-            visuals=lambda: _ready_visuals(db, item=item, user_id=creator_id, strategy=strategy),
+            visuals=lambda: _ready_visuals(
+                db, item=item, user_id=creator_id, strategy=strategy, brief=brief
+            ),
             client_protocol=client_protocol,
         )
     except UnsupportedPhonePlan as exc:
@@ -138,7 +140,7 @@ def readiness_plan_blockers(
     rendering in the wrong order.
     """
     from app.kria.brief_checks import _wants_whole_take, needs_creator_choice  # noqa: PLC0415
-    from app.kria.photo_placement import requirement_photo_placement  # noqa: PLC0415
+    from app.kria.photo_placement import is_photo_placement_requirement  # noqa: PLC0415
     from app.kria.speed_ask import asks_clip_speed  # noqa: PLC0415
     from app.services.order_mode import unstated_order_default_on  # noqa: PLC0415
 
@@ -151,7 +153,7 @@ def readiness_plan_blockers(
         if (
             asks_clip_speed(req)
             or _wants_whole_take(req)
-            or requirement_photo_placement(req) is not None
+            or is_photo_placement_requirement(req)
             or (orders and req.kind == "order")
         )
     }
@@ -201,7 +203,7 @@ def montage_blockers(
     # The worker only refuses a draft whose brief was bound at approval.
     if brief is None or not settings.brief_binding_for(creator_id):
         return None
-    from app.kria.photo_placement import requirement_photo_placement  # noqa: PLC0415
+    from app.kria.photo_placement import is_photo_placement_requirement  # noqa: PLC0415
     from app.kria.speed_ask import asks_clip_speed  # noqa: PLC0415
     from app.kria.text_shape_ask import CURVED, text_shape  # noqa: PLC0415
 
@@ -210,7 +212,7 @@ def montage_blockers(
         for req in brief.live()
         if req.kind in PREFLIGHT_KINDS
         or _wants_whole_take(req)
-        or requirement_photo_placement(req) is not None
+        or is_photo_placement_requirement(req)
     }
     # KRI-689: a clip-speed ask is settled by the same plan (which cuts, which rate, or why
     # not). Its receipt is returned whatever its status, so the draft says "Done: ... (clips 1
@@ -247,7 +249,7 @@ def montage_blockers(
     plan, aliases = planned
     record = plan.record()
     if plan.photo_placement == "overlay":
-        if problem := _photo_overlay_preflight_problem(plan, strategy or {}, media_snapshot):
+        if problem := _photo_overlay_preflight_problem(plan, strategy or {}, media_snapshot, brief):
             record["photo_placement_unavailable"] = problem
     # Review of #2129: the plan's FINAL cuts (after freezes, speeds and slides), so keep-whole
     # is judged on what plays.
@@ -265,25 +267,36 @@ def montage_blockers(
 
 
 def _photo_overlay_preflight_problem(
-    plan: Any, strategy: Mapping[str, Any], media_snapshot: Mapping[str, Any] | None
+    plan: Any,
+    strategy: Mapping[str, Any],
+    media_snapshot: Mapping[str, Any] | None,
+    brief: CreativeBrief | None,
 ) -> str | None:
     from app.agents._schemas.reaction_beats import TimedCard  # noqa: PLC0415
     from app.kria.photo_placement import schedule_photo_windows  # noqa: PLC0415
-    from app.pipeline.unified_montage import selected_visual_ids  # noqa: PLC0415
+    from app.kria.turn_visuals import PHOTO_KIND, turn_visuals  # noqa: PLC0415
     from app.services.editor_limits import FRAME_S  # noqa: PLC0415
     from app.services.phone_rollout import phone_timed_cards_supported  # noqa: PLC0415
 
     if not phone_timed_cards_supported():
         return "lane_unavailable"
-    selected = selected_visual_ids(strategy)
-    expected = {
-        str(row["media_id"])
-        for row in (media_snapshot or {}).get("visuals") or []
-        if isinstance(row, Mapping)
-        and row.get("kind") == "image"
-        and row.get("media_id")
-        and (selected is None or row["media_id"] in selected)
-    }
+    expected = set(
+        turn_visuals(
+            (
+                (str(row["media_id"]), PHOTO_KIND)
+                for row in (media_snapshot or {}).get("visuals") or []
+                if isinstance(row, Mapping)
+                and row.get("kind") == PHOTO_KIND
+                and row.get("media_id")
+            ),
+            strategy=strategy,
+            brief=brief,
+        )
+    )
+    from app.kria.photo_placement import overlay_photo_ids, resolve_photo_uses  # noqa: PLC0415
+
+    # Only the photos the creator placed on top are cards; the rest play as full-screen cuts.
+    expected = set(overlay_photo_ids(resolve_photo_uses(brief, sorted(expected))))
     planned = set(plan.photo_overlay_ids)
     if expected and planned != expected:
         return "photo_not_ready"
@@ -517,16 +530,17 @@ def with_blocker_receipts(
 
 
 def _ready_visuals(
-    db: Any, *, item: Any, user_id: object, strategy: Mapping[str, Any] | None
+    db: Any,
+    *,
+    item: Any,
+    user_id: object,
+    strategy: Mapping[str, Any] | None,
+    brief: CreativeBrief | None,
 ) -> list:
     """The ready Visuals approval would place: the worker's own rows, read-only."""
-    from app.pipeline.unified_montage import selected_visual_ids  # noqa: PLC0415
-    from app.tasks.generative_build import ready_visual_rows, unified_visual  # noqa: PLC0415
+    from app.tasks.generative_build import edit_visual_rows, unified_visual  # noqa: PLC0415
 
-    rows = ready_visual_rows(
-        db,
-        plan_item_id=item.id,
-        user_id=user_id,
-        selected=selected_visual_ids(dict(strategy or {})),
+    rows = edit_visual_rows(
+        db, plan_item_id=item.id, user_id=user_id, strategy=dict(strategy or {}), brief=brief
     )
     return [unified_visual(row) for row in rows]

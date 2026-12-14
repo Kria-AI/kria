@@ -46,9 +46,10 @@ from app.config import settings
 from app.kria.brief import CreativeBrief
 from app.kria.brief_checks import build_receipts, plan_facts_from_unified_montage
 from app.kria.narration_notes import speech_decides_order
+from app.kria.turn_visuals import turn_visuals
 from app.pipeline.guided_story import GuidedStoryExecutionPlan, compile_execution_plan
 from app.pipeline.phone_guided_plan import compile_phone_guided_plan
-from app.pipeline.unified_montage import brief_view, selected_visual_ids
+from app.pipeline.unified_montage import brief_view
 from app.services.creator_render_contract import read_render_contract
 from app.services.phone_sources import PhoneSourceBinding, PhoneVisualBinding
 from app.tasks.generative_build import (
@@ -113,10 +114,14 @@ def _bindings() -> tuple[PhoneSourceBinding, ...]:
 
 def _visual_rows(*, dated: bool = True) -> list[SimpleNamespace]:
     """The selected ready Visuals, as `_load_unified_montage_visuals` returns them."""
-    selected = selected_visual_ids(CANDIDATES["creator_strategy"])
+    kept = turn_visuals(
+        ((row["media_id"], row["kind"]) for row in MEDIA["visuals"]),
+        strategy=CANDIDATES["creator_strategy"],
+        brief=CreativeBrief.model_validate(ASSEMBLY["creator_brief_binding"]["brief"]),
+    )
     rows = []
     for row in MEDIA["visuals"]:
-        if selected is not None and row["media_id"] not in selected:
+        if row["media_id"] not in kept:
             continue
         row_id = uuid.UUID(row["media_id"].removeprefix("asset-"))
         rows.append(

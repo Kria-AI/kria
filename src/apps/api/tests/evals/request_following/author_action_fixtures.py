@@ -913,6 +913,72 @@ def _probe(group: str, op: dict[str, Any], **kwargs: Any) -> Scenario:
 # The ops of an `agent_ops` group that SCENARIOS (one plain request per group) does not exercise,
 # each on the phone snapshot it needs. test_editor_capability_parity runs SCENARIOS and these: every
 # op and named field the parity table claims must survive the real parser and compiler here.
+def _photo_on_main_track(variant: dict[str, Any]) -> None:
+    """Clip 2 is a still photo cut full screen between two videos, in a guided-native edit."""
+    slots = variant["user_timeline"]["slots"]
+    slots[1].update(media_kind="image", duration_s=2.0, source_duration_s=None, in_s=0.0)
+    variant["guided_draft_slots"] = copy.deepcopy(slots)
+
+
+def _guided_native_revision(_job: Any, variant: dict[str, Any]) -> dict[str, Any]:
+    """The guided revision the photo lane reads: one source and one segment per slot."""
+    from app.schemas.guided_edit_revision import normalize_guided_editor_revision  # noqa: PLC0415
+
+    rows = variant["guided_draft_slots"]
+    return normalize_guided_editor_revision(
+        {
+            "approval_proposal_version": 1,
+            "approval_media_digest": "a" * 64,
+            "revision_number": 1,
+            "base_generation": "gen-1",
+            "sources": [
+                {
+                    "media_id": row["media_id"],
+                    "gcs_path": row["source_gcs_path"],
+                    "generation": "1",
+                    "kind": row["media_kind"],
+                    "duration_s": row.get("source_duration_s") or 10.0,
+                }
+                for row in rows
+            ],
+            "segments": [
+                {
+                    "segment_id": f"s{index + 1}",
+                    "media_id": row["media_id"],
+                    "source_start_s": 0.0,
+                    "source_end_s": row["duration_s"],
+                    "duration_s": row["duration_s"],
+                }
+                for index, row in enumerate(rows)
+            ],
+        }
+    )
+
+
+def _photo_lane_open(job: Any, variant: dict[str, Any]) -> bool:
+    """`timed_overlay_repair_available` without the rollout flag the authoring run cannot read."""
+    from app.services import kria_editor_ops as editor  # noqa: PLC0415
+
+    return variant.get("render_destination") == "device" and editor._is_guided_native(job, variant)
+
+
+PHOTO_LANE_OPEN = {
+    "_guided_v2_revision": _guided_native_revision,
+    "timed_overlay_repair_available": _photo_lane_open,
+}
+
+SCENARIOS.append(
+    Scenario(
+        "photo_placement",
+        "Put the photo on top of the video instead of its own full-screen cut.",
+        [{"op": "set_photo_placement"}],
+        [{"op": "set_photo_placement", "placement": "overlay"}],
+        variant=_photo_on_main_track,
+        patches=PHOTO_LANE_OPEN,
+    )
+)
+
+
 def _first_clip_dimmed(variant: dict[str, Any]) -> None:
     variant["user_timeline"]["slots"][0]["dim"] = 0.5
 

@@ -370,6 +370,11 @@ enum CreationMediaRole: String, Codable, CaseIterable, Sendable {
     }
 }
 
+extension CreationVisual {
+    /// A photo the creator chose, as opposed to a picture Kria made for them.
+    var isChosenPhoto: Bool { kind == "image" && generatedScene != true && generationPrompt == nil }
+}
+
 struct CreationVisual: Codable, Sendable, Identifiable {
     var generationPrompt: String? = nil
     var generatedScene: Bool? = nil
@@ -678,6 +683,18 @@ enum ProjectUploadDestination: Equatable {
     static func sourcePurposes(media: [CreationAttachedMedia], records: [UploadRecoveryRecord], projectID: UUID) -> [String] {
         media.filter { $0.kind != "audio" }.map(\.uploadPurpose)
             + records.filter { $0.projectID == projectID && $0.role != .visual && $0.role != .voiceover && $0.role != .song }.map(\.purpose.rawValue)
+    }
+
+    /// A montage rendered on this iPhone takes photos with its videos: both pick in one sheet, and the photos land in
+    /// the plan item's pool. The sheet and the composer's + menu read this one rule so they never disagree.
+    static func allowsMontagePhotos(format: CreationFormat?, capabilities: CreationCapabilities?, capabilitiesLoaded: Bool, itemID: String?,
+                                    media: [CreationAttachedMedia], records: [UploadRecoveryRecord], projectID: UUID) -> Bool {
+        guard format == .montage, capabilities?.visualsEnabled == true, itemID != nil else { return false }
+        func destination(_ role: CreationMediaRole) -> Self {
+            resolve(capabilities: capabilities?.phoneRendering, creationMode: capabilities?.creationMode, capabilitiesLoaded: capabilitiesLoaded,
+                    sourcePurposes: sourcePurposes(media: media, records: records, projectID: projectID), role: role)
+        }
+        return destination(.clip) == .phone && destination(.visual).visualKinds?.contains(.image) == true
     }
 }
 

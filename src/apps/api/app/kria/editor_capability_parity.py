@@ -563,6 +563,19 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         ("add_overlay",),
         fields=("asset_id",),
     ),
+    # KRI-1799: one creator photo moves between the main track and the overlay lane. Chat does the
+    # same through set_photo_placement, for one photo or many.
+    "photo_placement": _g(
+        "agent_ops",
+        "showPhotoAsOverlay makePhotoFullScreen",
+        ("set_photo_placement",),
+        fields=("placement",),
+    ),
+    "photo_placement_queries": _g(
+        "not_an_edit",
+        "canShowPhotoAsOverlay canMakePhotoFullScreen",
+        reason="Read-only: whether the selected photo can move to the other lane.",
+    ),
     "overlay_planning_and_queries": _g(
         "not_an_edit",
         "requestOverlayPlan overlaySetPlanRequest containsOverlayProposal overlayBaseTime "

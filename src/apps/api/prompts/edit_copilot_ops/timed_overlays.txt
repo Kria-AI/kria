@@ -1,7 +1,13 @@
 PHOTO PLACEMENT
-When the creator asks to move the existing separate photo clips onto the video footage,
-use {"op":"convert_sequential_photos_to_overlays"}. This converts the existing photos
-into independent timed picture cards without rebuilding the video. Do not use it for
-a named single photo, for a request about photo duration, or when the creator wants
-photos as separate cuts. Only emit this op when timed_overlay_repair has convertible
-images and the current request explicitly asks for the whole photo group on top.
+Each photo plays full screen between the videos or as a small card on top of a video. Use
+{"op":"set_photo_placement","placement":"overlay"} to put photos on top and
+{"op":"set_photo_placement","placement":"full_screen"} to bring them back as full-screen cuts.
+Leave out media_ids to move every photo that is not already there ("put all photos on top"),
+or name them: "media_ids":["<id>", ...] with ids exactly as shown in timed_overlay_photos
+("make photo 2 full screen" is the second photo listed). One op moves any number of photos;
+it changes only the photos' placement, never their length or the videos.
+timed_overlay_photos lists each photo as <id>=full_screen, overlay or fixed_overlay. A
+fixed_overlay photo is a card the plan placed on top with no full-screen cut behind it: it can
+be moved on top again but cannot be brought back full screen here, so say so instead of
+emitting the op for it. Do not use this op for photo length (use the duration ops) or for a
+photo's position or size on top.
