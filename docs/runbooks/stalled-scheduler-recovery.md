@@ -86,10 +86,10 @@ two Beat schedulers would run every task twice (`fly.toml`).
 1. `/health/beat` returns `200` within about a minute of the restart.
 2. Uploaded phone exports finish within about two finalizer ticks (2–4 min). For
    a specific job, read its device record:
-   `python scripts/admin.py --prod GET jobs/<job-id>/debug`. In
-   `assembly_plan._device_render_v1.<variant>`, `status.phase` should be
-   `published` and `published_attempt` should be set. There should be one
-   "video ready" activity, never two.
+   `python scripts/admin.py --prod GET jobs/<job-id>/export-verification`. Each
+   variant's `phase` should be `published` and `published_attempt` should be set.
+   (`jobs/<job-id>/debug` hides the device record.) The creator should get one
+   "video ready" message, never two.
 3. A job whose phone never uploaded stays `syncing`. The phone resumes it the next
    time the creator opens the project. Only if the creator cannot, re-pin the
    **same** approved recipe:

@@ -80,18 +80,28 @@ start_light() {
   start light .venv/bin/celery -A app.worker worker --loglevel=info --concurrency=2 \
     -Q maintenance,agent-control -B -s "$OUT/celerybeat-schedule" -n light-rehearsal@%h
 }
+PASSED=false
 cleanup() {
   for name in api worker light; do stop "$name"; done
   redis-cli -n "$REDIS_DB" flushdb >/dev/null 2>&1
-  dropdb -h localhost --if-exists "$DB_NAME" >/dev/null 2>&1
+  if [ "$PASSED" = true ]; then
+    dropdb -h localhost --if-exists "$DB_NAME" >/dev/null 2>&1
+  else
+    echo "rehearse-beat-stall: kept database $DB_NAME for inspection (dropdb -h localhost $DB_NAME)" >&2
+  fi
 }
 trap cleanup EXIT
 
 now() { date -u +%FT%TZ; }
 event() { echo "$(now) $*" | tee -a "$OUT/timeline.txt"; }
 health() { curl -s -m 5 -w ' HTTP %{http_code}' "localhost:$PORT/health/beat"; }
-state() { (cd "$API" && "$PY" "$HELPER" state "$1" "$OUT/cases.json" 2>/dev/null | tail -1); }
-seed() { (cd "$API" && "$PY" "$HELPER" seed "$1" "$OUT/cases.json" 2>/dev/null | tail -1); }
+state() { (cd "$API" && "$PY" "$HELPER" state "$1" "$OUT/cases.json" 2>>"$OUT/helper.log" | tail -1); }
+seed() {
+  local out
+  out=$(cd "$API" && "$PY" "$HELPER" seed "$1" "$OUT/cases.json" 2>>"$OUT/helper.log" | tail -1)
+  [[ "$out" == "{"* ]] || die "seeding '$1' failed: see $OUT/helper.log"
+  echo "$out"
+}
 field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$1" "$2" 2>/dev/null; }
 # wait_until <timeout-s> <interval-s> <command...>: true once the command succeeds.
 wait_until() {
@@ -116,7 +126,8 @@ wait_until 180 3 healthy && ok=true || ok=false
 check beat_healthy_at_start "$ok" "$(health)"
 
 # ── 1. Clean run ────────────────────────────────────────────────────────────────
-event "SEED clean $(seed clean)"
+seeded=$(seed clean) || exit 2
+event "SEED clean $seeded"
 t0=$SECONDS
 wait_until 300 5 published clean && ok=true || ok=false
 check clean_export_published_by_server "$ok" "after $((SECONDS - t0)) s: $(state clean)"
@@ -126,7 +137,8 @@ BEAT=$(lsof -t "$OUT"/celerybeat-schedule* 2>/dev/null | sort -u | head -1)
 [ -n "$BEAT" ] || die "could not find the Beat child (no process holds the schedule file)"
 kill -STOP "$BEAT"
 event "STALL SIGSTOP Beat child $BEAT; light worker parent $(pid_of light) keeps running"
-event "SEED stalled $(seed stalled)"
+seeded=$(seed stalled) || exit 2
+event "SEED stalled $seeded"
 stale_polls=0 waited_while_stale=true parent_up=true
 deadline=$((SECONDS + STALE_MIN * 60 + 300))
 while [ "$SECONDS" -lt "$deadline" ]; do
@@ -174,5 +186,6 @@ print(json.dumps({"tested_head": head, "passed": all(c["passed"] for c in checks
 ' >"$OUT/report.json"
 python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["passed"] else 1)' "$OUT/report.json"
 status=$?
+[ "$status" = 0 ] && PASSED=true
 event "DONE $([ "$status" = 0 ] && echo 'all checks passed' || echo 'a check FAILED') — $OUT/report.json"
 exit "$status"

@@ -63,7 +63,22 @@ The `light` worker used the `fly.toml` command (`-Q maintenance,agent-control -B
 The seeded case is the KRI-1693 tests' own: the phone uploaded its export, then
 went quiet before `complete`.
 
-RESULTS_PLACEHOLDER
+Times are UTC, 2026-12-14. The stale threshold was the production value, 10 min.
+
+| Step | Hand-driven run | Script run (`61d4a57c3`, `report.json` 9/9 checks passed) |
+| --- | --- | --- |
+| Clean: quiet-phone export finished by the server sweep | 20:01:57 seeded → `published` 20:02:30, once | seeded 20:21:00 → `published` after 92 s, once |
+| Beat child frozen (SIGSTOP); `light` worker parent still running | 20:03:02 | 20:22:37 |
+| Second quiet-phone export seeded during the stall | 20:03:06; stayed `syncing` at every poll | 20:22:41; stayed `syncing` at every poll |
+| `/health/beat` first reported 503 `stale` | 20:14:00 (heartbeat age 654 s) | 20:32:55 (age 628 s) |
+| `light` worker killed and started again (= `fly machine restart`) | 20:15:18 | 20:33:35 |
+| `/health/beat` 200 again | after 36 s | after 37 s |
+| Waiting export `published` | after 133 s (first finalizer tick after Beat restarts) | after 96 s |
+| One more finalizer tick (2 min later) | both exports: 1 "video ready" activity, 1 attached upload, 1 server claim, `published_attempt` = the uploaded attempt | same, for both exports |
+
+The script's output stays local (`.dev/` is ignored): run
+`bash scripts/dev/rehearse-beat-stall.sh` to reproduce it. It exits non-zero if
+any check fails.
 
 ### What Part A shows and does not show
 
@@ -108,7 +123,7 @@ IDs (fields from `ios-device-only-runtime.md`):
 - UTC start and end;
 - build, device and iOS version;
 - the job, variant and attempt IDs from a read-only
-  `scripts/admin.py --prod GET jobs/<id>/debug`;
+  `scripts/admin.py --prod GET jobs/<id>/export-verification`;
 - the device record's phase transitions;
 - the number of attempts, `published_attempt`, and the count of "video ready"
   activities (must be 1);
