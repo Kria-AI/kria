@@ -172,6 +172,8 @@ exact frame.
 - A copy next to a downloaded clip whose file is deleted stays until the next launch sweep, the next copy written in
   that folder, or the system clearing the cache.
 - The settings are measured on a Mac simulator. A phone's decoder and encoder speeds differ.
+- Sign-out removes no copy. Each copy sits next to its clip (project media or a downloaded clip), which sign-out also
+  keeps, and goes when that clip goes. The posters from #2753 sit in one shared cache, so sign-out removes those.
 
 ## Phone check still owed (TestFlight after merge)
 

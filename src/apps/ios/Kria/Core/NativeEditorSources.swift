@@ -923,6 +923,7 @@ actor NativeEditorSourceResolver {
     /// starts a new document generation, finds them again. Off files them under the generation, as before.
     nonisolated let identityKeyed: Bool
     private let downloads: URLSession
+    private let posters: TimelinePosterCache
     private static func makeDownloads() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
@@ -941,9 +942,10 @@ actor NativeEditorSourceResolver {
     private var cached: [NativePreviewCacheKey: ResolvedEditorSource] = [:]
 
     init(project: ProjectDirectory, cacheDirectory: URL? = nil, jobID: UUID? = nil, identityKeyed: Bool = false,
-         downloads: URLSession? = nil) {
+         downloads: URLSession? = nil, posters: TimelinePosterCache = .shared) {
         self.project = project
         self.identityKeyed = identityKeyed
+        self.posters = posters
         self.downloads = downloads ?? Self.makeDownloads()
         diskCache = NativePreviewAssetCache(project: project, directory: cacheDirectory, jobID: jobID)
     }
@@ -1084,7 +1086,7 @@ actor NativeEditorSourceResolver {
         let scopedKey = NativePreviewCacheKey.scoped("\(generation):\(clip.clipIndex):\(source.mediaID)")
         let key = identityKeyed ? source.identity.map(NativePreviewCacheKey.identity) ?? scopedKey : scopedKey
         if !source.localRequired, let previous = cachedDownload(key: key, id: source.mediaID, clipIndex: clip.clipIndex) {
-            return Self.withScrubCopy(try await displaySized(decoderCompatible(previous), original: nil))
+            return Self.withScrubCopy(await withPoster(try await displaySized(decoderCompatible(previous), original: nil)))
         }
         var asset: MediaAsset
         let url: URL
@@ -1160,7 +1162,15 @@ actor NativeEditorSourceResolver {
         let resolved = ResolvedEditorSource(clipIndex: clip.clipIndex, mediaID: source.mediaID, asset: asset, url: url)
         if source.localRequired { cached[key] = resolved }
         else { rememberDownload(resolved, key: key) }
-        return Self.withScrubCopy(try await displaySized(decoderCompatible(resolved), original: source.original))
+        return Self.withScrubCopy(await withPoster(try await displaySized(decoderCompatible(resolved), original: source.original)))
+    }
+
+    /// KRI-1788: the timeline draws a clip's tiles only once its source is resolved, so a poster written here is there
+    /// on the first frame, also for a download that no import saw. One small first-frame decode on a clip's first open;
+    /// a check of the file's name after that (an imported original has its poster from the import).
+    private func withPoster(_ source: ResolvedEditorSource) async -> ResolvedEditorSource {
+        await posters.prepare(for: source.url)
+        return source
     }
 
     /// KRI-1788: a clip without a scrub copy (a server download, or imported before copies existed) gets one in the

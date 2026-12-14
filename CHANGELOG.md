@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.212.0] - 2026-12-14
+
+### Changed
+- KRI-1808 Allow verified support reviewers to watch retained creator outputs (#2757) <!-- release-pr: 2757 -->
+
+## [0.91.211.0] - 2026-12-14
+
+### Changed
+- feat(ios): show a poster on every timeline tile before any decode (KRI-1788) (#2753) <!-- release-pr: 2753 -->
+
+## [0.91.210.0] - 2026-12-14
+
+### Fixed
+- fix(kria): a chat colour replaces the paused background movie (KRI-1757) (#2687) <!-- release-pr: 2687 -->
+
 ## [0.91.209.0] - 2026-12-13
 
 ### Added
