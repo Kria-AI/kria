@@ -76,12 +76,21 @@ final class TimelinePosterCache: @unchecked Sendable {
               let image = await firstFrame(url) else { return }
         // The file changed while its frame decoded: that frame belongs to neither version.
         guard Self.stamp(url) == stamp else { return }
-        let writing = lock.withLock { () -> Task<Void, Never>? in
-            guard account == started else { return nil }
+        // Written here, on the caller's own task: the editor's resolver waits for this, and a write handed to another
+        // task waited for that task to be scheduled (seconds on a busy phone or CI simulator). It is registered under the
+        // lock after the account check, so `removeAll` waits for it or it never starts.
+        let (finished, finish) = AsyncStream<Never>.makeStream()
+        let id = UUID()
+        let registered = lock.withLock { () -> Bool in
+            guard account == started else { return false }
             holdLocked(url, Held(stamp: stamp, image: image))
-            return startWriteLocked(image, for: url, stamp: stamp)
+            writes[id] = Task { for await _ in finished {} }
+            return true
         }
-        await writing?.value
+        guard registered else { return }
+        if !FileManager.default.fileExists(atPath: path(url, stamp).path) { write(image, for: url, stamp: stamp) }
+        finish.finish()
+        lock.withLock { writes[id] = nil }
     }
 
     /// Which version of a file a decode is about to read, or nil when the file already has a poster held (nothing to
@@ -107,15 +116,13 @@ final class TimelinePosterCache: @unchecked Sendable {
 
     /// Started under the lock after the account was checked, so `removeAll` either waits for this write or it is never
     /// started; and its own removal from `writes` always runs after this insert.
-    @discardableResult
-    private func startWriteLocked(_ image: UIImage, for url: URL, stamp: Stamp) -> Task<Void, Never> {
+    private func startWriteLocked(_ image: UIImage, for url: URL, stamp: Stamp) {
         let id = UUID()
         let task = Task.detached(priority: .utility) { [self] in
             if !FileManager.default.fileExists(atPath: path(url, stamp).path) { write(image, for: url, stamp: stamp) }
             lock.withLock { writes[id] = nil }
         }
         writes[id] = task
-        return task
     }
 
     /// Drops the held poster of every file whose size or date changed since it was read, and returns those files.
