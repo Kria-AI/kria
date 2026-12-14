@@ -579,7 +579,14 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertTrue(element(app, "scene-state-0").label.contains("Added"), "the earlier scene stays")
         XCTAssertTrue(version(app, "[v1] [sent 1]").exists)
         shot(app, "kri1713-change-failed")
-        editScenePrompt(app)
+        // The editor reopens on the words the failed change tried (#2716), so they can be sent again without retyping.
+        change(app, "Edit prompt")
+        let field = textInput(app, "scene-change-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "Eleven dots move from a 4-4-2 to a 4-3-3. More contrast.",
+                       "the editor keeps the words the failed change tried")
+        XCTAssertTrue(app.buttons["scene-change-save"].isEnabled, "the tried words can be sent again as they are")
+        app.buttons["scene-change-save"].tap()
         XCTAssertTrue(version(app, "[v1] [sent 2]").waitForExistence(timeout: 40), "another change can start after a failed one")
     }
 
