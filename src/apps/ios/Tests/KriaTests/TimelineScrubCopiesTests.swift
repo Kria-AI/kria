@@ -8,13 +8,14 @@ import XCTest
 /// - Import time: writing copies slows the upload, or many clips encode at once.
 /// - Copy not ready: a drag waits for it, or shows nothing (the drag must use the original until it exists).
 /// - Media replaced in place: the old file's copy is shown for the new file.
-/// - Media removed: its copy stays on the phone.
+/// - Media removed: its copy stays on the phone, including when no other copy is ever written in its folder.
 /// - A clip that is not fully local (Photos/iCloud still downloading, a truncated file): the write fails half-way and
 ///   leaves a broken copy that is used.
 /// - The app is killed mid-write: a partial copy is used later, or stays on disk for good.
 /// - Low disk: copies are written when the phone is nearly full.
 /// - Copies inflate the creator's iCloud backup.
-/// - A copy's timing differs from its original, so a drag shows a neighbouring frame of the wrong clip.
+/// - A copy's timing differs from its original, so a drag shows a neighbouring frame of the wrong clip, including a clip
+///   whose first frame comes after an empty stretch (an initial empty edit).
 /// - An HDR clip (what an iPhone records by default) is copied with other colours, so a drag looks different from the
 ///   frame shown on release, which comes from the original.
 /// The drag side (copies used during a drag, the exact original frame on release, the 50 ms bar) is covered by
@@ -124,6 +125,83 @@ final class TimelineScrubCopiesTests: XCTestCase {
             XCTAssertLessThan(hdrDifference, 12, "At \(time) s the HDR copy's colours differ from its original's")
             XCTAssertLessThan(plainDifference, 12, "At \(time) s the SDR copy's colours differ from its original's")
         }
+    }
+
+    /// `source`'s video samples moved `offset` later, behind an empty edit.
+    private func startingLater(_ source: URL, by offset: Double, name: String) async throws -> URL {
+        let asset = AVURLAsset(url: source)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        let track = try XCTUnwrap(tracks.first)
+        let (formats, transform) = try await track.load(.formatDescriptions, .preferredTransform)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        reader.add(output)
+        let url = directory.appendingPathComponent(name)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: formats.first)
+        input.transform = transform
+        input.expectsMediaDataInRealTime = false
+        writer.add(input)
+        XCTAssertTrue(reader.startReading())
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        let shift = CMTime(seconds: offset, preferredTimescale: 600)
+        while let sample = output.copyNextSampleBuffer() {
+            var count: CMItemCount = 0
+            CMSampleBufferGetSampleTimingInfoArray(sample, entryCount: 0, arrayToFill: nil, entriesNeededOut: &count)
+            var timing = [CMSampleTimingInfo](repeating: CMSampleTimingInfo(), count: count)
+            CMSampleBufferGetSampleTimingInfoArray(sample, entryCount: count, arrayToFill: &timing, entriesNeededOut: &count)
+            for index in timing.indices {
+                timing[index].presentationTimeStamp = timing[index].presentationTimeStamp + shift
+                if timing[index].decodeTimeStamp.isValid { timing[index].decodeTimeStamp = timing[index].decodeTimeStamp + shift }
+            }
+            var moved: CMSampleBuffer?
+            CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: sample, sampleTimingEntryCount: count,
+                                                  sampleTimingArray: &timing, sampleBufferOut: &moved)
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertTrue(input.append(try XCTUnwrap(moved)))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed, "\(String(describing: writer.error))")
+        return url
+    }
+
+    func testACopyOfAClipWhoseFramesStartLateShowsTheSameFramesAtTheSameTimes() async throws {
+        let plain = try await video("plain.mp4", clip: 4, seconds: 2)
+        let original = try await startingLater(plain, by: 0.5, name: "late.mov")
+        let moved = try await identity(original, at: 0.6), source = try await identity(plain, at: 0.1)
+        // Within a frame (the edit's rounding); without the move it would be 15 frames off.
+        XCTAssertLessThanOrEqual(abs(moved.frame - source.frame), 1, "The fixture's frames must come 0.5 s later than its source's")
+
+        let copies = TimelineScrubCopies()
+        let made = await copies.prepare(for: original)
+        let copy = try XCTUnwrap(made)
+        for time in [0.6, 1.3, 2.4] {
+            let want = try await identity(original, at: time), got = try await identity(copy, at: time)
+            XCTAssertEqual(got.clip, want.clip)
+            XCTAssertEqual(got.frame, want.frame, "Frame at \(time) s: the copy must keep the original's timeline")
+        }
+    }
+
+    func testCopiesOfRemovedClipsGoAtTheLaunchSweepWithoutAnotherWrite() async throws {
+        let removed = try await video("removed.mp4", clip: 1)
+        let otherFolder = directory.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createDirectory(at: otherFolder, withIntermediateDirectories: true)
+        let kept = otherFolder.appendingPathComponent("kept.mp4")
+        try FileManager.default.copyItem(at: try await video("kept-source.mp4", clip: 2), to: kept)
+        let copies = TimelineScrubCopies()
+        let removedCopy = await copies.prepare(for: removed), keptCopy = await copies.prepare(for: kept)
+        XCTAssertNotNil(removedCopy)
+        let keptLocation = try XCTUnwrap(keptCopy)
+        // A write the app was killed during, in the removed clip's folder.
+        try Data(repeating: 1, count: 64).write(to: copiesFolder.appendingPathComponent(TimelineScrubCopies.partialPrefix + "killed.mp4"))
+        try FileManager.default.removeItem(at: removed)
+
+        await copies.sweepAll(under: [directory])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copiesFolder.path),
+                       "The removed clip's copy and the partial must go with no later write: \(names())")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: keptLocation.path), "A copy whose clip is still there stays")
     }
 
     func testAFileReplacedInPlaceNeverFindsItsOldCopy() async throws {

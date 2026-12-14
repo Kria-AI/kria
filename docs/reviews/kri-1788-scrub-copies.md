@@ -24,8 +24,13 @@ clip, written when the clip is imported.
   - Every write sweeps two kinds of copy from the folder:
     - copies whose clip is gone or changed;
     - partial files no write is still making.
+  - At each launch, a background sweep runs the same cleanup over every copies folder under the projects folder and
+    the caches. So a clip deleted with no later copy in its folder (retention, library removal, a download-cache
+    eviction) loses its copy too, as does a partial left by a killed write.
+  - Copies start at time zero, so every frame keeps its original's time even when the clip's frames start late.
   - No copy is written below 2 GB of free space.
   - `copy(for:)` is two file checks, safe from the main thread.
+- `KriaApp.swift`: starts the launch sweep in a detached background task.
 - `BackgroundUploads.swift`: after import keeps a clip's original (`SourceAssetStore.bind`, both paths), the copy is
   queued in a detached utility task, off the upload path.
 - `NativeEditorSources.swift`: when the editor resolves a clip without a copy, the copy is queued in the background.
@@ -52,15 +57,26 @@ clip, written when the clip is imported.
 `TimelineScrubCopiesTests` (one test each unless noted):
 
 - Storage: a copy is a large share of its original, or copies pile up after their media is gone. Covered by the size
-  bound, the removed-file test and the replaced-file test.
+  bound, the removed-file test, the replaced-file test and the launch-sweep test (below).
 - Import time: many clips encode at once. Writes are serialized.
 - A copy's timing differs from its original, so a drag shows a neighbouring frame. Frame identity is checked at four
-  times; the duration matches.
+  times; the duration matches. A clip whose frames start 0.5 s late, behind an empty edit, is checked at three times.
 - Media replaced in place: the old file's copy is shown for the new file.
-- Media removed: its copy stays on the phone.
+- Media removed: its copy stays on the phone, including when no other copy is ever written in its folder.
 - A clip that is not fully local (still downloading, truncated) or is not a video: the write fails half-way and leaves
   a broken copy that is used.
 - The app is killed mid-write: a partial copy is used later, or stays on disk.
+
+Self-review (`/code-review`, 14 December) added two cases, each with a test written first:
+- A removed clip's copy, and a partial from a killed write, went only when another copy was later written in the same
+  folder. `testCopiesOfRemovedClipsGoAtTheLaunchSweepWithoutAnotherWrite` failed before the launch sweep (both files
+  still there) and passes with it.
+- The writer started each copy at its track's start time, which would move every frame earlier for a track starting
+  after zero. This could not be reproduced here: a clip whose frames start 0.5 s late, behind an empty edit, still
+  reports a track starting at zero. `testACopyOfAClipWhoseFramesStartLateShowsTheSameFramesAtTheSameTimes` passes both
+  before and after. Copies now start at zero, which leaves every frame at its own time in all cases.
+- Also from the review: when copies arrive mid-drag, renders still running on the originals are cancelled, so the
+  copies' frames are not queued behind them.
 - Low disk: copies are written when the phone is nearly full.
 - Copies go into the creator's iCloud backup.
 - An HDR clip (an iPhone's default recording) is copied with other colours, so a drag looks different from the frame
@@ -108,6 +124,9 @@ run has a plain pass and a pass with thumbnails loading (`1214-scrub-old-vs-new.
 | Release to the exact frame | 50–65 ms | 50–56 ms |
 | Gate | failed all 3 (flick in every pass; turns in 2 runs) | passed all 3 |
 
+After the self-review fixes, one more new run passed too: whole drag 19 ms, flick 23 / 30 ms, turns 19 ms, release
+50 ms, difference from the original 0.00 (`new-r4-review`).
+
 ## Release settles to the exact original frame
 
 In every run, the still shown after release differs from a fresh render of the same frame from the original composition
@@ -130,8 +149,8 @@ exact frame.
 - The drag composition holds a second copy of the preview's text and overlay layers while the editor is open.
 - A clip imported before this change, or downloaded from the server, gets its copy in the background after the editor
   first resolves it. Its first drags read the original.
-- A copy next to a downloaded clip in a cache or temporary folder is removed when another copy is written in that
-  folder, or by the system with the cache.
+- A copy next to a downloaded clip whose file is deleted stays until the next launch sweep, the next copy written in
+  that folder, or the system clearing the cache.
 - The settings are measured on a Mac simulator. A phone's decoder and encoder speeds differ.
 
 ## Phone check still owed (TestFlight after merge)

@@ -134,6 +134,8 @@ import UserNotifications
         UNUserNotificationCenter.current().delegate = self
         // Exports that finished uploading while Kria was not running report here.
         DeviceExportBackgroundUploads.shared.reconnect()
+        // KRI-1788: scrub copies of clips deleted since the last launch.
+        Task.detached(priority: .background) { await TimelineScrubCopies.shared.sweepAll(under: TimelineScrubCopies.sweepRoots) }
         return true
     }
 

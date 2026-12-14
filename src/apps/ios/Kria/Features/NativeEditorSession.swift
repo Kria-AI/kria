@@ -6453,10 +6453,10 @@ enum EditorOpenIntent { case warm, open }
             scrubFingerSince = now
         }
         if scrubLaneGenerators.isEmpty {
+            let source = scrubSource(item, composition)
             scrubLaneGenerators = (0..<Self.scrubLaneCount).map { _ in
-                Self.scrubGenerator(asset: scrubSource(item, composition).asset, composition: scrubSource(item, composition).composition,
-                                    longSide: Self.scrubLaneSize.long,
-                                    shortSide: Self.scrubLaneSize.short)
+                Self.scrubGenerator(asset: source.asset, composition: source.composition,
+                                    longSide: Self.scrubLaneSize.long, shortSide: Self.scrubLaneSize.short)
             }
         }
         showNearestScrubStill()
@@ -6518,6 +6518,9 @@ enum EditorOpenIntent { case warm, open }
             guard self.scrubFrameComposition === composition, !self.scrubLaneGenerators.isEmpty,
                   let item = self.scrubFramePlayerItem else { return }
             let source = self.scrubSource(item, composition)
+            // Renders still running on the originals would delay the copies' first frames.
+            for lane in self.scrubLanes.values { lane.task.cancel() }
+            self.scrubLanes = [:]
             self.scrubLaneGenerators = self.scrubLaneGenerators.map { _ in
                 Self.scrubGenerator(asset: source.asset, composition: source.composition,
                                     longSide: Self.scrubLaneSize.long, shortSide: Self.scrubLaneSize.short)

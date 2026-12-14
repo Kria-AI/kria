@@ -57,7 +57,9 @@ enum TimelineScrubCopyWriter {
             writer.cancelWriting()
             throw writer.error ?? reader.error ?? CocoaError(.fileWriteUnknown)
         }
-        writer.startSession(atSourceTime: duration.start)
+        // At zero, so each sample keeps its own time: a session started at the track's start would move every frame
+        // of a clip whose track starts after zero (an initial empty edit) that much earlier.
+        writer.startSession(atSourceTime: .zero)
         let pump = Pump(reader: reader, output: output, input: input)
         let finishedReading = await withTaskCancellationHandler {
             await pump.run()
@@ -206,6 +208,27 @@ actor TimelineScrubCopies {
         }
         if ((try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []).isEmpty { try? fileManager.removeItem(at: folder) }
     }
+
+    /// Sweeps every copies folder under `roots`, once per launch: copies of clips removed or changed since, and
+    /// partials of a write the app was killed during, go even when no other copy is written in their folder.
+    func sweepAll(under roots: [URL]) {
+        let fileManager = FileManager.default
+        for root in roots {
+            guard let items = fileManager.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey]) else { continue }
+            for case let url as URL in items where url.lastPathComponent == Self.folderName {
+                items.skipDescendants()
+                sweep(url)
+            }
+        }
+    }
+
+    /// Where copies are written: next to project media and next to downloaded clips.
+    nonisolated static var sweepRoots: [URL] {
+        let fileManager = FileManager.default
+        return [fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appending(path: "KriaProjects", directoryHint: .isDirectory),
+                fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first].compactMap { $0 }
+    }
+
 
     /// `<folder>/.scrub-copies/<name>~<size>~<modified ms>.mp4`, or nil when the clip cannot be read.
     nonisolated static func location(for original: URL) -> URL? {
