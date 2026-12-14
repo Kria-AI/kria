@@ -7,3 +7,5 @@ postgresql://u:p@db.internal:5432
 # Synthetic database URLs in the qualification harness tests: fixed dummy "u:p" credentials used only to prove the harness refuses non-local or malformed targets; no real credential.
 postgresql://u:p@localhost
 postgresql://u:p@/ledger
+# Synthetic unreachable database URL in tests/integration/test_creator_attempts_report_cli.py: dummy "nobody:pw" on port 1 proves the report writes nothing and never echoes the password; no real credential.
+postgresql://nobody:pw@127.0.0.1:1
