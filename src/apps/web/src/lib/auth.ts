@@ -118,7 +118,13 @@ export const authOptions: NextAuthOptions = {
       return true;
     },
 
-    async jwt({ token, user }) {
+    async jwt({ token, user, account, profile }) {
+      if (account) {
+        token.verifiedGoogle =
+          account.provider === "google" &&
+          (profile as { email_verified?: boolean } | undefined)?.email_verified === true &&
+          !!profile?.email && profile.email === token.email;
+      }
       // On initial sign-in `user` is populated; persist dbId into the token.
       if (user && (user as unknown as Record<string, unknown>).dbId) {
         token.userId = (user as unknown as Record<string, unknown>).dbId as string;

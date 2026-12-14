@@ -69,6 +69,7 @@ from app.routes import (
     scene_sets,
     slide_post_ai_requests,
     sound_effects,
+    support_output,
     template_jobs,
     templates,
     thought_summaries,
@@ -396,6 +397,7 @@ app.include_router(
     admin_request_following.report_router, prefix="/request-following-report", tags=["reports"]
 )
 app.include_router(admin_agents.router, prefix="/admin/agents", tags=["admin-agents"])
+app.include_router(support_output.router, prefix="/admin/jobs", tags=["admin-jobs"])
 app.include_router(admin_jobs.router, prefix="/admin/jobs", tags=["admin-jobs"])
 app.include_router(admin_kria.router, prefix="/admin/kria", tags=["admin-kria"])
 app.include_router(
