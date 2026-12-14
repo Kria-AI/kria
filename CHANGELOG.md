@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.210.0] - 2026-12-14
+
+### Fixed
+- fix(kria): a chat colour replaces the paused background movie (KRI-1757) (#2687) <!-- release-pr: 2687 -->
+
 ## [0.91.209.0] - 2026-12-13
 
 ### Added
