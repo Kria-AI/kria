@@ -5,10 +5,10 @@ Finds the creators whose video failed, was refused or never got made, including 
 never reported it, so each person can be matched to a blocker and a proof before anyone is
 invited back. Model cost: zero. Writes nothing to the database.
 
-    src/apps/api/.venv/bin/python scripts/creator-attempts-report.py --out-dir ~/kria-private/r
+    src/apps/api/.venv/bin/python scripts/kria/creator-attempts-report.py --out-dir ~/kria-private/r
     # production, through `fly proxy 15432:5432 -a nova-db`
     # (steps: docs/runbooks/creator-attempts-report.md):
-    DATABASE_URL=... src/apps/api/.venv/bin/python scripts/creator-attempts-report.py \
+    DATABASE_URL=... src/apps/api/.venv/bin/python scripts/kria/creator-attempts-report.py \
         --out-dir ~/kria-private/kri-1800 --allow-prod
 
 Output, all mode 600 in a folder outside any git checkout:
@@ -44,7 +44,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src/apps/api"))
 
 from app.config import settings  # noqa: E402

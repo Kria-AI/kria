@@ -1,6 +1,6 @@
 # Creator attempts report (KRI-1800)
 
-`scripts/creator-attempts-report.py` lists every signed-up creator and each creation attempt
+`scripts/kria/creator-attempts-report.py` lists every signed-up creator and each creation attempt
 from stored records, read-only. It finds people whose video failed, was refused or never got
 made, including those who never reported it, so each person can be matched to a blocker and
 the proof needed before they are invited back (project "Win back blocked creators").
@@ -32,7 +32,7 @@ plants a marker sentence in every free-text field and fails if it reaches any ou
 Local (any developer database):
 
 ```bash
-src/apps/api/.venv/bin/python scripts/creator-attempts-report.py --out-dir ~/kria-private/kri-1800
+src/apps/api/.venv/bin/python scripts/kria/creator-attempts-report.py --out-dir ~/kria-private/kri-1800
 ```
 
 Production needs an explicit go-ahead from Yasin for each run:
@@ -40,7 +40,7 @@ Production needs an explicit go-ahead from Yasin for each run:
 1. `fly proxy 15432:5432 -a nova-db` in its own terminal (see
    [export-template-text-snapshots.md](export-template-text-snapshots.md) for the URL).
 2. From the repo root, with `DATABASE_URL` pointing at `localhost:15432`:
-   `src/apps/api/.venv/bin/python scripts/creator-attempts-report.py --out-dir ~/kria-private/kri-1800 --allow-prod`
+   `src/apps/api/.venv/bin/python scripts/kria/creator-attempts-report.py --out-dir ~/kria-private/kri-1800 --allow-prod`
 
 Guards: a database that is not `localhost:5432` is refused without `--allow-prod` (the prod
 proxy is localhost on another port); a folder inside a git checkout is refused; an unreachable

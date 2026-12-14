@@ -1,4 +1,4 @@
-"""Seeded real-Postgres journey for scripts/creator-attempts-report.py (KRI-1800).
+"""Seeded real-Postgres journey for scripts/kria/creator-attempts-report.py (KRI-1800).
 
 The report decides which creators Yasin and Emir invite back, so a creator it drops or
 mislabels is a person invited into the same broken path, or never asked at all.
@@ -66,7 +66,7 @@ from app.models import (
 )
 from app.services.creation_health import creation_health
 
-SCRIPT = Path(__file__).resolve().parents[5] / "scripts" / "creator-attempts-report.py"
+SCRIPT = Path(__file__).resolve().parents[5] / "scripts" / "kria" / "creator-attempts-report.py"
 SECRET = "SECRETCHATWORDXYZ"
 NOW = datetime.now(UTC).replace(microsecond=0)
 
@@ -566,8 +566,8 @@ def test_unreachable_database_leaves_no_files(tmp_path):
         "--out-dir",
         str(out),
         "--allow-prod",
-        db_url="postgresql://nobody:pw@127.0.0.1:1/none",
+        db_url="postgresql://postgres:postgres@127.0.0.1:1/none",
     )
     assert done.returncode == 1
-    assert "pw" not in done.stderr
+    assert "postgres:postgres" not in done.stderr and "127.0.0.1" not in done.stderr
     assert not any(p.suffix in {".csv", ".json"} for p in out.glob("*")) if out.exists() else True
