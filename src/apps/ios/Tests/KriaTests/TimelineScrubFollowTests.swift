@@ -62,8 +62,10 @@ final class TimelineScrubFollowTests: XCTestCase {
         // What import does for each clip (`TimelineScrubCopies`), measured for its cost and size.
         let copyBegan = ContinuousClock.now
         var copyBytes = 0
+        // A store of its own: the shared one may still be copying other tests' clips.
+        let copies = TimelineScrubCopies()
         for url in urls {
-            let made = await TimelineScrubCopies.shared.prepare(for: url)
+            let made = try await bounded("the scrub copy of \(url.lastPathComponent)") { await copies.prepare(for: url) }
             let copy = try XCTUnwrap(made, "A scrub copy of \(url.lastPathComponent)")
             copyBytes += try XCTUnwrap(copy.resourceValues(forKeys: [.fileSizeKey]).fileSize)
         }
@@ -415,10 +417,13 @@ final class TimelineScrubFollowTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         var urls: [URL] = []
+        let copies = TimelineScrubCopies()
         for index in 0..<2 {
             let url = directory.appendingPathComponent("talk-\(index).mov")
-            try await TimelineBenchmarkMedia.writeVideoWithSound(to: url, clip: index, spec: spec)
-            let made = await TimelineScrubCopies.shared.prepare(for: url)
+            try await bounded("the clip with sound \(index)") { [spec] in
+                try await TimelineBenchmarkMedia.writeVideoWithSound(to: url, clip: index, spec: spec)
+            }
+            let made = try await bounded("the scrub copy of \(url.lastPathComponent)") { await copies.prepare(for: url) }
             XCTAssertNotNil(made, "A scrub copy of \(url.lastPathComponent)")
             urls.append(url)
         }
@@ -426,9 +431,37 @@ final class TimelineScrubFollowTests: XCTestCase {
         let speech: JSONValue = .object(["id": .string("speech-1"), "source_clip_index": .number(0),
             "source_start_s": .number(0.2), "source_end_s": .number(1.2), "start_s": .number(slot + 0.2)])
         // `Rig.make` fails unless drags read the copies' composition.
-        let rig = try await Rig.make(urls: urls, slot: slot, clipAudio: [speech])
+        let rig = try await bounded("the editor over the copies") { [urls] in
+            try await Rig.make(urls: urls, slot: slot, clipAudio: [speech])
+        }
         XCTAssertTrue(rig.preview.exportSnapshot().recipe.tracks.contains { $0.kind == .audio && $0.clips.contains { $0.sourceAssetID == "source-0" } },
                       "The edit must play clip 0's speech from its own file")
+    }
+
+    /// Runs `step`, failing the test after `seconds` instead of holding up the whole suite when the step never ends
+    /// (KRI-1788 CI, 14 December: this test waited 90 minutes for a copy and the job was cancelled with no result).
+    private func bounded<T: Sendable>(_ name: String, seconds: TimeInterval = 180,
+                                      _ step: @escaping @Sendable () async throws -> T) async throws -> T {
+        let outcome = Outcome<T>()
+        let ended = expectation(description: "\(name) ended")
+        Task.detached {
+            do { await outcome.set(.success(try await step())) } catch { await outcome.set(.failure(error)) }
+            ended.fulfill()
+        }
+        await fulfillment(of: [ended], timeout: seconds)
+        guard let result = await outcome.value else { throw StepTimedOut(step: name, seconds: seconds) }
+        return try result.get()
+    }
+
+    private actor Outcome<T: Sendable> {
+        var value: Result<T, Error>?
+        func set(_ result: Result<T, Error>) { value = result }
+    }
+
+    private struct StepTimedOut: Error, CustomStringConvertible {
+        let step: String
+        let seconds: TimeInterval
+        var description: String { "\(step) did not finish within \(Int(seconds)) s" }
     }
 
     @MainActor

@@ -85,6 +85,26 @@ Self-review (`/code-review`, 14 December) added two cases, each with a test writ
   explicitly gives the same (the encoder converts). A copy whose colour tag is wrong differs by 38–40
   (`1214-scrub-hdr-colour.txt`).
 
+A copy write that can never finish (KRI-1788 CI, 14 December). The first CI run that got a Mac stopped in
+`testDragsReadTheCopiesWhenAClipsSpeechAlsoPlaysOverAnotherClip` for 90 minutes until the job's 2.5-hour limit.
+The same test passes here in about a second, also after the whole unit suite (1,300 tests, about 350 copies queued by
+other tests, all finished; the log lines used for this were removed). What CI does show: the copy tests that use a
+store of their own passed, and the first test to use the shared store (behind every copy other tests had queued) never
+finished. Cases, written down before the change:
+- The writer fails or is cancelled part-way (an encoder error, for example). The copy waited for a call that never
+  comes again: `requestMediaDataWhenReady` does not call its block after the writer stops. Every later copy, in the
+  app and in the tests, then waits behind it. `testAWriteWhoseWriterStopsPartWayEndsWithNoCopyAndTheNextCopyIsStillWritten`
+  stops the writer from another thread after ten frames: before the change it did not end within 30 s
+  (`1214-scrub-stopped-writer.txt`); with it, it ends with no copy and the next copy is written. The copy now checks
+  the writer itself between frames instead of waiting to be called.
+- The writer neither fails nor takes frames. A write with no frame taken for 20 s ends with no copy. Not reproduced.
+- The clip's folder, or the copies folder, is deleted while a copy is written (a project deleted mid-import, a test's
+  clean-up). Two tests delete each part-way: both ended with no copy and with the next copy written, before and after
+  the change. Neither caused the CI stop.
+- A drag test waits behind other tests' copies, or stops the suite when a step never ends. The drag tests now use a
+  store of their own, and each slow step (making a clip with sound, its copy, the editor over the copies) fails the
+  test after 3 minutes, naming the step, instead of holding up the job.
+
 `TimelineScrubFollowTests` (drag side):
 
 - A copy not ready: drags wait or show nothing. The originals are used until the composition over the copies exists.

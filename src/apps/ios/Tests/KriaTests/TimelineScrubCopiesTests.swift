@@ -13,6 +13,10 @@ import XCTest
 ///   leaves a broken copy that is used.
 /// - The app is killed mid-write: a partial copy is used later, or stays on disk for good.
 /// - Low disk: copies are written when the phone is nearly full.
+/// - A write that cannot finish: the clip's folder or the copy's folder is deleted while it is written (a project deleted
+///   mid-import, a test's clean-up), the writer fails or stops after taking frames, or the write is cancelled. It must
+///   end with no copy instead of waiting for good, since every later copy queues behind it (KRI-1788 CI, 14 December:
+///   a drag test waited 90 minutes for its copy).
 /// - Copies inflate the creator's iCloud backup.
 /// - A copy's timing differs from its original, so a drag shows a neighbouring frame of the wrong clip, including a clip
 ///   whose first frame comes after an empty stretch (an initial empty edit).
@@ -276,6 +280,87 @@ final class TimelineScrubCopiesTests: XCTestCase {
         XCTAssertTrue(names().isEmpty, "\(names())")
     }
 
+    /// Starts `prepare` for each URL in turn and waits up to `timeout` for all of them; a write that never ends fails
+    /// the test here instead of hanging the suite.
+    private func prepared(_ urls: [URL], by copies: TimelineScrubCopies, within timeout: TimeInterval,
+                          whileWriting: (() throws -> Void)? = nil) async throws -> [URL?] {
+        let results = Results()
+        var finished: [XCTestExpectation] = []
+        for (index, url) in urls.enumerated() {
+            let done = expectation(description: "copy of \(url.lastPathComponent) ended")
+            finished.append(done)
+            Task.detached { await results.set(index, await copies.prepare(for: url)); done.fulfill() }
+            if index == 0, let whileWriting {
+                let deadline = Date().addingTimeInterval(30)
+                while !names().contains(where: { $0.hasPrefix(TimelineScrubCopies.partialPrefix) }), Date() < deadline {
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+                XCTAssertTrue(names().contains { $0.hasPrefix(TimelineScrubCopies.partialPrefix) }, "The first copy must be mid-write")
+                try whileWriting()
+            }
+        }
+        await fulfillment(of: finished, timeout: timeout)
+        return await (0..<urls.count).asyncMap { await results.get($0) }
+    }
+
+    private actor Results {
+        private var values: [Int: URL?] = [:]
+        func set(_ index: Int, _ value: URL?) { values[index] = value }
+        func get(_ index: Int) -> URL? { values[index] ?? nil }
+    }
+
+    func testACopyWhoseClipsFolderGoesMidWriteEndsAndTheNextCopyIsStillWritten() async throws {
+        let long = try await video("long.mp4", clip: 1, seconds: 6)
+        let elsewhere = FileManager.default.temporaryDirectory.appendingPathComponent("kri1788-next-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: elsewhere) }
+        var spec = TimelineBenchmarkMedia.Spec.current
+        spec.seconds = 2
+        let next = elsewhere.appendingPathComponent("next.mp4")
+        try await TimelineBenchmarkMedia.writeVideo(to: next, clip: 2, spec: spec)
+        let copies = TimelineScrubCopies()
+        let made = try await prepared([long, next], by: copies, within: 60) {
+            try FileManager.default.removeItem(at: self.directory)
+        }
+        XCTAssertNil(made[0], "A clip deleted mid-write has no copy")
+        XCTAssertNotNil(made[1], "The copy queued behind it must still be written")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "Nothing may be recreated for a deleted clip")
+    }
+
+    func testACopyWhoseCopiesFolderGoesMidWriteEndsAndTheClipCanBeCopiedAgain() async throws {
+        let long = try await video("long.mp4", clip: 1, seconds: 6)
+        let copies = TimelineScrubCopies()
+        let made = try await prepared([long], by: copies, within: 60) {
+            try FileManager.default.removeItem(at: self.copiesFolder)
+        }
+        XCTAssertNil(made[0], "A copy whose folder went mid-write is not kept")
+        XCTAssertNil(TimelineScrubCopies.copy(for: long))
+        let again = try await prepared([long], by: copies, within: 60)
+        XCTAssertNotNil(again[0], "The clip must get its copy on the next try")
+    }
+
+    func testAWriteWhoseWriterStopsPartWayEndsWithNoCopyAndTheNextCopyIsStillWritten() async throws {
+        let original = try await video("clip.mp4", clip: 1, seconds: 4)
+        let partial = directory.appendingPathComponent(TimelineScrubCopies.partialPrefix + "stopped.mp4")
+        let ended = expectation(description: "the stopped write ended")
+        let outcome = Results()
+        Task.detached {
+            do {
+                try await TimelineScrubCopyWriter.writeForTesting(from: original, to: partial, stopsWriterAfter: 10)
+                await outcome.set(0, partial)
+            } catch {
+                await outcome.set(0, nil)
+            }
+            ended.fulfill()
+        }
+        await fulfillment(of: [ended], timeout: 30)
+        let wrote = await outcome.get(0)
+        XCTAssertNil(wrote, "A write whose writer stopped must fail, not produce a copy")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path), "Nothing may be left behind")
+        let next = try await prepared([original], by: TimelineScrubCopies(), within: 60)
+        XCTAssertNotNil(next[0], "The clip must still get its copy afterwards")
+    }
+
     func testCopiesAreWrittenOneAtATime() async throws {
         var urls: [URL] = []
         for index in 0..<3 { urls.append(try await video("clip-\(index).mp4", clip: index)) }
@@ -287,5 +372,13 @@ final class TimelineScrubCopiesTests: XCTestCase {
         XCTAssertEqual(made.compactMap { $0 }.count, 3)
         let most = await copies.mostWritingAtOnce
         XCTAssertEqual(most, 1, "An import of many clips must not encode them all at once")
+    }
+}
+
+private extension Sequence {
+    func asyncMap<T>(_ transform: (Element) async -> T) async -> [T] {
+        var values: [T] = []
+        for element in self { values.append(await transform(element)) }
+        return values
     }
 }

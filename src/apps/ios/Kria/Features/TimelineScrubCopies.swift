@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import os
 
 /// KRI-1788: a small copy of a source clip in which every frame decodes on its own, for a drag's preview.
 ///
@@ -18,6 +19,17 @@ enum TimelineScrubCopyWriter {
     /// Writes the copy of `source` to `destination`, which must not exist. Throws on any failure and leaves nothing at
     /// `destination` (the caller writes to a temporary name and renames it once complete).
     static func write(from source: URL, to destination: URL) async throws {
+        try await write(from: source, to: destination, stopsWriterAfter: nil)
+    }
+
+    #if DEBUG
+    /// Tests: the writer is cancelled from another thread once `frames` frames are in, as when it fails part-way.
+    static func writeForTesting(from source: URL, to destination: URL, stopsWriterAfter frames: Int) async throws {
+        try await write(from: source, to: destination, stopsWriterAfter: frames)
+    }
+    #endif
+
+    private static func write(from source: URL, to destination: URL, stopsWriterAfter frames: Int?) async throws {
         let asset = AVURLAsset(url: source)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw CocoaError(.fileReadCorruptFile) }
         let (natural, transform, duration) = try await track.load(.naturalSize, .preferredTransform, .timeRange)
@@ -60,14 +72,14 @@ enum TimelineScrubCopyWriter {
         // At zero, so each sample keeps its own time: a session started at the track's start would move every frame
         // of a clip whose track starts after zero (an initial empty edit) that much earlier.
         writer.startSession(atSourceTime: .zero)
-        let pump = Pump(reader: reader, output: output, input: input)
+        let pump = Pump(reader: reader, output: output, writer: writer, input: input, stopsWriterAfter: frames)
         let finishedReading = await withTaskCancellationHandler {
             await pump.run()
         } onCancel: {
             pump.cancel()
         }
         guard finishedReading, !Task.isCancelled else {
-            writer.cancelWriting()
+            if writer.status == .writing { writer.cancelWriting() }
             try? FileManager.default.removeItem(at: destination)
             if Task.isCancelled { throw CancellationError() }
             throw reader.error ?? writer.error ?? CocoaError(.fileReadCorruptFile)
@@ -83,41 +95,76 @@ enum TimelineScrubCopyWriter {
 }
 
 /// Moves decoded frames from the reader into the writer on one serial queue, the only place either is touched while
-/// the copy is written.
+/// the copy is written. It checks the writer itself rather than waiting on `requestMediaDataWhenReady`, whose block
+/// is not called again once the writer fails or is cancelled part-way: such a write, or one that stops taking frames,
+/// ends with no copy instead of waiting for good with every later copy queued behind it (KRI-1788 CI, 14 December).
 private final class Pump: @unchecked Sendable {
+    /// A write that takes no frame for this long has stopped.
+    static let stallLimit: Duration = .seconds(20)
+
     private let reader: AVAssetReader
     private let output: AVAssetReaderTrackOutput
+    private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
+    private let stopsWriterAfter: Int?
     private let queue = DispatchQueue(label: "kria.scrub-copy", qos: .utility)
+    private let cancelled = OSAllocatedUnfairLock(initialState: false)
 
-    init(reader: AVAssetReader, output: AVAssetReaderTrackOutput, input: AVAssetWriterInput) {
+    init(reader: AVAssetReader, output: AVAssetReaderTrackOutput, writer: AVAssetWriter, input: AVAssetWriterInput,
+         stopsWriterAfter: Int?) {
         self.reader = reader
         self.output = output
+        self.writer = writer
         self.input = input
+        self.stopsWriterAfter = stopsWriterAfter
     }
 
     /// True once every frame was read and appended.
     func run() async -> Bool {
         await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
-            input.requestMediaDataWhenReady(on: queue) { [self] in
-                while input.isReadyForMoreMediaData {
-                    guard reader.status == .reading, let sample = output.copyNextSampleBuffer() else {
-                        input.markAsFinished()
-                        done.resume(returning: reader.status == .completed)
-                        return
-                    }
-                    if !input.append(sample) {
-                        reader.cancelReading()
-                        input.markAsFinished()
-                        done.resume(returning: false)
-                        return
-                    }
-                }
-            }
+            queue.async { [self] in done.resume(returning: pump()) }
         }
     }
 
-    func cancel() { queue.async { [self] in if reader.status == .reading { reader.cancelReading() } } }
+    private func pump() -> Bool {
+        let clock = ContinuousClock()
+        var progressed = clock.now
+        var appended = 0
+        while true {
+            guard !cancelled.withLock({ $0 }), writer.status == .writing, clock.now - progressed < Self.stallLimit else {
+                if reader.status == .reading { reader.cancelReading() }
+                return false
+            }
+            guard input.isReadyForMoreMediaData else {
+                usleep(2_000)
+                continue
+            }
+            guard reader.status == .reading, let sample = output.copyNextSampleBuffer() else {
+                input.markAsFinished()
+                return reader.status == .completed
+            }
+            guard input.append(sample) else {
+                reader.cancelReading()
+                return false
+            }
+            progressed = clock.now
+            #if DEBUG
+            appended += 1
+            if appended == stopsWriterAfter { stopWriter() }
+            #endif
+        }
+    }
+
+    #if DEBUG
+    /// Tests: cancels the writer from another thread, as an encoder failure part-way stops it.
+    private func stopWriter() {
+        let stopped = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async { [writer] in writer.cancelWriting(); stopped.signal() }
+        stopped.wait()
+    }
+    #endif
+
+    func cancel() { cancelled.withLock { $0 = true } }
 }
 
 /// Each source clip's scrub copy (`TimelineScrubCopyWriter`), next to the clip in a `.scrub-copies` folder: a project's
