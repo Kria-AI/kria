@@ -42,6 +42,25 @@ that exists before any decode. This branch adds one. The 50 ms flick belongs to 
 - A missing, unreadable or not-yet-local file breaks the import or leaves a half-written poster.
 - Pictures of a signed-out account's clips stay on the phone.
 
+Signing out while posters are still being made (Tadic, 13 December), written before the test, which ran on the
+unchanged code first:
+
+- An import poster whose first frame is still decoding at sign-out is written to disk after the folder was deleted,
+  and held in memory after the held posters were dropped.
+- A tile decoding at sign-out is kept (held, then written) as its file's poster when it lands.
+- A disk write already started at sign-out finishes after the folder was deleted.
+- The cleanup only works once: the next account's posters are refused or deleted, so its first open is blank again.
+
+The import case holds the decode open through a test-only first-frame hook, signs out, then lets the decode finish; the
+tile case takes the file's version, signs out, then keeps the decoded tile. On the unchanged code (`2e0308c04` plus
+the tests and the hook) both failed the same way: the old account's poster was held and written to disk
+(`1214-signout-in-flight-unchanged.txt`). The fix: sign-out moves the cache to a new account period first; a decode, a
+tile version or a disk read that began before it lands holding and writing nothing, and every disk write is started
+under the same lock after that check, so sign-out either waits for it or it never starts. Both tests then pass, with
+the next account's posters still made, and the earlier eight poster tests unchanged
+(`1214-signout-in-flight-fixed.txt`). The case of a write already running at sign-out is
+`testSigningOutLeavesNoPosterOnThePhone`.
+
 `TimelineThumbnailWarmthTests` (tile side):
 
 - Nothing exists before the first decode, so opening is blank. The test now asserts 0 blank tiles on the first frame.
@@ -115,6 +134,7 @@ since a poster is one frame.
 
 ## Phone check still owed (TestFlight after merge)
 
-1. Import clips, open the edit right away: every timeline tile shows a picture on the first frame.
+1. Import clips, open the edit right away: every timeline tile shows a picture on the first frame. Time it from the tap
+   on Open to the first timeline showing pictures, not from when the tiles appear (Tadic).
 2. Open it, then flick at once: no blank tiles (some may show the clip's first frame for a moment).
 3. Replace a clip's media: its tiles never show the old footage.

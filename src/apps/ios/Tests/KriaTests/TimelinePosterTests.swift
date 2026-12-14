@@ -14,6 +14,12 @@ import XCTest
 /// - A memory warning drops posters for good instead of until the next look.
 /// - A missing, unreadable or still-downloading file breaks the import or leaves a half-written poster.
 /// - Pictures of a signed-out account's clips stay on the phone (sign-out clears the account's other cached pictures).
+/// Signing out while posters are still being made (Tadic, 13 December), the ways the old account's picture survives:
+/// - An import poster whose first frame is still decoding at sign-out is written to disk after the folder was deleted.
+/// - The same poster is held in memory after the held posters were dropped.
+/// - A tile decoding at sign-out is kept (held, then written) as its file's poster once it lands.
+/// - A disk write already started at sign-out finishes after the folder was deleted.
+/// - The cleanup works only once: the next account's posters are refused or deleted, so its first open is blank again.
 /// The tile side (a poster on the first frame of an open, and a flick that outruns a slow decoder) is covered by
 /// `TimelineThumbnailWarmthTests`.
 @MainActor
@@ -146,6 +152,59 @@ final class TimelinePosterTests: XCTestCase {
         XCTAssertNil(cache.poster(for: garbage))
         let names = (try? FileManager.default.contentsOfDirectory(atPath: posters.path)) ?? []
         XCTAssertTrue(names.isEmpty, "Nothing may be left behind: \(names)")
+    }
+
+    func testSigningOutWhileAnImportPosterIsDecodingKeepsNoneOfIt() async throws {
+        let oldAccount = try await video("old-account.mp4", clip: 1)
+        let (decoding, decodingStarted) = AsyncStream.makeStream(of: Void.self)
+        let (release, released) = AsyncStream.makeStream(of: Void.self)
+        let cache = TimelinePosterCache(directory: posters, home: directory.path) { url in
+            decodingStarted.yield()
+            var gate = release.makeAsyncIterator()
+            _ = await gate.next()
+            return await TimelinePosterCache.firstFrame(of: url)
+        }
+        let preparing = Task { await cache.prepare(for: oldAccount) }
+        var started = decoding.makeAsyncIterator()
+        _ = await started.next()
+
+        await cache.removeAll()
+        released.yield()
+        await preparing.value
+        await cache.writesFinished()
+        XCTAssertNil(cache.poster(for: oldAccount), "The signed-out account's poster must not be held")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: posters.path)) ?? []
+        XCTAssertTrue(names.isEmpty, "The signed-out account's poster must not be written: \(names)")
+
+        // The next account's imports still get posters.
+        released.yield()
+        let nextAccount = try await video("next-account.mp4", clip: 2)
+        await cache.prepare(for: nextAccount)
+        XCTAssertEqual(try clip(of: cache.poster(for: nextAccount), "The next account's poster"), 2)
+    }
+
+    func testSigningOutWhileATileIsDecodingKeepsNoneOfIt() async throws {
+        let oldAccount = try await video("old-account.mp4", clip: 1)
+        let cache = TimelinePosterCache(directory: posters, home: directory.path)
+        let decoded = await TimelinePosterCache.firstFrame(of: oldAccount)
+        let tile = try XCTUnwrap(decoded)
+        // The tile pump takes the file's version, then decodes; sign-out lands in between.
+        let version = try XCTUnwrap(cache.versionToKeep(oldAccount))
+        await cache.removeAll()
+        cache.keep(tile, for: oldAccount, decodedFrom: version)
+        await cache.writesFinished()
+        XCTAssertNil(cache.poster(for: oldAccount), "The signed-out account's tile must not be held as a poster")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: posters.path)) ?? []
+        XCTAssertTrue(names.isEmpty, "The signed-out account's tile must not be written: \(names)")
+
+        // A tile of the next account is kept.
+        let nextAccount = try await video("next-account.mp4", clip: 2)
+        let nextDecoded = await TimelinePosterCache.firstFrame(of: nextAccount)
+        let nextTile = try XCTUnwrap(nextDecoded)
+        cache.keep(nextTile, for: nextAccount, decodedFrom: try XCTUnwrap(cache.versionToKeep(nextAccount)))
+        await cache.writesFinished()
+        cache.removeHeld()
+        XCTAssertEqual(try clip(of: cache.poster(for: nextAccount), "The next account's kept tile, read from disk"), 2)
     }
 
     func testSigningOutLeavesNoPosterOnThePhone() async throws {

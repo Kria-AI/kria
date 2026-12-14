@@ -25,12 +25,20 @@ final class TimelinePosterCache: @unchecked Sendable {
     /// What a look at the disk found per file, a miss included, so a view body never reads the disk twice.
     private var held: [URL: Held] = [:]
     private var writes: [UUID: Task<Void, Never>] = [:]
+    /// Moved on by `removeAll` (sign-out). Work that began before it (an import poster still decoding, a version taken
+    /// before a tile decoded, a disk read) lands holding and writing nothing, so no picture of the signed-out account's
+    /// clips is made after its posters were deleted.
+    private var account = 0
     private var memoryWarning: NSObjectProtocol?
+    /// The import poster's decode; a test holds it open to sign out while it runs.
+    private let firstFrame: @Sendable (URL) async -> UIImage?
 
-    init(directory: URL, home: String = NSHomeDirectory(), limit: Int = 600) {
+    init(directory: URL, home: String = NSHomeDirectory(), limit: Int = 600,
+         firstFrame: @escaping @Sendable (URL) async -> UIImage? = { await TimelinePosterCache.firstFrame(of: $0) }) {
         self.directory = directory
         self.home = URL(fileURLWithPath: home).resolvingSymlinksInPath().path
         self.limit = limit
+        self.firstFrame = firstFrame
         memoryWarning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil, queue: nil) { [weak self] _ in self?.removeHeld() }
     }
@@ -42,11 +50,13 @@ final class TimelinePosterCache: @unchecked Sendable {
     func poster(for url: URL) -> UIImage? {
         lock.lock()
         if let known = held[url] { lock.unlock(); return known.image }
+        let started = account
         lock.unlock()
         let stamp = Self.stamp(url)
         let image = stamp.flatMap { UIImage(contentsOfFile: path(url, $0).path)?.preparingForDisplay() }
         lock.lock(); defer { lock.unlock() }
         if let known = held[url] { return known.image }
+        guard account == started else { return nil }
         holdLocked(url, Held(stamp: stamp, image: image))
         return image
     }
@@ -61,23 +71,28 @@ final class TimelinePosterCache: @unchecked Sendable {
     /// Import: writes a poster from the file's first frame, unless this version of the file has one. A file that is
     /// missing, unreadable or not fully local gets none, and nothing is left behind.
     func prepare(for url: URL) async {
+        let started = lock.withLock { account }
         guard let stamp = Self.stamp(url), !FileManager.default.fileExists(atPath: path(url, stamp).path),
-              let image = await Self.firstFrame(of: url) else { return }
+              let image = await firstFrame(url) else { return }
         // The file changed while its frame decoded: that frame belongs to neither version.
         guard Self.stamp(url) == stamp else { return }
-        write(image, for: url, stamp: stamp)
-        lock.withLock { holdLocked(url, Held(stamp: stamp, image: image)) }
+        let writing = lock.withLock { () -> Task<Void, Never>? in
+            guard account == started else { return nil }
+            holdLocked(url, Held(stamp: stamp, image: image))
+            return startWriteLocked(image, for: url, stamp: stamp)
+        }
+        await writing?.value
     }
 
     /// Which version of a file a decode is about to read, or nil when the file already has a poster held (nothing to
     /// keep). Taken before the decode, so `keep` never files a picture of the old file under the new one's name.
-    struct Version: Equatable, Sendable { fileprivate let stamp: Stamp }
+    struct Version: Equatable, Sendable { fileprivate let stamp: Stamp; fileprivate let account: Int }
 
     func versionToKeep(_ url: URL) -> Version? {
         lock.lock()
-        let hasPoster = held[url]?.image != nil
+        let hasPoster = held[url]?.image != nil, current = account
         lock.unlock()
-        return hasPoster ? nil : Self.stamp(url).map(Version.init)
+        return hasPoster ? nil : Self.stamp(url).map { Version(stamp: $0, account: current) }
     }
 
     /// A decoded tile becomes the poster of a file whose import wrote none, so its next open starts from a picture.
@@ -85,16 +100,22 @@ final class TimelinePosterCache: @unchecked Sendable {
     func keep(_ image: UIImage, for url: URL, decodedFrom version: Version) {
         guard Self.stamp(url) == version.stamp else { return }
         lock.lock(); defer { lock.unlock() }
-        guard held[url]?.image == nil else { return }
+        guard version.account == account, held[url]?.image == nil else { return }
         holdLocked(url, Held(stamp: version.stamp, image: image))
+        startWriteLocked(image, for: url, stamp: version.stamp)
+    }
+
+    /// Started under the lock after the account was checked, so `removeAll` either waits for this write or it is never
+    /// started; and its own removal from `writes` always runs after this insert.
+    @discardableResult
+    private func startWriteLocked(_ image: UIImage, for url: URL, stamp: Stamp) -> Task<Void, Never> {
         let id = UUID()
-        // Started under the lock, so its own removal below always runs after this insert.
-        writes[id] = Task.detached(priority: .utility) { [self] in
-            if !FileManager.default.fileExists(atPath: path(url, version.stamp).path) {
-                write(image, for: url, stamp: version.stamp)
-            }
+        let task = Task.detached(priority: .utility) { [self] in
+            if !FileManager.default.fileExists(atPath: path(url, stamp).path) { write(image, for: url, stamp: stamp) }
             lock.withLock { writes[id] = nil }
         }
+        writes[id] = task
+        return task
     }
 
     /// Drops the held poster of every file whose size or date changed since it was read, and returns those files.
@@ -117,14 +138,16 @@ final class TimelinePosterCache: @unchecked Sendable {
         held.removeAll()
     }
 
-    /// Sign-out: no picture of the account's clips stays on the phone, held or on disk.
+    /// Sign-out: no picture of the account's clips stays on the phone, held or on disk, and none is made afterwards by
+    /// work that was still running.
     func removeAll() async {
+        lock.withLock { account += 1 }
         await writesFinished()
         removeHeld()
         try? FileManager.default.removeItem(at: directory)
     }
 
-    /// Waits for the disk writes `keep` started.
+    /// Waits for the disk writes `prepare` and `keep` started.
     func writesFinished() async {
         let pending: [Task<Void, Never>] = { lock.lock(); defer { lock.unlock() }; return Array(writes.values) }()
         for task in pending { await task.value }
@@ -174,7 +197,7 @@ final class TimelinePosterCache: @unchecked Sendable {
         return Stamp(size: size, modified: Int64((modified.timeIntervalSince1970 * 1000).rounded()))
     }
 
-    private static func firstFrame(of url: URL) async -> UIImage? {
+    static func firstFrame(of url: URL) async -> UIImage? {
         if NativeDownloadedMedia.isStillImage(url) { return KriaCropFrameLoader.photo(at: url, maxPixel: maxPixel) }
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.appliesPreferredTrackTransform = true
