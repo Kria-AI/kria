@@ -1,0 +1,213 @@
+import AVFoundation
+import XCTest
+@testable import Kria
+
+/// KRI-1788 (Tadic, 13 December: the heavy fast flick and the turns after it must reach 50 ms p95). A drag renders from
+/// a small copy of each clip in which every few frames decode on their own. Failure modes written down before the copies:
+/// - Storage: a copy per clip that is a large share of its original, or copies that pile up after their media is gone.
+/// - Import time: writing copies slows the upload, or many clips encode at once.
+/// - Copy not ready: a drag waits for it, or shows nothing (the drag must use the original until it exists).
+/// - Media replaced in place: the old file's copy is shown for the new file.
+/// - Media removed: its copy stays on the phone.
+/// - A clip that is not fully local (Photos/iCloud still downloading, a truncated file): the write fails half-way and
+///   leaves a broken copy that is used.
+/// - The app is killed mid-write: a partial copy is used later, or stays on disk for good.
+/// - Low disk: copies are written when the phone is nearly full.
+/// - Copies inflate the creator's iCloud backup.
+/// - A copy's timing differs from its original, so a drag shows a neighbouring frame of the wrong clip.
+/// - An HDR clip (what an iPhone records by default) is copied with other colours, so a drag looks different from the
+///   frame shown on release, which comes from the original.
+/// The drag side (copies used during a drag, the exact original frame on release, the 50 ms bar) is covered by
+/// `TimelineScrubFollowTests`.
+final class TimelineScrubCopiesTests: XCTestCase {
+    private var directory: URL!
+
+    override func setUp() async throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("kri1788-copies-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func video(_ name: String, clip: Int, seconds: Double = 2) async throws -> URL {
+        var spec = TimelineBenchmarkMedia.Spec.current
+        spec.seconds = seconds
+        let url = directory.appendingPathComponent(name)
+        try await TimelineBenchmarkMedia.writeVideo(to: url, clip: clip, spec: spec)
+        return url
+    }
+
+    private var copiesFolder: URL { directory.appendingPathComponent(TimelineScrubCopies.folderName, isDirectory: true) }
+
+    private func names() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: copiesFolder.path)) ?? []).sorted()
+    }
+
+    /// The clip a frame of `url` at `time` shows, read from its pixels.
+    private func identity(_ url: URL, at time: Double) async throws -> TimelineBenchmarkMedia.Identity {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let image = try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
+        return try XCTUnwrap(TimelineBenchmarkMedia.identity(of: image), "unreadable frame at \(time)")
+    }
+
+    func testACopyHasTheOriginalsFramesAtTheSameTimesAndIsSmall() async throws {
+        let original = try await video("clip.mp4", clip: 2, seconds: 4)
+        let copies = TimelineScrubCopies()
+        let made = await copies.prepare(for: original)
+        let copy = try XCTUnwrap(made)
+        XCTAssertEqual(TimelineScrubCopies.copy(for: original), copy)
+
+        let originalTracks = try await AVURLAsset(url: original).loadTracks(withMediaType: .video)
+        let copyTracks = try await AVURLAsset(url: copy).loadTracks(withMediaType: .video)
+        let originalTrack = try XCTUnwrap(originalTracks.first), copyTrack = try XCTUnwrap(copyTracks.first)
+        let originalRange = try await originalTrack.load(.timeRange), copyRange = try await copyTrack.load(.timeRange)
+        XCTAssertEqual(copyRange.duration.seconds, originalRange.duration.seconds, accuracy: 1.0 / 60)
+        for time in [0.0, 1.1, 2.5, 3.9] {
+            let want = try await identity(original, at: time), got = try await identity(copy, at: time)
+            XCTAssertEqual(got.clip, want.clip)
+            XCTAssertEqual(got.frame, want.frame, "Frame at \(time) s")
+        }
+        let size = try await copyTrack.load(.naturalSize)
+        XCTAssertLessThanOrEqual(max(size.width, size.height), TimelineScrubCopyWriter.longSide)
+        let bytes = try XCTUnwrap(copy.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        let perMinute = Double(bytes) / originalRange.duration.seconds * 60
+        XCTAssertLessThan(perMinute, 20e6, "A copy must stay small: \(Int(perMinute / 1e6)) MB a minute")
+        XCTAssertEqual(try copiesFolder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true,
+                       "Copies must not go into the creator's backup")
+    }
+
+    /// A frame as the preview draws it: through a composition in BT.709, as `Composition` sets up every recipe.
+    private func previewFrame(_ url: URL, at time: Double, size: CGSize) async throws -> CGImage {
+        let asset = AVURLAsset(url: url)
+        let composition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: asset)
+        composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.videoComposition = composition
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        generator.maximumSize = size
+        return try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
+    }
+
+    func testAnHDRClipsCopyLooksLikeItsOriginalInThePreview() async throws {
+        var spec = TimelineBenchmarkMedia.Spec.current
+        spec.seconds = 2
+        let plain = directory.appendingPathComponent("plain.mp4")
+        try await TimelineBenchmarkMedia.writeVideo(to: plain, clip: 2, spec: spec)
+        spec.hdr = true
+        let hdr = directory.appendingPathComponent("hdr.mov")
+        try await TimelineBenchmarkMedia.writeVideo(to: hdr, clip: 2, spec: spec)
+        let hdrTracks = try await AVURLAsset(url: hdr).loadTracks(withMediaType: .video)
+        let formats = try await XCTUnwrap(hdrTracks.first).load(.formatDescriptions)
+        let transfer = formats.first.flatMap { CMFormatDescriptionGetExtension($0, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String }
+        XCTAssertEqual(transfer, kCVImageBufferTransferFunction_ITU_R_2100_HLG as String, "The fixture must be HLG")
+
+        let copies = TimelineScrubCopies()
+        let plainMade = await copies.prepare(for: plain), hdrMade = await copies.prepare(for: hdr)
+        let plainCopy = try XCTUnwrap(plainMade), hdrCopy = try XCTUnwrap(hdrMade)
+        // At the copy's own size, so scaling is the same on both sides. A copy in its original's colours differs from
+        // it by 4-7 (compression and scaling); a copy with a wrong colour tag by about 40 (KRI-1788 mutation runs).
+        let size = CGSize(width: TimelineScrubCopyWriter.longSide, height: TimelineScrubCopyWriter.longSide)
+        for time in [0.4, 1.3] {
+            let plainDifference = TimelineBenchmarkMedia.meanDifference(
+                try await previewFrame(plain, at: time, size: size), try await previewFrame(plainCopy, at: time, size: size))
+            let hdrDifference = TimelineBenchmarkMedia.meanDifference(
+                try await previewFrame(hdr, at: time, size: size), try await previewFrame(hdrCopy, at: time, size: size))
+            print("KRI1788-HDR time=\(time) hdr_copy_difference=\(hdrDifference) sdr_copy_difference=\(plainDifference)")
+            XCTAssertLessThan(hdrDifference, 12, "At \(time) s the HDR copy's colours differ from its original's")
+            XCTAssertLessThan(plainDifference, 12, "At \(time) s the SDR copy's colours differ from its original's")
+        }
+    }
+
+    func testAFileReplacedInPlaceNeverFindsItsOldCopy() async throws {
+        let original = try await video("clip.mp4", clip: 1)
+        let copies = TimelineScrubCopies()
+        let first = await copies.prepare(for: original)
+        XCTAssertNotNil(first)
+
+        let replacement = try await video("replacement.mp4", clip: 3)
+        _ = try FileManager.default.replaceItemAt(original, withItemAt: replacement)
+        XCTAssertNil(TimelineScrubCopies.copy(for: original), "The old file's copy must not stand in for the new file")
+        let remade = await copies.prepare(for: original)
+        let copy = try XCTUnwrap(remade)
+        let shown = try await identity(copy, at: 0.5)
+        XCTAssertEqual(shown.clip, 3)
+        XCTAssertEqual(names().count, 1, "The old file's copy is never read again, so it must be deleted: \(names())")
+    }
+
+    func testARemovedFilesCopyGoesToo() async throws {
+        let removed = try await video("removed.mp4", clip: 1)
+        let kept = try await video("kept.mp4", clip: 2)
+        let copies = TimelineScrubCopies()
+        let first = await copies.prepare(for: removed)
+        XCTAssertNotNil(first)
+        try FileManager.default.removeItem(at: removed)
+        XCTAssertNil(TimelineScrubCopies.copy(for: removed))
+
+        let second = await copies.prepare(for: kept)
+        XCTAssertNotNil(second)
+        XCTAssertEqual(names().count, 1, "Only the kept file's copy may remain: \(names())")
+        // The copies live in the media's own folder, so removing a project removes them with it.
+        XCTAssertEqual(copiesFolder.deletingLastPathComponent().standardizedFileURL, kept.deletingLastPathComponent().standardizedFileURL)
+    }
+
+    func testAnUnreadableOrStillDownloadingFileGetsNoCopyAndLeavesNothing() async throws {
+        let full = try await video("full.mp4", clip: 1)
+        let truncated = directory.appendingPathComponent("truncated.mp4")
+        let data = try Data(contentsOf: full)
+        try data.prefix(data.count / 2).write(to: truncated)
+        let garbage = directory.appendingPathComponent("garbage.mp4")
+        try Data(repeating: 7, count: 4096).write(to: garbage)
+        let photo = directory.appendingPathComponent("photo.png")
+        try TimelineBenchmarkMedia.writePhoto(to: photo, clip: 1)
+
+        let copies = TimelineScrubCopies()
+        for url in [truncated, garbage, photo, directory.appendingPathComponent("missing.mp4")] {
+            let copy = await copies.prepare(for: url)
+            XCTAssertNil(copy, "\(url.lastPathComponent) must get no copy")
+            XCTAssertNil(TimelineScrubCopies.copy(for: url))
+        }
+        XCTAssertTrue(names().isEmpty, "Nothing may be left behind: \(names())")
+    }
+
+    func testAPartialCopyFromAKilledWriteIsNeverUsedAndIsCleanedUp() async throws {
+        let original = try await video("clip.mp4", clip: 1)
+        try FileManager.default.createDirectory(at: copiesFolder, withIntermediateDirectories: true)
+        // What a write cut short by the app being killed leaves: bytes under a temporary name.
+        let partial = copiesFolder.appendingPathComponent(TimelineScrubCopies.partialPrefix + UUID().uuidString + ".mp4")
+        try Data(repeating: 1, count: 1024).write(to: partial)
+        XCTAssertNil(TimelineScrubCopies.copy(for: original))
+
+        let made = await TimelineScrubCopies().prepare(for: original)
+        let copy = try XCTUnwrap(made)
+        XCTAssertEqual(names(), [copy.lastPathComponent], "The partial copy must be deleted")
+    }
+
+    func testLowDiskWritesNoCopy() async throws {
+        let original = try await video("clip.mp4", clip: 1)
+        let copies = TimelineScrubCopies(minimumFreeBytes: 2 << 30, freeBytes: { _ in 500 << 20 })
+        let copy = await copies.prepare(for: original)
+        XCTAssertNil(copy)
+        XCTAssertTrue(names().isEmpty, "\(names())")
+    }
+
+    func testCopiesAreWrittenOneAtATime() async throws {
+        var urls: [URL] = []
+        for index in 0..<3 { urls.append(try await video("clip-\(index).mp4", clip: index)) }
+        let copies = TimelineScrubCopies()
+        let made = await withTaskGroup(of: URL?.self) { group in
+            for url in urls { group.addTask { await copies.prepare(for: url) } }
+            return await group.reduce(into: [URL?]()) { $0.append($1) }
+        }
+        XCTAssertEqual(made.compactMap { $0 }.count, 3)
+        let most = await copies.mostWritingAtOnce
+        XCTAssertEqual(most, 1, "An import of many clips must not encode them all at once")
+    }
+}

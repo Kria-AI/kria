@@ -1,0 +1,10 @@
+# testAnHDRClipsCopyLooksLikeItsOriginalInThePreview: mean per-channel difference (0-255) of each copy from its original, both drawn through a BT.709 composition at the copy's size.
+# Copies as written (no colour tag set; the encoder carries the source's tags):
+KRI1788-HDR time=0.4 hdr_copy_difference=5.9649074074074075 sdr_copy_difference=4.494921875
+KRI1788-HDR time=1.3 hdr_copy_difference=7.182666377314815 sdr_copy_difference=5.715934606481482
+# Copies tagged BT.709 explicitly (the encoder converts; same result):
+KRI1788-HDR time=0.4 hdr_copy_difference=5.457201967592592 sdr_copy_difference=4.494921875
+KRI1788-HDR time=1.3 hdr_copy_difference=7.15693431712963 sdr_copy_difference=5.715934606481482
+# Copies wrongly tagged BT.2020/HLG (13 December mutation): the SDR copy is 38-40 off, over the bar of 12:
+KRI1788-HDR time=0.4 hdr_copy_difference=5.9649074074074075 sdr_copy_difference=38.01705295138889
+KRI1788-HDR time=1.3 hdr_copy_difference=7.182666377314815 sdr_copy_difference=39.99544126157407

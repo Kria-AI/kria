@@ -1,0 +1,22 @@
+# testDragsReadTheCopiesWhenAClipsSpeechAlsoPlaysOverAnotherClip + TimelineScrubCopiesTests, before the fix (audio tracks kept in the drag recipe)
+ '-[KriaTests.TimelineScrubCopiesTests testACopyHasTheOriginalsFramesAtTheSameTimesAndIsSmall]' passed (0.979 seconds).
+ '-[KriaTests.TimelineScrubCopiesTests testAFileReplacedInPlaceNeverFindsItsOldCopy]' passed (0.648 seconds).
+ '-[KriaTests.TimelineScrubCopiesTests testAnHDRClipsCopyLooksLikeItsOriginalInThePreview]' passed (4.613 seconds).
+ '-[KriaTests.TimelineScrubCopiesTests testAnUnreadableOrStillDownloadingFileGetsNoCopyAndLeavesNothing]' passed (0.231 seconds).
+ '-[KriaTests.TimelineScrubCopiesTests testAPartialCopyFromAKilledWriteIsNeverUsedAndIsCleanedUp]' passed (0.322 seconds).
+ '-[KriaTests.TimelineScrubCopiesTests testARemovedFilesCopyGoesToo]' passed (0.641 seconds).
+ '-[KriaTests.TimelineScrubCopiesTests testCopiesAreWrittenOneAtATime]' passed (0.942 seconds).
+ '-[KriaTests.TimelineScrubCopiesTests testLowDiskWritesNoCopy]' passed (0.192 seconds).
+TimelineScrubFollowTests.swift:472: error: -[KriaTests.TimelineScrubFollowTests testDragsReadTheCopiesWhenAClipsSpeechAlsoPlaysOverAnotherClip] : XCTAssertTrue failed - Drags must read the scrub copies once they exist
+ '-[KriaTests.TimelineScrubFollowTests testDragsReadTheCopiesWhenAClipsSpeechAlsoPlaysOverAnotherClip]' failed (3.311 seconds).
+
+# After the fix (drag recipe without audio tracks; song and narration files never swapped)
+ '-[KriaTests.TimelineScrubCopiesTests testACopyHasTheOriginalsFramesAtTheSameTimesAndIsSmall]' passed (0.916 seconds).
+ '-[KriaTests.TimelineScrubCopiesTests testAFileReplacedInPlaceNeverFindsItsOldCopy]' passed (0.662 seconds).
+ '-[KriaTests.TimelineScrubCopiesTests testAnHDRClipsCopyLooksLikeItsOriginalInThePreview]' passed (4.513 seconds).
+ '-[KriaTests.TimelineScrubCopiesTests testAnUnreadableOrStillDownloadingFileGetsNoCopyAndLeavesNothing]' passed (0.203 seconds).
+ '-[KriaTests.TimelineScrubCopiesTests testAPartialCopyFromAKilledWriteIsNeverUsedAndIsCleanedUp]' passed (0.321 seconds).
+ '-[KriaTests.TimelineScrubCopiesTests testARemovedFilesCopyGoesToo]' passed (0.691 seconds).
+ '-[KriaTests.TimelineScrubCopiesTests testCopiesAreWrittenOneAtATime]' passed (1.212 seconds).
+ '-[KriaTests.TimelineScrubCopiesTests testLowDiskWritesNoCopy]' passed (0.215 seconds).
+ '-[KriaTests.TimelineScrubFollowTests testDragsReadTheCopiesWhenAClipsSpeechAlsoPlaysOverAnotherClip]' passed (1.149 seconds).

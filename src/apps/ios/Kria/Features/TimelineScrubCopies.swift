@@ -1,0 +1,234 @@
+import AVFoundation
+import Foundation
+
+/// KRI-1788: a small copy of a source clip in which every frame decodes on its own, for a drag's preview.
+///
+/// A drag renders composition frames at arbitrary times. In a source with one key frame a second, each such frame is
+/// a decode from its key frame: about 60 ms for 1080p HEVC, too slow for a flick. The copy is 640 px on its long side
+/// with a key frame every fourth frame, so a frame costs a few milliseconds. The frame shown when the finger lets go still
+/// comes from the original.
+enum TimelineScrubCopyWriter {
+    static let longSide: CGFloat = 640
+    /// A key frame every fourth frame: any frame decodes in at most four small steps. Every frame a key frame was no
+    /// faster on a drag and 2.5 times the size (KRI-1788 measurements, 13 December).
+    static let keyFrameInterval = 4
+    /// About 14 MB a minute.
+    static let bitRate = 1_500_000
+
+    /// Writes the copy of `source` to `destination`, which must not exist. Throws on any failure and leaves nothing at
+    /// `destination` (the caller writes to a temporary name and renames it once complete).
+    static func write(from source: URL, to destination: URL) async throws {
+        let asset = AVURLAsset(url: source)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw CocoaError(.fileReadCorruptFile) }
+        let (natural, transform, duration) = try await track.load(.naturalSize, .preferredTransform, .timeRange)
+        let scale = min(1, longSide / max(natural.width, natural.height, 1))
+        // H.264 needs even dimensions.
+        let width = max(2, Int((natural.width * scale / 2).rounded()) * 2)
+        let height = max(2, Int((natural.height * scale / 2).rounded()) * 2)
+
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+        ])
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { throw CocoaError(.fileReadCorruptFile) }
+        reader.add(output)
+
+        let writer = try AVAssetWriter(outputURL: destination, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoScalingModeKey: AVVideoScalingModeResizeAspectFill,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoMaxKeyFrameIntervalKey: keyFrameInterval,
+                AVVideoAllowFrameReorderingKey: false,
+                AVVideoAverageBitRateKey: bitRate,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+            ] as [String: Any],
+        ])
+        input.expectsMediaDataInRealTime = false
+        input.transform = transform
+        guard writer.canAdd(input) else { throw CocoaError(.fileWriteUnknown) }
+        writer.add(input)
+
+        guard reader.startReading(), writer.startWriting() else {
+            reader.cancelReading()
+            writer.cancelWriting()
+            throw writer.error ?? reader.error ?? CocoaError(.fileWriteUnknown)
+        }
+        writer.startSession(atSourceTime: duration.start)
+        let pump = Pump(reader: reader, output: output, input: input)
+        let finishedReading = await withTaskCancellationHandler {
+            await pump.run()
+        } onCancel: {
+            pump.cancel()
+        }
+        guard finishedReading, !Task.isCancelled else {
+            writer.cancelWriting()
+            try? FileManager.default.removeItem(at: destination)
+            if Task.isCancelled { throw CancellationError() }
+            throw reader.error ?? writer.error ?? CocoaError(.fileReadCorruptFile)
+        }
+        // The copy ends where the source track does, so a composition built over it keeps the same time ranges.
+        writer.endSession(atSourceTime: duration.end)
+        await writer.finishWriting()
+        guard writer.status == .completed else {
+            try? FileManager.default.removeItem(at: destination)
+            throw writer.error ?? CocoaError(.fileWriteUnknown)
+        }
+    }
+}
+
+/// Moves decoded frames from the reader into the writer on one serial queue, the only place either is touched while
+/// the copy is written.
+private final class Pump: @unchecked Sendable {
+    private let reader: AVAssetReader
+    private let output: AVAssetReaderTrackOutput
+    private let input: AVAssetWriterInput
+    private let queue = DispatchQueue(label: "kria.scrub-copy", qos: .utility)
+
+    init(reader: AVAssetReader, output: AVAssetReaderTrackOutput, input: AVAssetWriterInput) {
+        self.reader = reader
+        self.output = output
+        self.input = input
+    }
+
+    /// True once every frame was read and appended.
+    func run() async -> Bool {
+        await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            input.requestMediaDataWhenReady(on: queue) { [self] in
+                while input.isReadyForMoreMediaData {
+                    guard reader.status == .reading, let sample = output.copyNextSampleBuffer() else {
+                        input.markAsFinished()
+                        done.resume(returning: reader.status == .completed)
+                        return
+                    }
+                    if !input.append(sample) {
+                        reader.cancelReading()
+                        input.markAsFinished()
+                        done.resume(returning: false)
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    func cancel() { queue.async { [self] in if reader.status == .reading { reader.cancelReading() } } }
+}
+
+/// Each source clip's scrub copy (`TimelineScrubCopyWriter`), next to the clip in a `.scrub-copies` folder: a project's
+/// copies go when its media goes. A copy is named by its clip's file name, size and modification date, so a clip
+/// replaced in place never finds the old clip's copy.
+actor TimelineScrubCopies {
+    static let shared = TimelineScrubCopies()
+    static let folderName = ".scrub-copies"
+    static let partialPrefix = ".partial-"
+    /// Below this much free space no copy is written: a drag then reads the original, as before copies existed.
+    static let defaultMinimumFreeBytes: Int64 = 2 << 30
+
+    private let minimumFreeBytes: Int64
+    private let freeBytes: @Sendable (URL) -> Int64?
+    /// Copies run one after another: an import of many clips must not encode them all at once.
+    private var queue: Task<Void, Never>?
+    private var writing: Set<String> = []
+    private(set) var mostWritingAtOnce = 0
+
+    init(minimumFreeBytes: Int64 = TimelineScrubCopies.defaultMinimumFreeBytes,
+         freeBytes: @escaping @Sendable (URL) -> Int64? = TimelineScrubCopies.availableBytes) {
+        self.minimumFreeBytes = minimumFreeBytes
+        self.freeBytes = freeBytes
+    }
+
+    /// The ready copy of this version of `original`, or nil. Two file checks, safe from the main thread.
+    nonisolated static func copy(for original: URL) -> URL? {
+        guard let location = location(for: original), FileManager.default.fileExists(atPath: location.path) else { return nil }
+        return location
+    }
+
+    /// Writes the copy of `original` unless it has one, after any copies already queued. Returns the copy, or nil when
+    /// there is none: not a video, unreadable or incomplete, too little free space, or the file changed meanwhile.
+    @discardableResult
+    func prepare(for original: URL) async -> URL? {
+        if let ready = Self.copy(for: original) { return ready }
+        let previous = queue
+        let job = Task { () -> URL? in
+            await previous?.value
+            return await self.write(original)
+        }
+        queue = Task { _ = await job.value }
+        return await job.value
+    }
+
+    private func write(_ original: URL) async -> URL? {
+        if let ready = Self.copy(for: original) { return ready }
+        guard let location = Self.location(for: original), !NativeDownloadedMedia.isStillImage(original),
+              (freeBytes(original) ?? 0) >= minimumFreeBytes else { return nil }
+        let folder = location.deletingLastPathComponent()
+        let partial = folder.appendingPathComponent(Self.partialPrefix + UUID().uuidString + ".mp4")
+        writing.insert(partial.lastPathComponent)
+        mostWritingAtOnce = max(mostWritingAtOnce, writing.count)
+        defer { writing.remove(partial.lastPathComponent) }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var excluded = folder
+            try? excluded.setResourceValues(values)
+            try await TimelineScrubCopyWriter.write(from: original, to: partial)
+            // A clip changed while it was copied: the copy belongs to neither version.
+            guard Self.location(for: original) == location else {
+                try? FileManager.default.removeItem(at: partial)
+                return nil
+            }
+            try FileManager.default.moveItem(at: partial, to: location)
+        } catch {
+            try? FileManager.default.removeItem(at: partial)
+            sweep(folder)
+            return nil
+        }
+        sweep(folder)
+        return location
+    }
+
+    /// Deletes copies no clip will read again: of a clip removed from the folder or changed since, and partial copies
+    /// no write is still making (left by a write the app was killed during).
+    private func sweep(_ folder: URL) {
+        let fileManager = FileManager.default
+        let media = folder.deletingLastPathComponent()
+        for name in (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? [] where !writing.contains(name) {
+            let file = folder.appendingPathComponent(name)
+            if name.hasPrefix(Self.partialPrefix) { try? fileManager.removeItem(at: file); continue }
+            guard let original = Self.originalName(ofCopy: name) else { continue }
+            let source = media.appendingPathComponent(original)
+            if Self.location(for: source)?.lastPathComponent != name { try? fileManager.removeItem(at: file) }
+        }
+        if ((try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []).isEmpty { try? fileManager.removeItem(at: folder) }
+    }
+
+    /// `<folder>/.scrub-copies/<name>~<size>~<modified ms>.mp4`, or nil when the clip cannot be read.
+    nonisolated static func location(for original: URL) -> URL? {
+        // Read from the file system each time: a URL caches its resource values, so a removed or replaced file would
+        // still report the old size and date through the same URL.
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: original.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let size = (attributes[.size] as? NSNumber)?.int64Value, size > 0,
+              let modified = attributes[.modificationDate] as? Date else { return nil }
+        let stamp = Int64((modified.timeIntervalSince1970 * 1000).rounded())
+        return original.deletingLastPathComponent().appendingPathComponent(folderName, isDirectory: true)
+            .appendingPathComponent("\(original.lastPathComponent)~\(size)~\(stamp).mp4")
+    }
+
+    private static func originalName(ofCopy name: String) -> String? {
+        let parts = name.components(separatedBy: "~")
+        guard parts.count >= 3, name.hasSuffix(".mp4") else { return nil }
+        return parts.dropLast(2).joined(separator: "~")
+    }
+
+    @Sendable static func availableBytes(_ url: URL) -> Int64? {
+        let folder = url.deletingLastPathComponent()
+        return (try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage
+    }
+}

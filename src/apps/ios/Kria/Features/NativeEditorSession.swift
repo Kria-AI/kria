@@ -629,6 +629,21 @@ enum EditorOpenIntent { case warm, open }
     }
     private var scrubRead: ScrubRead?
     private var scrubLaneGenerators: [AVAssetImageGenerator] = []
+    /// The drag's composition over the clips' scrub copies (`TimelineScrubCopies`, KRI-1788), and the live composition
+    /// it stands in for. Built in the background from the live preview's recipe whenever copies exist; a drag reads the
+    /// originals until it is ready, and again from the moment the live composition changes (any edit) until it is
+    /// rebuilt. The exact still shown on release always renders from the originals.
+    private struct ScrubCopies {
+        let live: AVVideoComposition
+        let asset: AVAsset
+        let composition: AVVideoComposition
+        let preview: LivePreviewComposition
+        let copied: Set<String>
+    }
+    private var scrubCopies: ScrubCopies?
+    private var scrubCopiesBuild: (live: AVVideoComposition, copied: Set<String>, task: Task<Void, Never>)?
+    /// A build that failed is not retried at every drag start until the preview or its copies change.
+    private var scrubCopiesFailed: (live: AVVideoComposition, copied: Set<String>)?
     private var scrubLanes: [Int: ScrubLane] = [:]
     private var scrubStills: [Int: ScrubStill] = [:]
     private var scrubStillBytes = 0
@@ -673,7 +688,16 @@ enum EditorOpenIntent { case warm, open }
     /// install time), not a render that predates a save still catching up.
     /// See `installPlayer(url:preferredDuration:isCurrent:)`.
     private var finishedRenderIsCurrent = true
-    private var sourcePreview: LivePreviewComposition?
+    private var sourcePreview: LivePreviewComposition? {
+        didSet {
+            guard sourcePreview !== oldValue else { return }
+            scrubCopiesBuild?.task.cancel()
+            scrubCopiesBuild = nil
+            scrubCopies = nil
+            scrubCopiesFailed = nil
+            refreshScrubCopies()
+        }
+    }
     private var sourceCompiler: NativeEditorRenderCompiler?
     private var textMeasurer: NativeEditorRenderCompiler?
     private var sourceResolver: NativeEditorSourceResolver?
@@ -6333,6 +6357,8 @@ enum EditorOpenIntent { case warm, open }
             if !interactiveScrub {
                 // A drag supersedes an exact still still rendering for an earlier seek.
                 cancelExactScrubFrame()
+                // Copies written since the last drag (an import finishing, an edit) are picked up here.
+                refreshScrubCopies()
                 interactiveScrub = true
                 scrubMotion = nil
                 scrubVelocity = 0
@@ -6428,7 +6454,8 @@ enum EditorOpenIntent { case warm, open }
         }
         if scrubLaneGenerators.isEmpty {
             scrubLaneGenerators = (0..<Self.scrubLaneCount).map { _ in
-                Self.scrubGenerator(asset: item.asset, composition: composition, longSide: Self.scrubLaneSize.long,
+                Self.scrubGenerator(asset: scrubSource(item, composition).asset, composition: scrubSource(item, composition).composition,
+                                    longSide: Self.scrubLaneSize.long,
                                     shortSide: Self.scrubLaneSize.short)
             }
         }
@@ -6439,6 +6466,81 @@ enum EditorOpenIntent { case warm, open }
     }
 
     private static let scrubLaneSize: (long: CGFloat, short: CGFloat) = (640, 360)
+
+    /// What a drag renders from: the scrub copies' composition when it was built for `composition`, else the originals.
+    private func scrubSource(_ item: AVPlayerItem, _ composition: AVVideoComposition) -> (asset: AVAsset, composition: AVVideoComposition) {
+        if let copies = scrubCopies, copies.live === composition { return (copies.asset, copies.composition) }
+        return (item.asset, composition)
+    }
+
+    /// Builds the drag's composition over the scrub copies of the live preview's clips, when there are copies it does
+    /// not cover yet. The recipe is the live one without sound (stills have none, and the copies carry none): its audio
+    /// tracks are dropped, so a clip whose speech also plays on an audio lane can still be swapped for its copy, and the
+    /// song and narration files stay as they are. A failed build leaves the drag on the originals.
+    private func refreshScrubCopies() {
+        guard let live = sourcePreview, let composition = live.preview.playerItem.videoComposition else { return }
+        let snapshot = live.exportSnapshot()
+        var recipe = snapshot.recipe
+        recipe.tracks.removeAll { $0.kind == .audio }
+        recipe.audio.duckOriginalDuringMusic = false
+        let sound = Set([recipe.audio.musicAssetID, recipe.audio.narrationAssetID].compactMap { $0 })
+        var urls = snapshot.assetURLs
+        var copied = Set<String>()
+        for (id, url) in snapshot.assetURLs where !sound.contains(id) {
+            guard let copy = TimelineScrubCopies.copy(for: url) else { continue }
+            urls[id] = copy
+            copied.insert(id)
+        }
+        guard !copied.isEmpty else { return }
+        if let copies = scrubCopies, copies.live === composition, copied.isSubset(of: copies.copied) { return }
+        if let build = scrubCopiesBuild, build.live === composition, copied.isSubset(of: build.copied) { return }
+        if let failed = scrubCopiesFailed, failed.live === composition, copied.isSubset(of: failed.copied) { return }
+        scrubCopiesBuild?.task.cancel()
+        let branding = exportBranding
+        let task = Task { @MainActor [weak self] in
+            let built: LivePreviewComposition?
+            var failure: String?
+            do { built = try await LivePreviewComposition(recipe: recipe, assetURLs: urls, branding: branding) }
+            catch { built = nil; failure = String(describing: type(of: error)) }
+            guard let self, !Task.isCancelled, self.scrubCopiesBuild?.live === composition else { return }
+            self.scrubCopiesBuild = nil
+            guard let built, let copyComposition = built.preview.playerItem.videoComposition else {
+                // Drags stay on the originals for this preview.
+                self.scrubCopiesFailed = (composition, copied)
+                NativePreviewDiagnostics.record("scrub-copies-unavailable", fields: ["error": failure ?? "no-video-composition"])
+                return
+            }
+            guard self.sourcePreview?.preview.playerItem.videoComposition === composition else { return }
+            NativePreviewDiagnostics.note("scrub-copies-ready", fields: ["clips": String(copied.count)])
+            self.scrubCopies = ScrubCopies(live: composition, asset: built.preview.playerItem.asset,
+                                           composition: copyComposition, preview: built, copied: copied)
+            // A drag in progress on the originals moves over: its lanes and read restart on the copies.
+            guard self.scrubFrameComposition === composition, !self.scrubLaneGenerators.isEmpty,
+                  let item = self.scrubFramePlayerItem else { return }
+            let source = self.scrubSource(item, composition)
+            self.scrubLaneGenerators = self.scrubLaneGenerators.map { _ in
+                Self.scrubGenerator(asset: source.asset, composition: source.composition,
+                                    longSide: Self.scrubLaneSize.long, shortSide: Self.scrubLaneSize.short)
+            }
+            self.cancelScrubRead()
+            self.scrubReader = nil
+        }
+        scrubCopiesBuild = (composition, copied, task)
+    }
+
+    #if DEBUG
+    /// A test's own live preview, handed over the way `rebuildSourcePreview` installs one.
+    func installLivePreviewForTesting(_ preview: LivePreviewComposition) {
+        player = AVPlayer(playerItem: preview.preview.playerItem)
+        sourcePreview = preview
+    }
+
+    /// Waits for the scrub copies' composition being built, if any; true when drags of the current preview read it.
+    func scrubCopiesReadyForTesting() async -> Bool {
+        await scrubCopiesBuild?.task.value
+        return scrubCopies.map { $0.live === player?.currentItem?.videoComposition } ?? false
+    }
+    #endif
 
     private static func scrubGenerator(asset: AVAsset, composition: AVVideoComposition,
                                        longSide: CGFloat, shortSide: CGFloat) -> AVAssetImageGenerator {
@@ -6521,7 +6623,8 @@ enum EditorOpenIntent { case warm, open }
               let index = nextFlickKeyframe() ?? (scrubKeyframeLaneWarm ? nil : nearestScrubKeyframe()) else { return }
         // Made the first time there is a keyframe to render, so the drag's first samples cost what they did before.
         if scrubLaneGenerators.count == slot, let item = scrubFramePlayerItem, let composition = scrubFrameComposition {
-            scrubLaneGenerators.append(Self.scrubGenerator(asset: item.asset, composition: composition,
+            let source = scrubSource(item, composition)
+            scrubLaneGenerators.append(Self.scrubGenerator(asset: source.asset, composition: source.composition,
                                                            longSide: Self.scrubLaneSize.long, shortSide: Self.scrubLaneSize.short))
         }
         guard scrubLaneGenerators.count > slot else { return }
@@ -6709,7 +6812,8 @@ enum EditorOpenIntent { case warm, open }
         let speed = interactiveScrub && moving ? abs(scrubVelocity) / scrubFrameDuration.seconds : 0
         guard speed <= Self.scrubReadMaxFramesPerSecond else { return }
         if scrubReader == nil {
-            scrubReader = ScrubFrameReader(asset: item.asset, composition: composition, frameDuration: scrubFrameDuration,
+            let source = scrubSource(item, composition)
+            scrubReader = ScrubFrameReader(asset: source.asset, composition: source.composition, frameDuration: scrubFrameDuration,
                 maximumSize: composition.renderSize.width > composition.renderSize.height
                     ? CGSize(width: Self.scrubLaneSize.long, height: Self.scrubLaneSize.short)
                     : CGSize(width: Self.scrubLaneSize.short, height: Self.scrubLaneSize.long))

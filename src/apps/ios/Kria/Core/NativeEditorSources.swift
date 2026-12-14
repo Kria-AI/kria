@@ -1084,7 +1084,7 @@ actor NativeEditorSourceResolver {
         let scopedKey = NativePreviewCacheKey.scoped("\(generation):\(clip.clipIndex):\(source.mediaID)")
         let key = identityKeyed ? source.identity.map(NativePreviewCacheKey.identity) ?? scopedKey : scopedKey
         if !source.localRequired, let previous = cachedDownload(key: key, id: source.mediaID, clipIndex: clip.clipIndex) {
-            return try await displaySized(decoderCompatible(previous), original: nil)
+            return Self.withScrubCopy(try await displaySized(decoderCompatible(previous), original: nil))
         }
         var asset: MediaAsset
         let url: URL
@@ -1160,7 +1160,17 @@ actor NativeEditorSourceResolver {
         let resolved = ResolvedEditorSource(clipIndex: clip.clipIndex, mediaID: source.mediaID, asset: asset, url: url)
         if source.localRequired { cached[key] = resolved }
         else { rememberDownload(resolved, key: key) }
-        return try await displaySized(decoderCompatible(resolved), original: source.original)
+        return Self.withScrubCopy(try await displaySized(decoderCompatible(resolved), original: source.original))
+    }
+
+    /// KRI-1788: a clip without a scrub copy (a server download, or imported before copies existed) gets one in the
+    /// background; the editor's drags read it from the next drag after it lands.
+    private static func withScrubCopy(_ source: ResolvedEditorSource) -> ResolvedEditorSource {
+        let url = source.url
+        if TimelineScrubCopies.copy(for: url) == nil, !NativeDownloadedMedia.isStillImage(url) {
+            Task.detached(priority: .utility) { await TimelineScrubCopies.shared.prepare(for: url) }
+        }
+        return source
     }
 
     /// The clip's displayed (oriented) picture size, which the black-bars letterbox needs: a source without one

@@ -59,6 +59,16 @@ final class TimelineScrubFollowTests: XCTestCase {
         }
         let slot = spec.seconds - 1
         let fps = Double(spec.fps)
+        // What import does for each clip (`TimelineScrubCopies`), measured for its cost and size.
+        let copyBegan = ContinuousClock.now
+        var copyBytes = 0
+        for url in urls {
+            let made = await TimelineScrubCopies.shared.prepare(for: url)
+            let copy = try XCTUnwrap(made, "A scrub copy of \(url.lastPathComponent)")
+            copyBytes += try XCTUnwrap(copy.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        }
+        let copyMs = Int((ContinuousClock.now - copyBegan) / .milliseconds(1))
+        let footageMinutes = Double(count) * spec.seconds / 60
 
         var reports: [[String: Any]] = []
         for thumbnails in [false, true] {
@@ -79,10 +89,17 @@ final class TimelineScrubFollowTests: XCTestCase {
             let trace = try await drive(rig: rig, slot: slot, fps: fps) { laneModel.time = $0 }
             var report = trace.report(fps: fps, framesPerSlot: Int((slot * fps).rounded()), legFloor: 2 * turnCost)
             report["thumbnails_loading"] = thumbnails
+            report["scrub_copies_import_ms_per_minute"] = Int(Double(copyMs) / footageMinutes)
+            report["scrub_copies_composition_build_ms"] = rig.copiesBuildMs
+            report["scrub_copies_mb_per_minute"] = (Double(copyBytes) / 1e6 / footageMinutes * 10).rounded() / 10
+            let release = try await releasedFrameAgainstOriginal(rig: rig)
+            report["release_frame_difference_from_original"] = release.original
+            report["release_frame_difference_from_copy"] = release.copy
             report["media"] = "\(spec.width)x\(spec.height) \(spec.hevc ? "hevc" : "h264") x\(count), gop \(spec.keyFrameInterval)"
             reports.append(report)
 
             XCTAssertEqual(trace.settled, trace.expected, "Letting go just after the cut must show that exact frame")
+            XCTAssertLessThan(release.original, 1, "The frame shown on release must be the original's, not the scrub copy's")
             XCTAssertEqual(report["stale_jumps"] as? Int, 0, "A frame must never move the preview away from the finger")
             // A leg shorter than two turn renders cannot show a new frame on this machine however lanes are scheduled
             // (`reversalRenderSeconds`). On a Mac simulator that is ~80 ms, so every 100-200 ms leg is held to the rule;
@@ -106,6 +123,34 @@ final class TimelineScrubFollowTests: XCTestCase {
         attachment.name = "kri1788-scrub"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    /// Mean per-channel difference (0-255) of the still shown after release from the same frame rendered fresh from
+    /// the original composition, and from the scrub copies' composition for contrast.
+    private func releasedFrameAgainstOriginal(rig: Rig) async throws -> (original: Double, copy: Double) {
+        let shown = try XCTUnwrap(rig.session.scrubPreviewFrame?.cgImage, "A still after release")
+        let time = CMTime(seconds: try XCTUnwrap(rig.session.scrubPreviewTime), preferredTimescale: 600)
+        let size = CGSize(width: shown.width, height: shown.height)
+        let item = rig.preview.preview.playerItem
+        let original = try await Self.render(item.asset, item.videoComposition, at: time, size: size)
+        var urls: [String: URL] = [:]
+        let snapshot = rig.preview.exportSnapshot()
+        for (id, url) in snapshot.assetURLs { urls[id] = TimelineScrubCopies.copy(for: url) ?? url }
+        var recipe = snapshot.recipe
+        recipe.audio.duckOriginalDuringMusic = false
+        let copies = try await LivePreviewComposition(recipe: recipe, assetURLs: urls)
+        let copy = try await Self.render(copies.preview.playerItem.asset, copies.preview.playerItem.videoComposition, at: time, size: size)
+        return (TimelineBenchmarkMedia.meanDifference(shown, original), TimelineBenchmarkMedia.meanDifference(shown, copy))
+    }
+
+    private nonisolated static func render(_ asset: AVAsset, _ composition: AVVideoComposition?, at time: CMTime,
+                                           size: CGSize) async throws -> CGImage {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.videoComposition = composition
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        generator.maximumSize = size
+        return try await generator.image(at: time).image
     }
 
     // MARK: - Gesture
@@ -361,12 +406,39 @@ final class TimelineScrubFollowTests: XCTestCase {
 
     // MARK: - Edit
 
+    /// A clip's speech played over another clip (the clip-audio lane, KRI-282) names the same file as that clip's
+    /// picture. The scrub copies have no sound, and drags must still read them in such an edit.
+    func testDragsReadTheCopiesWhenAClipsSpeechAlsoPlaysOverAnotherClip() async throws {
+        var spec = TimelineBenchmarkMedia.Spec()
+        spec.seconds = 3
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("kri1788-speech-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var urls: [URL] = []
+        for index in 0..<2 {
+            let url = directory.appendingPathComponent("talk-\(index).mov")
+            try await TimelineBenchmarkMedia.writeVideoWithSound(to: url, clip: index, spec: spec)
+            let made = await TimelineScrubCopies.shared.prepare(for: url)
+            XCTAssertNotNil(made, "A scrub copy of \(url.lastPathComponent)")
+            urls.append(url)
+        }
+        let slot = spec.seconds - 1
+        let speech: JSONValue = .object(["id": .string("speech-1"), "source_clip_index": .number(0),
+            "source_start_s": .number(0.2), "source_end_s": .number(1.2), "start_s": .number(slot + 0.2)])
+        // `Rig.make` fails unless drags read the copies' composition.
+        let rig = try await Rig.make(urls: urls, slot: slot, clipAudio: [speech])
+        XCTAssertTrue(rig.preview.exportSnapshot().recipe.tracks.contains { $0.kind == .audio && $0.clips.contains { $0.sourceAssetID == "source-0" } },
+                      "The edit must play clip 0's speech from its own file")
+    }
+
     @MainActor
     private struct Rig {
         let session: NativeEditorSession
         let preview: LivePreviewComposition
+        /// How long the drag's composition over the copies took to build after the preview was installed.
+        var copiesBuildMs = 0
 
-        static func make(urls: [URL], slot: Double) async throws -> Rig {
+        static func make(urls: [URL], slot: Double, clipAudio: [JSONValue] = []) async throws -> Rig {
             var slots: [JSONValue] = []
             var sources: [Int: ResolvedEditorSource] = [:]
             for (index, url) in urls.enumerated() {
@@ -377,9 +449,11 @@ final class TimelineScrubFollowTests: XCTestCase {
                     asset: MediaAsset(id: "source-\(index)", relativePath: url.lastPathComponent,
                         fingerprint: try SHA256Fingerprinter().fingerprint(file: url), duration: duration), url: url)
             }
+            var sections: [String: JSONValue] = ["timeline_slots": .array(slots)]
+            if !clipAudio.isEmpty { sections["clip_audio"] = .array(clipAudio) }
             let saved = DraftSnapshot(draftID: "kri1788", itemID: "kri1788", variantKey: "guided_story",
                 draftRevision: 0, snapshotHash: "", etag: "", baseJobID: nil, baseGenerationID: nil,
-                snapshot: ["editor_payload": .object(["sections": .object(["timeline_slots": .array(slots)])])],
+                snapshot: ["editor_payload": .object(["sections": .object(sections)])],
                 canUndo: false, createdAt: .now)
             // `KRIA_SCRUB_READS=0` measures the drag lanes alone, for a before/after comparison.
             let session = NativeEditorSession(draft: saved.editorDraft(projectID: UUID()),
@@ -390,8 +464,14 @@ final class TimelineScrubFollowTests: XCTestCase {
                 items: session.timelineItems, sources: sources)
             let preview = try await LivePreviewComposition(recipe: program.recipe, assetURLs: program.assetURLs)
             session.duration = TimelineMath.totalDuration(of: program.recipe)
-            session.player = AVPlayer(playerItem: preview.preview.playerItem)
-            return Rig(session: session, preview: preview)
+            session.installLivePreviewForTesting(preview)
+            // The import has written each clip's scrub copy (`BackgroundUploads`); the session builds the drag's
+            // composition over them as soon as the preview is installed.
+            let began = ContinuousClock.now
+            let ready = await session.scrubCopiesReadyForTesting()
+            XCTAssertTrue(ready, "Drags must read the scrub copies once they exist")
+            return Rig(session: session, preview: preview,
+                       copiesBuildMs: Int((ContinuousClock.now - began) / .milliseconds(1)))
         }
     }
 }
