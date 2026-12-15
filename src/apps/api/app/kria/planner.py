@@ -3392,6 +3392,16 @@ def _phone_editor_reply(reply: str) -> str:
 _NO_OP_LEDGER_MAX_CHARS = 1000
 
 
+def _answers_only_scenes(response: Any) -> bool:
+    """The copilot's answer holds nothing but the scene asks: no refusal, no unmet part, no question
+    (it was asked for no draft edit, so its reply never describes the scene)."""
+    return (
+        response.outcome == "no_effect"
+        and not response.unmet_requests
+        and not response.rejection_reasons
+    )
+
+
 async def _plan_editor_revision(
     db: AsyncSession,
     *,
@@ -3551,12 +3561,17 @@ async def _plan_editor_revision(
             creator_message=user_message if not ops and len(scene_asks) == 1 else "",
             snapshot=target.snapshot,
         )
-        if not ops and title_answer is None and scenes.sentences:
+        if not ops and title_answer is None and scenes.sentences and _answers_only_scenes(response):
             return (
                 scenes.plan().model_copy(update={"visual_request": visual_request})
                 if visual_request
                 else scenes.plan()
             )
+    carries_scenes = scenes is not None and bool(scenes.sentences)
+
+    def finish(plan: KriaTurnPlan) -> KriaTurnPlan:
+        return scenes.carry(plan) if carries_scenes else plan
+
     if title_answer is not None:
         ops = _with_settled_title(ops, title_answer.state, target.snapshot)
     if (
@@ -3567,34 +3582,40 @@ async def _plan_editor_revision(
     ):
         # Cutting silences renders from PERSISTED state, which would drop the creator's
         # unsaved edits: say so instead of crashing at compile time.
-        return KriaTurnPlan(
-            mode="respond",
-            turn_value="recovery",
-            response=localized_editor_state_reply(SPEECH_CUT_NEEDS_SAVE_REPLY),
-            diagnostics=outcome_diagnostics("recovery", SPEECH_CUT_NEEDS_SAVE),
+        return finish(
+            KriaTurnPlan(
+                mode="respond",
+                turn_value="recovery",
+                response=localized_editor_state_reply(SPEECH_CUT_NEEDS_SAVE_REPLY),
+                diagnostics=outcome_diagnostics("recovery", SPEECH_CUT_NEEDS_SAVE),
+            )
         )
     if not ops and not requirements and getattr(response, "advice", False):
         if len(response.reply) <= MAX_EDITOR_ADVICE_CHARS:
-            return KriaTurnPlan(
-                mode="respond",
-                turn_value="decision",
-                editor_advice=True,
-                response=response.reply,
+            return finish(
+                KriaTurnPlan(
+                    mode="respond",
+                    turn_value="decision",
+                    editor_advice=True,
+                    response=response.reply,
+                )
             )
         # Do not silently cut the last items off a list that was asked for in full.
-        return KriaTurnPlan(
-            mode="respond",
-            turn_value="question",
-            response=say(
-                en=(
-                    "The suggestions are too long for one reply. Nothing was changed. "
-                    "Which clips should I suggest text for first?"
+        return finish(
+            KriaTurnPlan(
+                mode="respond",
+                turn_value="question",
+                response=say(
+                    en=(
+                        "The suggestions are too long for one reply. Nothing was changed. "
+                        "Which clips should I suggest text for first?"
+                    ),
+                    tr=(
+                        "Öneriler tek bir yanıt için fazla uzun. Hiçbir şey değişmedi. "
+                        "Önce hangi klipler için yazı önereyim?"
+                    ),
                 ),
-                tr=(
-                    "Öneriler tek bir yanıt için fazla uzun. Hiçbir şey değişmedi. "
-                    "Önce hangi klipler için yazı önereyim?"
-                ),
-            ),
+            )
         )
     if target.recovery_basis is not None:
         draft_plan = (
@@ -3605,11 +3626,13 @@ async def _plan_editor_revision(
         # made for the other parts; the ledger declines that part on the receipt instead.
         keeps_ops = bool(ops) and ask_ledger_enabled()
         if (unmet and not keeps_ops) or (ops and not _is_fast_path_plan(draft_plan)):
-            return KriaTurnPlan(
-                mode="respond",
-                turn_value="recovery",
-                response=_failed_correction_alternative(),
-                diagnostics=outcome_diagnostics("recovery", FAILED_CORRECTION),
+            return finish(
+                KriaTurnPlan(
+                    mode="respond",
+                    turn_value="recovery",
+                    response=_failed_correction_alternative(),
+                    diagnostics=outcome_diagnostics("recovery", FAILED_CORRECTION),
+                )
             )
         if ops:
             plan = adapt_editor_action(
@@ -3618,22 +3641,26 @@ async def _plan_editor_revision(
                 unmet_requests=unmet if keeps_ops else (),
                 notes=getattr(response, "reply_notes", None) or None,
             )
-            return plan.model_copy(
-                update={
-                    "diagnostics": {
-                        **(plan.diagnostics or {}),
-                        "editor_recovery_basis": target.recovery_basis._asdict(),
+            return finish(
+                plan.model_copy(
+                    update={
+                        "diagnostics": {
+                            **(plan.diagnostics or {}),
+                            "editor_recovery_basis": target.recovery_basis._asdict(),
+                        }
                     }
-                }
+                )
             )
     if ops and title_answer is None and _writes_unasked_title(ops, user_message, target):
         # KRI-1560: the editor model wrote an opening title of its own on a draft that has
         # none (prod thread 1b8974a0, "Renk Kavgası"); she picks from her own words instead.
-        return await _title_question_plan(
-            db,
-            item=item,
-            request=user_message,
-            more_asks=any(_opening_words(op) is None for op in ops),
+        return finish(
+            await _title_question_plan(
+                db,
+                item=item,
+                request=user_message,
+                more_asks=any(_opening_words(op) is None for op in ops),
+            )
         )
     if ops:
         plan = adapt_editor_action(
@@ -3645,22 +3672,26 @@ async def _plan_editor_revision(
             unmet_requests=getattr(response, "unmet_requests", None) or (),
             notes=getattr(response, "reply_notes", None) or None,
         )
-        if scenes is not None and scenes.sentences and len(plan.intents) == 1:
-            plan = scenes.attach(plan)
         if visual_request:
             plan = plan.model_copy(update={"visual_request": visual_request})
         if target.last_ready is None:
-            return plan
-        return plan.model_copy(
-            update={
-                "diagnostics": {**(plan.diagnostics or {}), "editor_last_ready": target.last_ready}
-            }
+            return finish(plan)
+        return finish(
+            plan.model_copy(
+                update={
+                    "diagnostics": {
+                        **(plan.diagnostics or {}),
+                        "editor_last_ready": target.last_ready,
+                    }
+                }
+            )
         )
     if (
         not preview_only
         and response.outcome in {"unsupported", "no_effect"}
         and is_overlay_display_ask(user_message)
         and not placement_asks
+        and not carries_scenes
     ):
         # KRI-297: a display-mode change (full-screen overlays) is not an in-place
         # editor op. Decline the copilot refusal so the planner re-plans it as a
@@ -3695,27 +3726,31 @@ async def _plan_editor_revision(
             reply = f"{trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS - len(offer))}{offer}"
         else:
             reply = trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS)
-        return KriaTurnPlan(
-            mode="respond",
-            turn_value=("question" if response.outcome == "clarification" else "recovery"),
-            response=reply,
-            requirement_receipts=ledger_receipts,
-            diagnostics=(
-                None
-                if response.outcome == "clarification"
-                else outcome_diagnostics(
-                    "refused", f"{EDITOR_COPILOT_PREFIX}{reason_code_slug(response.outcome)}"
-                )
-            ),
-            # KRI-738: tappable lengths, only on a question and only those the reply states.
-            reply_options=(
-                [
-                    option["label"]
-                    for option in length_options(getattr(response, "length_options", None), reply)
-                ]
-                if response.outcome == "clarification"
-                else None
-            ),
+        return finish(
+            KriaTurnPlan(
+                mode="respond",
+                turn_value=("question" if response.outcome == "clarification" else "recovery"),
+                response=reply,
+                requirement_receipts=ledger_receipts,
+                diagnostics=(
+                    None
+                    if response.outcome == "clarification"
+                    else outcome_diagnostics(
+                        "refused", f"{EDITOR_COPILOT_PREFIX}{reason_code_slug(response.outcome)}"
+                    )
+                ),
+                # KRI-738: tappable lengths, only on a question and only those the reply states.
+                reply_options=(
+                    [
+                        option["label"]
+                        for option in length_options(
+                            getattr(response, "length_options", None), reply
+                        )
+                    ]
+                    if response.outcome == "clarification"
+                    else None
+                ),
+            )
         )
     return None
 

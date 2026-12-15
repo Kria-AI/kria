@@ -301,7 +301,13 @@ parser). Replay: `make kria-replay FIXTURE=kri1730_scene_chat` (writes
   most one open and one change per card, derives every id from the turn, and writes one sentence
   per ask in the chat's language (the model's reply never describes them). A scene still changing,
   a `segment` scene and words that do not fit (`reword`, the phone's C4 check) are said, never
-  recorded. The plan carries the rest (`KriaTurnPlan.scene_actions`, server-only).
+  recorded. The plan carries the rest (`KriaTurnPlan.scene_actions` and the sentences in
+  `scene_reply`, server-only). Whatever else the turn ends as (a draft edit, a speech cut and its
+  render, a failed-render correction, a refusal or an unmet part), `SceneTurn.carry` puts both on
+  that plan, so an ask is started if and only if the reply names it. A respond plan ends with the
+  sentences; for an act plan the runtime adds `scene_reply` to the reply and to the receipts' lead
+  line, which stands in for the reply on the phone. A turn whose only other content is the
+  copilot's boilerplate is the scene sentences alone.
 - **After the commit.** The runtime enqueues `tasks.run_chat_scene_actions` with the turn's id
   once its completion commits: enqueue-only, never raises, no turn status, lease or promotion
   change, so the turn model (`formal/kria_turns`) does not cover it, like the KRI-1716 enqueue

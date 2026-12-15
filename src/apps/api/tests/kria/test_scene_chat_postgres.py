@@ -64,7 +64,7 @@ from sqlalchemy import select
 
 from app.database import sync_session
 from app.kria import scene_backend
-from app.models import CreatorAgentTurn, CreatorEditDraft, Job
+from app.models import CreationThreadEvent, CreatorAgentTurn, CreatorEditDraft, Job
 from app.services.client_protocol import clear_request_context
 from tests.kria import scene_change_chain as cc
 from tests.kria import scene_chat_chain as sc
@@ -575,6 +575,163 @@ async def test_a_draft_edit_and_a_scene_ask_in_one_message(world, rig):
     assert chain.drafts(world) == drafts + 1, "the caption edit is one draft revision"
     assert "Working on scenes for that." in turn["reply"], turn
     assert await sc.run_enqueued(rig) == [["opened"]]
+
+
+SCENE_LINE = {
+    "en": "Working on scenes for that. They'll show up here.",
+    "tr": "Bunun için sahneler hazırlıyorum. Burada görünecekler.",
+}
+_FIRST_CAPTION = {
+    "message": "make the first caption say Hello team and add a scene about the formation",
+    "copilot": {
+        "intent": "edit",
+        "confidence": 0.9,
+        "reply": "Changed the first caption.",
+        "claimed_ops": ["edit_caption"],
+        "ops": [
+            {"op": "edit_caption", "cue_index": 0, "text": "Hello team"},
+            {"op": "request_scenes", "request": "a scene about the formation"},
+        ],
+    },
+}
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+async def test_m1_a_receipt_reply_still_names_the_scene_ask(world, rig, monkeypatch, language):
+    await sc.placed(world)
+    _brief_on(monkeypatch, "make the first caption say Hello team")
+    turn = await sc.chat(world, rig, {**_FIRST_CAPTION, "language": language})
+    assert turn["status"] == "completed" and turn["enqueued"] == 1, turn
+    assert SCENE_LINE[language] in turn["reply"], turn["reply"]
+    with sync_session() as db:
+        event = db.scalars(
+            select(CreationThreadEvent).where(
+                CreationThreadEvent.thread_id == world.thread_id,
+                CreationThreadEvent.event_type == "draft_applied",
+            )
+        ).one()
+    assert SCENE_LINE[language] in event.payload["reply_lead"], event.payload
+    assert await sc.run_enqueued(rig) == [["opened"]]
+
+
+async def test_m2_a_scene_ask_beside_an_unsupported_ask_is_started_and_the_refusal_is_kept(
+    world, rig
+):
+    await sc.placed(world)
+    spec = {
+        "message": "turn the video into a cartoon and add a scene about the formation",
+        "copilot": {
+            "intent": "edit",
+            "confidence": 0.9,
+            "reply": "I can't turn the whole video into a cartoon.",
+            "claimed_ops": [],
+            "ops": [{"op": "request_scenes", "request": "a scene about the formation"}],
+            "unmet_requests": [
+                {
+                    "request": "turn the video into a cartoon",
+                    "reason": "I can't turn the whole video into a cartoon.",
+                }
+            ],
+        },
+    }
+    turn = await sc.chat(world, rig, spec)
+    assert turn["status"] == "completed" and turn["enqueued"] == 1, turn
+    assert "I can't turn the whole video into a cartoon." in turn["reply"], turn["reply"]
+    assert SCENE_LINE["en"] in turn["reply"], turn["reply"]
+    assert await sc.run_enqueued(rig) == [["opened"]]
+
+
+_OPEN = [{"op": "request_scenes", "request": "a scene about the formation"}]
+_CUT = [{"op": "apply_speech_cut_candidate", "candidate_id": "cut_1"}]
+
+
+def _copilot_says(**fields):  # noqa: ANN003, ANN202
+    from app.routes._copilot import CopilotTurnResponse
+
+    return CopilotTurnResponse(
+        **{"intent": "edit", "confidence": 0.9, "reply": "Done.", "scene_actions": _OPEN, **fields}
+    )
+
+
+async def _planned(world, monkeypatch, response, *, language, failed_render=False):  # noqa: ANN001, ANN202
+    """What the planner makes of one copilot answer that carries a scene ask beside it."""
+    from dataclasses import replace
+
+    from app.kria import planner
+    from app.kria.reply_language import reply_language_for
+    from app.models import PlanItem
+    from app.services.kria_editor_ops import EditorDraftBasis
+    from app.services.turn_checkpoint import turn_run_id
+
+    async def copilot(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        return response
+
+    monkeypatch.setattr(planner, "run_copilot_turn", copilot)
+    if failed_render:
+        load = planner._load_editor_target
+
+        async def failed(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+            target = await load(*args, **kwargs)
+            return replace(target, recovery_basis=EditorDraftBasis("draft", "hash"))
+
+        monkeypatch.setattr(planner, "_load_editor_target", failed)
+    await sc.placed(world)
+    token = turn_run_id.set(str(uuid.uuid4()))
+    try:
+        with reply_language_for(language):
+            async with sc.AsyncSessionLocal() as db:
+                return await planner._plan_editor_revision(
+                    db,
+                    thread_id=world.thread_id,
+                    item=await db.get(PlanItem, world.item_id),
+                    user_message="cut my silences and add a scene about the formation",
+                    requirements=[],
+                )
+    finally:
+        turn_run_id.reset(token)
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize(
+    "case",
+    ["speech_cut", "failed_render_correction", "too_many_ops", "unsupported"],
+)
+async def test_m3_every_plan_a_mixed_turn_ends_as_starts_and_names_its_scene_ask(
+    world, rig, monkeypatch, case, language
+):
+    fields = {
+        "speech_cut": {"ops": _CUT, "outcome": "proposed"},
+        "failed_render_correction": {"ops": _CUT, "outcome": "proposed"},
+        "too_many_ops": {
+            "ops": [{"op": "edit_caption", "cue_index": i, "text": f"t{i}"} for i in range(80)],
+            "outcome": "proposed",
+        },
+        "unsupported": {
+            "outcome": "unsupported",
+            "reply": "That kind of edit isn't available for this draft yet.",
+            "rejection_reasons": [{"reason": "unsupported_style", "detail": "Not a cartoon."}],
+        },
+    }[case]
+    plan = await _planned(
+        world,
+        monkeypatch,
+        _copilot_says(**fields),
+        language=language,
+        failed_render=case == "failed_render_correction",
+    )
+    assert plan is not None
+    assert [a["kind"] for a in plan.scene_actions] == ["open"], plan
+    assert plan.scene_reply == SCENE_LINE[language]
+    if plan.mode == "respond":
+        assert plan.response.endswith(SCENE_LINE[language]), plan.response
+    else:
+        assert [i.tool_name for i in plan.intents][0] == "draft.apply_editor_ops"
+
+
+async def test_m4_a_scene_ask_alone_is_exactly_its_line(world, rig, monkeypatch):
+    plan = await _planned(world, monkeypatch, _copilot_says(outcome="no_effect"), language="en")
+    assert plan.response == SCENE_LINE["en"] and plan.scene_reply is None
+    assert [a["kind"] for a in plan.scene_actions] == ["open"]
 
 
 async def test_a_chat_change_the_backend_cannot_place_fails_before_any_design(world, rig):

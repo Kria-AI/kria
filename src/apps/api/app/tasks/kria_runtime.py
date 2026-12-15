@@ -4612,6 +4612,11 @@ def _complete_draft_turn(
                 )
             reply_text = f"{reply_text}\n{repair_note}"
             draft_execution.result = {**(draft_execution.result or {}), **repair_receipt}
+        if plan.scene_reply:
+            # The phone shows the lead instead of the prose when receipts are bound.
+            reply_text = f"{reply_text}\n{plan.scene_reply}"
+            if reply_lead:
+                reply_lead = f"{reply_lead} {plan.scene_reply}"
         if receipt_reply is not None and reply_lead is None and reply_text == receipt_reply[0]:
             reply_lead = receipt_reply[1] or None
         # KRI-1262: a chat that opened with the stock "Suggest an edit." is named from this plan.

@@ -11,8 +11,9 @@ a design and a render), so a turn only starts them:
 
 1. ``check`` reads the thread's scene sets as they are now and keeps the asks it can start, each
    with an id derived from the turn, and writes one sentence per ask in the chat's language (the
-   model's reply never describes them). The planner puts the asks on the plan
-   (``KriaTurnPlan.scene_actions``).
+   model's reply never describes them). The planner puts the asks and the sentences on the plan
+   the turn ends as, whatever it is (``SceneTurn.carry``: ``KriaTurnPlan.scene_actions`` and
+   ``scene_reply``), so a turn starts an ask only when its reply names it.
 2. After the commit, the runtime enqueues ``tasks.run_chat_scene_actions`` with the turn's id
    (enqueue-only, never raises; no turn status, lease or promotion changes). ``run`` reads the asks
    from the plan the turn committed, so a turn that ended as another reply starts none:
@@ -51,9 +52,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.editor_ops_v2.scene_chat import made_scenes
 from app.kria import scene_backend, scene_change, scene_set
-from app.kria.contracts import KriaTurnPlan
+from app.kria.contracts import MAX_PLAN_RESPONSE_CHARS, KriaTurnPlan
 from app.kria.reply_language import current_reply_language, say
 from app.kria.scene_change import SceneChangeBody
+from app.kria.text_trim import trim_at_word
 from app.models import CreationThread, CreationThreadEvent, CreatorAgentTurn
 from app.services.generated_scenes import generated_scenes_available
 
@@ -115,22 +117,15 @@ class SceneTurn:
             diagnostics=None if self.actions else refusal_diagnostics("scene_chat_not_started"),
         )
 
-    def attach(self, plan: KriaTurnPlan) -> KriaTurnPlan:
-        """An editor turn that also starts scene asks: its summary says what started."""
-        intents = [
-            intent.model_copy(
-                update={
-                    "arguments": {
-                        **intent.arguments,
-                        "summary": f"{intent.arguments['summary']} {self.reply}".strip()[:1000],
-                    }
-                }
-            )
-            if intent.tool_name == "draft.apply_editor_ops"
-            else intent
-            for intent in plan.intents
-        ]
-        return plan.model_copy(update={"intents": intents, "scene_actions": self.payload()})
+    def carry(self, plan: KriaTurnPlan) -> KriaTurnPlan:
+        """Whatever else the turn ends as, it starts these asks and says so: a respond plan ends
+        with the sentences, an act plan has no response, so the runtime adds ``scene_reply`` to
+        the reply it writes."""
+        update: dict[str, Any] = {"scene_actions": self.payload(), "scene_reply": self.reply}
+        if plan.mode == "respond":
+            room = MAX_PLAN_RESPONSE_CHARS - len(self.reply) - 1
+            update["response"] = f"{trim_at_word(plan.response or '', room)} {self.reply}"
+        return plan.model_copy(update=update)
 
 
 # -- the gate and what the copilot sees ----------------------------------------------------------
