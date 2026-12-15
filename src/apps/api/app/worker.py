@@ -143,6 +143,7 @@ MAINTENANCE_TASK_NAMES: tuple[str, ...] = (
     "tasks.reconcile_slide_post_ai_requests",
     "tasks.execute_slide_post_ai_request",
     "tasks.reconcile_generation_reviews",
+    "tasks.redrive_chat_scene_actions",
     "tasks.reconcile_creator_preparations",
     "tasks.prune_kria_drafts",
     "tasks.execute_kria_approval",
@@ -360,6 +361,10 @@ celery_app.conf.update(
         "reconcile-generation-reviews-every-minute": {
             "task": "tasks.reconcile_generation_reviews",
             "schedule": 60.0,
+        },
+        "redrive-chat-scene-actions-every-5-minutes": {
+            "task": "tasks.redrive_chat_scene_actions",
+            "schedule": 300.0,
         },
         "prune-kria-draft-bodies-daily": {
             "task": "tasks.prune_kria_drafts",

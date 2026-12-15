@@ -1790,6 +1790,11 @@ class CreatorAgentTurn(Base):
             "id",
             postgresql_where=text("status IN ('pending','planning')"),
         ),
+        Index(
+            "idx_creator_agent_turns_scene_actions",
+            "created_at",
+            postgresql_where=text("jsonb_typeof(plan_json -> 'scene_actions') = 'array'"),
+        ),
     )
 
 

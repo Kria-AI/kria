@@ -29,13 +29,19 @@ a design and a render), so a turn only starts them:
      polls every ``making`` change with ``{}``) claims it on its next thread read, and the
      scene-set machinery designs, renders and swaps it; a turn in flight holds the swap (C9).
 
+   The enqueue can be lost (a publish that failed, a worker that died after the commit), so
+   ``tasks.redrive_chat_scene_actions`` republishes the turns whose asks ``unstarted`` finds
+   missing; the task retries what fails on the database, and every id derives from the turn, so
+   any delivery, retry or republish repeats nothing. A turn that committed its asks can no longer
+   be cancelled (``cancel_turn`` takes back only a turn that has not committed work).
+
 Gate (``view``): the account's scene switch and the full-screen video card gate
 (``generated_scenes_available``), a registered scene backend, an edit a scene can land on
 (``scene_host``) and a sending build that shows scene sets (the turn's message names
 ``sceneSets`` at ``scene_set_min_client_protocol``). Closed: no ``scene`` family and no
 ``scenes`` section, so the copilot's prompt and tools are what they were.
 
-Failure list and guard: ``tests/kria/test_scene_chat_postgres.py`` (S1 to S18).
+Failure list and guard: ``tests/kria/test_scene_chat_postgres.py`` (S1 to S24).
 """
 
 from __future__ import annotations
@@ -424,6 +430,24 @@ async def check(
 
 
 # -- after the commit ------------------------------------------------------------------------------
+
+
+def started(action: OpenScenes | ChangeScene, sets: dict[str, Any]) -> bool:
+    """The ask left its mark in the thread's scene sets: its set (or the scene she named), or its
+    change. An ask that records nothing (``off``, ``not_offered``, a refusal) never reads as
+    started."""
+    if isinstance(action, OpenScenes):
+        return any(str(set_id) in sets for set_id in action.set_ids().values())
+    return any(
+        change["id"] == str(action.change_id)
+        for rec in sets.values()
+        for row in rec["scenes"]
+        for change in row.get("changes") or []
+    )
+
+
+def unstarted(payload: list[dict[str, Any]], sets: dict[str, Any]) -> bool:
+    return any(not started(action, sets) for action in _ACTIONS.validate_python(payload))
 
 
 async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
