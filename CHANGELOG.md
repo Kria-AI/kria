@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.216.0] - 2026-12-15
+
+### Fixed
+- fix(kria): a Visuals video on a speech-driven montage is refused, not dropped (KRI-1811) (#2769) <!-- release-pr: 2769 -->
+
 ## [0.91.215.0] - 2026-12-15
 
 ### Changed
