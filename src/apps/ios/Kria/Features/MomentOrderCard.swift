@@ -76,6 +76,21 @@ struct MomentOrderCard: View {
     let phase: AskPhase<String>
     var isBusy = false
     var submit: (MomentOrderAnswer) -> Void = { _ in }
+    /// The creator's order and choices live here, not in the active card: while an answer is in flight its pending
+    /// message already answers the ask, so the receipt replaces the active card, and a refused send brings that card
+    /// back. Kept here, the choices survive that round trip.
+    @State private var draft: MomentOrderDraft
+
+    init(question: MomentOrderQuestion, projectID: UUID? = nil, language: ClipAnswerLanguage = .english,
+         phase: AskPhase<String>, isBusy: Bool = false, submit: @escaping (MomentOrderAnswer) -> Void = { _ in }) {
+        self.question = question
+        self.projectID = projectID
+        self.language = language
+        self.phase = phase
+        self.isBusy = isBusy
+        self.submit = submit
+        _draft = State(initialValue: MomentOrderDraft(question: question))
+    }
 
     var body: some View {
         if case .answered(let summary) = phase {
@@ -85,7 +100,7 @@ struct MomentOrderCard: View {
                 .accessibilityIdentifier("moment-order-answered")
         } else {
             MomentOrderActiveCard(question: question, projectID: projectID, strings: MomentOrderStrings(language),
-                                  phase: phase, isSending: isBusy, submit: submit)
+                                  phase: phase, isSending: isBusy, draft: $draft, submit: submit)
         }
     }
 }
@@ -98,7 +113,7 @@ private struct MomentOrderActiveCard: View {
     let isSending: Bool
     let submit: (MomentOrderAnswer) -> Void
 
-    @State private var draft: MomentOrderDraft
+    @Binding var draft: MomentOrderDraft
     /// The moment whose window picker is open.
     @State private var picking: PickTarget?
     /// The server's reason (or the stale notice) is only true for the list as it was: any change hides it.
@@ -118,14 +133,14 @@ private struct MomentOrderActiveCard: View {
     private static let rowSpacing: CGFloat = 8
 
     init(question: MomentOrderQuestion, projectID: UUID?, strings: MomentOrderStrings, phase: AskPhase<String>,
-         isSending: Bool, submit: @escaping (MomentOrderAnswer) -> Void) {
+         isSending: Bool, draft: Binding<MomentOrderDraft>, submit: @escaping (MomentOrderAnswer) -> Void) {
         self.question = question
         self.projectID = projectID
         self.strings = strings
         self.phase = phase
         self.isSending = isSending
+        _draft = draft
         self.submit = submit
-        _draft = State(initialValue: MomentOrderDraft(question: question))
     }
 
     private var localURL: URL? { MomentOrderSource.localURL(projectID: projectID, mediaID: question.mediaID) }
