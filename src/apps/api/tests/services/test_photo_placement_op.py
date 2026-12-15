@@ -11,16 +11,22 @@ Failure modes written first (each is a test below):
 * a photo that is already where it is asked to be changes nothing and says so;
 * an id that is not a photo of this edit is refused (a stale target), nothing compiles;
 * the shipped name (`convert_sequential_photos_to_overlays`) still compiles a stored proposal;
-* the model only sees the op and the per-photo list where the edit offers the lane.
+* the model only sees the op and the per-photo list where the edit offers the lane;
+* in a scoped plan-review turn a photo moves with its card or not at all: clips flagged applies
+  both lanes, any other scope applies neither (never a removed cut with no card, nor a card
+  over a restored cut), whether the op is filtered (layer 2) or slips past to the repair
+  (layer 3).
 """
 
 from __future__ import annotations
 
 import copy
+from types import SimpleNamespace
 
 import pytest
 
 from app.agents.edit_copilot import EditCopilotAgent, EditCopilotInput
+from app.kria import plan_review
 from app.services.kria_editor_ops import (
     KriaEditorOpError,
     build_editor_snapshot,
@@ -334,3 +340,56 @@ def test_a_saved_move_reopens_with_the_photo_able_to_come_back_through_the_real_
     assert not any(track.id == "subtitled-overlays" and track.clips for track in full.tracks)
     story = next(track for track in full.tracks if track.kind == "video")
     assert len(story.clips) == 2
+
+
+FULL_SCREEN = {"op": "set_photo_placement", "placement": "full_screen"}
+PHOTOS = ("m1", "m3")
+
+
+def _where_each_photo_plays(job, variant, payload) -> dict[str, list[str]]:
+    """The lanes each photo plays in once ``payload`` lands on ``variant``."""
+    from app.services.kria_editor_ops import _variant_slots
+
+    rows = _variant_slots(variant, job)
+    removed = (
+        [slot.removed for slot in payload.timeline_slots]
+        if payload.timeline_slots is not None
+        else [bool(row.get("removed")) for row in rows]
+    )
+    slots = [(row.get("media_id"), flag) for row, flag in zip(rows, removed, strict=True)]
+    cards = (
+        [card["media_id"] for card in payload.phone_timed_cards]
+        if payload.phone_timed_cards is not None
+        else [card["media_id"] for card in variant.get("phone_timed_cards") or []]
+    )
+    return {
+        photo: [
+            *(["cut"] if any(m == photo and not removed for m, removed in slots) else []),
+            *(["card"] if photo in cards else []),
+        ]
+        for photo in PHOTOS
+    }
+
+
+@pytest.mark.parametrize("scope", [["clips"], ["clips", "overlays"], ["overlays"], ["look"]])
+@pytest.mark.parametrize("direction", ["on_top", "full_screen"])
+def test_a_scoped_turn_moves_a_photo_with_its_card_or_not_at_all(native, scope, direction):
+    job, variant, _ = native
+    if direction == "full_screen":
+        variant = _saved(job, variant, compile_editor_ops(job, variant, [ON_TOP]))
+    op = ON_TOP if direction == "on_top" else FULL_SCREEN
+    owned = "clips" in scope
+
+    kept, dropped = plan_review.filter_ops_to_scope([op], {}, scope)
+    assert (kept, dropped) == (
+        ([op], []) if owned else ([], [{"op": op["op"], "section": "clips"}])
+    )
+
+    compiled = compile_editor_ops(job, variant, [op])
+    repaired, report = plan_review.repair_compiled(compiled, scope)
+    moved = _where_each_photo_plays(job, variant, repaired.payload)
+    assert all(len(lanes) == 1 for lanes in moved.values()), moved
+    assert bool(report) is not owned
+    untouched = SimpleNamespace(timeline_slots=None, phone_timed_cards=None)
+    expected = compiled.payload if owned else untouched
+    assert moved == _where_each_photo_plays(job, variant, expected)

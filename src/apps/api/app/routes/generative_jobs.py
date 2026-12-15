@@ -2517,13 +2517,13 @@ def _guided_text_state_for_response(
                 GuidedStoryError,
                 compile_guided_runtime_plan,
             )
-            from app.services.phone_editor_sources import editor_sources_for_variant
+            from app.services.phone_editor_sources import admitted_editor_sources
 
             runtime = compile_guided_runtime_plan(
                 execution_plan,
                 guided_snapshot,
                 revision,
-                admitted_sources=editor_sources_for_variant(variant),
+                admitted_sources=admitted_editor_sources(job, variant, revision),
             )
         except (GuidedStoryError, KeyError, TypeError, ValueError):
             # compile_guided_runtime_plan's own contract normalizes every
@@ -10291,10 +10291,16 @@ def _guided_v2_revision(job: Job, variant: dict) -> dict[str, Any] | None:
 
     assembly = job.assembly_plan or {}
     from app.services.phone_editor import PHONE_EDITOR_PLAN_FIELD
-    from app.services.phone_editor_sources import merge_editor_sources
+    from app.services.phone_editor_sources import merge_editor_sources, with_plan_card_sources
 
     def with_editor_sources(revision: dict) -> dict:
-        sources = merge_editor_sources(revision["sources"], variant)
+        try:
+            sources = merge_editor_sources(
+                with_plan_card_sources(revision["sources"], job, variant), variant
+            )
+        except ValueError:
+            # An edit whose imports were indexed before card photos had a place in the list.
+            sources = merge_editor_sources(revision["sources"], variant)
         if sources == revision["sources"]:
             return revision
         return normalize_guided_editor_revision({**revision, "sources": sources, "state_hash": ""})
