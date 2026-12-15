@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.213.0] - 2026-12-15
+
+### Changed
+- feat(scenes): taste styles, real photos, readable clip names, scene window fix (KRI-1704) (#2762) <!-- release-pr: 2762 -->
+
 ## [0.91.212.0] - 2026-12-14
 
 ### Changed
