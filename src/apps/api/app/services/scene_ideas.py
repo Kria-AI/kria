@@ -82,6 +82,7 @@ DropReason = Literal[
     "overlaps_card",
     "overlaps_idea",
     "over_limit",
+    "no_photo",
 ]
 
 SceneRunner = Callable[[SceneProposerInput], SceneProposerOutput]
@@ -117,6 +118,10 @@ class SceneIdea:
     # Her request names this scene (KRI-1716): checked first, so the cap never drops it.
     asked: bool = False
     requested_s: float | None = None
+    # A named real person or place shown as a photo (``scene_photos``): kept only when the name is
+    # in ``quote`` and exactly one entity has photos, so the designer is never offered a guess.
+    photo_name: str = ""
+    photo_kind: str = ""
 
 
 @dataclass(frozen=True)
@@ -395,7 +400,14 @@ def build_input(
         take_s=take_s,
         sentences=views,
         clips=_clip_views(clips, include_facts),
+        photos=_photos_offered(),
     )
+
+
+def _photos_offered() -> bool:
+    from app.services import scene_photos  # noqa: PLC0415
+
+    return scene_photos.enabled()
 
 
 def _default_runner(ctx: RunContext | None) -> SceneRunner:
@@ -447,6 +459,23 @@ def propose_scene_ideas(
         return SceneIdeas(skipped=scene_input)
     answer = (run_agent or _default_runner(ctx))(scene_input)
     return _check(answer, words, take_s, windows, segments, requested_seconds(request))
+
+
+def _photo_of(idea: Any, quote_words: Sequence[Any]) -> dict[str, str]:
+    """The idea's photo subject when it is real: spoken in the quote, with photos of one entity."""
+    from app.services import scene_photos  # noqa: PLC0415
+
+    if not (scene_photos.enabled() and idea.photo_name and idea.photo_kind):
+        return {}
+    spoken = " ".join(w.text for w in quote_words)
+    said = idea.photo_said or idea.photo_name
+    if not scene_photos.name_in_quote(said, spoken) or not scene_photos.names_same_person(
+        said, idea.photo_name
+    ):
+        return {}
+    if not scene_photos.exists(idea.photo_name, idea.photo_kind):
+        return {}
+    return {"photo_name": idea.photo_name, "photo_kind": idea.photo_kind}
 
 
 def _clashes(start: float, end: float, claimed: Sequence[tuple[float, float]]) -> bool:
@@ -525,6 +554,13 @@ def _check(
         if len(kept) >= MAX_IDEAS:
             drop("over_limit", idea)
             continue
+        quote_words = stream[found[0] : found[1] + 1]
+        photo = _photo_of(idea, quote_words)
+        if idea.photo_name and not photo and not idea.asked:
+            # The idea is the photo of one named person or place; without a real photo it is only
+            # her sentence on a card.
+            drop("no_photo", idea)
+            continue
         taken.add(idea.sentence)
         claimed.append((start, end))
         kept.append(
@@ -540,6 +576,7 @@ def _check(
                 sentence=idea.sentence,
                 asked=idea.asked,
                 requested_s=explicit,
+                **photo,
             )
         )
     return SceneIdeas(ideas=tuple(kept), dropped=tuple(dropped))

@@ -1,12 +1,12 @@
 {
  "version": 1,
- "_note": "Authored for KRI-1707 from the five reference scenes in prompts/scene_references/ (KRI-1705), not from real creator videos. English examples use the reference file as the answer; Turkish examples carry their own scene. Every example passes the designer's own gates (tests/evals/test_scene_designer_evals.py).",
+ "_note": "Authored for KRI-1707, restyled 2026-12-12 (scene taste) from the five reference scenes in prompts/scene_references/. English examples use the reference file as the answer; Turkish examples carry their own scene. Every example passes the designer's own gates (tests/evals/test_scene_designer_evals.py).",
  "teardowns": [
   {
    "id": "football_formation",
    "reference": "football_formation",
    "use_when": "She names a formation, a line-up or a move on the pitch.",
-   "why_it_works": "The headline is just the shape she named; the pitch draws it, players pop in back to front, and one arrow shows the move she describes a beat after the shape lands.",
+   "why_it_works": "Board style: the title is just the shape she named. The pitch is a few hairlines and eleven dots that pop in back to front, and one red arrow shows the move she describes a beat after the shape lands.",
    "examples": {
     "en": {
      "prompt": "Show our formation and the winger's run",
@@ -33,31 +33,32 @@
       "version": 1,
       "duration_frames": 180,
       "background": {
-       "type": "field",
-       "pattern": "grid",
-       "color": "#0E1A12",
-       "ink": "#FFFFFF",
-       "ink_opacity": 0.06,
-       "speed": 0.5
+       "type": "solid",
+       "color": "#0B1F4B"
       },
       "nodes": [
        {
         "id": "title",
         "type": "text",
         "text": "Bizim 4-3-3",
-        "size": 64,
-        "width": 900,
+        "x": 440.0,
+        "y": 235,
+        "size": 230,
+        "font": "Big Shoulders Display",
+        "color": "#FFFFFF",
+        "width": 700,
         "max_lines": 1,
-        "x": 540,
-        "y": 150,
+        "align": "left",
+        "line_height": 1.0,
         "keyframes": {
          "opacity": [
           {
            "frame": 0,
-           "value": 0
+           "value": 0,
+           "easing": "ease-out-cubic"
           },
           {
-           "frame": 10,
+           "frame": 8,
            "value": 1,
            "easing": "ease-out-cubic"
           }
@@ -65,11 +66,12 @@
          "y": [
           {
            "frame": 0,
-           "value": 172
+           "value": 265,
+           "easing": "ease-out-cubic"
           },
           {
-           "frame": 14,
-           "value": 150,
+           "frame": 20,
+           "value": 235,
            "easing": "ease-out-cubic"
           }
          ]
@@ -77,97 +79,537 @@
        },
        {
         "id": "pitch",
-        "type": "pitch",
+        "type": "rect",
         "x": 540,
-        "y": 670,
-        "width": 620,
-        "height": 940,
-        "formation": "4-3-3",
-        "team_color": "#C62828",
-        "start_frame": 4,
-        "players": [
-         {
-          "number": 1,
-          "name": "GK"
-         },
-         {
-          "number": 3,
-          "name": "LB"
-         },
-         {
-          "number": 4,
-          "name": "CB"
-         },
-         {
-          "number": 5,
-          "name": "CB"
-         },
-         {
-          "number": 2,
-          "name": "RB"
-         },
-         {
-          "number": 8,
-          "name": "CM"
-         },
-         {
-          "number": 6,
-          "name": "DM"
-         },
-         {
-          "number": 10,
-          "name": "CM"
-         },
-         {
-          "number": 11,
-          "name": "LW"
-         },
-         {
-          "number": 9,
-          "name": "ST"
-         },
-         {
-          "number": 7,
-          "name": "RW"
-         }
-        ]
+        "y": 800,
+        "width": 900,
+        "height": 680,
+        "radius": 0,
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 6,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 14,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        },
+        "stroke": "#FFFFFF",
+        "stroke_width": 4
        },
        {
-        "id": "run",
-        "type": "arrow",
+        "id": "half",
+        "type": "line",
         "x": 540,
-        "y": 670,
-        "color": "#FFD400",
-        "width": 9,
-        "head": 34,
-        "smooth": true,
+        "y": 800,
         "points": [
          [
-          -140,
-          -236
+          -450,
+          0
          ],
          [
-          -110,
-          -320
-         ],
-         [
-          -40,
-          -380
+          450,
+          0
          ]
         ],
+        "smooth": false,
+        "draw": 0,
         "keyframes": {
          "draw": [
           {
-           "frame": 70,
-           "value": 0
+           "frame": 10,
+           "value": 0,
+           "easing": "ease-out-cubic"
           },
           {
-           "frame": 104,
+           "frame": 26,
            "value": 1,
            "easing": "ease-in-out-cubic"
           }
          ]
+        },
+        "color": "#FFFFFF",
+        "width": 4
+       },
+       {
+        "id": "cc",
+        "type": "circle",
+        "x": 540,
+        "y": 800,
+        "radius": 84,
+        "stroke": "#FFFFFF",
+        "stroke_width": 4,
+        "draw": 0,
+        "keyframes": {
+         "draw": [
+          {
+           "frame": 14,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 34,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ]
         }
+       },
+       {
+        "id": "box",
+        "type": "rect",
+        "x": 540,
+        "y": 500,
+        "width": 420,
+        "height": 140,
+        "radius": 0,
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 20,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 28,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        },
+        "stroke": "#FFFFFF",
+        "stroke_width": 4
+       },
+       {
+        "id": "p0",
+        "type": "circle",
+        "x": 250,
+        "y": 580,
+        "radius": 30,
+        "fill": "#FFFFFF",
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 36,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 41,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "scale": [
+          {
+           "frame": 36,
+           "value": 0.4,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 48,
+           "value": 1,
+           "easing": "ease-out-back"
+          }
+         ]
+        }
+       },
+       {
+        "id": "p1",
+        "type": "circle",
+        "x": 540,
+        "y": 580,
+        "radius": 30,
+        "fill": "#FFFFFF",
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 39,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 44,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "scale": [
+          {
+           "frame": 39,
+           "value": 0.4,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 51,
+           "value": 1,
+           "easing": "ease-out-back"
+          }
+         ]
+        }
+       },
+       {
+        "id": "p2",
+        "type": "circle",
+        "x": 830,
+        "y": 580,
+        "radius": 30,
+        "fill": "#FFFFFF",
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 42,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 47,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "scale": [
+          {
+           "frame": 42,
+           "value": 0.4,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 54,
+           "value": 1,
+           "easing": "ease-out-back"
+          }
+         ]
+        }
+       },
+       {
+        "id": "p3",
+        "type": "circle",
+        "x": 300,
+        "y": 790,
+        "radius": 30,
+        "fill": "#FFFFFF",
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 45,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 50,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "scale": [
+          {
+           "frame": 45,
+           "value": 0.4,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 57,
+           "value": 1,
+           "easing": "ease-out-back"
+          }
+         ]
+        }
+       },
+       {
+        "id": "p4",
+        "type": "circle",
+        "x": 540,
+        "y": 790,
+        "radius": 30,
+        "fill": "#FFFFFF",
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 48,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 53,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "scale": [
+          {
+           "frame": 48,
+           "value": 0.4,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 60,
+           "value": 1,
+           "easing": "ease-out-back"
+          }
+         ]
+        }
+       },
+       {
+        "id": "p5",
+        "type": "circle",
+        "x": 780,
+        "y": 790,
+        "radius": 30,
+        "fill": "#FFFFFF",
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 51,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 56,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "scale": [
+          {
+           "frame": 51,
+           "value": 0.4,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 63,
+           "value": 1,
+           "easing": "ease-out-back"
+          }
+         ]
+        }
+       },
+       {
+        "id": "p6",
+        "type": "circle",
+        "x": 190,
+        "y": 990,
+        "radius": 30,
+        "fill": "#FFFFFF",
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 54,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 59,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "scale": [
+          {
+           "frame": 54,
+           "value": 0.4,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 66,
+           "value": 1,
+           "easing": "ease-out-back"
+          }
+         ]
+        }
+       },
+       {
+        "id": "p7",
+        "type": "circle",
+        "x": 400,
+        "y": 990,
+        "radius": 30,
+        "fill": "#FFFFFF",
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 57,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 62,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "scale": [
+          {
+           "frame": 57,
+           "value": 0.4,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 69,
+           "value": 1,
+           "easing": "ease-out-back"
+          }
+         ]
+        }
+       },
+       {
+        "id": "p8",
+        "type": "circle",
+        "x": 680,
+        "y": 990,
+        "radius": 30,
+        "fill": "#FFFFFF",
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 60,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 65,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "scale": [
+          {
+           "frame": 60,
+           "value": 0.4,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 72,
+           "value": 1,
+           "easing": "ease-out-back"
+          }
+         ]
+        }
+       },
+       {
+        "id": "p9",
+        "type": "circle",
+        "x": 890,
+        "y": 990,
+        "radius": 30,
+        "fill": "#FFFFFF",
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 63,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 68,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "scale": [
+          {
+           "frame": 63,
+           "value": 0.4,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 75,
+           "value": 1,
+           "easing": "ease-out-back"
+          }
+         ]
+        }
+       },
+       {
+        "id": "p10",
+        "type": "circle",
+        "x": 540,
+        "y": 1100,
+        "radius": 30,
+        "fill": "#FFFFFF",
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 66,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 71,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "scale": [
+          {
+           "frame": 66,
+           "value": 0.4,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 78,
+           "value": 1,
+           "easing": "ease-out-back"
+          }
+         ]
+        }
+       },
+       {
+        "id": "run",
+        "type": "arrow",
+        "x": 250,
+        "y": 560,
+        "points": [
+         [
+          0,
+          0
+         ],
+         [
+          70,
+          -70
+         ],
+         [
+          180,
+          -100
+         ]
+        ],
+        "smooth": true,
+        "draw": 0,
+        "keyframes": {
+         "draw": [
+          {
+           "frame": 100,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 128,
+           "value": 1,
+           "easing": "ease-in-out-cubic"
+          }
+         ]
+        },
+        "color": "#FFD400",
+        "width": 10,
+        "head": 34
        }
       ]
      }
@@ -177,8 +619,8 @@
   {
    "id": "big_number",
    "reference": "big_number",
-   "use_when": "She quotes one figure that carries the point: a share, a price, a count.",
-   "why_it_works": "A short kicker sets up the question, the figure counts up to land as she says it, and the label says what it counts in a few of her words.",
+   "use_when": "She quotes one figure the viewer should remember.",
+   "why_it_works": "Field style: one colour field, one ink. The figure is the biggest thing on screen and counts up, centred on one axis; a hairline and a plain-sentence label sit under it.",
    "examples": {
     "en": {
      "prompt": "Make the 73% hit hard",
@@ -205,51 +647,101 @@
       "version": 1,
       "duration_frames": 180,
       "background": {
-       "type": "field",
-       "pattern": "dots",
-       "color": "#101828",
-       "ink": "#FFFFFF",
-       "ink_opacity": 0.12,
-       "speed": 0.6
+       "type": "solid",
+       "color": "#FFD400"
       },
       "nodes": [
        {
         "id": "kicker",
         "type": "text",
         "text": "İlk üç saniye",
-        "size": 44,
-        "color": "#FFD400",
-        "width": 800,
-        "max_lines": 1,
         "x": 540,
         "y": 300,
+        "size": 56,
+        "font": "Host Grotesk",
+        "color": "#0B1F4B",
+        "width": 900,
+        "max_lines": 1,
+        "align": "center",
+        "line_height": 1.0,
         "keyframes": {
          "opacity": [
           {
            "frame": 0,
-           "value": 0
+           "value": 0,
+           "easing": "ease-out-cubic"
           },
           {
-           "frame": 10,
+           "frame": 8,
            "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 0,
+           "value": 330,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 20,
+           "value": 300,
            "easing": "ease-out-cubic"
           }
          ]
         }
        },
        {
-        "id": "stat",
+        "id": "fig",
         "type": "big_number",
         "x": 540,
-        "y": 640,
+        "y": 700,
         "value": 73,
+        "prefix": "%",
+        "suffix": "",
         "label": "izleyici izlemeye devam edip etmeyeceğine karar veriyor",
-        "size": 300,
-        "label_size": 60,
-        "width": 960,
+        "size": 400,
+        "label_size": 64,
+        "width": 900,
+        "font": "Archivo Black",
+        "color": "#0B1F4B",
+        "label_color": "#0B1F4B",
         "start_frame": 6,
-        "count_frames": 36,
-        "prefix": "%"
+        "count_frames": 36
+       },
+       {
+        "id": "rule",
+        "type": "line",
+        "x": 540,
+        "y": 1100,
+        "points": [
+         [
+          -450,
+          0
+         ],
+         [
+          450,
+          0
+         ]
+        ],
+        "smooth": false,
+        "draw": 0,
+        "keyframes": {
+         "draw": [
+          {
+           "frame": 40,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 58,
+           "value": 1,
+           "easing": "ease-in-out-cubic"
+          }
+         ]
+        },
+        "color": "#0B1F4B",
+        "width": 3
        }
       ]
      }
@@ -259,8 +751,8 @@
   {
    "id": "comparison",
    "reference": "comparison",
-   "use_when": "She weighs two options against each other with a figure for each.",
-   "why_it_works": "The question is the hook; two panels slide in from opposite sides with one title and one value each, and the small print she gave lands last.",
+   "use_when": "She weighs two options that each have a figure.",
+   "why_it_works": "Index style: no panels and no VS badge. Two rows share one left edge, each a small label over its figure, split by a hairline; only the second figure takes the accent.",
    "examples": {
     "en": {
      "prompt": "Compare renting and buying",
@@ -308,71 +800,312 @@
       "duration_frames": 180,
       "background": {
        "type": "solid",
-       "color": "#111111"
+       "color": "#F2EFE8"
       },
       "nodes": [
        {
         "id": "title",
         "type": "text",
         "text": "Lizbon'da kira mı, ev mi?",
-        "size": 68,
+        "x": 540.0,
+        "y": 320,
+        "size": 140,
+        "font": "Big Shoulders Display",
+        "color": "#0B1F4B",
         "width": 900,
         "max_lines": 2,
-        "x": 540,
-        "y": 300,
+        "align": "left",
+        "line_height": 1.0,
         "keyframes": {
          "opacity": [
           {
            "frame": 0,
-           "value": 0
+           "value": 0,
+           "easing": "ease-out-cubic"
           },
           {
-           "frame": 10,
+           "frame": 8,
            "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 0,
+           "value": 360,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 20,
+           "value": 320,
            "easing": "ease-out-cubic"
           }
          ]
         }
        },
        {
-        "id": "versus",
-        "type": "comparison",
-        "x": 540,
-        "y": 700,
-        "width": 920,
-        "height": 520,
-        "left": {
-         "title": "Kira",
-         "value": "€1.200/ay",
-         "color": "#2D6CDF"
+        "id": "r0",
+        "type": "line",
+        "x": 540.0,
+        "y": 520,
+        "points": [
+         [
+          -450.0,
+          0
+         ],
+         [
+          450.0,
+          0
+         ]
+        ],
+        "smooth": false,
+        "draw": 0,
+        "keyframes": {
+         "draw": [
+          {
+           "frame": 20,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 38,
+           "value": 1,
+           "easing": "ease-in-out-cubic"
+          }
+         ]
         },
-        "right": {
-         "title": "Satın al",
-         "value": "€1.650/ay",
-         "color": "#E4572E"
+        "color": "#101828",
+        "width": 3
+       },
+       {
+        "id": "l1",
+        "type": "text",
+        "text": "Kira",
+        "x": 340.0,
+        "y": 590,
+        "size": 56,
+        "font": "Host Grotesk",
+        "color": "#101828",
+        "width": 500,
+        "max_lines": 1,
+        "align": "left",
+        "line_height": 1.0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 30,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 38,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 30,
+           "value": 610,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 50,
+           "value": 590,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       },
+       {
+        "id": "v1",
+        "type": "text",
+        "text": "€1.200/ay",
+        "x": 540.0,
+        "y": 690,
+        "size": 130,
+        "font": "Bricolage Grotesque",
+        "color": "#0B1F4B",
+        "width": 900,
+        "max_lines": 1,
+        "align": "left",
+        "line_height": 1.0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 36,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 44,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 36,
+           "value": 720,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 56,
+           "value": 690,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       },
+       {
+        "id": "r1",
+        "type": "line",
+        "x": 540.0,
+        "y": 790,
+        "points": [
+         [
+          -450.0,
+          0
+         ],
+         [
+          450.0,
+          0
+         ]
+        ],
+        "smooth": false,
+        "draw": 0,
+        "keyframes": {
+         "draw": [
+          {
+           "frame": 48,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 66,
+           "value": 1,
+           "easing": "ease-in-out-cubic"
+          }
+         ]
         },
-        "start_frame": 8,
-        "vs_label": "VS"
+        "color": "#101828",
+        "width": 3
+       },
+       {
+        "id": "l2",
+        "type": "text",
+        "text": "Satın al",
+        "x": 340.0,
+        "y": 860,
+        "size": 56,
+        "font": "Host Grotesk",
+        "color": "#101828",
+        "width": 500,
+        "max_lines": 1,
+        "align": "left",
+        "line_height": 1.0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 60,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 68,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 60,
+           "value": 880,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 80,
+           "value": 860,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       },
+       {
+        "id": "v2",
+        "type": "text",
+        "text": "€1.650/ay",
+        "x": 540.0,
+        "y": 960,
+        "size": 130,
+        "font": "Bricolage Grotesque",
+        "color": "#C62828",
+        "width": 900,
+        "max_lines": 1,
+        "align": "left",
+        "line_height": 1.0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 66,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 74,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 66,
+           "value": 990,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 86,
+           "value": 960,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
        },
        {
         "id": "note",
         "type": "text",
         "text": "İki odalı daire, 30 yıllık kredi, %3,9",
-        "size": 40,
-        "color": "#BBBBBB",
+        "x": 540.0,
+        "y": 1100,
+        "size": 44,
+        "font": "Host Grotesk",
+        "color": "#101828",
         "width": 900,
         "max_lines": 1,
-        "x": 540,
-        "y": 1060,
+        "align": "left",
+        "line_height": 1.0,
         "keyframes": {
          "opacity": [
           {
-           "frame": 40,
-           "value": 0
+           "frame": 84,
+           "value": 0,
+           "easing": "ease-out-cubic"
           },
           {
-           "frame": 52,
+           "frame": 92,
            "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 84,
+           "value": 1116,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 104,
+           "value": 1100,
            "easing": "ease-out-cubic"
           }
          ]
@@ -386,8 +1119,8 @@
   {
    "id": "numbered_steps",
    "reference": "numbered_steps",
-   "use_when": "She lists steps, tips or reasons, two to six of them.",
-   "why_it_works": "The headline promises a count, the rows enter one after another as she reaches each one, and each row is a few of her own words, not a sentence.",
+   "use_when": "She lists two to five short steps.",
+   "why_it_works": "Index style: each step is one line between hairlines with a short accent bar at its left edge. Rows enter in her order, a beat apart, and no numeral is shown that she did not say.",
    "examples": {
     "en": {
      "prompt": "List the three steps",
@@ -414,63 +1147,380 @@
       "version": 1,
       "duration_frames": 180,
       "background": {
-       "type": "gradient",
-       "colors": [
-        "#1B1B3A",
-        "#3D1C5C"
-       ],
-       "angle": 90
+       "type": "solid",
+       "color": "#F2EFE8"
       },
       "nodes": [
        {
         "id": "title",
         "type": "text",
         "text": "3 adımda kanca çek",
-        "size": 72,
+        "x": 540.0,
+        "y": 320,
+        "size": 140,
+        "font": "Big Shoulders Display",
+        "color": "#0B1F4B",
         "width": 900,
         "max_lines": 2,
-        "x": 540,
-        "y": 260,
+        "align": "left",
+        "line_height": 1.0,
         "keyframes": {
          "opacity": [
           {
            "frame": 0,
-           "value": 0
+           "value": 0,
+           "easing": "ease-out-cubic"
           },
           {
-           "frame": 10,
+           "frame": 8,
            "value": 1,
            "easing": "ease-out-cubic"
           }
          ],
-         "scale": [
+         "y": [
           {
            "frame": 0,
-           "value": 0.94
+           "value": 360,
+           "easing": "ease-out-cubic"
           },
           {
-           "frame": 14,
-           "value": 1,
+           "frame": 20,
+           "value": 320,
            "easing": "ease-out-cubic"
           }
          ]
         }
        },
        {
-        "id": "steps",
-        "type": "list",
-        "x": 540,
-        "y": 720,
-        "width": 920,
-        "items": [
-         "Aksiyonun ortasından başla",
-         "Sonucu önce söyle",
-         "Her duraksamayı kes"
+        "id": "r0",
+        "type": "line",
+        "x": 540.0,
+        "y": 520,
+        "points": [
+         [
+          -450.0,
+          0
+         ],
+         [
+          450.0,
+          0
+         ]
         ],
-        "size": 64,
-        "accent": "#FFD400",
-        "start_frame": 14,
-        "stagger_frames": 8
+        "smooth": false,
+        "draw": 0,
+        "keyframes": {
+         "draw": [
+          {
+           "frame": 20,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 38,
+           "value": 1,
+           "easing": "ease-in-out-cubic"
+          }
+         ]
+        },
+        "color": "#101828",
+        "width": 3
+       },
+       {
+        "id": "m0",
+        "type": "rect",
+        "x": 97,
+        "y": 640,
+        "width": 14,
+        "height": 70,
+        "radius": 0,
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 30,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 38,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        },
+        "fill": "#C62828"
+       },
+       {
+        "id": "s0",
+        "type": "text",
+        "text": "Aksiyonun ortasından başla",
+        "x": 570.0,
+        "y": 640,
+        "size": 56,
+        "font": "Host Grotesk",
+        "color": "#101828",
+        "width": 840,
+        "max_lines": 2,
+        "align": "left",
+        "line_height": 1.08,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 36,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 44,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 36,
+           "value": 660,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 56,
+           "value": 640,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       },
+       {
+        "id": "h0",
+        "type": "line",
+        "x": 540.0,
+        "y": 725,
+        "points": [
+         [
+          -450.0,
+          0
+         ],
+         [
+          450.0,
+          0
+         ]
+        ],
+        "smooth": false,
+        "draw": 0,
+        "keyframes": {
+         "draw": [
+          {
+           "frame": 44,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 62,
+           "value": 1,
+           "easing": "ease-in-out-cubic"
+          }
+         ]
+        },
+        "color": "#101828",
+        "width": 3
+       },
+       {
+        "id": "m1",
+        "type": "rect",
+        "x": 97,
+        "y": 810,
+        "width": 14,
+        "height": 70,
+        "radius": 0,
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 40,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 48,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        },
+        "fill": "#C62828"
+       },
+       {
+        "id": "s1",
+        "type": "text",
+        "text": "Sonucu önce söyle",
+        "x": 570.0,
+        "y": 810,
+        "size": 56,
+        "font": "Host Grotesk",
+        "color": "#101828",
+        "width": 840,
+        "max_lines": 2,
+        "align": "left",
+        "line_height": 1.08,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 46,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 54,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 46,
+           "value": 830,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 66,
+           "value": 810,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       },
+       {
+        "id": "h1",
+        "type": "line",
+        "x": 540.0,
+        "y": 895,
+        "points": [
+         [
+          -450.0,
+          0
+         ],
+         [
+          450.0,
+          0
+         ]
+        ],
+        "smooth": false,
+        "draw": 0,
+        "keyframes": {
+         "draw": [
+          {
+           "frame": 54,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 72,
+           "value": 1,
+           "easing": "ease-in-out-cubic"
+          }
+         ]
+        },
+        "color": "#101828",
+        "width": 3
+       },
+       {
+        "id": "m2",
+        "type": "rect",
+        "x": 97,
+        "y": 980,
+        "width": 14,
+        "height": 70,
+        "radius": 0,
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 50,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 58,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        },
+        "fill": "#C62828"
+       },
+       {
+        "id": "s2",
+        "type": "text",
+        "text": "Her duraksamayı kes",
+        "x": 570.0,
+        "y": 980,
+        "size": 56,
+        "font": "Host Grotesk",
+        "color": "#101828",
+        "width": 840,
+        "max_lines": 2,
+        "align": "left",
+        "line_height": 1.08,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 56,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 64,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 56,
+           "value": 1000,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 76,
+           "value": 980,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       },
+       {
+        "id": "h2",
+        "type": "line",
+        "x": 540.0,
+        "y": 1065,
+        "points": [
+         [
+          -450.0,
+          0
+         ],
+         [
+          450.0,
+          0
+         ]
+        ],
+        "smooth": false,
+        "draw": 0,
+        "keyframes": {
+         "draw": [
+          {
+           "frame": 64,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 82,
+           "value": 1,
+           "easing": "ease-in-out-cubic"
+          }
+         ]
+        },
+        "color": "#101828",
+        "width": 3
        }
       ]
      }
@@ -480,8 +1530,8 @@
   {
    "id": "route_map",
    "reference": "route_map",
-   "use_when": "She describes a journey from one place to another.",
-   "why_it_works": "The route draws on as she travels it, the start and end pins carry the places she named, and the distance lands once the line arrives. The land is a loose schematic, never a map.",
+   "use_when": "She describes a journey between two places and a distance or time.",
+   "why_it_works": "Board style: no map. The distance is the headline; a single drawn line joins two dots named in her words.",
    "examples": {
     "en": {
      "prompt": "Draw our train route",
@@ -501,7 +1551,7 @@
        "quote": "Lisbon"
       },
       {
-       "shown": "313 km by train",
+       "shown": "313 km",
        "source": "facts",
        "quote": "313 km"
       }
@@ -525,7 +1575,7 @@
        "quote": "Lizbon'a"
       },
       {
-       "shown": "Trenle 313 km",
+       "shown": "313 km",
        "source": "facts",
        "quote": "313 km"
       }
@@ -535,122 +1585,280 @@
       "duration_frames": 240,
       "background": {
        "type": "solid",
-       "color": "#0D2B45"
+       "color": "#C8102E"
       },
       "nodes": [
        {
-        "id": "trip",
-        "type": "route",
-        "x": 540,
-        "y": 650,
-        "width": 900,
-        "height": 1000,
-        "land": [
-         [
-          0.3,
-          0.05
-         ],
-         [
-          0.62,
-          0.04
-         ],
-         [
-          0.7,
-          0.18
-         ],
-         [
-          0.66,
-          0.35
-         ],
-         [
-          0.74,
-          0.52
-         ],
-         [
-          0.7,
-          0.7
-         ],
-         [
-          0.76,
-          0.86
-         ],
-         [
-          0.62,
-          0.96
-         ],
-         [
-          0.36,
-          0.95
-         ],
-         [
-          0.3,
-          0.8
-         ],
-         [
-          0.24,
-          0.62
-         ],
-         [
-          0.28,
-          0.45
-         ],
-         [
-          0.22,
-          0.28
-         ],
-         [
-          0.26,
-          0.14
-         ]
-        ],
-        "route": [
-         [
-          0.33,
-          0.3
-         ],
-         [
-          0.4,
-          0.45
-         ],
-         [
-          0.36,
-          0.58
-         ],
-         [
-          0.3,
-          0.72
-         ]
-        ],
-        "land_color": "#2F5D50",
-        "route_color": "#FFD400",
-        "start_label": "Porto",
-        "end_label": "Lizbon",
-        "start_frame": 6,
-        "draw_frames": 60
-       },
-       {
-        "id": "distance",
+        "id": "big",
         "type": "text",
-        "text": "Trenle 313 km",
-        "size": 56,
-        "width": 700,
+        "text": "313 km",
+        "x": 540.0,
+        "y": 290,
+        "size": 280,
+        "font": "Big Shoulders Display",
+        "color": "#FFFFFF",
+        "width": 900,
         "max_lines": 1,
-        "x": 540,
-        "y": 170,
-        "backing": {
-         "color": "#111111",
-         "padding": 14,
-         "radius": 16
-        },
+        "align": "left",
+        "line_height": 1.0,
         "keyframes": {
          "opacity": [
           {
-           "frame": 80,
-           "value": 0
+           "frame": 0,
+           "value": 0,
+           "easing": "ease-out-cubic"
           },
           {
-           "frame": 92,
+           "frame": 8,
            "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 0,
+           "value": 330,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 20,
+           "value": 290,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       },
+       {
+        "id": "by",
+        "type": "text",
+        "text": "trenle",
+        "x": 540.0,
+        "y": 450,
+        "size": 60,
+        "font": "Host Grotesk",
+        "color": "#FFFFFF",
+        "width": 900,
+        "max_lines": 1,
+        "align": "left",
+        "line_height": 1.0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 18,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 26,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 18,
+           "value": 480,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 38,
+           "value": 450,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       },
+       {
+        "id": "path",
+        "type": "path",
+        "x": 540,
+        "y": 850,
+        "points": [
+         [
+          -340,
+          -200
+         ],
+         [
+          -120,
+          -180
+         ],
+         [
+          0,
+          -30
+         ],
+         [
+          180,
+          70
+         ],
+         [
+          340,
+          200
+         ]
+        ],
+        "smooth": true,
+        "draw": 0,
+        "keyframes": {
+         "draw": [
+          {
+           "frame": 24,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 84,
+           "value": 1,
+           "easing": "ease-in-out-cubic"
+          }
+         ]
+        },
+        "stroke": "#FFFFFF",
+        "stroke_width": 10
+       },
+       {
+        "id": "d0",
+        "type": "circle",
+        "x": 200,
+        "y": 650,
+        "radius": 22,
+        "fill": "#FFD400",
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 24,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 29,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "scale": [
+          {
+           "frame": 24,
+           "value": 0.4,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 36,
+           "value": 1,
+           "easing": "ease-out-back"
+          }
+         ]
+        }
+       },
+       {
+        "id": "d1",
+        "type": "circle",
+        "x": 880,
+        "y": 1050,
+        "radius": 22,
+        "fill": "#FFD400",
+        "opacity": 0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 84,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 89,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "scale": [
+          {
+           "frame": 84,
+           "value": 0.4,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 96,
+           "value": 1,
+           "easing": "ease-out-back"
+          }
+         ]
+        }
+       },
+       {
+        "id": "a",
+        "type": "text",
+        "text": "Porto",
+        "x": 240.0,
+        "y": 590,
+        "size": 56,
+        "font": "Host Grotesk",
+        "color": "#FFFFFF",
+        "width": 300,
+        "max_lines": 1,
+        "align": "left",
+        "line_height": 1.0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 26,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 34,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 26,
+           "value": 606,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 46,
+           "value": 590,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       },
+       {
+        "id": "b",
+        "type": "text",
+        "text": "Lizbon",
+        "x": 690.0,
+        "y": 1050,
+        "size": 56,
+        "font": "Host Grotesk",
+        "color": "#FFFFFF",
+        "width": 300,
+        "max_lines": 1,
+        "align": "right",
+        "line_height": 1.0,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 86,
+           "value": 0,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 94,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 86,
+           "value": 1066,
+           "easing": "ease-out-cubic"
+          },
+          {
+           "frame": 106,
+           "value": 1050,
            "easing": "ease-out-cubic"
           }
          ]

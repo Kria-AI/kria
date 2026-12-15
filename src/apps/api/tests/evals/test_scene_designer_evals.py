@@ -462,7 +462,9 @@ def test_the_prompt_carries_the_language_the_look_and_word_frames() -> None:
     prompt = designer.SceneDesignerAgent(None).render_prompt(inp)
     assert "Creator's language: tr." in prompt
     data = _payload(prompt)
-    assert data["look"]["fonts"] == [sd.DEFAULT_FONT] and data["look"]["ink"] == inp.look.ink
+    assert data["look"]["fonts"] == [sd.DEFAULT_FONT, *rules.STYLE_FONTS]
+    assert {style["id"] for style in data["styles"]} == {"board", "field", "index"}
+    assert data["look"]["ink"] == inp.look.ink
     assert data["scene"]["duration_frames"] == inp.duration_frames()
     assert data["untrusted"]["passage"]["words"][0] == [inp.passage[0].text, 0]
     assert all(example["prompt"] for example in data["examples"])

@@ -61,7 +61,14 @@ from app.text_fold import loose_words
 
 # Faces with a passing scene render in the prod image (`make verify-scenes`, KRI-1705). A face
 # joins only with a render behind it; the checker's glyph fallback may still pick a script face.
-SCENE_FONTS: tuple[str, ...] = (DEFAULT_FONT, "Noto Sans Arabic Bold")
+STYLE_FONTS: tuple[str, ...] = (
+    "Anybody",
+    "Big Shoulders Display",
+    "Archivo Black",
+    "Bricolage Grotesque",
+    "Host Grotesk",
+)
+SCENE_FONTS: tuple[str, ...] = (DEFAULT_FONT, "Noto Sans Arabic Bold", *STYLE_FONTS)
 # Each picture is a paid image (KRI-1714): two per scene is the cap, not the default.
 MAX_SCENE_PICTURES = 2
 
@@ -171,10 +178,73 @@ def _drawn(doc: SceneDoc) -> list[tuple[str, str]]:
     return drawn
 
 
+def _text_on_picture(doc: SceneDoc) -> list[SceneIssue]:
+    if not isinstance(doc.background, PictureBackground):
+        return []
+    unbacked = {
+        _owner_path(primitive.path): None
+        for primitive in compile_primitives(doc)
+        if isinstance(primitive.node, TextNode)
+        and primitive.node.backing is None
+        and primitive.node.on is None
+    }
+    return [
+        SceneIssue(
+            "text_on_picture",
+            path,
+            "text on a picture background needs a `backing` or must sit `on` a filled node",
+        )
+        for path in unbacked
+    ]
+
+
+# A photo card is the scene's picture, not a thumbnail: at least this big (px on the 1080 canvas).
+MIN_PHOTO_W = 480.0
+MIN_PHOTO_H = 600.0
+
+
+def photo_issues(doc: SceneDoc, photo: str | None, name: str = "") -> list[SceneIssue]:
+    """The idea is the photo of someone: a scene that never draws the offered photo is the wrong
+    scene (a list of her words, with no face), so it goes back once."""
+    if photo is None:
+        return []
+    drawn = [(asset, path) for asset, path in _drawn(doc) if asset == photo]
+    if drawn:
+        small = [
+            node
+            for node, _path in _walk(doc.nodes, "nodes")
+            if isinstance(node, PictureNode)
+            and node.asset_id == photo
+            and (node.width < MIN_PHOTO_W or node.height < MIN_PHOTO_H)
+        ]
+        return [
+            SceneIssue(
+                "photo_too_small",
+                node.id,
+                f"the photo is the scene: draw it at least {MIN_PHOTO_W:g} by {MIN_PHOTO_H:g}",
+            )
+            for node in small
+        ]
+    return [
+        SceneIssue(
+            "photo_not_drawn",
+            "background",
+            f"this scene is the photo of {name or 'the subject'}: draw it with "
+            f'`asset_id: "{photo}"`, in a photo-wash or photo-card style',
+        )
+    ]
+
+
 def picture_issues(
-    doc: SceneDoc, asks: list[PictureAsk], offered: int, sources: Sources
+    doc: SceneDoc,
+    asks: list[PictureAsk],
+    offered: int,
+    sources: Sources,
+    photo: str | None = None,
 ) -> PictureCheck:
-    drawn = _drawn(doc)
+    """``photo`` is the id of a stored real photo the designer was offered (``scene_photos``): the
+    scene may draw it without asking for it, and it never counts against ``offered``."""
+    drawn = [(asset, path) for asset, path in _drawn(doc) if asset != photo]
     if not offered:
         issues = [
             SceneIssue("picture_not_offered", path, "no pictures are offered; use a colour")
@@ -182,7 +252,7 @@ def picture_issues(
         ]
         if asks:
             issues.append(SceneIssue("picture_not_offered", "pictures", "ask for no pictures"))
-        return PictureCheck(issues, [], [])
+        return PictureCheck(issues + _text_on_picture(doc), [], [])
     issues: list[SceneIssue] = []
     repairs: list[SceneIssue] = []
     seen: set[str] = set()
@@ -221,22 +291,7 @@ def picture_issues(
             )
         elif ask.id not in {k.id for k in kept}:
             kept.append(ask)
-    if isinstance(doc.background, PictureBackground):
-        unbacked = {
-            _owner_path(primitive.path): None
-            for primitive in compile_primitives(doc)
-            if isinstance(primitive.node, TextNode)
-            and primitive.node.backing is None
-            and primitive.node.on is None
-        }
-        issues += [
-            SceneIssue(
-                "text_on_picture",
-                path,
-                "text on a picture background needs a `backing` or must sit `on` a filled node",
-            )
-            for path in unbacked
-        ]
+    issues += _text_on_picture(doc)
     return PictureCheck(issues, kept, repairs)
 
 
@@ -474,6 +529,7 @@ def _walk(nodes: list[Any], prefix: str) -> Iterator[tuple[Any, str]]:
 __all__ = [
     "MAX_SCENE_PICTURES",
     "SCENE_FONTS",
+    "STYLE_FONTS",
     "Citation",
     "PictureAsk",
     "PictureCheck",
@@ -484,6 +540,7 @@ __all__ = [
     "menu_font",
     "number_groups",
     "picture_issues",
+    "photo_issues",
     "quote_found",
     "restrict_fonts",
 ]

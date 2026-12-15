@@ -63,7 +63,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError  # noqa: E402
 from app.cli import scene_variety_report as variety  # noqa: E402
 from app.pipeline import scene_frames  # noqa: E402
 from app.pipeline import scene_variety as sv  # noqa: E402
-from app.pipeline.scene_doc import CANVAS_H, check_scene_doc, relative_luminance  # noqa: E402
+from app.pipeline.scene_doc import (  # noqa: E402
+    CANVAS_H,
+    check_scene_doc,
+    contrast_ratio,
+    relative_luminance,
+)
 
 API_ROOT = Path(__file__).resolve().parents[2]
 TEARDOWNS = API_ROOT / "prompts" / "scene_teardowns.json"
@@ -325,8 +330,28 @@ def _recolour(scene: dict[str, Any], measured: dict[str, Any]) -> dict[str, Any]
         for node in out["nodes"]:
             if node.get("type") == "text" and node.get("color") not in (None, "#FFFFFF", "#000000"):
                 node["color"] = accent
+    _readable_on(out["nodes"], measured.get("background"))
     check = check_scene_doc(out)
     return check.doc.model_dump(mode="json") if check.doc is not None else out
+
+
+def _readable_on(nodes: list[Any], background: str | None) -> None:
+    """A reference drawn in dark ink on a light ground keeps reading when the measured ground is
+    dark, and the other way round: a colour that does not read becomes white or near-black."""
+    if not background:
+        return
+    ground = relative_luminance(background)
+    ink = "#FFFFFF" if ground < 0.4 else "#101828"
+    for node in nodes:
+        for key in ("color", "label_color"):
+            value = node.get(key)
+            if (
+                node.get("type") in {"text", "big_number", "list"}
+                and isinstance(value, str)
+                and contrast_ratio(relative_luminance(value), ground) < 4.5
+            ):
+                node[key] = ink
+        _readable_on(node.get("children", []), background)
 
 
 def draft(

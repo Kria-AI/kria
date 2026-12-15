@@ -1,17 +1,102 @@
 {
-  "version": 1,
-  "duration_frames": 180,
-  "background": {"type": "field", "pattern": "dots", "color": "#101828", "ink": "#FFFFFF", "ink_opacity": 0.12, "speed": 0.6},
-  "nodes": [
-    {
-      "id": "kicker", "type": "text", "text": "The hook window", "size": 44, "color": "#FFD400",
-      "width": 800, "max_lines": 1, "x": 540, "y": 300,
-      "keyframes": {"opacity": [{"frame": 0, "value": 0}, {"frame": 10, "value": 1, "easing": "ease-out-cubic"}]}
-    },
-    {
-      "id": "stat", "type": "big_number", "x": 540, "y": 640, "value": 73, "suffix": "%",
-      "label": "of viewers decide in the first three seconds", "size": 300, "label_size": 60,
-      "width": 960, "start_frame": 6, "count_frames": 36
-    }
-  ]
+ "version": 1,
+ "duration_frames": 180,
+ "background": {
+  "type": "solid",
+  "color": "#FFD400"
+ },
+ "nodes": [
+  {
+   "id": "kicker",
+   "type": "text",
+   "text": "The hook window",
+   "x": 540,
+   "y": 300,
+   "size": 56,
+   "font": "Host Grotesk",
+   "color": "#0B1F4B",
+   "width": 900,
+   "max_lines": 1,
+   "align": "center",
+   "line_height": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 0,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 8,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 0,
+      "value": 330,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 20,
+      "value": 300,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "fig",
+   "type": "big_number",
+   "x": 540,
+   "y": 700,
+   "value": 73,
+   "prefix": "",
+   "suffix": "%",
+   "label": "of viewers decide in the first three seconds",
+   "size": 400,
+   "label_size": 64,
+   "width": 900,
+   "font": "Archivo Black",
+   "color": "#0B1F4B",
+   "label_color": "#0B1F4B",
+   "start_frame": 6,
+   "count_frames": 36
+  },
+  {
+   "id": "rule",
+   "type": "line",
+   "x": 540,
+   "y": 1100,
+   "points": [
+    [
+     -450,
+     0
+    ],
+    [
+     450,
+     0
+    ]
+   ],
+   "smooth": false,
+   "draw": 0,
+   "keyframes": {
+    "draw": [
+     {
+      "frame": 40,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 58,
+      "value": 1,
+      "easing": "ease-in-out-cubic"
+     }
+    ]
+   },
+   "color": "#0B1F4B",
+   "width": 3
+  }
+ ]
 }
