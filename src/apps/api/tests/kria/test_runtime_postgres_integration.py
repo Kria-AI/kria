@@ -212,7 +212,7 @@ async def test_submit_worker_receipt_and_delta_are_durable_across_real_sessions(
             assert receipt.tool_version == 1
             assert receipt.risk == "read"
             assert receipt.result is not None
-            assert receipt.result["available_media"] == ["whisking.mov"]
+            assert receipt.result["available_media"] == ["whisking"]
 
         async with AsyncSessionLocal() as db:
             delta = await read_delta(
@@ -230,7 +230,7 @@ async def test_submit_worker_receipt_and_delta_are_durable_across_real_sessions(
         ]
         observed = delta.events[-1]
         assert observed.content == (
-            "Open with whisking.mov; it gives the story an immediate visual point of view."
+            "Open with \u201cwhisking\u201d; it gives the story an immediate visual point of view."
         )
         assert observed.payload is not None
         assert observed.payload["receipt_ids"] == [str(receipt.id)]

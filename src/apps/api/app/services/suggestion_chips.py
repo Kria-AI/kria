@@ -1531,7 +1531,7 @@ def _open_question(events: Sequence[tuple[str, Any]]) -> bool:
 
 
 def _clip_rows(item: Any) -> list[dict[str, Any]]:
-    from app.services.clip_file_names import clip_display_name  # noqa: PLC0415
+    from app.services.clip_file_names import readable_clip_name  # noqa: PLC0415
     from app.services.clip_understanding import clip_record  # noqa: PLC0415
 
     rows: list[dict[str, Any]] = []
@@ -1554,7 +1554,7 @@ def _clip_rows(item: Any) -> list[dict[str, Any]]:
                 "has_speech": bool(record.speech.has_speech or record.speech.transcript),
                 "to_camera": bool(record.speech.to_camera or record.people.speaks_to_camera),
                 "duration_s": duration if isinstance(duration, (int, float)) else None,
-                "filename": clip_display_name(assignment.get("source_filename")) or "",
+                "filename": readable_clip_name(assignment.get("source_filename")) or "",
                 "notable_moments": [
                     {"start_s": m.start_s, "end_s": m.end_s, "label": m.description}
                     for m in record.notable_moments[:8]
