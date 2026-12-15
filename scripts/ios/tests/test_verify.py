@@ -245,9 +245,16 @@ class VerifyShellTests(unittest.TestCase):
         self.assertEqual(
             call[call.index("-destination") + 1], "platform=iOS Simulator,id=selected"
         )
+        creation_log = ["xcrun", "simctl", "spawn", "selected", "log", "show"]
+        self.assertEqual(
+            sum(call[:6] == creation_log for call in self.calls),
+            1,
+            "the UI phase reads the app's creation-action log once, from the same simulator",
+        )
         self.assertFalse(
             any(
-                call[0] == "xcodegen" or call[:2] == ["xcrun", "simctl"]
+                call[0] == "xcodegen"
+                or (call[:2] == ["xcrun", "simctl"] and call[:6] != creation_log)
                 for call in self.calls
             )
         )
