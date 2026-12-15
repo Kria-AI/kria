@@ -25,7 +25,15 @@ Chat text and payloads, thread titles, prompts, plan ideas, error messages and d
 feedback notes, model inputs or outputs, storage paths and media. Only statuses, codes,
 counts and times. `key.csv` is the only file with account ids, emails and names; it never
 goes to Linear, Slack or git. A test (`tests/integration/test_creator_attempts_report_cli.py`)
-plants a marker sentence in every free-text field and fails if it reaches any output.
+plants a marker sentence in the free-text fields (chat events, titles, ideas, error messages
+and details, feedback notes, file names, model reply text on the turn) and fails if it reaches
+any output.
+
+Reasons are system codes, but two of them deserve a look before a row is pasted anywhere:
+- A reason that is not code-shaped (letters, digits, `_ : . -`, at most 80) is written as `other`.
+- A refused or blocked turn's reason can be a slug of a model-written label (for example
+  `clip_question:<stage>` or an ask's reason code). It holds no creator text, but it can
+  paraphrase the request. It appears only in `attempts.csv`, never in `creators.csv`.
 
 ## Run it
 
@@ -43,9 +51,13 @@ Production needs an explicit go-ahead from Yasin for each run:
    `src/apps/api/.venv/bin/python scripts/kria/creator-attempts-report.py --out-dir ~/kria-private/kri-1800 --allow-prod`
 
 Guards: a database that is not `localhost:5432` is refused without `--allow-prod` (the prod
-proxy is localhost on another port); a folder inside a git checkout is refused; an unreachable
-database writes nothing and does not echo the connection string; totals that do not add up
-(accounts = synthetic + staff + one bucket per creator) write nothing and exit 3.
+proxy is localhost on another port, and a host or port given in the URL's query string counts
+as non-local); a folder inside a git checkout is refused; an unreachable database or a settings
+error writes nothing and prints only the error's class name, never the connection string;
+totals that do not add up (accounts = synthetic + staff + creators) write nothing and exit 3.
+
+If the run stops after about ten minutes with `TimeoutError`, the Fly login has expired: the
+proxy still accepts connections and then drops them. Run `fly auth login` and start again.
 
 Keep the `.salt` file in the output folder. Codes (`K-…`, `P-…`) are a salted hash of the
 account or project id, so a re-run with the same salt gives the same codes and rows already
@@ -61,8 +73,8 @@ still maps codes to accounts, so old rows can be re-coded by hand.
 | `refused_or_blocked` | a turn ended refused, blocked or recovery, and no finished video after it | yes |
 | `finished_thumbs_down` | has a finished video and gave a thumbs down | yes |
 | `finished` | has a finished video, nothing above | no |
-| `project_no_video` | attempted (media, message or chat turn) but never got a video | yes |
-| `only_in_progress` | only attempts still running, e.g. a render waiting on the phone | unknown |
+| `project_no_video` | a project with an attempt (media, message, chat turn, or only a cancelled or draft Job), no finished video and nothing still running | yes |
+| `only_in_progress` | every project without a video still has something running, e.g. a render waiting on the phone | unknown |
 | `deleted_projects_only` | only deleted-project markers remain | unknown |
 | `signed_in_no_attempt` | signed in on the phone or opened an empty project, nothing else | unknown |
 | `no_activity` | account exists, nothing else | no |
@@ -73,6 +85,19 @@ not attempts; an iPhone render waiting on the phone is in progress and a failed 
 `Job.failure_reason`; an abandoned draft (`approval_expired`, `source_replaced`) is not a
 failure; superseded, cancelled and inert turns are not attempts. The seeded test checks that
 the two reports agree on render counts.
+
+One event, one count. When an approved render fails, the Job fails and its chat turn fails
+with the Job's code; a retry logs the failure on both. `attempts.csv` lists both records and
+marks the turn `same_event_as_render = yes`; `failed`, `failure_codes`, `attempts`, "problem
+attempts" and "creators with 2+ failures" skip those rows. The pairing is by project and
+reason, so a turn that failed with a different code than its Job still counts as a second
+failure. Staff are accounts with an active internal grant that has already started; own
+accounts without a grant (personal test accounts, the App Store reviewer) are listed as
+creators and must be marked by hand from `key.csv`.
+
+`no_video_projects` counts projects that have an attempt, no finished video and nothing
+running, including projects whose render failed. `last_seen_day` is the latest record change
+(sign-in, project or Job update), which background work can also move.
 
 ## What it cannot see
 
@@ -88,6 +113,9 @@ the two reports agree on render counts.
 Match each person from the WhatsApp groups by sign-up email, then by name plus sign-up day,
 else mark them "not found". Confirm the blocker type (failed generation, AI misunderstanding,
 hidden feature, would not post) from what they said; the bucket only suggests it. To read one
-unclear project, open just that one: `python scripts/admin.py --prod GET creation-threads/<ref>/turns`
-(`ref` is in `attempts.csv`). Rows by code go in the Linear document on KRI-1800; the code to
-person key stays in the private sheet shared with Emir.
+unclear project, open just that one, using the row's `thread_ref` from `attempts.csv` (blank
+for a project that never had a chat):
+`python scripts/admin.py --prod GET creation-threads/<thread_ref>/turns`. That route returns the
+creator's own messages, so read it for the one project in question and copy nothing out. For a
+`render` row, `ref` is the Job id (`python scripts/admin.py --prod GET jobs/<ref>/debug`). Rows by code go in the Linear document
+on KRI-1800; the code to person key stays in the private sheet shared with Emir.

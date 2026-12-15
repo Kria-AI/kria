@@ -13,8 +13,10 @@ invited back. Model cost: zero. Writes nothing to the database.
 
 Output, all mode 600 in a folder outside any git checkout:
   creators.csv  one row per creator: salted code, bucket, counts, UTC days. No names or emails.
-  attempts.csv  one row per attempt: code, project code, kind, format, outcome, reason code, day,
-                recovered later, evidence, internal reference (job / turn / thread id).
+  attempts.csv  one row per record: code, project code, kind, format, outcome, reason code, day,
+                recovered later, evidence, internal reference (job / turn / thread id), the
+                project's thread id, and whether a failed chat turn is the same event as a
+                failed render (those are shown but counted once).
   key.csv       PRIVATE: code -> account id, email, name, sign-in, KRI-1808 support code.
   summary.json  totals; also printed. accounts = excluded + one bucket per creator, or exit 3.
 
@@ -36,22 +38,26 @@ import hashlib
 import io
 import json
 import os
+import re
 import secrets
 import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src/apps/api"))
 
-from app.config import settings  # noqa: E402
-
 # The prod proxy (`fly proxy 15432:5432 -a nova-db`) is localhost too, so the port counts.
 LOCAL_HOSTS = {"", "localhost", "127.0.0.1", "::1"}
 LOCAL_PORTS = {None, 5432}
+# The driver also takes these from the query string, where urlparse does not look.
+URL_QUERY_TARGETS = {"host", "hostaddr", "port", "service"}
+# Reasons are system codes, but the columns that hold them are free text. Anything that is
+# not code-shaped (a sentence, a file name) is reported as "other".
+CODE_SHAPED = re.compile(r"[A-Za-z0-9_:.\-]{1,80}")
 FULL_EVIDENCE_DAYS = 30  # agent runs, tool receipts and approvals are purged after this
 CHAT_ERROR_EVENTS = ("assistant_error", "assistant_render_failed", "system_render_failed")
 PROBLEM_OUTCOMES = ("failed", "refused", "blocked", "recovery", "no_video")
@@ -80,20 +86,23 @@ CREATOR_FIELDS = [
 ]  # fmt: skip
 ATTEMPT_FIELDS = [
     "code", "project", "kind", "format", "outcome", "reason", "day", "recovered_later",
-    "from_retry_log", "evidence", "ref",
+    "from_retry_log", "same_event_as_render", "evidence", "ref", "thread_ref",
 ]  # fmt: skip
 KEY_FIELDS = [
     "code", "account_id", "email", "name", "signup_day", "auth_provider", "support_code",
 ]  # fmt: skip
 
 
-class Refused(Exception):
-    pass
-
-
 def is_local(database_url: str) -> bool:
     parsed = urlparse(database_url)
+    if URL_QUERY_TARGETS & set(parse_qs(parsed.query)):
+        return False
     return (parsed.hostname or "") in LOCAL_HOSTS and parsed.port in LOCAL_PORTS
+
+
+def code_only(reason: object) -> str:
+    text = str(reason or "")
+    return text if not text or CODE_SHAPED.fullmatch(text) else "other"
 
 
 def inside_git(path: Path) -> bool:
@@ -129,6 +138,10 @@ class Attempt:
     ref: str
     from_retry_log: bool = False
     recovered_later: bool = False
+    # A failed chat turn that mirrors a failed render of the same project and reason: the
+    # approved render failing fails its turn with the Job's code, and a retry logs the
+    # failure on both. Listed, never counted twice.
+    same_event: bool = False
 
 
 @dataclass
@@ -165,6 +178,7 @@ async def read_all(now: datetime) -> tuple[dict, dict[str, Creator], dict[str, l
         User,
         VideoFeedback,
     )
+    from app.services.creation_health import _RENDER_NOT_AN_ATTEMPT  # noqa: PLC2701
 
     async with AsyncSessionLocal() as db:
         # One consistent snapshot, and Postgres itself refuses any write.
@@ -178,6 +192,7 @@ async def read_all(now: datetime) -> tuple[dict, dict[str, Creator], dict[str, l
                 select(InternalAccountGrant.creator_id).where(
                     InternalAccountGrant.status == "active",
                     InternalAccountGrant.revoked_at.is_(None),
+                    InternalAccountGrant.effective_at <= func.now(),
                 )
             )
         }
@@ -274,7 +289,11 @@ async def read_all(now: datetime) -> tuple[dict, dict[str, Creator], dict[str, l
                 .join(ContentPlan, ContentPlan.id == PlanItem.content_plan_id)
                 .where(
                     func.jsonb_array_length(PlanItem.clip_gcs_paths) > 0,
-                    ~exists().where(Job.content_plan_item_id == PlanItem.id),
+                    # A cancelled or draft Job is not an attempt, so it does not hide the item.
+                    ~exists().where(
+                        Job.content_plan_item_id == PlanItem.id,
+                        Job.status.notin_(_RENDER_NOT_AN_ATTEMPT),
+                    ),
                     ~exists().where(CreationThread.active_plan_item_id == PlanItem.id),
                 )
             )
@@ -372,7 +391,7 @@ def classify(creators: dict[str, Creator], raw: dict[str, list]) -> None:
                 c.attempts.append(
                     Attempt(
                         owner, tid, "chat_turn", fmt, "failed",
-                        str(entry.get("reason") or UNKNOWN_TURN_FAILURE),
+                        code_only(entry.get("reason") or UNKNOWN_TURN_FAILURE),
                         parse_at(entry.get("at")), str(turn_id), from_retry_log=True,
                     )
                 )  # fmt: skip
@@ -390,7 +409,7 @@ def classify(creators: dict[str, Creator], raw: dict[str, list]) -> None:
         else:
             outcome, reason = "success", ""
         c.attempts.append(
-            Attempt(owner, tid, "chat_turn", fmt, outcome, reason, created, str(turn_id))
+            Attempt(owner, tid, "chat_turn", fmt, outcome, code_only(reason), created, str(turn_id))
         )
         turned.add(tid)
 
@@ -406,30 +425,35 @@ def classify(creators: dict[str, Creator], raw: dict[str, list]) -> None:
             or thread_by_job.get(job_id)
             or (f"item:{item}" if item else f"job:{job_id}")
         )
-        has_job.add(project)
-        fmt = c.projects.setdefault(project, item_fmt or "unknown")
+        fmt = c.projects.get(project, item_fmt or "unknown")
         c.seen.append(settled)
         for entry in cleared if isinstance(cleared, list) else []:
             if isinstance(entry, dict):
                 c.attempts.append(
                     Attempt(
                         owner, project, "render", fmt, "failed",
-                        str(entry.get("reason") or "no_reason"), parse_at(entry.get("at")),
+                        code_only(entry.get("reason") or "no_reason"), parse_at(entry.get("at")),
                         job_id, from_retry_log=True,
                     )
                 )  # fmt: skip
+                has_job.add(project)
+                c.projects.setdefault(project, fmt)
+        # A cancelled or draft Job is not an attempt, so it must not make its project look
+        # rendered: the project still gets its "no video" row below.
         if status in _RENDER_NOT_AN_ATTEMPT:
             continue
+        has_job.add(project)
+        c.projects.setdefault(project, fmt)
         if status in _RENDER_SUCCESS:
             outcome, code = "success", ""
             success_at[project].append(settled)
         elif status in _RENDER_FAILED or (status == _RENDER_DEVICE_STATUS and reason):
-            outcome, code = "failed", reason or f"no_reason_{status}"
+            outcome, code = "failed", code_only(reason) or f"no_reason_{status}"
         else:
             outcome, code = "in_progress", ""
         c.attempts.append(Attempt(owner, project, "render", fmt, outcome, code, created, job_id))
 
-    # A project with media or a message but no counted chat turn and no Job at all: the
+    # A project with media or a message but no counted chat turn and no counted render: the
     # attempt stopped before anything was planned or rendered.
     for tid, owner in thread_owner.items():
         if owner not in creators or tid in turned or tid in has_job:
@@ -443,8 +467,8 @@ def classify(creators: dict[str, Creator], raw: dict[str, list]) -> None:
             creators[owner].empty_projects += 1
     for item, owner, fmt, created in raw["legacy_items"]:
         owner = str(owner)
-        if owner in creators:
-            key = f"item:{item}"
+        key = f"item:{item}"
+        if owner in creators and key not in has_job:
             creators[owner].projects[key] = fmt or "unknown"
             creators[owner].attempts.append(
                 Attempt(owner, key, "project", fmt or "unknown", "no_video", "", created, str(item))
@@ -477,10 +501,38 @@ def classify(creators: dict[str, Creator], raw: dict[str, list]) -> None:
                     a.at is not None and done is not None and done > a.at
                     for done in success_at.get(a.project, [])
                 )
+        # Pair each failed chat turn with a failed render of the same project and reason.
+        renders = Counter(
+            (a.project, a.reason)
+            for a in c.attempts
+            if a.kind == "render" and a.outcome == "failed"
+        )
+        turns = [a for a in c.attempts if a.kind == "chat_turn" and a.outcome == "failed"]
+        for a in sorted(turns, key=lambda a: (a.at is None, a.at.timestamp() if a.at else 0)):
+            if renders[(a.project, a.reason)] > 0:
+                renders[(a.project, a.reason)] -= 1
+                a.same_event = True
+
+
+def project_states(c: Creator) -> Counter:
+    """How each project with a counted attempt stands: finished, pending or no_video."""
+    by_project: dict[str, list[Attempt]] = defaultdict(list)
+    for a in c.attempts:
+        if a.kind != "deleted_project":
+            by_project[a.project].append(a)
+    states: Counter = Counter()
+    for rows in by_project.values():
+        if any(a.kind == "render" and a.outcome == "success" for a in rows):
+            states["finished"] += 1
+        elif any(a.outcome == "in_progress" for a in rows):
+            states["pending"] += 1
+        else:
+            states["no_video"] += 1
+    return states
 
 
 def bucket(c: Creator) -> str:
-    outcomes = [a.outcome for a in c.attempts if a.kind != "deleted_project"]
+    states = project_states(c)
     failed = [a for a in c.attempts if a.outcome == "failed"]
     if any(not a.recovered_later for a in failed):
         return "failed_unrecovered"
@@ -491,11 +543,11 @@ def bucket(c: Creator) -> str:
         for a in c.attempts
     ):
         return "refused_or_blocked"
-    if "success" in [a.outcome for a in c.attempts if a.kind == "render"]:
+    if states["finished"]:
         return "finished_thumbs_down" if c.thumbs["down"] else "finished"
-    if any(o not in ("in_progress",) for o in outcomes):
+    if states["no_video"]:
         return "project_no_video"
-    if outcomes:
+    if states["pending"]:
         return "only_in_progress"
     if any(a.kind == "deleted_project" for a in c.attempts):
         return "deleted_projects_only"
@@ -519,7 +571,9 @@ def codes_for(ids: list[str], salt: str, prefix: str) -> dict[str, str]:
 
 
 def evidence(at: datetime | None, now: datetime) -> str:
-    if at is None or at >= now - timedelta(days=FULL_EVIDENCE_DAYS):
+    if at is None:
+        return "undated"
+    if at >= now - timedelta(days=FULL_EVIDENCE_DAYS):
         return "full"
     return "partial_older_than_30d"
 
@@ -539,7 +593,9 @@ def build(accounts, creators, now, salt):
         b = bucket(c)
         buckets[b] += 1
         code = codes[uid]
-        live = [a for a in c.attempts if a.kind != "deleted_project"]
+        records = [a for a in c.attempts if a.kind != "deleted_project"]
+        # Counts never add a failed turn to the failed render it mirrors.
+        live = [a for a in records if not a.same_event]
         dated = sorted(a.at for a in live if a.at)
         ev = [evidence(a.at, now) for a in live]
         failed = [a for a in live if a.outcome == "failed"]
@@ -554,7 +610,7 @@ def build(accounts, creators, now, salt):
                 "signup_day": day(c.signup),
                 "last_seen_day": day(max([*c.seen, *dated], default=None)),
                 "projects": len([p for p in c.projects if not p.startswith("deleted:")]),
-                "deleted_projects": len(c.attempts) - len(live),
+                "deleted_projects": len(c.attempts) - len(records),
                 "formats": "|".join(sorted(set(c.projects.values()) - {"unknown"})),
                 "attempts": len(live),
                 "failed": len(failed),
@@ -562,7 +618,7 @@ def build(accounts, creators, now, salt):
                 "refused_blocked": sum(
                     a.outcome in ("refused", "blocked", "recovery") for a in live
                 ),
-                "no_video_projects": sum(a.outcome == "no_video" for a in live),
+                "no_video_projects": project_states(c)["no_video"],
                 "finished_videos": sum(a.kind == "render" and a.outcome == "success" for a in live),
                 "in_progress": sum(a.outcome == "in_progress" for a in live),
                 "thumbs_down": c.thumbs["down"],
@@ -597,10 +653,14 @@ def build(accounts, creators, now, salt):
                     "day": day(a.at),
                     "recovered_later": "yes" if a.recovered_later else "no",
                     "from_retry_log": "yes" if a.from_retry_log else "no",
+                    "same_event_as_render": "yes" if a.same_event else "no",
                     "evidence": "tombstone_only"
                     if a.kind == "deleted_project"
                     else evidence(a.at, now),
                     "ref": a.ref,
+                    # The thread id when the project is a chat project; item-only and
+                    # job-only projects have none.
+                    "thread_ref": "" if ":" in a.project else a.project,
                 }
             )
         key_rows.append(
@@ -635,6 +695,8 @@ def build(accounts, creators, now, salt):
             f"Older than {FULL_EVIDENCE_DAYS} days: tool receipts and approvals are purged; "
             "jobs, turns and chat events remain.",
             "A Job keeps at most its last 20 retried failures.",
+            "A failed chat turn and a failed render are one event only when project and reason "
+            "match; other pairs count as two.",
             "Deleted projects and deleted accounts leave little or nothing.",
         ],
     }
@@ -707,6 +769,11 @@ def main() -> int:
         "--allow-prod", action="store_true", help="allow a non-local database (read-only)"
     )
     args = parser.parse_args()
+    try:
+        from app.config import settings
+    except Exception as exc:  # noqa: BLE001 - a settings error can quote the database URL
+        print(f"Could not load settings ({type(exc).__name__}). Nothing written.", file=sys.stderr)
+        return 1
     if not is_local(settings.database_url) and not args.allow_prod:
         print(
             "Refusing a non-local database (or the prod proxy port). "
@@ -731,16 +798,17 @@ def main() -> int:
         )
         return 1
     classify(creators, raw)
-
-    out.mkdir(mode=0o700, parents=True, exist_ok=True)
-    creator_rows, attempt_rows, key_rows, summary = build(accounts, creators, now, salt_for(out))
+    # A guard for later edits (a join that drops accounts): checked before anything is created.
     if (
         accounts["total"]
         != (accounts["excluded_synthetic"] + accounts["excluded_internal"] + accounts["creators"])
-        or sum(summary["buckets"].values()) != accounts["creators"]
+        or len(creators) != accounts["creators"]
     ):
         print("Totals do not add up; nothing written.", file=sys.stderr)
         return 3
+
+    out.mkdir(mode=0o700, parents=True, exist_ok=True)
+    creator_rows, attempt_rows, key_rows, summary = build(accounts, creators, now, salt_for(out))
     write_private(
         out,
         {

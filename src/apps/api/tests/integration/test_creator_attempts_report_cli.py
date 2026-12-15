@@ -30,6 +30,22 @@ Failure catalogue, written before the script:
 - re-running changes the codes, so rows already in Linear point at the wrong person;
 - the files are readable by other users on the machine.
 
+Added after the independent review of the first version (each reproduced before the fix):
+- one failed render is counted twice, because the chat turn that approved it fails with the
+  same code (and a retry logs the failure on both the turn and the Job), so every creator
+  with a single failure reads as "failed twice or more";
+- a project whose only Job was cancelled or is still a draft counts as "has a Job" and its
+  creator drops to "signed in, no attempt"; a manual draft with clips and no chat disappears;
+- a creator whose chat turn succeeded and whose phone render is still waiting reads as
+  "never got a video" instead of in progress, while one who only chatted is not counted as a
+  no-video project;
+- a failure reason that is not a short code (free text, a file name) reaches the row files;
+- model reply text stored on the turn reaches the output;
+- a staff grant dated in the future hides a real creator early;
+- a database named only in the URL's query string (`?host=`) passes the local-only guard, or
+  a settings error prints part of the connection string before any guard runs;
+- a chat-turn or render row cannot be traced back to its project for a follow-up read.
+
 Each test seeds its own accounts and finds them through the private key, so rows that other
 tests leave on the shared database never enter an assertion.
 """
@@ -495,6 +511,165 @@ async def test_every_account_gets_one_bucket_and_every_attempt_is_counted(tmp_pa
         await cleanup(*owners)
 
 
+def draft_without_chat(owner: uuid.UUID, *, at: datetime) -> uuid.UUID:
+    """A manual draft: a plan item holding clips and a draft Job, with no chat thread."""
+    item_id = uuid.uuid4()
+    with sync_session() as db:
+        persona = uuid.uuid4()
+        db.add(Persona(id=persona, user_id=owner, persona_status="ready", persona={}))
+        db.flush()
+        plan_id = uuid.uuid4()
+        db.add(ContentPlan(id=plan_id, user_id=owner, persona_id=persona, created_at=at))
+        db.flush()
+        db.add(
+            PlanItem(
+                id=item_id,
+                content_plan_id=plan_id,
+                position=1,
+                idea=SECRET,
+                edit_format="montage",
+                item_status="awaiting_clips",
+                clip_gcs_paths=[f"clips/{SECRET}.mov"],
+            )
+        )
+        db.commit()
+    job(owner, "draft", at=at, item=item_id)
+    return item_id
+
+
+async def test_one_event_counts_once_and_quiet_dropoffs_are_kept(tmp_path):
+    out = tmp_path / "review"
+    recent = NOW - timedelta(days=3)
+    reply = {"reply": SECRET, "say": [SECRET]}
+
+    # The approved render failed: the Job fails and its chat turn fails with the same code.
+    paired = account("paired")
+    paired_thread, item = project(paired, messages=1)
+    turn(
+        paired_thread,
+        "failed",
+        at=recent,
+        error={"code": "render_oom", "error_message": SECRET},
+        plan=reply,
+    )
+    job(paired, "processing_failed", at=recent, item=item, reason="render_oom")
+
+    # The same failure, retried from chat and then finished: both retry logs keep it.
+    paired_retry = account("pairedretry")
+    thread, item = project(paired_retry, messages=1)
+    logged = [{"reason": "render_oom", "at": (recent + timedelta(minutes=5)).isoformat()}]
+    turn(
+        thread, "completed", at=recent, plan={**reply, "diagnostics": {"cleared_failures": logged}}
+    )
+    job(paired_retry, "variants_ready", at=recent, item=item, cleared=logged)
+
+    # An older chat project: the creator was shown a failure and the only Job was cancelled.
+    cancelled_only = account("cancelledonly")
+    thread, item = project(cancelled_only, media=2, messages=1)
+    event(thread, "assistant_render_failed", at=recent)
+    job(cancelled_only, "cancelled", at=recent, item=item)
+
+    draft_only = account("draftonly")
+    draft_without_chat(draft_only, at=recent)
+
+    # Chat went fine and the phone has not finished the render yet.
+    waiting_v2 = account("waitingv2")
+    thread, item = project(waiting_v2, messages=1)
+    turn(thread, "completed", at=recent, plan=reply)
+    job(waiting_v2, "awaiting_device", at=recent, item=item)
+
+    # Chatted, got answers, never rendered anything.
+    talked_only = account("talkedonly")
+    thread, _ = project(talked_only, messages=1)
+    turn(thread, "completed", at=recent, plan=reply)
+
+    odd_reason = account("oddreason")
+    _, item = project(odd_reason, messages=1)
+    job(odd_reason, "processing_failed", at=recent, item=item, reason=f"Bad file {SECRET}.mp4")
+
+    future_staff = account("futurestaff")
+    with sync_session() as db:
+        db.add(
+            InternalAccountGrant(
+                creator_id=future_staff,
+                status="active",
+                granted_by="test",
+                idempotency_key="future",
+                effective_at=NOW + timedelta(days=10),
+            )
+        )
+        db.commit()
+
+    owners = [
+        paired, paired_retry, cancelled_only, draft_only, waiting_v2, talked_only, odd_reason,
+        future_staff,
+    ]  # fmt: skip
+    try:
+        done = run("--out-dir", str(out))
+        assert done.returncode == 0, done.stderr
+        _, creators, attempts, key = read(out)
+
+        # One failed render is one failure, though two records (turn and Job) carry it.
+        row, rows = mine(paired, key, creators, attempts)
+        assert (row["bucket"], row["failed"], row["failure_codes"]) == (
+            "failed_unrecovered",
+            "1",
+            "render_oom:1",
+        )
+        failed = sorted((a["kind"], a["same_event_as_render"]) for a in rows)
+        assert failed == [("chat_turn", "yes"), ("render", "no")]
+        # Either row leads back to its project for a follow-up read.
+        assert {a["thread_ref"] for a in rows} == {str(paired_thread)}
+
+        row, rows = mine(paired_retry, key, creators, attempts)
+        assert (row["bucket"], row["failed"], row["failed_recovered"]) == (
+            "failed_recovered",
+            "1",
+            "1",
+        )
+
+        row, rows = mine(cancelled_only, key, creators, attempts)
+        assert (row["bucket"], row["affected"]) == ("project_no_video", "yes")
+        assert (row["no_video_projects"], row["chat_errors_shown"]) == ("1", "1")
+        assert [(a["kind"], a["outcome"]) for a in rows] == [("project", "no_video")]
+
+        row, rows = mine(draft_only, key, creators, attempts)
+        assert (row["bucket"], row["projects"]) == ("project_no_video", "1")
+        assert [(a["kind"], a["outcome"], a["thread_ref"]) for a in rows] == [
+            ("project", "no_video", "")
+        ]
+
+        row, _ = mine(waiting_v2, key, creators, attempts)
+        assert (row["bucket"], row["affected"], row["no_video_projects"]) == (
+            "only_in_progress",
+            "unknown",
+            "0",
+        )
+
+        row, _ = mine(talked_only, key, creators, attempts)
+        assert (row["bucket"], row["no_video_projects"]) == ("project_no_video", "1")
+
+        # A reason that is not a short code never reaches the rows.
+        row, rows = mine(odd_reason, key, creators, attempts)
+        assert [a["reason"] for a in rows if a["outcome"] == "failed"] == ["other"]
+        assert row["failure_codes"] == "other:1"
+
+        # A grant that has not started yet does not hide the creator.
+        assert str(future_staff) in key
+
+        public = (
+            (out / "creators.csv").read_text()
+            + (out / "attempts.csv").read_text()
+            + (out / "summary.json").read_text()
+            + done.stdout
+            + done.stderr
+        )
+        assert SECRET not in public
+        assert SECRET not in (out / "key.csv").read_text()
+    finally:
+        await cleanup(*owners)
+
+
 async def test_render_counts_match_the_creation_health_report(tmp_path):
     """Same seed, same day: the two reports agree on success, failure and in-progress."""
     day = datetime(1200, 1, 1, tzinfo=UTC) + timedelta(days=uuid.uuid4().int % 300_000)
@@ -544,6 +719,9 @@ def test_refuses_a_non_local_database_without_the_explicit_flag(tmp_path):
         "postgresql://nova@remote-db.invalid:5432/nova",
         # `fly proxy 15432:5432 -a nova-db` makes production look like localhost.
         "postgresql://postgres@localhost:15432/nova",
+        # The driver honours a host given only in the query string.
+        "postgresql://nova@/nova?host=remote-db.invalid",
+        "postgresql://nova@localhost/nova?port=15432",
     ):
         done = run("--out-dir", str(tmp_path / "x"), db_url=url)
         assert done.returncode == 2
@@ -571,3 +749,20 @@ def test_unreachable_database_leaves_no_files(tmp_path):
     assert done.returncode == 1
     assert "postgres:postgres" not in done.stderr and "127.0.0.1" not in done.stderr
     assert not any(p.suffix in {".csv", ".json"} for p in out.glob("*")) if out.exists() else True
+
+
+def test_a_settings_error_never_prints_the_connection_string(tmp_path):
+    env = dict(os.environ)
+    env["DATABASE_URL"] = "postgresql://postgres:postgres@127.0.0.1:15432/none"
+    env["KRIA_TURN_LEASE_SECONDS"] = "not-a-number"
+    done = subprocess.run(
+        [sys.executable, str(SCRIPT), "--out-dir", str(tmp_path / "s"), "--allow-prod"],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert done.returncode == 1
+    shown = done.stdout + done.stderr
+    assert "Traceback" not in shown
+    assert "127.0.0.1" not in shown and "15432" not in shown and "postgres:" not in shown
+    assert not (tmp_path / "s").exists()
