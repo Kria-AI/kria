@@ -29,9 +29,23 @@ import structlog
 log = structlog.get_logger()
 
 PREVIEW_VERSION = 2
-# Every sample row holds the whole window; the still is taken in the middle of it.
+# Every sample row holds the whole window. The still is one frame of that design's effect:
+# just after the entrance for a fade, slide, focus pull or scale-up (so the title is readable
+# on a 96pt tile), and mid-relay for Word pop so a word and its plate are on screen.
 _PREVIEW_WINDOW_S = (0.0, 4.0)
-_PREVIEW_TIME_S = 2.0
+_PREVIEW_TIME_S = 0.7
+_WORD_POP_PREVIEW_TIME_S = 1.6
+
+
+def _preview_time_s(design_id: str) -> float:
+    from app.pipeline.text_designs import TEXT_DESIGNS  # noqa: PLC0415
+
+    phases = TEXT_DESIGNS[design_id].hook.animation_phases or {}
+    if phases.get("entrance") == "wordRelay":
+        return _WORD_POP_PREVIEW_TIME_S
+    return _PREVIEW_TIME_S
+
+
 # How far into her clip the frame is taken.
 _FRAME_SHARE = 0.4
 # Past this her topic reads as a sentence, not a title, so the sample title stands in.
@@ -200,7 +214,7 @@ def with_design_previews(
             layers, fonts = _compiled_layers(_sample_rows(str(option["key"]), hook, language))
             option["preview"] = {
                 **frame,
-                "time_s": _PREVIEW_TIME_S,
+                "time_s": _preview_time_s(str(option["key"])),
                 "text_layers": layers,
                 "fonts": fonts,
             }

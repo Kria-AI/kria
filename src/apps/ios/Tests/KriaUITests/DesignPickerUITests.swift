@@ -102,7 +102,7 @@ final class DesignPickerUITests: XCTestCase {
         XCTAssertTrue(app.buttons["choice-option-A2"].isSelected)
         XCTAssertFalse(element(app, "choice-card-answered").exists, "a tile only selects")
         let use = app.buttons["choice-use-style"]
-        XCTAssertEqual(use.label, "Use Bold on a soft shade")
+        XCTAssertEqual(use.label, "Use Bold labels")
         use.tap()
         let echo = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "design[A2] question[design-q-fixture]")).firstMatch
         XCTAssertTrue(echo.waitForExistence(timeout: 15), "the tap sends the structured answer for A2")
@@ -182,7 +182,7 @@ final class DesignPickerUITests: XCTestCase {
             XCTAssertTrue(app.buttons["choice-option-\(key)"].isHittable, "\(key) can be tapped")
         }
         let use = app.buttons["choice-use-style"]
-        XCTAssertEqual(use.label, "Use Running guide", "the recommended style starts selected")
+        XCTAssertEqual(use.label, "Use Word pop", "the recommended style starts selected")
         XCTAssertTrue(app.buttons["choice-option-B1"].isSelected)
         app.buttons["choice-option-A1"].tap()
         XCTAssertEqual(use.label, "Use Editorial serif")
@@ -215,13 +215,13 @@ final class DesignPickerUITests: XCTestCase {
         app.buttons["choice-option-A2"].tap()
         app.buttons["choice-use-style"].tap()
         let use = app.buttons["choice-use-style"]
-        XCTAssertTrue(waitFor(use, "label == %@", "Applying Bold on a soft shade", timeout: 3), "the primary names what is going out")
+        XCTAssertTrue(waitFor(use, "label == %@", "Applying Bold labels", timeout: 3), "the primary names what is going out")
         XCTAssertFalse(app.buttons["choice-option-A1"].isEnabled, "the other styles are out while it sends")
         XCTAssertFalse(app.buttons["choice-option-B1"].isEnabled)
         attach(app, "ca4-submitting")
         let receipt = element(app, "choice-card-answered")
         XCTAssertTrue(receipt.waitForExistence(timeout: 20))
-        XCTAssertEqual(receipt.label, "You chose: Bold on a soft shade")
+        XCTAssertEqual(receipt.label, "You chose: Bold labels")
         XCTAssertTrue(waitFor(receipt, "value == %@", "Preview drawn over your clip"), "the receipt draws the chosen style")
         XCTAssertFalse(element(app, "design-preview-strip").exists)
         attach(app, "ca4-receipt")

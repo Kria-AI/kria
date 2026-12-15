@@ -2339,15 +2339,30 @@ def _draw_centered_text(
     canvas.translate(x_translate, y_translate)
     canvas.scale(scale, scale)
     canvas.translate(-origin_x, -origin_y)
-    if overlay.get("background_color"):
+    phases = overlay.get("animation_phases") or {}
+    # Word Relay crops one word out of this bitmap. A full-line box would slice into a bar,
+    # so the plate is drawn around the relayed word instead (designed_text_motion).
+    word_relay = isinstance(phases, dict) and phases.get("entrance") == "wordRelay"
+    if overlay.get("background_color") and not word_relay:
         block_width = max(block["widths"]) if block["widths"] else 0
         left = _anchored_left_x(anchor, cx, block_width)
+        pad_x = _finite_float(overlay.get("background_padding_x_px"), 8)
+        pad_y = _finite_float(overlay.get("background_padding_y_px"), 4)
+        radius = _finite_float(overlay.get("background_radius_px"), 4)
+        plate_alpha = _clamp_byte(
+            255 * alpha * _finite_float(overlay.get("background_opacity"), 1.0)
+        )
         canvas.drawRoundRect(
-            skia.Rect.MakeXYWH(left - 8, block_top - 4, block_width + 16, block["block_h"] + 8),
-            4,
-            4,
+            skia.Rect.MakeXYWH(
+                left - pad_x,
+                block_top - pad_y,
+                block_width + 2 * pad_x,
+                block["block_h"] + 2 * pad_y,
+            ),
+            radius,
+            radius,
             skia.Paint(
-                Color=_skia_color_from_hex(overlay["background_color"], _clamp_byte(255 * alpha)),
+                Color=_skia_color_from_hex(overlay["background_color"], plate_alpha),
                 AntiAlias=True,
             ),
         )
