@@ -2630,7 +2630,14 @@ def _authored_pillow_paint(overlay: dict) -> dict:
     if isinstance(overlay.get("scrim"), dict):
         paint["scrim"] = overlay["scrim"]
     if overlay.get("background_color"):
-        paint["background_color"] = _hex_to_rgba(overlay["background_color"])
+        red, green, blue, _ = _hex_to_rgba(overlay["background_color"])
+        opacity = min(1.0, max(0.0, _finite_float(overlay.get("background_opacity"), 1.0)))
+        paint["background_color"] = (red, green, blue, round(255 * opacity))
+        paint["background_padding"] = (
+            _finite_float(overlay.get("background_padding_x_px"), 8),
+            _finite_float(overlay.get("background_padding_y_px"), 4),
+        )
+        paint["background_radius"] = _finite_float(overlay.get("background_radius_px"), 4)
     if overlay.get("rotation_deg") is not None:
         paint["rotation_degrees"] = float(overlay["rotation_deg"])
     if overlay.get("max_width_frac") is not None:
@@ -2907,6 +2914,8 @@ def _draw_text_png(
     text_gradient: dict | None = None,
     shadow_color: tuple[int, int, int, int] = (0, 0, 0, 160),
     background_color: tuple[int, int, int, int] | None = None,
+    background_padding: tuple[float, float] = (8, 4),
+    background_radius: float = 4,
     reveal_progress: float | None = None,
     rotation_degrees: float = 0,
     max_width_frac: float | None = None,
@@ -3268,8 +3277,11 @@ def _draw_text_png(
         top = min(bounds[1] for bounds in background_bounds)
         right = max(bounds[2] for bounds in background_bounds)
         bottom = max(bounds[3] for bounds in background_bounds)
+        pad_x, pad_y = background_padding
         ImageDraw.Draw(img).rounded_rectangle(
-            (left - 8, top - 4, right + 8, bottom + 4), radius=4, fill=background_color
+            (left - pad_x, top - pad_y, right + pad_x, bottom + pad_y),
+            radius=background_radius,
+            fill=background_color,
         )
     if shadow_enabled:
         shadow_layer = shadow_layer.filter(
