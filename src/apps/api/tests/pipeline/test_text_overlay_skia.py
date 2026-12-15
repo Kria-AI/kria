@@ -4130,3 +4130,38 @@ def test_both_renderers_honor_text_plate_fields(renderer):
 
     assert corner_alpha(background_radius_px=0) >= 200
     assert corner_alpha(background_radius_px=40) == 0
+
+
+def test_designed_motion_measures_without_the_phone_gate(monkeypatch):
+    """KRI-1815: Word Relay measures its line by compiling the row, and a designed row's scrim
+    or shadow blur used to route that through the phone rollout gate (the app settings).
+    ``verify-overlays`` runs in the prod image with no storage env, so measuring must not
+    reach the gate."""
+    import io
+
+    from app.pipeline import designed_text_motion
+    from app.services import phone_rollout
+
+    def gate(*_):
+        raise AssertionError("measurement reached the phone rollout gate")
+
+    monkeypatch.setattr(phone_rollout, "text_designs_phone_supported", gate)
+    designed_text_motion._geometry.cache_clear()
+    overlay = {
+        "text": "KYOTO'NUN EN GÜZEL",
+        "effect": "none",
+        "text_size_px": 96,
+        "position_x_frac": 0.5,
+        "position_y_frac": 0.36,
+        "text_anchor": "center",
+        "text_color": "#FFFFFF",
+        "shadow_blur": 0.0,
+        "scrim": {"top_frac": 0.48, "opacity": 0.6},
+        "animation_phases": {"entrance": "wordRelay", "exit": "none", "loop": "none", "speed": 1},
+        "start_s": 0.0,
+        "end_s": 2.0,
+    }
+    frame = np.asarray(
+        Image.open(io.BytesIO(bytes(tos._draw_frame(overlay, 0.5, 2.0).encodeToData())))
+    )
+    assert frame[..., 3].max() > 0

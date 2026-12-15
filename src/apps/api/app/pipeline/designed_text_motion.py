@@ -56,7 +56,8 @@ def _geometry(payload: str, width: int, height: int) -> tuple[MotionLine, ...]:
 
     overlay = json.loads(payload)
     overlay.update(effect="static", animation_phases=None, behind_subject=False)
-    overlay.pop("theme_transition", None)
+    for design_paint in ("theme_transition", "scrim", "shadow_blur"):
+        overlay.pop(design_paint, None)
     layer, _ = compile_text_overlay(overlay, layer_id="designed", canvas=Canvas(width, height))
     result = []
     for i, run in enumerate(layer.runs):
