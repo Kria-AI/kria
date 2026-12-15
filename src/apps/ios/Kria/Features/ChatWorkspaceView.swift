@@ -1,5 +1,12 @@
 import SwiftUI
 import KriaMediaEngine
+import os
+
+private let creationActionLog = Logger(subsystem: "com.kria.app", category: "creation-action")
+
+private func logCreationAction(_ action: String, _ outcome: String, _ detail: String = "") {
+    creationActionLog.notice("\(action, privacy: .public) \(outcome, privacy: .public) \(detail, privacy: .public)")
+}
 
 struct ChatWorkspaceView: View {
     @EnvironmentObject private var model: AppModel
@@ -1365,19 +1372,31 @@ private struct CreationWorkspaceView: View {
     /// Cancels the render behind the feed. Always sends the newest thread revision: every `plan_block`
     /// event bumps it, so the revision the feed was drawn with is usually stale.
     private func stopRender() {
+        logCreationAction("stop", "called", "device=\(deviceRenderKey != nil) isStopping=\(isStoppingRender) turnID=\(planFeed.turnID != nil)")
         if let key = deviceRenderKey {
             // A device render is not a server job: the server cancel route answers 409 for it. Stop it the
             // way the status card does, which also tells the server the creator stopped it.
-            guard !isStoppingRender else { return }
+            guard !isStoppingRender else {
+                logCreationAction("stop", "returned:double-tap-fence", "device=true")
+                return
+            }
             isStoppingRender = true
             Task {
                 await model.deviceRenders.cancel(key)
                 isStoppingRender = false
+                logCreationAction("stop", "returned:device-cancelled")
             }
             return
         }
         let feed = planFeed
-        guard let turnID = feed.turnID, !isStoppingRender else { return }
+        guard let turnID = feed.turnID else {
+            logCreationAction("stop", "returned:no-turn-id", "device=false")
+            return
+        }
+        guard !isStoppingRender else {
+            logCreationAction("stop", "returned:double-tap-fence", "device=false")
+            return
+        }
         isStoppingRender = true
         stopMessage = nil
         Task {
@@ -1390,9 +1409,11 @@ private struct CreationWorkspaceView: View {
                 _ = try await stopRenderRequest(turnID: turnID)
                 _ = try? await refreshDelta()
                 await refreshNow()
+                logCreationAction("stop", "returned:cancelled")
             } catch let error as APIError where error.isConflict {
                 if error.conflictCode == "turn_not_cancellable" || (error.conflictDetail ?? "").contains("turn_not_cancellable") {
                     hideStop()
+                    logCreationAction("stop", "returned:not-cancellable", "code=\(error.conflictCode ?? "none")")
                 } else {
                     // A stale revision: take the latest from a fresh delta and try once more.
                     _ = try? await refreshDelta()
@@ -1400,14 +1421,18 @@ private struct CreationWorkspaceView: View {
                         _ = try await stopRenderRequest(turnID: turnID)
                         _ = try? await refreshDelta()
                         await refreshNow()
+                        logCreationAction("stop", "returned:cancelled-after-stale-revision")
                     } catch let retry as APIError where retry.isConflict {
                         hideStop()
+                        logCreationAction("stop", "returned:not-cancellable-after-stale-revision", "code=\(retry.conflictCode ?? "none")")
                     } catch {
                         failure = ChatFailure(String(localized: "Kria couldn’t stop the video."), error: error)
+                        logCreationAction("stop", "returned:retry-failed", "error=\(String(describing: error))")
                     }
                 }
             } catch {
                 failure = ChatFailure(String(localized: "Kria couldn’t stop the video."), error: error)
+                logCreationAction("stop", "returned:request-failed", "error=\(String(describing: error))")
             }
         }
     }
@@ -4456,15 +4481,25 @@ private struct CreationWorkspaceView: View {
     }
 
     private func decide(_ decision: String, cleanupChoice: String? = nil, analysisID: String? = nil) {
-        guard !isActing, let approval else { return }
+        logCreationAction("decide", "called", "decision=\(decision) cleanup=\(cleanupChoice ?? "none") isActing=\(isActing) hasApproval=\(approval != nil)")
         // Silent no-op only for a double tap (`isActing`); every other refusal
         // tells the creator why, so "Create this video" never appears dead.
+        guard !isActing else {
+            logCreationAction("decide", "returned:double-tap-fence", "decision=\(decision)")
+            return
+        }
+        guard let approval else {
+            logCreationAction("decide", "returned:no-approval", "decision=\(decision)")
+            return
+        }
         if approval.expiresAt <= .now {
             failure = ChatFailure(String(localized: "This plan timed out. Ask for the edit again."))
+            logCreationAction("decide", "returned:plan-timed-out", "decision=\(decision)")
             return
         }
         if pendingUploadCount > 0 {
             failure = ChatFailure(String(localized: "Wait for your footage to finish uploading."))
+            logCreationAction("decide", "returned:uploads-pending", "decision=\(decision) pending=\(pendingUploadCount)")
             return
         }
         guard let identifier = UUID(uuidString: approval.approvalID),
@@ -4473,6 +4508,7 @@ private struct CreationWorkspaceView: View {
             Task {
                 await refreshNow()
                 failure = ChatFailure(String(localized: "Kria couldn’t start this yet. Pull to refresh and try again."))
+                logCreationAction("decide", "returned:approval-not-startable", "decision=\(decision)")
             }
             return
         }
@@ -4515,10 +4551,14 @@ private struct CreationWorkspaceView: View {
                 // it, instead of a generic "couldn't record that" toast.
                 await refreshNow()
                 let offerAfter = SpeechCleanupOffer.resolve(fullThread?.speechCleanup)
+                let facts = "decision=\(decision) code=\(error.conflictCode ?? "none") plainBefore=\(offerBefore.offer == .plain) plainAfter=\(offerAfter.offer == .plain) analysisBefore=\(offerBefore.analysisID ?? "none") analysisAfter=\(offerAfter.analysisID ?? "none")"
                 if shouldSurfaceSpeechCleanupConflict(before: offerBefore, after: offerAfter) {
                     // The card didn't visibly change, so staying silent reads
                     // as a dead button. Say what the server said.
                     failure = ChatFailure(error.conflictDetail ?? String(localized: "Kria couldn’t start this yet. Pull to refresh and try again."))
+                    logCreationAction("decide", "returned:cleanup-conflict-surfaced", facts)
+                } else {
+                    logCreationAction("decide", "returned:cleanup-conflict-silent", facts)
                 }
                 return
             } catch {
@@ -4532,6 +4572,7 @@ private struct CreationWorkspaceView: View {
                 } else {
                     failure = ChatFailure(String(localized: "Kria couldn’t record that decision."), error: error)
                 }
+                logCreationAction("decide", "returned:request-failed", "decision=\(decision) error=\(String(describing: error))")
                 return
             }
             self.approval = nil
@@ -4548,6 +4589,7 @@ private struct CreationWorkspaceView: View {
                 String(localized: "Kria recorded that decision, but the conversation couldn’t refresh."),
                 refresh: { try await refreshDelta() }
             )
+            logCreationAction("decide", "returned:accepted", "decision=\(decision) refreshFailed=\(failure != nil) approvalStillShown=\(self.approval != nil) isThinking=\(isThinking)")
         }
     }
 }
