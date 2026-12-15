@@ -120,7 +120,7 @@ run_ui() {
     --predicate 'subsystem == "com.kria.app" AND category == "creation-action"' \
     > "$RESULT_DIR/creation-action.log" 2>&1 || true
   printf 'creation-action log (%s lines):\n' "$(wc -l < "$RESULT_DIR/creation-action.log" | tr -d ' ')"
-  cat "$RESULT_DIR/creation-action.log" || true
+  head -n 300 "$RESULT_DIR/creation-action.log" || true
   # Always verify when a result bundle exists, even after a red xcodebuild, so
   # the coverage line and flaky report are produced on exactly the runs where
   # they matter. Without this, `set -e` would abort the function on the line

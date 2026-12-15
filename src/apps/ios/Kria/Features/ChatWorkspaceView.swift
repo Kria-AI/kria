@@ -8,6 +8,13 @@ private func logCreationAction(_ action: String, _ outcome: String, _ detail: St
     creationActionLog.notice("\(action, privacy: .public) \(outcome, privacy: .public) \(detail, privacy: .public)")
 }
 
+private func creationActionFailure(_ error: Error) -> String {
+    guard let api = error as? APIError else { return "type=\(type(of: error))" }
+    if case let .requestFailed(status, _) = api { return "status=\(status)" }
+    if case .conflict = api { return "conflict code=\(api.conflictCode ?? "none")" }
+    return "api=\(api)"
+}
+
 struct ChatWorkspaceView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage(AppModel.lastProjectDefaultsKey) private var lastProjectID = ""
@@ -1427,12 +1434,12 @@ private struct CreationWorkspaceView: View {
                         logCreationAction("stop", "returned:not-cancellable-after-stale-revision", "code=\(retry.conflictCode ?? "none")")
                     } catch {
                         failure = ChatFailure(String(localized: "Kria couldn’t stop the video."), error: error)
-                        logCreationAction("stop", "returned:retry-failed", "error=\(String(describing: error))")
+                        logCreationAction("stop", "returned:retry-failed", "error=\(creationActionFailure(error))")
                     }
                 }
             } catch {
                 failure = ChatFailure(String(localized: "Kria couldn’t stop the video."), error: error)
-                logCreationAction("stop", "returned:request-failed", "error=\(String(describing: error))")
+                logCreationAction("stop", "returned:request-failed", "error=\(creationActionFailure(error))")
             }
         }
     }
@@ -4572,7 +4579,7 @@ private struct CreationWorkspaceView: View {
                 } else {
                     failure = ChatFailure(String(localized: "Kria couldn’t record that decision."), error: error)
                 }
-                logCreationAction("decide", "returned:request-failed", "decision=\(decision) error=\(String(describing: error))")
+                logCreationAction("decide", "returned:request-failed", "decision=\(decision) error=\(creationActionFailure(error))")
                 return
             }
             self.approval = nil
