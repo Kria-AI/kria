@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.215.0] - 2026-12-15
+
+### Changed
+- fix(kria): keep a moved photo with its card and sources (KRI-1811) (#2768) <!-- release-pr: 2768 -->
+
 ## [0.91.214.0] - 2026-12-15
 
 ### Changed
