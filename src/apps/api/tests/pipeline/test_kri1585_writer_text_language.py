@@ -1,13 +1,16 @@
-"""KRI-1585 acceptance finding 1: A1's capitals follow the copy's language on the writer's rows.
+"""KRI-1585 acceptance finding 1: capitals follow the copy's language on the writer's rows.
 
 The Kyoto research copy goes through the real writer path (`run_researched_revision`, the
-captured A2 answer, whose heading and detail shape A1 shares), the real ops onto the Kyoto
-slots, the real resolver, then the cloud burn's overlays and the phone compile. Nothing here
-reads `designed_rows.json`, whose rows already carry `text_language`.
+captured answer), the real ops onto the Kyoto slots, the real resolver, then the cloud burn's
+overlays and the phone compile. Nothing here reads `designed_rows.json`, whose rows already
+carry `text_language`.
+
+A1 no longer upper-cases (KRI-1815). It keeps the writer's casing. Word pop (B1) is the
+design that draws capitals, so the dotted-i rule is checked on that path.
 
 Ways this can fail, written before the code:
-1. The writer's rows carry no language, so A1 upper-cases Turkish with English rules:
-   "Hozukyo Geçidi" -> "HOZUKYO GEÇIDI" (the acceptance export at 28.2 s).
+1. The writer's rows carry no language, so a capitals design upper-cases Turkish with
+   English rules: "Hozukyo Geçidi" -> "HOZUKYO GEÇIDI" (the acceptance export at 28.2 s).
 2. The language reaches fresh rows but not rows replayed from an approval
    (`pinned_research_operations`), so the approved render loses it.
 3. Designed text layers (a translated or word-sequence ask) keep no language.
@@ -92,9 +95,13 @@ def test_a1_turkish_headings_from_the_writer_cap_with_the_dotted_i(monkeypatch):
     finally:
         set_client_protocol(None)
     for drawn in (burned, phone):
-        joined = "\n".join(drawn).replace("\n", " ")
-        assert "HOZUKYO GEÇİDİ" in joined and "7.3 KİLOMETRELİK HAT" in joined, drawn
-        assert "GEÇIDI" not in joined and "KILOMETRELIK" not in joined
+        # The phone shaper may break a line where the space was. Compare the letters.
+        compact = "".join("".join(drawn).split())
+        # Editorial serif keeps the writer's casing. English caps would still be a bug on
+        # Word pop, which is asserted separately.
+        assert "HozukyoGeçidi" in compact and "7.3kilometrelikhat" in compact, drawn
+        assert "GEÇIDI" not in compact and "KILOMETRELIK" not in compact
+        assert "HOZUKYOGEÇİDİ" not in compact
     assert {row.get("text_language") for row in rows} == {"tr"}
 
     approved = PreparedResearch(
@@ -112,6 +119,29 @@ def test_a1_turkish_headings_from_the_writer_cap_with_the_dotted_i(monkeypatch):
         PreparedResearch.model_validate(approved.model_dump(mode="json")), kyoto._snapshot()
     )
     assert replayed == ops
+
+
+def test_b1_word_pop_caps_keep_the_turkish_dotted_i(monkeypatch):
+    """Word pop upper-cases. The writer's language has to arrive or Turkish i loses its dot."""
+    monkeypatch.setattr(settings, "informative_text_designs_enabled", True)
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        [*settings.phone_render_verified_features, "textDesigns"],
+    )
+    kyoto._stub_agents(monkeypatch, [kyoto._designed("B1").model_dump()])
+    rows = kyoto._rows(kyoto._run("B1").ops)
+    assert {row.get("text_language") for row in rows} == {"tr"}
+
+    set_client_protocol(INFORMATIVE_TEXT_DESIGNS_PROTOCOL)
+    try:
+        burned, phone = _drawn(rows)
+    finally:
+        set_client_protocol(None)
+    for drawn in (burned, phone):
+        compact = "".join("".join(drawn).split())
+        assert "HOZUKYOGEÇİDİ" in compact and "KİLOMETRELİK" in compact, drawn
+        assert "GEÇIDI" not in compact and "KILOMETRELIK" not in compact
 
 
 def test_designed_text_layers_carry_their_language_and_legacy_layers_do_not():

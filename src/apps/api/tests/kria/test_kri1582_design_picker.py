@@ -531,9 +531,9 @@ def test_her_heading_colour_saved_after_the_pick_sticks_through_a_restyle(monkey
     for design in ("A2", "A1"):
         restyled = {row["id"]: row for row in _restyle(_switched(saved, design))}
         assert restyled["kri1585-fact-0-heading"]["color"] == _EDITED_HEADING, design
-        assert (
-            restyled["kri1585-fact-1-heading"]["color"] == TEXT_DESIGNS[design].heading.color
-        ), design
+        assert restyled["kri1585-fact-1-heading"]["color"] == TEXT_DESIGNS[design].heading.color, (
+            design
+        )
         assert (
             restyled["kri1585-fact-0-heading"]["font_family"]
             == TEXT_DESIGNS[design].heading.font_family
