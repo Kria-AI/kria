@@ -128,6 +128,11 @@ class KriaTurnPlan(_KriaModel):
     scene_actions: SkipJsonSchema[list[dict[str, Any]] | None] = Field(
         default=None, exclude_if=lambda value: not value
     )
+    # What the turn tells the creator about those asks. An act plan has no response, so the runtime
+    # adds this to the reply it writes; a respond plan already ends with it.
+    scene_reply: SkipJsonSchema[str | None] = Field(
+        default=None, exclude_if=lambda value: not value
+    )
 
     @field_validator("intents")
     @classmethod
