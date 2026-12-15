@@ -651,11 +651,14 @@ def effective_render_program(
             # sound and source window), so selecting one alongside a voiceover must fail
             # closed here rather than silently resolving to a native plan that drops it.
             # `phone_renderable` above already required `stillImages` for a photo.
+            from app.kria.turn_visuals import SPEECH_ROUTE_SEAT_KINDS  # noqa: PLC0415
+
             kinds = {media.media_id: media.kind for media in manifest.media}
             selected_pool_media = {
                 media_id
                 for media_id in selected_ids
-                if media_id.startswith("asset-") and kinds.get(media_id) != "image"
+                if media_id.startswith("asset-")
+                and kinds.get(media_id) not in SPEECH_ROUTE_SEAT_KINDS
             }
             if selected_pool_media and not model_boundary:
                 # Mirrors the wording `_phone_media_unavailable_message` in

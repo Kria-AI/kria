@@ -31,6 +31,20 @@ def pool_photos(user_id: Any, count: int = 2) -> list[UnifiedClip]:
     ]
 
 
+def pool_video(user_id: Any, row_id: str = "33333333-3333-4333-8333-333333333333") -> UnifiedClip:
+    """The item's ready Visuals video, as `_load_unified_montage_visuals` returns it."""
+    return UnifiedClip(
+        media_id=row_id,
+        proxy_path=f"users/{user_id}/plan/i/pool/v.mp4",
+        generation="17",
+        duration_s=6.0,
+        lane="asset",
+        kind="video",
+        manifest_id=f"asset-{row_id}",
+        aspect=0.5625,
+    )
+
+
 def fake_bind(*, job_id: str, pins: dict[str, tuple[str, str, str]], **_kw: Any):
     """`bind_phone_visual_assets` over the pins, as the receipt rows it would pin (no bytes)."""
     del job_id

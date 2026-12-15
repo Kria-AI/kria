@@ -760,6 +760,21 @@ kind. A cloud-rendered v2 montage is clip-only and still refuses them. `_finish_
 `_VISUALS_DISPATCH_REFUSALS` copy and `recovery: ask_user`. Non-v2 bypass callers
 are byte-identical.
 
+**Visuals on the speech-driven writers (KRI-1811).** The voiceover montage, the
+spoken-excerpt montage and voice-behind-footage cut around one voice. A Visuals photo is
+seated there as a full-screen still (`speech_photo_seats`); a Visuals video has no seat (it
+brings its own sound and source window), so it is refused, never dropped. The kinds that
+seat are `turn_visuals.SPEECH_ROUTE_SEAT_KINDS`. The plan policy (`creator_policy`, a picked
+Visuals video beside a voiceover) reads that constant; the dispatch gate
+(`_photos_without_a_seat_refusal`, `guided_edit_bypass_unsafe`) and the worker backstop
+(`_speech_writer_photos`) call `turn_visuals.unseated_on_speech_route`, so they cannot
+disagree on a kind. A native voiceover plays exactly its pick, so a video it did not pick is
+no part of the edit (`media_scope` may read unset beside a list of own clips). A timed card
+seats a Visual only on the voiceover writer, the one that compiles cards. Seating a video
+would be a new feature. Guards: `tests/tasks/test_photos_without_a_seat.py`,
+`tests/services/test_phone_speech_montage_job.py`,
+`tests/services/test_phone_voice_behind_footage_job.py`.
+
 **Not covered / known gaps.** The worker plans from the thread's *latest* brief, not
 the approved version (a redelivery before the plan is pinned can pick up a newer
 one; receipts are dropped from the reply when `brief_version` differs). A

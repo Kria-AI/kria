@@ -44,6 +44,10 @@ NO_CAPABILITY = (
     "The photos you added can't go into an edit cut around your voice on this iPhone yet. "
     "Remove them from Visuals, then tap Refresh project to make this edit from your clips."
 )
+NO_VIDEO_SEAT = (
+    "A video you added in Visuals can't go into an edit cut around your voice on this iPhone "
+    "yet. Remove it from Visuals, then tap Refresh project to make this edit from your clips."
+)
 NO_ROOM = (
     "There isn't room in this edit to show every photo you added at the length asked. "
     "Shorten the photos or remove one from Visuals, then tap Refresh project."
