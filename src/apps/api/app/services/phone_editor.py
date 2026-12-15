@@ -98,8 +98,8 @@ from app.services.device_render import (
     pin_device_request,
 )
 from app.services.phone_editor_sources import (
+    admitted_editor_sources,
     editor_source_bindings,
-    editor_sources_for_variant,
     editor_visual_bindings,
     phone_editor_source_revision,
 )
@@ -758,7 +758,7 @@ def _compile_editor_commit(
                 worker_plan,
                 assembly["guided_edit"],
                 revision,
-                admitted_sources=editor_sources_for_variant(variant),
+                admitted_sources=admitted_editor_sources(staged, variant, revision),
             )
         else:
             raise ValueError("phone editor requires a canonical guided revision")

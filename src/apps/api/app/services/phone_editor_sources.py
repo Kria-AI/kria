@@ -42,6 +42,63 @@ def editor_sources_for_variant(variant: dict) -> list[dict]:
     return result
 
 
+def plan_card_photo_sources(job: Any, variant: dict) -> list[dict]:
+    """The photos the plan itself drew as cards, as source entries.
+
+    A card photo is never a cut, so the approval does not list it; without an entry a cut
+    cannot be built from it when the creator asks for it full screen. The placement receipt is
+    plan-time and later edits never change it, so the entries stay put.
+    """
+    from app.services.phone_sources import PHONE_VISUALS_FIELD  # noqa: PLC0415
+
+    receipt = variant.get("phone_timed_card_receipt")
+    placed = receipt.get("placed") if isinstance(receipt, dict) else None
+    bindings = {
+        row.get("media_id"): row
+        for row in (job.assembly_plan or {}).get(PHONE_VISUALS_FIELD) or []
+        if isinstance(row, dict)
+    }
+    out: dict[str, dict] = {}
+    for card in placed or []:
+        media_id = card.get("media_id") if isinstance(card, dict) else None
+        binding = bindings.get(media_id)
+        if card.get("kind") == "image" and binding is not None and media_id not in out:
+            out[media_id] = canonical_source(
+                {
+                    "media_id": media_id,
+                    "lane": "asset",
+                    "gcs_path": binding["gcs_path"],
+                    "generation": binding["generation"],
+                    "kind": "image",
+                }
+            )
+    return list(out.values())
+
+
+def with_plan_card_sources(approved_sources: list[dict], job: Any, variant: dict) -> list[dict]:
+    """``approved_sources`` plus the plan's card photos, appended last so index order holds."""
+    known = {row["media_id"] for row in approved_sources}
+    return [
+        *approved_sources,
+        *(row for row in plan_card_photo_sources(job, variant) if row["media_id"] not in known),
+    ]
+
+
+def admitted_editor_sources(job: Any, variant: dict, revision: dict) -> list[dict]:
+    """Every source beyond the approval that the revision lists: imports, then card photos."""
+    imported = editor_sources_for_variant(variant)
+    taken = {row["media_id"] for row in imported}
+    listed = revision.get("sources") or []
+    return [
+        *imported,
+        *(
+            row
+            for row in plan_card_photo_sources(job, variant)
+            if row["media_id"] not in taken and row in listed
+        ),
+    ]
+
+
 def merge_editor_sources(approved_sources: list[dict], variant: dict) -> list[dict]:
     """Preserve source identities and reject conflicting or noncontiguous indices."""
     merged = [canonical_source(row) for row in approved_sources]
