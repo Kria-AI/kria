@@ -1,23 +1,318 @@
 {
-  "version": 1,
-  "duration_frames": 180,
-  "background": {"type": "solid", "color": "#111111"},
-  "nodes": [
-    {
-      "id": "title", "type": "text", "text": "Rent or buy in Lisbon?", "size": 68, "width": 900,
-      "max_lines": 2, "x": 540, "y": 300,
-      "keyframes": {"opacity": [{"frame": 0, "value": 0}, {"frame": 10, "value": 1, "easing": "ease-out-cubic"}]}
-    },
-    {
-      "id": "versus", "type": "comparison", "x": 540, "y": 700, "width": 920, "height": 520,
-      "left": {"title": "Rent", "value": "€1,200/mo", "color": "#2D6CDF"},
-      "right": {"title": "Buy", "value": "€1,650/mo", "color": "#E4572E"},
-      "start_frame": 8
-    },
-    {
-      "id": "note", "type": "text", "text": "Two-bed flat, 30-year mortgage at 3.9%", "size": 40,
-      "color": "#BBBBBB", "width": 900, "max_lines": 1, "x": 540, "y": 1060,
-      "keyframes": {"opacity": [{"frame": 40, "value": 0}, {"frame": 52, "value": 1, "easing": "ease-out-cubic"}]}
-    }
-  ]
+ "version": 1,
+ "duration_frames": 180,
+ "background": {
+  "type": "solid",
+  "color": "#F2EFE8"
+ },
+ "nodes": [
+  {
+   "id": "title",
+   "type": "text",
+   "text": "Rent or buy in Lisbon?",
+   "x": 540.0,
+   "y": 320,
+   "size": 140,
+   "font": "Big Shoulders Display",
+   "color": "#0B1F4B",
+   "width": 900,
+   "max_lines": 2,
+   "align": "left",
+   "line_height": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 0,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 8,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 0,
+      "value": 360,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 20,
+      "value": 320,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "r0",
+   "type": "line",
+   "x": 540.0,
+   "y": 520,
+   "points": [
+    [
+     -450.0,
+     0
+    ],
+    [
+     450.0,
+     0
+    ]
+   ],
+   "smooth": false,
+   "draw": 0,
+   "keyframes": {
+    "draw": [
+     {
+      "frame": 20,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 38,
+      "value": 1,
+      "easing": "ease-in-out-cubic"
+     }
+    ]
+   },
+   "color": "#101828",
+   "width": 3
+  },
+  {
+   "id": "l1",
+   "type": "text",
+   "text": "Rent",
+   "x": 340.0,
+   "y": 590,
+   "size": 56,
+   "font": "Host Grotesk",
+   "color": "#101828",
+   "width": 500,
+   "max_lines": 1,
+   "align": "left",
+   "line_height": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 30,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 38,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 30,
+      "value": 610,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 50,
+      "value": 590,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "v1",
+   "type": "text",
+   "text": "€1,200/mo",
+   "x": 540.0,
+   "y": 690,
+   "size": 130,
+   "font": "Bricolage Grotesque",
+   "color": "#0B1F4B",
+   "width": 900,
+   "max_lines": 1,
+   "align": "left",
+   "line_height": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 36,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 44,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 36,
+      "value": 720,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 56,
+      "value": 690,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "r1",
+   "type": "line",
+   "x": 540.0,
+   "y": 790,
+   "points": [
+    [
+     -450.0,
+     0
+    ],
+    [
+     450.0,
+     0
+    ]
+   ],
+   "smooth": false,
+   "draw": 0,
+   "keyframes": {
+    "draw": [
+     {
+      "frame": 48,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 66,
+      "value": 1,
+      "easing": "ease-in-out-cubic"
+     }
+    ]
+   },
+   "color": "#101828",
+   "width": 3
+  },
+  {
+   "id": "l2",
+   "type": "text",
+   "text": "Buy",
+   "x": 340.0,
+   "y": 860,
+   "size": 56,
+   "font": "Host Grotesk",
+   "color": "#101828",
+   "width": 500,
+   "max_lines": 1,
+   "align": "left",
+   "line_height": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 60,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 68,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 60,
+      "value": 880,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 80,
+      "value": 860,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "v2",
+   "type": "text",
+   "text": "€1,650/mo",
+   "x": 540.0,
+   "y": 960,
+   "size": 130,
+   "font": "Bricolage Grotesque",
+   "color": "#C62828",
+   "width": 900,
+   "max_lines": 1,
+   "align": "left",
+   "line_height": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 66,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 74,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 66,
+      "value": 990,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 86,
+      "value": 960,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "note",
+   "type": "text",
+   "text": "Two-bed flat, 30-year mortgage at 3.9%",
+   "x": 540.0,
+   "y": 1100,
+   "size": 44,
+   "font": "Host Grotesk",
+   "color": "#101828",
+   "width": 900,
+   "max_lines": 1,
+   "align": "left",
+   "line_height": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 84,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 92,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 84,
+      "value": 1116,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 104,
+      "value": 1100,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  }
+ ]
 }

@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.agents._schemas.creator_agent import CreativeStrategy
 from app.kria.contracts import KriaToolDefinition
 from app.kria.reply_language import say
+from app.services.clip_file_names import creator_clip_label, readable_clip_name
+from app.services.clip_order_ledger import is_fallback_label
 from app.services.editor_limits import MAX_EDITOR_OPS
 
 
@@ -142,8 +144,20 @@ class KriaToolRegistry:
         return [tool.definition.model_dump(mode="json") for _, tool in sorted(self._tools.items())]
 
 
+def _as_named(label: str) -> str:
+    """A clip as the reply names it: “swing video”, or "clip 3" / "3. klip" when it has no name."""
+    if is_fallback_label(label):
+        return say(en="clip {number}", tr="{number}. klip", number=label.rsplit(" ", 1)[-1])
+    return f"“{label}”"
+
+
 def _inspect_project(_args: BaseModel, snapshot: Mapping[str, Any]) -> BaseModel:
-    media = [str(value) for value in snapshot.get("media_labels", [])]
+    # Whatever built the snapshot (the live thread, a replay fixture, a dev CLI), a creator reads
+    # the name the app shows or "Clip N", never a staged upload name or an id.
+    media = [
+        creator_clip_label(value, position)
+        for position, value in enumerate(snapshot.get("media_labels", []), start=1)
+    ]
     edit_format = str(snapshot.get("edit_format") or "montage")
     if not media:
         decision = say(
@@ -152,7 +166,7 @@ def _inspect_project(_args: BaseModel, snapshot: Mapping[str, Any]) -> BaseModel
         )
         next_action = "attach_media"
     else:
-        strongest = str(snapshot.get("strongest_moment") or media[0])
+        strongest = _as_named(readable_clip_name(snapshot.get("strongest_moment")) or media[0])
         decision = str(
             snapshot.get("editorial_decision")
             or say(

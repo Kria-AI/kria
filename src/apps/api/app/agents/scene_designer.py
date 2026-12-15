@@ -73,6 +73,7 @@ import copy
 import dataclasses
 import json
 import re
+import uuid
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -88,7 +89,7 @@ from app.agents._runtime import (
     RunContext,
     TerminalOutputTruncatedError,
 )
-from app.agents._skills import load_skill
+from app.agents._skills import load_scene_styles, load_skill
 from app.agents.model_registry import SCENE_DESIGNER_MODEL, supported_effort
 from app.pipeline import font_coverage
 from app.pipeline import scene_design_rules as rules
@@ -112,6 +113,11 @@ SCENE_DESIGNER_PROMPT_SOURCES: tuple[str, ...] = (
     "prompts/scene_designer.txt",
     "prompts/scene_teardowns.json",
     "app/agents/skills/scene-design/SKILL.md",
+    "app/agents/skills/scene-design/styles/board.md",
+    "app/agents/skills/scene-design/styles/field.md",
+    "app/agents/skills/scene-design/styles/index.md",
+    "app/agents/skills/scene-design/styles/photo-card.md",
+    "app/agents/skills/scene-design/styles/photo-wash.md",
     "prompts/scene_references/big_number.json",
     "prompts/scene_references/comparison.json",
     "prompts/scene_references/football_formation.json",
@@ -291,6 +297,23 @@ def requests_transparency(prompt: str) -> bool:
     )
 
 
+class ScenePhotoOffer(_Model):
+    """A stored real photo the scene may draw by ``id`` (``scene_photos``): already in Visuals,
+    so it needs no ask and costs nothing."""
+
+    id: str = Field(default="photo", pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    name: str = Field(min_length=1, max_length=80)
+    kind: Literal["person", "place"]
+    width: int = Field(gt=0)
+    height: int = Field(gt=0)
+    # The Visuals asset the scene is recorded with; never shown to the model.
+    asset_id: uuid.UUID
+
+    def shape(self) -> str:
+        ratio = self.width / self.height
+        return "landscape" if ratio > 1.15 else "portrait" if ratio < 0.87 else "square"
+
+
 class SceneDesignInput(_Model):
     language: str = Field(pattern=r"^[a-z]{2,3}$")
     # The scene idea she picked or wrote. Its figures count as hers only when she wrote or edited
@@ -310,6 +333,8 @@ class SceneDesignInput(_Model):
     look: SceneLook = Field(default_factory=SceneLook)
     # Generated pictures the scene may ask for: what she agreed to, 0 when pictures are off.
     pictures: int = Field(default=0, ge=0, le=rules.MAX_SCENE_PICTURES)
+    # A real photo of the person or place her words name, already stored (``scene_photos``).
+    photo: ScenePhotoOffer | None = None
     # Try again (KRI-1713): the scene she has seen, so the next design differs from it.
     earlier: EarlierScene | None = None
     edit: SceneEdit | None = None
@@ -507,6 +532,32 @@ def picture_catalogue() -> dict[str, Any]:
     }
 
 
+_PHOTO_RULES = (
+    "This scene IS the photo of `name`: you must draw it (a scene without it is refused). Use "
+    "the `photo-wash` or `photo-card` style, not a list of her words. As a card it is at least "
+    "480 by 600 (640 by 740 centred is the model); a small thumbnail is refused.",
+    "The photo is real and already made. Draw it by its id: a `picture` node or a `picture` "
+    "background with `asset_id` set to `photo.id`. Never list it in `pictures` and never ask "
+    "for a generated picture of the same subject.",
+    "Pick a `photo-wash` or `photo-card` style for it. Show the name as she said it, plain, "
+    "never in a pill, badge or round crop.",
+    "As the background every text needs a `backing` or sits `on` a filled node. The photo may be "
+    "cropped by `cover`, never stretched. Keep the face clear or wash the whole frame.",
+    "It adds no facts: figures and words still come only from her passage.",
+)
+
+
+def photo_offer(photo: ScenePhotoOffer) -> dict[str, Any]:
+    return {
+        "id": photo.id,
+        "name": photo.name,
+        "kind": photo.kind,
+        "shape": photo.shape(),
+        "size": [photo.width, photo.height],
+        "rules": list(_PHOTO_RULES),
+    }
+
+
 def picture_offer(count: int) -> dict[str, Any]:
     return {
         "max": count,
@@ -596,7 +647,19 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
         payload: dict[str, Any] = {
             "scene": {"duration_frames": input.duration_frames(), "fps": sd.SCENE_FPS},
             "limits": limits(),
-            "look": input.look.model_dump() | {"fonts": [rules.menu_font(input.look.font)]},
+            "look": input.look.model_dump()
+            | {
+                "fonts": list(
+                    dict.fromkeys(
+                        [rules.menu_font(input.look.font), sd.DEFAULT_FONT, *rules.STYLE_FONTS]
+                    )
+                )
+            },
+            "styles": [
+                {"id": name, "guide": body}
+                for name, body in load_scene_styles()
+                if input.photo is not None or not name.startswith("photo-")
+            ],
             "catalogue": catalogue(
                 _SHORT_CATALOGUE_FRAMES
                 if input.duration_frames() <= _SHORT_CATALOGUE_FRAMES
@@ -616,11 +679,15 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
         }
         if input.pictures:
             payload["pictures"] = picture_offer(input.pictures)
+        if input.photo is not None:
+            payload["photo"] = photo_offer(input.photo)
         if input.overlay_preview:
             payload["catalogue"] = {**payload["catalogue"], "background transparent": {}}
             payload["overlay"] = (
-                'Draw animated graphics over the video. Default to {"type":"transparent"} '
-                "with no canvas fill or text backing. Only use an opaque background if the creator "
+                'Draw animated graphics over the video. Default to {"type":"transparent"}. '
+                "Never a panel, strip or card over part of the frame: either one full-frame wash "
+                "or dim rect as the See-through section of the skill says, or only type and lines "
+                "on the footage. Only use an opaque background if the creator "
                 "explicitly asks for one. In that case add background_request to the top-level "
                 "answer, quoting the exact background request from the prompt."
             )
@@ -640,9 +707,10 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
             if edit.alpha_supported:
                 payload["catalogue"] = {**payload["catalogue"], "background transparent": {}}
                 payload["edit"] += (
-                    ' For see-through backgrounds use {"type":"transparent"} with no canvas fill. '
-                    "Draw text directly over the footage. Omit text backings, boxes, pills, "
-                    "and any shape used as a text background in transparent scenes."
+                    ' For see-through backgrounds use {"type":"transparent"}. Draw text '
+                    "directly over the footage, or on one full-frame wash or dim rect as the "
+                    "See-through section of the skill says. Omit text backings, boxes, pills, "
+                    "and any panel, strip or card over only part of the frame."
                 )
         if input.earlier is not None:
             payload["untrusted"]["earlier_words"] = input.earlier.words
@@ -677,7 +745,11 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
             return SceneAnswer.refused("not_json", "the answer is not JSON")
         if not isinstance(data, dict):
             return SceneAnswer.refused("not_json", "the answer is not a JSON object")
-        keys = ("scene", "facts", "pictures") if input.pictures else ("scene", "facts")
+        keys = (
+            ("scene", "facts", "pictures")
+            if input.pictures or input.photo is not None
+            else ("scene", "facts")
+        )
         if input.overlay_preview:
             keys += ("background_request",)
         issues: list[sd.SceneIssue] = [
@@ -748,8 +820,16 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
                         "unsupported_background", "background", "Use a listed background."
                     )
                 )
-            picture_check = rules.picture_issues(check.doc, asks, input.pictures, input.sources())
+            picture_check = rules.picture_issues(
+                check.doc,
+                asks,
+                input.pictures,
+                input.sources(),
+                photo=input.photo.id if input.photo is not None else None,
+            )
             pictures = picture_check.asks
+            if input.photo is not None:
+                issues.extend(rules.photo_issues(check.doc, input.photo.id, input.photo.name))
             repairs.extend(picture_check.repairs)
             issues.extend(picture_check.issues)
             issues.extend(rules.emoji_issues(check.doc))

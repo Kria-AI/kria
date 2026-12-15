@@ -121,6 +121,9 @@ READERS: dict[str, Skips | Accepts] = {
         "by id; a ready row only gets its poster again, never paid analysis"
     ),
     "app/routes/plan_items.py::update_pool_asset_context": Accepts(BY_ID),
+    "app/services/scene_photos.py::_stored": Accepts(
+        "finds the photo this module stored under its own key, to reuse it"
+    ),
     "app/services/creation_editor_actions.py::execute_visual_removal": Accepts(BY_ID),
     "app/services/creation_editor_actions.py::execute_copilot_edit": Accepts(BY_ID),
     "app/services/edit_proposals.py::validate_approved_proposal_media_sync": Accepts(BY_ID),

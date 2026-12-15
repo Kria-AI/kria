@@ -310,6 +310,14 @@ def _with_assets(nodes: list[dict[str, Any]], ids: dict[str, str]) -> list[dict[
     return out
 
 
+def _drawn_by(raw: dict[str, Any], ids: dict[str, str]) -> dict[str, Any]:
+    """``raw`` with every picture it draws named by its Visuals id instead of the designer's."""
+    if raw["background"]["type"] == "picture":
+        raw["background"] = {**raw["background"], "asset_id": ids[raw["background"]["asset_id"]]}
+    raw["nodes"] = _with_assets(raw["nodes"], ids)
+    return raw
+
+
 @dataclass(frozen=True)
 class Placed:
     """The scene to record: ``doc`` draws Visuals ids (None: nothing could be drawn), ``summary``
@@ -328,15 +336,22 @@ def realize(
     job_id: uuid.UUID | None,
     note: str | None,
     transport: Any = None,
+    photo: tuple[str, uuid.UUID] | None = None,
 ) -> Placed:
     """``design`` (a ``SceneDesign`` with a doc) with its pictures made and drawn by their Visuals
     ids, or drawn without the ones that could not be made. ``note`` says why she got none when
     pictures she agreed to are off now."""
     from app.agents.scene_designer import drop_pictures  # noqa: PLC0415
 
+    # A real photo (``scene_photos``) is already a Visuals asset: the scene draws it by the offered
+    # id and the document is recorded with the asset's id, no ask and no spend.
+    stored = {photo[0]: str(photo[1])} if photo is not None else {}
     if not design.pictures:
         summary = {"asked": 0, "made": 0, "note": note} if note else None
-        return Placed(design.doc.model_dump(mode="json"), summary)
+        raw = design.doc.model_dump(mode="json")
+        if stored:
+            raw = _drawn_by(raw, stored)
+        return Placed(raw, summary)
     made = make(
         owner_id=owner_id,
         item_id=item_id,
@@ -345,7 +360,7 @@ def realize(
         asks=design.pictures,
         transport=transport,
     )
-    ids = {p.id: str(p.asset_id) for p in made if p.asset_id is not None}
+    ids = {**stored, **{p.id: str(p.asset_id) for p in made if p.asset_id is not None}}
     missing = {p.id for p in made if p.asset_id is None}
     failed = next((p for p in made if p.asset_id is None), None)
     log.info(
@@ -358,10 +373,7 @@ def realize(
     doc = drop_pictures(design.doc, missing, design_input) if missing else design.doc
     if doc is None:
         return Placed(None, None)
-    raw = doc.model_dump(mode="json")
-    if raw["background"]["type"] == "picture":
-        raw["background"] = {**raw["background"], "asset_id": ids[raw["background"]["asset_id"]]}
-    raw["nodes"] = _with_assets(raw["nodes"], ids)
+    raw = _drawn_by(doc.model_dump(mode="json"), ids)
     return Placed(
         raw,
         {

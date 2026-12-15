@@ -259,6 +259,7 @@ from app.services.choice_questions import (
     tag_event,
     without_length_answer_echo,
 )
+from app.services.clip_file_names import readable_clip_name
 from app.services.clip_intent_answers import persist_clip_intent_vision_answers
 from app.services.clip_intent_planning import (
     KeptLabel,
@@ -2597,9 +2598,9 @@ async def _background_pool_rows(db: AsyncSession, item: PlanItem) -> list[dict]:
     pool: list[dict] = []
     for row in rows:
         entry: dict[str, Any] = {"id": str(row.id), "kind": row.kind}
-        label = " ".join(str(row.source_filename or "").split())[:60]
-        if label:
-            entry["label"] = label
+        # The name the app shows, without the iOS upload prefix or an id-only name.
+        if label := readable_clip_name(row.source_filename):
+            entry["label"] = label[:60]
         if row.kind == "video" and isinstance(row.duration_s, (int, float)):
             entry["duration_s"] = round(float(row.duration_s), 2)
         context_note = " ".join(str(getattr(row, "user_context", None) or "").split())[:80]

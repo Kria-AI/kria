@@ -196,6 +196,7 @@ from app.services.client_protocol import (
     parse_client_features,
     unbind_sending_build,
 )
+from app.services.clip_file_names import creator_clip_label
 from app.services.creation_thread_titles import (
     conversation_revision_matches_sync,
     release_deferred_title,
@@ -518,10 +519,11 @@ class _ApprovalDispatchClaim:
 def _snapshot(thread: CreationThread) -> dict[str, Any]:
     state = dict(thread.state or {})
     media = state.get("media") or []
+    # The name the app shows for each clip ("Clip N" when it has none): a staged upload name or a
+    # media id never reaches a creator-visible sentence (`creator_clip_label`).
     labels = [
-        str(item.get("filename") or item.get("media_id") or "footage")
-        for item in media
-        if isinstance(item, dict)
+        creator_clip_label(item.get("filename") or item.get("source_filename"), position)
+        for position, item in enumerate((m for m in media if isinstance(m, dict)), start=1)
     ]
     return {
         "thread_id": str(getattr(thread, "id", "")),

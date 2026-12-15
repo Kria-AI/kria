@@ -47,6 +47,8 @@ class SceneSpec:
     # (``choose_window``, under its lock, before the design): the make designs and places there.
     window_booked: bool = False
     requested_s: float | None = None
+    # (name, kind) of a real person or place the idea shows as a photo (``scene_photos``).
+    photo: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)

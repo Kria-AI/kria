@@ -699,6 +699,26 @@ class SceneSetBackend:
 
         start_s, length_s = window
         pictures, note = scene_pictures.allowed(owner_id, spec.pictures)
+        photo = None
+        from app.services import scene_photos  # noqa: PLC0415
+
+        # Off since the idea was made: design it without the photo, as before this existed.
+        if getattr(spec, "photo", None) is not None and scene_photos.enabled():
+            from app.agents.scene_designer import ScenePhotoOffer  # noqa: PLC0415
+
+            name, kind = spec.photo
+            found = scene_photos.fetch(owner_id, item_id, name, kind)  # type: ignore[arg-type]
+            if found is None:
+                # The idea was offered as that photo: without it a retry is the honest answer.
+                return SceneMade("failed", failure_code="design_failed")
+            photo = ScenePhotoOffer(
+                id=scene_photos.PHOTO_ID,
+                name=found.name,
+                kind=found.kind,
+                width=found.width,
+                height=found.height,
+                asset_id=found.asset_id,
+            )
         prompt = spec.prompt[:600]
         montage = take.host == "montage"
         # Preserve speech-based pacing for suggestions with no creator timing.
@@ -715,6 +735,7 @@ class SceneSetBackend:
                 else _passage(take.words, start_s, length_s)
             ),
             pictures=pictures,
+            photo=photo,
             earlier=earlier,
             edit=edit,
             **({"look": take.look} if take.look is not None else {}),
@@ -781,6 +802,11 @@ class SceneSetBackend:
             job_id=job_id,
             note=note,
             transport=self._images,
+            photo=(
+                (design_input.photo.id, design_input.photo.asset_id)
+                if design_input.photo is not None
+                else None
+            ),
         )
         if design_input.edit is not None and placed.doc is not None:
             from app.pipeline.scene_doc import SceneDoc  # noqa: PLC0415
@@ -1037,8 +1063,19 @@ class SceneSetBackend:
         if placed == BUSY:
             return SceneMade("making", **made)
         if at is not None:
-            # Placed: from now on the row reads as the video plays it.
+            # Placed: from now on the row reads as the video plays it. The card itself says where:
+            # a card the first render already placed was re-found on the real words, and `at`
+            # caps its length at the next card, which is that same card.
             made.update(start_s=at[0], length_s=at[1])
+            if isinstance(placed, str):
+                try:
+                    with sync_session() as db:
+                        start, end, _shown = scene_placement.card_window(
+                            db, owner_id, item_id, card_id=placed
+                        )
+                    made.update(start_s=start, length_s=end - start)
+                except PlacementRefused:
+                    pass  # a pause or a removed card: the window `at` gave stands
         return SceneMade("ready", placement_id=placed, **made, **frames_outcome(renders))
 
     # -- change (KRI-1713) ----------------------------------------------------------------------
@@ -1072,7 +1109,11 @@ class SceneSetBackend:
     ) -> SceneMade:
         """Poll before pay, as a make does. The words come from the card's window as the draft
         holds it now, so a card the creator moved gets a scene for its new passage."""
-        from app.agents.scene_designer import SceneEdit, earlier_scene, requests_transparency  # noqa: PLC0415
+        from app.agents.scene_designer import (  # noqa: PLC0415
+            SceneEdit,
+            earlier_scene,
+            requests_transparency,
+        )
         from app.pipeline.scene_words import reword  # noqa: PLC0415
         from app.services.generated_scenes import (  # noqa: PLC0415
             generated_scenes_available,

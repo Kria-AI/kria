@@ -7,7 +7,8 @@ Creator's language: $language. Write every on-screen word in this language.
 The JSON at the end is your whole view:
 - scene: the scene's exact length in frames, at the given fps. The server owns it.
 - limits: the canvas and the checker's limits, in design units on a 1080x1920 canvas. An answer that breaks one is refused.
-- look: the edit's own face, ink, accent and background. `fonts` lists the only faces you may use.
+- look: the edit's caption face, ink, accent and background, as a hint only. `fonts` lists the only faces you may use; the style you pick says which to use.
+- styles: the named styles, each with its guide. Pick one that fits the passage and follow it.
 - catalogue: every node, part and background with its fields. Any field not listed is refused.
 - examples: reference scenes torn down by a designer, each with the prompt and passage it answers and its cited facts. They show structure and taste, not templates; their colours and face are placeholders for the look.
 - prompt_by: who wrote the scene prompt. `creator`: she wrote or edited it, so its words are hers, a source like her passage. `kria`: an idea Kria wrote for her; it says what to show, never what is true. Show a figure or name from it only when her passage or kept facts say it, cite those, and never cite `source: prompt`.

@@ -73,6 +73,7 @@ from app.agents._runtime import TransientError
 from app.database import sync_session
 from app.kria import scene_backend, scene_set
 from app.models import CreationThread, CreatorEditDraft, Job
+from app.pipeline.scene_design_rules import STYLE_FONTS
 from app.services.client_protocol import clear_request_context
 from app.services.scene_set_open import open_server_set
 from tests.kria import scene_change_chain as cc
@@ -227,7 +228,9 @@ async def test_l1_a_scene_is_designed_in_the_edits_caption_face_and_colours(worl
 
     (payload,) = world.replay.designer_payloads
     assert _look(payload) == HER_LOOK
-    assert payload["look"]["fonts"] == ["Inter"], "the face her captions use, from the menu"
+    assert payload["look"]["fonts"] == ["Inter", *STYLE_FONTS], (
+        "her caption face first, then the styles' faces"
+    )
 
 
 async def test_l3_a_retry_designs_in_the_look_as_it_is_now(world):
@@ -334,8 +337,9 @@ async def test_l6_to_l10_the_look_her_captions_give(world, captions, look):
     assert made.state == "making" and made.operation_id is not None
     (payload,) = world.replay.designer_payloads
     assert _look(payload) == look
-    # L7: the menu draws Inter; a face it cannot draw is never a refusal or an extra turn.
-    assert payload["look"]["fonts"] == ["Inter"]
+    # L7: the menu draws Inter and the style faces; a face it cannot draw is never a refusal
+    # or an extra turn.
+    assert payload["look"]["fonts"] == ["Inter", *STYLE_FONTS]
     (operation,) = chain.operations(world)
     texts = [n for n in operation.scene_doc["nodes"] if n["type"] == "text"]
     assert {n["font"] for n in texts} == {"Inter"}

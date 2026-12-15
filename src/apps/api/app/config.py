@@ -804,6 +804,11 @@ class Settings(BaseSettings):
     # feature `generated_scene_picture`. Off = new scene sets offer no pictures and a make
     # designs without them. Apply: fly secret + restart api and worker.
     generated_scene_pictures_enabled: bool = False
+    # Real Wikimedia photos of a named person or place inside generated scenes. Free (no ledger):
+    # the proposer may name a subject, the server keeps the idea's photo only when exactly one
+    # Wikidata entity matches, and the designer is offered the stored photo. Off = no idea carries
+    # a photo and no scene draws one. Apply: fly secret + restart api and worker.
+    scene_photos_enabled: bool = False
     generated_media_billing_organization: str = ""
     generated_media_max_request_usd: float = Field(default=0, ge=0, le=2.0)
     ai_openai_monthly_budget_usd: float = Field(default=0, ge=0, le=1000)

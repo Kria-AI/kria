@@ -1,7 +1,7 @@
 {
   "agent": "nova.compose.scene_designer",
   "prompt_version": "",
-  "prompt_sha": "816a0a154def2df8",
+  "prompt_sha": "191c78eea38ba66e",
   "input": {
     "language": "en",
     "prompt": "List my morning routine",

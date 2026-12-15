@@ -74,6 +74,45 @@ def clip_display_name(filename: object) -> str | None:
     return name or None
 
 
+# A name that is only an id: a bare UUID (Photos names some assets by one), a long hex run, or an
+# id the server minted ("asset-<uuid>", "analysis-proxy-ios-...", "legacy-clip-3"). Such a name
+# says nothing to the creator, even after the iOS upload prefix is gone.
+_ID_SHAPED_NAME = re.compile(
+    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}[-_.\s]*"
+    r"|[0-9a-f]{16,}"
+    r"|(?:asset|analysis-proxy-ios|legacy-clip)[-_].*",
+    re.IGNORECASE,
+)
+
+
+def readable_clip_name(value: object) -> str | None:
+    """A name to show a creator for ``value``, or None when it is only an id.
+
+    A staged upload name ("<upload UUID>-IMG_7382.MOV") or a name ending in a media extension is
+    shown the way the app shows it (``clip_display_name``). Anything else is already words
+    ("whisking close-up", "before/after shot") and is kept as written, never cut like a path.
+    """
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())
+    stem, dot, suffix = text.rpartition(".")
+    if _UPLOAD_PREFIX.match(text) or (dot and stem and suffix.casefold() in _MEDIA_SUFFIXES):
+        name = clip_display_name(text)
+    else:
+        name = text[:DISPLAY_NAME_MAX_CHARS].strip() or None
+    if name is None or _ID_SHAPED_NAME.fullmatch(name):
+        return None
+    return name
+
+
+def creator_clip_label(value: object, position: int) -> str:
+    """The ONE name a creator-visible sentence uses for an upload: the name the app shows
+    ("02_rashford_2636_9x16"), else "Clip N" (N = its 1-based place; the same fallback
+    ``clip_order_ledger.clip_label`` uses). Never the staged name, a UUID or a media id.
+    """
+    return readable_clip_name(value) or f"Clip {position}"
+
+
 def _fold(text: str) -> str:
     # KRI-520: Turkish dotless ı lower-cases I; İ decomposes to I plus a combining dot.
     decomposed = unicodedata.normalize("NFKD", text.replace("ı", "i")).casefold()
@@ -236,6 +275,8 @@ __all__ = [
     "ClipNameIndex",
     "NameReference",
     "clip_display_name",
+    "creator_clip_label",
     "names_only",
+    "readable_clip_name",
     "subject_words",
 ]

@@ -29,3 +29,18 @@ def load_skill(name: str) -> str:
     if not body.strip() or len(body) > 6000:
         raise ValueError(f"Invalid runtime skill body: {name}")
     return body.strip()
+
+
+@lru_cache(maxsize=1)
+def load_scene_styles() -> tuple[tuple[str, str], ...]:
+    """The scene designer's named styles (`scene-design/styles/*.md`) as (id, guide) pairs."""
+    folder = _ROOT / "scene-design" / "styles"
+    styles = []
+    for path in sorted(folder.glob("*.md")):
+        body = path.read_text(encoding="utf-8").strip()
+        if not body or len(body) > 3000:
+            raise ValueError(f"Invalid scene style: {path.name}")
+        styles.append((path.stem, body))
+    if not styles:
+        raise ValueError("No scene styles packaged")
+    return tuple(styles)

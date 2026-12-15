@@ -577,7 +577,7 @@ def test_claim_owns_pending_turn_with_database_time_and_returns_trusted_snapshot
             "thread_id": "",
             "creator_id": "",
             "item_id": None,
-            "media_labels": ["whisking.mov"],
+            "media_labels": ["whisking"],
             "edit_format": "montage",
             "strongest_moment": "whisking",
             "editorial_decision": None,

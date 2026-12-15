@@ -574,5 +574,5 @@ async def test_the_inspect_reply_of_a_turkish_chat_is_turkish_and_releases_the_b
     assert still_bound is None
     reply = _last_event(thread_id, event_type="assistant_response")
     assert reply.content == (
-        "whisking.mov ile aç; hikâye ilk andan net bir görsel bakış açısı kazanır."
+        "\u201cwhisking\u201d ile aç; hikâye ilk andan net bir görsel bakış açısı kazanır."
     )
