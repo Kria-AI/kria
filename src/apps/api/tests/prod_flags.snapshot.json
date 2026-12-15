@@ -1463,6 +1463,10 @@
       "source": "default",
       "value": 999
     },
+    "scene_photos_enabled": {
+      "source": "default",
+      "value": false
+    },
     "scene_segments_min_client_protocol": {
       "source": "default",
       "value": 69
