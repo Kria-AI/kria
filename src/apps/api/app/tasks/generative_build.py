@@ -2711,40 +2711,57 @@ def _refuse_sfx_on_speech_writer(candidates: dict) -> None:
 
 
 def _speech_writer_photos(
-    job_id: str, candidates: Mapping[str, Any], *, brief: Any = None, load_brief: bool = False
+    job_id: str,
+    candidates: Mapping[str, Any],
+    *,
+    brief: Any = None,
+    load_brief: bool = False,
+    timed_cards_compiled: bool = False,
 ) -> list:
     """The photos of this edit a speech-driven phone writer must seat itself, or a refusal.
 
     The voiceover montage, the spoken-excerpt montage and voice-behind-footage cut around one
     voice. A photo there takes over picture time as a full-screen still and adds none
-    (`speech_photo_seats`), except one a timed card of the approved strategy already seats. When
-    the phone cannot draw that still (`phone_photo_cutaways_supported`) the photo would vanish from
-    the finished video, so refuse with the Visuals copy instead (the dispatch gate refuses the same
-    shape up front; this is the worker's backstop).
+    (`speech_photo_seats`), except one a timed card of the approved strategy already seats, on
+    the one writer that compiles them (``timed_cards_compiled``: the voiceover montage). What the
+    phone cannot seat (a video, or a photo where it cannot draw the still) would vanish from the
+    finished video, so refuse with the Visuals copy instead (`unseated_on_speech_route`, which
+    the dispatch gate asks too; this is the worker's backstop).
     """
+    from app.kria.turn_visuals import (  # noqa: PLC0415
+        SPEECH_ROUTE_SEAT_KINDS,
+        card_seated_visuals,
+        unseated_on_speech_route,
+    )
+    from app.services.phone_rollout import phone_photo_cutaways_supported  # noqa: PLC0415
+
     strategy = candidates.get("creator_strategy")
     strategy = strategy if isinstance(strategy, dict) else None
     if load_brief:
         _owner, _assignments, brief = _load_unified_montage_inputs(job_id)
-    seated = {
-        str(card.get("visual_id"))
-        for card in (strategy or {}).get("timed_cards") or []
-        if isinstance(card, dict)
-    }
-    unseated = [
+    seated = card_seated_visuals(strategy) if timed_cards_compiled else frozenset()
+    visuals = _load_unified_montage_visuals(job_id, strategy=strategy, brief=brief)
+    refused = unseated_on_speech_route(
+        ((visual.ref_id, visual.kind) for visual in visuals),
+        strategy=strategy,
+        seated=seated,
+        stills_drawable=phone_photo_cutaways_supported(),
+    )
+    if refused:
+        from app.pipeline.phone_guided_plan import PhotosHaveNoSeat  # noqa: PLC0415
+        from app.pipeline.speech_photo_seats import (  # noqa: PLC0415
+            NO_CAPABILITY,
+            NO_VIDEO_SEAT,
+        )
+
+        if any(kind not in SPEECH_ROUTE_SEAT_KINDS for _media_id, kind in refused):
+            raise PhotosHaveNoSeat(NO_VIDEO_SEAT, capability="visualVideos")
+        raise PhotosHaveNoSeat(NO_CAPABILITY, capability="stillImages")
+    return [
         visual
-        for visual in _load_unified_montage_visuals(job_id, strategy=strategy, brief=brief)
-        if visual.kind == "image" and visual.ref_id not in seated
+        for visual in visuals
+        if visual.kind in SPEECH_ROUTE_SEAT_KINDS and visual.ref_id not in seated
     ]
-    if unseated:
-        from app.pipeline.speech_photo_seats import NO_CAPABILITY  # noqa: PLC0415
-        from app.services.phone_rollout import phone_photo_cutaways_supported  # noqa: PLC0415
-
-        if not phone_photo_cutaways_supported():
-            from app.pipeline.phone_guided_plan import PhotosHaveNoSeat  # noqa: PLC0415
-
-            raise PhotosHaveNoSeat(NO_CAPABILITY, capability="stillImages")
-    return unseated
 
 
 def _seat_speech_writer_photos(
@@ -3029,7 +3046,9 @@ def _run_generative_job_impl(
                         # mix, trim-to-voice and the intro hook are not in the
                         # unified planner yet). See agents/DECISIONS.md "Two montage
                         # writers by design".
-                        _speech_writer_photos(job_id, candidates, load_brief=True)
+                        _speech_writer_photos(
+                            job_id, candidates, load_brief=True, timed_cards_compiled=True
+                        )
                         _shadow_route(
                             job_id,
                             phone_snapshot,
@@ -7090,7 +7109,9 @@ def _run_phone_voiceover_montage_job(
     # editor's rows) and the seated photos (the recipe carries those).
     lane_cards: tuple = tuple(timed_cards)
     _owner, _assignments, seat_brief = _load_unified_montage_inputs(job_id)
-    speech_photos = _speech_writer_photos(job_id, raw_creator_strategy, brief=seat_brief)
+    speech_photos = _speech_writer_photos(
+        job_id, raw_creator_strategy, brief=seat_brief, timed_cards_compiled=True
+    )
     if speech_photos:
         recipe, photo_seat_receipt, photo_cards, photo_bindings = _seat_speech_writer_photos(
             job_id,
