@@ -317,6 +317,10 @@ EOF
 cmd_doctor() {
   local dir
   dir="$(run_dir "${1:-}")"
+  if [[ "$(meta_get "$dir" SURFACE)" == "ios" ]]; then
+    cmd_ios_doctor "$dir"
+    return
+  fi
   local run_id mode web_url web_pid api_url api_pid worker_pid evidence reason web_port
   run_id="$(read_meta "$dir" RUN_ID)"
   mode="$(read_meta "$dir" MODE)"
@@ -398,6 +402,10 @@ cmd_doctor() {
 
 stop_run() {
   local dir="$1"
+  if [[ "$(meta_get "$dir" SURFACE)" == "ios" ]]; then
+    ios_stop "$dir"
+    return
+  fi
   if [[ -f "$dir/pids" ]]; then
     local pid
     while read -r pid; do
@@ -523,12 +531,17 @@ cmd_runs() {
 
 usage() {
   cat <<EOF
-usage: verify-kria <launch|doctor|drive|cleanup|runs>
-  launch              start an isolated instance (full stack, or web-only if infra is missing)
-  doctor [run-id]     read-only health check for the current or named run
+usage: verify-kria <command>
+  ios-launch          generate, build, boot a verify-kria-* simulator, install, launch
+  ios-doctor [run-id] read-only check that the dedicated simulator is worth driving
+  ios-drive <journey> sign-in | creation | template-mode | music | editor
+  ios-cleanup [run-id]
+  ios-runs
+  launch              start an isolated web instance (full stack, or web-only)
+  doctor [run-id]     web doctor, or the iOS doctor when the current run is iOS
   drive <feature>     landing | admin-music | chat-first | template-mode | music
   cleanup [run-id|--all]
-  runs                list runs
+  runs                list web runs
 EOF
 }
 
@@ -536,6 +549,11 @@ main() {
   local cmd="${1:-}"
   shift || true
   case "$cmd" in
+    ios-launch) cmd_ios_launch "$@" ;;
+    ios-doctor) cmd_ios_doctor "$@" ;;
+    ios-drive) cmd_ios_drive "$@" ;;
+    ios-cleanup) cmd_ios_cleanup "$@" ;;
+    ios-runs) cmd_ios_runs "$@" ;;
     launch) cmd_launch "$@" ;;
     doctor) cmd_doctor "$@" ;;
     drive) cmd_drive "$@" ;;
@@ -545,4 +563,6 @@ main() {
   esac
 }
 
+# shellcheck source=ios.sh
+source "$SCRIPT_DIR/ios.sh"
 main "$@"

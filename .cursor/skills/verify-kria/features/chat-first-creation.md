@@ -11,7 +11,7 @@ Chat-first creation is the signed-in conversation where a person picks Montage, 
 ## How to get to it (user POV)
 
 - Open `/plan` on the web app. Legacy `/create` links used to land here.
-- On an iPhone, start a creation thread in the Kria app. That client is not driven by this skill.
+- On an iPhone, start a creation thread in the Kria app. Drive that with [Creation](./ios-creation.md).
 
 ## Driving it with verify-kria
 

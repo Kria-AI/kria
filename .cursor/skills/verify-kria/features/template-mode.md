@@ -12,7 +12,7 @@ Template mode is the flow where a person drops clips into a viral template and t
 
 - A creator used to start template mode from the web app. There is no remaining public route; `/templates` is the probe this map uses.
 - An operator opens `/admin` and sees the template dashboard, or chooses `New Template`.
-- A creator on iPhone does not use this web page. That app is out of scope here.
+- A creator on iPhone does not get a template chooser. Drive that absence with [Template mode](./ios-template-mode.md).
 
 ## Driving it with verify-kria
 

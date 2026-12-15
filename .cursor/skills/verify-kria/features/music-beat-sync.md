@@ -12,7 +12,7 @@ Beat-sync is the creator flow that picks a song and lands every cut on a detecte
 
 - A creator used to open `/music`, pick a song, and upload clips.
 - An operator opens `/admin/music`, adds a file or a supported URL, and opens the track when analysis finishes.
-- The iPhone app is the creator client for this checkout. This skill does not drive it.
+- The iPhone app is the creator client. The song-order card is [Music and song order](./ios-music.md). Beat detection is still the worker described below.
 
 ## Driving it with verify-kria
 
