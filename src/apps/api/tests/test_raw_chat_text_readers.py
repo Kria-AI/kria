@@ -152,6 +152,14 @@ ALLOWED: dict[str, tuple[str, str, frozenset[str] | None]] = {
         "receipt wording for the approved brief requirements",
         None,
     ),
+    "kria/story_context_ask.py": (
+        "plan_time",
+        "KRI-1816: the choice gate leaves out of the story question any part of the day whose "
+        "place her request already names. It only decides which parts the pre-approval "
+        "question asks about; her answer reaches the plan as context and never decides route, "
+        "duration, voice, order or required text",
+        frozenset({"story_context_choice"}),
+    ),
     "kria/select_asks.py": (
         "plan_time",
         "KRI-994 exclusion_facts links a resolved exclude to the brief `select` ask it carries "

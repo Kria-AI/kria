@@ -15,6 +15,8 @@ read earlier creator lines. Ways it can go wrong:
 5. Every-message readers (the clip-intent planner's raw request, the choice gate's request, the
    research and suggestion pins) read her words, and the numbered "Part 1: ..." lines are taken
    as an order or a quote to place.
+6. On the answer turn itself, the Main Creator reads her words as the message (or in its history)
+   instead of as facts, or the facts never reach its media at all.
 
 Real planner and runtime on real Postgres; only the model calls are stubbed.
 """
@@ -22,30 +24,39 @@ Real planner and runtime on real Postgres; only the model calls are stubbed.
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.agents._schemas.brief_extractor import BriefExtractionOutput
+from app.agents._schemas.creator_agent import AskUser
 from app.config import settings
 from app.database import sync_session
+from app.kria import planner
+from app.kria.api_schemas import SubmitTurnBody
 from app.kria.planner import _load_raw_creator_request
 from app.kria.request_budget import creator_request_text_sync
-from app.kria.runtime import RuntimeFailure
+from app.kria.runtime import RuntimeFailure, submit_turn
 from app.models import CreationThread
-from app.tasks.kria_runtime import _append_sync_event
+from app.tasks.kria_runtime import _append_sync_event, _model_message
 from tests.kria.test_choice_selection_turns_postgres import CQ, _stored, _submit
+from tests.kria.test_creative_brief import _ASK, _MANIFEST
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
 from tests.kria.test_steer_now_postgres import (
     PRIOR_BRIEF,
     _runtime_enabled,  # noqa: F401 - the autouse runtime switches
     _send,
+    _user_message,
     _what_the_brief_reader_sees,
 )
 
 TYPED = "Make a video of my trip"
 LATER = "Make it shorter"
 STORY_WORDS = "Christmas market with Deniz"
+MEDIA_ID = "asset-salzburg-1"
 
 
 STORY_Q = {
@@ -200,3 +211,78 @@ async def test_row_answers_are_stored_only_for_the_rows_asked() -> None:
             user_id, thread_id, {**_rows(CQ, {"p1": STORY_WORDS}), "option_key": "group_first"}
         )
     assert plain.value.code == "choice_selection_invalid"
+
+
+async def _answer_story(user_id: uuid.UUID, thread_id: uuid.UUID) -> str:
+    """The app sends her row as the card does: her words as the bubble, the rows as the answer."""
+    rows = {**STORY_Q, "rows": [{**STORY_Q["rows"][0], "media_ids": [MEDIA_ID]}]}
+    _asked(thread_id, rows)
+    with sync_session() as db:
+        revision = db.get(CreationThread, thread_id).revision
+    engine = create_async_engine(settings.asyncpg_database_url, poolclass=NullPool)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            accepted, _ = await submit_turn(
+                db,
+                thread_id=thread_id,
+                creator_id=user_id,
+                body=SubmitTurnBody(
+                    message=f"Part 1: {STORY_WORDS}",
+                    client_event_id=f"story-{uuid.uuid4().hex}",
+                    expected_thread_revision=revision,
+                    choice_selection=_rows(rows, {"p1": STORY_WORDS}),
+                ),
+            )
+    finally:
+        await engine.dispose()
+    return accepted.turn_id
+
+
+@pytest.mark.asyncio
+async def test_on_the_answer_turn_her_words_are_facts_not_the_message(monkeypatch) -> None:  # noqa: ANN001
+    """F6: the turn her answer starts gives the Main Creator her words only on the part's media."""
+    user_id, thread_id, _ = _seed_runtime_project()
+    await _send(user_id, thread_id, TYPED)
+    turn_id = await _answer_story(user_id, thread_id)
+    with sync_session() as db:
+        item_id = db.get(CreationThread, thread_id).active_plan_item_id
+    source = _user_message(thread_id, turn_id)
+    message = _model_message(source)  # what the worker hands the planner
+    monkeypatch.setattr(settings, "kria_creative_brief_enabled", True)
+    monkeypatch.setattr(settings, "kria_creative_brief_user_ids", [])
+    manifest = _MANIFEST.model_copy(update={"item_id": str(item_id)})
+    media = [{"media_id": MEDIA_ID, "kind": "photo", "facts": []}]
+    monkeypatch.setattr(
+        planner, "resolve_item_creator_context", AsyncMock(return_value=(manifest, media))
+    )
+    monkeypatch.setattr(planner, "load_latest_brief", AsyncMock(return_value=PRIOR_BRIEF))
+    given = []
+
+    async def _creator(inputs, **_kw):  # noqa: ANN001, ANN202
+        given.append(inputs.agent_input)
+        return SimpleNamespace(action=AskUser(**_ASK), brief_updates=[])
+
+    async def _extractor(_inputs, **_kw):  # noqa: ANN001, ANN202
+        return BriefExtractionOutput(brief_updates=[])
+
+    monkeypatch.setattr(planner, "_call_main_creator", _creator)
+    monkeypatch.setattr(planner, "_call_brief_extractor", _extractor)
+    token = planner.answering_through_sequence.set(source.sequence)
+    engine = create_async_engine(settings.asyncpg_database_url, poolclass=NullPool)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            await planner.plan_live_turn(
+                db, thread_id=thread_id, item_id=item_id, creator_id=user_id, user_message=message
+            )
+    finally:
+        planner.answering_through_sequence.reset(token)
+        await engine.dispose()
+
+    assert given, "the Main Creator never ran"
+    agent_input = given[-1]
+    assert STORY_WORDS not in agent_input.user_message
+    assert all(STORY_WORDS not in str(row.get("content")) for row in agent_input.conversation)
+    assert STORY_WORDS not in str(agent_input.creator_request or "")
+    facts = next(row for row in agent_input.media_context if row["media_id"] == MEDIA_ID)["facts"]
+    assert {"kind": "creator", "value": STORY_WORDS, "provenance": "creator"} in facts
+    assert any(TYPED in str(row.get("content")) for row in agent_input.conversation)
