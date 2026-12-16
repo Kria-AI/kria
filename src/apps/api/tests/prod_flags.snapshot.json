@@ -1767,6 +1767,10 @@
       "source": "default",
       "value": true
     },
+    "story_parts_text_enabled": {
+      "source": "default",
+      "value": true
+    },
     "style_agent_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
       "value": true

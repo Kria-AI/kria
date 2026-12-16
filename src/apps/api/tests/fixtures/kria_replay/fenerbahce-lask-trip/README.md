@@ -34,3 +34,14 @@ library ids, coordinates and file names.
 The plan named three parts; the photo taken the next evening is a fourth and plays last. The
 draft selected 14 of the 16 items, so the montage plays 14 and the card over that selection lists
 the same 14 in the same order; the card over everything lists all 16.
+
+## The researched text (KRI-1816 PR 2)
+
+Prod also wrote 8 sourced rows (design B1) from 10 cited match facts and laid them over the whole
+video: goal lines over the Salzburg market photos and the Linz streets before kickoff. The fixture
+keeps those facts (public sources) and rows as `recorded.research`. Checks 8 to 14 run the real
+pre-approval research step (`research_preview.prepare`) over the worker's plan, with the search
+replaying those facts and a stub writer. With the story parts, the writer is offered only the
+three windows over the stadium and the next evening's photo; the market and the city walk stay
+bare, and the hook over the market names the occasion. The recorded rows fail the same test
+(negative control).

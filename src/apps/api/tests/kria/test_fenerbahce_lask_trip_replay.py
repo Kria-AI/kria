@@ -23,6 +23,13 @@ CHECKS = (
     "switch_off_replays_prod",
     "creator_order_wins",
     "checker_rejects_prod_order",
+    "facts_follow_the_parts",
+    "hook_names_the_occasion",
+    "writer_cannot_reach_pre_match",
+    "layers_told_the_parts",
+    "legacy_windows_follow_the_parts",
+    "nothing_narrows_without_a_split",
+    "checker_rejects_prod_rows",
 )
 
 

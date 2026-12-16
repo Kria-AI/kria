@@ -1760,6 +1760,39 @@ id (`asset-` for a Visual); a photo placed on top is a card over the video, not 
 everything, 14 over the draft's selection, same order as the montage), nothing pinned, the switch
 off reproducing the recorded prod plan, and the creator's order winning.
 
+### Researched text follows the parts (`STORY_PARTS_TEXT_ENABLED`, KRI-1816 PR 2)
+
+The same thread's researched match facts were laid evenly over the whole video, goal lines over
+the morning market: B1 ("a line on every window") was offered a window on every clip.
+`researched_text.with_story_parts(snapshot, plan.story_parts, topic)` tags the research
+snapshot with the parts its slots play in, each `topic_relevant` when a content word of the
+research topic (less its framing words) is in what the part's slots show (`seen` text and
+visible text). The place never decides: "Linz" named the city walk and the stadium. Only a topic
+that splits the parts narrows anything; one part, none on the topic or all on it leaves the
+snapshot as it was.
+
+Over a tagged snapshot, `design_windows` and `research_windows` offer only windows whose every
+clip is in a part on the topic, each tagged `part: {part_id, place, theme, creator_label,
+topic_relevant}`. A design window never joins a clip on the topic to one off it, and the row
+budget never joins two runs across one off it. Every reader of "every window" (the B1 prompt,
+`designed_operations`' missing list, the correction round, `uncovered_design_windows`,
+`max_captions`) reads the offered set, so the other parts stay bare without being counted. With
+nothing left to offer, the windows are those before the parts. The hook keeps the opening (the
+video's title); tagged off the topic, it is told to name the occasion, and a score in it is sent
+back once (a second such hook still renders, as before). The reviewer prompt is unchanged (a
+rejection on the last round would fail the research). The prompts drop "use early fan footage for setting" and add the part guidance only on
+a tagged snapshot; untagged, every research prompt is byte-identical. Slots handed to the layers
+writer carry their part, and its default window is the slots on the topic.
+
+Callers: `research_preview.prepare` (before approval) and `compose_creation_text(story_parts=...)`
+from the render's `compose(candidate)` (unapproved research only; approved rows replay through
+`pinned_research_operations`, untouched). Follow-up chat research has no parts.
+
+**Known gaps.** Parts exist only where the plan ordered by them: a dragged order, a contract pin
+or an editorial plan leaves none, so text there is spread as before. The other parts are left
+bare, not captioned: a sourced row needs cited facts, and the place label is in the phone's
+locale. No live writer run has been measured on a tagged snapshot.
+
 ## Overlay generation on the thread (`overlay_set` events, KRI-1646)
 
 Generated overlays are asked for, answered and made in the chat, and a relaunch resumes with no second
