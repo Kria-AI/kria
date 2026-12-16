@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.230.0] - 2026-12-16
+
+### Changed
+- feat(kria): ask once what happened in each part of the day, and know today's date (KRI-1816) (#2775) <!-- release-pr: 2775 -->
+
 ## [0.91.229.0] - 2026-12-16
 
 ### Changed
