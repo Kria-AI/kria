@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.227.0] - 2026-12-16
+
+### Changed
+- feat(kria): researched text follows the story part it sits over (KRI-1816) (#2774) <!-- release-pr: 2774 -->
+
 ## [0.91.226.0] - 2026-12-16
 
 ### Changed
