@@ -400,6 +400,25 @@ final class ChatTimelineTests: XCTestCase {
         XCTAssertEqual(rows(Step(events: [first, queued, reply, next])).map(\.id), ["u1", "r1", "m2", "r2"], "a relaunch keeps the live order")
     }
 
+    /// The server picks a waiting message up without writing an event. It shows once a newer message waits behind
+    /// it (the one queue slot is free again), before its own turn has said anything, and must not move when it does.
+    func testSilentlyPickedUpMessageJoinsWhenTheNextOneWaits() {
+        let first = turnEvent("u1", 1, "t1", "user_message", "Make a video", role: "user")
+        let second = turnEvent("m2", 2, "t2", "user_message", "Make it blue", role: "user",
+                               extra: ["turn_status": .string("queued"), "queued_behind_turn_id": .string("t1")])
+        let reply = turnEvent("r1", 3, "t1", "assistant_response", "Here is the first idea")
+        let third = turnEvent("m3", 4, "t3", "user_message", "And shorter", role: "user",
+                              extra: ["turn_status": .string("queued"), "queued_behind_turn_id": .string("t2")])
+        let answer = turnEvent("r2", 5, "t2", "assistant_response", "Blue it is")
+        let steps = [
+            Step(events: [first, second, reply]),
+            Step(events: [first, second, reply, third]),
+            Step(events: [first, second, reply, third, answer]),
+        ]
+        let shown = assertAppendOnly(steps)
+        XCTAssertEqual(shown.last, ["u1", "r1", "m2", "r2"])
+    }
+
     /// Bug 2 and a second render: each turn keeps its own card where it first showed, the job status running ahead
     /// of the events never moves it onto an earlier turn, and the first video stays in the history.
     func testEachTurnKeepsItsCardAndTheFirstVideoStaysInHistory() {
