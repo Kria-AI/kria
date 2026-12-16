@@ -10414,8 +10414,18 @@
     },
     "Change your prompt to make a new image." : {
       "localizations" : {
-        "de" : { "stringUnit" : { "state" : "translated", "value" : "Ändere deinen Prompt, um ein neues Bild zu erstellen." } },
-        "tr" : { "stringUnit" : { "state" : "translated", "value" : "Yeni bir görsel oluşturmak için istemini değiştir." } }
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ändere deinen Prompt, um ein neues Bild zu erstellen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni bir görsel oluşturmak için istemini değiştir."
+          }
+        }
       }
     },
     "Change" : {
@@ -56147,6 +56157,198 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "✦"
+          }
+        }
+      }
+    },
+    "fal keeps no request history and deletes files within an hour. Alibaba and ElevenLabs apply their own retention, which Kria does not control." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "fal speichert keinen Anfrageverlauf und löscht Dateien innerhalb einer Stunde. Alibaba und ElevenLabs wenden ihre eigenen Aufbewahrungsregeln an, auf die Kria keinen Einfluss hat."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "fal istek geçmişi tutmaz ve dosyaları bir saat içinde siler. Alibaba ve ElevenLabs kendi saklama kurallarını uygular; Kria bunları kontrol edemez."
+          }
+        }
+      }
+    },
+    "Generated clips and music" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Generierte Clips und Musik"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Üretilen klipler ve müzik"
+          }
+        }
+      }
+    },
+    "Generated clips are labelled as AI-made. You approve each one before it is made." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Generierte Clips sind als KI-erstellt gekennzeichnet. Du gibst jeden Clip frei, bevor er erstellt wird."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Üretilen klipler yapay zekâ ürünü olarak etiketlenir. Her klibi yapılmadan önce sen onaylarsın."
+          }
+        }
+      }
+    },
+    "I agree to share this with these providers" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ich bin einverstanden, dass dies mit diesen Anbietern geteilt wird"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bunun bu sağlayıcılarla paylaşılmasını kabul ediyorum"
+          }
+        }
+      }
+    },
+    "Kria sends part of your request to these providers." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria sendet einen Teil deiner Anfrage an diese Anbieter."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria, isteğinin bir kısmını bu sağlayıcılara gönderir."
+          }
+        }
+      }
+    },
+    "Receives the music prompt only." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Erhält nur den Musik-Prompt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yalnızca müzik istemini alır."
+          }
+        }
+      }
+    },
+    "Receives the same prompt and frames, forwarded by fal." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Erhält denselben Prompt und dieselben Bilder, weitergeleitet von fal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Aynı istemi ve kareleri alır; bunları fal iletir."
+          }
+        }
+      }
+    },
+    "Receives the text prompt and up to two still frames you approve for a clip, or a music prompt. It does not receive your whole project or your voice." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Erhält den Text-Prompt und bis zu zwei Standbilder, die du für einen Clip freigibst, oder einen Musik-Prompt. Dein ganzes Projekt und deine Stimme erhält fal nicht."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bir klip için metin istemini ve onayladığın en fazla iki durağan kareyi ya da bir müzik istemini alır. Tüm projeni ve sesini almaz."
+          }
+        }
+      }
+    },
+    "This version of Kria can’t record your choice. Update Kria to continue." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Version von Kria kann deine Auswahl nicht speichern. Aktualisiere Kria, um fortzufahren."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria’nın bu sürümü seçimini kaydedemiyor. Devam etmek için Kria’yı güncelle."
+          }
+        }
+      }
+    },
+    "Your choice wasn’t saved. Check your connection and try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Auswahl wurde nicht gespeichert. Prüfe deine Verbindung und versuche es erneut."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Seçimin kaydedilemedi. Bağlantını kontrol edip tekrar dene."
+          }
+        }
+      }
+    },
+    "Alibaba (Happy Wan video model)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Alibaba (Videomodell Happy Wan)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Alibaba (Happy Wan video modeli)"
+          }
+        }
+      }
+    },
+    "fal (US)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "fal (USA)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "fal (ABD)"
           }
         }
       }

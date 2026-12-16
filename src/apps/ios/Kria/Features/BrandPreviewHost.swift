@@ -23,6 +23,8 @@ struct BrandPreviewHost: View {
                     code: "provider_link_required"
                 ))))
             case "consent": AIConsentView(accept: {}, decline: {})
+            case "generated-consent": GeneratedMediaConsentView(agree: {}, notNow: {})
+            case "generated-consent-offline": GeneratedMediaConsentView(notice: .couldNotSave, agree: {}, notNow: {})
             case "account": NavigationStack { AccountView() }
             case "loading": KriaDesignGallery(page: .loading)
             case "ai-chips": KriaDesignGallery(page: .aiChips)

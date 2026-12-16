@@ -74,11 +74,21 @@ enum ProfileFetchState: Equatable, Sendable {
     private let defaults: UserDefaults
     private var sessionExpiredSubscription: AnyCancellable?
     private var projectDeletedSubscription: AnyCancellable?
+    private let consentClient: any GeneratedMediaConsentClient
+    private let consentPresenter: any GeneratedMediaConsentPresenting
+    /// KRI-1837: the server-recorded notice before a generated clip. Built on first use because its owner
+    /// check reads this store; nothing in it outlives an account change.
+    private(set) lazy var generatedMediaConsent = GeneratedMediaConsentGate(
+        client: consentClient, owner: { [weak self] in self?.localStorageIdentity }, presenter: consentPresenter)
     init(tokenStore: TokenStore = KeychainTokenStore(), api: (any KriaAPIClient)? = nil, defaults: UserDefaults = .standard,
-         prewarmer: SourcePrewarmer = .shared) {
+         prewarmer: SourcePrewarmer = .shared, consentClient: (any GeneratedMediaConsentClient)? = nil,
+         consentPresenter: (any GeneratedMediaConsentPresenting)? = nil) {
         self.prewarmer = prewarmer
         self.tokenStore = tokenStore
-        self.api = api ?? KriaAPI(tokenStore: tokenStore)
+        let resolvedAPI = api ?? KriaAPI(tokenStore: tokenStore)
+        self.api = resolvedAPI
+        self.consentClient = consentClient ?? resolvedAPI
+        self.consentPresenter = consentPresenter ?? GeneratedMediaConsentSheetPresenter()
         self.defaults = defaults
         let session = try? tokenStore.read()
         isSignedIn = !defaults.bool(forKey: Self.invalidatedSessionKey) && session != nil
@@ -111,7 +121,11 @@ enum ProfileFetchState: Equatable, Sendable {
         defaults.set(true, forKey: Self.aiConsentKey(for: session))
         hasAIConsent = true
     }
+    /// The one entry point for every generated clip (KRI-1822 calls it): true only once the server holds the
+    /// creator's consent to the generated-media notice. Declining never signs anyone out.
+    func requireGeneratedMediaConsent() async -> Bool { await generatedMediaConsent.require() }
     func signIn(with session: MobileSession, displayName: String?) throws {
+        generatedMediaConsent.accountChanged()
         try tokenStore.write(session)
         lastKnownLocalIdentity = nil
         defaults.set(false, forKey: Self.invalidatedSessionKey)
@@ -131,6 +145,7 @@ enum ProfileFetchState: Equatable, Sendable {
         }
         Task.detached { SlidePostImageCache.library.removeAll() }
         Task.detached { await TimelinePosterCache.shared.removeAll() }
+        generatedMediaConsent.accountChanged()
         // Persist the logical logout before touching Keychain. If secure-item
         // deletion fails, a process restart must not resurrect that session.
         defaults.set(true, forKey: Self.invalidatedSessionKey)
@@ -146,6 +161,7 @@ enum ProfileFetchState: Equatable, Sendable {
         }
     }
     private func expireSession() {
+        generatedMediaConsent.accountChanged()
         prewarmer.cancelAll()
         defaults.set(true, forKey: Self.invalidatedSessionKey)
         try? tokenStore.delete()
