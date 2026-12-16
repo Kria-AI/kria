@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.225.0] - 2026-12-16
+
+### Changed
+- docs(legal): align Kria Terms with Claude edit-chat disclosure (#2417) <!-- release-pr: 2417 -->
+
 ## [0.91.224.0] - 2026-12-16
 
 ### Changed
