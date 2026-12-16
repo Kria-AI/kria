@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.223.0] - 2026-12-16
+
+### Fixed
+- fix(ios): tiles tappable the moment their preview appears; moments card keeps its choices after a refusal (KRI-1814, KRI-1813) (#2760) <!-- release-pr: 2760 -->
+
 ## [0.91.222.0] - 2026-12-16
 
 ### Changed
