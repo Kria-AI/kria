@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.222.0] - 2026-12-16
+
+### Changed
+- docs(ops): recover a stalled Beat without a deploy, and rehearse it with the iPhone export recovery (KRI-1801) (#2759) <!-- release-pr: 2759 -->
+
 ## [0.91.221.0] - 2026-12-16
 
 ### Changed
