@@ -165,6 +165,7 @@ from app.kria.reply_language import (
     say,
 )
 from app.kria.select_asks import ONLY_KIND_FACT, only_video_ask, selection_author
+from app.kria.story_context_ask import is_story_answer
 from app.kria.strategy_policy import (
     RefusedStrategy,
     check_strategy_for_runtime_v2,
@@ -3817,6 +3818,7 @@ async def _unrecorded_creator_lines(
         if str(row.content).strip()
         and not is_duplicate_answer(getattr(row, "payload", None))
         and not is_removed(getattr(row, "payload", None), removed)
+        and not is_story_answer(getattr(row, "payload", None))
     ]
     # Same rule as `_full_creator_request`: the newest line is the current message.
     if rows and str(rows[-1].content).strip() == user_message.strip():
@@ -3867,7 +3869,12 @@ async def _steered_away_lines(db: AsyncSession, *, thread_id: uuid.UUID) -> list
             continue
         if sequence == through:
             current = turn_id
-        if turn_id and isinstance(content, str) and not is_duplicate_answer(payload):
+        if (
+            turn_id
+            and isinstance(content, str)
+            and not is_duplicate_answer(payload)
+            and not is_story_answer(payload)
+        ):
             messages[turn_id] = (sequence, content)
     if not current:
         return []

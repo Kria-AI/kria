@@ -333,6 +333,13 @@ def clean_label(value: object) -> str:
     return " ".join(value.split())[:LABEL_CHARS].strip()
 
 
+def is_story_answer(payload: object) -> bool:
+    """Her words for the story question's rows: context the plan reads from the answer, never a
+    request for the brief reader to re-read on a later turn."""
+    selection = payload.get("choice_selection") if isinstance(payload, Mapping) else None
+    return isinstance(selection, Mapping) and bool(selection.get("rows"))
+
+
 def creator_labels(answers: Iterable[Any]) -> dict[str, str]:
     """media id -> her words for its part, from ``choice_answers`` rows (a strategy's or a
     turn's)."""

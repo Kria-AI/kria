@@ -1833,7 +1833,10 @@ p1_media: "id id"}`), so a re-plan keeps it and the binding carries it to the wo
 never a brief request (`answers_intro_look_card`). Her words reach the Main Creator as `creator`
 facts on each part's media, and the montage plan as `StoryPart.creator_label`
 (`story_parts.label_parts`, matched by media id because the played selection is re-segmented).
-They are never put on the clips' facts, so a place label stays the place.
+They are never put on the clips' facts, so a place label stays the place. Her answer message is
+never re-read as a request on a later turn either: the KRI-814 read of earlier lines and Steer
+now's stopped messages skip it (`is_story_answer`;
+`tests/kria/test_story_answer_not_a_request_postgres.py`).
 
 **Replay.** The same fixture: asked once on the thin request with three rows, not asked when her
 words name the parts or for a build without the card, and the answer changes nothing the plan

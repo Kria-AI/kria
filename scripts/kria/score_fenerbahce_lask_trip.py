@@ -91,7 +91,9 @@ text look instead (her request and "December 9 2026", from a build that names ``
    stray next-day photo is left out), and never again: not on the answer turn, not on the turn
    after, not by the approval backstop, and not after a "you decide".
 16. story_question_needs_a_thin_request: not asked when her words name the parts, nor of a build
-   without the card; naming one part leaves only the others as rows.
+   without the card; naming one part leaves only the others as rows. Not asked after a draft, for
+   a talking video, over one part, with a per-clip text literal, at minimum protocol 999, or with
+   STORY_PARTS_ORDER_ENABLED off.
 17. story_answer_is_context: her answer records as a valid ``choice_answers`` row, adds nothing
    to the brief (its tap is never read as a request), puts ``creator`` facts on each part's
    media for the Main Creator, and names the worker's parts (``StoryPart.creator_label``), the
@@ -480,12 +482,20 @@ def _asked(question: dict) -> tuple[str, dict]:
     return ("assistant", {"choice_question": question, EVENT_TYPE_KEY: "assistant_response"})
 
 
-def _gate(fixture: dict, brief: Any, events: list, request: str) -> Any:
+def _gate(
+    fixture: dict,
+    brief: Any,
+    events: list,
+    request: str,
+    *,
+    strategy: dict | None = None,
+    snapshot: dict | None = None,
+) -> Any:
     """The choice gate's pass for one turn, with the capability the planner builds."""
     from app.kria.story_context_ask import capability_fields
     from app.services.choice_questions import ChoiceCapability, answered_brief, resolve_choices
 
-    snapshot = _snapshot(fixture)
+    snapshot = snapshot or _snapshot(fixture)
     protocol = next(
         (p.get("client_protocol") for role, p in reversed(events) if role == "user"), None
     )
@@ -496,7 +506,7 @@ def _gate(fixture: dict, brief: Any, events: list, request: str) -> Any:
         thread_id="thread",
         **capability_fields(events, snapshot, facts_on=True),
     )
-    strategy = fixture["creator_strategy"]
+    strategy = strategy or fixture["creator_strategy"]
     return resolve_choices(strategy, answered_brief(brief, strategy), snapshot, events, capability)
 
 
@@ -514,6 +524,7 @@ def _kind(resolution: Any) -> str | None:
 
 def _story_checks(fixture: dict, monkeypatch: Any) -> list[dict]:
     from app.agents._schemas.creator_agent import ChoiceAnswer
+    from app.config import settings
     from app.kria.brief import CreativeBrief
     from app.kria.story_context_ask import (
         creator_labels,
@@ -522,6 +533,7 @@ def _story_checks(fixture: dict, monkeypatch: Any) -> list[dict]:
     )
     from app.services.choice_questions import (
         CONFLICT_STORY_CONTEXT,
+        EVENT_TYPE_KEY,
         ChoiceCapability,
         answered_brief,
         answers_intro_look_card,
@@ -625,6 +637,59 @@ def _story_checks(fixture: dict, monkeypatch: Any) -> list[dict]:
         if _kind(one) == CONFLICT_STORY_CONTEXT
         else []
     )
+    thin = [_user(REQUEST, **card)]
+    after_draft = _gate(
+        fixture, brief, [*thin, ("assistant", {EVENT_TYPE_KEY: "draft_applied"})], REQUEST
+    )
+    talking = _gate(
+        fixture,
+        brief,
+        thin,
+        REQUEST,
+        strategy={**fixture["creator_strategy"], "edit_format": "talking_head"},
+    )
+    salzburg_only = {
+        **_snapshot(fixture),
+        "clip_assignments": [],
+        "visuals": [
+            v
+            for v in fixture["visuals"]
+            if any(short in v["media_id"] for short in ANSWER_PARTS[0][1])
+        ],
+    }
+    one_part = _gate(fixture, brief, thin, REQUEST, snapshot=salzburg_only)
+    per_clip = CreativeBrief.model_validate(
+        {
+            **raw,
+            "requirements": [
+                *raw["requirements"],
+                {
+                    "id": "r98",
+                    "kind": "text",
+                    "facts": {},
+                    "scope": "per_clip",
+                    "status": "open",
+                    "literal": "Day one",
+                    "description": "Write Day one on each clip",
+                },
+            ],
+        }
+    )
+    with_literal = _gate(fixture, per_clip, thin, REQUEST)
+    with monkeypatch.context() as switch:
+        switch.setattr(settings, "story_context_min_client_protocol", 999)
+        killed = _gate(fixture, brief, thin, REQUEST)
+    with monkeypatch.context() as switch:
+        switch.setattr(settings, "story_parts_order_enabled", False)
+        parts_off = _gate(fixture, brief, thin, REQUEST)
+    silent = {
+        "after_draft": _kind(after_draft),
+        "talking": _kind(talking),
+        "one_part": _kind(one_part),
+        "per_clip_literal": _kind(with_literal),
+        "min_protocol_999": _kind(killed),
+        "story_parts_order_off": _kind(parts_off),
+    }
     why = None
     if _kind(named) == CONFLICT_STORY_CONTEXT:
         why = "asked though her words name every part"
@@ -632,6 +697,8 @@ def _story_checks(fixture: dict, monkeypatch: Any) -> list[dict]:
         why = "asked of a build without the card"
     elif not one_rows or "Altstadt, Salzburgo" in one_rows:
         why = f"naming Salzburg left the rows {one_rows}"
+    elif asked := [name for name, kind in silent.items() if kind == CONFLICT_STORY_CONTEXT]:
+        why = f"asked where it must not: {asked}"
     checks.append(
         _check(
             "story_question_needs_a_thin_request",
@@ -641,6 +708,7 @@ def _story_checks(fixture: dict, monkeypatch: Any) -> list[dict]:
                 "old_build": _kind(old_build),
                 "no_feature": _kind(no_card),
                 "one_named_rows": one_rows,
+                **silent,
             },
         )
     )
