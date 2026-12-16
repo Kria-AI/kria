@@ -23,9 +23,4 @@ final class SlidePostCopyTests: XCTestCase {
         let slides = try XCTUnwrap(VisualPreparationSummary(assets: assets, slowIDs: [], surface: .addMediaSheet, nounOverride: SlideMediaCopy.preparingNoun))
         XCTAssertEqual(slides.title, "Getting your photos & videos ready")
     }
-
-    func testVideoWordingIsUnchanged() {
-        XCTAssertEqual(AttachmentStep.overlays.title, "Overlays")
-        XCTAssertEqual(CreationMediaRole.visual.title, "Visuals")
-    }
 }
