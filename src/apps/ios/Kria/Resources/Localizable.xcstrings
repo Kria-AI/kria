@@ -56320,6 +56320,38 @@
           }
         }
       }
+    },
+    "Alibaba (Happy Wan video model)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Alibaba (Videomodell Happy Wan)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Alibaba (Happy Wan video modeli)"
+          }
+        }
+      }
+    },
+    "fal (US)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "fal (USA)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "fal (ABD)"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

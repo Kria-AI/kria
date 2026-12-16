@@ -30,8 +30,22 @@ struct GeneratedMediaConsentUITestHost: View {
         }
         .padding(24)
         .sheet(isPresented: $showsNested) {
-            Button(String("Make a clip here")) { Task { await make() } }
-                .accessibilityIdentifier("consent-fixture-nested-make")
+            VStack(spacing: 16) {
+                Button(String("Make a clip here")) { Task { await make() } }
+                    .accessibilityIdentifier("consent-fixture-nested-make")
+                Button(String("Make a clip, then close this")) {
+                    Task {
+                        async let answered: Void = make()
+                        try? await Task.sleep(for: .seconds(6))
+                        // SwiftUI cannot close a sheet that has a UIKit sheet on top; UIKit can, and takes both down.
+                        var chain = [UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }.first].compactMap { $0 }
+                        while let next = chain.last?.presentedViewController { chain.append(next) }
+                        if chain.count >= 3 { chain[chain.count - 2].presentingViewController?.dismiss(animated: true) }
+                        await answered
+                        showsNested = false
+                    }
+                }.accessibilityIdentifier("consent-fixture-nested-make-close")
+            }
         }
     }
 

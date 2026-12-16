@@ -29,9 +29,9 @@ struct GeneratedMediaConsentView: View {
                     .foregroundStyle(KriaColor.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 16) {
-                    provider(verbatim: "fal (US)",
+                    provider("fal (US)",
                              "Receives the text prompt and up to two still frames you approve for a clip, or a music prompt. It does not receive your whole project or your voice.")
-                    provider(verbatim: "Alibaba (Happy Wan video model)",
+                    provider("Alibaba (Happy Wan video model)",
                              "Receives the same prompt and frames, forwarded by fal.")
                     provider(verbatim: "ElevenLabs",
                              "Receives the music prompt only.")
@@ -79,6 +79,8 @@ struct GeneratedMediaConsentView: View {
                 .padding(.vertical, 8)
                 .padding(.horizontal, 16)
                 .background(KriaColor.softZinc, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(Rectangle())
+                .onTapGesture { consent.toggle() }
                 .accessibilityIdentifier("generated-media-consent-toggle")
             if let notice {
                 Text(notice == .outOfDate
@@ -100,8 +102,16 @@ struct GeneratedMediaConsentView: View {
     }
 
     private func provider(verbatim name: String, _ detail: LocalizedStringKey) -> some View {
+        provider(Text(verbatim: name), detail)
+    }
+
+    private func provider(_ name: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
+        provider(Text(name), detail)
+    }
+
+    private func provider(_ name: Text, _ detail: LocalizedStringKey) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: name)
+            name
                 .font(KriaFont.body(15).weight(.semibold))
                 .foregroundStyle(KriaColor.ink)
             Text(detail)
@@ -140,7 +150,8 @@ struct GeneratedMediaConsentHost: View {
             for _ in 0..<30 {
                 guard !Task.isCancelled, let self, let gate else { return }
                 if let top = Self.settledTopController() {
-                    let hosting = UIHostingController(rootView: GeneratedMediaConsentHost(gate: gate))
+                    let hosting = ConsentHostingController(rootView: GeneratedMediaConsentHost(gate: gate))
+                    hosting.onGone = { [weak gate] in gate?.notNow() }
                     hosting.modalPresentationStyle = .pageSheet
                     hosting.overrideUserInterfaceStyle = .light
                     hosting.presentationController?.delegate = self
@@ -158,6 +169,7 @@ struct GeneratedMediaConsentHost: View {
     func dismiss() {
         attempt?.cancel()
         attempt = nil
+        (controller as? ConsentHostingController)?.onGone = nil
         controller?.dismiss(animated: true)
         controller = nil
     }
@@ -175,5 +187,19 @@ struct GeneratedMediaConsentHost: View {
         while let next = top?.presentedViewController { top = next }
         guard let top, !top.isBeingPresented, !top.isBeingDismissed else { return nil }
         return top
+    }
+}
+
+/// UIKit also takes this sheet down when the sheet or screen under it closes, and then reports nothing to the
+/// presentation delegate. Without this the waiting caller would never be answered.
+private final class ConsentHostingController: UIHostingController<GeneratedMediaConsentHost> {
+    var onGone: (() -> Void)?
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.view.window == nil else { return }
+            self.onGone?()
+        }
     }
 }

@@ -150,6 +150,21 @@ import XCTest
         XCTAssertEqual(rig.presenter.dismisses, 1)
     }
 
+    func testSheetClosedByTheSystemAnswersFalseAndTheNextCallAsksAgain() async throws {
+        let rig = try Rig()
+        async let first = rig.auth.requireGeneratedMediaConsent()
+        await rig.untilAsked()
+        rig.presenter.closedFromOutside(rig.auth.generatedMediaConsent)
+        let firstResult = await first
+        XCTAssertFalse(firstResult)
+        async let second = rig.auth.requireGeneratedMediaConsent()
+        await rig.untilAsked(count: 2)
+        await rig.auth.generatedMediaConsent.agree()
+        let secondResult = await second
+        XCTAssertTrue(secondResult)
+        XCTAssertEqual(rig.server.reads, 2)
+    }
+
     func testSignedOutCallerAnswersFalseWithoutTouchingTheNetwork() async throws {
         let rig = try Rig()
         rig.auth.signOut()
@@ -232,6 +247,7 @@ import XCTest
     private(set) var dismisses = 0
     func present(_ gate: GeneratedMediaConsentGate) { presents += 1 }
     func dismiss() { dismisses += 1 }
+    func closedFromOutside(_ gate: GeneratedMediaConsentGate) { gate.notNow() }
 }
 
 private final class FakeConsentServer: GeneratedMediaConsentClient, @unchecked Sendable {

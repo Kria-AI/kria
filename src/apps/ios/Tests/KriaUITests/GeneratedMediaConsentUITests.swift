@@ -26,8 +26,7 @@ import XCTest
         XCTAssertTrue(toggle.waitForExistence(timeout: 20))
         let proceed = app.buttons["generated-media-consent-continue"]
         XCTAssertFalse(proceed.isEnabled, "Agree stays off until the toggle is on")
-        // The row's centre is its label; only the switch at the trailing edge flips it.
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).tap()
+        toggle.tap()
         expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: proceed)
         waitForExpectations(timeout: 5)
         proceed.tap()
@@ -51,6 +50,10 @@ import XCTest
         app.buttons["consent-fixture-make"].tap()
         let decline = app.buttons["generated-media-consent-decline"]
         XCTAssertTrue(decline.waitForExistence(timeout: 10))
+        let proceed = app.buttons["generated-media-consent-continue"]
+        app.switches["generated-media-consent-toggle"].coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).tap()
+        expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: proceed)
+        waitForExpectations(timeout: 5)
         decline.tap()
         waitForResult("blocked", in: app)
         XCTAssertEqual(app.staticTexts["consent-fixture-session"].label, "signed in")
@@ -66,6 +69,20 @@ import XCTest
         make.tap()
         agree(app)
         waitForResult("granted", in: app)
+    }
+
+    func testSheetClosedFromUnderneathAnswersBlockedAndTheNextCallAsksAgain() {
+        let app = launch(mode: "consent-new")
+        app.buttons["consent-fixture-nested"].tap()
+        let make = app.buttons["consent-fixture-nested-make-close"]
+        XCTAssertTrue(make.waitForExistence(timeout: 10))
+        make.tap()
+        XCTAssertTrue(app.switches["generated-media-consent-toggle"].waitForExistence(timeout: 20))
+        waitForResult("blocked", in: app)
+        XCTAssertTrue(app.switches["generated-media-consent-toggle"].waitForNonExistence(timeout: 10))
+        app.buttons["consent-fixture-make"].tap()
+        XCTAssertTrue(app.switches["generated-media-consent-toggle"].waitForExistence(timeout: 20))
+        app.buttons["generated-media-consent-decline"].tap()
     }
 
     func testTwoCallsAtOnceShareOneSheetAndOneSave() {
@@ -117,5 +134,7 @@ import XCTest
         XCTAssertEqual(proceed.label, "Kabul et ve devam et")
         XCTAssertEqual(app.buttons["generated-media-consent-decline"].label, "Şimdi değil")
         XCTAssertTrue(app.staticTexts["Üretilen klipler ve müzik"].exists)
+        agree(app)
+        waitForResult("granted", in: app)
     }
 }
