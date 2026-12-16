@@ -923,12 +923,6 @@ class ResearchReviewAgent(Agent[ResearchReviewInput, ResearchReviewOutput]):
                 if input.context.text_design is not None
                 else ""
             )
-            + (
-                "Windows and the hook carry part, the part of the day they play over: reject a "
-                "play, score or result over a part whose topic_relevant is false. "
-                if input.designed is not None and _parted(input.context.snapshot)
-                else ""
-            )
             + "Return ONE JSON OBJECT for the ENTIRE revision, "
             "NEVER an array. "
             "Use this schema: "
