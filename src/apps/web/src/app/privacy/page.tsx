@@ -104,7 +104,8 @@ export default function PrivacyPage() {
             <div>
               <dt className="text-[11px] uppercase tracking-[0.1em] text-[#a1a1aa]">Where it goes</dt>
               <dd>
-                To Google and OpenAI for media analysis and editing, and to Anthropic for edit chat (§5). We do not sell your data, and we run no analytics or
+                To Google and OpenAI for media analysis and editing, and to Anthropic for edit chat. If you generate a clip or music, to fal, which passes it
+                to Alibaba or ElevenLabs (§5). We do not sell your data, and we run no analytics or
                 advertising trackers of any kind (§10).
               </dd>
             </div>
@@ -226,7 +227,7 @@ export default function PrivacyPage() {
           <p>If you are in the European Economic Area or United Kingdom, we process your data on these legal bases:</p>
           <ul className="list-disc space-y-1.5 pl-4">
             <li><strong>Contract</strong> — processing your uploads, generating your plan, and rendering videos is necessary to provide the Service you asked for.</li>
-            <li><strong>Consent</strong> — connecting a TikTok/Instagram/YouTube account, and analyzing your public TikTok profile, are actions you take affirmatively and can withdraw at any time.</li>
+            <li><strong>Consent</strong> — connecting a TikTok/Instagram/YouTube account, analyzing your public TikTok profile, and generating clips or music with our generation providers (§5) are actions you take affirmatively and can withdraw at any time.</li>
             <li><strong>Legitimate interests</strong> — securing the Service, preventing abuse, and maintaining the minimum operational logs needed to run it.</li>
           </ul>
         </Section>
@@ -263,6 +264,21 @@ export default function PrivacyPage() {
                   <td className="px-3 py-2">Understand edit requests and propose changes</td>
                 </tr>
                 <tr>
+                  <td className="px-3 py-2 font-medium">fal (fal.ai, US)</td>
+                  <td className="px-3 py-2">Your text prompt and up to two still frames you approved for each generated clip, or a text prompt for music</td>
+                  <td className="px-3 py-2">Generating short video and music clips, only when you ask for one</td>
+                </tr>
+                <tr>
+                  <td className="px-3 py-2 font-medium">Alibaba (Happy Wan video model)</td>
+                  <td className="px-3 py-2">The same prompt and still frames, forwarded by fal</td>
+                  <td className="px-3 py-2">Generating video clips. Alibaba applies its own retention, which we do not control</td>
+                </tr>
+                <tr>
+                  <td className="px-3 py-2 font-medium">ElevenLabs</td>
+                  <td className="px-3 py-2">The music prompt only, forwarded by fal</td>
+                  <td className="px-3 py-2">Generating music clips. ElevenLabs applies its own retention, which we do not control</td>
+                </tr>
+                <tr>
                   <td className="px-3 py-2 font-medium">Google Cloud Storage</td>
                   <td className="px-3 py-2">All uploaded media and rendered output</td>
                   <td className="px-3 py-2">File storage</td>
@@ -290,6 +306,15 @@ export default function PrivacyPage() {
               </tbody>
             </table>
           </div>
+          <p>
+            <strong>Generated clips and music.</strong> Kria sends data to fal only when you ask it to generate a
+            clip or music. Before your first generated clip, Kria shows you a separate notice in the app, and you must
+            accept it before anything is sent. The still frames come from your own footage and may show your face or
+            other people. We set fal not to store request history, and to delete generated and uploaded files within
+            an hour. Those settings cover fal&apos;s own copy only. The video and music models are run by their
+            makers, and fal passes your request on to them. Alibaba and ElevenLabs apply their own retention to what
+            they receive, and we do not control it.
+          </p>
           <p>
             We do not use Sentry, Google Analytics, PostHog, or any similar error-tracking or analytics vendor —
             there is none integrated into the Service. A small, currently-disabled feature may in the future send a
@@ -320,10 +345,11 @@ export default function PrivacyPage() {
         {/* ── 7 ─────────────────────────────────────────────────────────── */}
         <Section n="7" title="International Data Transfers">
           <p>
-            Kria&apos;s infrastructure and processors (Fly.io, Vercel, Google, OpenAI, Anthropic, Resend) are US-based. If you
+            Kria&apos;s infrastructure and processors (Fly.io, Vercel, Google, OpenAI, Anthropic, Resend, fal) are US-based. If you
             are located in the EEA, UK, or elsewhere outside the US, your data will be transferred to and processed
             in the United States. Where required, we rely on Standard Contractual Clauses or an equivalent legally
-            recognized transfer mechanism with our processors.
+            recognized transfer mechanism with our processors. Alibaba and ElevenLabs receive generation requests
+            through fal and may process them in other countries. We do not control where.
           </p>
         </Section>
 

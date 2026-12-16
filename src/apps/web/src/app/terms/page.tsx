@@ -99,6 +99,7 @@ export default function TermsPage() {
               Google Gemini and OpenAI process media and related data for video editing. Anthropic (Claude) processes
               edit requests and project context to suggest changes. See §6.
             </li>
+            <li>Generated clips are AI-made. You must label them as AI content where a platform requires it, and we do not guarantee they are unique or that you own them — see §6.</li>
             <li>You&apos;re responsible for having the right to film and post everyone in your footage.</li>
             <li>Kria is free right now. That could change — we&apos;ll give you {CHANGE_NOTICE_DAYS} days&apos; notice first.</li>
             <li>
@@ -229,6 +230,11 @@ export default function TermsPage() {
             Indemnification).
           </p>
           <p>
+            <strong>Generated clips and music.</strong> When you ask Kria to generate a clip, it sends your prompt and
+            up to two still frames from Your Content, or a prompt for music, to the providers named in §6. You confirm
+            you have the right to send those frames, including the consent of anyone who appears in them.
+          </p>
+          <p>
             We do not pre-screen Your Content before you upload it, but we may remove content or suspend accounts
             that we become aware violate §4 or applicable law.
           </p>
@@ -238,7 +244,7 @@ export default function TermsPage() {
         <Section
           n="6"
           title="AI Processing of Your Content"
-          summary="Google Gemini and OpenAI process media and related data. Anthropic (Claude) processes edit requests and project context. We don't train our own models on your content."
+          summary="Google Gemini and OpenAI process media and related data. Anthropic (Claude) processes edit requests and project context. Generated clips and music come from fal, Alibaba and ElevenLabs. We don't train our own models on your content."
         >
           <p>
             To generate transcripts, analysis, and edits, Kria transmits Your Content — including full, unedited
@@ -265,12 +271,32 @@ export default function TermsPage() {
             If enabled, it may send a sample of de-identified system prompts and outputs to Anthropic for internal
             quality evaluation, not to identify you.
           </p>
+          <p>
+            <strong>Generated clips and music.</strong> If you ask Kria to generate a clip or music, we send your
+            prompt and, for video, up to two still frames you approved to fal (US). fal passes your request to the
+            makers of the models, Alibaba (Happy Wan, video) and ElevenLabs (music). They apply
+            their own terms and retention to what they receive. We do not control them. The Privacy Policy lists what
+            each one receives. You see a separate notice and accept it before your first generated clip.
+          </p>
+          <p>
+            <strong>Generated content is AI-made.</strong> Clips and music that Kria generates are produced by AI. You
+            must follow each platform&apos;s rules for labelling AI-generated content, such as the TikTok AI-generated
+            content label, before you post. Adding the label is your responsibility, not Kria&apos;s.
+          </p>
+          <p>
+            <strong>No guarantee of uniqueness or ownership.</strong> Generated output may not be unique, and it may
+            resemble existing works or other people&apos;s output. We do not promise that it is free of third-party
+            similarity or claims. fal assigns no ownership of generated output and gives no
+            intellectual-property warranty, and ElevenLabs makes you responsible for clearing the music you
+            use. Kria does not guarantee that you own generated output beyond what the providers&apos; own terms
+            allow. You use it at your own risk, and §14 applies to any claim about it.
+          </p>
         </Section>
 
         {/* ── 7 ─────────────────────────────────────────────────────────── */}
         <Section n="7" title="Ownership of Rendered Output" summary="The finished videos Kria produces for you are yours to use.">
           <p>
-            Subject to §8 (music licensing) and any pre-existing rights in Your Content, you own the videos Kria
+            Subject to §6 (generated content), §8 (music licensing) and any pre-existing rights in Your Content, you own the videos Kria
             renders for you and may use them however you like, including posting them commercially.
           </p>
           <p>
