@@ -8,7 +8,7 @@
     "key": "A1",
     "label": "Editorial serif",
     "recommended": false,
-    "description": "A serif title, then small capitals over a serif line for each fact.",
+    "description": "A quiet serif title on the left, then a serif heading and a short line on a dark fade.",
     "aliases": [
      "A1"
     ],
@@ -16,29 +16,35 @@
      "media_id": "fixture-clip",
      "media_kind": "video",
      "at_s": 3.2,
-     "time_s": 2.0,
+     "time_s": 0.7,
      "text_layers": [
       {
        "id": "preview-0",
        "start": 0.0,
        "end": 4.0,
-       "anchor_x": 540.0,
-       "anchor_y": 806.4,
+       "anchor_x": 72.0,
+       "anchor_y": 576.0,
        "rotation_degrees": 0.0,
+       "animation_phases": {
+        "entrance": "slide",
+        "exit": "fade",
+        "loop": "none",
+        "speed": 1.0
+       },
        "srgb_blend": true,
        "runs": [
         {
          "text": "The Lisbon tram",
          "font_asset_id": "font-Literata-SemiBold.ttf",
          "font_size": 92.0,
-         "x": 170.80401611328125,
-         "baseline_y": 846.6841796875,
+         "x": 72.0,
+         "baseline_y": 616.2840042114258,
          "letter_spacing": 0.0,
          "shaped": true,
          "fill": {
           "red": 1.0,
-          "green": 1.0,
-          "blue": 1.0,
+          "green": 0.9803921568627451,
+          "blue": 0.9411764705882353,
           "alpha": 1.0
          },
          "stroke": {
@@ -55,228 +61,33 @@
             "red": 0.0,
             "green": 0.0,
             "blue": 0.0,
-            "alpha": 0.5490196078431373
+            "alpha": 0.45098039215686275
            },
-           "sigma": 14.0,
+           "sigma": 12.0,
            "dx": 0.0,
-           "dy": 3.0
+           "dy": 2.0
           }
          ]
         }
        ],
-       "effect": "static"
+       "effect": "none"
       },
       {
        "id": "preview-1",
        "start": 0.0,
        "end": 4.0,
-       "anchor_x": 75.60000000000001,
-       "anchor_y": 1129.58592,
+       "anchor_x": 72.0,
+       "anchor_y": 1244.20032,
        "rotation_degrees": 0.0,
-       "srgb_blend": true,
-       "runs": [
-        {
-         "text": "A FACT'S HEADING",
-         "font_asset_id": "font-Inter-Bold.ttf",
-         "font_size": 32.0,
-         "x": 75.60000000000001,
-         "baseline_y": 1141.58592,
-         "letter_spacing": 4.48,
-         "shaped": true,
-         "fill": {
-          "red": 1.0,
-          "green": 0.9058823529411765,
-          "blue": 0.6274509803921569,
-          "alpha": 1.0
-         },
-         "stroke": {
-          "red": 0.0,
-          "green": 0.0,
-          "blue": 0.0,
-          "alpha": 0.9019607843137255
-         },
-         "stroke_width": 0.0,
-         "blur_layers": [
-          {
-           "alpha_power": 1,
-           "color": {
-            "red": 0.0,
-            "green": 0.0,
-            "blue": 0.0,
-            "alpha": 0.5490196078431373
-           },
-           "sigma": 14.0,
-           "dx": 0.0,
-           "dy": 3.0
-          }
-         ]
-        }
-       ],
-       "effect": "static"
-      },
-      {
-       "id": "preview-2",
-       "start": 0.0,
-       "end": 4.0,
-       "anchor_x": 75.60000000000001,
-       "anchor_y": 1254.5855999999999,
-       "rotation_degrees": 0.0,
-       "srgb_blend": true,
-       "runs": [
-        {
-         "text": "Its detail sits right under it, on",
-         "font_asset_id": "font-Literata-SemiBold.ttf",
-         "font_size": 54.0,
-         "x": 75.60000000000001,
-         "baseline_y": 1235.1437054687499,
-         "letter_spacing": 0.0,
-         "shaped": true,
-         "fill": {
-          "red": 1.0,
-          "green": 1.0,
-          "blue": 1.0,
-          "alpha": 1.0
-         },
-         "stroke": {
-          "red": 0.0,
-          "green": 0.0,
-          "blue": 0.0,
-          "alpha": 0.9019607843137255
-         },
-         "stroke_width": 0.0,
-         "blur_layers": [
-          {
-           "alpha_power": 1,
-           "color": {
-            "red": 0.0,
-            "green": 0.0,
-            "blue": 0.0,
-            "alpha": 0.5490196078431373
-           },
-           "sigma": 14.0,
-           "dx": 0.0,
-           "dy": 3.0
-          }
-         ]
-        },
-        {
-         "text": "one short line",
-         "font_asset_id": "font-Literata-SemiBold.ttf",
-         "font_size": 54.0,
-         "x": 75.60000000000001,
-         "baseline_y": 1321.1437054687499,
-         "letter_spacing": 0.0,
-         "shaped": true,
-         "fill": {
-          "red": 1.0,
-          "green": 1.0,
-          "blue": 1.0,
-          "alpha": 1.0
-         },
-         "stroke": {
-          "red": 0.0,
-          "green": 0.0,
-          "blue": 0.0,
-          "alpha": 0.9019607843137255
-         },
-         "stroke_width": 0.0,
-         "blur_layers": [
-          {
-           "alpha_power": 1,
-           "color": {
-            "red": 0.0,
-            "green": 0.0,
-            "blue": 0.0,
-            "alpha": 0.5490196078431373
-           },
-           "sigma": 14.0,
-           "dx": 0.0,
-           "dy": 3.0
-          }
-         ]
-        }
-       ],
-       "effect": "static"
-      }
-     ],
-     "fonts": {
-      "font-Literata-SemiBold.ttf": "Literata-SemiBold.ttf",
-      "font-Inter-Bold.ttf": "Inter-Bold.ttf"
-     }
-    }
-   },
-   {
-    "key": "A2",
-    "label": "Bold on a soft shade",
-    "recommended": false,
-    "description": "A bold title, then a yellow heading over a small line, on a soft dark fade.",
-    "aliases": [
-     "A2"
-    ],
-    "preview": {
-     "media_id": "fixture-clip",
-     "media_kind": "video",
-     "at_s": 3.2,
-     "time_s": 2.0,
-     "text_layers": [
-      {
-       "id": "preview-0",
-       "start": 0.0,
-       "end": 4.0,
-       "anchor_x": 540.0,
-       "anchor_y": 806.4,
-       "rotation_degrees": 0.0,
-       "srgb_blend": true,
-       "runs": [
-        {
-         "text": "The Lisbon tram",
-         "font_asset_id": "font-SchibstedGrotesk-Bold.ttf",
-         "font_size": 100.0,
-         "x": 145.76171875,
-         "baseline_y": 842.55625,
-         "letter_spacing": 0.0,
-         "shaped": true,
-         "fill": {
-          "red": 1.0,
-          "green": 1.0,
-          "blue": 1.0,
-          "alpha": 1.0
-         },
-         "stroke": {
-          "red": 0.0,
-          "green": 0.0,
-          "blue": 0.0,
-          "alpha": 0.9019607843137255
-         },
-         "stroke_width": 0.0,
-         "blur_layers": [
-          {
-           "alpha_power": 1,
-           "color": {
-            "red": 0.0,
-            "green": 0.0,
-            "blue": 0.0,
-            "alpha": 0.5490196078431373
-           },
-           "sigma": 14.0,
-           "dx": 0.0,
-           "dy": 3.0
-          }
-         ]
-        }
-       ],
-       "effect": "static"
-      },
-      {
-       "id": "preview-1",
-       "start": 0.0,
-       "end": 4.0,
-       "anchor_x": 75.60000000000001,
-       "anchor_y": 1245.2736,
-       "rotation_degrees": 0.0,
+       "animation_phases": {
+        "entrance": "slide",
+        "exit": "fade",
+        "loop": "none",
+        "speed": 1.0
+       },
        "scrim": {
-        "top": 921.5999999999999,
-        "height": 998.4000000000001,
+        "top": 998.4000000000001,
+        "height": 921.5999999999999,
         "stops": [
          {
           "position": 0.0,
@@ -293,7 +104,7 @@
            "red": 0.0,
            "green": 0.0,
            "blue": 0.0,
-           "alpha": 0.6
+           "alpha": 0.55
           }
          },
          {
@@ -302,7 +113,7 @@
            "red": 0.0,
            "green": 0.0,
            "blue": 0.0,
-           "alpha": 0.6
+           "alpha": 0.55
           }
          }
         ]
@@ -311,16 +122,16 @@
        "runs": [
         {
          "text": "A fact's heading",
-         "font_asset_id": "font-SchibstedGrotesk-Bold.ttf",
-         "font_size": 66.0,
-         "x": 75.60000000000001,
-         "baseline_y": 1269.226725,
+         "font_asset_id": "font-Literata-SemiBold.ttf",
+         "font_size": 60.0,
+         "x": 72.0,
+         "baseline_y": 1270.320322746582,
          "letter_spacing": 0.0,
          "shaped": true,
          "fill": {
           "red": 1.0,
-          "green": 0.9058823529411765,
-          "blue": 0.6274509803921569,
+          "green": 0.9803921568627451,
+          "blue": 0.9411764705882353,
           "alpha": 1.0
          },
          "stroke": {
@@ -337,32 +148,251 @@
             "red": 0.0,
             "green": 0.0,
             "blue": 0.0,
-            "alpha": 0.5490196078431373
+            "alpha": 0.45098039215686275
            },
-           "sigma": 14.0,
+           "sigma": 12.0,
            "dx": 0.0,
-           "dy": 3.0
+           "dy": 2.0
           }
          ]
         }
        ],
-       "effect": "static"
+       "effect": "none"
       },
       {
        "id": "preview-2",
        "start": 0.0,
        "end": 4.0,
-       "anchor_x": 75.60000000000001,
-       "anchor_y": 1317.2736,
+       "anchor_x": 72.0,
+       "anchor_y": 1354.70016,
        "rotation_degrees": 0.0,
+       "animation_phases": {
+        "entrance": "slide",
+        "exit": "fade",
+        "loop": "none",
+        "speed": 1.0
+       },
        "srgb_blend": true,
        "runs": [
         {
-         "text": "Its detail sits right under it, on one short line",
+         "text": "Its detail sits right under it,",
          "font_asset_id": "font-Inter-Medium.ttf",
-         "font_size": 36.0,
-         "x": 75.60000000000001,
-         "baseline_y": 1330.6486,
+         "font_size": 40.0,
+         "x": 72.0,
+         "baseline_y": 1339.45016,
+         "letter_spacing": 0.0,
+         "shaped": true,
+         "fill": {
+          "red": 1.0,
+          "green": 0.9803921568627451,
+          "blue": 0.9411764705882353,
+          "alpha": 1.0
+         },
+         "stroke": {
+          "red": 0.0,
+          "green": 0.0,
+          "blue": 0.0,
+          "alpha": 0.9019607843137255
+         },
+         "stroke_width": 0.0,
+         "blur_layers": [
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.45098039215686275
+           },
+           "sigma": 12.0,
+           "dx": 0.0,
+           "dy": 2.0
+          }
+         ]
+        },
+        {
+         "text": "on one short line",
+         "font_asset_id": "font-Inter-Medium.ttf",
+         "font_size": 40.0,
+         "x": 72.0,
+         "baseline_y": 1399.45016,
+         "letter_spacing": 0.0,
+         "shaped": true,
+         "fill": {
+          "red": 1.0,
+          "green": 0.9803921568627451,
+          "blue": 0.9411764705882353,
+          "alpha": 1.0
+         },
+         "stroke": {
+          "red": 0.0,
+          "green": 0.0,
+          "blue": 0.0,
+          "alpha": 0.9019607843137255
+         },
+         "stroke_width": 0.0,
+         "blur_layers": [
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.45098039215686275
+           },
+           "sigma": 12.0,
+           "dx": 0.0,
+           "dy": 2.0
+          }
+         ]
+        }
+       ],
+       "effect": "none"
+      }
+     ],
+     "fonts": {
+      "font-Literata-SemiBold.ttf": "Literata-SemiBold.ttf",
+      "font-Inter-Medium.ttf": "Inter-Medium.ttf"
+     }
+    }
+   },
+   {
+    "key": "A2",
+    "label": "Bold labels",
+    "recommended": false,
+    "description": "A bold title in a black label, then a gold heading and a white line, each in its own box.",
+    "aliases": [
+     "A2",
+     "Bold on a soft shade",
+     "Yumuşak gölgede kalın"
+    ],
+    "preview": {
+     "media_id": "fixture-clip",
+     "media_kind": "video",
+     "at_s": 3.2,
+     "time_s": 0.7,
+     "text_layers": [
+      {
+       "id": "preview-0",
+       "start": 0.0,
+       "end": 4.0,
+       "anchor_x": 540.0,
+       "anchor_y": 768.0,
+       "rotation_degrees": 0.0,
+       "background": {
+        "color": {
+         "red": 0.06666666666666667,
+         "green": 0.06666666666666667,
+         "blue": 0.06666666666666667,
+         "alpha": 0.9
+        },
+        "left": 117.59219360351562,
+        "top": 686.0,
+        "width": 844.8156127929688,
+        "height": 164.0,
+        "radius": 20.0
+       },
+       "runs": [
+        {
+         "text": "The Lisbon tram",
+         "font_asset_id": "font-SchibstedGrotesk-Bold.ttf",
+         "font_size": 104.0,
+         "x": 145.59219360351562,
+         "baseline_y": 805.5625,
+         "letter_spacing": -2.08,
+         "shaped": true,
+         "fill": {
+          "red": 1.0,
+          "green": 1.0,
+          "blue": 1.0,
+          "alpha": 1.0
+         },
+         "stroke": {
+          "red": 0.0,
+          "green": 0.0,
+          "blue": 0.0,
+          "alpha": 0.9019607843137255
+         },
+         "stroke_width": 0.0,
+         "blur_layers": []
+        }
+       ],
+       "effect": "scale-up"
+      },
+      {
+       "id": "preview-1",
+       "start": 0.0,
+       "end": 4.0,
+       "anchor_x": 72.0,
+       "anchor_y": 1148.55936,
+       "rotation_degrees": 0.0,
+       "background": {
+        "color": {
+         "red": 1.0,
+         "green": 0.8470588235294118,
+         "blue": 0.30196078431372547,
+         "alpha": 1.0
+        },
+        "left": 50.0,
+        "top": 1097.05936,
+        "width": 535.28125,
+        "height": 103.0,
+        "radius": 14.0
+       },
+       "runs": [
+        {
+         "text": "A fact's heading",
+         "font_asset_id": "font-SchibstedGrotesk-Bold.ttf",
+         "font_size": 64.0,
+         "x": 72.0,
+         "baseline_y": 1171.55936,
+         "letter_spacing": 0.0,
+         "shaped": true,
+         "fill": {
+          "red": 0.06666666666666667,
+          "green": 0.06666666666666667,
+          "blue": 0.06666666666666667,
+          "alpha": 1.0
+         },
+         "stroke": {
+          "red": 0.0,
+          "green": 0.0,
+          "blue": 0.0,
+          "alpha": 0.9019607843137255
+         },
+         "stroke_width": 0.0,
+         "blur_layers": []
+        }
+       ],
+       "effect": "scale-up"
+      },
+      {
+       "id": "preview-2",
+       "start": 0.0,
+       "end": 4.0,
+       "anchor_x": 72.0,
+       "anchor_y": 1251.55968,
+       "rotation_degrees": 0.0,
+       "background": {
+        "color": {
+         "red": 0.06666666666666667,
+         "green": 0.06666666666666667,
+         "blue": 0.06666666666666667,
+         "alpha": 0.85
+        },
+        "left": 50.0,
+        "top": 1188.05968,
+        "width": 856.9912109375,
+        "height": 127.0,
+        "radius": 14.0
+       },
+       "runs": [
+        {
+         "text": "Its detail sits right under it, on one short",
+         "font_asset_id": "font-Inter-Bold.ttf",
+         "font_size": 42.0,
+         "x": 72.0,
+         "baseline_y": 1240.74718,
          "letter_spacing": 0.0,
          "shaped": true,
          "fill": {
@@ -378,28 +408,38 @@
           "alpha": 0.9019607843137255
          },
          "stroke_width": 0.0,
-         "blur_layers": [
-          {
-           "alpha_power": 1,
-           "color": {
-            "red": 0.0,
-            "green": 0.0,
-            "blue": 0.0,
-            "alpha": 0.5490196078431373
-           },
-           "sigma": 14.0,
-           "dx": 0.0,
-           "dy": 3.0
-          }
-         ]
+         "blur_layers": []
+        },
+        {
+         "text": "line",
+         "font_asset_id": "font-Inter-Bold.ttf",
+         "font_size": 42.0,
+         "x": 72.0,
+         "baseline_y": 1293.74718,
+         "letter_spacing": 0.0,
+         "shaped": true,
+         "fill": {
+          "red": 1.0,
+          "green": 1.0,
+          "blue": 1.0,
+          "alpha": 1.0
+         },
+         "stroke": {
+          "red": 0.0,
+          "green": 0.0,
+          "blue": 0.0,
+          "alpha": 0.9019607843137255
+         },
+         "stroke_width": 0.0,
+         "blur_layers": []
         }
        ],
-       "effect": "static"
+       "effect": "scale-up"
       }
      ],
      "fonts": {
       "font-SchibstedGrotesk-Bold.ttf": "SchibstedGrotesk-Bold.ttf",
-      "font-Inter-Medium.ttf": "Inter-Medium.ttf"
+      "font-Inter-Bold.ttf": "Inter-Bold.ttf"
      }
     }
    },
@@ -407,7 +447,7 @@
     "key": "A3",
     "label": "Centred display serif",
     "recommended": false,
-    "description": "A large serif title and headings, each with a small line under it, centred.",
+    "description": "A large centred serif title, then a big figure and a short line, all in white.",
     "aliases": [
      "A3"
     ],
@@ -415,7 +455,7 @@
      "media_id": "fixture-clip",
      "media_kind": "video",
      "at_s": 3.2,
-     "time_s": 2.0,
+     "time_s": 0.7,
      "text_layers": [
       {
        "id": "preview-0",
@@ -424,14 +464,53 @@
        "anchor_x": 540.0,
        "anchor_y": 806.4,
        "rotation_degrees": 0.0,
+       "animation_phases": {
+        "entrance": "focusPull",
+        "exit": "fade",
+        "loop": "none",
+        "speed": 1.0
+       },
+       "scrim": {
+        "top": 652.8000000000001,
+        "height": 1267.1999999999998,
+        "stops": [
+         {
+          "position": 0.0,
+          "color": {
+           "red": 0.0,
+           "green": 0.0,
+           "blue": 0.0,
+           "alpha": 0.0
+          }
+         },
+         {
+          "position": 0.6,
+          "color": {
+           "red": 0.0,
+           "green": 0.0,
+           "blue": 0.0,
+           "alpha": 0.4
+          }
+         },
+         {
+          "position": 1.0,
+          "color": {
+           "red": 0.0,
+           "green": 0.0,
+           "blue": 0.0,
+           "alpha": 0.4
+          }
+         }
+        ]
+       },
        "srgb_blend": true,
        "runs": [
         {
          "text": "The Lisbon tram",
          "font_asset_id": "font-InstrumentSerif-Regular.ttf",
-         "font_size": 132.0,
-         "x": 173.50201416015625,
-         "baseline_y": 851.5807250976562,
+         "font_size": 140.0,
+         "x": 151.28970336914062,
+         "baseline_y": 854.0000061035156,
          "letter_spacing": 0.0,
          "shaped": true,
          "fill": {
@@ -456,79 +535,70 @@
             "blue": 0.0,
             "alpha": 0.5490196078431373
            },
-           "sigma": 14.0,
+           "sigma": 24.0,
            "dx": 0.0,
-           "dy": 3.0
+           "dy": 0.0
           }
          ]
         }
        ],
-       "effect": "static"
+       "effect": "none"
       },
       {
        "id": "preview-1",
        "start": 0.0,
        "end": 4.0,
        "anchor_x": 540.0,
-       "anchor_y": 1230.77376,
+       "anchor_y": 987.65952,
        "rotation_degrees": 0.0,
-       "srgb_blend": true,
-       "runs": [
-        {
-         "text": "A fact's heading",
-         "font_asset_id": "font-InstrumentSerif-Regular.ttf",
-         "font_size": 88.0,
-         "x": 305.25999450683594,
-         "baseline_y": 1260.8942433984375,
-         "letter_spacing": 0.0,
-         "shaped": true,
-         "fill": {
-          "red": 1.0,
-          "green": 0.9058823529411765,
-          "blue": 0.6274509803921569,
-          "alpha": 1.0
-         },
-         "stroke": {
-          "red": 0.0,
-          "green": 0.0,
-          "blue": 0.0,
-          "alpha": 0.9019607843137255
-         },
-         "stroke_width": 0.0,
-         "blur_layers": [
-          {
-           "alpha_power": 1,
-           "color": {
-            "red": 0.0,
-            "green": 0.0,
-            "blue": 0.0,
-            "alpha": 0.5490196078431373
-           },
-           "sigma": 14.0,
-           "dx": 0.0,
-           "dy": 3.0
+       "animation_phases": {
+        "entrance": "focusPull",
+        "exit": "fade",
+        "loop": "none",
+        "speed": 1.0
+       },
+       "scrim": {
+        "top": 652.8000000000001,
+        "height": 1267.1999999999998,
+        "stops": [
+         {
+          "position": 0.0,
+          "color": {
+           "red": 0.0,
+           "green": 0.0,
+           "blue": 0.0,
+           "alpha": 0.0
           }
-         ]
-        }
-       ],
-       "effect": "static"
-      },
-      {
-       "id": "preview-2",
-       "start": 0.0,
-       "end": 4.0,
-       "anchor_x": 540.0,
-       "anchor_y": 1317.2736,
-       "rotation_degrees": 0.0,
+         },
+         {
+          "position": 0.6,
+          "color": {
+           "red": 0.0,
+           "green": 0.0,
+           "blue": 0.0,
+           "alpha": 0.4
+          }
+         },
+         {
+          "position": 1.0,
+          "color": {
+           "red": 0.0,
+           "green": 0.0,
+           "blue": 0.0,
+           "alpha": 0.4
+          }
+         }
+        ]
+       },
        "srgb_blend": true,
        "runs": [
         {
-         "text": "Its detail sits right under it, on one short line",
-         "font_asset_id": "font-Inter-Medium.ttf",
-         "font_size": 36.0,
-         "x": 145.92446899414062,
-         "baseline_y": 1330.6486,
-         "letter_spacing": 0.72,
+         "text": "A fact's",
+         "font_asset_id": "font-InstrumentSerif-Regular.ttf",
+         "font_size": 128.0,
+         "x": 387.1039733886719,
+         "baseline_y": 948.3795212207032,
+         "letter_spacing": 0.0,
          "shaped": true,
          "fill": {
           "red": 1.0,
@@ -552,14 +622,140 @@
             "blue": 0.0,
             "alpha": 0.5490196078431373
            },
-           "sigma": 14.0,
+           "sigma": 24.0,
            "dx": 0.0,
-           "dy": 3.0
+           "dy": 0.0
+          }
+         ]
+        },
+        {
+         "text": "heading",
+         "font_asset_id": "font-InstrumentSerif-Regular.ttf",
+         "font_size": 128.0,
+         "x": 362.33599853515625,
+         "baseline_y": 1114.3795212207033,
+         "letter_spacing": 0.0,
+         "shaped": true,
+         "fill": {
+          "red": 1.0,
+          "green": 1.0,
+          "blue": 1.0,
+          "alpha": 1.0
+         },
+         "stroke": {
+          "red": 0.0,
+          "green": 0.0,
+          "blue": 0.0,
+          "alpha": 0.9019607843137255
+         },
+         "stroke_width": 0.0,
+         "blur_layers": [
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.5490196078431373
+           },
+           "sigma": 24.0,
+           "dx": 0.0,
+           "dy": 0.0
           }
          ]
         }
        ],
-       "effect": "static"
+       "effect": "none"
+      },
+      {
+       "id": "preview-2",
+       "start": 0.0,
+       "end": 4.0,
+       "anchor_x": 540.0,
+       "anchor_y": 1213.15968,
+       "rotation_degrees": 0.0,
+       "animation_phases": {
+        "entrance": "focusPull",
+        "exit": "fade",
+        "loop": "none",
+        "speed": 1.0
+       },
+       "srgb_blend": true,
+       "runs": [
+        {
+         "text": "Its detail sits right under it, on",
+         "font_asset_id": "font-Inter-Medium.ttf",
+         "font_size": 42.0,
+         "x": 228.79763793945312,
+         "baseline_y": 1202.34718,
+         "letter_spacing": 0.84,
+         "shaped": true,
+         "fill": {
+          "red": 1.0,
+          "green": 1.0,
+          "blue": 1.0,
+          "alpha": 1.0
+         },
+         "stroke": {
+          "red": 0.0,
+          "green": 0.0,
+          "blue": 0.0,
+          "alpha": 0.9019607843137255
+         },
+         "stroke_width": 0.0,
+         "blur_layers": [
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.5490196078431373
+           },
+           "sigma": 24.0,
+           "dx": 0.0,
+           "dy": 0.0
+          }
+         ]
+        },
+        {
+         "text": "one short line",
+         "font_asset_id": "font-Inter-Medium.ttf",
+         "font_size": 42.0,
+         "x": 397.4661865234375,
+         "baseline_y": 1255.34718,
+         "letter_spacing": 0.84,
+         "shaped": true,
+         "fill": {
+          "red": 1.0,
+          "green": 1.0,
+          "blue": 1.0,
+          "alpha": 1.0
+         },
+         "stroke": {
+          "red": 0.0,
+          "green": 0.0,
+          "blue": 0.0,
+          "alpha": 0.9019607843137255
+         },
+         "stroke_width": 0.0,
+         "blur_layers": [
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.5490196078431373
+           },
+           "sigma": 24.0,
+           "dx": 0.0,
+           "dy": 0.0
+          }
+         ]
+        }
+       ],
+       "effect": "none"
       }
      ],
      "fonts": {
@@ -570,33 +766,41 @@
    },
    {
     "key": "B1",
-    "label": "Running guide",
+    "label": "Word pop",
     "recommended": true,
-    "description": "A title, then one line on every clip, as if you were telling it.",
+    "description": "A heavy title, then words that pop one by one, the active word on a chartreuse plate.",
     "aliases": [
-     "B1"
+     "B1",
+     "Running guide",
+     "Akan anlatım"
     ],
     "preview": {
      "media_id": "fixture-clip",
      "media_kind": "video",
      "at_s": 3.2,
-     "time_s": 2.0,
+     "time_s": 1.6,
      "text_layers": [
       {
        "id": "preview-0",
        "start": 0.0,
        "end": 4.0,
        "anchor_x": 540.0,
-       "anchor_y": 806.4,
+       "anchor_y": 691.1999999999999,
        "rotation_degrees": 0.0,
+       "animation_phases": {
+        "entrance": "wordRelay",
+        "exit": "none",
+        "loop": "none",
+        "speed": 1.0
+       },
        "srgb_blend": true,
        "runs": [
         {
-         "text": "The Lisbon tram",
-         "font_asset_id": "font-InstrumentSerif-Regular.ttf",
-         "font_size": 132.0,
-         "x": 173.50201416015625,
-         "baseline_y": 851.5807250976562,
+         "text": "THE LISBON TRAM",
+         "font_asset_id": "font-Inter-Bold.ttf",
+         "font_size": 96.0,
+         "x": 98.71875,
+         "baseline_y": 726.1999999999999,
          "letter_spacing": 0.0,
          "shaped": true,
          "fill": {
@@ -611,7 +815,7 @@
           "blue": 0.0,
           "alpha": 0.9019607843137255
          },
-         "stroke_width": 0.0,
+         "stroke_width": 12.0,
          "blur_layers": [
           {
            "alpha_power": 1,
@@ -619,38 +823,56 @@
             "red": 0.0,
             "green": 0.0,
             "blue": 0.0,
-            "alpha": 0.5490196078431373
+            "alpha": 0.34901960784313724
            },
-           "sigma": 14.0,
+           "sigma": 0.0,
            "dx": 0.0,
-           "dy": 3.0
+           "dy": 4.0
           }
          ]
         }
        ],
-       "effect": "static"
+       "effect": "none"
       },
       {
        "id": "preview-1",
        "start": 0.0,
        "end": 4.0,
        "anchor_x": 540.0,
-       "anchor_y": 1254.04032,
+       "anchor_y": 1266.3686400000001,
        "rotation_degrees": 0.0,
-       "srgb_blend": true,
+       "animation_phases": {
+        "entrance": "wordRelay",
+        "exit": "none",
+        "loop": "none",
+        "speed": 1.0
+       },
+       "background": {
+        "color": {
+         "red": 0.9019607843137255,
+         "green": 1.0,
+         "blue": 0.0,
+         "alpha": 1.0
+        },
+        "left": 117.4482421875,
+        "top": 1188.3686400000001,
+        "width": 845.103515625,
+        "height": 156.0,
+        "radius": 12.0
+       },
        "runs": [
         {
-         "text": "One line on every clip, as if you",
+         "text": "ONE LINE ON EVERY CLIP,",
          "font_asset_id": "font-Inter-Bold.ttf",
-         "font_size": 50.0,
-         "x": 162.10693359375,
-         "baseline_y": 1238.97782,
+         "font_size": 60.0,
+         "x": 159.4775390625,
+         "baseline_y": 1250.4936400000001,
          "letter_spacing": 0.0,
          "shaped": true,
          "fill": {
-          "red": 1.0,
-          "green": 1.0,
-          "blue": 1.0,
+          "red": 0.0392156862745098,
+          "green": 0.0392156862745098,
+          "blue": 0.0392156862745098,
           "alpha": 1.0
          },
          "stroke": {
@@ -660,33 +882,20 @@
           "alpha": 0.9019607843137255
          },
          "stroke_width": 0.0,
-         "blur_layers": [
-          {
-           "alpha_power": 1,
-           "color": {
-            "red": 0.0,
-            "green": 0.0,
-            "blue": 0.0,
-            "alpha": 0.5490196078431373
-           },
-           "sigma": 14.0,
-           "dx": 0.0,
-           "dy": 3.0
-          }
-         ]
+         "blur_layers": []
         },
         {
-         "text": "were telling it",
+         "text": "AS IF YOU WERE TELLING IT",
          "font_asset_id": "font-Inter-Bold.ttf",
-         "font_size": 50.0,
-         "x": 376.474609375,
-         "baseline_y": 1305.97782,
+         "font_size": 60.0,
+         "x": 129.4482421875,
+         "baseline_y": 1326.4936400000001,
          "letter_spacing": 0.0,
          "shaped": true,
          "fill": {
-          "red": 1.0,
-          "green": 1.0,
-          "blue": 1.0,
+          "red": 0.0392156862745098,
+          "green": 0.0392156862745098,
+          "blue": 0.0392156862745098,
           "alpha": 1.0
          },
          "stroke": {
@@ -696,27 +905,13 @@
           "alpha": 0.9019607843137255
          },
          "stroke_width": 0.0,
-         "blur_layers": [
-          {
-           "alpha_power": 1,
-           "color": {
-            "red": 0.0,
-            "green": 0.0,
-            "blue": 0.0,
-            "alpha": 0.5490196078431373
-           },
-           "sigma": 14.0,
-           "dx": 0.0,
-           "dy": 3.0
-          }
-         ]
+         "blur_layers": []
         }
        ],
-       "effect": "static"
+       "effect": "none"
       }
      ],
      "fonts": {
-      "font-InstrumentSerif-Regular.ttf": "InstrumentSerif-Regular.ttf",
       "font-Inter-Bold.ttf": "Inter-Bold.ttf"
      }
     }
@@ -726,7 +921,7 @@
   "kind": "text_design",
   "input_digest": "14f000f7d279bb6a91c77978"
  },
- "text": "I'll add the sourced facts as on-screen text. Which look should the text have?\n1. Editorial serif\n2. Bold on a soft shade\n3. Centred display serif\n4. Running guide (recommended)\nTap an option, or tell me in your own words.",
+ "text": "I'll add the sourced facts as on-screen text. Which look should the text have?\n1. Editorial serif\n2. Bold labels\n3. Centred display serif\n4. Word pop (recommended)\nTap an option, or tell me in your own words.",
  "editor_rows": {
   "A1": [
    {
@@ -737,34 +932,37 @@
     "role": "generative_intro",
     "visual_block_id": null,
     "position": "custom",
-    "x_frac": 0.5,
-    "y_frac": 0.42,
+    "x_frac": 0.06666666666666667,
+    "y_frac": 0.3,
     "rotation_deg": null,
     "font_family": "Literata",
     "size_px": 92,
     "size_class": null,
-    "color": "#FFFFFF",
+    "color": "#FFFAF0",
     "highlight_color": null,
     "stroke_width": 0,
     "stroke_color": null,
     "shadow_color": "#000000",
-    "shadow_opacity": 0.55,
+    "shadow_opacity": 0.45,
     "text_language": "en",
     "background_color": null,
     "editor_preset": null,
-    "animation_phases": null,
+    "animation_phases": {
+     "entrance": "slide",
+     "exit": "fade"
+    },
     "shadow_enabled": true,
     "shadow_style": null,
     "glow_color": null,
     "glow_strength": 0,
-    "alignment": "center",
-    "effect": "static",
+    "alignment": "left",
+    "effect": "none",
     "motion": null,
     "theme_transition": null,
     "text_case": null,
     "letter_spacing": null,
     "line_spacing": 1.02,
-    "max_width_frac": 0.8,
+    "max_width_frac": 0.7851851851851852,
     "fade_out_ms": null,
     "reveal_s": null,
     "z": null,
@@ -780,7 +978,9 @@
      "phone_text_role": "hook",
      "design_style_fields": [
       "alignment",
+      "animation_phases",
       "color",
+      "effect",
       "font_family",
       "line_spacing",
       "max_width_frac",
@@ -805,267 +1005,8 @@
     },
     "removed": false,
     "behind_subject": false,
-    "shadow_blur": 14.0,
-    "shadow_offset_y": 3.0
-   },
-   {
-    "id": "design-heading",
-    "text": "TRAM 28",
-    "start_s": 2.5,
-    "end_s": 6.0,
-    "role": "generative_intro",
-    "visual_block_id": null,
-    "position": "custom",
-    "x_frac": 0.07,
-    "y_frac": 0.588326,
-    "rotation_deg": null,
-    "font_family": "Inter",
-    "size_px": 32,
-    "size_class": null,
-    "color": "#FFE7A0",
-    "highlight_color": null,
-    "stroke_width": 0,
-    "stroke_color": null,
-    "shadow_color": "#000000",
-    "shadow_opacity": 0.55,
-    "text_language": "en",
-    "background_color": null,
-    "editor_preset": null,
-    "animation_phases": null,
-    "shadow_enabled": true,
-    "shadow_style": null,
-    "glow_color": null,
-    "glow_strength": 0,
-    "alignment": "left",
-    "effect": "static",
-    "motion": null,
-    "theme_transition": null,
-    "text_case": "upper",
-    "letter_spacing": 0.14,
-    "line_spacing": 1.12,
-    "max_width_frac": 0.8,
-    "fade_out_ms": null,
-    "reveal_s": null,
-    "z": null,
-    "word_timings": null,
-    "source_params": {
-     "text_design": "A1",
-     "research": {
-      "design": {
-       "id": "A1",
-       "level": "heading",
-       "pair": 0
-      }
-     },
-     "text_stack_v1": {
-      "stack_id": "pair-0",
-      "heading_level": 2,
-      "corner": "bottom_left",
-      "bottom_frac": 0.696659,
-      "shaped": true,
-      "authored_text": "Tram 28",
-      "canvas_width": 1080,
-      "canvas_height": 1920,
-      "gap_before_px": 0
-     },
-     "design_style_fields": [
-      "alignment",
-      "color",
-      "font_family",
-      "letter_spacing",
-      "line_spacing",
-      "max_width_frac",
-      "shadow_blur",
-      "shadow_color",
-      "shadow_enabled",
-      "shadow_offset_y",
-      "shadow_opacity",
-      "size_px",
-      "text_case"
-     ],
-     "phone_text_style_version": 1,
-     "legibility": {
-      "version": 1,
-      "level": "heading",
-      "contrast": null,
-      "frames": 0,
-      "treatment": "design"
-     }
-    },
-    "removed": false,
-    "behind_subject": false,
-    "shadow_blur": 14.0,
-    "shadow_offset_y": 3.0,
-    "wrap_lines": false
-   },
-   {
-    "id": "design-detail",
-    "text": "It climbs through the old town\nsince 1914",
-    "start_s": 2.5,
-    "end_s": 6.0,
-    "role": "generative_intro",
-    "visual_block_id": null,
-    "position": "custom",
-    "x_frac": 0.07,
-    "y_frac": 0.65343,
-    "rotation_deg": null,
-    "font_family": "Literata",
-    "size_px": 54,
-    "size_class": null,
-    "color": "#FFFFFF",
-    "highlight_color": null,
-    "stroke_width": 0,
-    "stroke_color": null,
-    "shadow_color": "#000000",
-    "shadow_opacity": 0.55,
-    "text_language": "en",
-    "background_color": null,
-    "editor_preset": null,
-    "animation_phases": null,
-    "shadow_enabled": true,
-    "shadow_style": null,
-    "glow_color": null,
-    "glow_strength": 0,
-    "alignment": "left",
-    "effect": "static",
-    "motion": null,
-    "theme_transition": null,
-    "text_case": null,
-    "letter_spacing": null,
-    "line_spacing": 1.08,
-    "max_width_frac": 0.8,
-    "fade_out_ms": null,
-    "reveal_s": null,
-    "z": null,
-    "word_timings": null,
-    "source_params": {
-     "text_design": "A1",
-     "research": {
-      "design": {
-       "id": "A1",
-       "level": "detail",
-       "pair": 0
-      }
-     },
-     "text_stack_v1": {
-      "stack_id": "pair-0",
-      "heading_level": 3,
-      "corner": "bottom_left",
-      "bottom_frac": 0.696659,
-      "shaped": true,
-      "gap_before_px": 23.0,
-      "authored_text": "It climbs through the old town since 1914",
-      "canvas_width": 1080,
-      "canvas_height": 1920
-     },
-     "design_style_fields": [
-      "alignment",
-      "color",
-      "font_family",
-      "line_spacing",
-      "max_width_frac",
-      "shadow_blur",
-      "shadow_color",
-      "shadow_enabled",
-      "shadow_offset_y",
-      "shadow_opacity",
-      "size_px"
-     ],
-     "phone_text_style_version": 1,
-     "legibility": {
-      "version": 1,
-      "level": "detail",
-      "contrast": null,
-      "frames": 0,
-      "treatment": "design"
-     }
-    },
-    "removed": false,
-    "behind_subject": false,
-    "shadow_blur": 14.0,
-    "shadow_offset_y": 3.0,
-    "wrap_lines": false
-   }
-  ],
-  "A2": [
-   {
-    "id": "design-hook",
-    "text": "The Lisbon tram",
-    "start_s": 0.0,
-    "end_s": 2.0,
-    "role": "generative_intro",
-    "visual_block_id": null,
-    "position": "custom",
-    "x_frac": 0.5,
-    "y_frac": 0.42,
-    "rotation_deg": null,
-    "font_family": "Schibsted Grotesk",
-    "size_px": 100,
-    "size_class": null,
-    "color": "#FFFFFF",
-    "highlight_color": null,
-    "stroke_width": 0,
-    "stroke_color": null,
-    "shadow_color": "#000000",
-    "shadow_opacity": 0.55,
-    "text_language": "en",
-    "background_color": null,
-    "editor_preset": null,
-    "animation_phases": null,
-    "shadow_enabled": true,
-    "shadow_style": null,
-    "glow_color": null,
-    "glow_strength": 0,
-    "alignment": "center",
-    "effect": "static",
-    "motion": null,
-    "theme_transition": null,
-    "text_case": null,
-    "letter_spacing": null,
-    "line_spacing": 1.02,
-    "max_width_frac": 0.8,
-    "fade_out_ms": null,
-    "reveal_s": null,
-    "z": null,
-    "word_timings": null,
-    "source_params": {
-     "text_design": "A2",
-     "research": {
-      "design": {
-       "id": "A2",
-       "level": "hook"
-      }
-     },
-     "phone_text_role": "hook",
-     "design_style_fields": [
-      "alignment",
-      "color",
-      "font_family",
-      "line_spacing",
-      "max_width_frac",
-      "position",
-      "shadow_blur",
-      "shadow_color",
-      "shadow_enabled",
-      "shadow_offset_y",
-      "shadow_opacity",
-      "size_px",
-      "x_frac",
-      "y_frac"
-     ],
-     "phone_text_style_version": 1,
-     "legibility": {
-      "version": 1,
-      "level": "hook",
-      "contrast": null,
-      "frames": 0,
-      "treatment": "design"
-     }
-    },
-    "removed": false,
-    "behind_subject": false,
-    "shadow_blur": 14.0,
-    "shadow_offset_y": 3.0
+    "shadow_blur": 12,
+    "shadow_offset_y": 2
    },
    {
     "id": "design-heading",
@@ -1075,43 +1016,46 @@
     "role": "generative_intro",
     "visual_block_id": null,
     "position": "custom",
-    "x_frac": 0.07,
-    "y_frac": 0.64858,
+    "x_frac": 0.06666666666666667,
+    "y_frac": 0.648021,
     "rotation_deg": null,
-    "font_family": "Schibsted Grotesk",
-    "size_px": 66,
+    "font_family": "Literata",
+    "size_px": 60,
     "size_class": null,
-    "color": "#FFE7A0",
+    "color": "#FFFAF0",
     "highlight_color": null,
     "stroke_width": 0,
     "stroke_color": null,
     "shadow_color": "#000000",
-    "shadow_opacity": 0.55,
+    "shadow_opacity": 0.45,
     "text_language": "en",
     "background_color": null,
     "editor_preset": null,
-    "animation_phases": null,
+    "animation_phases": {
+     "entrance": "slide",
+     "exit": "fade"
+    },
     "shadow_enabled": true,
     "shadow_style": null,
     "glow_color": null,
     "glow_strength": 0,
     "alignment": "left",
-    "effect": "static",
+    "effect": "none",
     "motion": null,
     "theme_transition": null,
     "text_case": null,
     "letter_spacing": null,
-    "line_spacing": 1.0,
-    "max_width_frac": 0.8,
+    "line_spacing": 1.05,
+    "max_width_frac": 0.52,
     "fade_out_ms": null,
     "reveal_s": null,
     "z": null,
     "word_timings": null,
     "source_params": {
-     "text_design": "A2",
+     "text_design": "A1",
      "research": {
       "design": {
-       "id": "A2",
+       "id": "A1",
        "level": "heading",
        "pair": 0
       }
@@ -1120,7 +1064,7 @@
       "stack_id": "pair-0",
       "heading_level": 2,
       "corner": "bottom_left",
-      "bottom_frac": 0.697278,
+      "bottom_frac": 0.733698,
       "shaped": true,
       "authored_text": "Tram 28",
       "canvas_width": 1080,
@@ -1129,7 +1073,9 @@
      },
      "design_style_fields": [
       "alignment",
+      "animation_phases",
       "color",
+      "effect",
       "font_family",
       "line_spacing",
       "max_width_frac",
@@ -1152,60 +1098,63 @@
     },
     "removed": false,
     "behind_subject": false,
-    "shadow_blur": 14.0,
-    "shadow_offset_y": 3.0,
+    "shadow_blur": 12,
+    "shadow_offset_y": 2,
     "scrim": {
-     "top_frac": 0.48,
-     "opacity": 0.6,
+     "top_frac": 0.52,
+     "opacity": 0.55,
      "color": "#000000"
     },
     "wrap_lines": false
    },
    {
     "id": "design-detail",
-    "text": "It climbs through the old town since 1914",
+    "text": "It climbs through the old\ntown since 1914",
     "start_s": 2.5,
     "end_s": 6.0,
     "role": "generative_intro",
     "visual_block_id": null,
     "position": "custom",
-    "x_frac": 0.07,
-    "y_frac": 0.68608,
+    "x_frac": 0.06666666666666667,
+    "y_frac": 0.705573,
     "rotation_deg": null,
     "font_family": "Inter Medium",
-    "size_px": 36,
+    "size_px": 40,
     "size_class": null,
-    "color": "#FFFFFF",
+    "color": "#FFFAF0",
     "highlight_color": null,
     "stroke_width": 0,
     "stroke_color": null,
     "shadow_color": "#000000",
-    "shadow_opacity": 0.55,
+    "shadow_opacity": 0.45,
     "text_language": "en",
     "background_color": null,
     "editor_preset": null,
-    "animation_phases": null,
+    "animation_phases": {
+     "entrance": "slide",
+     "exit": "fade"
+    },
     "shadow_enabled": true,
     "shadow_style": null,
     "glow_color": null,
     "glow_strength": 0,
     "alignment": "left",
-    "effect": "static",
+    "effect": "none",
     "motion": null,
     "theme_transition": null,
     "text_case": null,
     "letter_spacing": null,
-    "line_spacing": 1.12,
-    "max_width_frac": 0.8,
+    "line_spacing": 1.25,
+    "max_width_frac": 0.52,
     "fade_out_ms": null,
     "reveal_s": null,
     "z": null,
     "word_timings": null,
     "source_params": {
-     "text_design": "A2",
+     "text_design": "A1",
      "research": {
       "design": {
-       "id": "A2",
+       "id": "A1",
        "level": "detail",
        "pair": 0
       }
@@ -1214,16 +1163,18 @@
       "stack_id": "pair-0",
       "heading_level": 3,
       "corner": "bottom_left",
-      "bottom_frac": 0.697278,
+      "bottom_frac": 0.733698,
       "shaped": true,
-      "gap_before_px": 10.0,
+      "gap_before_px": 12.0,
       "authored_text": "It climbs through the old town since 1914",
       "canvas_width": 1080,
       "canvas_height": 1920
      },
      "design_style_fields": [
       "alignment",
+      "animation_phases",
       "color",
+      "effect",
       "font_family",
       "line_spacing",
       "max_width_frac",
@@ -1245,8 +1196,272 @@
     },
     "removed": false,
     "behind_subject": false,
-    "shadow_blur": 14.0,
-    "shadow_offset_y": 3.0,
+    "shadow_blur": 12,
+    "shadow_offset_y": 2,
+    "wrap_lines": false
+   }
+  ],
+  "A2": [
+   {
+    "id": "design-hook",
+    "text": "The Lisbon tram",
+    "start_s": 0.0,
+    "end_s": 2.0,
+    "role": "generative_intro",
+    "visual_block_id": null,
+    "position": "custom",
+    "x_frac": 0.5,
+    "y_frac": 0.4,
+    "rotation_deg": null,
+    "font_family": "Schibsted Grotesk",
+    "size_px": 104,
+    "size_class": null,
+    "color": "#FFFFFF",
+    "highlight_color": null,
+    "stroke_width": 0,
+    "stroke_color": null,
+    "shadow_color": null,
+    "shadow_opacity": null,
+    "text_language": "en",
+    "background_color": "#111111",
+    "editor_preset": null,
+    "animation_phases": null,
+    "shadow_enabled": false,
+    "shadow_style": null,
+    "glow_color": null,
+    "glow_strength": 0,
+    "alignment": "center",
+    "effect": "scale-up",
+    "motion": null,
+    "theme_transition": null,
+    "text_case": null,
+    "letter_spacing": -0.02,
+    "line_spacing": 1.02,
+    "max_width_frac": 0.8666666666666667,
+    "fade_out_ms": null,
+    "reveal_s": null,
+    "z": null,
+    "word_timings": null,
+    "source_params": {
+     "text_design": "A2",
+     "research": {
+      "design": {
+       "id": "A2",
+       "level": "hook"
+      }
+     },
+     "phone_text_role": "hook",
+     "design_style_fields": [
+      "alignment",
+      "background_color",
+      "color",
+      "effect",
+      "font_family",
+      "letter_spacing",
+      "line_spacing",
+      "max_width_frac",
+      "position",
+      "shadow_enabled",
+      "size_px",
+      "x_frac",
+      "y_frac"
+     ],
+     "text_plate": {
+      "padding_x": 28,
+      "padding_y": 18,
+      "radius": 20,
+      "opacity": 0.9
+     },
+     "phone_text_style_version": 1,
+     "legibility": {
+      "version": 1,
+      "level": "hook",
+      "contrast": null,
+      "frames": 0,
+      "treatment": "design"
+     }
+    },
+    "removed": false,
+    "behind_subject": false
+   },
+   {
+    "id": "design-heading",
+    "text": "Tram 28",
+    "start_s": 2.5,
+    "end_s": 6.0,
+    "role": "generative_intro",
+    "visual_block_id": null,
+    "position": "custom",
+    "x_frac": 0.06666666666666667,
+    "y_frac": 0.625812,
+    "rotation_deg": null,
+    "font_family": "Schibsted Grotesk",
+    "size_px": 64,
+    "size_class": null,
+    "color": "#111111",
+    "highlight_color": null,
+    "stroke_width": 0,
+    "stroke_color": null,
+    "shadow_color": null,
+    "shadow_opacity": null,
+    "text_language": "en",
+    "background_color": "#FFD84D",
+    "editor_preset": null,
+    "animation_phases": null,
+    "shadow_enabled": false,
+    "shadow_style": null,
+    "glow_color": null,
+    "glow_strength": 0,
+    "alignment": "left",
+    "effect": "scale-up",
+    "motion": null,
+    "theme_transition": null,
+    "text_case": null,
+    "letter_spacing": null,
+    "line_spacing": 1.0,
+    "max_width_frac": 0.7851851851851852,
+    "fade_out_ms": null,
+    "reveal_s": null,
+    "z": null,
+    "word_timings": null,
+    "source_params": {
+     "text_design": "A2",
+     "research": {
+      "design": {
+       "id": "A2",
+       "level": "heading",
+       "pair": 0
+      }
+     },
+     "text_stack_v1": {
+      "stack_id": "pair-0",
+      "heading_level": 2,
+      "corner": "bottom_left",
+      "bottom_frac": 0.678677,
+      "shaped": true,
+      "authored_text": "Tram 28",
+      "canvas_width": 1080,
+      "canvas_height": 1920,
+      "gap_before_px": 0
+     },
+     "design_style_fields": [
+      "alignment",
+      "background_color",
+      "color",
+      "effect",
+      "font_family",
+      "line_spacing",
+      "max_width_frac",
+      "shadow_enabled",
+      "size_px"
+     ],
+     "text_plate": {
+      "padding_x": 22,
+      "padding_y": 12,
+      "radius": 14,
+      "opacity": 1.0
+     },
+     "phone_text_style_version": 1,
+     "legibility": {
+      "version": 1,
+      "level": "heading",
+      "contrast": null,
+      "frames": 0,
+      "treatment": "design"
+     }
+    },
+    "removed": false,
+    "behind_subject": false,
+    "wrap_lines": false
+   },
+   {
+    "id": "design-detail",
+    "text": "It climbs through the old town since 1914",
+    "start_s": 2.5,
+    "end_s": 6.0,
+    "role": "generative_intro",
+    "visual_block_id": null,
+    "position": "custom",
+    "x_frac": 0.06666666666666667,
+    "y_frac": 0.665656,
+    "rotation_deg": null,
+    "font_family": "Inter",
+    "size_px": 42,
+    "size_class": null,
+    "color": "#FFFFFF",
+    "highlight_color": null,
+    "stroke_width": 0,
+    "stroke_color": null,
+    "shadow_color": null,
+    "shadow_opacity": null,
+    "text_language": "en",
+    "background_color": "#111111",
+    "editor_preset": null,
+    "animation_phases": null,
+    "shadow_enabled": false,
+    "shadow_style": null,
+    "glow_color": null,
+    "glow_strength": 0,
+    "alignment": "left",
+    "effect": "scale-up",
+    "motion": null,
+    "theme_transition": null,
+    "text_case": null,
+    "letter_spacing": null,
+    "line_spacing": 1.05,
+    "max_width_frac": 0.7851851851851852,
+    "fade_out_ms": null,
+    "reveal_s": null,
+    "z": null,
+    "word_timings": null,
+    "source_params": {
+     "text_design": "A2",
+     "research": {
+      "design": {
+       "id": "A2",
+       "level": "detail",
+       "pair": 0
+      }
+     },
+     "text_stack_v1": {
+      "stack_id": "pair-0",
+      "heading_level": 3,
+      "corner": "bottom_left",
+      "bottom_frac": 0.678677,
+      "shaped": true,
+      "gap_before_px": 12.0,
+      "authored_text": "It climbs through the old town since 1914",
+      "canvas_width": 1080,
+      "canvas_height": 1920
+     },
+     "design_style_fields": [
+      "alignment",
+      "background_color",
+      "color",
+      "effect",
+      "font_family",
+      "line_spacing",
+      "max_width_frac",
+      "shadow_enabled",
+      "size_px"
+     ],
+     "text_plate": {
+      "padding_x": 22,
+      "padding_y": 12,
+      "radius": 14,
+      "opacity": 0.85
+     },
+     "phone_text_style_version": 1,
+     "legibility": {
+      "version": 1,
+      "level": "detail",
+      "contrast": null,
+      "frames": 0,
+      "treatment": "design"
+     }
+    },
+    "removed": false,
+    "behind_subject": false,
     "wrap_lines": false
    }
   ],
@@ -1263,7 +1478,7 @@
     "y_frac": 0.42,
     "rotation_deg": null,
     "font_family": "Instrument Serif",
-    "size_px": 132,
+    "size_px": 140,
     "size_class": null,
     "color": "#FFFFFF",
     "highlight_color": null,
@@ -1274,19 +1489,22 @@
     "text_language": "en",
     "background_color": null,
     "editor_preset": null,
-    "animation_phases": null,
+    "animation_phases": {
+     "entrance": "focusPull",
+     "exit": "fade"
+    },
     "shadow_enabled": true,
     "shadow_style": null,
     "glow_color": null,
     "glow_strength": 0,
     "alignment": "center",
-    "effect": "static",
+    "effect": "none",
     "motion": null,
     "theme_transition": null,
     "text_case": null,
     "letter_spacing": null,
     "line_spacing": 1.02,
-    "max_width_frac": 0.8,
+    "max_width_frac": 0.8666666666666667,
     "fade_out_ms": null,
     "reveal_s": null,
     "z": null,
@@ -1302,11 +1520,14 @@
      "phone_text_role": "hook",
      "design_style_fields": [
       "alignment",
+      "animation_phases",
       "color",
+      "effect",
       "font_family",
       "line_spacing",
       "max_width_frac",
       "position",
+      "scrim",
       "shadow_blur",
       "shadow_color",
       "shadow_enabled",
@@ -1327,8 +1548,13 @@
     },
     "removed": false,
     "behind_subject": false,
-    "shadow_blur": 14.0,
-    "shadow_offset_y": 3.0
+    "shadow_blur": 24,
+    "shadow_offset_y": 0,
+    "scrim": {
+     "top_frac": 0.34,
+     "opacity": 0.4,
+     "color": "#000000"
+    }
    },
    {
     "id": "design-heading",
@@ -1339,12 +1565,12 @@
     "visual_block_id": null,
     "position": "custom",
     "x_frac": 0.5,
-    "y_frac": 0.641028,
+    "y_frac": 0.557635,
     "rotation_deg": null,
     "font_family": "Instrument Serif",
-    "size_px": 88,
+    "size_px": 128,
     "size_class": null,
-    "color": "#FFE7A0",
+    "color": "#FFFFFF",
     "highlight_color": null,
     "stroke_width": 0,
     "stroke_color": null,
@@ -1353,19 +1579,22 @@
     "text_language": "en",
     "background_color": null,
     "editor_preset": null,
-    "animation_phases": null,
+    "animation_phases": {
+     "entrance": "focusPull",
+     "exit": "fade"
+    },
     "shadow_enabled": true,
     "shadow_style": null,
     "glow_color": null,
     "glow_strength": 0,
     "alignment": "center",
-    "effect": "static",
+    "effect": "none",
     "motion": null,
     "theme_transition": null,
     "text_case": null,
     "letter_spacing": null,
     "line_spacing": 1.0,
-    "max_width_frac": 0.84,
+    "max_width_frac": 0.6,
     "fade_out_ms": null,
     "reveal_s": null,
     "z": null,
@@ -1383,7 +1612,7 @@
       "stack_id": "pair-0",
       "heading_level": 2,
       "corner": "bottom",
-      "bottom_frac": 0.697278,
+      "bottom_frac": 0.658677,
       "shaped": true,
       "authored_text": "Tram 28",
       "canvas_width": 1080,
@@ -1392,10 +1621,13 @@
      },
      "design_style_fields": [
       "alignment",
+      "animation_phases",
       "color",
+      "effect",
       "font_family",
       "line_spacing",
       "max_width_frac",
+      "scrim",
       "shadow_blur",
       "shadow_color",
       "shadow_enabled",
@@ -1414,23 +1646,28 @@
     },
     "removed": false,
     "behind_subject": false,
-    "shadow_blur": 14.0,
-    "shadow_offset_y": 3.0,
+    "shadow_blur": 24,
+    "shadow_offset_y": 0,
+    "scrim": {
+     "top_frac": 0.34,
+     "opacity": 0.4,
+     "color": "#000000"
+    },
     "wrap_lines": false
    },
    {
     "id": "design-detail",
-    "text": "It climbs through the old town since 1914",
+    "text": "It climbs through the old town\nsince 1914",
     "start_s": 2.5,
     "end_s": 6.0,
     "role": "generative_intro",
     "visual_block_id": null,
     "position": "custom",
     "x_frac": 0.5,
-    "y_frac": 0.68608,
+    "y_frac": 0.631854,
     "rotation_deg": null,
     "font_family": "Inter Medium",
-    "size_px": 36,
+    "size_px": 42,
     "size_class": null,
     "color": "#FFFFFF",
     "highlight_color": null,
@@ -1441,19 +1678,22 @@
     "text_language": "en",
     "background_color": null,
     "editor_preset": null,
-    "animation_phases": null,
+    "animation_phases": {
+     "entrance": "focusPull",
+     "exit": "fade"
+    },
     "shadow_enabled": true,
     "shadow_style": null,
     "glow_color": null,
     "glow_strength": 0,
     "alignment": "center",
-    "effect": "static",
+    "effect": "none",
     "motion": null,
     "theme_transition": null,
     "text_case": null,
     "letter_spacing": 0.02,
-    "line_spacing": 1.12,
-    "max_width_frac": 0.84,
+    "line_spacing": 1.05,
+    "max_width_frac": 0.6,
     "fade_out_ms": null,
     "reveal_s": null,
     "z": null,
@@ -1471,7 +1711,7 @@
       "stack_id": "pair-0",
       "heading_level": 3,
       "corner": "bottom",
-      "bottom_frac": 0.697278,
+      "bottom_frac": 0.658677,
       "shaped": true,
       "gap_before_px": 8.0,
       "authored_text": "It climbs through the old town since 1914",
@@ -1480,7 +1720,9 @@
      },
      "design_style_fields": [
       "alignment",
+      "animation_phases",
       "color",
+      "effect",
       "font_family",
       "letter_spacing",
       "line_spacing",
@@ -1503,8 +1745,8 @@
     },
     "removed": false,
     "behind_subject": false,
-    "shadow_blur": 14.0,
-    "shadow_offset_y": 3.0,
+    "shadow_blur": 24,
+    "shadow_offset_y": 0,
     "wrap_lines": false
    }
   ],
@@ -1518,33 +1760,36 @@
     "visual_block_id": null,
     "position": "custom",
     "x_frac": 0.5,
-    "y_frac": 0.42,
+    "y_frac": 0.36,
     "rotation_deg": null,
-    "font_family": "Instrument Serif",
-    "size_px": 132,
+    "font_family": "Inter",
+    "size_px": 96,
     "size_class": null,
     "color": "#FFFFFF",
     "highlight_color": null,
-    "stroke_width": 0,
-    "stroke_color": null,
+    "stroke_width": 6,
+    "stroke_color": "#000000",
     "shadow_color": "#000000",
-    "shadow_opacity": 0.55,
+    "shadow_opacity": 0.35,
     "text_language": "en",
     "background_color": null,
     "editor_preset": null,
-    "animation_phases": null,
+    "animation_phases": {
+     "entrance": "wordRelay",
+     "exit": "none"
+    },
     "shadow_enabled": true,
     "shadow_style": null,
     "glow_color": null,
     "glow_strength": 0,
     "alignment": "center",
-    "effect": "static",
+    "effect": "none",
     "motion": null,
     "theme_transition": null,
-    "text_case": null,
+    "text_case": "upper",
     "letter_spacing": null,
-    "line_spacing": 1.02,
-    "max_width_frac": 0.8,
+    "line_spacing": 1.05,
+    "max_width_frac": 0.8666666666666667,
     "fade_out_ms": null,
     "reveal_s": null,
     "z": null,
@@ -1560,7 +1805,9 @@
      "phone_text_role": "hook",
      "design_style_fields": [
       "alignment",
+      "animation_phases",
       "color",
+      "effect",
       "font_family",
       "line_spacing",
       "max_width_frac",
@@ -1571,6 +1818,9 @@
       "shadow_offset_y",
       "shadow_opacity",
       "size_px",
+      "stroke_color",
+      "stroke_width",
+      "text_case",
       "x_frac",
       "y_frac"
      ],
@@ -1585,45 +1835,48 @@
     },
     "removed": false,
     "behind_subject": false,
-    "shadow_blur": 14.0,
-    "shadow_offset_y": 3.0
+    "shadow_blur": 0,
+    "shadow_offset_y": 4
    },
    {
     "id": "design-line",
-    "text": "Tram 28 climbs the old town",
+    "text": "TRAM 28 CLIMBS THE OLD\nTOWN",
     "start_s": 2.5,
     "end_s": 6.0,
     "role": "generative_intro",
     "visual_block_id": null,
     "position": "custom",
     "x_frac": 0.5,
-    "y_frac": 0.670594,
+    "y_frac": 0.659567,
     "rotation_deg": null,
     "font_family": "Inter",
-    "size_px": 50,
+    "size_px": 60,
     "size_class": null,
-    "color": "#FFFFFF",
+    "color": "#0A0A0A",
     "highlight_color": null,
     "stroke_width": 0,
     "stroke_color": null,
-    "shadow_color": "#000000",
-    "shadow_opacity": 0.55,
+    "shadow_color": null,
+    "shadow_opacity": null,
     "text_language": "en",
-    "background_color": null,
+    "background_color": "#E6FF00",
     "editor_preset": null,
-    "animation_phases": null,
-    "shadow_enabled": true,
+    "animation_phases": {
+     "entrance": "wordRelay",
+     "exit": "none"
+    },
+    "shadow_enabled": false,
     "shadow_style": null,
     "glow_color": null,
     "glow_strength": 0,
     "alignment": "center",
-    "effect": "static",
+    "effect": "none",
     "motion": null,
     "theme_transition": null,
-    "text_case": null,
+    "text_case": "upper",
     "letter_spacing": null,
-    "line_spacing": 1.12,
-    "max_width_frac": 0.82,
+    "line_spacing": 1.05,
+    "max_width_frac": 0.78,
     "fade_out_ms": null,
     "reveal_s": null,
     "z": null,
@@ -1638,21 +1891,27 @@
      },
      "design_style_fields": [
       "alignment",
+      "animation_phases",
+      "background_color",
       "color",
+      "effect",
       "font_family",
       "line_spacing",
       "max_width_frac",
-      "shadow_blur",
-      "shadow_color",
       "shadow_enabled",
-      "shadow_offset_y",
-      "shadow_opacity",
-      "size_px"
+      "size_px",
+      "text_case"
      ],
+     "text_plate": {
+      "padding_x": 12,
+      "padding_y": 4,
+      "radius": 12,
+      "opacity": 1.0
+     },
      "text_stack_v1": {
       "stack_id": "design-line",
       "corner": "bottom",
-      "bottom_frac": 0.686219,
+      "bottom_frac": 0.698109,
       "shaped": true,
       "authored_text": "Tram 28 climbs the old town",
       "canvas_width": 1080,
@@ -1670,8 +1929,6 @@
     },
     "removed": false,
     "behind_subject": false,
-    "shadow_blur": 14.0,
-    "shadow_offset_y": 3.0,
     "wrap_lines": false
    }
   ]

@@ -2145,43 +2145,48 @@ def _text_design_options(default: str) -> tuple[ConflictOption, ...]:
             "A1",
             label=("Editorial serif", "Editoryal serif"),
             description=(
-                "A serif title, then small capitals over a serif line for each fact.",
-                "Serif bir başlık, ardından her bilgi için serif bir satırın üstünde küçük "
-                "büyük harfler.",
+                "A quiet serif title on the left, then a serif heading and a short line on a "
+                "dark fade.",
+                "Solda sakin bir serif başlık, ardından koyu bir karartmanın üstünde serif bir "
+                "ara başlık ve kısa bir satır.",
             ),
             recommended=default == "A1",
             aliases=("A1",),
         ),
         _option(
             "A2",
-            label=("Bold on a soft shade", "Yumuşak gölgede kalın"),
+            label=("Bold labels", "Kalın etiketler"),
             description=(
-                "A bold title, then a yellow heading over a small line, on a soft dark fade.",
-                "Kalın bir başlık, ardından yumuşak bir karartmanın üstünde sarı başlık ve "
-                "küçük bir satır.",
+                "A bold title in a black label, then a gold heading and a white line, each in "
+                "its own box.",
+                "Siyah bir etikette kalın bir başlık, ardından her biri kendi kutusunda altın bir "
+                "ara başlık ve beyaz bir satır.",
             ),
             recommended=default == "A2",
-            aliases=("A2",),
+            aliases=("A2", "Bold on a soft shade", "Yumuşak gölgede kalın"),
         ),
         _option(
             "A3",
             label=("Centred display serif", "Ortalanmış serif"),
             description=(
-                "A large serif title and headings, each with a small line under it, centred.",
-                "Büyük serif başlık ve ara başlıklar, her birinin altında küçük bir satır, ortada.",
+                "A large centred serif title, then a big figure and a short line, all in white.",
+                "Ortada büyük bir serif başlık, ardından büyük bir sayı ve kısa bir satır, "
+                "hepsi beyaz.",
             ),
             recommended=default == "A3",
             aliases=("A3",),
         ),
         _option(
             "B1",
-            label=("Running guide", "Akan anlatım"),
+            label=("Word pop", "Kelime vurgusu"),
             description=(
-                "A title, then one line on every clip, as if you were telling it.",
-                "Bir başlık, ardından her klipte sanki sen anlatıyormuşsun gibi bir satır.",
+                "A heavy title, then words that pop one by one, the active word on a "
+                "chartreuse plate.",
+                "Kalın bir başlık, ardından kelimeler tek tek belirir; vurgulanan kelime "
+                "sarı-yeşil bir plakanın üstündedir.",
             ),
             recommended=default == "B1",
-            aliases=("B1",),
+            aliases=("B1", "Running guide", "Akan anlatım"),
         ),
     )
 

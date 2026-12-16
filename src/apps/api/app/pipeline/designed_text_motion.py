@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from functools import lru_cache
 
-from PIL import Image, ImageChops, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from app.agents._schemas.text_animation_phases import DESIGNED_TEXT_EDGES, TextAnimationPhases
 from app.pipeline.text_animation_phases import phase_duration, sample_text_phases
@@ -56,7 +56,8 @@ def _geometry(payload: str, width: int, height: int) -> tuple[MotionLine, ...]:
 
     overlay = json.loads(payload)
     overlay.update(effect="static", animation_phases=None, behind_subject=False)
-    overlay.pop("theme_transition", None)
+    for design_paint in ("theme_transition", "scrim", "shadow_blur"):
+        overlay.pop(design_paint, None)
     layer, _ = compile_text_overlay(overlay, layer_id="designed", canvas=Canvas(width, height))
     result = []
     for i, run in enumerate(layer.runs):
@@ -109,6 +110,30 @@ def _geometry(payload: str, width: int, height: int) -> tuple[MotionLine, ...]:
             )
         )
     return tuple(result)
+
+
+def _word_plate(sprite: Image.Image, overlay: dict) -> tuple[Image.Image, int, int]:
+    """A rounded plate behind the relayed word, when the row has a background colour.
+
+    Word Relay shows one word at the anchor. The plate is that word's box (Word pop's
+    active-word accent), not a slice of a full-line background.
+    """
+    color = overlay.get("background_color")
+    if not color:
+        return sprite, 0, 0
+    pad_x = int(round(float(overlay.get("background_padding_x_px") or 12)))
+    pad_y = int(round(float(overlay.get("background_padding_y_px") or 4)))
+    radius = float(overlay.get("background_radius_px") or 12)
+    opacity = float(overlay.get("background_opacity") or 1)
+    rgb = tuple(int(str(color).lstrip("#")[n : n + 2], 16) for n in (0, 2, 4))
+    plate = Image.new("RGBA", (sprite.width + 2 * pad_x, sprite.height + 2 * pad_y), (0, 0, 0, 0))
+    ImageDraw.Draw(plate).rounded_rectangle(
+        (0, 0, plate.width - 1, plate.height - 1),
+        radius=radius,
+        fill=(*rgb, int(round(255 * min(1.0, max(0.0, opacity))))),
+    )
+    plate.alpha_composite(sprite, (pad_x, pad_y))
+    return plate, pad_x, pad_y
 
 
 def _alpha(image: Image.Image, value: float) -> Image.Image:
@@ -177,10 +202,11 @@ def paint_designed_motion(
             )
         center_x = float(overlay.get("position_x_frac", 0.5)) * image.width
         center_y = sum((line.box[1] + line.box[3]) / 2 for line in lines) / len(lines)
+        plated, pad_x, pad_y = _word_plate(sprite, overlay)
         place(
-            _alpha(sprite, q),
-            center_x - original_width / 2,
-            center_y - sprite.height / 2 + line.size * 0.15 * (1 - q),
+            _alpha(plated, q),
+            center_x - original_width / 2 - pad_x,
+            center_y - sprite.height / 2 + line.size * 0.15 * (1 - q) - pad_y,
         )
         return result
     for i, line in enumerate(lines):

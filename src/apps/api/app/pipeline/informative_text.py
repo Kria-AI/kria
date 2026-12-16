@@ -33,7 +33,10 @@ RESEARCH_ROLE = "research"
 # The fields a creator can set on a text row that a later style pass could otherwise change.
 STYLE_FIELDS = (
     "alignment",
+    "animation_phases",
+    "background_color",
     "color",
+    "effect",
     "font_family",
     "glow_strength",
     "letter_spacing",

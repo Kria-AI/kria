@@ -4085,3 +4085,83 @@ def test_both_renderers_honor_scrim_and_shadow_blur(renderer):
     # Pillow 9/21/30 on both.
     assert soft > tight + 6, (renderer, tight, soft)
     assert dropped > soft + 5, (renderer, soft, dropped)
+
+
+@pytest.mark.parametrize("renderer", ["skia", "pillow"])
+def test_both_renderers_honor_text_plate_fields(renderer):
+    """KRI-1815: the plate a designed row carries (``background_padding_x_px`` / ``_y_px`` /
+    ``_radius_px`` / ``_opacity``, written by ``build_overlays_from_text_elements``) reaches the
+    burn dict, so both renderers must draw it (the #296 class: a field one renderer drops)."""
+    base = {
+        "text": "HELLO",
+        "effect": "none",
+        "text_size_px": 80,
+        "position_x_frac": 0.5,
+        "position_y_frac": 0.5,
+        "text_anchor": "center",
+        "text_color": "#FFFFFF",
+        "shadow_enabled": False,
+        "background_color": "#111111",
+        "start_s": 0.0,
+        "end_s": 2.0,
+    }
+
+    def plate(**fields) -> np.ndarray:
+        return _rgba({**base, **fields}, renderer)
+
+    def extent(frame: np.ndarray) -> tuple[int, int]:
+        ys, xs = np.nonzero(frame[..., 3] > 0)
+        return int(xs.max() - xs.min()), int(ys.max() - ys.min())
+
+    width, height = extent(plate())
+    wide, _ = extent(plate(background_padding_x_px=40))
+    _, tall = extent(plate(background_padding_y_px=40))
+    assert abs((wide - width) - 64) <= 3, (renderer, width, wide)
+    assert abs((tall - height) - 72) <= 3, (renderer, height, tall)
+
+    faint = plate(background_opacity=0.5)
+    ys, xs = np.nonzero(plate()[..., 3] > 0)
+    assert abs(int(faint[ys.min() + 2, (xs.min() + xs.max()) // 2, 3]) - 128) <= 2
+
+    def corner_alpha(**fields) -> int:
+        frame = plate(**fields)
+        ys, xs = np.nonzero(frame[..., 3] > 0)
+        return int(frame[ys.min(), xs.min(), 3])
+
+    assert corner_alpha(background_radius_px=0) >= 200
+    assert corner_alpha(background_radius_px=40) == 0
+
+
+def test_designed_motion_measures_without_the_phone_gate(monkeypatch):
+    """KRI-1815: Word Relay measures its line by compiling the row, and a designed row's scrim
+    or shadow blur used to route that through the phone rollout gate (the app settings).
+    ``verify-overlays`` runs in the prod image with no storage env, so measuring must not
+    reach the gate."""
+    import io
+
+    from app.pipeline import designed_text_motion
+    from app.services import phone_rollout
+
+    def gate(*_):
+        raise AssertionError("measurement reached the phone rollout gate")
+
+    monkeypatch.setattr(phone_rollout, "text_designs_phone_supported", gate)
+    designed_text_motion._geometry.cache_clear()
+    overlay = {
+        "text": "KYOTO'NUN EN GÜZEL",
+        "effect": "none",
+        "text_size_px": 96,
+        "position_x_frac": 0.5,
+        "position_y_frac": 0.36,
+        "text_anchor": "center",
+        "text_color": "#FFFFFF",
+        "shadow_blur": 0.0,
+        "scrim": {"top_frac": 0.48, "opacity": 0.6},
+        "animation_phases": {"entrance": "wordRelay", "exit": "none", "loop": "none", "speed": 1},
+        "start_s": 0.0,
+        "end_s": 2.0,
+    }
+    frame = np.asarray(
+        Image.open(io.BytesIO(bytes(tos._draw_frame(overlay, 0.5, 2.0).encodeToData())))
+    )
+    assert frame[..., 3].max() > 0

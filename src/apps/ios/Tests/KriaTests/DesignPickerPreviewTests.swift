@@ -9,8 +9,8 @@ import XCTest
 ///
 /// Failure modes: a version 2 option loses its preview (a layer key this build rejects, a font asset it cannot
 /// find); a preview that cannot be drawn takes the whole card down, or blanks one tile, instead of falling back
-/// to text; a still is drawn without the design's scrim (A2), or with one on a design that has none; a version 1
-/// question changes shape.
+/// to text; a still is drawn without the design's scrim (A1, A3), or with a full-frame dim on a design that
+/// uses a plate instead (A2, B1); a version 1 question changes shape.
 final class DesignPickerPreviewTests: XCTestCase {
     private func fixture() throws -> [String: JSONValue] {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -65,7 +65,8 @@ final class DesignPickerPreviewTests: XCTestCase {
         XCTAssertFalse(parsed.hasPreviews)
     }
 
-    /// The still the engine draws: the scrim darkens A2's bottom band over a white picture and nowhere else.
+    /// The still the engine draws: A1 and A3 dim the bottom of a white picture. A2 and B1 use a plate
+    /// on the words, so the bottom band of the frame stays white.
     func testTheEngineDrawsEachDesignWithItsOwnPaint() throws {
         let question = try question()
         let fonts = try XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil))
@@ -83,8 +84,9 @@ final class DesignPickerPreviewTests: XCTestCase {
             XCTAssertEqual(image.height, 192)
             return try Self.meanLuma(image, rows: 185..<190)
         }
-        XCTAssertLessThan(try bottomLuma("A2"), 0.6, "A2's scrim darkens the bottom of the frame")
-        XCTAssertGreaterThan(try bottomLuma("A1"), 0.95, "A1 has no scrim")
+        XCTAssertLessThan(try bottomLuma("A1"), 0.6, "A1's scrim darkens the bottom of the frame")
+        XCTAssertLessThan(try bottomLuma("A3"), 0.8, "A3's lighter scrim still darkens the bottom")
+        XCTAssertGreaterThan(try bottomLuma("A2"), 0.95, "A2's plates do not dim the frame")
         XCTAssertGreaterThan(try bottomLuma("B1"), 0.95, "B1 has no scrim")
     }
 

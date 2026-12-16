@@ -123,7 +123,10 @@ final class NativeDesignedTextPainter: @unchecked Sendable {
         }
         var result = transparent
         func place(_ image: CIImage) { result = image.transformed(by: rotation).composited(over: result).cropped(to: transparent.extent) }
-        if let background { place(opacity(background, p)) }
+        // Word Relay shows one word. A full-line box would sit behind that word as a bar;
+        // the plate is drawn around the relayed word instead (Word pop's active-word accent).
+        let relay = layer.animationPhases?.entrance == .wordRelay
+        if let background, !relay { place(opacity(background, p)) }
         if effect == .wordRelay {
             let words = pieces.flatMap { piece in piece.words.map { (piece, $0) } }
             guard !words.isEmpty else { return settled }
@@ -142,7 +145,23 @@ final class NativeDesignedTextPainter: @unchecked Sendable {
                     runIndices: [sprite.runIndex], includeBackground: false, runRanges: [sprite.runIndex: range])
                     .transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
             }
-            place(opacity(word.transformed(by: CGAffineTransform(translationX: center.x - rect.midX, y: center.y - rect.midY - piece.size * 0.15 * (1 - q))), q))
+            let shifted = word.transformed(by: CGAffineTransform(translationX: center.x - rect.midX, y: center.y - rect.midY - piece.size * 0.15 * (1 - q)))
+            if let box = layer.background {
+                // Padding matches text_designs.WORD pop plate (12 / 4). Radius and colour
+                // come from the layer's existing background, so no new wire field is added.
+                let padX = 12.0
+                let padY = 4.0
+                let ink = shifted.extent
+                let plateRect = ink.insetBy(dx: -padX, dy: -padY)
+                if let plate = CIFilter(name: "CIRoundedRectangleGenerator", parameters: [
+                    "inputExtent": CIVector(x: plateRect.minX, y: plateRect.minY, z: plateRect.width, w: plateRect.height),
+                    "inputRadius": box.radius,
+                    "inputColor": CIColor(red: box.color.red, green: box.color.green, blue: box.color.blue, alpha: box.color.alpha),
+                ])?.outputImage {
+                    place(opacity(plate, q))
+                }
+            }
+            place(opacity(shifted, q))
             return result
         }
         for (index, piece) in pieces.enumerated() {

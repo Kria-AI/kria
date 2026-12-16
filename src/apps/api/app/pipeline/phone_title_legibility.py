@@ -268,6 +268,12 @@ def settle_informative_text(
         treatment = "creator"
     elif scrimmed or (DESIGN_ID_KEY in source and row.get("shadow_enabled") is True):
         treatment = "design"
+    elif "background_color" in authored or (
+        "shadow_enabled" in authored and row.get("shadow_enabled") is False
+    ):
+        # A plate, or a design that turned the shadow off, is the legibility device.
+        # Measuring the ink against the footage would put the shared shadow back on top.
+        treatment = "design"
     elif row.get("shadow_enabled") is True:
         treatment = "preference" if wanted.get("shadow_enabled") is True else "design"
     elif not settings.title_legibility_enabled:

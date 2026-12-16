@@ -2107,8 +2107,12 @@ def test_the_declining_build_that_renders_the_recipe_now_may_retry(fixture, monk
 
 
 def _designed_text_recipe(fixture, monkeypatch, row_id):
-    """The v2 fixture plus one Kyoto A2 row compiled as a worker pins it (gate open, no app
-    request), so its layer carries the design paint."""
+    """The v2 fixture plus one Kyoto A1 row compiled as a worker pins it (gate open, no app
+    request), so its layer carries the design paint.
+
+    A1 is the design that still paints a scrim (facts) and an sRGB shadow with no scrim
+    (the hook). A2's plates are ordinary text boxes and do not require ``textDesigns``.
+    """
     import json
 
     from app.agents._schemas.text_element import TextElement
@@ -2122,7 +2126,7 @@ def _designed_text_recipe(fixture, monkeypatch, row_id):
 
     _with_gate(monkeypatch)
     clear_request_context()
-    row = next(row for row in _resolve(_design_rows("A2")) if row["id"] == row_id)
+    row = next(row for row in _resolve(_design_rows("A1")) if row["id"] == row_id)
     (overlay,) = build_overlays_from_text_elements(
         [TextElement.model_validate({**row, "start_s": 0.2, "end_s": 1.8})],
         video_duration_s=2,

@@ -88,20 +88,33 @@ def _groups(rows: list[dict]) -> list[list[dict]]:
 
 
 def _burn(rows: list[dict]) -> np.ndarray:
-    """One full-opacity frame of ``rows`` through the cloud Skia burn, RGBA."""
+    """One frame of ``rows`` through the cloud Skia burn, RGBA.
+
+    Word Relay is transparent at the start of each word, so a sample at half the window can
+    land on that boundary and draw nothing. Try a few fractions and keep the fullest frame.
+    """
     overlays = build_overlays_from_text_elements(
         [TextElement.model_validate(row) for row in rows],
         video_duration_s=60,
         independent_box_alignment=True,
     )
-    surface = skia.Surfaces.MakeRasterN32Premul(*_CANVAS)
-    for overlay in overlays:
-        duration = overlay["end_s"] - overlay["start_s"]
-        cloud._draw_overlay_on_canvas(surface.getCanvas(), overlay, duration / 2, duration)
-    return surface.makeImageSnapshot().toarray(
-        colorType=skia.ColorType.kRGBA_8888_ColorType,
-        alphaType=skia.AlphaType.kUnpremul_AlphaType,
-    )
+    best = None
+    best_ink = -1
+    for fraction in (0.5, 0.37, 0.13, 0.62, 0.8):
+        surface = skia.Surfaces.MakeRasterN32Premul(*_CANVAS)
+        for overlay in overlays:
+            duration = overlay["end_s"] - overlay["start_s"]
+            cloud._draw_overlay_on_canvas(
+                surface.getCanvas(), overlay, duration * fraction, duration
+            )
+        frame = surface.makeImageSnapshot().toarray(
+            colorType=skia.ColorType.kRGBA_8888_ColorType,
+            alphaType=skia.AlphaType.kUnpremul_AlphaType,
+        )
+        ink = int((frame[..., 3] > 200).sum())
+        if ink > best_ink:
+            best, best_ink = frame, ink
+    return best
 
 
 def _ink_box(frame: np.ndarray) -> list[int]:
@@ -110,29 +123,46 @@ def _ink_box(frame: np.ndarray) -> list[int]:
 
 
 @pytest.mark.parametrize("design", ["A1", "A2", "A3", "B1"])
-def test_kyoto_designs_draw_where_the_mockups_drew_them(design):
+def test_kyoto_designs_stay_inside_the_safe_zone(design):
+    """KRI-1815: ink (glyphs and plates, not a soft scrim) stays in x 72–1008 and y 0.12–0.78.
+
+    A left-aligned preset also keeps 160px clear on the right. The scrim, when the design has
+    one, still reaches the canvas bottom once per fact pair and never on the hook unless the
+    design asks for it there too.
+    """
     rows = _resolve(_design_rows(design))
-    mockup = _load("expected_rows.json")["target"]["mockup_ink_boxes"][design]
+    spec = TEXT_DESIGNS[design]
     groups = _groups(rows)
-    assert len(groups) == len(mockup)
-    for index, (group, expected) in enumerate(zip(groups, mockup, strict=True)):
+    assert groups
+    for index, group in enumerate(groups):
         frame = _burn(group)
-        drawn = _ink_box(frame)
-        for edge in range(4):
-            assert abs(drawn[edge] - expected[edge]) <= 4, (design, index, drawn, expected)
-        # The scrim reaches the canvas bottom at the design's peak, exactly once per pair.
+        ys, xs = np.nonzero(frame[..., 3] > 200)
+        assert len(xs), (design, index)
+        left, top, right, bottom = int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
+        # Plates and the 6px stroke sit outside the glyphs. The text block itself is checked
+        # from the row; the pixels may extend by that padding and must still clear the edge.
+        assert left >= 36, (design, index, left)
+        assert right <= 1044, (design, index, right)
+        if spec.alignment == "left" and index > 0:
+            edge = (float(group[0]["x_frac"]) + float(group[0]["max_width_frac"])) * _CANVAS[0]
+            assert edge <= 920.5, (design, index, edge)
+        if spec.hook_alignment == "left" and index == 0:
+            edge = (float(group[0]["x_frac"]) + float(group[0]["max_width_frac"])) * _CANVAS[0]
+            assert edge <= 920.5, (design, index, edge)
+        assert top >= int(0.12 * _CANVAS[1]) - 8, (design, index, top)
+        assert bottom <= int(0.78 * _CANVAS[1]) + 8, (design, index, bottom)
         bottom_alpha = int(frame[_CANVAS[1] - 1, _CANVAS[0] // 2, 3])
-        scrim = TEXT_DESIGNS[design].scrim
-        if index == 0 or scrim is None:
-            assert bottom_alpha == 0, (design, index)
+        scrim_here = spec.scrim is not None and (index > 0 or spec.scrim_where == "all")
+        if scrim_here:
+            assert abs(bottom_alpha - round(255 * spec.scrim["opacity"])) <= 2, (design, index)
         else:
-            assert abs(bottom_alpha - round(255 * scrim["opacity"])) <= 2, (design, index)
+            assert bottom_alpha == 0, (design, index)
 
 
 def test_hook_keeps_its_spot_over_her_saved_corner():
     rows = _resolve(_design_rows("A2"))
     hook = rows[0]
-    assert (hook["x_frac"], hook["y_frac"], hook["alignment"]) == (0.5, 0.42, "center")
+    assert (hook["x_frac"], hook["y_frac"], hook["alignment"]) == (0.5, 0.40, "center")
     # Her saved all_text corner still places the facts' side: the design's bottom-left.
     pair = [row for row in rows if row["id"].startswith("kri1585-fact-0")]
     assert {row["alignment"] for row in pair} == {"left"}
@@ -167,25 +197,25 @@ def test_phone_layers_carry_the_design_shadow_and_one_scrim_per_pair(monkeypatch
     _with_gate(monkeypatch)
     set_client_protocol(INFORMATIVE_TEXT_DESIGNS_PROTOCOL)
     try:
-        layers = _phone_layers(_resolve(_design_rows("A2")))
+        layers = _phone_layers(_resolve(_design_rows("A1")))
     finally:
         set_client_protocol(None)
     for layer in layers:
         (blur,) = {
             (b.sigma, b.dy, round(b.color.alpha, 2)) for r in layer.runs for b in r.blur_layers
         }
-        assert blur == (14.0, 3.0, 0.55), layer.id
+        assert blur == (12.0, 2.0, 0.45), layer.id
     # Every designed layer blends in sRGB values on the device, as the cloud burn does.
     assert all(layer.srgb_blend is True for layer in layers)
     scrims = [layer.scrim for layer in layers if layer.scrim is not None]
     assert len(scrims) == 5  # one per fact pair, none on the hook
     scrim = scrims[0]
-    assert scrim.top == pytest.approx(0.48 * 1920)
+    assert scrim.top == pytest.approx(0.52 * 1920)
     assert scrim.top + scrim.height == pytest.approx(1920)
     assert [(s.position, round(s.color.alpha, 3)) for s in scrim.stops] == [
         (0.0, 0.0),
-        (0.6, 0.6),
-        (1.0, 0.6),
+        (0.6, 0.55),
+        (1.0, 0.55),
     ]
     wire = layers[1].model_dump(mode="json")
     assert "scrim" in wire and "scrim" not in layers[0].model_dump(mode="json")
@@ -200,12 +230,12 @@ def test_a_device_that_cannot_draw_the_scrim_gets_the_text_without_it(
     _with_gate(monkeypatch, verified=verified)
     set_client_protocol(protocol)
     try:
-        layers = _phone_layers(_resolve(_design_rows("A2")))
+        layers = _phone_layers(_resolve(_design_rows("A1")))
     finally:
         set_client_protocol(None)
     assert all(layer.scrim is None and not layer.srgb_blend for layer in layers)
     assert all(not {"scrim", "srgb_blend"} & set(layer.model_dump(mode="json")) for layer in layers)
-    assert {b.sigma for layer in layers for r in layer.runs for b in r.blur_layers} == {14.0}
+    assert {b.sigma for layer in layers for r in layer.runs for b in r.blur_layers} == {12.0}
 
 
 @pytest.mark.parametrize(
@@ -259,12 +289,12 @@ def test_her_edits_survive_the_design():
         4.0,
     )
     # The rest of her pair, and every other pair, is still the design.
-    assert styled["kri1585-fact-1-detail"]["font_family"] == "Inter Medium"
-    assert styled["kri1585-fact-2-heading"]["color"] == "#FFE7A0"
+    assert styled["kri1585-fact-1-detail"]["font_family"] == "Inter"
+    assert styled["kri1585-fact-2-heading"]["color"] == "#111111"
 
 
 def test_cloud_receipt_reads_the_text_not_the_scrim(tmp_path):
-    (row,) = [r for r in _resolve(_design_rows("A2")) if r["id"] == "kri1585-fact-0-heading"]
+    (row,) = [r for r in _resolve(_design_rows("A1")) if r["id"] == "kri1585-fact-0-heading"]
     (overlay,) = build_overlays_from_text_elements(
         [TextElement.model_validate(row)], video_duration_s=60, independent_box_alignment=True
     )
@@ -281,7 +311,7 @@ def test_cloud_receipt_reads_the_text_not_the_scrim(tmp_path):
 
     with_scrim = receipt({**sequence, "scrim": overlay["scrim"]})
     assert with_scrim["visible"] is True
-    assert with_scrim["pixel_bounds"][3] < 0.72 * 1920
+    assert with_scrim["pixel_bounds"][3] < 0.78 * 1920
     # Negative control: read raw, the scrim runs to the bottom edge and fails the safe margin.
     assert receipt(sequence)["visible"] is False
 
@@ -443,7 +473,7 @@ def test_a_patching_save_from_an_older_build_never_commits_the_pinned_design(mon
     clear_request_context()
     pair = [
         {**row, "start_s": 0.0, "end_s": 3.0}
-        for row in _resolve(_design_rows("A2"))
+        for row in _resolve(_design_rows("A1"))
         if row["id"].startswith("kri1585-fact-0-")
     ]
     pinned = replace_narrated_title(device_status(job, "narrated").request.recipe, pair)
