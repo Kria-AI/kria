@@ -40,6 +40,10 @@ How to choose:
    photo of ONE named person or place with a short fact she states about them. If the only thing you could put on screen is
    her sentence, a title or a label, do not propose it: a scene that only
    repeats her words fails its check and wastes her time.
+   A comparison needs a real value on BOTH sides in her words (a price against a
+   price, a score against a score). An opinion set against an opinion, or a worth
+   set against a feeling ("valued at 150 million, but his head is not in it"), has
+   nothing to draw: do not propose it.
 2. Returning no ideas is a correct answer. Greetings, opinions, feelings,
    jokes, small talk, filler, chatter between people, repeated takes and
    restarts, and talk about nothing visual get NO scene. Never add an idea to

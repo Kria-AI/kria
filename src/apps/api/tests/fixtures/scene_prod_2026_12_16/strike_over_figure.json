@@ -1,0 +1,279 @@
+{
+ "nodes": [
+  {
+   "x": 540.0,
+   "y": 320.0,
+   "id": "kicker",
+   "on": null,
+   "draw": 1.0,
+   "font": "Host Grotesk",
+   "size": 64.0,
+   "text": "Should be worth",
+   "type": "text",
+   "align": "left",
+   "color": "#FFFFFF",
+   "scale": 1.0,
+   "width": 900.0,
+   "backing": null,
+   "counter": null,
+   "opacity": 0.0,
+   "rotation": 0.0,
+   "keyframes": {
+    "y": [
+     {
+      "frame": 19,
+      "value": 350.0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 39,
+      "value": 320.0,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "opacity": [
+     {
+      "frame": 19,
+      "value": 0.0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 29,
+      "value": 1.0,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   },
+   "max_lines": 1,
+   "line_height": 1.0
+  },
+  {
+   "x": 540.0,
+   "y": 560.0,
+   "id": "fig",
+   "on": null,
+   "draw": 1.0,
+   "font": "Anybody",
+   "size": 360.0,
+   "text": null,
+   "type": "text",
+   "align": "left",
+   "color": "#FFFFFF",
+   "scale": 1.0,
+   "width": 900.0,
+   "backing": null,
+   "counter": {
+    "prefix": "€",
+    "suffix": "M",
+    "decimals": 0,
+    "to_value": 150.0,
+    "separator": ",",
+    "from_value": 0.0
+   },
+   "opacity": 0.0,
+   "rotation": 0.0,
+   "keyframes": {
+    "y": [
+     {
+      "frame": 48,
+      "value": 590.0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 70,
+      "value": 560.0,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "opacity": [
+     {
+      "frame": 48,
+      "value": 0.0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 56,
+      "value": 1.0,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   },
+   "max_lines": 1,
+   "line_height": 1.0
+  },
+  {
+   "x": 540.0,
+   "y": 790.0,
+   "id": "rule",
+   "draw": 0.0,
+   "type": "line",
+   "color": "#FFFFFF",
+   "scale": 1.0,
+   "width": 4.0,
+   "points": [
+    [
+     -450.0,
+     0.0
+    ],
+    [
+     450.0,
+     0.0
+    ]
+   ],
+   "smooth": false,
+   "opacity": 1.0,
+   "rotation": 0.0,
+   "keyframes": {
+    "draw": [
+     {
+      "frame": 118,
+      "value": 0.0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 138,
+      "value": 1.0,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "x": 540.0,
+   "y": 880.0,
+   "id": "name",
+   "on": null,
+   "draw": 1.0,
+   "font": "Host Grotesk",
+   "size": 72.0,
+   "text": "But Rashford isn't",
+   "type": "text",
+   "align": "left",
+   "color": "#FFFFFF",
+   "scale": 1.0,
+   "width": 900.0,
+   "backing": null,
+   "counter": null,
+   "opacity": 0.0,
+   "rotation": 0.0,
+   "keyframes": {
+    "y": [
+     {
+      "frame": 143,
+      "value": 910.0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 163,
+      "value": 880.0,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "opacity": [
+     {
+      "frame": 143,
+      "value": 0.0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 151,
+      "value": 1.0,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   },
+   "max_lines": 1,
+   "line_height": 1.0
+  },
+  {
+   "x": 540.0,
+   "y": 570.0,
+   "id": "strike",
+   "draw": 0.0,
+   "type": "line",
+   "color": "#FFD400",
+   "scale": 1.0,
+   "width": 16.0,
+   "points": [
+    [
+     -450.0,
+     0.0
+    ],
+    [
+     450.0,
+     0.0
+    ]
+   ],
+   "smooth": false,
+   "opacity": 1.0,
+   "rotation": 0.0,
+   "keyframes": {
+    "draw": [
+     {
+      "frame": 185,
+      "value": 0.0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 203,
+      "value": 1.0,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "x": 540.0,
+   "y": 1060.0,
+   "id": "reason",
+   "on": null,
+   "draw": 1.0,
+   "font": "Host Grotesk",
+   "size": 72.0,
+   "text": "Blame what's in his head",
+   "type": "text",
+   "align": "left",
+   "color": "#FFFFFF",
+   "scale": 1.0,
+   "width": 900.0,
+   "backing": null,
+   "counter": null,
+   "opacity": 0.0,
+   "rotation": 0.0,
+   "keyframes": {
+    "y": [
+     {
+      "frame": 335,
+      "value": 1090.0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 355,
+      "value": 1060.0,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "opacity": [
+     {
+      "frame": 335,
+      "value": 0.0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 343,
+      "value": 1.0,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   },
+   "max_lines": 2,
+   "line_height": 1.05
+  }
+ ],
+ "version": 1,
+ "background": {
+  "type": "solid",
+  "color": "#C8102E"
+ },
+ "duration_frames": 393
+}

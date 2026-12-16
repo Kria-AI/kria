@@ -834,6 +834,8 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
             issues.extend(picture_check.issues)
             issues.extend(rules.emoji_issues(check.doc))
             issues.extend(rules.fit_issues(check.doc))
+            issues.extend(rules.line_over_text_issues(check.doc))
+            issues.extend(rules.plain_caption_issues(check.doc))
             issues.extend(rules.grounding_issues(check.doc, facts, input.sources()))
         return _answer(data, check.doc, facts, issues, repairs, pictures)
 

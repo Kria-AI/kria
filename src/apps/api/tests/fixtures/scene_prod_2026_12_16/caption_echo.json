@@ -1,0 +1,165 @@
+{
+ "nodes": [
+  {
+   "x": 540.0,
+   "y": 600.0,
+   "id": "quote-1",
+   "on": null,
+   "draw": 1.0,
+   "font": "Inter",
+   "size": 80.0,
+   "text": "zaten normal şartlarda 150 milyon euro skalasını görmesi",
+   "type": "text",
+   "align": "center",
+   "color": "#000000",
+   "scale": 1.0,
+   "width": 920.0,
+   "backing": null,
+   "counter": null,
+   "opacity": 1.0,
+   "rotation": 0.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 0,
+      "value": 0.0,
+      "easing": "linear"
+     },
+     {
+      "frame": 6,
+      "value": 1.0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 118,
+      "value": 0.0,
+      "easing": "hold"
+     }
+    ]
+   },
+   "max_lines": 4,
+   "line_height": 1.15
+  },
+  {
+   "x": 540.0,
+   "y": 600.0,
+   "id": "quote-2",
+   "on": null,
+   "draw": 1.0,
+   "font": "Inter",
+   "size": 80.0,
+   "text": "gereken bir oyuncu ama Rashford 150 milyon euro değilse",
+   "type": "text",
+   "align": "center",
+   "color": "#000000",
+   "scale": 1.0,
+   "width": 920.0,
+   "backing": null,
+   "counter": null,
+   "opacity": 1.0,
+   "rotation": 0.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 118,
+      "value": 0.0,
+      "easing": "linear"
+     },
+     {
+      "frame": 124,
+      "value": 1.0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 196,
+      "value": 0.0,
+      "easing": "hold"
+     }
+    ]
+   },
+   "max_lines": 4,
+   "line_height": 1.15
+  },
+  {
+   "x": 540.0,
+   "y": 600.0,
+   "id": "quote-3",
+   "on": null,
+   "draw": 1.0,
+   "font": "Inter",
+   "size": 80.0,
+   "text": "bugün sebebi biraz da eee, kusura bakmasın yani beyninin",
+   "type": "text",
+   "align": "center",
+   "color": "#000000",
+   "scale": 1.0,
+   "width": 920.0,
+   "backing": null,
+   "counter": null,
+   "opacity": 1.0,
+   "rotation": 0.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 196,
+      "value": 0.0,
+      "easing": "linear"
+     },
+     {
+      "frame": 202,
+      "value": 1.0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 355,
+      "value": 0.0,
+      "easing": "hold"
+     }
+    ]
+   },
+   "max_lines": 4,
+   "line_height": 1.15
+  },
+  {
+   "x": 540.0,
+   "y": 600.0,
+   "id": "quote-4",
+   "on": null,
+   "draw": 1.0,
+   "font": "Inter",
+   "size": 80.0,
+   "text": "içinde ot olması.",
+   "type": "text",
+   "align": "center",
+   "color": "#000000",
+   "scale": 1.0,
+   "width": 920.0,
+   "backing": null,
+   "counter": null,
+   "opacity": 1.0,
+   "rotation": 0.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 355,
+      "value": 0.0,
+      "easing": "linear"
+     },
+     {
+      "frame": 361,
+      "value": 1.0,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   },
+   "max_lines": 4,
+   "line_height": 1.15
+  }
+ ],
+ "version": 1,
+ "background": {
+  "type": "solid",
+  "color": "#F4EFE6"
+ },
+ "duration_frames": 393
+}
