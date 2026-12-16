@@ -1818,6 +1818,7 @@
         "src/apps/api/tests/fixtures/tahini_voiceover_hold.json",
         "src/apps/api/app/kria/approval_readiness.py",
         "src/apps/api/app/kria/reply_consistency.py",
+        "src/apps/api/app/kria/reply_details.py",
         "src/apps/api/tests/fixtures/kria_reply_consistency/",
         "src/apps/api/tests/fixtures/kri1485_q2_run3_replies.json",
         "src/apps/api/tests/kria/test_reply_consistency.py",
