@@ -595,6 +595,217 @@
    "93c66898-a62a-4c15-9b46-4bdca206f706",
    "71070337-8eff-4c0d-8bca-7d20d7bbf402",
    "analysis-proxy-ios-7D83E3FF-1430-4A18-BF5E-8D54767481F5.mp4"
-  ]
+  ],
+  "research": {
+   "note": "The sourced text the creator approved (prepared before approval, design B1, replayed at render): the 10 facts the search returned, and the 8 rows written over the whole video.",
+   "retrieved_at": "2026-12-15T12:31:11.703697+00:00",
+   "evidence_facts": [
+    {
+     "id": "fact-0",
+     "text": "LASK–Fenerbahçe on December 9, 2026 was a 2026/27 UEFA Champions League league-phase matchday-six fixture, not a friendly.",
+     "sources": [
+      {
+       "url": "https://www.lask.at/de/m/news/grosse-buehne-grosser-gegner-lask-empfaengt-fenerbahce",
+       "title": "Grosse Bühne, grosser Gegner: LASK empfängt Fenerbahçe"
+      }
+     ]
+    },
+    {
+     "id": "fact-1",
+     "text": "LASK–Fenerbahçe was hosted by LASK at Linz’s Oberösterreich Arena, also known as Raiffeisen Arena, with kickoff scheduled for 21:00 local time.",
+     "sources": [
+      {
+       "url": "https://www.lask.at/de/m/news/grosse-buehne-grosser-gegner-lask-empfaengt-fenerbahce",
+       "title": "Grosse Bühne, grosser Gegner: LASK empfängt Fenerbahçe"
+      }
+     ]
+    },
+    {
+     "id": "fact-2",
+     "text": "LASK–Fenerbahçe was the clubs’ first competitive meeting, according to LASK’s official preview.",
+     "sources": [
+      {
+       "url": "https://www.lask.at/de/m/news/grosse-buehne-grosser-gegner-lask-empfaengt-fenerbahce",
+       "title": "Grosse Bühne, grosser Gegner: LASK empfängt Fenerbahçe"
+      }
+     ]
+    },
+    {
+     "id": "fact-3",
+     "text": "Before LASK–Fenerbahçe, Fenerbahçe had eight points and LASK six after five league-phase matches.",
+     "sources": [
+      {
+       "url": "https://www.lask.at/de/m/news/grosse-buehne-grosser-gegner-lask-empfaengt-fenerbahce",
+       "title": "Grosse Bühne, grosser Gegner: LASK empfängt Fenerbahçe"
+      }
+     ]
+    },
+    {
+     "id": "fact-4",
+     "text": "In LASK–Fenerbahçe, Mattéo Guendouzi opened the scoring in the 26th minute with a deflected shot following a defensive clearance.",
+     "sources": [
+      {
+       "url": "https://www.haberturk.com/spor/lask-linz-fenerbahce-mac-sonucu-iste-lask-fb-maci-ozeti-ve-golleri-sampiyonlar-ligi-3933477",
+       "title": "LASK Linz Fenerbahçe MAÇ SONUCU - İşte LASK FB maçı özeti ve golleri (Şampiyonlar Ligi) - Son Dakika Fenerbahçe Haberleri - Habertürk"
+      }
+     ]
+    },
+    {
+     "id": "fact-5",
+     "text": "In LASK–Fenerbahçe, Samuel Adeniran equalised in the 58th minute after Fenerbahçe failed to clear a left-sided attack.",
+     "sources": [
+      {
+       "url": "https://www.haberturk.com/spor/lask-linz-fenerbahce-mac-sonucu-iste-lask-fb-maci-ozeti-ve-golleri-sampiyonlar-ligi-3933477",
+       "title": "LASK Linz Fenerbahçe MAÇ SONUCU - İşte LASK FB maçı özeti ve golleri (Şampiyonlar Ligi) - Son Dakika Fenerbahçe Haberleri - Habertürk"
+      }
+     ]
+    },
+    {
+     "id": "fact-6",
+     "text": "In LASK–Fenerbahçe, Mason Greenwood restored the visitors’ lead in the 76th minute, finishing Archie Brown’s low cross after Oğuz Aydın’s pass down the left.",
+     "sources": [
+      {
+       "url": "https://www.haberturk.com/spor/lask-linz-fenerbahce-mac-sonucu-iste-lask-fb-maci-ozeti-ve-golleri-sampiyonlar-ligi-3933477",
+       "title": "LASK Linz Fenerbahçe MAÇ SONUCU - İşte LASK FB maçı özeti ve golleri (Şampiyonlar Ligi) - Son Dakika Fenerbahçe Haberleri - Habertürk"
+      }
+     ]
+    },
+    {
+     "id": "fact-7",
+     "text": "In LASK–Fenerbahçe, Christoph Lang scored the decisive equaliser in the 83rd minute, converting his own rebound after Saša Kalajdžić knocked down a left-wing cross.",
+     "sources": [
+      {
+       "url": "https://www.haberturk.com/spor/lask-linz-fenerbahce-mac-sonucu-iste-lask-fb-maci-ozeti-ve-golleri-sampiyonlar-ligi-3933477",
+       "title": "LASK Linz Fenerbahçe MAÇ SONUCU - İşte LASK FB maçı özeti ve golleri (Şampiyonlar Ligi) - Son Dakika Fenerbahçe Haberleri - Habertürk"
+      }
+     ]
+    },
+    {
+     "id": "fact-8",
+     "text": "LASK–Fenerbahçe finished 2–2, as confirmed by UEFA’s full-time statistics document.",
+     "sources": [
+      {
+       "url": "https://www.uefa.com/newsfiles/UCL/2027/2049659_TS.pdf#page=1",
+       "title": "# Team Statistics Full Time"
+      }
+     ]
+    },
+    {
+     "id": "fact-9",
+     "text": "LASK–Fenerbahçe left the clubs on seven and nine league-phase points respectively; Habertürk’s report inconsistently gives Fenerbahçe eight points in its introduction but nine in its main text.",
+     "sources": [
+      {
+       "url": "https://www.lask.at/de/m/news/grosse-buehne-grosser-gegner-lask-empfaengt-fenerbahce",
+       "title": "Grosse Bühne, grosser Gegner: LASK empfängt Fenerbahçe"
+      }
+     ]
+    }
+   ],
+   "texts": [
+    {
+     "text": "Fenerbahçe away at LASK.",
+     "level": "hook",
+     "start_s": 0.0,
+     "end_s": 3.4,
+     "media_ids": [
+      "analysis-proxy-ios-9A38CCBB-A1CA-45C9-AF59-BAF74A3BB6F0.mp4",
+      "c249115f-b30f-41c3-8f4a-e2df73769112",
+      "5d09e9f9-d527-4807-b707-f0757db00cf6"
+     ],
+     "fact_ids": [
+      "fact-0",
+      "fact-1"
+     ]
+    },
+    {
+     "text": "We played in Linz.",
+     "level": "line",
+     "start_s": 4.0,
+     "end_s": 6.2,
+     "media_ids": [
+      "analysis-proxy-ios-4227F2B6-A776-4471-81AE-6BBE67F3EF5C.mp4",
+      "cfeb1931-4552-4645-a255-6eb564154abd"
+     ],
+     "fact_ids": [
+      "fact-1"
+     ]
+    },
+    {
+     "text": "Our first meeting.",
+     "level": "line",
+     "start_s": 6.2,
+     "end_s": 7.7,
+     "media_ids": [
+      "analysis-proxy-ios-2D513540-2F44-4D3F-A700-415922110F68.mp4"
+     ],
+     "fact_ids": [
+      "fact-2"
+     ]
+    },
+    {
+     "text": "Mattéo Guendouzi scored first.",
+     "level": "line",
+     "start_s": 7.7,
+     "end_s": 10.1,
+     "media_ids": [
+      "b56dbc19-f921-4193-804b-1aeb9fe59fda",
+      "6e35cb57-b7fc-4af4-b27c-ce10c7cac767"
+     ],
+     "fact_ids": [
+      "fact-4"
+     ]
+    },
+    {
+     "text": "Adeniran equalised.",
+     "level": "line",
+     "start_s": 10.1,
+     "end_s": 11.6,
+     "media_ids": [
+      "analysis-proxy-ios-463E703E-92AF-4720-9D4D-411F66174A33.mp4"
+     ],
+     "fact_ids": [
+      "fact-5"
+     ]
+    },
+    {
+     "text": "Mason Greenwood restored our lead.",
+     "level": "line",
+     "start_s": 11.6,
+     "end_s": 14.3,
+     "media_ids": [
+      "f18e5e8e-8c95-4613-863e-060c46b606d3",
+      "analysis-proxy-ios-D6F664EF-4CA4-49D1-B168-0AC6E9A8FC8B.mp4"
+     ],
+     "fact_ids": [
+      "fact-6"
+     ]
+    },
+    {
+     "text": "Christoph Lang equalised.",
+     "level": "line",
+     "start_s": 14.3,
+     "end_s": 16.7,
+     "media_ids": [
+      "93c66898-a62a-4c15-9b46-4bdca206f706",
+      "71070337-8eff-4c0d-8bca-7d20d7bbf402"
+     ],
+     "fact_ids": [
+      "fact-7"
+     ]
+    },
+    {
+     "text": "The match ended 2–2.",
+     "level": "line",
+     "start_s": 16.7,
+     "end_s": 18.2,
+     "media_ids": [
+      "analysis-proxy-ios-7D83E3FF-1430-4A18-BF5E-8D54767481F5.mp4"
+     ],
+     "fact_ids": [
+      "fact-8"
+     ]
+    }
+   ]
+  }
  }
 }

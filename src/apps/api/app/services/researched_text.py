@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -267,6 +268,9 @@ def _cited_nothing(raw_text: str) -> bool:
 
 # A final score such as "2-1" or "3–0". A year range ("2023-24") or a date has more digits.
 _SCORELINE = re.compile(r"(?<![\d.,/])\d{1,2}\s*[-–]\s*\d{1,2}(?![\d.,/])")
+# The same score where a sentence may go on after it ("ended 2–2." or "2–2, as ..."), which
+# `_SCORELINE` misses.
+_SCORE_IN_COPY = re.compile(r"(?<![\d.,/])\d{1,2}\s*[-–]\s*\d{1,2}(?![\d/]|[.,]\d)")
 
 
 def _is_event_report(evidence: ResearchEvidence) -> bool:
@@ -491,7 +495,12 @@ class ResearchCopyAgent(Agent[ResearchCopyInput, ResearchCopyOutput]):
         if input.text_design is not None:
             return _designed_copy_prompt(input, payload)
         return (
-            (_STORY_GUIDANCE + _EVENT_GUIDANCE if input.snapshot.get("event_context") else "")
+            (
+                _STORY_GUIDANCE + _event_guidance(input.snapshot)
+                if input.snapshot.get("event_context")
+                else ""
+            )
+            + _part_guidance(input.snapshot)
             + "Write SHORT researched on-screen explanations matching pictured subjects. "
             "Teach one supported fact per caption: for historical layers prefer named eras and "
             "successive settlement, not an ambiguous total date range or an assertion of "
@@ -603,6 +612,10 @@ _STORY_GUIDANCE = (
 )
 
 
+# Over story parts the early footage is the city before the match (prod thread b44103a6), so the
+# sentence is left out there and `_PART_GUIDANCE` sets the scene on the first supplied window.
+_EARLY_FOOTAGE_SETTING = "Use early fan footage for anticipation and setting. "
+
 _EVENT_GUIDANCE = (
     "For a public event establish the participants, place and stakes, then the turning "
     "points and outcome in order. A match recap must name both teams and give the "
@@ -612,7 +625,8 @@ _EVENT_GUIDANCE = (
     "phrases. Keep the competition and every qualifier that makes a record true. "
     "A first away win in a competition is not a first away win in all games. "
     "Give scores in team order, or say we won with the winning number first. "
-    "Use early fan footage for anticipation and setting. Save the decisive play and "
+    + _EARLY_FOOTAGE_SETTING
+    + "Save the decisive play and "
     "result for later reactions and the ending. Omit secondary facts to fit. "
     "Do not borrow facts from another date or fixture. An account from the stands "
     "can recap play as context. "
@@ -626,6 +640,27 @@ _EVENT_GUIDANCE = (
     "A precise milestone beats a vague claim of progress. Skip calendar dates, generic "
     "standings and administrative trivia. Never guess which team the creator supports. "
 )
+
+# KRI-1816: over story parts the writer is offered only the windows over the parts the facts are
+# about (`with_story_parts`), so the scene is set there and the opening may be another part.
+_PART_GUIDANCE = (
+    "The video plays parts of a day in order. Each slot, research window and the hook carry "
+    "part: the place and theme of the part they play over, and topic_relevant, whether the "
+    "facts are about it. Only windows over parts the facts are about are supplied; the other "
+    "parts stay without text. Set the scene on the first supplied window. When "
+    "hook_window.part.topic_relevant is false the hook plays over a part from before the "
+    "topic: name the occasion, and keep plays, scores and results for the windows. "
+)
+
+
+def _event_guidance(snapshot: dict) -> str:
+    if not _parted(snapshot):
+        return _EVENT_GUIDANCE
+    return _EVENT_GUIDANCE.replace(_EARLY_FOOTAGE_SETTING, "")
+
+
+def _part_guidance(snapshot: dict) -> str:
+    return _PART_GUIDANCE if _parted(snapshot) else ""
 
 
 def _designed_copy_prompt(input: ResearchCopyInput, payload: dict) -> str:
@@ -653,7 +688,8 @@ def _designed_copy_prompt(input: ResearchCopyInput, payload: dict) -> str:
         "Write the on-screen text of an informative video from the supplied facts. "
         + _REGISTER_RULES
         + _STORY_GUIDANCE
-        + (_EVENT_GUIDANCE if input.snapshot.get("event_context") else "")
+        + (_event_guidance(input.snapshot) if input.snapshot.get("event_context") else "")
+        + _part_guidance(input.snapshot)
         + "Open with hook: a title for this story, at most hook_window.max_characters, shown "
         "alone over the opening (e.g. 'Kyoto'nun en güzel 25 dakikası', citing a fact that "
         "says Kyoto and one that says 25 dakika). It may frame and invite, but every number "
@@ -756,8 +792,15 @@ class ResearchLayersAgent(Agent[ResearchLayersInput, ResearchLayersOutput]):
             "the supplied facts. "
             + (_REGISTER_RULES + _OTHER_LANES if input.text_design is not None else "")
             + "One layer per requested text (text_requirements): its position "
-            "(top, middle or bottom) and its window inside total_duration_s (the whole video "
-            "when the request names none). A requested translation is its own layer with "
+            "(top, middle or bottom) and its window inside total_duration_s "
+            + (
+                "(when the request names none, over the slots whose part is topic_relevant: "
+                "the video plays parts of a day and the others are not what the facts are "
+                "about). "
+                if _parted(input.snapshot)
+                else "(the whole video when the request names none). "
+            )
+            + "A requested translation is its own layer with "
             "translation_of = the index of the layer it translates, the same evidence_ids, and "
             "exactly the same claims and numbers in the other language: never add, drop or "
             "soften a claim. Cite fact IDs in evidence_ids. No dates, numbers, names, places or "
@@ -878,6 +921,12 @@ class ResearchReviewAgent(Agent[ResearchReviewInput, ResearchReviewOutput]):
                     "voice) are applied by other steps. "
                 )
                 if input.context.text_design is not None
+                else ""
+            )
+            + (
+                "Slots, windows and the hook carry part, the part of the day they play over: "
+                "reject a play, score or result over a part whose topic_relevant is false. "
+                if _parted(input.context.snapshot)
                 else ""
             )
             + "Return ONE JSON OBJECT for the ENTIRE revision, "
@@ -1183,7 +1232,116 @@ def _moment_windows(snapshot: dict, slots: list[dict], after: float) -> list[dic
     return windows if len(windows) >= 2 else []
 
 
+# Words a research topic frames its ask with; they say nothing about what a part shows.
+_TOPIC_FRAME_WORDS = frozenset(
+    "creator creators verify check confirm details detail facts fact information info about "
+    "video footage clip clips".split()
+)
+
+
+def with_story_parts(snapshot: dict, parts: Sequence[Any], topic: str) -> dict:
+    """``snapshot`` with the story parts its slots play in, for research to write over (KRI-1816).
+
+    ``parts`` are the plan's (``UnifiedMontagePlan.story_parts``); ``topic`` the research topic.
+    A part is about the topic when a content word of the topic is in what its slots show (their
+    ``seen`` text and visible text). A part's place says where it was filmed, not what it shows,
+    so it never decides: prod thread b44103a6's topic named Linz, the city walk's place and the
+    stadium's. Only a topic that splits the parts narrows anything: with the switch off, fewer
+    than two parts in the draft, no part about the topic or every part about it, ``snapshot``
+    comes back unchanged.
+    """
+    from app.services.story_parts import base_id, content_words  # noqa: PLC0415
+
+    if not settings.story_parts_text_enabled or len(parts) < 2:
+        return snapshot
+    part_of = {media_id: part for part in parts for media_id in part.media_ids}
+    members: dict[str, list[dict]] = {}
+    for slot in _snapshot_slots(snapshot):
+        part = part_of.get(base_id(slot.get("media_id"), part_of))
+        if part is not None and not slot.get("removed"):
+            members.setdefault(part.part_id, []).append(slot)
+    words = content_words(topic) - _TOPIC_FRAME_WORDS
+    rows = []
+    for part in parts:
+        shown = members.get(part.part_id)
+        if not shown:
+            continue
+        footage = " ".join(
+            f"{(slot.get('seen') or {}).get('text') or ''} {slot.get('visible_text') or ''}"
+            for slot in shown
+        )
+        rows.append(
+            {
+                "part_id": part.part_id,
+                "media_ids": [str(slot["media_id"]) for slot in shown],
+                "place": part.place,
+                "theme": part.theme,
+                "creator_label": part.creator_label,
+                "topic_relevant": bool(words & content_words(footage)),
+            }
+        )
+    if len({row["topic_relevant"] for row in rows}) < 2:
+        return snapshot
+    return {**snapshot, "story_parts": rows}
+
+
+def _parts_by_slot(snapshot: dict) -> dict[str, dict]:
+    return {
+        media_id: row for row in snapshot.get("story_parts") or [] for media_id in row["media_ids"]
+    }
+
+
+def _part_tag(row: dict) -> dict:
+    return {key: row[key] for key in ("part_id", "place", "theme", "creator_label")} | {
+        "topic_relevant": row["topic_relevant"]
+    }
+
+
+def _window_part(by_slot: dict[str, dict], media_ids: Sequence[str]) -> dict | None:
+    """The part a window plays over (the one most of its clips are in), about the topic only
+    when every clip under it is: a line over a walk into the stadium is still over the walk."""
+    rows = [by_slot.get(media_id) for media_id in media_ids]
+    known = [row for row in rows if row is not None]
+    if not known:
+        return None
+    main = max(known, key=lambda row: sum(other is row for other in known))
+    return _part_tag(main) | {
+        "topic_relevant": all(row is not None and row["topic_relevant"] for row in rows)
+    }
+
+
+def _topic_windows(windows: list[dict], by_slot: dict[str, dict]) -> list[dict]:
+    """The windows over the parts the topic is about, tagged and renumbered; [] when none."""
+    offered = []
+    for window in windows:
+        part = _window_part(by_slot, window["media_ids"])
+        if part is not None and part["topic_relevant"]:
+            offered.append({**window, "id": f"window-{len(offered)}", "part": part})
+    return offered
+
+
+def _hook_part(snapshot: dict, hook: dict | None) -> dict | None:
+    """``hook`` with the part it plays over, when the snapshot carries story parts."""
+    by_slot = _parts_by_slot(snapshot)
+    part = _window_part(by_slot, hook["media_ids"]) if hook is not None and by_slot else None
+    return hook if part is None else {**hook, "part": part}
+
+
+def _parted(bound: dict) -> bool:
+    """Whether the writers' snapshot carries story parts (its slots are tagged)."""
+    return any("part" in slot for slot in bound.get("slots") or [])
+
+
 def research_windows(snapshot: dict) -> list[dict]:
+    """Where a legacy explanation may go; over story parts, only those the topic is about."""
+    windows = _research_windows(snapshot)
+    if by_slot := _parts_by_slot(snapshot):
+        # No window over a part about the topic: every window, as before the parts.
+        return _topic_windows(windows, by_slot) or windows
+    return windows
+
+
+def _research_windows(snapshot: dict) -> list[dict]:
     slots = [slot for slot in _snapshot_slots(snapshot) if not slot.get("removed")]
     if not slots:
         raise ResearchUnavailable("There is no footage to explain")
@@ -1317,7 +1475,19 @@ def design_windows(snapshot: dict, text_design: str) -> list[dict]:
     fits, so every clip still carries a line. A spoken edit keeps its pauses (and, with no
     speech timing, is refused as legacy refuses it); a pause cannot be joined across her
     words, so a guide on more pauses than its rows is offered the longest that fit.
+
+    Over story parts (``with_story_parts``, KRI-1816) a window never joins a clip in a part the
+    topic is about to one that is not, and only windows over the parts the topic is about are
+    offered, each tagged with its part; the rest of the video stays bare, and "every window"
+    means every offered one. No such window left: the windows as before the parts.
     """
+    if by_slot := _parts_by_slot(snapshot):
+        if offered := _design_windows(snapshot, text_design, by_slot):
+            return offered
+    return _design_windows(snapshot, text_design, {})
+
+
+def _design_windows(snapshot: dict, text_design: str, by_slot: dict[str, dict]) -> list[dict]:
     from app.pipeline.text_designs import TEXT_DESIGNS  # noqa: PLC0415
 
     guide = TEXT_DESIGNS[text_design].mode == "running_guide"
@@ -1337,56 +1507,93 @@ def design_windows(snapshot: dict, text_design: str) -> list[dict]:
     if moments := _moment_windows(snapshot, slots, facts_start):
         return moments
     # Clips that touch or cross-fade share a stretch; a short clip joins its neighbour across
-    # that cross-fade however long the creator set it, but never across a hole in the timeline.
+    # that cross-fade however long the creator set it, but never across a hole in the timeline,
+    # nor from a story part the topic is about into one it is not. The fourth field counts the
+    # clips off the topic so far: two runs with one between them are never joined.
     spans = []
     stretch = 0
+    off_topic = 0
     for index, slot in enumerate(slots):
         start, end = _window(slot)
+        on_topic = _on_topic(by_slot, slot)
         if index:
-            stretch += start > _window(slots[index - 1])[1] + _CLIP_JOIN_S
+            stretch += start > _window(slots[index - 1])[1] + _CLIP_JOIN_S or (
+                on_topic != _on_topic(by_slot, slots[index - 1])
+            )
             start = max(start, _window(slots[index - 1])[1])
+        off_topic += not on_topic
         if index + 1 < len(slots):
             end = min(end, _window(slots[index + 1])[0])
         start = max(start, facts_start)
         if end > start:
-            spans.append((start, end, stretch))
+            spans.append((start, end, stretch, off_topic))
     merged: list[list[float]] = []
     run: list[float] | None = None
-    for start, end, stretch in spans:
+    for start, end, stretch, before in spans:
         if run is not None and stretch == run[2]:
             run[1] = end
         else:
-            run = [start, end, stretch]
+            run = [start, end, stretch, before]
         if run[1] - run[0] >= min_window_s:
             merged.append(run)
             run = None
     if run is not None and merged and run[2] == merged[-1][2]:
         merged[-1][1] = run[1]
+    if by_slot:
+        merged = [
+            run
+            for run in merged
+            if (
+                part := _window_part(
+                    by_slot, [row["media_id"] for row in _pictured(slots, *_rounded(run))]
+                )
+            )
+            and part["topic_relevant"]
+        ]
     while guide and len(merged) > design_row_budget(hook):
         pairs = range(len(merged) - 1)
         # Over budget a guide line may still cross a hole, but only when no stretch is left
         # that holds two rows.
         index = min(
             pairs,
-            key=lambda i: (merged[i][2] != merged[i + 1][2], merged[i + 1][1] - merged[i][0]),
+            key=lambda i: (
+                merged[i][3] != merged[i + 1][3],
+                merged[i][2] != merged[i + 1][2],
+                merged[i + 1][1] - merged[i][0],
+            ),
         )
-        merged[index : index + 2] = [[merged[index][0], merged[index + 1][1], merged[index][2]]]
+        if merged[index][3] != merged[index + 1][3]:
+            # Only runs with clips off the topic between them are left: the shortest stays bare.
+            del merged[min(range(len(merged)), key=lambda i: merged[i][1] - merged[i][0])]
+            continue
+        merged[index : index + 2] = [[merged[index][0], merged[index + 1][1], *merged[index][2:]]]
     result = []
-    for start, end, _stretch in merged:
-        start, end = round(start, 3), round(end, 3)
+    for run in merged:
+        start, end = _rounded(run)
         chosen = _pictured(slots, start, end)
-        result.append(
-            {
-                "id": f"window-{len(result)}",
-                "start_s": start,
-                "end_s": end,
-                "max_characters": math.floor((end - start) * 15),
-                "media_ids": [row["media_id"] for row in chosen],
-                "seen": [row.get("seen") or {} for row in chosen],
-                "visible_text": [row.get("visible_text") or "" for row in chosen],
-            }
-        )
+        window = {
+            "id": f"window-{len(result)}",
+            "start_s": start,
+            "end_s": end,
+            "max_characters": math.floor((end - start) * 15),
+            "media_ids": [row["media_id"] for row in chosen],
+            "seen": [row.get("seen") or {} for row in chosen],
+            "visible_text": [row.get("visible_text") or "" for row in chosen],
+        }
+        if by_slot:
+            window["part"] = _window_part(by_slot, window["media_ids"])
+        result.append(window)
     return result
+
+
+def _rounded(run: Sequence[float]) -> tuple[float, float]:
+    return round(run[0], 3), round(run[1], 3)
+
+
+def _on_topic(by_slot: dict[str, dict], slot: dict) -> bool:
+    """Whether ``slot`` plays in a story part the topic is about (every slot, with no parts)."""
+    row = by_slot.get(slot["media_id"])
+    return not by_slot or (row is not None and row["topic_relevant"])
 
 
 def _is_story_seed(bar: dict) -> bool:
@@ -1770,7 +1977,12 @@ def _bound_slots(snapshot: dict) -> list[dict]:
         "seen",
         "visible_text",
     )
-    return [{key: row[key] for key in keys if key in row} for row in _snapshot_slots(snapshot)]
+    by_slot = _parts_by_slot(snapshot)
+    return [
+        {key: row[key] for key in keys if key in row}
+        | ({"part": _part_tag(by_slot[row["media_id"]])} if row.get("media_id") in by_slot else {})
+        for row in _snapshot_slots(snapshot)
+    ]
 
 
 def write_research_layers(
@@ -1968,6 +2180,18 @@ def designed_operations(
             raise ResearchUnavailable(
                 f"The hook title is longer than {hook_window['max_characters']} characters"
             )
+        hook_part = _hook_part(snapshot, hook_window).get("part")
+        if (
+            hook_part
+            and not hook_part["topic_relevant"]
+            and _SCORE_IN_COPY.search(written.hook.text)
+        ):
+            # KRI-1816: the opening plays a part from before the topic (the city before the
+            # match); a score there gives the ending away over footage it is not about.
+            raise ResearchUnavailable(
+                "The hook plays over footage from before the topic: name the occasion and keep "
+                "the score for the lines"
+            )
         additions.append(place(written.hook.text, hook_window, hook_facts, "hook"))
     budget = design_row_budget(hook_window)
     rows_written = sum(2 if caption.heading else 1 for caption in written.captions)
@@ -2152,6 +2376,9 @@ def run_researched_revision(
         raise ResearchUnavailable(
             "The footage needs a readable explanation window after the opening"
         )
+    if snapshot.get("story_parts") and not any("part" in row for row in windows):
+        # No window over a part the topic is about: the windows as before, and so the prompts.
+        snapshot = {key: value for key, value in snapshot.items() if key != "story_parts"}
     research_ctx = replace(ctx, thought_summary_callback=None) if ctx else None
     evidence = GroundedResearchAgent(ResearchSearchClient()).run(request, ctx=research_ctx)
     # Bound media-only input: public search never receives the private draft.
@@ -2164,7 +2391,7 @@ def run_researched_revision(
     if _is_event_report(evidence):
         bound["event_context"] = True
     if text_design is not None:
-        bound["hook_window"] = design_opening(snapshot)[0]
+        bound["hook_window"] = _hook_part(snapshot, design_opening(snapshot)[0])
         from app.pipeline.text_designs import TEXT_DESIGNS  # noqa: PLC0415
 
         rows_per_caption = 1 if TEXT_DESIGNS[text_design].mode == "running_guide" else 2

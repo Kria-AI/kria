@@ -4825,6 +4825,8 @@
       "api_tests": "tests/kria/test_fenerbahce_lask_trip_replay.py tests/kria/test_leverkusen_m1_simpler_keeps_filming_order.py",
       "paths": [
         "scripts/kria/score_fenerbahce_lask_trip.py",
+        "src/apps/api/app/kria/research_preview.py",
+        "src/apps/api/app/services/researched_text.py",
         "src/apps/api/app/services/story_parts.py",
         "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-trip/",
         "src/apps/api/tests/kria/test_fenerbahce_lask_trip_replay.py"

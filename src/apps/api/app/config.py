@@ -3625,6 +3625,12 @@ class Settings(BaseSettings):
     # Visuals spread between the clips, and a card of clips only, byte-identical. Apply: fly
     # secret + restart api and worker.
     story_parts_order_enabled: bool = True
+    # Researched text follows the story part it sits over (KRI-1816 PR 2): where the montage
+    # played story parts, sourced facts are written only over the parts their topic is about
+    # (`researched_text.with_story_parts`), the rest stays bare. false = every window is offered,
+    # byte-identical. Needs the order switch (no parts without it). Apply: fly secret + restart
+    # api and worker.
+    story_parts_text_enabled: bool = True
     # KRI-1358 (de1): approval readiness reads the same "the phone Voiceover compiler renders
     # this" fact the draft turn reads, so one clip's own sound under the voice is judged on the
     # phone draft instead of refused as "only works in a voiceover edit made on your iPhone".

@@ -103,7 +103,9 @@ def _place_key(place: str | None) -> str | None:
     return (loose_text(place) or None) if place else None
 
 
-def _words(text: str) -> frozenset[str]:
+def content_words(text: str) -> frozenset[str]:
+    """The folded words of ``text`` that can say what a shot shows (three letters or more, not
+    a stop word)."""
     return frozenset(w for w in loose_words(text) if len(w) > 2 and w not in _STOP_WORDS)
 
 
@@ -165,8 +167,8 @@ def segment_story_parts(items: Sequence[MediaRecord]) -> list[StoryPart]:
     for record in records:
         if record.capture_time is not None:
             continue
-        words = _words(record.theme)
-        scores = [len(words & _words(" ".join(m.theme for m in group))) for group in groups]
+        words = content_words(record.theme)
+        scores = [len(words & content_words(" ".join(m.theme for m in group))) for group in groups]
         best = max(scores)
         groups[scores.index(best) if best else len(groups) - 1].append(record)
 

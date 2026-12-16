@@ -380,6 +380,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         prepared_research_texts,
         research_text_design,
         run_researched_revision,
+        with_story_parts,
         write_research_layers,
     )
 
@@ -429,6 +430,8 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         text_requirements=inputs.brief.live(),
         beat_windows=execution["beat_windows"],
     )
+    # KRI-1816: facts go only over the story parts the topic is about.
+    model_snapshot = with_story_parts(model_snapshot, plan.story_parts, request.topic)
     # KRI-1580: read when the research is written; the approved result keeps its shape after.
     text_design = (
         research_text_design(
