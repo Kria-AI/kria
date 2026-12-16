@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.229.0] - 2026-12-16
+
+### Changed
+- feat(kria): collapse long replies to a lead line with Details (KRI-1835) (#2771) <!-- release-pr: 2771 -->
+
 ## [0.91.228.0] - 2026-12-16
 
 ### Changed
