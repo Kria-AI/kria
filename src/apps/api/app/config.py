@@ -745,6 +745,9 @@ class Settings(BaseSettings):
     # OpenAI (Whisper fallback)
     openai_api_key: str = ""
     anthropic_api_key: str = ""
+    # fal.ai (KRI-1837). SecretStr keeps the key out of repr() and logs.
+    fal_key: SecretStr = SecretStr("")
+    fal_output_expiry_seconds: int = Field(default=3600, ge=60, le=86400)
     creator_comparison_capture_enabled: bool = False
     creator_comparison_capture_dir: str = ""
     creator_comparison_holdout_capture_dir: str = ""
