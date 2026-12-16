@@ -339,7 +339,9 @@ struct ChatMessageRow: View {
                     VoiceoverScriptCard(script: script, mode: voiceoverScriptMode)
                         .id("\(script.scriptID)-\(script.revision)")
                 }
-                if !message.receipts.isEmpty {
+                if message.collapsesReplyDetails {
+                    collapsedReceipts
+                } else if !message.receipts.isEmpty {
                     let review = message.isAuthoritativeReview && !message.usesReplyLead
                     let receipts = review
                         ? ReviewReceiptPresentation.rowsNotAlreadyExplained(message.receipts, requirements: requirements, prose: shownContent)
@@ -357,6 +359,38 @@ struct ChatMessageRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// A long reply told as its lead: misses and partial results stay visible, everything else is one tap away.
+    @ViewBuilder private var collapsedReceipts: some View {
+        let presentation = ReplyDetailsPresentation(receipts: message.receipts, sections: message.replyDetails ?? [])
+        let guesses = message.receipts.flatMap(\.inferredLabels)
+        VStack(alignment: .leading, spacing: 12) {
+            if !presentation.visibleReceipts.isEmpty || !guesses.isEmpty || !message.alsoChanged.isEmpty {
+                RequirementChipsView(
+                    receipts: presentation.visibleReceipts, requirements: requirements, titlesReady: briefSettled,
+                    alsoChanged: message.alsoChanged, alwaysShowTitles: true, hideNeutralUncheckedReason: true,
+                    correct: onCorrectGuess, inferredLabels: guesses
+                )
+            }
+            ForEach(Array(presentation.visibleSections.enumerated()), id: \.offset) { _, section in
+                ReplyDetailSectionView(section: section)
+            }
+            if presentation.count > 0 {
+                ReplyDetailsDisclosure(count: presentation.count, identifier: "reply-details-toggle-\(message.id)") {
+                    if !presentation.hiddenReceipts.isEmpty {
+                        RequirementChipsView(
+                            receipts: presentation.hiddenReceipts, requirements: requirements, titlesReady: briefSettled,
+                            alwaysShowTitles: true, hideNeutralUncheckedReason: true, correct: nil
+                        )
+                    }
+                    ForEach(Array(presentation.hiddenSections.enumerated()), id: \.offset) { _, section in
+                        ReplyDetailSectionView(section: section)
+                    }
+                }
+            }
+        }
+        .padding(.top, 2)
     }
 
     @ViewBuilder private var choiceCard: some View {

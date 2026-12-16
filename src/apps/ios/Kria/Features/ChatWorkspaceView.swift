@@ -4846,12 +4846,16 @@ struct ChatTranscriptMessage: Identifiable, Equatable {
     var replyLead: String? = nil
     /// Deliberate extra changes no request claimed; shown as one muted line under the receipts.
     var alsoChanged: [String] = []
+    /// The rest of a collapsed reply (`reply_details`). Nil from a server that does not collapse replies.
+    var replyDetails: [ReplyDetailSection]? = nil
     /// KRI-815: the voiceover script this reply carries, when the server sent one.
     var voiceoverScript: VoiceoverScript? = nil
 
     /// True only with receipts AND a lead: an old server (no lead) or a reply without receipts renders `content`.
     var usesReplyLead: Bool { !receipts.isEmpty && !(replyLead ?? "").isEmpty }
     var displayedContent: String { usesReplyLead ? (replyLead ?? content) : content }
+    /// The lead with its receipt rows and details behind "Details · N", not the rows spread under it.
+    var collapsesReplyDetails: Bool { usesReplyLead && replyDetails != nil }
 
     /// What the ask sequence reads of this message. Only kinds in `enabled` can draw a card.
     func askEntry(enabled: Set<AskKind>) -> AskFold.Entry {
@@ -4940,7 +4944,7 @@ struct ChatTranscriptMessage: Identifiable, Equatable {
         let momentOrderAnswer = role == .user ? MomentOrderAnswer.parse(payload: event.payload) : nil
         let memoryOperationID = event.payload?["kind"]?.stringValue == "creator_memory_receipt" ? event.payload?["operation_id"]?.stringValue : nil
         let voiceoverScript = role == .assistant ? VoiceoverScript.parse(payload: event.payload) : nil
-        return Self(id: event.id, role: role, content: content, isProposal: isProposal, options: options, recommendedOption: recommendedOption, receipts: receipts, isAuthoritativeReview: event.eventType == "assistant_review", clipQuestion: clipQuestion, songOrderQuestion: songOrderQuestion, songOrderAnswer: songOrderAnswer, choiceQuestion: choiceQuestion, songRangeQuestion: songRangeQuestion, songRangeAnswer: songRangeAnswer, protectedRegionQuestion: protectedRegionQuestion, protectedRegionAnswer: protectedRegionAnswer, momentOrderQuestion: momentOrderQuestion, momentOrderAnswer: momentOrderAnswer, memoryOperationID: memoryOperationID, visualRequest: role == .assistant ? event.payload?["visual_request"]?.objectValue : nil, replyOptions: replyExtras?.options ?? [], replyLead: replyExtras?.lead, alsoChanged: replyExtras?.alsoChanged ?? [], voiceoverScript: voiceoverScript)
+        return Self(id: event.id, role: role, content: content, isProposal: isProposal, options: options, recommendedOption: recommendedOption, receipts: receipts, isAuthoritativeReview: event.eventType == "assistant_review", clipQuestion: clipQuestion, songOrderQuestion: songOrderQuestion, songOrderAnswer: songOrderAnswer, choiceQuestion: choiceQuestion, songRangeQuestion: songRangeQuestion, songRangeAnswer: songRangeAnswer, protectedRegionQuestion: protectedRegionQuestion, protectedRegionAnswer: protectedRegionAnswer, momentOrderQuestion: momentOrderQuestion, momentOrderAnswer: momentOrderAnswer, memoryOperationID: memoryOperationID, visualRequest: role == .assistant ? event.payload?["visual_request"]?.objectValue : nil, replyOptions: replyExtras?.options ?? [], replyLead: replyExtras?.lead, alsoChanged: replyExtras?.alsoChanged ?? [], replyDetails: replyExtras?.details, voiceoverScript: voiceoverScript)
     }
 }
 

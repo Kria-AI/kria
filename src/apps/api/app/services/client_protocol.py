@@ -208,6 +208,8 @@ CAPTION_PIECES_PROTOCOL = 74
 # Chat sizes captions past `CAPTION_SIZE_EARLIER_MAX_PX` only for it (`chat_caption_size_max_px`).
 LARGE_CAPTION_SIZE_PROTOCOL = 75
 
+REPLY_DETAILS_PROTOCOL = 76
+
 
 def chat_caption_size_max_px() -> int:
     """The largest caption size chat may set for the build that sent the message (KRI-1779).

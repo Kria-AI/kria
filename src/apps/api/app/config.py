@@ -1520,6 +1520,12 @@ class Settings(BaseSettings):
     # build that sends it gets 426. Kill switch: `fly secrets set
     # RESEARCH_SELECTION_MIN_CLIENT_PROTOCOL=999` (api + worker) + restart.
     research_selection_min_client_protocol: int = 60
+    # Collapsed replies: a build declaring `X-Kria-Client-Protocol` >= this draws a
+    # reply as its one-line lead with the rest behind "Details" (`reply_lead` + `reply_details` on a
+    # draft or finished-render reply). An older build would show the lead INSTEAD of the prose, so
+    # it keeps the complete `content` and gets neither key. Kill switch: `fly secrets set
+    # REPLY_DETAILS_MIN_CLIENT_PROTOCOL=999` (api + worker) + restart.
+    reply_details_min_client_protocol: int = 76
     # KRI-821: Sounds > Original audio on a phone Voiceover edit (narrated, or a montage
     # `voiceover`). The capability `original_audio` is advertised to app builds declaring
     # `X-Kria-Client-Protocol` >= this; older builds hydrate the row only for guided edits,

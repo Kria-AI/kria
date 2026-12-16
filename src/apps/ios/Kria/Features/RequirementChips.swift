@@ -173,6 +173,9 @@ struct ReplyExtras: Equatable, Sendable {
     let alsoChanged: [String]
     /// Chip labels for an `assistant_response` question (2-4 short strings).
     let options: [String]
+    /// The rest of a collapsed reply (`reply_details`), behind "Details". Nil when the server did not send
+    /// the key: the reply then keeps today's layout. Only honoured together with a lead and receipts.
+    var details: [ReplyDetailSection]? = nil
 
     static func parse(payload: [String: JSONValue]?, eventType: String, hasReceipts: Bool) -> Self {
         func strings(_ key: String) -> [String] {
@@ -183,8 +186,56 @@ struct ReplyExtras: Equatable, Sendable {
             ? payload?["reply_lead"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty : nil
         // Legacy `assistant_question` events keep their own exact-string `options` path (QuestionOptionsRow).
         let isReplyQuestion = eventType == "assistant_response" && payload?["turn_value"]?.stringValue == "question"
-        return Self(lead: lead, alsoChanged: hasReceipts ? strings("also_changed") : [], options: isReplyQuestion ? strings("options") : [])
+        let details = lead == nil ? nil : payload?["reply_details"]?.arrayValue?.compactMap(ReplyDetailSection.init(json:))
+        return Self(lead: lead, alsoChanged: hasReceipts ? strings("also_changed") : [],
+                    options: isReplyQuestion ? strings("options") : [], details: details)
     }
+}
+
+/// One block of a collapsed reply: the "Have a look" asks, the sourced lines, a heads-up, a note. The server
+/// words each (and its heading) in the reply language, so the phone shows them as sent.
+struct ReplyDetailSection: Equatable, Sendable {
+    let kind: String
+    let title: String?
+    let lines: [String]
+
+    /// What was left out stays under the lead: a miss is never behind a tap.
+    var staysVisible: Bool { kind == "left_out" }
+
+    /// Nil for a block with no lines; a kind this build does not know is still shown, never dropped.
+    init?(json: JSONValue) {
+        guard case .object(let object) = json else { return nil }
+        let lines = (object["lines"]?.arrayValue ?? []).compactMap { $0.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return nil }
+        kind = object["kind"]?.stringValue ?? "note"
+        title = object["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        self.lines = lines
+    }
+}
+
+/// What a collapsed reply shows under its lead and what waits behind "Details · N".
+struct ReplyDetailsPresentation: Equatable {
+    /// Judged misses and partial results: shown without a tap.
+    let visibleReceipts: [RequirementReceiptItem]
+    let hiddenReceipts: [RequirementReceiptItem]
+    let visibleSections: [ReplyDetailSection]
+    let hiddenSections: [ReplyDetailSection]
+
+    /// Done rows and asks nobody could check yet go behind the tap. The server's own "look" block lists
+    /// those asks once per sentence the creator wrote, so their receipt rows are not a second list.
+    init(receipts: [RequirementReceiptItem], sections: [ReplyDetailSection]) {
+        var seen = Set<String>()
+        let unique = receipts.filter { seen.insert($0.requirementID).inserted }
+        let hasLookBlock = sections.contains { $0.kind == "look" }
+        visibleReceipts = unique.filter { $0.outcome != .met && !$0.isUnchecked }
+        hiddenReceipts = unique.filter { $0.outcome == .met || ($0.isUnchecked && !hasLookBlock) }
+        visibleSections = sections.filter(\.staysVisible)
+        hiddenSections = sections.filter { !$0.staysVisible }
+    }
+
+    /// The number on the toggle: rows and lines inside it.
+    var count: Int { hiddenReceipts.count + hiddenSections.reduce(0) { $0 + $1.lines.count } }
 }
 
 private extension String {
@@ -209,13 +260,9 @@ enum ReviewReceiptPresentation {
             if receipt.isUnchecked {
                 let expected: String? = receipt.hasNeutralUncheckedReason ? title : reason.map { "\(title) (\($0))" }
                 guard let expected else { return true }
-                var inUncheckedSection = false
-                for line in lines {
-                    if uncheckedHeaders.contains(line) { inUncheckedSection = true; continue }
-                    if !line.hasPrefix("- ") { inUncheckedSection = false }
-                    if inUncheckedSection && line == "- " + expected { return false }
-                }
-                return true
+                // An unchecked ask is listed as a bare "- request" line (a checked one always has its
+                // outcome label before the request), so no heading has to be recognised.
+                return !lines.contains { $0 == "- " + expected }
             }
             let prefixes = outcomeLabels(receipt.outcome).map { normalized($0) + ": " + title }
             return !lines.contains { line in
@@ -230,14 +277,8 @@ enum ReviewReceiptPresentation {
         }
     }
 
-    // Exact server-rendered review headings, not new app copy. A project's reply language can
+    // Exact server-rendered outcome labels, not new app copy. A project's reply language can
     // differ from the phone's preferred language.
-    private static let uncheckedHeaders = [
-        "Have a look at these in the video:",
-        "Bunlara videoda bir göz at:",
-        "Schau dir diese Stellen im Video an:",
-    ].map(normalized)
-
     private static func outcomeLabels(_ outcome: RequirementOutcome) -> [String] {
         switch outcome {
         case .met: ["Done", "Yapıldı", "Erledigt"]

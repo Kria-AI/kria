@@ -1,6 +1,22 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Details · %lld" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Details · %lld"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ayrıntılar · %lld"
+          }
+        }
+      }
+    },
     "Direct" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -48,6 +64,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "İnce mizah"
+          }
+        }
+      }
+    },
+    "Shows what else this reply covers" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt, was diese Antwort sonst noch enthält"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu yanıtın başka neleri kapsadığını gösterir"
           }
         }
       }

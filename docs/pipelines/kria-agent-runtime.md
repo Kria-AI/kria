@@ -308,6 +308,18 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   keeps the full prose for the web chat and apps without the keys; the two must not drift,
   so `reply_from_editor_receipts` is the only writer of that prose. The stored `reason` of an
   ask that names no dimension is the bare change list ("I changed:" is added to the prose only).
+- **Collapsed replies (`REPLY_DETAILS_PROTOCOL`, `REPLY_DETAILS_MIN_CLIENT_PROTOCOL`).** A draft
+  reply built from receipts, and the finished-render `assistant_review`, also carry `reply_lead`
+  (the model's own one-line summary when every ask is met, else the outcome line) and
+  `reply_details`: a list of `{kind, lines, title?}` sections (`look` = the "Have a look" asks,
+  one per sentence the creator wrote, `sourced`, `heads_up`, `left_out`, `note`). A build at the
+  protocol draws the lead, keeps misses and `left_out` visible and puts the Done rows, the other
+  sections and the unchecked asks behind "Details · N". Older builds show a lead INSTEAD of the
+  prose, so below the gate (the sending build on a draft, the stamped approving build on a review)
+  neither key is sent and `content` is unchanged. `content` is always the complete prose. The
+  lead rides a draft only while its reply is still exactly the receipt reply plus the lines
+  `ReplyTail` recorded; a hold or a simpler version sends none. Kill switch:
+  `fly secrets set REPLY_DETAILS_MIN_CLIENT_PROTOCOL=999` (api + worker) + restart.
 - **Ask ledger (KRI-1563, `KRIA_ASK_LEDGER_ENABLED`, default true).** An editor turn's receipts
   and reply come from `app/kria/ask_ledger.py`: every requirement of the turn ends `done`
   (with the change that proves it), `declined` (with a reason) or `needs_choice` (the turn's

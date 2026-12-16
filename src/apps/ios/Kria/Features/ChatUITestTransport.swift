@@ -1704,6 +1704,28 @@ final class CreationChatFixture: @unchecked Sendable {
                            text: "- Done: Keep the London skyline shot (Checked in the video)\nHave a look at these in the video:\n- Must visit night out spot in London\n- Keep the crowd noise low",
                            payload: ["turn_id": turnID, "turn_value": "review",
                                      "requirement_receipts": reviewReceipts])
+                case "review-details":
+                    // The shape of prod thread b44103a6's review (event 27) once the server collapses it: a lead,
+                    // the folded "Have a look" asks, a sourced block and a heads-up as sections, a Done row, and
+                    // one Couldn't row that must stay visible. `content` is still the complete prose.
+                    let receipts: [[String: Any]] = [
+                        ["requirement_id": "req-hook", "status": "partial", "verification": "unchecked"],
+                        ["requirement_id": "req-crowd", "status": "partial", "verification": "unchecked"],
+                        ["requirement_id": "req-skyline", "status": "met", "verification": "checked", "reason": "Checked in the video."],
+                        ["requirement_id": "req-drone", "status": "not_possible", "reason": "None of your clips is aerial footage."],
+                    ]
+                    append("assistant_review",
+                           text: "Have a look at these in the video:\n- Must visit night out spot in London\n- Keep the crowd noise low",
+                           payload: ["turn_id": turnID, "turn_value": "review", "schema_version": 2,
+                                     "requirement_receipts": receipts,
+                                     "reply_lead": "I did 1 of your 4 asks.",
+                                     "reply_details": [
+                                        ["kind": "look", "title": "Have a look at these in the video:",
+                                         "lines": ["Must visit night out spot in London", "Keep the crowd noise low"]],
+                                        ["kind": "sourced", "title": "Sourced on-screen explanations:",
+                                         "lines": ["0:00–0:03 · “Fenerbahçe away at LASK.” · Source: lask.at"]],
+                                        ["kind": "note", "lines": ["I used your own song under the clips."]],
+                                     ]])
                 default:
                     let single = replyFixture == "receipt-single"
                     // An older server (or a review turn): the same receipts with no `reply_lead` / `also_changed`.
@@ -2369,12 +2391,13 @@ final class CreationChatFixture: @unchecked Sendable {
     }
 
     private static func fixtureBrief(threadID: String) -> [String: Any] {
-        if ProcessInfo.processInfo.environment["KRIA_CHAT_REPLY_FIXTURE"] == "review-no-lead" {
+        if ["review-no-lead", "review-details"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_REPLY_FIXTURE"]) {
             return ["thread_id": threadID, "version": 1,
                     "requirements": [
                         ["id": "req-hook", "kind": "text", "description": "Must visit night out spot in London"],
                         ["id": "req-crowd", "kind": "audio", "description": "Keep the crowd noise low"],
                         ["id": "req-skyline", "kind": "select", "description": "Keep the London skyline shot"],
+                        ["id": "req-drone", "kind": "select", "description": "End on a drone shot"],
                     ]]
         }
         return ["thread_id": threadID, "version": 1,

@@ -1938,6 +1938,91 @@ async def _submit(user_id, thread_id, message, revision):  # noqa: ANN001, ANN20
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("asks_light", [False, True])
+@pytest.mark.parametrize("build_draws_details", [True, False])
+async def test_a_draft_reply_is_collapsed_only_for_a_build_that_draws_details(
+    monkeypatch: pytest.MonkeyPatch, asks_light: bool, build_draws_details: bool
+) -> None:
+    """A draft reply's lead + `reply_details` ride the real turn only for a build at
+    REPLY_DETAILS_PROTOCOL: an older build shows a lead INSTEAD of `content`, so it must get the
+    event it got before. `content` is the same prose for both."""
+    from app.services.client_protocol import (  # noqa: PLC0415
+        REPLY_DETAILS_PROTOCOL,
+        set_client_protocol,
+    )
+
+    user_id, thread_id, _session_id = _seed_runtime_project()
+    plan = _brief_strategy_plan()
+    claim = "A chronological 20K cut."
+    plan.intents[0].arguments["summary"] = claim
+
+    async def _planned(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        return PlannedKriaTurn(
+            plan=plan,
+            manifest_hash="a" * 64,
+            context_hash="b" * 64,
+            brief_updates=(
+                BriefUpdate(kind="text", scope="title", literal="20K Kosu"),
+                *(
+                    (
+                        BriefUpdate(
+                            kind="style",
+                            scope="global",
+                            description="brighten the dark river clips a bit",
+                            facts={"footage_light": "brighter"},
+                        ),
+                    )
+                    if asks_light
+                    else ()
+                ),
+            ),
+            brief_route="replan",
+            brief_clip_ids=("clip-1", "clip-2"),
+        )
+
+    monkeypatch.setattr(settings, "main_creator_agent_enabled", True)
+    monkeypatch.setattr(settings, "kria_creative_brief_enabled", True)
+    monkeypatch.setattr(settings, "kria_brief_binding_enabled", True)
+    monkeypatch.setattr("app.tasks.kria_runtime._plan_with_live_agent", _planned)
+    try:
+        set_client_protocol(
+            REPLY_DETAILS_PROTOCOL if build_draws_details else REPLY_DETAILS_PROTOCOL - 1
+        )
+        accepted = await _submit(
+            user_id, thread_id, "Title it 20K Kosu, brighten the dark river clips", 2
+        )
+        await asyncio.to_thread(run_kria_turn.run, accepted.turn_id)
+        with sync_session() as db:
+            event = db.execute(
+                select(CreationThreadEvent).where(
+                    CreationThreadEvent.thread_id == thread_id,
+                    CreationThreadEvent.event_type == "draft_applied",
+                )
+            ).scalar_one()
+            payload, content = dict(event.payload), event.content
+        if not asks_light:
+            assert content == f'{claim}\n- Done: "20K Kosu"'
+            expected = {"reply_lead": claim, "reply_details": []}
+        else:
+            assert content.startswith("Not everything you asked for made it in")
+            assert "Couldn't: brighten the dark river clips" in content
+            # The lead was already sent to every build for this miss (KRI-1262).
+            assert payload["reply_lead"] == "I did 1 of your 2 asks."
+            expected = {"reply_lead": "I did 1 of your 2 asks.", "reply_details": []}
+        if build_draws_details:
+            assert {key: payload[key] for key in expected} == expected
+        else:
+            assert "reply_details" not in payload
+            assert (
+                payload.get("reply_lead") == expected["reply_lead"]
+                if asks_light
+                else ("reply_lead" not in payload)
+            )
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("brief_on", [True, False])
 async def test_brief_turn_persists_version_receipts_and_dispatch_request(
     monkeypatch: pytest.MonkeyPatch, brief_on: bool
