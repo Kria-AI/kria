@@ -683,6 +683,7 @@
         "src/apps/api/app/kria/language.py",
         "src/apps/api/app/kria/plan_blocks.py",
         "src/apps/api/app/kria/planner.py",
+        "src/apps/api/app/kria/reply_details.py",
         "src/apps/api/app/kria/reply_language.py",
         "src/apps/api/app/kria/strategy_policy.py",
         "src/apps/api/app/pipeline/caption_language.py",
