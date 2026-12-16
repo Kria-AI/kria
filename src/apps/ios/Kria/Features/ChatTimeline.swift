@@ -57,9 +57,42 @@ enum ChatPendingReconciliation {
     }
 }
 
+/// Where the live stage card sits: on the event that first showed it. A turn's card sits on that turn's anchor
+/// (`ChatTimeline.turnAnchor`) for its whole life, so the approval, render and ready cards of one turn are one row.
 struct ChatTimelineStageAnchor {
-    let id: String
+    /// Nil only before the thread has an event for the card; it then sits after `afterSequence`.
+    let eventID: String?
     let afterSequence: Int
+    /// The card stands for its anchor's message (the format picker for the format question, the approval card for the
+    /// proposal), so that message is not drawn above it.
+    var standsIn = false
+
+    /// `proposal`: the event the approval card stands for. `dispatchTurnID`: a turn approved here whose render the
+    /// events do not show yet; the job status runs ahead of them, and the card must not move to an older turn's event.
+    static func resolve(_ stage: WorkspaceStage, events: [ThreadEvent], proposal: ThreadEvent?, dispatchTurnID: String?,
+                        afterSequence: Int) -> Self {
+        func newest(_ types: Set<String>) -> ThreadEvent? { events.last { types.contains($0.eventType) } }
+        func onTurn(of event: ThreadEvent?, turnID: String? = nil, standingFor stood: ThreadEvent? = nil) -> Self {
+            let anchor = (turnID ?? event?.turnID).flatMap { ChatTimeline.turnAnchor($0, in: events) } ?? event
+            return Self(eventID: anchor?.id, afterSequence: afterSequence, standsIn: stood != nil && anchor?.id == stood?.id)
+        }
+        let decided: Set<String> = ChatTimeline.renderTypes.union(["approval_approved"])
+        switch stage {
+        case .format:
+            let prompt = newest(["format_prompt"])
+            return Self(eventID: prompt?.id, afterSequence: afterSequence, standsIn: prompt != nil)
+        case .footage:
+            return Self(eventID: newest(["action_select_format", "media_prompt", "upload_prompt"])?.id, afterSequence: afterSequence)
+        case .direction:
+            return onTurn(of: proposal ?? newest(["approval_requested"]), standingFor: proposal)
+        case .rendering:
+            return onTurn(of: newest(decided), turnID: dispatchTurnID)
+        case .ready:
+            return onTurn(of: newest(decided.union(ChatTimeline.readyTypes)))
+        case .failed:
+            return onTurn(of: newest(decided.union(ChatTimeline.failedTypes)))
+        }
+    }
 }
 
 struct ChatPendingUpload: Identifiable {
@@ -85,82 +118,213 @@ struct ChatTimelineEntry: Identifiable {
         case pendingUpload(UUID)
         /// A montage photo in the project's visual pool (its asset id); drawn from the pool the workspace loaded.
         case photo(String)
-        case thoughts([KriaThoughtSummary])
         case overlaySet(OverlaySetEntry)
         case sceneSet(SceneSetEntry)
-        case stage
+        /// The live stage card, under its anchor's message (nil when the card stands for that message or the anchor
+        /// has none).
+        case stage(ChatTranscriptMessage?)
+        /// A turn's finished video, kept on that turn's anchor once a newer card is live.
+        case pastVideo(ChatTranscriptMessage?, jobID: String?)
     }
     let id: String
+    /// The server's sequence for the row's event (a pending row's anchor). The ask fold reads rows in this order;
+    /// the chat draws them in the order `ChatTimeline.build` returns, which is where each first showed.
     let sequence: Int
     let position: Int
     let content: Content
     /// The names the creator's picked order may know this file by (photos only; a receipt reads them off its media).
     var orderKeys: [String] = []
+    /// A request's completed thoughts, drawn under it. Part of the request's row, so a summary that loads after the
+    /// chat is drawn adds no row above the reply.
+    var thoughts: [KriaThoughtSummary] = []
+
+    /// The id the ask fold knows this row by.
+    var askID: String? {
+        switch content {
+        case .message(let message): message.id
+        case .stage(let message), .pastVideo(let message, _): message?.id
+        case .overlaySet(let set): set.id
+        case .sceneSet(let set): set.id
+        default: nil
+        }
+    }
+
+    var message: ChatTranscriptMessage? {
+        switch content {
+        case .message(let message): message
+        case .stage(let message), .pastVideo(let message, _): message
+        default: nil
+        }
+    }
 }
 
+/// The chat only grows at the bottom. A row is placed where it first became visible, `(sequence, position)` of the
+/// event that showed it, and keeps that place: its content may change, its position never does. The server's
+/// sequence is that place for most rows; the exceptions are rows that were hidden and then shown (a message that
+/// waited behind a running turn, an ask held behind another) and rows the app drew before the server had them (a
+/// sent message's bubble).
 enum ChatTimeline {
+    /// `sent`: messages the server acknowledged after their bubble was drawn; each keeps the bubble's row and place.
+    /// `hidesWaitingMessages`: Steer now, where a message waiting behind a running turn lives in the bar.
     static func build(
         events: [ThreadEvent],
         pending: [ChatPendingMessage],
+        sent: [ChatPendingMessage] = [],
         stage: ChatTimelineStageAnchor?,
-        suppressedMessageIDs: Set<String> = [],
+        hidesWaitingMessages: Bool = false,
         uploads: [ChatPendingUpload] = [],
         photos: [ChatPhotoEntry] = [],
         thoughtSummaries: [String: [KriaThoughtSummary]] = [:],
         showsOverlaySets: Bool = false,
         showsSceneSets: Bool = false
     ) -> [ChatTimelineEntry] {
+        let events = ChatTranscriptHistory.merge([], with: events)
         let removals = removalSequences(events)
-        let hiddenNeutralDrafts = neutralDraftsReplacedByReview(events)
-        var entries = ChatTranscriptHistory.merge([], with: events).compactMap { event -> ChatTimelineEntry? in
+        let filledIn = draftsFilledInByReview(events)
+        let fillingReviews = Set(filledIn.values.map(\.id))
+        let waiting = hidesWaitingMessages ? SteerNowPolicy.hiddenMessageEventIDs(in: events) : []
+        let joined = hidesWaitingMessages ? SteerNowPolicy.joinSequences(in: events) : [:]
+        let sentByClientID = Dictionary(sent.map { ($0.clientEventID, $0) }, uniquingKeysWith: { first, _ in first })
+        var videos = pastVideos(events)
+        if let live = stage?.eventID { videos[live] = nil }
+
+        // Each row with the place it first showed at.
+        var placed: [(entry: ChatTimelineEntry, at: Int, slot: Int)] = []
+        func place(_ entry: ChatTimelineEntry) { placed.append((entry, entry.sequence, entry.position)) }
+
+        for event in events {
             if event.eventType == "media_added" {
                 // A file the creator took out again is not part of the project any more, so its receipt goes too.
-                guard let event = event.droppingRemovedMedia(removals) else { return nil }
+                guard let event = event.droppingRemovedMedia(removals) else { continue }
                 let id = uploadRecordID(event).map { "upload-\($0.uuidString)" } ?? event.id
-                return ChatTimelineEntry(id: id, sequence: event.sequence, position: 0, content: .media(event))
+                place(ChatTimelineEntry(id: id, sequence: event.sequence, position: 0, content: .media(event)))
+                continue
             }
-            guard !suppressedMessageIDs.contains(event.id), !hiddenNeutralDrafts.contains(event.id), let message = ChatTranscriptMessage.from(event: event) else { return nil }
-            return ChatTimelineEntry(id: message.id, sequence: event.sequence, position: 0, content: .message(message))
-        }
-        for event in events where event.role == "user" && event.eventType == "user_message" && !suppressedMessageIDs.contains(event.id) {
-            guard let requestID = event.clientEventID, let summaries = thoughtSummaries[requestID], !summaries.isEmpty else { continue }
-            entries.append(ChatTimelineEntry(id: "thought-\(requestID)", sequence: event.sequence, position: 1, content: .thoughts(summaries)))
+            guard !waiting.contains(event.id), !fillingReviews.contains(event.id) else { continue }
+            let message = ChatTranscriptMessage.from(event: filledIn[event.id] ?? event)
+            let content: ChatTimelineEntry.Content
+            if event.id == stage?.eventID {
+                content = .stage(stage?.standsIn == true ? nil : message)
+            } else if let jobID = videos[event.id] {
+                content = .pastVideo(message, jobID: jobID)
+            } else if let message {
+                content = .message(message)
+            } else {
+                continue
+            }
+            var id = message == nil ? "stage-\(event.id)" : event.id
+            var at = event.sequence
+            var slot = 0
+            let isRequest = event.role == "user" && event.eventType == "user_message"
+            if isRequest, let clientID = event.clientEventID, let bubble = sentByClientID[clientID] {
+                id = bubble.transcriptMessage.id
+                (at, slot) = (bubble.afterSequence, 2 + bubble.localOrder)
+            }
+            if let join = joined[event.id] { (at, slot) = (join, -1) }
+            var entry = ChatTimelineEntry(id: id, sequence: event.sequence, position: 0, content: content)
+            if isRequest, let requestID = event.clientEventID { entry.thoughts = thoughtSummaries[requestID] ?? [] }
+            placed.append((entry, at, slot))
         }
         if showsOverlaySets {
             for set in OverlaySetThread.fold(events) {
-                entries.append(ChatTimelineEntry(id: set.id, sequence: set.sequence, position: 0, content: .overlaySet(set)))
+                place(ChatTimelineEntry(id: set.id, sequence: set.sequence, position: 0, content: .overlaySet(set)))
             }
         }
         if showsSceneSets {
             for set in SceneSetThread.fold(events) {
-                entries.append(ChatTimelineEntry(id: set.id, sequence: set.sequence, position: 0, content: .sceneSet(set)))
+                place(ChatTimelineEntry(id: set.id, sequence: set.sequence, position: 0, content: .sceneSet(set)))
             }
         }
-        if let stage {
-            entries.append(ChatTimelineEntry(id: stage.id, sequence: stage.afterSequence, position: 1, content: .stage))
+        if let stage, stage.eventID.map({ id in !events.contains { $0.id == id } }) ?? true {
+            place(ChatTimelineEntry(id: "stage", sequence: stage.afterSequence, position: 1, content: .stage(nil)))
         }
-        for message in pending {
-            entries.append(ChatTimelineEntry(
-                id: message.transcriptMessage.id, sequence: message.afterSequence,
-                position: 2 + message.localOrder, content: .message(message.transcriptMessage)
-            ))
+        let shownIDs = Set(placed.map(\.entry.id))
+        for message in pending where !shownIDs.contains(message.transcriptMessage.id) {
+            place(ChatTimelineEntry(id: message.transcriptMessage.id, sequence: message.afterSequence,
+                                    position: 2 + message.localOrder, content: .message(message.transcriptMessage)))
         }
         let attachedRecordIDs = Set(events.compactMap(uploadRecordID))
         // A photo takes over its upload's row: the same id, so the strip never rebuilds it.
         let photoRowIDs = Set(photos.map(\.rowID))
         for upload in uploads where !attachedRecordIDs.contains(upload.id) && !photoRowIDs.contains("upload-\(upload.id.uuidString)") {
-            entries.append(ChatTimelineEntry(id: "upload-\(upload.id.uuidString)", sequence: upload.afterSequence,
+            place(ChatTimelineEntry(id: "upload-\(upload.id.uuidString)", sequence: upload.afterSequence,
                 position: 2 + upload.localOrder, content: .pendingUpload(upload.id), orderKeys: [upload.id.uuidString]))
         }
         for photo in photos {
-            entries.append(ChatTimelineEntry(id: photo.rowID, sequence: photo.afterSequence,
+            place(ChatTimelineEntry(id: photo.rowID, sequence: photo.afterSequence,
                 position: 2 + photo.localOrder, content: .photo(photo.assetID), orderKeys: photo.orderKeys))
         }
-        return entries.sorted {
+        return placed.sorted {
+            if $0.at != $1.at { return $0.at < $1.at }
+            if $0.slot != $1.slot { return $0.slot < $1.slot }
+            return $0.entry.id < $1.entry.id
+        }.map(\.entry)
+    }
+
+    /// The rows in the server's order, which is the order the ask fold reads.
+    static func serverOrder(_ entries: [ChatTimelineEntry]) -> [ChatTimelineEntry] {
+        entries.sorted {
             if $0.sequence != $1.sequence { return $0.sequence < $1.sequence }
             if $0.position != $1.position { return $0.position < $1.position }
             return $0.id < $1.id
         }
+    }
+
+    /// The chat as drawn: an ask held behind an open one is left out, and once released it joins right after the
+    /// row that released it (the creator's answer), never above it.
+    static func placingAsks(_ entries: [ChatTimelineEntry], fold: AskFold) -> [ChatTimelineEntry] {
+        let present = Set(entries.compactMap(\.askID))
+        var following: [String: [ChatTimelineEntry]] = [:]
+        var kept: [ChatTimelineEntry] = []
+        for entry in entries {
+            guard let id = entry.askID else { kept.append(entry); continue }
+            if fold.holdsRow(id) { continue }
+            if let releaser = fold.releasedBy(id), releaser != id, present.contains(releaser) {
+                following[releaser, default: []].append(entry)
+            } else {
+                kept.append(entry)
+            }
+        }
+        guard !following.isEmpty else { return kept }
+        var result: [ChatTimelineEntry] = []
+        func append(_ entry: ChatTimelineEntry) {
+            result.append(entry)
+            guard let id = entry.askID else { return }
+            for next in following.removeValue(forKey: id) ?? [] { append(next) }
+        }
+        kept.forEach(append)
+        return result
+    }
+
+    /// The event a turn's card sits on for the turn's whole life: the proposal the approval card stands for, or else
+    /// the turn's first event that carries a stage. Nil while the turn has none.
+    static func turnAnchor(_ turnID: String, in events: [ThreadEvent]) -> ThreadEvent? {
+        let own = events.filter { $0.turnID?.caseInsensitiveCompare(turnID) == .orderedSame }
+        if let approval = own.first(where: { $0.eventType == "approval_requested" }),
+           let proposal = own.last(where: { proposalTypes.contains($0.eventType) && $0.sequence < approval.sequence }) {
+            return proposal
+        }
+        return own.first { stageTypes.contains($0.eventType) }
+    }
+
+    static let proposalTypes: Set<String> = ["draft_applied", "assistant_strategy", "agent_assistant_strategy"]
+    static let renderTypes: Set<String> = ["action_generate", "action_retry", "agent_assistant_execution", "render_started", "generation_started", "render_queued"]
+    static let readyTypes: Set<String> = ["agent_assistant_review", "assistant_review", "generation_ready"]
+    static let failedTypes: Set<String> = ["agent_assistant_error", "assistant_error", "agent_assistant_render_failed", "assistant_render_failed", "generation_failed"]
+    private static let stageTypes: Set<String> = renderTypes.union(readyTypes).union(failedTypes)
+        .union(["approval_requested", "assistant_strategy", "agent_assistant_strategy"])
+
+    /// Each finished turn's anchor event id with the job its video came from.
+    private static func pastVideos(_ events: [ThreadEvent]) -> [String: String?] {
+        var videos: [String: String?] = [:]
+        var seen = Set<String>()
+        for event in events where readyTypes.contains(event.eventType) {
+            guard event.eventType == "generation_ready" || event.payload?["job_id"] != nil,
+                  let turn = event.turnID, seen.insert(turn.lowercased()).inserted,
+                  let anchor = turnAnchor(turn, in: events) else { continue }
+            videos[anchor.id] = .some(event.payload?["job_id"]?.stringValue)
+        }
+        return videos
     }
 
     /// For each media id, the sequence of its latest `action_remove_media`. The log is append-only, so a removal is
@@ -180,13 +344,16 @@ enum ChatTimeline {
         return UUID(uuidString: String(clientID.dropFirst("ios-attach-".count)))
     }
 
-    private static func neutralDraftsReplacedByReview(_ events: [ThreadEvent]) -> Set<String> {
+    /// A neutral draft placeholder and the same turn's review that repeats it: the review is drawn in the draft's row,
+    /// so its lines show once and the row the creator already saw is filled in rather than taken away (KRI-1560).
+    private static func draftsFilledInByReview(_ events: [ThreadEvent]) -> [String: ThreadEvent] {
         let reviews = events.filter { $0.eventType == "assistant_review" }
-        return Set(events.compactMap { draft in
+        var filled: [String: ThreadEvent] = [:]
+        for draft in events {
             guard draft.eventType == "draft_applied", draftHasNoDistinctState(draft),
                   let turnID = draft.payload?["turn_id"]?.stringValue,
                   let content = draft.content?.trimmingCharacters(in: .whitespacesAndNewlines), !content.isEmpty,
-                  let receipts = neutralReceiptIDs(draft.payload), !receipts.isEmpty else { return nil }
+                  let receipts = neutralReceiptIDs(draft.payload), !receipts.isEmpty else { continue }
             let review = reviews.first { review in
                 guard review.sequence > draft.sequence,
                       review.payload?["turn_id"]?.stringValue == turnID,
@@ -194,8 +361,9 @@ enum ChatTimeline {
                       let reviewReceipts = receiptIDs(review.payload) else { return false }
                 return receipts.isSubset(of: reviewReceipts) && reviewContainsDraftLines(content, in: reviewContent)
             }
-            return review == nil ? nil : draft.id
-        })
+            if let review, !filled.values.contains(where: { $0.id == review.id }) { filled[draft.id] = review }
+        }
+        return filled
     }
 
     private static func draftHasNoDistinctState(_ draft: ThreadEvent) -> Bool {
@@ -312,6 +480,11 @@ enum ChatSubmission {
 }
 
 extension ThreadEvent {
+    var turnID: String? {
+        guard let turn = payload?["turn_id"]?.stringValue, !turn.isEmpty else { return nil }
+        return turn
+    }
+
     /// This `media_added` event without the files removed after it was logged; nil when none are left. A removal
     /// only hides a file added before it, so the same id attached again later shows again.
     func droppingRemovedMedia(_ removals: [String: Int]) -> ThreadEvent? {

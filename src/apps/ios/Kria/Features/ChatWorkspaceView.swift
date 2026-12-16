@@ -553,6 +553,8 @@ private struct CreationWorkspaceView: View {
     private var events: [ThreadEvent] { eventLog.events }
     @State private var initialConversationLoaded = false
     @State private var pendingMessages: [ChatPendingMessage] = []
+    /// Sent messages the server acknowledged after their bubble was drawn: each keeps the bubble's row and place.
+    @State private var sentMessages: [ChatPendingMessage] = []
     @State private var submissionAnchor: ChatPendingMessage?
     @State private var uploadAnchors: [UUID: ChatPendingUpload] = [:]
     @State private var nextLocalOrder = 0
@@ -847,36 +849,15 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    /// A stage belongs beside the event that introduced it, not below every
-    /// subsequent message. This is also stable when a poll arrives during Send.
+    /// Each turn's card sits on that turn's anchor for its whole life (`ChatTimelineStageAnchor.resolve`), so a poll
+    /// that runs ahead of the events, or a later turn, never moves it.
     private var stageAnchor: ChatTimelineStageAnchor? {
         guard fullThread != nil || isUITesting else { return nil }
-        let anchor: ThreadEvent?
-        switch workspaceStage {
-        case .format:
-            anchor = events.last { $0.eventType == "format_prompt" }
-        case .footage:
-            anchor = events.last { ["action_select_format", "media_prompt", "upload_prompt"].contains($0.eventType) }
-        case .direction:
-            anchor = activeProposalEvent ?? events.last { $0.eventType == "approval_requested" }
-        case .rendering:
-            anchor = events.last { ["action_generate", "action_retry", "agent_assistant_execution", "render_started", "generation_started", "render_queued"].contains($0.eventType) }
-        case .ready:
-            anchor = events.last { ["agent_assistant_review", "assistant_review", "generation_ready"].contains($0.eventType) }
-        case .failed:
-            anchor = events.last { ["agent_assistant_error", "assistant_error", "agent_assistant_render_failed", "assistant_render_failed", "generation_failed"].contains($0.eventType) }
-        }
-        return ChatTimelineStageAnchor(id: "stage-\(workspaceStage)", afterSequence: anchor?.sequence ?? afterSequence)
-    }
-
-    private var suppressedTimelineMessages: Set<String> {
-        // Steer now: the waiting message lives in the bar, and a message the creator took back is gone.
-        let waiting = steerNowEnabled ? SteerNowPolicy.hiddenMessageEventIDs(in: events) : []
-        if workspaceStage == .format, let event = events.last(where: { $0.eventType == "format_prompt" }) {
-            return waiting.union([event.id])
-        }
-        if workspaceStage == .direction, let event = activeProposalEvent { return waiting.union([event.id]) }
-        return waiting
+        let stage = workspaceStage
+        return ChatTimelineStageAnchor.resolve(
+            stage, events: events, proposal: stage == .direction ? activeProposalEvent : nil,
+            dispatchTurnID: thinkingSettlesOnJobStatus ? thinkingTurnID : nil, afterSequence: afterSequence
+        )
     }
 
     private var activeUploadIDs: Set<UUID> {
@@ -910,7 +891,7 @@ private struct CreationWorkspaceView: View {
     /// (the body, the scroll token, each question card), so the result is kept until one of its inputs changes.
     private var timeline: [ChatTimelineEntry] {
         let stage = stageAnchor
-        let suppressed = suppressedTimelineMessages
+        let hidesWaiting = steerNowEnabled
         let uploads = activeUploadIDs.compactMap { uploadAnchors[$0] }
         let photos = chatPhotoEntries
         let pickedOrder = montagePickedOrder
@@ -918,15 +899,16 @@ private struct CreationWorkspaceView: View {
         let cacheable = !pendingMessages.contains { $0.songOrder != nil || $0.songRange != nil || $0.protectedRegion != nil || $0.momentOrder != nil }
         var hasher = Hasher()
         hasher.combine(eventLog.fingerprint)
-        for message in pendingMessages {
+        for message in pendingMessages + sentMessages {
             hasher.combine(message.id); hasher.combine(message.content)
             hasher.combine(message.afterSequence); hasher.combine(message.localOrder)
         }
-        hasher.combine(stage?.id); hasher.combine(stage?.afterSequence)
+        hasher.combine(sentMessages.count)
+        hasher.combine(stage?.eventID); hasher.combine(stage?.afterSequence); hasher.combine(stage?.standsIn)
         hasher.combine(waitingClientEventID)
         hasher.combine(showsOverlaySets)
         hasher.combine(showsSceneSets)
-        for id in suppressed.sorted() { hasher.combine(id) }
+        hasher.combine(hidesWaiting)
         for upload in uploads { hasher.combine(upload.id); hasher.combine(upload.afterSequence); hasher.combine(upload.localOrder) }
         for photo in photos { hasher.combine(photo.rowID); hasher.combine(photo.assetID); hasher.combine(photo.afterSequence); hasher.combine(photo.localOrder) }
         hasher.combine(pickedOrder)
@@ -944,8 +926,8 @@ private struct CreationWorkspaceView: View {
         if cacheable, derived.timelineKey == key { return derived.timeline }
         Perf.event("timeline.build")
         let built = ChatTimeline.build(
-            events: events, pending: pendingMessages.filter { $0.clientEventID != waitingClientEventID }, stage: stage,
-            suppressedMessageIDs: suppressed, uploads: uploads, photos: photos, thoughtSummaries: completedThoughtSummaries,
+            events: events, pending: pendingMessages.filter { $0.clientEventID != waitingClientEventID }, sent: sentMessages,
+            stage: stage, hidesWaitingMessages: hidesWaiting, uploads: uploads, photos: photos, thoughtSummaries: completedThoughtSummaries,
             showsOverlaySets: showsOverlaySets, showsSceneSets: showsSceneSets
         )
         derived.timelineKey = cacheable ? key : nil
@@ -960,20 +942,22 @@ private struct CreationWorkspaceView: View {
     private var timelineMessages: [ChatTranscriptMessage] {
         let entries = timeline
         if let cached = derived.timelineMessages, derived.timelineKey != nil { return cached }
-        let messages = entries.compactMap { entry -> ChatTranscriptMessage? in
-            if case .message(let message) = entry.content { message } else { nil }
-        }
+        let messages = entries.compactMap(\.message)
         if derived.timelineKey != nil { derived.timelineMessages = messages }
         return messages
     }
 
-    /// The timeline as the lazy stack's rows, kept with the timeline it came from (each media receipt is parsed to
-    /// count its files).
+    /// The timeline as the lazy stack's rows, with held asks left out and released ones after their answer, kept
+    /// with the timeline and fold they came from (each media receipt is parsed to count its files).
     private var timelineRows: [ChatTimelineRow] {
         let entries = timeline
-        if let cached = derived.timelineRows, derived.timelineKey != nil { return cached }
-        let rows = ChatTimelineRow.rows(entries, order: montagePickedOrder)
-        if derived.timelineKey != nil { derived.timelineRows = rows }
+        let fold = askFold
+        if let cached = derived.timelineRows, derived.timelineKey != nil, derived.timelineRowsAskKey == derived.askKey { return cached }
+        let rows = ChatTimelineRow.rows(ChatTimeline.placingAsks(entries, fold: fold), order: montagePickedOrder)
+        if derived.timelineKey != nil { derived.timelineRows = rows; derived.timelineRowsAskKey = derived.askKey }
+        #if DEBUG
+        if PerfFixture.countersProbe { derived.watchOrder(rows) }
+        #endif
         return rows
     }
 
@@ -1032,12 +1016,12 @@ private struct CreationWorkspaceView: View {
         hasher.combine(research.map { researchSelection.answered[$0.question.selectionID] != nil })
         let key = hasher.finalize()
         if derived.timelineKey != nil, derived.askKey == key { return derived.ask }
-        var askEntries = entries.compactMap { entry -> AskFold.Entry? in
+        // In the server's order: a message that joined the chat late still answers only what came before it there.
+        var askEntries = ChatTimeline.serverOrder(entries).compactMap { entry -> AskFold.Entry? in
             switch entry.content {
-            case .message(let message): message.askEntry(enabled: kinds)
             case .overlaySet(let set): set.askEntry(enabled: kinds)
             case .sceneSet(let set): set.askEntry(enabled: kinds)
-            default: nil
+            default: entry.message?.askEntry(enabled: kinds)
             }
         }
         if let research {
@@ -1083,8 +1067,8 @@ private struct CreationWorkspaceView: View {
     /// the strip it carries sits directly above that card instead.
     private var clipOrderStageStrip: ClipOrderStripInput? {
         let thread = clipOrderThread
-        guard let card = thread.newest, let anchor = thread.anchorMessageID,
-              suppressedTimelineMessages.contains(anchor) else { return nil }
+        guard let card = thread.newest, let anchor = thread.anchorMessageID, let stage = stageAnchor,
+              stage.standsIn, stage.eventID == anchor else { return nil }
         return currentClipOrderStrip(card)
     }
 
@@ -1588,7 +1572,9 @@ private struct CreationWorkspaceView: View {
         let feed = planFeed.paced(by: deviceBuildStage)
         let readyCardsToken: String = readyCardsPresentation?.cards.map(\.id).joined(separator: ",") ?? ""
         let liveThoughtToken: String = liveThoughtSummaries.map { "\($0.id):\($0.status.rawValue):\($0.text.utf8.count)" }.joined(separator: "|")
-        let timelineIDs: String = timeline.map(\.id).joined(separator: "|")
+        // Rows change in place (a card turning ready, a review filling in its draft, thoughts loading): their
+        // content counts too, not only their ids, so a reader at the bottom follows the new height.
+        let timelineIDs: String = timelineRows.map { "\($0.id)/\($0.entry.message?.id ?? "")/\($0.entry.thoughts.count)" }.joined(separator: "|")
         let failureMessage: String = failure?.message ?? ""
         let upNextTurnID: String = upNext?.turnID ?? ""
         let steerNoteText: String = steerNote ?? ""
@@ -1599,6 +1585,7 @@ private struct CreationWorkspaceView: View {
             timelineIDs,
             "\(isThinking)",
             "\(isSending)",
+            "\(workspaceStage)",
             failureMessage,
             "upNext\(upNextTurnID)/\(steerNoteText)",
             "feed\(feed.decidedCount)/\(feed.totalCount)",
@@ -1660,52 +1647,55 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    /// `fold` and `echoes` walk the whole timeline: read them once per redraw, not once per row.
-    @ViewBuilder private func conversationHistory(_ rows: ArraySlice<ChatTimelineRow>, fold: AskFold,
-                                                  echoes: Set<String>) -> some View {
+    /// `echoes` walks the whole timeline: read it once per redraw, not once per row.
+    @ViewBuilder private func conversationHistory(_ rows: ArraySlice<ChatTimelineRow>, echoes: Set<String>) -> some View {
         // A row gets here only by leaving the newest rows, so a sent message never rises out of the composer again.
         ForEach(rows) { row in
-            conversationRow(row, fold: fold, echoes: echoes, entersWithMotion: false)
+            conversationRow(row, echoes: echoes, entersWithMotion: false)
         }
     }
 
-    @ViewBuilder private func conversationLatest(_ rows: ArraySlice<ChatTimelineRow>, fold: AskFold,
-                                                 echoes: Set<String>) -> some View {
+    @ViewBuilder private func conversationLatest(_ rows: ArraySlice<ChatTimelineRow>, echoes: Set<String>) -> some View {
         ForEach(rows) { row in
-            conversationRow(row, fold: fold, echoes: echoes, entersWithMotion: true)
+            conversationRow(row, echoes: echoes, entersWithMotion: true)
         }
         conversationFooter
     }
 
-    @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, fold: AskFold, echoes: Set<String>,
-                                              entersWithMotion: Bool) -> some View {
+    @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, echoes: Set<String>, entersWithMotion: Bool) -> some View {
         if let index = row.mediaIndex {
             if !isBeingRemoved(row.entry, index: index) {
                 mediaReceipt(row.entry, index: index)
                     .padding(.top, row.joinsMediaAbove ? ChatConversationSpacing.mediaStrip - ChatConversationSpacing.row : 0)
             }
         } else if case .message(let message) = row.entry.content {
-            if !fold.holdsRow(message.id) {
-                if !echoes.contains(message.id) {
-                    ChatBubbleContent { messageRow(message) }
-                        .id(row.entry.id)
-                        .transition(entersWithMotion ? Self.rowTransition(for: message, reduceMotion: reduceMotion) : .identity)
-                }
-                heldSendNote(for: message)
-                if let request = message.visualRequest, canOpenVideoEditor {
-                    Button(request["asset_ids"] == nil ? String(localized: "Review picture") : String(localized: "Review visuals")) {
-                        showChatLibrary(request)
-                    }
-                    .buttonStyle(KriaButtonStyle(role: .secondary))
-                    .accessibilityIdentifier("chat-review-visual-variation")
-                }
-                if let operationID = message.memoryOperationID {
-                    SavedTextPreferenceUndo(operationID: operationID, api: model.api)
-                }
-            }
+            messageBlock(message, rowID: row.entry.id, thoughts: row.entry.thoughts, echoes: echoes, entersWithMotion: entersWithMotion)
         } else {
-            timelineRow(row.entry)
+            timelineRow(row.entry, echoes: echoes)
                 .padding(.top, row.isFile && row.joinsMediaAbove ? ChatConversationSpacing.mediaStrip - ChatConversationSpacing.row : 0)
+        }
+    }
+
+    @ViewBuilder private func messageBlock(_ message: ChatTranscriptMessage, rowID: String, thoughts: [KriaThoughtSummary] = [],
+                                           echoes: Set<String>, entersWithMotion: Bool = false) -> some View {
+        if !echoes.contains(message.id) {
+            ChatBubbleContent { messageRow(message) }
+                .id(rowID)
+                .transition(entersWithMotion ? Self.rowTransition(for: message, reduceMotion: reduceMotion) : .identity)
+        }
+        heldSendNote(for: message)
+        if let request = message.visualRequest, canOpenVideoEditor {
+            Button(request["asset_ids"] == nil ? String(localized: "Review picture") : String(localized: "Review visuals")) {
+                showChatLibrary(request)
+            }
+            .buttonStyle(KriaButtonStyle(role: .secondary))
+            .accessibilityIdentifier("chat-review-visual-variation")
+        }
+        if let operationID = message.memoryOperationID {
+            SavedTextPreferenceUndo(operationID: operationID, api: model.api)
+        }
+        if !thoughts.isEmpty {
+            ThoughtSummaryDisclosure(summaries: thoughts).id("thought-\(rowID)")
         }
     }
 
@@ -1780,16 +1770,21 @@ private struct CreationWorkspaceView: View {
                        changeHeldChoice: { questionBatches[message.id]?.releaseChoice() })
     }
 
-    @ViewBuilder private func timelineRow(_ entry: ChatTimelineEntry) -> some View {
+    @ViewBuilder private func timelineRow(_ entry: ChatTimelineEntry, echoes: Set<String>) -> some View {
         let _ = Perf.event("chat.rowBuilt")
         switch entry.content {
-        case .stage:
+        case .stage(let message):
+            if let message { messageBlock(message, rowID: message.id, echoes: echoes) }
             if let clipOrderStageStrip {
                 ClipOrderStripCard(clipOrderStageStrip, media: CreationAttachedMedia.parse(threadState), projectID: project.id)
                     .id("clip-order-stage-strip")
             }
             researchSelectionStageCard
-            stageContent.id(entry.id)
+            stageContent.id("stage-\(entry.id)")
+        case .pastVideo(let message, let jobID):
+            if let message { messageBlock(message, rowID: message.id, echoes: echoes) }
+            PastVideoCard(project: currentProject, isCurrent: jobID.flatMap(UUID.init(uuidString:)).map { $0 == currentProject.activeJobID } ?? false)
+                .id("past-video-\(entry.id)")
         case .pendingUpload(let recordID):
             KriaMediaRow(name: uploadRecords.first { $0.id == recordID }.map { BackgroundUploadCoordinator.displayFilename($0.filename) }
                             ?? uploadInFlight[recordID]?.filename ?? String(localized: "Preparing media…"),
@@ -1801,8 +1796,6 @@ private struct CreationWorkspaceView: View {
             .id(entry.id)
         case .photo(let assetID):
             photoReceipt(entry, assetID: assetID)
-        case .thoughts(let summaries):
-            ThoughtSummaryDisclosure(summaries: summaries).id(entry.id)
         case .overlaySet(let set):
             overlaySetRow(set).id(entry.id)
         case .sceneSet(let set):
@@ -2760,14 +2753,13 @@ private struct CreationWorkspaceView: View {
     /// button stays tappable.
     private var genericChatWorkspace: some View {
         let rows = conversationRows
-        let fold = askFold
         let echoes = choiceAnswerEchoIDs
         return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
             conversationLeading
         } content: {
-            conversationHistory(rows.history, fold: fold, echoes: echoes)
+            conversationHistory(rows.history, echoes: echoes)
         } latest: {
-            conversationLatest(rows.latest, fold: fold, echoes: echoes)
+            conversationLatest(rows.latest, echoes: echoes)
             firstPromptSuggestions
         }
         .accessibilityHidden(projectsDrawerOpen)
@@ -2876,14 +2868,13 @@ private struct CreationWorkspaceView: View {
 
     private var editorConversation: some View {
         let rows = conversationRows
-        let fold = askFold
         let echoes = choiceAnswerEchoIDs
         return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
             conversationLeading
         } content: {
-            conversationHistory(rows.history, fold: fold, echoes: echoes)
+            conversationHistory(rows.history, echoes: echoes)
         } latest: {
-            conversationLatest(rows.latest, fold: fold, echoes: echoes)
+            conversationLatest(rows.latest, echoes: echoes)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
@@ -4409,6 +4400,7 @@ private struct CreationWorkspaceView: View {
             candidates.append(submissionAnchor)
         }
         let acknowledged = ChatPendingReconciliation.acknowledged(candidates, events: events)
+        sentMessages += pendingMessages.filter { acknowledged.contains($0.id) }
         pendingMessages.removeAll { acknowledged.contains($0.id) }
         if let submissionAnchor, acknowledged.contains(submissionAnchor.id) {
             model.chatDrafts.acknowledgeSubmission(clientEventID: submissionAnchor.clientEventID, for: project.id)
@@ -4678,6 +4670,19 @@ final class ChatDerivedMemo {
     var timelineMessages: [ChatTranscriptMessage]?
     /// The lazy stack's rows for `timeline`; nil until read after each rebuild.
     var timelineRows: [ChatTimelineRow]?
+    var timelineRowsAskKey: Int?
+    #if DEBUG
+    /// UI tests (`KRIA_PERF_COUNTERS=1`): the rows last drawn. `chat.rowMoved` counts every rebuild in which a row
+    /// moved, or a new row landed above one already there. Files are left out: a strip follows the picked order.
+    private var drawnRowIDs: [String] = []
+
+    func watchOrder(_ rows: [ChatTimelineRow]) {
+        let ids = rows.filter { !$0.isFile }.map(\.id)
+        defer { drawnRowIDs = ids }
+        let kept = drawnRowIDs.filter(Set(ids).contains)
+        if Array(ids.prefix(kept.count)) != kept { PerfCounters.shared.increment("chat.rowMoved") }
+    }
+    #endif
     var feedKey: Int?
     var feed: PlanBlockFeedState?
     var clipQuestionKey: Int?

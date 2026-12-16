@@ -3293,7 +3293,8 @@ final class CreationUITests: XCTestCase {
         reduceMotion: Bool, reduceTransparency: Bool = false, cancel: String? = nil, capability: Bool = true,
         device: Bool = false, followup: Bool = false, contractV2: Bool = false, review: Bool = false,
         syncFailure: Bool = false,
-        thoughts: String? = nil
+        thoughts: String? = nil,
+        environment: [String: String] = [:]
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat"]
@@ -3314,6 +3315,7 @@ final class CreationUITests: XCTestCase {
         if reduceMotion { app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1" }
         if reduceTransparency { app.launchEnvironment["UI_TEST_REDUCE_TRANSPARENCY"] = "1" }
         if let cancel { app.launchEnvironment["KRIA_CHAT_PLAN_BLOCKS_CANCEL"] = cancel }
+        app.launchEnvironment.merge(environment) { _, new in new }
         app.launch()
         createFreshChat(in: app)
         app.chooseFormat("montage")
@@ -3727,6 +3729,36 @@ final class CreationUITests: XCTestCase {
         XCTAssertFalse(element(app, "review-updated-music").exists, "the music update from the earlier job is not part of this one")
         XCTAssertTrue(element(app, "review-was-captions").label.contains("4 lines · shorter"))
         attach(app, "review-undone")
+    }
+
+    /// Append-only chat: the first video renders, then an update renders a second one. Every row the chat drew keeps
+    /// its place (`chat.rowMoved` counts any rebuild that moved a row or put a new one above it), and the update's
+    /// rows land at the bottom. The fake server stamps turns on approvals and renders as the real one does.
+    func testRenderingTwiceOnlyAddsRowsAtTheBottom() {
+        let app = launchLivePlanFeed(reduceMotion: true, review: true,
+                                     environment: ["KRIA_PERF_COUNTERS": "1", "KRIA_CHAT_TURN_STAMPS": "1"])
+        openReviewFromFeed(app)
+        updateCaptionsAndMusic(app, screenshots: false)
+        let done = element(app, "review-done")
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        done.tap()
+        XCTAssertTrue(eventually(timeout: 10) { !app.otherElements["review-section-title"].exists }, "the Review sheet closes")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        attach(app, "append-only-render-twice")
+        let counts = perfCounters(app)
+        XCTAssertNotNil(counts["timeline.build"], "the probe reads the chat's counters")
+        XCTAssertNil(counts["chat.rowMoved"], "no row moved or landed above one already drawn")
+    }
+
+    private func perfCounters(_ app: XCUIApplication) -> [String: Int] {
+        var result: [String: Int] = [:]
+        let probe = app.staticTexts["perf-counters"]
+        guard probe.waitForExistence(timeout: 5) else { XCTFail("the perf-counters probe is mounted"); return result }
+        for line in probe.label.split(separator: "\n") {
+            let parts = line.split(separator: "=", maxSplits: 1)
+            if parts.count == 2, let value = Int(parts[1]) { result[String(parts[0])] = value }
+        }
+        return result
     }
 
     func testReviewPlanUndoAllPutsEverythingBack() {

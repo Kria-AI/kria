@@ -17124,6 +17124,22 @@
         }
       }
     },
+    "Earlier version" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Frühere Version"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Önceki sürüm"
+          }
+        }
+      }
+    },
     "Edit" : {
       "comment" : "Tab title in an editor panel",
       "extractionState" : "manual",

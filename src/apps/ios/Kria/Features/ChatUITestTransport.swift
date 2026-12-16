@@ -469,6 +469,9 @@ final class CreationChatFixture: @unchecked Sendable {
     private var clipOrderLostOnce = false
     private var clipOrderLostKey: String?
     private var clipOrderLostDigest: String?
+    /// `KRIA_CHAT_TURN_STAMPS=1`: approvals and finished renders carry their turn and job, as the server writes them
+    /// (`runtime.py` approvals, `tasks/kria_runtime.py` generation_ready), so each turn's card keeps its own row.
+    private var turnStamps: Bool { ProcessInfo.processInfo.environment["KRIA_CHAT_TURN_STAMPS"] == "1" }
     /// Live plan & review (`KRIA_CHAT_PLAN_REVIEW=1`): the contract-v2 server model (`GET /plan`, scoped turns, undo).
     private let review = ReviewPlanFixture()
     private var reviewEnabled: Bool { ProcessInfo.processInfo.environment["KRIA_CHAT_PLAN_REVIEW"] == "1" }
@@ -498,7 +501,7 @@ final class CreationChatFixture: @unchecked Sendable {
     /// `planning` (the first turn stays planning), `card` (its card is up), `rendering` (its approved video is being made),
     /// `stale` (the first Steer finds the revision moved), `refused` (the Steer lands after the video started),
     /// `trash_race` (like `card`; the first trash / Edit finds the revision moved and Kria picks the message up before the
-    /// retry).
+    /// retry), `late_reply` (the first turn plans until a message waits behind it, then its reply and card arrive).
     /// `KRIA_CHAT_STEER_NOW_CAP=0` is a server with the switch off.
     private var steerMode: String? { ProcessInfo.processInfo.environment["KRIA_CHAT_STEER_NOW"] }
     private var steerSwitchOn: Bool { steerMode != nil && ProcessInfo.processInfo.environment["KRIA_CHAT_STEER_NOW_CAP"] != "0" }
@@ -506,6 +509,8 @@ final class CreationChatFixture: @unchecked Sendable {
     private var steerWaiting: [String: String] = [:]
     private var steerAccepted: [String: String] = [:]
     private var steerPromotion: [String: Int] = [:]
+    /// `late_reply`: polls the first turn has planned since a message started waiting behind it.
+    private var steerLateReply: [String: Int] = [:]
     private var steerStaleServed = false
     private let steerApprovalID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
     static let steerFirstSummary = "Open on the laugh and keep the pacing quick."
@@ -1183,7 +1188,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 append("plan_block", role: "system", payload: done.blocksEvent)
                 append("plan_update_summary", role: "system", payload: done.summaryEvent)
                 thread["job"] = ["id": done.jobID, "status": "ready", "variants": [["variant_id": "original_text", "render_status": "ready", "output_url": "https://fixture.invalid/result.mp4"]]]
-                append("generation_ready")
+                append("generation_ready", payload: turnStamps ? ["turn_id": done.summaryEvent["turn_id"] ?? id, "job_id": done.jobID] : [:])
             }
             if parts.count == 6, parts[2] == "plan", parts[3] == "sections", parts[5] == "undo" {
                 let turn = UUID().uuidString
@@ -1624,7 +1629,9 @@ final class CreationChatFixture: @unchecked Sendable {
             append("user_message", role: "user", text: body["message"] as? String, payload: userPayload, clientEventID: turnID)
             if runtime == 2, let mode = steerMode, body["scope"] == nil {
                 // The first turn's card is up at once, except while it is held planning.
-                if steerAccepted[id] == "pending", !["planning", "stale"].contains(mode) {
+                if steerAccepted[id] == "pending", mode == "late_reply" {
+                    steerLateReply[id] = 0
+                } else if steerAccepted[id] == "pending", !["planning", "stale"].contains(mode) {
                     append("assistant_response", text: "Your draft is ready for review.", payload: ["turn_id": turnID])
                     append("draft_applied", payload: ["turn_id": turnID, "draft_id": id])
                     append("approval_requested", payload: ["approval_id": approvalID, "turn_id": turnID])
@@ -2010,7 +2017,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 let approved = events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any]
                 let turn = approved?["turn_id"] as? String ?? id
                 if let started = review.approve(id: id, turnID: turn) {
-                    append("approval_approved")
+                    append("approval_approved", payload: turnStamps ? ["approval_id": approvalID, "turn_id": turn] : [:])
                     thread["active_job_id"] = started.jobID
                     thread["job"] = ["id": started.jobID, "status": "processing", "variants": []]
                     append("plan_block", role: "system", payload: started.event)
@@ -2025,7 +2032,7 @@ final class CreationChatFixture: @unchecked Sendable {
             } else if parts.last == "approve" {
                 if let mismatch = renderShapeMismatch(body) { return response(["detail": mismatch], status: 422) }
                 let approved = events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any]
-                append("approval_approved")
+                append("approval_approved", payload: turnStamps ? ["approval_id": approvalID, "turn_id": approved?["turn_id"] as? String ?? id] : [:])
                 thread["active_job_id"] = id
                 if DeviceRenderUITestFixture.scenario != nil {
                     // KRIA_CHAT_PLAN_BLOCKS_DEVICE: the server only plans; the variant is handed to this iPhone.
@@ -2079,7 +2086,7 @@ final class CreationChatFixture: @unchecked Sendable {
             if count >= 2, (planStages[id] ?? Self.planScript.count + 8) >= Self.planScript.count + 8 {
                 thread["job"] = ["id": id, "status": "ready", "variants": [["variant_id": "original_text", "render_status": "ready", "output_url": "https://fixture.invalid/result.mp4"]]]
                 renders[id] = nil
-                append("generation_ready")
+                append("generation_ready", payload: turnStamps ? ["turn_id": planTurnIDs[id] ?? id, "job_id": id] : [:])
                 if ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_BRIEF"] == "1" {
                     // What the server sends after a render: the reply plus one receipt per requirement.
                     append("assistant_review", text: "The cut is ready. I did most of what you asked; one thing needs your call.",
@@ -2122,6 +2129,14 @@ final class CreationChatFixture: @unchecked Sendable {
                 append("draft_applied", payload: ["turn_id": turnID, "draft_id": id])
                 editorTurnTicks[id] = nil
             } else { editorTurnTicks[id] = tick + 1 }
+        }
+        if parts.last == "delta", let tick = steerLateReply[id], let first = steerActive[id], steerWaiting[id] != nil {
+            if tick >= 3 {
+                append("assistant_response", text: "Your draft is ready for review.", payload: ["turn_id": first])
+                append("draft_applied", payload: ["turn_id": first, "draft_id": id])
+                append("approval_requested", payload: ["approval_id": approvalID, "turn_id": first])
+                steerLateReply[id] = nil
+            } else { steerLateReply[id] = tick + 1 }
         }
         if parts.last == "delta", let tick = steerPromotion[id], let promoted = steerActive[id] {
             // The promoted message plans for a few polls (the Thinking row), then its own card arrives.

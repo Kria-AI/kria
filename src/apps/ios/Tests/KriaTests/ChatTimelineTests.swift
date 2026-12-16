@@ -11,7 +11,7 @@ final class ChatTimelineTests: XCTestCase {
                 event(id: "assistant", sequence: 3, role: "assistant", type: "assistant_response", content: "I can do that"),
             ],
             pending: [ChatPendingMessage(content: "Make it warm", clientEventID: "client-1", afterSequence: 1, id: pendingID)],
-            stage: ChatTimelineStageAnchor(id: "stage", afterSequence: 2)
+            stage: ChatTimelineStageAnchor(eventID: nil, afterSequence: 2)
         )
 
         XCTAssertEqual(entries.map(\.id), ["user", "pending-00000000-0000-0000-0000-000000000001", "media", "stage", "assistant"])
@@ -20,7 +20,7 @@ final class ChatTimelineTests: XCTestCase {
         } else {
             XCTFail("Expected media row")
         }
-        if case .stage = entries[3].content {} else { XCTFail("Expected stage row") }
+        if case .stage(nil) = entries[3].content {} else { XCTFail("Expected stage row") }
     }
 
     func testPendingUserStaysBeforeLaterAssistantResponse() {
@@ -74,7 +74,8 @@ final class ChatTimelineTests: XCTestCase {
                       payload: ["turn_id": .string("turn"), "requirement_receipts": .array([.object(neutral)])]),
             ], pending: [], stage: nil
         )
-        XCTAssertEqual(entries.map(\.id), ["review"])
+        XCTAssertEqual(entries.map(\.id), ["draft"], "the review fills in the placeholder's row")
+        XCTAssertEqual(entries.first?.message?.id, "review")
     }
 
     func testReviewDoesNotHideDraftWithDistinctChangeOrReceipt() {
@@ -270,9 +271,8 @@ final class ChatTimelineTests: XCTestCase {
             ], pending: [], stage: nil, thoughtSummaries: ["request-1": [thought]]
         )
 
-        XCTAssertEqual(entries.map(\.id), ["user", "thought-request-1", "reply"])
-        if case .thoughts(let summaries) = entries[1].content { XCTAssertEqual(summaries, [thought]) }
-        else { XCTFail("Expected thought disclosure between request and reply") }
+        XCTAssertEqual(entries.map(\.id), ["user", "reply"])
+        XCTAssertEqual(entries[0].thoughts, [thought], "the thought is drawn under its request, above the reply")
     }
 
     /// A removal is an `action_remove_media` event after the `media_added` it undoes. Failure modes: a multi-file
@@ -299,6 +299,270 @@ final class ChatTimelineTests: XCTestCase {
         XCTAssertEqual(ids(added + [removal(2, nil), removal(3, "zzz")]), [["a", "b", "c"]], "no id, or an unknown id, hides nothing")
         let again = added + [removal(2, "a"), event(id: "m2", sequence: 3, role: "user", type: "media_added", content: nil, payload: media("a"))]
         XCTAssertEqual(ids(again), [["b", "c"], ["a"]], "the same id attached after its removal shows again")
+    }
+
+    // MARK: - The chat only grows at the bottom
+
+    /// Failure modes, each a scenario below: a message that waited behind a running turn shows above that turn's
+    /// reply (1); the one stage card attaches to the previous turn's event while the job status is ahead of the
+    /// events, changes identity as the stage moves, and takes the earlier video card out of the history (2); an ask
+    /// held behind another shows above the answer that released it (3, and answered out of order); the format
+    /// prompt and the proposal a card stood for come back above the card, a neutral draft is deleted, and a
+    /// completed thought is inserted under an old request (4); the sent bubble changes identity and moves below an
+    /// event that landed while it was in flight (5); a second render; a relaunch ordering rows differently from the
+    /// live chat; a delta and a full projection disagreeing; a message removed while it waited.
+
+    /// One moment of a chat as the app holds it.
+    private struct Step {
+        var events: [ThreadEvent]
+        var pending: [ChatPendingMessage] = []
+        /// Sent messages the server acknowledged after their bubble was on screen.
+        var sent: [ChatPendingMessage] = []
+        var waitingClientEventID: String?
+        var phase: WorkspaceStage?
+        /// The approval card's turn, or the approved turn whose render the events do not show yet.
+        var turnID: String?
+        var asks: [String: [AskFold.Ask]] = [:]
+        var answers: [String: Set<AskFold.AnswerKey>] = [:]
+        var thoughts: [String: [KriaThoughtSummary]] = [:]
+        /// Rows this step may take away, each for a reason the creator caused (a sent message moving to the bar).
+        var removes: Set<String> = []
+    }
+
+    /// What the chat draws for a step, through the same calls the workspace makes.
+    private func rows(_ step: Step) -> [ChatTimelineEntry] {
+        let events = ChatTranscriptHistory.merge([], with: step.events)
+        let proposal: ThreadEvent? = step.phase == .direction ? step.turnID.flatMap { turn in
+            events.last { $0.eventType == "draft_applied" && $0.payload?["turn_id"]?.stringValue == turn }
+        } : nil
+        let stage = step.phase.map {
+            ChatTimelineStageAnchor.resolve($0, events: events, proposal: proposal,
+                                            dispatchTurnID: $0 == .rendering ? step.turnID : nil, afterSequence: events.last?.sequence ?? 0)
+        }
+        let entries = ChatTimeline.build(events: events, pending: step.pending.filter { $0.clientEventID != step.waitingClientEventID },
+                                         sent: step.sent, stage: stage, hidesWaitingMessages: true, thoughtSummaries: step.thoughts)
+        let fold = AskFold.fold(ChatTimeline.serverOrder(entries).compactMap { askEntry($0, step) })
+        return ChatTimeline.placingAsks(entries, fold: fold)
+    }
+
+    private func askEntry(_ entry: ChatTimelineEntry, _ step: Step) -> AskFold.Entry? {
+        guard let message = entry.message else { return nil }
+        return AskFold.Entry(messageID: message.id, asks: step.asks[message.id] ?? [], isUser: message.role == .user,
+                             isPending: message.isPending, answers: step.answers[message.id] ?? [])
+    }
+
+    /// Every row still shown keeps its place, nothing new lands above a row that was already there, and a row
+    /// leaves only for the reason its step names. Returns the rows of each step.
+    @discardableResult
+    private func assertAppendOnly(_ steps: [Step], file: StaticString = #filePath, line: UInt = #line) -> [[String]] {
+        var shown: [[String]] = []
+        for (index, step) in steps.enumerated() {
+            let ids = rows(step).map(\.id)
+            if let previous = shown.last {
+                let kept = previous.filter(ids.contains)
+                let gone = Set(previous).subtracting(kept).subtracting(step.removes)
+                XCTAssertTrue(gone.isEmpty, "step \(index): \(gone.sorted()) left the chat", file: file, line: line)
+                XCTAssertEqual(Array(ids.prefix(kept.count)), kept, "step \(index): \(previous) -> \(ids)", file: file, line: line)
+            }
+            shown.append(ids)
+        }
+        return shown
+    }
+
+    private func turnEvent(_ id: String, _ sequence: Int, _ turn: String, _ type: String, _ content: String? = nil,
+                           role: String = "assistant", clientEventID: String? = nil,
+                           extra: [String: JSONValue] = [:]) -> ThreadEvent {
+        event(id: id, sequence: sequence, role: role, type: type, content: content, clientEventID: clientEventID,
+              payload: ["turn_id": .string(turn)].merging(extra) { _, new in new })
+    }
+
+    private func pendingID(_ number: Int) -> UUID {
+        UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", number))!
+    }
+
+    /// Bug 1: a message sent while a turn runs waits in the bar; when its turn starts it joins the bottom of the
+    /// chat, after the earlier turn's reply, live and after a relaunch.
+    func testWaitingMessageJoinsTheBottomWhenItsTurnStarts() {
+        let sent = ChatPendingMessage(content: "Make it blue", clientEventID: "c2", afterSequence: 1, id: pendingID(2))
+        let first = turnEvent("u1", 1, "t1", "user_message", "Make a video", role: "user", clientEventID: "c1")
+        let queued = turnEvent("m2", 2, "t2", "user_message", "Make it blue", role: "user", clientEventID: "c2",
+                               extra: ["turn_status": .string("queued"), "queued_behind_turn_id": .string("t1")])
+        let reply = turnEvent("r1", 3, "t1", "assistant_response", "Here is the first idea")
+        let next = turnEvent("r2", 4, "t2", "assistant_response", "Blue it is")
+        let steps = [
+            Step(events: [first], pending: [sent]),
+            Step(events: [first, queued], sent: [sent], waitingClientEventID: "c2", removes: [sent.transcriptMessage.id]),
+            Step(events: [first, queued, reply], sent: [sent], waitingClientEventID: "c2"),
+            Step(events: [first, queued, reply, next], sent: [sent]),
+        ]
+        let shown = assertAppendOnly(steps)
+        XCTAssertEqual(shown.last, ["u1", "r1", sent.transcriptMessage.id, "r2"])
+        XCTAssertEqual(rows(Step(events: [first, queued, reply, next])).map(\.id), ["u1", "r1", "m2", "r2"], "a relaunch keeps the live order")
+    }
+
+    /// The server picks a waiting message up without writing an event. It shows once a newer message waits behind
+    /// it (the one queue slot is free again), before its own turn has said anything, and must not move when it does.
+    func testSilentlyPickedUpMessageJoinsWhenTheNextOneWaits() {
+        let first = turnEvent("u1", 1, "t1", "user_message", "Make a video", role: "user")
+        let second = turnEvent("m2", 2, "t2", "user_message", "Make it blue", role: "user",
+                               extra: ["turn_status": .string("queued"), "queued_behind_turn_id": .string("t1")])
+        let reply = turnEvent("r1", 3, "t1", "assistant_response", "Here is the first idea")
+        let third = turnEvent("m3", 4, "t3", "user_message", "And shorter", role: "user",
+                              extra: ["turn_status": .string("queued"), "queued_behind_turn_id": .string("t2")])
+        let answer = turnEvent("r2", 5, "t2", "assistant_response", "Blue it is")
+        let steps = [
+            Step(events: [first, second, reply]),
+            Step(events: [first, second, reply, third]),
+            Step(events: [first, second, reply, third, answer]),
+        ]
+        let shown = assertAppendOnly(steps)
+        XCTAssertEqual(shown.last, ["u1", "r1", "m2", "r2"])
+    }
+
+    /// Bug 2 and a second render: each turn keeps its own card where it first showed, the job status running ahead
+    /// of the events never moves it onto an earlier turn, and the first video stays in the history.
+    func testEachTurnKeepsItsCardAndTheFirstVideoStaysInHistory() {
+        let base = [
+            turnEvent("u1", 1, "t1", "user_message", "Make a video", role: "user"),
+            turnEvent("d1", 2, "t1", "draft_applied", "Here is the plan"),
+            turnEvent("q1", 3, "t1", "approval_requested"),
+        ]
+        let render1 = [turnEvent("a1", 4, "t1", "approval_approved", role: "system"), turnEvent("rq1", 5, "t1", "render_queued", role: "system")]
+        let ready1 = [turnEvent("g1", 6, "t1", "generation_ready", extra: ["job_id": .string("job-1")]),
+                      turnEvent("rv1", 7, "t1", "assistant_review", "Your first cut", extra: ["job_id": .string("job-1"), "render_generation_id": .string("gen-1")])]
+        let ask2 = [turnEvent("u2", 8, "t2", "user_message", "Make it shorter", role: "user"),
+                    turnEvent("d2", 9, "t2", "draft_applied", "A shorter cut"), turnEvent("q2", 10, "t2", "approval_requested")]
+        let render2 = [turnEvent("a2", 11, "t2", "approval_approved", role: "system"), turnEvent("rq2", 12, "t2", "render_queued", role: "system")]
+        let ready2 = [turnEvent("g2", 13, "t2", "generation_ready", extra: ["job_id": .string("job-2")]),
+                      turnEvent("rv2", 14, "t2", "assistant_review", "Your shorter cut", extra: ["job_id": .string("job-2"), "render_generation_id": .string("gen-2")])]
+        let steps = [
+            Step(events: base, phase: .direction, turnID: "t1"),
+            Step(events: base, phase: .rendering, turnID: "t1"),
+            Step(events: base + render1, phase: .rendering),
+            Step(events: base + render1 + ready1, phase: .ready),
+            Step(events: base + render1 + ready1 + ask2.prefix(1), phase: .ready),
+            Step(events: base + render1 + ready1 + ask2, phase: .direction, turnID: "t2"),
+            Step(events: base + render1 + ready1 + ask2, phase: .rendering, turnID: "t2"),
+            Step(events: base + render1 + ready1 + ask2 + render2, phase: .rendering),
+            Step(events: base + render1 + ready1 + ask2 + render2 + ready2, phase: .ready),
+        ]
+        let shown = assertAppendOnly(steps)
+        XCTAssertEqual(rows(Step(events: base + render1 + ready1 + ask2 + render2 + ready2, phase: .ready)).map(\.id), shown.last,
+                       "a relaunch keeps the live order")
+    }
+
+    /// Bug 3: an ask held behind an open one appears after the answer that released it, never above it.
+    func testHeldAskAppearsAfterTheAnswerThatReleasedIt() {
+        let reply = ChatPendingMessage(content: "The second one", clientEventID: "c3", afterSequence: 3, id: pendingID(3))
+        let events = [
+            event(id: "u1", sequence: 1, role: "user", type: "user_message", content: "Make a video"),
+            event(id: "m1", sequence: 2, role: "assistant", type: "assistant_question", content: "Which look?"),
+            event(id: "m2", sequence: 3, role: "assistant", type: "assistant_question", content: "Which moments?"),
+        ]
+        let answered = event(id: "e3", sequence: 4, role: "user", type: "user_message", content: "The second one", clientEventID: "c3")
+        let asks: [String: [AskFold.Ask]] = ["m1": [.init(id: "c1", kind: .choice, closer: .confirmedReply)],
+                                             "m2": [.init(id: "q2", kind: .moment, closer: .answer("q2"))]]
+        let steps = [
+            Step(events: events, asks: asks),
+            Step(events: events, pending: [reply], asks: asks),
+            Step(events: events + [answered], sent: [reply], asks: asks),
+        ]
+        let shown = assertAppendOnly(steps)
+        XCTAssertEqual(shown.last, ["u1", "m1", reply.transcriptMessage.id, "m2"])
+        XCTAssertEqual(rows(Step(events: events + [answered], asks: asks)).map(\.id), ["u1", "m1", "e3", "m2"], "a relaunch keeps the live order")
+    }
+
+    /// An ask answered before the one in front of it (a structured answer for the held card) shows after that answer.
+    func testAskAnsweredOutOfOrderShowsAfterItsAnswer() {
+        let answer = ChatPendingMessage(content: "Moments 2 and 3", clientEventID: "c3", afterSequence: 3, id: pendingID(4))
+        let events = [
+            event(id: "m1", sequence: 2, role: "assistant", type: "assistant_question", content: "Which look?"),
+            event(id: "m2", sequence: 3, role: "assistant", type: "assistant_question", content: "Which moments?"),
+        ]
+        let asks: [String: [AskFold.Ask]] = ["m1": [.init(id: "c1", kind: .choice, closer: .confirmedReply)],
+                                             "m2": [.init(id: "q2", kind: .moment, closer: .answer("q2"))]]
+        let answers: [String: Set<AskFold.AnswerKey>] = [answer.transcriptMessage.id: [.init(kind: .moment, value: "q2")]]
+        let shown = assertAppendOnly([
+            Step(events: events, asks: asks),
+            Step(events: events, pending: [answer], asks: asks, answers: answers),
+        ])
+        XCTAssertEqual(shown.last, ["m1", answer.transcriptMessage.id, "m2"])
+    }
+
+    /// Bug 4: the format prompt and the proposal a card stood for come back in the card's place, not above it.
+    func testCardsTurnBackIntoTheMessagesTheyStoodFor() {
+        let prompt = event(id: "fp", sequence: 1, role: "assistant", type: "format_prompt", content: "What are you making?")
+        let chosen = event(id: "sf", sequence: 2, role: "user", type: "action_select_format", content: nil, payload: ["format": .string("montage")])
+        assertAppendOnly([
+            Step(events: [prompt], phase: .format),
+            Step(events: [prompt, chosen], phase: .footage),
+        ])
+    }
+
+    /// Bug 4: a neutral draft the same turn's review repeats is filled in by that review in its own place.
+    func testReviewFillsInTheNeutralDraftInPlace() {
+        let neutral: [String: JSONValue] = [
+            "requirement_id": .string("hook"), "status": .string("partial"), "verification": .string("unchecked"),
+            "reason": .string("I can't verify this one automatically yet."),
+        ]
+        let draft = turnEvent("draft", 2, "turn", "draft_applied", "Have a look at these in the video:",
+                              extra: ["changes": .array([]), "render_requested": .bool(false), "requirement_receipts": .array([.object(neutral)])])
+        let review = turnEvent("review", 3, "turn", "assistant_review", "Have a look at these in the video:\n- Must visit night out spot in London",
+                               extra: ["requirement_receipts": .array([.object(neutral)])])
+        let shown = assertAppendOnly([Step(events: [draft]), Step(events: [draft, review])])
+        XCTAssertEqual(shown.last?.count, 1, "the review's lines are drawn once")
+    }
+
+    /// Bug 4: a completed thought loaded after the transcript is drawn sits inside its request's row.
+    func testCompletedThoughtLoadedLaterInsertsNoRow() {
+        let thought = KriaThoughtSummary(id: "thought-1", clientRequestID: "c1", status: .completed, text: "I matched the pace.",
+                                         startedAt: .now, durationMS: 1200)
+        let events = [event(id: "u1", sequence: 1, role: "user", type: "user_message", content: "Make it quicker", clientEventID: "c1"),
+                      event(id: "r1", sequence: 2, role: "assistant", type: "assistant_response", content: "Done")]
+        assertAppendOnly([Step(events: events), Step(events: events, thoughts: ["c1": [thought]])])
+    }
+
+    /// Bug 5: the sent bubble keeps its row when the server acknowledges it, even after an event landed below it.
+    func testSentBubbleKeepsItsRowWhenAcknowledged() {
+        let sent = ChatPendingMessage(content: "Make it warm", clientEventID: "c1", afterSequence: 2, id: pendingID(5))
+        let history = [event(id: "u0", sequence: 1, role: "user", type: "user_message", content: "Hi"),
+                       event(id: "r0", sequence: 2, role: "assistant", type: "assistant_response", content: "Hello")]
+        let late = event(id: "e3", sequence: 3, role: "assistant", type: "assistant_response", content: "One more thing")
+        let acknowledged = event(id: "u1", sequence: 4, role: "user", type: "user_message", content: "Make it warm", clientEventID: "c1")
+        let shown = assertAppendOnly([
+            Step(events: history, pending: [sent]),
+            Step(events: history + [late], pending: [sent]),
+            Step(events: history + [late, acknowledged], sent: [sent]),
+        ])
+        XCTAssertEqual(shown.last, ["u0", "r0", sent.transcriptMessage.id, "e3"])
+        XCTAssertEqual(rows(Step(events: history + [late, acknowledged])).map(\.id), ["u0", "r0", "e3", "u1"],
+                       "a relaunch has no bubble to keep, so it reads the server's order")
+    }
+
+    /// A delta and the full projection that repeats it give one chat.
+    func testDeltaThenFullProjectionMatchesOneFullProjection() {
+        let first = [event(id: "u1", sequence: 1, role: "user", type: "user_message", content: "Hi"),
+                     event(id: "r1", sequence: 2, role: "assistant", type: "assistant_response", content: "Hello")]
+        let delta = [event(id: "u2", sequence: 3, role: "user", type: "user_message", content: "Warmer")]
+        var live = ChatEventLog()
+        live.merge(first)
+        live.merge(delta)
+        live.merge(first + delta)
+        var full = ChatEventLog()
+        full.merge(first + delta)
+        XCTAssertEqual(rows(Step(events: live.events)).map(\.id), rows(Step(events: full.events)).map(\.id))
+        assertAppendOnly([Step(events: first), Step(events: live.events)])
+    }
+
+    /// A waiting message the creator removed never joins the chat.
+    func testWaitingMessageRemovedWhileItWaitedNeverShows() {
+        let first = turnEvent("u1", 1, "t1", "user_message", "Make a video", role: "user")
+        let queued = turnEvent("m2", 2, "t2", "user_message", "Make it blue", role: "user",
+                               extra: ["turn_status": .string("queued"), "queued_behind_turn_id": .string("t1")])
+        let removed = turnEvent("x2", 3, "t2", "turn_cancelled", role: "system", extra: ["removed_while_waiting": .bool(true)])
+        let reply = turnEvent("r1", 4, "t1", "assistant_response", "Here is the first idea")
+        let shown = assertAppendOnly([Step(events: [first, queued]), Step(events: [first, queued, removed, reply])])
+        XCTAssertEqual(shown.last, ["u1", "r1"])
     }
 
     private func event(
