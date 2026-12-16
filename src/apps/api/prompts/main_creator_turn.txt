@@ -1,4 +1,4 @@
-INPUT (this turn)
+INPUT (this turn)$today_section
 
 CREATOR CONTEXT
 $creator_context

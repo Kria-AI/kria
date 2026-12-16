@@ -65,6 +65,7 @@ from app.agents.main_creator import (
     MainCreatorInput,
     MainCreatorOutput,
     photo_placement_taught,
+    today_utc,
 )
 from app.agents.story_sequencer import (
     StorySequencerAgent,
@@ -4066,6 +4067,7 @@ async def _load_creator_inputs(
         voiceover_script_available=voiceover_script.available(
             manifest, voiceover_attached=bool(getattr(item, "voiceover_gcs_path", None))
         ),
+        today=today_utc(),
         **extra,
     )
     # KRI-1560: read before the rollback below expires ``item``.

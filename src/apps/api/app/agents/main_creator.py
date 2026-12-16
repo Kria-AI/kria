@@ -11,6 +11,7 @@ import json
 import re
 import unicodedata
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from typing import Any, ClassVar, Literal
 
 import structlog
@@ -1689,6 +1690,15 @@ class MainCreatorInput(BaseModel):
     changes_request: bool = Field(default=False, exclude_if=lambda v: not v)
     # The runtime asks for this source distinction only when its uploaded-clip resolver can run.
     montage_external_visuals: bool = Field(default=False, exclude_if=lambda v: not v)
+    # Prod thread b44103a6: without it the model called a creator's match date from last week
+    # "in the future". ISO date (UTC: no creator time zone is stored). Empty => the prompt is
+    # byte-identical and the field is left out of input dumps.
+    today: str = Field(default="", max_length=10, exclude_if=lambda v: not v)
+
+
+def today_utc() -> str:
+    """Today's date for the Main Creator (UTC, ISO)."""
+    return datetime.now(UTC).date().isoformat()
 
 
 class MainCreatorOutput(BaseModel):
@@ -1963,6 +1973,11 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
             prompt += "\n" + load_prompt("main_creator_split_screen")
         turn = load_prompt(
             "main_creator_turn",
+            today_section=(
+                f"\n\nTODAY\n{input.today} (UTC). A date before today is in the past."
+                if input.today
+                else ""
+            ),
             creator_context=input.creator_context or "(not available)",
             creator_direction=input.creator_direction or "(none)",
             item_context=input.item_context or "(not available)",
