@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.231.0] - 2026-12-16
+
+### Changed
+- feat(ios): server-recorded generated-media consent gate (KRI-1837) (#2778) <!-- release-pr: 2778 -->
+
 ## [0.91.230.0] - 2026-12-16
 
 ### Changed
