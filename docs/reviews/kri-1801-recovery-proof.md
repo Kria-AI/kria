@@ -108,38 +108,73 @@ any check fails.
   them the first rehearsal crashed its pool children (libpq Kerberos probe after
   fork). Production runs Linux; the script sets both.
 
-## Part B — physical iPhone (pending)
+## Part B — physical iPhone (2026-12-16, 4 of 4 passed)
 
-Build: TestFlight 0.1.0 (2227) or newer. It contains #2704 (`bdcffd1ca`): the
-background export upload, the server finalizer and keeping the screen awake while
-rendering. Account: the tester's own TestFlight account; production server.
-Footage: test footage only. The KRI-1800 cases are not listed yet (that issue is
-in backlog), so add them as rows when it lands.
+Build: the current TestFlight build (client protocol 75; it contains #2704,
+`bdcffd1ca`: the background export upload, the server finalizer and keeping the
+screen awake while rendering). Account: the tester's own TestFlight account;
+production server. The build number, phone model and iOS version were not
+recorded. Footage: test footage from a DJI Osmo Pocket 3 card, not the KRI-1800
+creator cases.
 
-| # | Format | Run | Steps | Pass when | Result |
-| --- | --- | --- | --- | --- | --- |
-| B1 | Montage | clean | Make a montage, approve it, keep Kria open until "Ready", Save to Photos, play it in Photos with sound. | One video in the chat, plays with its music/sound and the approved clips. | pending |
-| B2 | Montage | interrupted | Approve. During "Rendering on iPhone…" lock the phone for 1 min, unlock, reopen Kria. During "Syncing…" turn on Airplane Mode for 30 s, then off. Lock again during "Syncing…" and leave it locked 5 min. Unlock; if a "Try again" / "Retry sync" button shows, tap it once. Save to Photos, play with sound. | Same project, no second approval asked, one video in the chat, one "ready" message, the saved file plays with sound. | pending |
-| B3 | Talk to Camera | clean | As B1 with one talking take. | One video, voice in sync, captions as approved. | pending |
-| B4 | Talk to Camera | interrupted | As B2. | As B2, voice in sync. | pending |
+How each row was checked:
 
-For each run, record the following without tokens, links, storage paths or user
-IDs (fields from `ios-device-only-runtime.md`):
+- live, from the chat's events (`GET /admin/creation-threads/<id>/events`) and
+  the device record (`scripts/admin.py --prod GET jobs/<id>/export-verification`),
+  both read-only;
+- the published file was downloaded and compared with the server record (size and
+  SHA-256 equal), decoded end to end (0 errors), and its audio level and frames
+  were looked at;
+- the tester confirmed Save to Photos and playback on the phone for every run.
 
-- UTC start and end;
-- build, device and iOS version;
-- the job, variant and attempt IDs from a read-only
-  `scripts/admin.py --prod GET jobs/<id>/export-verification`;
-- the device record's phase transitions;
-- the number of attempts, `published_attempt`, and the count of "video ready"
-  activities (must be 1);
-- PASS or FAIL.
+Times are UTC.
+
+| # | Format | Run | What was done | Job / attempt | Server record | Output | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| B1 | Montage | clean | 6 clips, title asked for, approved 09:41:13, Kria left open. | `594d8cec-58bb-4e78-b1b8-69e86f78e1b9` / `e2d8b764-0089-4427-880a-5a5fa034e176` | `awaiting_device` → `syncing` 09:41:28 → `published` 09:41:54 (41 s after approval). 1 attempt = `published_attempt`. | 16.6 s (15.0 s + end card), 1080x1920, sound (mean −18.1 dB), title on screen, 6 clips in order. | PASS |
+| B2 | Montage | interrupted | 7 clips, approved 09:57:39. Phone locked during "Rendering on iPhone…", reopened, then Airplane Mode for about 5 min (longer than planned, and before the upload was reserved). | `ecbf0d25-a31e-4a53-b85d-3cd60008d7cf` / `1f1af6db-11bc-475b-b5d6-1bc78a96c299` | `awaiting_device` with 0 attempts 09:57:56 → 10:03:36, `syncing` 10:03:40, `published` 10:04:04. The app resumed by itself when the network returned; no retry button was tapped. 1 attempt = `published_attempt`. | 21.6 s (20.0 s + end card), sound (mean −23.4 dB), title on screen, 7 clips in order. | PASS |
+| B3 | Talk to Camera | clean | One 78 s take (H.264 1080x1920, about 95 MB), approved 11:28:37, Kria left open. The 390 MB original of this recording would not attach: KRI-1840. | `535b60b0-17e4-4e17-b806-8578192c0329` / `df8de291-e5c2-4537-a35f-17be98b6c91d` | `awaiting_device` 11:29:41 → `syncing` 11:30:02 → `published` 11:30:50 (2 min 13 s after approval). 1 attempt = `published_attempt`. | 72.3 s (Clean up speech cut 15 pauses, 7.3 s), sound (mean −17.0 dB), Turkish captions throughout. | PASS |
+| B4 | Talk to Camera | interrupted | Same take, approved 11:43:27. Phone locked right after approval, reopened, then locked again as soon as "Syncing…" showed and left locked. | `30a9c561-689e-4d0e-9f4a-e14fa48b6e26` / `b618e4ba-d04d-4368-9a16-764abde931a3` | `syncing` 11:46:07 with the upload reserved. **Finished by the server:** worker log 11:49:25 `device_export_server_finalized … status=published` from `tasks.finalize_device_export` (4.6 s). 1 attempt = `published_attempt`. | 72.3 s, sound (mean −17.0 dB), captions. | PASS |
+
+In all four runs the chat has exactly one `approval_requested`, one
+`approval_approved`, one `render_queued` and one `generation_ready`, and
+`repair_history` is empty: one usable result, no second approval, nothing
+submitted twice.
+
+B4 is the KRI-1693 server finalizer working in production with a real phone: an
+export the phone uploaded but never confirmed was published about 3 min 20 s
+after the upload was reserved, once.
 
 Known limit, expected and not a failure: a lock **before** the upload is reserved
 still waits for the creator to reopen Kria. The sign-in token is unreadable while
-the phone is locked (KRI-1693 failure-modes doc).
+the phone is locked (KRI-1693 failure-modes doc). B2 shows that shape: the job
+waited until the phone was back online, then finished without a retry.
 
-## Part C — outcome (pending)
+### Not covered by these runs
 
-Every failed row gets its own issue, and its path is held until that issue is
-fixed and re-run here.
+- **Acceptance step 1, the original failures, was not replayed.** The runs used
+  test footage, not the KRI-1800 creator cases.
+- **A network cut during the upload itself.** In B2 Airplane Mode came before the
+  upload was reserved. A lock during the upload is covered by B4.
+- **The manual retry.** No run needed the "Try again" / "Retry sync" button, so
+  that path has automated coverage only (Part A).
+- **A scheduler outage in production** was not induced, by design. It is covered
+  by the local rehearsal in Part A.
+
+## Part C — outcome
+
+No row failed, so no path is held by these runs.
+
+Found on the way and filed:
+
+- **KRI-1840** (High): in Talk to Camera a 390 MB, 56 s HEVC Main 10 1728x3072
+  50 fps take failed twice to attach with "1 file couldn't be read and won't be
+  sent", with no reason and no retry. A 95 MB H.264 version of the same recording
+  attached at once, and 8 s clips in the same HEVC format attached in Montage.
+  The cause is not confirmed (size is suspected). It blocks Talk to Camera before
+  any generation starts, so treat large camera originals in that format as a hold
+  candidate until it is understood. The same issue notes a chat layout shift seen
+  after the second failed pick.
+
+Still open from Part A: the cause of the KRI-1650 stall, and whether the hourly
+routine may restart a `started` `light` machine (owner's decision).
