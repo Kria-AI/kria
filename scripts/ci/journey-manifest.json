@@ -4502,6 +4502,7 @@
       "xctests": [
         "KriaUITests/IntroLookAskUITests/testALandscapeMontageLookIsDrawnOverHerClipAndSendsItsKey",
         "KriaUITests/IntroLookAskUITests/testAMontageLookIsDrawnOverHerClipAndSendsItsKey",
+        "KriaUITests/IntroLookAskUITests/testEveryTileCanBeTappedTheMomentItsPreviewIsDrawn",
         "KriaTests/SavedIntroPreviewTests/testSavedChatIntroDraftChangesTheActualPausedAndPlayingPreview"
       ],
       "paths": [
