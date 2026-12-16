@@ -105,7 +105,8 @@ corner 30): the bar is 12 pt in from the box on each side, 44 pt tall (the tap m
 line cut off with "…", then "↳ Steer" (only while Steer can happen), trash and "⋯", each in a 44 pt
 target, muted ink on Kria's `fill` with a `line` border. The waiting message is hidden from the chat
 while it waits (it would show twice) and forever once removed; a steered message, or one Kria picked
-up on its own, joins the chat. While a message is being sent behind busy Kria it goes straight to
+up on its own, joins the chat at the bottom, where Kria started on it, never above rows shown while it
+waited (`SteerNowPolicy.joinSequences`). While a message is being sent behind busy Kria it goes straight to
 the bar (no chat bubble). Edit puts the words back in the box ahead of anything already typed.
 Turkish: "Yönlendir", "Mesajı düzenle", "Mesajı iptal et", "Bekleyen mesajı sil". Notes (third
 message, too late, could not switch/remove) show above the bar.

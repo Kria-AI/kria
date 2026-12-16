@@ -469,6 +469,9 @@ final class CreationChatFixture: @unchecked Sendable {
     private var clipOrderLostOnce = false
     private var clipOrderLostKey: String?
     private var clipOrderLostDigest: String?
+    /// `KRIA_CHAT_TURN_STAMPS=1`: approvals and finished renders carry their turn and job, as the server writes them
+    /// (`runtime.py` approvals, `tasks/kria_runtime.py` generation_ready), so each turn's card keeps its own row.
+    private var turnStamps: Bool { ProcessInfo.processInfo.environment["KRIA_CHAT_TURN_STAMPS"] == "1" }
     /// Live plan & review (`KRIA_CHAT_PLAN_REVIEW=1`): the contract-v2 server model (`GET /plan`, scoped turns, undo).
     private let review = ReviewPlanFixture()
     private var reviewEnabled: Bool { ProcessInfo.processInfo.environment["KRIA_CHAT_PLAN_REVIEW"] == "1" }
@@ -1183,7 +1186,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 append("plan_block", role: "system", payload: done.blocksEvent)
                 append("plan_update_summary", role: "system", payload: done.summaryEvent)
                 thread["job"] = ["id": done.jobID, "status": "ready", "variants": [["variant_id": "original_text", "render_status": "ready", "output_url": "https://fixture.invalid/result.mp4"]]]
-                append("generation_ready")
+                append("generation_ready", payload: turnStamps ? ["turn_id": done.summaryEvent["turn_id"] ?? id, "job_id": done.jobID] : [:])
             }
             if parts.count == 6, parts[2] == "plan", parts[3] == "sections", parts[5] == "undo" {
                 let turn = UUID().uuidString
@@ -2010,7 +2013,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 let approved = events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any]
                 let turn = approved?["turn_id"] as? String ?? id
                 if let started = review.approve(id: id, turnID: turn) {
-                    append("approval_approved")
+                    append("approval_approved", payload: turnStamps ? ["approval_id": approvalID, "turn_id": turn] : [:])
                     thread["active_job_id"] = started.jobID
                     thread["job"] = ["id": started.jobID, "status": "processing", "variants": []]
                     append("plan_block", role: "system", payload: started.event)
@@ -2025,7 +2028,7 @@ final class CreationChatFixture: @unchecked Sendable {
             } else if parts.last == "approve" {
                 if let mismatch = renderShapeMismatch(body) { return response(["detail": mismatch], status: 422) }
                 let approved = events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any]
-                append("approval_approved")
+                append("approval_approved", payload: turnStamps ? ["approval_id": approvalID, "turn_id": approved?["turn_id"] as? String ?? id] : [:])
                 thread["active_job_id"] = id
                 if DeviceRenderUITestFixture.scenario != nil {
                     // KRIA_CHAT_PLAN_BLOCKS_DEVICE: the server only plans; the variant is handed to this iPhone.
@@ -2079,7 +2082,7 @@ final class CreationChatFixture: @unchecked Sendable {
             if count >= 2, (planStages[id] ?? Self.planScript.count + 8) >= Self.planScript.count + 8 {
                 thread["job"] = ["id": id, "status": "ready", "variants": [["variant_id": "original_text", "render_status": "ready", "output_url": "https://fixture.invalid/result.mp4"]]]
                 renders[id] = nil
-                append("generation_ready")
+                append("generation_ready", payload: turnStamps ? ["turn_id": planTurnIDs[id] ?? id, "job_id": id] : [:])
                 if ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_BRIEF"] == "1" {
                     // What the server sends after a render: the reply plus one receipt per requirement.
                     append("assistant_review", text: "The cut is ready. I did most of what you asked; one thing needs your call.",

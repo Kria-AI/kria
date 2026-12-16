@@ -1106,6 +1106,36 @@ struct ReadyStage: View {
     }
 }
 
+/// A turn's finished video, kept where its card showed once a later turn's card is live. A turn's events carry no
+/// poster of their own, so only the video the project currently shows draws its poster.
+struct PastVideoCard: View {
+    let project: ProjectSummary
+    let isCurrent: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Group {
+                if isCurrent, let posterURL = project.posterURL, let key = project.posterCacheKey {
+                    CachedPosterImage(url: posterURL, key: key) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill() } else { ProjectPosterPlaceholder() }
+                    }
+                } else {
+                    ProjectPosterPlaceholder()
+                }
+            }
+            .frame(width: 44, height: 56)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            Text(isCurrent ? String(localized: "Ready") : String(localized: "Earlier version"))
+                .kriaType(.label)
+                .foregroundStyle(KriaColor.mutedInk)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("past-video-card")
+    }
+}
+
 private struct ProjectPosterPlaceholder: View {
     var body: some View {
         ZStack {
