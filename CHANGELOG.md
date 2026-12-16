@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.226.0] - 2026-12-16
+
+### Changed
+- fix(ios): the chat only grows at the bottom (KRI-1816) (#2773) <!-- release-pr: 2773 -->
+
 ## [0.91.225.0] - 2026-12-16
 
 ### Changed
