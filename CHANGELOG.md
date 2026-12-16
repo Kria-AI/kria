@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.219.0] - 2026-12-16
+
+### Changed
+- chore(ios): log every return of Create this video and Stop (KRI-1636) (#2765) <!-- release-pr: 2765 -->
+
 ## [0.91.218.0] - 2026-12-16
 
 ### Changed
