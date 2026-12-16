@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.232.0] - 2026-12-16
+
+### Changed
+- docs(legal): name fal, Alibaba and ElevenLabs in privacy, terms and App Store answers (KRI-1837) (#2777) <!-- release-pr: 2777 -->
+
 ## [0.91.231.0] - 2026-12-16
 
 ### Changed
