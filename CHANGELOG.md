@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.217.0] - 2026-12-16
+
+### Changed
+- Give the four explanation styles distinct type, backing, and motion (#2763) <!-- release-pr: 2763 -->
+
 ## [0.91.216.0] - 2026-12-15
 
 ### Fixed
