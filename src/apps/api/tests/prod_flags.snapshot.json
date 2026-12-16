@@ -1423,6 +1423,10 @@
       "source": "default",
       "value": true
     },
+    "reply_details_min_client_protocol": {
+      "source": "default",
+      "value": 76
+    },
     "request_following_all_users": {
       "source": "default",
       "value": false
