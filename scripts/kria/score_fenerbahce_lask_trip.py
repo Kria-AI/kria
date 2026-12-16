@@ -83,6 +83,23 @@ m. Research with zero facts, or text bars on the clips: unchanged (the search's 
     leaves the snapshot as it was. (j, nothing left to offer, is not exercised.)
 14. checker_rejects_prod_rows: negative control, the recorded prod rows fail check 8's test.
 
+The story question (PR 3 of KRI-1816), replayed through the real choice gate (``resolve_choices``
+over the capability ``story_context_ask.capability_fields`` gives it) on the turn prod asked the
+text look instead (her request and "December 9 2026", from a build that names ``storyContext``):
+
+15. story_question_once: it is asked, with at most 3 rows (Salzburg, Linz city, the stadium; the
+   stray next-day photo is left out), and never again: not on the answer turn, not on the turn
+   after, not by the approval backstop, and not after a "you decide".
+16. story_question_needs_a_thin_request: not asked when her words name the parts, nor of a build
+   without the card; naming one part leaves only the others as rows.
+17. story_answer_is_context: her answer records as a valid ``choice_answers`` row, adds nothing
+   to the brief (its tap is never read as a request), puts ``creator`` facts on each part's
+   media for the Main Creator, and names the worker's parts (``StoryPart.creator_label``), the
+   Salzburg part too, though two of its photos are not played. The plan plays the same order, by
+   the same basis, with the same clip labels (her words never replace a place label).
+18. checker_sees_a_label_leak: negative control, the same answer put on the clips as facts
+   changes the clip labels, and check 17's comparison catches it.
+
 Exits 1 unless every check is VERIFIED.
 """
 
@@ -207,7 +224,13 @@ def _visual_rows(fixture: dict, strategy: dict, brief: Any) -> list[SimpleNamesp
     ]
 
 
-def _plan(fixture: dict, *, brief: Any = None, carried: list[str] | None = None) -> Any:
+def _plan(
+    fixture: dict,
+    *,
+    brief: Any = None,
+    carried: list[str] | None = None,
+    strategy: dict | None = None,
+) -> Any:
     """The worker's own plan of the approved job (``_run_phone_unified_montage_job``)."""
     from app.kria.brief import CreativeBrief
     from app.pipeline.unified_montage import brief_view
@@ -220,7 +243,7 @@ def _plan(fixture: dict, *, brief: Any = None, carried: list[str] | None = None)
     )
 
     brief = brief or CreativeBrief.model_validate(fixture["brief"])
-    strategy = copy.deepcopy(fixture["creator_strategy"])
+    strategy = copy.deepcopy(strategy or fixture["creator_strategy"])
     by_path = {row["gcs_path"]: row for row in fixture["clip_assignments"]}
     paths = list(fixture["clip_paths"])
     if carried:
@@ -422,6 +445,307 @@ def _model_snapshot(fixture: dict, plan: Any) -> dict:
     )
 
 
+# Her words up to the turn prod asked the text look (seq 13): the request, then the date.
+REQUEST = (
+    "Last eeek went to fenerbahce away against lask in champions league. Add details from the "
+    "match and create a vlog. Fast switch between images"
+)
+DATE_REPLY = "December 9 2026"
+NAMED_REQUEST = (
+    "Morning at the Christmas market in Salzburg, a walk around Linz, then Fenerbahce at the "
+    "stadium. Create a vlog."
+)
+ONE_PART_REQUEST = "We spent the morning in Salzburg. Create a vlog of the trip."
+# What she would type on the card, by the place each row names.
+ANSWERS = {
+    "Altstadt, Salzburgo": "Christmas market in Salzburg with Deniz",
+    "Innere Stadt, Linz": "Walking to the stadium with the fans",
+}
+
+
+def _user(text: str, *, protocol: int | None = None, features: tuple[str, ...] = (), **more: Any):
+    from app.services.choice_questions import CONTENT_KEY  # noqa: PLC0415
+
+    payload: dict[str, Any] = {CONTENT_KEY: text, **more}
+    if protocol is not None:
+        payload["client_protocol"] = protocol
+    if features:
+        payload["client_features"] = list(features)
+    return ("user", payload)
+
+
+def _asked(question: dict) -> tuple[str, dict]:
+    from app.services.choice_questions import EVENT_TYPE_KEY  # noqa: PLC0415
+
+    return ("assistant", {"choice_question": question, EVENT_TYPE_KEY: "assistant_response"})
+
+
+def _gate(fixture: dict, brief: Any, events: list, request: str) -> Any:
+    """The choice gate's pass for one turn, with the capability the planner builds."""
+    from app.kria.story_context_ask import capability_fields
+    from app.services.choice_questions import ChoiceCapability, answered_brief, resolve_choices
+
+    snapshot = _snapshot(fixture)
+    protocol = next(
+        (p.get("client_protocol") for role, p in reversed(events) if role == "user"), None
+    )
+    capability = ChoiceCapability(
+        creator_id="creator",
+        client_protocol=protocol,
+        creator_request=request,
+        thread_id="thread",
+        **capability_fields(events, snapshot, facts_on=True),
+    )
+    strategy = fixture["creator_strategy"]
+    return resolve_choices(strategy, answered_brief(brief, strategy), snapshot, events, capability)
+
+
+def _snapshot(fixture: dict) -> dict:
+    return {
+        "clip_assignments": fixture["clip_assignments"],
+        "visuals": fixture["visuals"],
+        "clip_paths": fixture["clip_paths"],
+    }
+
+
+def _kind(resolution: Any) -> str | None:
+    return resolution.question.kind if resolution.question is not None else None
+
+
+def _story_checks(fixture: dict, monkeypatch: Any) -> list[dict]:
+    from app.agents._schemas.creator_agent import ChoiceAnswer
+    from app.kria.brief import CreativeBrief
+    from app.kria.story_context_ask import (
+        creator_labels,
+        story_context_answer,
+        with_creator_facts,
+    )
+    from app.services.choice_questions import (
+        CONFLICT_STORY_CONTEXT,
+        ChoiceCapability,
+        answered_brief,
+        answers_intro_look_card,
+        build_choice_question,
+        delegated_choice,
+        open_conflicts,
+    )
+    from app.services.client_protocol import STORY_CONTEXT_FEATURE, STORY_CONTEXT_PROTOCOL
+
+    raw = copy.deepcopy(fixture["brief"])
+    # The brief as it stood on that turn: the photo-placement answers (r6+) came after it.
+    raw["requirements"] = raw["requirements"][:4]
+    brief = CreativeBrief.model_validate(raw)
+    card = {"protocol": STORY_CONTEXT_PROTOCOL, "features": (STORY_CONTEXT_FEATURE,)}
+    request = f"{REQUEST}\n{DATE_REPLY}"
+    opened = [_user(REQUEST, **card), _user(DATE_REPLY, **card)]
+    checks: list[dict] = []
+
+    first = _gate(fixture, brief, opened, request)
+    question = build_choice_question(first.question.candidate()) if first.question else {}
+    rows = question.get("rows") or []
+    by_place = {row["placeholder"]: row for row in rows}
+    told = {by_place[place]["key"]: words for place, words in ANSWERS.items() if place in by_place}
+    answered = [
+        *opened,
+        _asked(question),
+        _user(
+            "\n".join(f"{by_place[p]['title']}: {w}" for p, w in ANSWERS.items() if p in by_place),
+            choice_selection={
+                "question_id": question.get("question_id"),
+                "option_key": "told",
+                "rows": told,
+            },
+            **card,
+        ),
+    ]
+    second = _gate(fixture, brief, answered, request)
+    third = _gate(fixture, brief, [*answered, _user("Make it faster", **card)], request)
+    answer = story_context_answer(answered)
+    chosen = {**fixture["creator_strategy"], "choice_answers": [answer] if answer else []}
+    backstop = open_conflicts(chosen, brief, _snapshot(fixture), ChoiceCapability())
+    delegated = [
+        *opened,
+        _asked(question),
+        _user(
+            "you decide",
+            choice_selection={
+                "question_id": question.get("question_id"),
+                "option_key": delegated_choice(question, "you decide"),
+                "delegated": True,
+            },
+            **card,
+        ),
+    ]
+    delegated_answer = story_context_answer(delegated)
+    why = None
+    if _kind(first) != CONFLICT_STORY_CONTEXT:
+        why = f"the thin request was asked {_kind(first)!r} first"
+    elif not 1 <= len(rows) <= 3 or set(by_place) != {
+        "Altstadt, Salzburgo",
+        "Innere Stadt, Linz",
+        "Froschberg, Linz",
+    }:
+        why = f"rows are {[row['placeholder'] for row in rows]}"
+    elif CONFLICT_STORY_CONTEXT in {_kind(second), _kind(third)}:
+        why = "the story question was asked again"
+    elif any(c.kind == CONFLICT_STORY_CONTEXT for c in backstop):
+        why = "the approval backstop asks the story question"
+    elif (
+        delegated_answer is None
+        or delegated_answer["option"] != "kria"
+        or delegated_answer["source"] != "creator_delegated"
+        or delegated_answer.get("detail")
+        or _kind(_gate(fixture, brief, delegated, request)) == CONFLICT_STORY_CONTEXT
+    ):
+        why = "a delegation did not leave the parts as they were"
+    checks.append(
+        _check(
+            "story_question_once",
+            why,
+            {
+                "first": _kind(first),
+                "rows": [f"{row['title']} · {row['detail']}" for row in rows],
+                "second": _kind(second),
+                "third": _kind(third),
+            },
+        )
+    )
+
+    named = _gate(fixture, brief, [_user(NAMED_REQUEST, **card)], NAMED_REQUEST)
+    old_build = _gate(
+        fixture,
+        brief,
+        [_user(REQUEST, protocol=STORY_CONTEXT_PROTOCOL - 1, features=card["features"])],
+        REQUEST,
+    )
+    no_card = _gate(fixture, brief, [_user(REQUEST, protocol=STORY_CONTEXT_PROTOCOL)], REQUEST)
+    one = _gate(fixture, brief, [_user(ONE_PART_REQUEST, **card)], ONE_PART_REQUEST)
+    one_rows = (
+        [row["placeholder"] for row in build_choice_question(one.question.candidate())["rows"]]
+        if _kind(one) == CONFLICT_STORY_CONTEXT
+        else []
+    )
+    why = None
+    if _kind(named) == CONFLICT_STORY_CONTEXT:
+        why = "asked though her words name every part"
+    elif CONFLICT_STORY_CONTEXT in {_kind(old_build), _kind(no_card)}:
+        why = "asked of a build without the card"
+    elif not one_rows or "Altstadt, Salzburgo" in one_rows:
+        why = f"naming Salzburg left the rows {one_rows}"
+    checks.append(
+        _check(
+            "story_question_needs_a_thin_request",
+            why,
+            {
+                "named": _kind(named),
+                "old_build": _kind(old_build),
+                "no_feature": _kind(no_card),
+                "one_named_rows": one_rows,
+            },
+        )
+    )
+
+    labels = creator_labels([answer] if answer else [])
+    media_context = with_creator_facts(
+        [{"media_id": row["media_id"]} for row in fixture["visuals"]], labels
+    )
+    salzburg = by_place.get("Altstadt, Salzburgo", {}).get("media_ids") or []
+    faced = {
+        entry["media_id"]
+        for entry in media_context
+        if any(f.get("kind") == "creator" for f in entry.get("facts") or [])
+    }
+    labelled_brief = copy.deepcopy(fixture["brief"])
+    labelled_brief["requirements"].append(
+        {
+            "id": "r97",
+            "kind": "text",
+            "facts": {},
+            "scope": "per_clip",
+            "status": "open",
+            "literal": None,
+            "description": "Show where each clip was filmed.",
+        }
+    )
+    label_brief = CreativeBrief.model_validate(labelled_brief)
+    plain = _plan(fixture, brief=label_brief)
+    told_plan = _plan(fixture, brief=label_brief, strategy=chosen)
+    part_names = {
+        part.label: part.creator_label for part in told_plan.story_parts if part.creator_label
+    }
+    played_salzburg = [m for m in salzburg if name(m) in set(_played(told_plan))]
+    why = None
+    try:
+        ChoiceAnswer.model_validate(answer)
+    except Exception as exc:  # noqa: BLE001 - the verdict names it
+        why = f"the answer is not a valid choice answer: {exc}"
+    if why is None and answered_brief(brief, chosen).requirements != brief.requirements:
+        why = "the answer changed the brief"
+    elif why is None and not answers_intro_look_card(answered):
+        why = "the answer tap would be read as a request"
+    elif why is None and faced != set(salzburg):
+        why = "the Main Creator does not get her words on the Salzburg photos"
+    elif why is None and part_names != {
+        "Christmas market in Salzburg with Deniz": "Christmas market in Salzburg with Deniz",
+        "Walking to the stadium with the fans": "Walking to the stadium with the fans",
+    }:
+        why = f"the worker's parts are named {part_names}"
+    elif why is None and not 0 < len(played_salzburg) < len(salzburg):
+        why = "the played Salzburg photos do not exercise the match by membership"
+    elif why is None and (
+        told_plan.ordering_basis != "story_parts"
+        or told_plan.clip_ids != plain.clip_ids
+        or told_plan.record() != plain.record()
+    ):
+        why = "the answer changed what the plan plays or labels"
+    checks.append(
+        _check(
+            "story_answer_is_context",
+            why,
+            {
+                "answer": answer,
+                "parts": [(part.label, part.basis) for part in told_plan.story_parts],
+                "salzburg_played": f"{len(played_salzburg)} of {len(salzburg)}",
+            },
+        )
+    )
+
+    import dataclasses
+
+    from app.tasks import generative_build
+
+    real = generative_build._unified_montage_clips
+
+    def leaky(*args: Any, **kwargs: Any) -> Any:
+        return [
+            dataclasses.replace(
+                clip,
+                facts=[
+                    *clip.facts,
+                    *(
+                        [{"kind": "creator", "value": labels[clip.ref_id], "provenance": "creator"}]
+                        if clip.ref_id in labels
+                        else []
+                    ),
+                ],
+            )
+            for clip in real(*args, **kwargs)
+        ]
+
+    monkeypatch.setattr(generative_build, "_unified_montage_clips", leaky)
+    leaked = _plan(fixture, brief=label_brief, strategy=chosen)
+    monkeypatch.setattr(generative_build, "_unified_montage_clips", real)
+    checks.append(
+        _check(
+            "checker_sees_a_label_leak",
+            "her words on the clips leave the labels unchanged"
+            if leaked.record() == plain.record()
+            else None,
+        )
+    )
+    return checks
+
+
 def _check(name_: str, why: str | None, detail: dict | None = None) -> dict:
     return {
         "name": name_,
@@ -601,6 +925,8 @@ def run() -> dict:
             )
         )
         checks.extend(_text_checks(monkeypatch, fixture, plan))
+
+        checks.extend(_story_checks(fixture, monkeypatch))
     summary = {
         verdict: sum(c["verdict"] == verdict for c in checks)
         for verdict in ("VERIFIED", "NOT VERIFIED")

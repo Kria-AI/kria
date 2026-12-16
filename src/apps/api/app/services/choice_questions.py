@@ -36,7 +36,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import structlog
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.kria.asset_holds import hold_seconds
 from app.kria.brief_route import fold_text, loose_text
@@ -88,6 +88,21 @@ class ChoiceSelectionIn(_Strict):
 
     question_id: str = Field(min_length=1, max_length=64)
     option_key: str = Field(min_length=1, max_length=64)
+    # KRI-1816: the creator's words per row of a question that has ``rows`` (the story question),
+    # keyed by row key. Omitted when absent, so every existing body and digest is unchanged.
+    rows: dict[str, str] | None = Field(
+        default=None, max_length=3, exclude_if=lambda value: value is None
+    )
+
+    @field_validator("rows")
+    @classmethod
+    def _rows(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        if value is None:
+            return None
+        for key, words in value.items():
+            if not (0 < len(key) <= 16) or len(words) > 400:
+                raise ValueError("a row answer is too long")
+        return value
 
 
 @dataclass(frozen=True)
@@ -113,6 +128,9 @@ class ConflictCandidate:
     # ``None`` keeps the legacy order-vs-group payload byte-identical.
     kind: str | None = None
     input_digest: str | None = None
+    # KRI-1816: one answer field per row (``key``, ``title``, ``detail``, ``placeholder``),
+    # answered together on one card. Empty for every other question.
+    rows: tuple[Mapping[str, Any], ...] = ()
 
 
 def _option(
@@ -388,9 +406,13 @@ def build_choice_question(
         # Replay key: which conflict this answers. Old/other clients ignore it.
         "conflict": candidate.conflict_id,
         "options": options,
-        # The intro looks are the whole choice, so its card offers no "Type my own".
-        "allow_free_text": candidate.kind not in (CONFLICT_INTRO_LOOK, *EDITORIAL_CHOICES),
+        # The intro looks are the whole choice, so its card offers no "Type my own"; a card with
+        # rows has its own fields.
+        "allow_free_text": candidate.kind not in (CONFLICT_INTRO_LOOK, *EDITORIAL_CHOICES)
+        and not candidate.rows,
     }
+    if candidate.rows:
+        payload["rows"] = [dict(row) for row in candidate.rows]
     # Additive fields (clients ignore unknown keys): the collector kind and the digest
     # that scopes the answer to the exact inputs this question was asked about.
     if candidate.kind:
@@ -426,6 +448,14 @@ def _after_connector(reason: str) -> str:
 def choice_question_text(candidate: ConflictCandidate) -> str:
     """Self-sufficient plain text (old builds show only this)."""
     options = candidate.options[: _option_limit(candidate.kind)]
+    if candidate.rows:
+        # Answered on its card, row by row: the text names the rows, not the buttons.
+        return "\n".join(
+            [
+                f"{candidate.intro} {candidate.reason}",
+                *(f"{row['title']} · {row['detail']}" for row in candidate.rows),
+            ]
+        )
     if candidate.kind in EDITORIAL_CHOICES:
         # Optional style offers have a default and accept taps only.
         return "\n".join(
@@ -1082,6 +1112,9 @@ CONFLICT_TEXT_DESIGN = "text_design"
 # KRI-1660: which intro look a Talking video opens with. Like the text design, an optional look
 # asked last and never at approval; unanswered, the title is today's.
 CONFLICT_INTRO_LOOK = "intro_look"
+# KRI-1816: what happened in each part of the day (`app/kria/story_context_ask.py`). Optional
+# like the looks: asked once, before the first draft, never at approval.
+CONFLICT_STORY_CONTEXT = "story_context"
 EDITORIAL_CHOICES = ("caption_look", "label_look", "picture_layout")
 # Fixed priority: an answer can change a later detector's inputs, so exactly one question
 # is asked per turn, in this order. The take lines come before any length question: the part
@@ -1101,12 +1134,15 @@ CONFLICT_PRIORITY = (
     CONFLICT_VOICE_VS_DURATION,
     CONFLICT_LENGTH_VS_NATURAL,
     CONFLICT_UNCLEAR_WORD,
+    CONFLICT_STORY_CONTEXT,
     CONFLICT_TEXT_DESIGN,
     CONFLICT_INTRO_LOOK,
     *EDITORIAL_CHOICES,
 )
 # Asked once, never at approval: unanswered, the look Kria would draw anyway stands.
-_OPTIONAL_LOOK_KINDS = frozenset({CONFLICT_TEXT_DESIGN, CONFLICT_INTRO_LOOK, *EDITORIAL_CHOICES})
+_OPTIONAL_LOOK_KINDS = frozenset(
+    {CONFLICT_STORY_CONTEXT, CONFLICT_TEXT_DESIGN, CONFLICT_INTRO_LOOK, *EDITORIAL_CHOICES}
+)
 
 OPT_EXTEND = "extend"
 OPT_FEWER = "fewer"
@@ -1160,6 +1196,11 @@ class ChoiceCapability:
     # KRI-1660: the chat this draft belongs to. The intro looks are seeded from it, so every turn
     # offers the same ones; ``None`` (the approval backstop) asks no intro look.
     thread_id: object = None
+    # KRI-1816: the parts of the footage (`story_context_ask.StoryFootage`), set by the planner
+    # only while the chat may still be asked about them; ``None`` asks nothing.
+    story_footage: object = None
+    # What the build that sent the message names in `X-Kria-Client-Features`.
+    client_features: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -1189,6 +1230,8 @@ class UnresolvedChoice:
     # span an unclear-word answer is for, and the creator's chosen words). Server-owned: it
     # is written from the option the creator tapped, never from model output.
     answer_detail: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    # KRI-1816: the rows a card answers together (``ConflictCandidate.rows``).
+    rows: tuple[Mapping[str, Any], ...] = ()
 
     def candidate(self) -> ConflictCandidate:
         return ConflictCandidate(
@@ -1198,6 +1241,7 @@ class UnresolvedChoice:
             options=self.options,
             kind=self.kind,
             input_digest=self.input_digest,
+            rows=self.rows,
         )
 
     def recommended(self) -> ConflictOption:
@@ -2203,6 +2247,16 @@ def text_design_answer(strategy: Mapping[str, Any] | None) -> str | None:
         ):
             return str(row["option"])
     return None
+
+
+def _story_context(
+    strategy: Mapping[str, Any], brief: Any, rows: list[Any], cap: ChoiceCapability
+) -> UnresolvedChoice | None:
+    if cap.story_footage is None:
+        return None
+    from app.kria.story_context_ask import story_context_choice  # noqa: PLC0415
+
+    return story_context_choice(strategy, brief, cap)
 
 
 def _text_design(
@@ -5057,6 +5111,7 @@ def collect_conflicts(
         _voice_vs_duration,
         functools.partial(_length_vs_natural, snapshot=media_snapshot),
         functools.partial(_unclear_word, snapshot=media_snapshot, clip_paths=clip_paths),
+        _story_context,
         functools.partial(_text_design, clip_paths=clip_paths),
         functools.partial(_intro_look, snapshot=media_snapshot),
         _editorial_choices,
@@ -6607,10 +6662,12 @@ def answered_length_card(events: Events) -> dict[str, Any] | None:
 
 
 def answers_intro_look_card(events: Events) -> bool:
-    """Whether this turn is a tap on an open intro or editorial choice card.
+    """Whether this turn is a tap on an open intro, editorial or story choice card.
 
     The choice gate owns the selected look, including the plain option. Treating
-    its label as a new text requirement loses the approved wording's lineage.
+    its label as a new text requirement loses the approved wording's lineage. The story
+    card's answer is context, never a request (KRI-1816): "Part 1: the market" is not an
+    order or a label for the screen.
     """
     history = _event_list(events)
     last = next(
@@ -6623,7 +6680,8 @@ def answers_intro_look_card(events: Events) -> bool:
         if (
             isinstance(selection, Mapping)
             and question is not None
-            and question.get("kind") in (CONFLICT_INTRO_LOOK, *EDITORIAL_CHOICES)
+            and question.get("kind")
+            in (CONFLICT_INTRO_LOOK, CONFLICT_STORY_CONTEXT, *EDITORIAL_CHOICES)
             and question.get("question_id") == selection.get("question_id")
             and any(
                 option.get("key") == selection.get("option_key")
@@ -6732,6 +6790,7 @@ __all__ = [
     "CONFLICT_LENGTH_VS_NATURAL",
     "CONFLICT_ORDER_BASIS",
     "CONFLICT_PRIORITY",
+    "CONFLICT_STORY_CONTEXT",
     "CONFLICT_TAKE_LINE_END",
     "CONFLICT_TAKE_LINE_START",
     "CONFLICT_TEXT_PLACEMENT",

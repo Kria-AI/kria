@@ -1805,6 +1805,40 @@ or an editorial plan leaves none, so text there is spread as before. The other p
 bare, not captioned: a sourced row needs cited facts, and the place label is in the phone's
 locale. No live writer run has been measured on a tagged snapshot.
 
+### What happened in each part (`story_context` question, KRI-1816)
+
+Prod thread b44103a6 asked the date, the text look and the photo placement, never the story. The
+choice gate now asks once what was happening in each story part (`app/kria/story_context_ask.py`).
+
+**When.** Only before the chat's first draft (no `draft_applied` / `generation_ready` event) and
+only if no story question was asked before (`may_ask`). It needs two or more story parts from the
+draft's snapshot (`ledger_base`, so `STORY_PARTS_ORDER_ENABLED` off asks nothing), a montage, and
+parts that differ in theme or have no place. A part is "named" when her own messages contain its
+place (not the country) or a telling setting word, with a word and its longer form matching
+("Salzburg" names "Salzburgo"). Only unnamed parts become rows: the three biggest, in time order.
+It sits before the text look in `CONFLICT_PRIORITY`, is optional like the looks (asked once, never
+by the approval backstop), and is not skipped by a standing delegation: only she knows what the
+parts were. A live per-clip text literal asks nothing.
+
+**Card.** A build at `STORY_CONTEXT_MIN_CLIENT_PROTOCOL` (76; `999` = kill switch, api + worker)
+that also names `storyContext` in `X-Kria-Client-Features`. The `choice_question` carries
+`rows: [{key, title, detail, placeholder, media_ids}]` and `allow_free_text: false`; the
+options are `told` and `kria` ("You decide", recommended). The answer is `choice_selection` with
+`rows: {key: words}` (at most 3, validated against the question's rows; words kept to 80
+characters). The iPhone draws it as `ChoiceRowsCard`.
+
+**Answer.** Context is not a command. `story_context_answer` reads it from the thread's events on
+every turn and the gate adds it to `choice_answers` (`kind: story_context`, `detail: {p1: words,
+p1_media: "id id"}`), so a re-plan keeps it and the binding carries it to the worker. The tap is
+never a brief request (`answers_intro_look_card`). Her words reach the Main Creator as `creator`
+facts on each part's media, and the montage plan as `StoryPart.creator_label`
+(`story_parts.label_parts`, matched by media id because the played selection is re-segmented).
+They are never put on the clips' facts, so a place label stays the place.
+
+**Replay.** The same fixture: asked once on the thin request with three rows, not asked when her
+words name the parts or for a build without the card, and the answer changes nothing the plan
+plays or labels.
+
 ## Overlay generation on the thread (`overlay_set` events, KRI-1646)
 
 Generated overlays are asked for, answered and made in the chat, and a relaunch resumes with no second

@@ -30,6 +30,10 @@ CHECKS = (
     "legacy_windows_follow_the_parts",
     "nothing_narrows_without_a_split",
     "checker_rejects_prod_rows",
+    "story_question_once",
+    "story_question_needs_a_thin_request",
+    "story_answer_is_context",
+    "checker_sees_a_label_leak",
 )
 
 

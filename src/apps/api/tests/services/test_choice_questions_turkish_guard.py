@@ -497,6 +497,42 @@ def _cases() -> dict[str, tuple[str, list]]:
         }
         for kind in ("label_look", "picture_layout"):
             add(kind, kind, montage, _brief(), shots, cap)
+    # KRI-1816: what happened in each part of the day.
+    from datetime import UTC, datetime
+
+    from app.kria.story_context_ask import StoryFootage
+    from app.services.client_protocol import STORY_CONTEXT_FEATURE, STORY_CONTEXT_PROTOCOL
+    from app.services.story_parts import StoryPart
+
+    footage = StoryFootage(
+        parts=(
+            StoryPart(
+                part_id="p1",
+                media_ids=["a", "b"],
+                start_at=datetime(2026, 12, 9, 7, 30, tzinfo=UTC),
+                place="Kadıköy, İstanbul, Türkiye",
+                theme="market street",
+                basis="time_gap",
+                context_known=True,
+            ),
+            StoryPart(part_id="p2", media_ids=["c"], theme="stadium stands", basis="time_gap"),
+        ),
+        kinds={"a": "image", "b": "image", "c": "video"},
+        zone="Europe/Istanbul",
+    )
+    add(
+        "story_context",
+        cq.CONFLICT_STORY_CONTEXT,
+        {"edit_format": "montage"},
+        _brief(),
+        {"clip_assignments": []},
+        ChoiceCapability(
+            creator_id="u",
+            client_protocol=STORY_CONTEXT_PROTOCOL,
+            client_features=frozenset({STORY_CONTEXT_FEATURE}),
+            story_footage=footage,
+        ),
+    )
     return cases
 
 

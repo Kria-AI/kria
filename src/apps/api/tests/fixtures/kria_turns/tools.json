@@ -1150,6 +1150,22 @@
               "minLength": 1,
               "title": "Question Id",
               "type": "string"
+            },
+            "rows": {
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "maxProperties": 3,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rows"
             }
           },
           "required": [

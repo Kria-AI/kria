@@ -4042,6 +4042,16 @@ async def _load_creator_inputs(
         )
     else:
         manifest_for_model = manifest
+    from app.kria.story_context_ask import (  # noqa: PLC0415
+        creator_labels,
+        story_context_answer,
+        with_creator_facts,
+    )
+
+    # KRI-1816: her words for each part of the day ride on its media as `creator` facts.
+    story_answer = story_context_answer(thread_events)
+    if story_answer is not None:
+        media_context = with_creator_facts(media_context, creator_labels([story_answer]))
     agent_input = MainCreatorInput(
         user_message=user_message,
         creator_context=creator_summary,
@@ -8812,6 +8822,8 @@ async def _gate_unresolved_choices(
         if settings.informative_text_designs_enabled
         else None
     ) or _creator_messages(events)
+    from app.kria import story_context_ask  # noqa: PLC0415
+
     capability = ChoiceCapability(
         max_duration_s=_edit_cap_s(strategy),
         creator_id=creator_id,
@@ -8820,6 +8832,10 @@ async def _gate_unresolved_choices(
         client_protocol=planned.client_protocol,
         creator_request=creator_request,
         thread_id=thread_id,
+        # KRI-1816: the story question is asked once per chat, before its first draft.
+        **story_context_ask.capability_fields(
+            events, enriched_snapshot, facts_on=settings.clip_facts_for(creator_id)
+        ),
     )
     resolution = resolve_choices(
         strategy,
@@ -8945,7 +8961,10 @@ async def _gate_unresolved_choices(
                 diagnostics=outcome_diagnostics("recovery", "length_inputs_waiting"),
             ),
         )
-    if not resolution.answers and not none_answers.answers:
+    # KRI-1816: her answer to the story question, read from the chat's events on every turn.
+    story_answer = story_context_ask.story_context_answer(events)
+    story_answers = (story_answer,) if story_answer is not None else ()
+    if not resolution.answers and not none_answers.answers and not story_answers:
         return _with_narration_note(
             planned,
             strategy,
@@ -8961,8 +8980,11 @@ async def _gate_unresolved_choices(
             answered_brief(typed_brief, resolution.strategy), strategy, events
         )
     chosen = resolution.strategy
-    if none_answers.answers:
-        chosen = {**chosen, "choice_answers": [*resolution.answers, *none_answers.answers]}
+    if none_answers.answers or story_answers:
+        chosen = {
+            **chosen,
+            "choice_answers": [*resolution.answers, *none_answers.answers, *story_answers],
+        }
     summary = _summary_with_notices(
         model_summary, [*plan_notices, *resolution.notices, *none_answers.notices]
     )
