@@ -310,7 +310,7 @@ export default function PrivacyPage() {
             <strong>Generated clips and music.</strong> Kria sends data to fal only when you ask it to generate a
             clip or music. Before your first generated clip, Kria shows you a separate notice in the app, and you must
             accept it before anything is sent. The still frames come from your own footage and may show your face or
-            other people. We set fal not to store request history, and to delete generated and uploaded files within
+            other people. We set fal not to store request history, and to delete generated files within
             an hour. Those settings cover fal&apos;s own copy only. The video and music models are run by their
             makers, and fal passes your request on to them. Alibaba and ElevenLabs apply their own retention to what
             they receive, and we do not control it.
