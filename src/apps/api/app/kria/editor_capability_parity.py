@@ -607,7 +607,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "pollVisualLibrary retryLibraryVisual loadSoundEffectCatalog end set "
         "auditPreviewWindow configureClipAudioForTesting configureReplacementSourcesForTesting "
         "discardPlaybackForNewJobForTesting finishScrubFramesForTesting "
-        "setResolvedSourcesForTesting setPendingAddAdmissionForTesting previewSourceURLForTesting",
+        "setResolvedSourcesForTesting setPendingAddAdmissionForTesting previewSourceURLForTesting "
+        "installLivePreviewForTesting scrubCopiesReadyForTesting",
         reason="Loading, saving, rendering, importing and test fixtures change no creative lane.",
     ),
     "playback_and_selection": _g(

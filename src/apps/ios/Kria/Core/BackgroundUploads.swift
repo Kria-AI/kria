@@ -596,6 +596,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             if let original = prepared.1 {
                 try SourceAssetStore(project: Self.projectDirectory(projectID)).bind(mediaID: reservation.mediaID, original: original)
                 Self.prepareTimelinePoster(projectID: projectID, original: original)
+                Self.prepareScrubCopy(projectID: projectID, original: original)
             }
             // The staging entry (if any) is superseded by the real task record
             // `startTask` persists below under the same `recordID` — clear it and
@@ -1436,6 +1437,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             if let original = prepared.1 {
                 try SourceAssetStore(project: Self.projectDirectory(entry.projectID)).bind(mediaID: reservation.mediaID, original: original)
                 Self.prepareTimelinePoster(projectID: entry.projectID, original: original)
+                Self.prepareScrubCopy(projectID: entry.projectID, original: original)
             }
             Self.clearPreparingUpload(id: recordID, key: defaultsKey, deleteLocalFile: true)
             try startTask(
@@ -2134,6 +2136,13 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     private static func prepareTimelinePoster(projectID: UUID, original: MediaAsset) {
         let url = projectDirectory(projectID).root.appending(path: original.relativePath)
         Task.detached(priority: .utility) { await TimelinePosterCache.shared.prepare(for: url) }
+    }
+
+    /// KRI-1788: the scrub copy of a clip whose original was just kept, so a drag in the editor reads it from the first
+    /// open. Queued behind other copies at utility priority, off the upload path; a failure only means none.
+    private static func prepareScrubCopy(projectID: UUID, original: MediaAsset) {
+        let url = projectDirectory(projectID).root.appending(path: original.relativePath)
+        Task.detached(priority: .utility) { await TimelineScrubCopies.shared.prepare(for: url) }
     }
 
     private func prepare(fileURL: URL, prewarmedFrom origin: URL? = nil, projectID: UUID, purpose: UploadPurpose, recordID: UUID) async throws -> (URL, MediaAsset?, ProjectMediaUploadContract?) {

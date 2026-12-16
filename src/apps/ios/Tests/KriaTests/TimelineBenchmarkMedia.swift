@@ -1,4 +1,5 @@
 import AVFoundation
+import VideoToolbox
 import UIKit
 import XCTest
 
@@ -23,6 +24,8 @@ enum TimelineBenchmarkMedia {
         var keyFrameInterval = 30
         var bitsPerSecond = 4_000_000
         var hevc = false
+        /// 10-bit HLG HEVC, what an iPhone records by default.
+        var hdr = false
 
         /// `KRIA_TIMELINE_BENCH=1`: the measured configuration (1080x1920 HEVC at a phone bitrate, one key frame
         /// per second). The default keeps the unit-test run quick while exercising the same code.
@@ -37,15 +40,20 @@ enum TimelineBenchmarkMedia {
 
     static func writeVideo(to url: URL, clip: Int, spec: Spec) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-        let codec: AVVideoCodecType = spec.hevc ? .hevc : .h264
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: codec, AVVideoWidthKey: spec.width, AVVideoHeightKey: spec.height,
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: spec.bitsPerSecond,
-                AVVideoMaxKeyFrameIntervalKey: spec.keyFrameInterval,
-                AVVideoExpectedSourceFrameRateKey: spec.fps,
-            ],
-        ])
+        let codec: AVVideoCodecType = spec.hevc || spec.hdr ? .hevc : .h264
+        var compression: [String: Any] = [
+            AVVideoAverageBitRateKey: spec.bitsPerSecond,
+            AVVideoMaxKeyFrameIntervalKey: spec.keyFrameInterval,
+            AVVideoExpectedSourceFrameRateKey: spec.fps,
+        ]
+        var settings: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: spec.width, AVVideoHeightKey: spec.height]
+        if spec.hdr {
+            compression[AVVideoProfileLevelKey] = kVTProfileLevel_HEVC_Main10_AutoLevel as String
+            settings[AVVideoColorPropertiesKey] = [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020]
+        }
+        settings[AVVideoCompressionPropertiesKey] = compression
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -76,6 +84,59 @@ enum TimelineBenchmarkMedia {
         input.markAsFinished()
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+    }
+
+    /// A clip with a sound track (a quiet tone), as phone footage has: `writeVideo`'s picture muxed with AAC sound.
+    static func writeVideoWithSound(to url: URL, clip: Int, spec: Spec) async throws {
+        let folder = url.deletingLastPathComponent()
+        let picture = folder.appendingPathComponent("picture-\(UUID().uuidString).mp4")
+        let sound = folder.appendingPathComponent("tone-\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: picture); try? FileManager.default.removeItem(at: sound) }
+        try await writeVideo(to: picture, clip: clip, spec: spec)
+        let rate = 44_100.0
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1))
+        let frames = AVAudioFrameCount(rate * spec.seconds)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        let samples = try XCTUnwrap(buffer.floatChannelData)[0]
+        for index in 0..<Int(frames) { samples[index] = 0.1 * sin(2 * .pi * 440 * Float(index) / Float(rate)) }
+        do {
+            let file = try AVAudioFile(forWriting: sound, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: rate, AVNumberOfChannelsKey: 1])
+            try file.write(from: buffer)
+        }
+        let pictureAsset = AVURLAsset(url: picture), soundAsset = AVURLAsset(url: sound)
+        let pictureTracks = try await pictureAsset.loadTracks(withMediaType: .video)
+        let soundTracks = try await soundAsset.loadTracks(withMediaType: .audio)
+        let pictureTrack = try XCTUnwrap(pictureTracks.first), soundTrack = try XCTUnwrap(soundTracks.first)
+        let pictureRange = try await pictureTrack.load(.timeRange), soundRange = try await soundTrack.load(.timeRange)
+        let composition = AVMutableComposition()
+        try composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)?
+            .insertTimeRange(pictureRange, of: pictureTrack, at: .zero)
+        let soundLength = CMTimeMinimum(pictureRange.duration, soundRange.duration)
+        try composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)?
+            .insertTimeRange(CMTimeRange(start: soundRange.start, duration: soundLength), of: soundTrack, at: .zero)
+        let export = try XCTUnwrap(AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough))
+        try await export.export(to: url, as: .mov)
+    }
+
+    /// Mean per-channel difference (0-255) of two pictures, drawn at the first one's size.
+    static func meanDifference(_ a: CGImage, _ b: CGImage) -> Double {
+        let width = a.width, height = a.height
+        func pixels(_ image: CGImage) -> [UInt8] {
+            var data = [UInt8](repeating: 0, count: width * height * 4)
+            data.withUnsafeMutableBytes { buffer in
+                let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            return data
+        }
+        let (left, right) = (pixels(a), pixels(b))
+        var total = 0
+        for index in left.indices where index % 4 != 3 { total += abs(Int(left[index]) - Int(right[index])) }
+        return Double(total) / Double(width * height * 3)
     }
 
     static func writePhoto(to url: URL, clip: Int, width: Int = 540, height: Int = 960) throws {

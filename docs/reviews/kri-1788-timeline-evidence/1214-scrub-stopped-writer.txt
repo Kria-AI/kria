@@ -1,0 +1,23 @@
+KRI-1788, 14 December. testAWriteWhoseWriterStopsPartWayEndsWithNoCopyAndTheNextCopyIsStillWritten (TimelineScrubCopiesTests):
+the writer is cancelled from another thread after 10 frames. iPhone 17 Pro simulator, Xcode 26.6.
+
+Before the change (copy waits on requestMediaDataWhenReady):
+Test Case '-[KriaTests.TimelineScrubCopiesTests testAWriteWhoseWriterStopsPartWayEndsWithNoCopyAndTheNextCopyIsStillWritten]' failed (43.031 seconds).
+src/apps/ios/Tests/KriaTests/TimelineScrubCopiesTests.swift:356: error: -[KriaTests.TimelineScrubCopiesTests testAWriteWhoseWriterStopsPartWayEndsWithNoCopyAndTheNextCopyIsStillWritten] : Asynchronous wait failed: Exceeded timeout of 30 seconds, with unfulfilled expectations: "the stopped write ended".
+
+After the change (the copy checks the writer between frames), with the rest of both suites:
+'-[KriaTests.TimelineScrubCopiesTests testACopyHasTheOriginalsFramesAtTheSameTimesAndIsSmall]' passed (0.880 seconds).
+'-[KriaTests.TimelineScrubCopiesTests testACopyOfAClipWhoseFramesStartLateShowsTheSameFramesAtTheSameTimes]' passed (0.494 seconds).
+'-[KriaTests.TimelineScrubCopiesTests testACopyWhoseClipsFolderGoesMidWriteEndsAndTheNextCopyIsStillWritten]' passed (1.326 seconds).
+'-[KriaTests.TimelineScrubCopiesTests testACopyWhoseCopiesFolderGoesMidWriteEndsAndTheClipCanBeCopiedAgain]' passed (2.109 seconds).
+'-[KriaTests.TimelineScrubCopiesTests testAFileReplacedInPlaceNeverFindsItsOldCopy]' passed (0.886 seconds).
+'-[KriaTests.TimelineScrubCopiesTests testAnHDRClipsCopyLooksLikeItsOriginalInThePreview]' passed (5.940 seconds).
+'-[KriaTests.TimelineScrubCopiesTests testAnUnreadableOrStillDownloadingFileGetsNoCopyAndLeavesNothing]' passed (0.221 seconds).
+'-[KriaTests.TimelineScrubCopiesTests testAPartialCopyFromAKilledWriteIsNeverUsedAndIsCleanedUp]' passed (0.365 seconds).
+'-[KriaTests.TimelineScrubCopiesTests testARemovedFilesCopyGoesToo]' passed (0.819 seconds).
+'-[KriaTests.TimelineScrubCopiesTests testAWriteWhoseWriterStopsPartWayEndsWithNoCopyAndTheNextCopyIsStillWritten]' passed (0.731 seconds).
+'-[KriaTests.TimelineScrubCopiesTests testCopiesAreWrittenOneAtATime]' passed (1.334 seconds).
+'-[KriaTests.TimelineScrubCopiesTests testCopiesOfRemovedClipsGoAtTheLaunchSweepWithoutAnotherWrite]' passed (0.750 seconds).
+'-[KriaTests.TimelineScrubCopiesTests testLowDiskWritesNoCopy]' passed (0.211 seconds).
+'-[KriaTests.TimelineScrubFollowTests testDragsReadTheCopiesWhenAClipsSpeechAlsoPlaysOverAnotherClip]' passed (1.338 seconds).
+'-[KriaTests.TimelineScrubFollowTests testPreviewFollowsDragsAndReversalsAndSettlesOnTheCutFrame]' passed (29.133 seconds).

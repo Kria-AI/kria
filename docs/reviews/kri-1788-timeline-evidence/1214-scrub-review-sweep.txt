@@ -1,0 +1,7 @@
+# testCopiesOfRemovedClipsGoAtTheLaunchSweepWithoutAnotherWrite, before the launch sweep (empty sweepAll) and after
+TimelineScrubCopiesTests testCopiesOfRemovedClipsGoAtTheLaunchSweepWithoutAnotherWrite]' started.
+TimelineScrubCopiesTests testCopiesOfRemovedClipsGoAtTheLaunchSweepWithoutAnotherWrite] : XCTAssertFalse failed - The removed clip's copy and the partial must go with no later write: [".partial-killed.mp4", "removed.mp4~891276~1797236754435
+TimelineScrubCopiesTests testCopiesOfRemovedClipsGoAtTheLaunchSweepWithoutAnotherWrite]' failed (0.593 seconds).
+# after
+TimelineScrubCopiesTests testCopiesOfRemovedClipsGoAtTheLaunchSweepWithoutAnotherWrite]' started.
+TimelineScrubCopiesTests testCopiesOfRemovedClipsGoAtTheLaunchSweepWithoutAnotherWrite]' passed (0.595 seconds).

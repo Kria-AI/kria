@@ -1086,7 +1086,7 @@ actor NativeEditorSourceResolver {
         let scopedKey = NativePreviewCacheKey.scoped("\(generation):\(clip.clipIndex):\(source.mediaID)")
         let key = identityKeyed ? source.identity.map(NativePreviewCacheKey.identity) ?? scopedKey : scopedKey
         if !source.localRequired, let previous = cachedDownload(key: key, id: source.mediaID, clipIndex: clip.clipIndex) {
-            return await withPoster(try await displaySized(decoderCompatible(previous), original: nil))
+            return Self.withScrubCopy(await withPoster(try await displaySized(decoderCompatible(previous), original: nil)))
         }
         var asset: MediaAsset
         let url: URL
@@ -1162,7 +1162,7 @@ actor NativeEditorSourceResolver {
         let resolved = ResolvedEditorSource(clipIndex: clip.clipIndex, mediaID: source.mediaID, asset: asset, url: url)
         if source.localRequired { cached[key] = resolved }
         else { rememberDownload(resolved, key: key) }
-        return await withPoster(try await displaySized(decoderCompatible(resolved), original: source.original))
+        return Self.withScrubCopy(await withPoster(try await displaySized(decoderCompatible(resolved), original: source.original)))
     }
 
     /// KRI-1788: the timeline draws a clip's tiles only once its source is resolved, so a poster written here is there
@@ -1170,6 +1170,16 @@ actor NativeEditorSourceResolver {
     /// a check of the file's name after that (an imported original has its poster from the import).
     private func withPoster(_ source: ResolvedEditorSource) async -> ResolvedEditorSource {
         await posters.prepare(for: source.url)
+        return source
+    }
+
+    /// KRI-1788: a clip without a scrub copy (a server download, or imported before copies existed) gets one in the
+    /// background; the editor's drags read it from the next drag after it lands.
+    private static func withScrubCopy(_ source: ResolvedEditorSource) -> ResolvedEditorSource {
+        let url = source.url
+        if TimelineScrubCopies.copy(for: url) == nil, !NativeDownloadedMedia.isStillImage(url) {
+            Task.detached(priority: .utility) { await TimelineScrubCopies.shared.prepare(for: url) }
+        }
         return source
     }
 
