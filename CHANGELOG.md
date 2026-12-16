@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.220.0] - 2026-12-16
+
+### Changed
+- fix(scenes): refuse plain-caption scenes and lines over unreadable text (KRI-1704) (#2770) <!-- release-pr: 2770 -->
+
 ## [0.91.219.0] - 2026-12-16
 
 ### Changed
