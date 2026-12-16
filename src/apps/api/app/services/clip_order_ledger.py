@@ -891,6 +891,10 @@ class TurnClipOrder:
     # KRIA_STORY_SEQUENCER_ENABLED: the clips of the newest card when the creator tapped "use
     # this order" on it: each is where they want it, so the story sequencer never moves one.
     confirmed_ids: tuple[str, ...] = ()
+    # STORY_PARTS_ORDER_ENABLED: the rows naming every item of ``attachment_ids`` (clips, then
+    # Visuals) and each item's story part name (`story_parts.ledger_base`). Empty when off.
+    rows: tuple[Mapping[str, Any], ...] = ()
+    parts: Mapping[str, str] = field(default_factory=dict)
     # Why this turn restarts the creator's request, noted while it plans (`note_restarted`).
     # Mutable on purpose: planning runs below the context this object was set in.
     restarted: list[str] = field(default_factory=list, compare=False)

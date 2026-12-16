@@ -2312,6 +2312,17 @@ def build_render_contract(
 
         assignments = (media_snapshot or {}).get("clip_assignments") or []
         selected = set(typed.selected_media_ids or ())
+        # A Visual the montage shows is a beat like a clip; one it does not show as a cut (a
+        # photo placed on top, a Visual this turn leaves out) may be named and is skipped.
+        shown = [
+            str(row["media_id"])
+            for row in _edit_visuals(media_snapshot, raw, hidden_ids, brief=brief)
+        ]
+        not_cuts = {
+            str(row.get("media_id"))
+            for row in (media_snapshot or {}).get(SNAPSHOT_VISUALS_KEY) or []
+            if isinstance(row, Mapping)
+        } - set(shown)
         available = [
             str(row["media_id"])
             for row in assignments
@@ -2319,7 +2330,7 @@ def build_render_contract(
             and row.get("media_id")
             and str(row["media_id"]) not in hidden_ids
             and (not selected or str(row["media_id"]) in selected)
-        ]
+        ] + [media_id for media_id in shown if not selected or media_id in selected]
         if media_snapshot is None:
             # Job factory projection precedes media binding. Dispatch validates the
             # complete set again against the approval's immutable media snapshot.
@@ -2331,6 +2342,7 @@ def build_render_contract(
                     available,
                     required_order=order_ids if order_required or clip_order else (),
                     sequence=sequence_rows(raw.get("resolved_clip_intents")),
+                    drop=not_cuts,
                 )
             )
         except ValueError as exc:

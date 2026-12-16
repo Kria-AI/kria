@@ -929,7 +929,8 @@ def test_ready_photos_reach_the_phone_recipe(harness, monkeypatch):
     record = job.assembly_plan["unified_montage"]
     assert record["visual_ids"] == [photo.media_id for photo in photos]
     order = record["clip_ids"]
-    assert order[0] == "clip-0", "the montage opens on a clip"
+    # The clips are dated (filmed in reverse), so they play as filmed (story parts).
+    assert order[0] == "clip-13", "the montage opens on a clip"
     assert timeline_visuals == [{photo.media_id for photo in photos}]
     recipe = json.dumps(device_status(job, "guided_story").request.recipe.model_dump(mode="json"))
     for photo in photos:

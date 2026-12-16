@@ -742,6 +742,9 @@ def test_her_clip_labels_without_a_window_show_over_their_clips(harness, monkeyp
 def test_windows_past_the_video_end_show_until_it_ends(harness, monkeypatch):  # noqa: F811
     """Failure mode 27 (prod d4f1b2d8): her literal ends 0.04 s past the video, another line
     5 s past. Both show until the video ends and nothing is left out."""
+    # LAST_CLIP is the clip that plays last in upload order; the harness's clips are filmed in
+    # reverse, so story parts would play it first.
+    monkeypatch.setattr(settings, "story_parts_order_enabled", False)
     total: list[float] = []
 
     def ops(snap: dict) -> list[dict]:

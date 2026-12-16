@@ -1,0 +1,424 @@
+#!/usr/bin/env python3
+"""Scorecard for prod thread b44103a6 (2026-12-15): a day trip played out of order.
+
+An away-match day: 10 photos (a Salzburg Christmas market in the morning, the stadium at night,
+one more the next evening) and 6 videos (Linz streets before the match, the stands during it).
+The creator said nothing about the order. The phone montage played the clips in upload order with
+the photos spread evenly between them, so the market sat between the goals. Every item had its
+capture time, and most a geocoded place. The clip-order card listed the 6 videos only.
+
+This runs the REAL planner boundary on the recorded, scrubbed job: `story_parts.ledger_base` (what
+the card and the ledger start from), `clip_order_card.build_card`, `build_render_contract`, and the
+worker's own montage plan (`_plan_phone_unified_montage` over `_unified_montage_clips` and
+`unified_visual`). No model call. Offline: a socket guard fails any network attempt.
+
+    cd src/apps/api && .venv/bin/python ../../../scripts/kria/score_fenerbahce_lask_trip.py
+    make kria-replay FIXTURE=fenerbahce-lask-trip
+
+The answer key is the capture times and places of the originals (``ANSWER_PARTS``), written by
+hand from the fixture, never the planner's output.
+
+Checks (VERIFIED / NOT VERIFIED):
+
+1. parts_follow_the_day: the story parts are Salzburg (morning photos), Linz city (the videos
+   before the match), the stadium (photos and videos at night), then the next evening's photo.
+2. montage_plays_the_parts: the worker's plan orders by ``story_parts``, every played item in
+   filming order, photos inside their parts (none spread by count).
+3. card_lists_every_item: the card over everything lists all 16 items, 10 of them photos, each
+   with its part's name; over the draft's selection (14 items) it lists exactly the order the
+   montage plays.
+4. nothing_pinned: the render contract pins no order for this draft, so the KRI-503 verifier holds
+   the render to nothing the plan does not do.
+5. switch_off_replays_prod: with ``STORY_PARTS_ORDER_ENABLED=false`` the plan is the recorded prod
+   plan, id for id (upload order, photos spread).
+6. creator_order_wins: an order ask ("the order I added them") keeps upload order, and a carried
+   ledger order that moves the next-day photo first plays it first.
+7. checker_rejects_prod_order: negative control, the recorded prod order fails check 2's test.
+
+Exits 1 unless every check is VERIFIED.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import copy
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+REPO = Path(__file__).resolve().parents[2]
+API = REPO / "src" / "apps" / "api"
+FIXTURE = API / "tests" / "fixtures" / "kria_replay" / "fenerbahce-lask-trip" / "fixture.json"
+
+_SAFE_ENV = {
+    "STORAGE_BUCKET": "offline-scorecard",
+    "STORAGE_PROVIDER": "gcs",
+    "DATABASE_URL": "postgresql://localhost:5432/offline",
+    "REDIS_URL": "redis://localhost:6379",
+    "OPENAI_API_KEY": "offline",
+    "GEMINI_API_KEY": "offline-scorecard",
+    "TOKEN_ENCRYPTION_KEY": "offline",
+    "INTERNAL_API_KEY": "offline",
+    "ALLOWED_ORIGINS": '["http://localhost:3000"]',
+}
+
+# The day as the originals were filmed: (part, the items in it by name). Hand-written from the
+# fixture's capture times and places; the scorecard compares the planner against it.
+ANSWER_PARTS = [
+    (
+        "Altstadt, Salzburgo",
+        {"b56dbc19", "ee60dcf5", "6e35cb57", "f18e5e8e", "93c66898", "71070337", "ed19e9e6"},
+    ),
+    ("Innere Stadt, Linz", {"E9A8FC8B", "66174A33", "767481F5"}),
+    ("Froschberg, Linz", {"cfeb1931", "67F3EF5C", "4A3BB6F0", "5d09e9f9", "22110F68"}),
+    (None, {"c249115f"}),
+]
+
+
+class OfflineViolation(RuntimeError):
+    pass
+
+
+def _bootstrap() -> None:
+    for key, value in _SAFE_ENV.items():
+        os.environ[key] = value
+    if str(API) not in sys.path:
+        sys.path.insert(0, str(API))
+
+    def _blocked(*_args: Any, **_kwargs: Any):  # noqa: ANN202
+        raise OfflineViolation("network access is blocked in the offline scorecard")
+
+    socket.socket.connect = _blocked  # type: ignore[method-assign]
+    socket.create_connection = _blocked  # type: ignore[assignment]
+
+
+@contextlib.contextmanager
+def _prod_settings():  # noqa: ANN202
+    import pytest
+
+    from tests._prod_profile import apply_prod_profile
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        apply_prod_profile(monkeypatch)
+        yield monkeypatch
+
+
+def name(media_id: str) -> str:
+    """A short, stable name: a clip's device-id tail, a photo's first uuid block."""
+    text = str(media_id).removeprefix("asset-").removeprefix("visual-")
+    if text.startswith("analysis-proxy-ios-"):
+        return text.rsplit("-", 1)[-1].split(".")[0][-8:]
+    return text[:8]
+
+
+def _visual_rows(fixture: dict, strategy: dict, brief: Any) -> list[SimpleNamespace]:
+    """The Visuals the worker loads for this draft (``_load_unified_montage_visuals``)."""
+    import uuid
+
+    from app.kria.turn_visuals import turn_visuals
+
+    kept = turn_visuals(
+        ((row["media_id"], row["kind"]) for row in fixture["visuals"]),
+        strategy=strategy,
+        brief=brief,
+    )
+    return [
+        SimpleNamespace(
+            id=uuid.UUID(row["media_id"].removeprefix("asset-")),
+            kind=row["kind"],
+            gcs_path=f"users/u/plan/i/pool/{row['media_id'][6:]}.jpg",
+            gcs_generation="1",
+            duration_s=None,
+            analysis=row.get("analysis") or {},
+            aspect=3 / 4,
+            source_filename=row["source_filename"],
+            user_context="",
+            content_hash=None,
+            capture=row.get("capture"),
+        )
+        for row in fixture["visuals"]
+        if row["media_id"] in kept
+    ]
+
+
+def _plan(fixture: dict, *, brief: Any = None, carried: list[str] | None = None) -> Any:
+    """The worker's own plan of the approved job (``_run_phone_unified_montage_job``)."""
+    from app.kria.brief import CreativeBrief
+    from app.pipeline.unified_montage import brief_view
+    from app.services.clip_order_ledger import ordered_by_ids
+    from app.tasks.generative_build import (
+        _plan_phone_unified_montage,
+        _unified_montage_clips,
+        story_default_for,
+        unified_visual,
+    )
+
+    brief = brief or CreativeBrief.model_validate(fixture["brief"])
+    strategy = copy.deepcopy(fixture["creator_strategy"])
+    by_path = {row["gcs_path"]: row for row in fixture["clip_assignments"]}
+    paths = list(fixture["clip_paths"])
+    if carried:
+        # The worker sorts the clips by the carried ledger order first (`_ledger_ordered_paths`).
+        paths = ordered_by_ids(paths, carried, key=lambda path: by_path[path]["media_id"])
+    bindings = {
+        row["gcs_path"]: SimpleNamespace(
+            media_id=row["media_id"],
+            proxy_path=row["gcs_path"],
+            generation="1",
+            original=SimpleNamespace(**row["original"]),
+        )
+        for row in fixture["clip_assignments"]
+    }
+    clips = _unified_montage_clips(
+        paths, [copy.deepcopy(by_path[path]) for path in paths], bindings, facts_on=True
+    )
+    plan = _plan_phone_unified_montage(
+        clips,
+        brief_view(brief),
+        strategy=strategy,
+        visuals=[unified_visual(row) for row in _visual_rows(fixture, strategy, brief)],
+        all_candidates={"creator_strategy": strategy},
+        creator_duration_proven=False,
+        approved_length_plan=None,
+        contract=None,
+        assignments=[by_path[path] for path in paths],
+        carried_order=carried or (),
+    )
+    assert story_default_for(None, carried or ()) is (not carried and _story_on())
+    return plan
+
+
+def _story_on() -> bool:
+    from app.services.story_parts import story_parts_order_on
+
+    return story_parts_order_on()
+
+
+def _played(plan: Any) -> list[str]:
+    return [name(media_id) for media_id in plan.clip_ids]
+
+
+def _filming_order(fixture: dict, names: list[str]) -> list[str]:
+    """``names`` sorted by when each original was taken (the answer key's clock)."""
+    times = {
+        name(row["media_id"]): (row.get("capture") or {}).get("capture_time") or ""
+        for row in [*fixture["clip_assignments"], *fixture["visuals"]]
+    }
+    return sorted(names, key=lambda item: times[item])
+
+
+def _in_filming_order(fixture: dict, order: list[str]) -> bool:
+    return order == _filming_order(fixture, order)
+
+
+def _check(name_: str, why: str | None, detail: dict | None = None) -> dict:
+    return {
+        "name": name_,
+        "verdict": "NOT VERIFIED" if why else "VERIFIED",
+        "why": why,
+        **({"detail": detail} if detail else {}),
+    }
+
+
+def run() -> dict:
+    from app.kria.brief import CreativeBrief
+    from app.services import clip_order_card as card_mod
+    from app.services import clip_order_ledger as ledger
+    from app.services.creator_render_contract import build_render_contract
+    from app.services.story_parts import ledger_base
+
+    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    strategy = fixture["creator_strategy"]
+    brief = CreativeBrief.model_validate(fixture["brief"])
+    checks: list[dict] = []
+    with _prod_settings() as monkeypatch:
+        monkeypatch.setattr("app.config.settings.story_parts_order_enabled", True)
+        # The card reads the Visuals as the media snapshot lists them (`asset-` ids).
+        base = ledger_base(
+            fixture["clip_assignments"], fixture["visuals"], facts_on=True, enabled=True
+        )
+        got_parts = [(part.label, {name(m) for m in part.media_ids}) for part in base.parts]
+        checks.append(
+            _check(
+                "parts_follow_the_day",
+                None if got_parts == ANSWER_PARTS else "parts differ from the answer key",
+                {"parts": [(label, sorted(ids)) for label, ids in got_parts]},
+            )
+        )
+
+        plan = _plan(fixture)
+        played = _played(plan)
+        visual_names = {name(row["media_id"]) for row in fixture["visuals"]}
+        why = None
+        if plan.ordering_basis != "story_parts":
+            why = f"ordering_basis is {plan.ordering_basis!r}"
+        elif not _in_filming_order(fixture, played):
+            why = "the montage does not play the items in filming order"
+        elif not visual_names & set(played):
+            why = "no photo plays"
+        checks.append(
+            _check(
+                "montage_plays_the_parts",
+                why,
+                {
+                    "order": played,
+                    "parts": len(plan.story_parts),
+                    "recorded_parts": [
+                        part.get("label") or part.get("place")
+                        for part in plan.record().get("story_parts", [])
+                    ]
+                    if hasattr(plan, "record")
+                    else None,
+                },
+            )
+        )
+
+        state = ledger.current_clip_order(attachment_ids=base.ids)
+        rows = [dict(row) for row in base.rows]
+        everything = card_mod.build_card(
+            state, rows, events=[], brief_version=1, parts=base.labels, story=base.story
+        )
+        selected = card_mod.build_card(
+            state,
+            rows,
+            events=[],
+            brief_version=1,
+            only=card_mod.card_ids(strategy, state.order),
+            parts=base.labels,
+            story=base.story,
+        )
+        photos = [card for card in everything["cards"] if card["kind"] == "image"]
+        named = all(
+            card.get("part")
+            for card in everything["cards"]
+            if name(card["media_id"]) not in {"c249115f"}
+        )
+        selected_order = [name(card["media_id"]) for card in selected["cards"]]
+        why = None
+        if everything["total"] != 16 or len(photos) != 10:
+            why = f"card lists {everything['total']} items, {len(photos)} photos"
+        elif not named:
+            why = "an item in a named part has no part on its card"
+        elif not everything.get("story") or {c["source"] for c in everything["cards"]} != {
+            ledger.AI_STORY
+        }:
+            # The app badges a `server_default` place "Upload order": these are not.
+            why = "a place the story parts chose does not read as the AI's"
+        elif selected["total"] != 14 or selected_order != played:
+            why = "the selection's card is not the order the montage plays"
+        checks.append(
+            _check(
+                "card_lists_every_item",
+                why,
+                {
+                    "total": everything["total"],
+                    "photos": len(photos),
+                    "selected_total": selected["total"],
+                    "selected_order": selected_order,
+                    "groups": sorted({c["group"] for c in everything["cards"] if c.get("group")}),
+                },
+            )
+        )
+
+        media_snapshot = {
+            "clip_assignments": fixture["clip_assignments"],
+            "visuals": [
+                {k: row[k] for k in ("media_id", "kind", "capture") if row.get(k)}
+                for row in fixture["visuals"]
+            ],
+        }
+        contract = build_render_contract(
+            strategy, generation_id="story-parts", brief=brief, media_snapshot=media_snapshot
+        )
+        pinned = contract is not None and contract.order_required
+        checks.append(
+            _check(
+                "nothing_pinned",
+                "the contract pins an order this draft does not play" if pinned else None,
+                {"order_basis": getattr(contract, "order_basis", None)},
+            )
+        )
+
+        monkeypatch.setattr("app.config.settings.story_parts_order_enabled", False)
+        off = _plan(fixture)
+        recorded = [name(media_id) for media_id in fixture["recorded"]["clip_ids"]]
+        why = None
+        if off.ordering_basis != fixture["recorded"]["ordering_basis"]:
+            why = f"off: ordering_basis {off.ordering_basis!r}"
+        elif _played(off) != recorded:
+            why = "off: the plan is not the recorded prod plan"
+        checks.append(_check("switch_off_replays_prod", why, {"order": _played(off)}))
+        monkeypatch.setattr("app.config.settings.story_parts_order_enabled", True)
+
+        raw = copy.deepcopy(fixture["brief"])
+        raw["requirements"].append(
+            {
+                "id": "r99",
+                "kind": "order",
+                "facts": {"key": "attachment"},
+                "scope": "global",
+                "status": "open",
+                "literal": None,
+                "description": "Keep them in the order I added them.",
+            }
+        )
+        asked = _plan(fixture, brief=CreativeBrief.model_validate(raw))
+        first_photo = "asset-" + next(
+            row["media_id"][6:] for row in fixture["visuals"] if row["media_id"][6:14] == "c249115f"
+        )
+        carried = [first_photo, *[m for m in state.order if m != first_photo]]
+        dragged = _plan(fixture, carried=carried)
+        why = None
+        if asked.ordering_basis == "story_parts":
+            why = "an upload-order ask was replaced by story parts"
+        elif _played(dragged)[0] != "c249115f" or dragged.ordering_basis == "story_parts":
+            why = "a carried order that moves the photo first did not play it first"
+        checks.append(
+            _check(
+                "creator_order_wins",
+                why,
+                {"asked_basis": asked.ordering_basis, "dragged": _played(dragged)},
+            )
+        )
+
+        checks.append(
+            _check(
+                "checker_rejects_prod_order",
+                "the recorded prod order passes as filming order"
+                if _in_filming_order(fixture, recorded)
+                else None,
+            )
+        )
+    summary = {
+        verdict: sum(c["verdict"] == verdict for c in checks)
+        for verdict in ("VERIFIED", "NOT VERIFIED")
+    }
+    return {"fixture": "fenerbahce-lask-trip", "checks": checks, "summary": summary}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--json", action="store_true", help="print the full report as JSON")
+    args = parser.parse_args(argv)
+    _bootstrap()
+    report = run()
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False, default=str))
+    else:
+        for check in report["checks"]:
+            line = f"{check['verdict']:13} {check['name']}"
+            print(line + (f": {check['why']}" if check["why"] else ""))
+            if check.get("detail"):
+                print(
+                    "              " + json.dumps(check["detail"], ensure_ascii=False, default=str)
+                )
+    return 0 if report["summary"]["VERIFIED"] == len(report["checks"]) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

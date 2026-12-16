@@ -378,6 +378,10 @@ def _starts_fresh() -> None:
 def test_fm5_fm6_a_restarted_request_with_no_order_plays_the_upload_order_everywhere(
     monkeypatch: pytest.MonkeyPatch, note: Any
 ):
+    # The harness's planner item carries no capture times and the worker's snapshot does, so
+    # story parts would give the two different defaults; a restart resets to whichever default
+    # is on (story parts on both sides: `test_fenerbahce_lask_trip_replay.py`).
+    monkeypatch.setattr(settings, "story_parts_order_enabled", False)
     events = [_draft("d1", 1, "t1", _seated("t1").to_payload())]
     brief = _no_order_brief()
     planned, turn = _restart_turn(monkeypatch, events, note=note, brief=brief)

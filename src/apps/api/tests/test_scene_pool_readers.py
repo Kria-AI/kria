@@ -55,6 +55,8 @@ READERS: dict[str, Skips | Accepts] = {
     "app/services/creator_sessions.py::load_intent_clips_for_item": Skips(MANIFEST),
     "app/services/creator_preparation.py::asset_query": Skips(MANIFEST),
     "app/kria/planner.py::_snapshot_visual_rows": Skips(MANIFEST),
+    # The clip-order card lists the Visuals the manifest lists (story parts).
+    "app/services/story_parts.py::_pool_query": Skips(MANIFEST),
     "app/services/phone_destination.py::_pool_kinds_query": Skips(MANIFEST),
     # ── unified montage: the worker, its preflight and its dispatch gates ──
     "app/tasks/generative_build.py::ready_visual_rows": Skips("unified montage pool"),

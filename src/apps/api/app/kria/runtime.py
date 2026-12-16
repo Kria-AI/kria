@@ -982,17 +982,14 @@ async def _submit_clip_order_turn(
             content = card_mod.unavailable_reply()
         code = "clip_order_unavailable"
     else:
+        from app.services.story_parts import load_ledger_base  # noqa: PLC0415
+
         events = await _clip_order_events(db, thread.id)
         turn_order = await _turn_clip_order(db, thread_id=thread.id, item=item, editor_state=None)
-        assignments = [row for row in (item.clip_assignments or []) if isinstance(row, dict)]
+        base = await load_ledger_base(db, item)
+        assignments = [row for row in base.rows if isinstance(row, dict)]
         if turn_order is None:
-            attachment = tuple(
-                dict.fromkeys(
-                    row["media_id"]
-                    for row in assignments
-                    if isinstance(row.get("media_id"), str) and row["media_id"]
-                )
-            )
+            attachment = base.ids
             state = ledger.current_clip_order(
                 attachment_ids=attachment, entries=ledger.fold_clip_order(events)
             )
@@ -1060,6 +1057,8 @@ async def _submit_clip_order_turn(
                     confirm=None if rendered else ops.confirm,
                     editable=not rendered,
                     rebased=rebased,
+                    parts=base.labels,
+                    story=base.story,
                 )
             },
         )
@@ -2779,23 +2778,25 @@ async def _close_approval_over_dragged_order(
     item = plan_item or await db.get(PlanItem, session.plan_item_id)
     payload_extra: dict[str, Any] = {}
     if item is not None:
+        from app.services.story_parts import load_ledger_base, story_parts_order_on  # noqa: PLC0415
+
         events = await _clip_order_events(db, thread.id)
         entries = ledger.fold_clip_order(events)
-        attachment = [
-            row["media_id"]
-            for row in (item.clip_assignments or [])
-            if isinstance(row, dict) and isinstance(row.get("media_id"), str) and row["media_id"]
-        ]
-        state = ledger.current_clip_order(
-            attachment_ids=list(dict.fromkeys(attachment)), entries=entries
-        )
+        base = await load_ledger_base(db, item)
+        state = ledger.current_clip_order(attachment_ids=list(base.ids), entries=entries)
         brief = await load_latest_brief(db, thread.id)
+        document = _parse_draft_document(draft.snapshot_json) if draft is not None else None
+        strategy = document.strategy if document is not None else None
         payload_extra = {
             card_mod.CARD_KEY: card_mod.build_card(
                 state,
-                [row for row in (item.clip_assignments or []) if isinstance(row, dict)],
+                [row for row in base.rows if isinstance(row, dict)],
                 events=events,
                 brief_version=brief.version if brief else 0,
+                # Story parts put the Visuals in the ledger: only the montage lists them.
+                only=card_mod.card_ids(strategy, state.order) if story_parts_order_on() else None,
+                parts=base.labels,
+                story=base.story,
             )
         }
     await _cancel_pending_approval(
@@ -2902,15 +2903,12 @@ async def _rebind_dragged_order(
         or any(entry.actor != ledger.CREATOR_DRAG for entry in after)
     ):
         await _close_approval_over_dragged_order(db, **close)
+    from app.services.story_parts import load_ledger_base  # noqa: PLC0415
+
     binding = document.brief_binding
     events = await _clip_order_events(db, thread.id)
-    attachment = list(
-        dict.fromkeys(
-            row["media_id"]
-            for row in (item.clip_assignments or [])
-            if isinstance(row, dict) and isinstance(row.get("media_id"), str) and row["media_id"]
-        )
-    )
+    # The base the card's drag was made on (the story-parts order with its Visuals, when on).
+    attachment = list((await load_ledger_base(db, item)).ids)
     strategy, media, _state = card_mod.rebound(
         document.strategy, binding.media_snapshot, ledger.fold_clip_order(events), attachment
     )
