@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.228.0] - 2026-12-16
+
+### Changed
+- feat(api): generated-media notice gate and private fal transport (KRI-1837) (#2776) <!-- release-pr: 2776 -->
+
 ## [0.91.227.0] - 2026-12-16
 
 ### Changed
