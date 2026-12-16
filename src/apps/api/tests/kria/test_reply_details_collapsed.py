@@ -6,7 +6,7 @@ plus every sourced line. The review tests drive the real
 ``kria_runtime._approved_generation_reply`` with the recorded Cusco montage
 (`tests/fixtures/kri1515_cusco_t5_review.json`), whose reply has Done and Have-a-look lines.
 
-Ways this can go wrong (written before the code):
+Ways this can go wrong:
 
 1. An older build gets a lead. It would show the lead INSTEAD of the prose and lose the notes and
    left-out lines, so below the gate (or with no stamped build) the payload has no new key and
@@ -39,6 +39,7 @@ from app.kria.brief_binding import BriefBinding
 from app.kria.brief_checks import ReplyParts, reply_parts_from_receipts
 from app.kria.reply_details import (
     HEADS_UP,
+    LEFT_OUT,
     NOTE,
     SOURCED,
     ReplyTail,
@@ -127,7 +128,10 @@ def test_a_met_review_is_its_own_summary_with_every_row_behind_details(monkeypat
     reply, fields, *_ = _reply(protocol=REPLY_DETAILS_PROTOCOL, monkeypatch=monkeypatch)
 
     assert {row["status"] for row in reply.receipts} == {"met"}
-    assert fields == {"reply_lead": "The edit is ready.", "reply_details": []}
+    assert fields["reply_lead"] == "The edit is ready."
+    assert fields["reply_details"] == []
+    # r2 says the same sentence as r1: one row.
+    assert "r1" in fields["reply_rows"] and "r2" not in fields["reply_rows"]
 
 
 def test_unchecked_asks_are_one_look_section_with_each_sentence_once(monkeypatch):
@@ -255,22 +259,31 @@ def test_no_receipts_or_an_older_build_collapses_nothing():
     )
 
 
-def test_the_prod_draft_reply_is_six_look_lines_and_two_sections():
-    """Event 17 of prod thread b44103a6: six "Have a look" asks, folded server-side."""
-    looks = (
-        "Add details from the match, identified by the creator as December 9 2026.",
-        "Create a vlog of the away trip.",
-        "Fast switch between images",
-        "Running guide",
-        "Pick those clips for me.",
-        "Photos full screen",
+def test_a_sentence_said_once_under_look_is_not_also_a_done_row(monkeypatch):
+    """The Cusco sentence is two asks: r1 met, r2 unchecked. The reply lists it once, under
+    "Have a look"; the payload names no row for it, so a client cannot draw r1 as a Done row of
+    the same sentence (the prod review had 8 met receipts and six look lines)."""
+    reply, fields, *_ = _reply(
+        protocol=REPLY_DETAILS_PROTOCOL, snapshot=False, monkeypatch=monkeypatch
     )
-    parts = ReplyParts(
-        text="Have a look at these in the video:\n" + "\n".join(f"- {line}" for line in looks),
-        lead="Have a look at these in the video.",
-        look=looks,
+
+    assert {row["requirement_id"]: row["status"] for row in reply.receipts}["r1"] == "met"
+    assert "r1" not in fields["reply_rows"] and "r2" not in fields["reply_rows"]
+
+
+def test_a_heads_up_and_left_out_lines_are_sent_visible_and_notes_are_not():
+    parts = _parts("- A")
+    tail = ReplyTail()
+    heads_up = "Heads-up for this video:\n- I can't use the hook yet"
+    left_out = "Left out in the simpler version: the drone shot"
+    tail.add(heads_up, section(HEADS_UP, heads_up, titled=True))
+    tail.add(left_out, section(LEFT_OUT, left_out))
+    tail.add("A note", section(NOTE, "A note"))
+    reply = f"{parts.text}\n{heads_up}\n{left_out}\nA note"
+
+    fields = tail.collapsed(
+        parts, reply, receipts=[{"requirement_id": "r1"}], client_protocol=REPLY_DETAILS_PROTOCOL
     )
-    fields = collapsed_reply_fields(parts)
-    assert fields["reply_details"] == [
-        {"kind": "look", "title": "Have a look at these in the video:", "lines": list(looks)}
-    ]
+
+    visible = {item["kind"]: item.get("visible", False) for item in fields["reply_details"]}
+    assert visible == {"look": False, "heads_up": True, "left_out": True, "note": False}

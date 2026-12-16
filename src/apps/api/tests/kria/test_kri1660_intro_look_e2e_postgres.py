@@ -462,8 +462,8 @@ def _reply(monkeypatch, job) -> str:
     ready = "Your video is ready."
     monkeypatch.setattr(
         kria_runtime,
-        "_approved_generation_requirements_review",
-        lambda *_args, **_kwargs: (ready, []),
+        "_approved_generation_requirements_reply",
+        lambda *_args, **_kwargs: kria_runtime.ReviewReply(ready, []),
     )
     variant = job.assembly_plan["variants"][0]
     text, _ = kria_runtime._approved_generation_review(None, None, job, variant, None, ready)

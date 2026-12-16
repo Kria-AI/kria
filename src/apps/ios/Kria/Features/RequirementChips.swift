@@ -176,6 +176,9 @@ struct ReplyExtras: Equatable, Sendable {
     /// The rest of a collapsed reply (`reply_details`), behind "Details". Nil when the server did not send
     /// the key: the reply then keeps today's layout. Only honoured together with a lead and receipts.
     var details: [ReplyDetailSection]? = nil
+    /// The asks whose receipt rows the reply lists (`reply_rows`, one per sentence the creator wrote). A receipt
+    /// outside it was folded into another row or listed under "Have a look", so it is not drawn a second time.
+    var rowIDs: Set<String>? = nil
 
     static func parse(payload: [String: JSONValue]?, eventType: String, hasReceipts: Bool) -> Self {
         func strings(_ key: String) -> [String] {
@@ -187,8 +190,9 @@ struct ReplyExtras: Equatable, Sendable {
         // Legacy `assistant_question` events keep their own exact-string `options` path (QuestionOptionsRow).
         let isReplyQuestion = eventType == "assistant_response" && payload?["turn_value"]?.stringValue == "question"
         let details = lead == nil ? nil : payload?["reply_details"]?.arrayValue?.compactMap(ReplyDetailSection.init(json:))
+        let rowIDs = details == nil ? nil : payload?["reply_rows"]?.arrayValue.map { Set($0.compactMap(\.stringValue)) }
         return Self(lead: lead, alsoChanged: hasReceipts ? strings("also_changed") : [],
-                    options: isReplyQuestion ? strings("options") : [], details: details)
+                    options: isReplyQuestion ? strings("options") : [], details: details, rowIDs: rowIDs)
     }
 }
 
@@ -198,9 +202,8 @@ struct ReplyDetailSection: Equatable, Sendable {
     let kind: String
     let title: String?
     let lines: [String]
-
-    /// What was left out stays under the lead: a miss is never behind a tap.
-    var staysVisible: Bool { kind == "left_out" }
+    /// The server marks what the creator was told is missing or not done (left out, a heads-up): never behind a tap.
+    let staysVisible: Bool
 
     /// Nil for a block with no lines; a kind this build does not know is still shown, never dropped.
     init?(json: JSONValue) {
@@ -210,6 +213,7 @@ struct ReplyDetailSection: Equatable, Sendable {
         guard !lines.isEmpty else { return nil }
         kind = object["kind"]?.stringValue ?? "note"
         title = object["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        staysVisible = object["visible"]?.boolValue ?? false
         self.lines = lines
     }
 }
@@ -224,9 +228,9 @@ struct ReplyDetailsPresentation: Equatable {
 
     /// Done rows and asks nobody could check yet go behind the tap. The server's own "look" block lists
     /// those asks once per sentence the creator wrote, so their receipt rows are not a second list.
-    init(receipts: [RequirementReceiptItem], sections: [ReplyDetailSection]) {
+    init(receipts: [RequirementReceiptItem], sections: [ReplyDetailSection], rowIDs: Set<String>? = nil) {
         var seen = Set<String>()
-        let unique = receipts.filter { seen.insert($0.requirementID).inserted }
+        let unique = receipts.filter { seen.insert($0.requirementID).inserted && (rowIDs?.contains($0.requirementID) ?? true) }
         let hasLookBlock = sections.contains { $0.kind == "look" }
         visibleReceipts = unique.filter { $0.outcome != .met && !$0.isUnchecked }
         hiddenReceipts = unique.filter { $0.outcome == .met || ($0.isUnchecked && !hasLookBlock) }

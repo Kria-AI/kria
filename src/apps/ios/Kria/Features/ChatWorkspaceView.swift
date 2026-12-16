@@ -4848,6 +4848,7 @@ struct ChatTranscriptMessage: Identifiable, Equatable {
     var alsoChanged: [String] = []
     /// The rest of a collapsed reply (`reply_details`). Nil from a server that does not collapse replies.
     var replyDetails: [ReplyDetailSection]? = nil
+    var replyRowIDs: Set<String>? = nil
     /// KRI-815: the voiceover script this reply carries, when the server sent one.
     var voiceoverScript: VoiceoverScript? = nil
 
@@ -4944,7 +4945,7 @@ struct ChatTranscriptMessage: Identifiable, Equatable {
         let momentOrderAnswer = role == .user ? MomentOrderAnswer.parse(payload: event.payload) : nil
         let memoryOperationID = event.payload?["kind"]?.stringValue == "creator_memory_receipt" ? event.payload?["operation_id"]?.stringValue : nil
         let voiceoverScript = role == .assistant ? VoiceoverScript.parse(payload: event.payload) : nil
-        return Self(id: event.id, role: role, content: content, isProposal: isProposal, options: options, recommendedOption: recommendedOption, receipts: receipts, isAuthoritativeReview: event.eventType == "assistant_review", clipQuestion: clipQuestion, songOrderQuestion: songOrderQuestion, songOrderAnswer: songOrderAnswer, choiceQuestion: choiceQuestion, songRangeQuestion: songRangeQuestion, songRangeAnswer: songRangeAnswer, protectedRegionQuestion: protectedRegionQuestion, protectedRegionAnswer: protectedRegionAnswer, momentOrderQuestion: momentOrderQuestion, momentOrderAnswer: momentOrderAnswer, memoryOperationID: memoryOperationID, visualRequest: role == .assistant ? event.payload?["visual_request"]?.objectValue : nil, replyOptions: replyExtras?.options ?? [], replyLead: replyExtras?.lead, alsoChanged: replyExtras?.alsoChanged ?? [], replyDetails: replyExtras?.details, voiceoverScript: voiceoverScript)
+        return Self(id: event.id, role: role, content: content, isProposal: isProposal, options: options, recommendedOption: recommendedOption, receipts: receipts, isAuthoritativeReview: event.eventType == "assistant_review", clipQuestion: clipQuestion, songOrderQuestion: songOrderQuestion, songOrderAnswer: songOrderAnswer, choiceQuestion: choiceQuestion, songRangeQuestion: songRangeQuestion, songRangeAnswer: songRangeAnswer, protectedRegionQuestion: protectedRegionQuestion, protectedRegionAnswer: protectedRegionAnswer, momentOrderQuestion: momentOrderQuestion, momentOrderAnswer: momentOrderAnswer, memoryOperationID: memoryOperationID, visualRequest: role == .assistant ? event.payload?["visual_request"]?.objectValue : nil, replyOptions: replyExtras?.options ?? [], replyLead: replyExtras?.lead, alsoChanged: replyExtras?.alsoChanged ?? [], replyDetails: replyExtras?.details, replyRowIDs: replyExtras?.rowIDs, voiceoverScript: voiceoverScript)
     }
 }
 

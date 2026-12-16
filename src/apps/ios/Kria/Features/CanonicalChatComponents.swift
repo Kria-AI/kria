@@ -363,7 +363,7 @@ struct ChatMessageRow: View {
 
     /// A long reply told as its lead: misses and partial results stay visible, everything else is one tap away.
     @ViewBuilder private var collapsedReceipts: some View {
-        let presentation = ReplyDetailsPresentation(receipts: message.receipts, sections: message.replyDetails ?? [])
+        let presentation = ReplyDetailsPresentation(receipts: message.receipts, sections: message.replyDetails ?? [], rowIDs: message.replyRowIDs)
         let guesses = message.receipts.flatMap(\.inferredLabels)
         VStack(alignment: .leading, spacing: 12) {
             if !presentation.visibleReceipts.isEmpty || !guesses.isEmpty || !message.alsoChanged.isEmpty {

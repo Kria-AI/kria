@@ -2002,13 +2002,17 @@ async def test_a_draft_reply_is_collapsed_only_for_a_build_that_draws_details(
             payload, content = dict(event.payload), event.content
         if not asks_light:
             assert content == f'{claim}\n- Done: "20K Kosu"'
-            expected = {"reply_lead": claim, "reply_details": []}
+            expected = {"reply_lead": claim, "reply_details": [], "reply_rows": ["r1"]}
         else:
             assert content.startswith("Not everything you asked for made it in")
             assert "Couldn't: brighten the dark river clips" in content
             # The lead was already sent to every build for this miss (KRI-1262).
             assert payload["reply_lead"] == "I did 1 of your 2 asks."
-            expected = {"reply_lead": "I did 1 of your 2 asks.", "reply_details": []}
+            expected = {
+                "reply_lead": "I did 1 of your 2 asks.",
+                "reply_details": [],
+                "reply_rows": ["r1", "r2"],
+            }
         if build_draws_details:
             assert {key: payload[key] for key in expected} == expected
         else:

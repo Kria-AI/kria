@@ -4,7 +4,8 @@ The chat used to draw a draft or finished-render reply as one block of prose: ev
 every sourced line, every left-out line. A build at `reply_details_min_client_protocol` draws
 `reply_lead` and puts the receipt rows and these sections behind "Details". `content` stays the
 complete prose, so the web and older builds (which show a lead INSTEAD of the prose, so they must
-never get one here) read it unchanged.
+never get one here) read it unchanged. `reply_rows` names the asks whose receipt rows the reply
+lists (one per sentence the creator wrote), so a client never draws a receipt the reply folded away.
 
 Failure modes this module closes:
 - an older build getting a lead: below the gate it adds no key, so the event is byte-identical;
@@ -34,9 +35,9 @@ SOURCED = "sourced"
 HEADS_UP = "heads_up"
 NOTE = "note"
 
-# What the creator was told is missing or not done stays visible under the lead (the client reads
-# this kind outside the disclosure); every other kind is behind "Details".
-VISIBLE_KINDS = (LEFT_OUT,)
+# What the creator was told is missing or not done stays visible under the lead (a section sent
+# with `visible: true` is drawn outside the disclosure); every other kind is behind "Details".
+VISIBLE_KINDS = (LEFT_OUT, HEADS_UP)
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,7 @@ class ReplySection:
             "kind": self.kind,
             "lines": list(self.lines),
             **({"title": self.title} if self.title else {}),
+            **({"visible": True} if self.kind in VISIBLE_KINDS else {}),
         }
 
 
@@ -98,6 +100,7 @@ def collapsed_reply_fields(
                 shown.insert(0, ReplySection(kind=NOTE, lines=(summary,)))
     return {
         "reply_lead": f"{lead} {lead_suffix}".strip(),
+        "reply_rows": list(parts.row_ids),
         "reply_details": [item.as_payload() for item in shown],
     }
 

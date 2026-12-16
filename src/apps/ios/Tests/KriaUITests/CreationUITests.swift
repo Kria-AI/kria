@@ -2142,9 +2142,9 @@ final class CreationUITests: XCTestCase {
 
     // MARK: reply UX: answer chips + one receipt
 
-    private func launchReplyFixture(_ mode: String) -> XCUIApplication {
+    private func launchReplyFixture(_ mode: String, extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-chat"]
+        app.launchArguments = ["-ui-testing-chat"] + extraArguments
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v2"
         app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA"] = "1"
         app.launchEnvironment["KRIA_CHAT_REPLY_FIXTURE"] = mode
@@ -2310,6 +2310,7 @@ final class CreationUITests: XCTestCase {
 
         func row(_ id: String) -> XCUIElement { app.descendants(matching: .any)["requirement-chip-\(id)"].firstMatch }
         XCTAssertTrue(row("req-drone").waitForExistence(timeout: 10), "a Couldn't row never waits behind a tap")
+        XCTAssertTrue(app.descendants(matching: .any)["reply-detail-heads_up"].firstMatch.exists, "a heads-up is never behind a tap")
         XCTAssertFalse(row("req-skyline").exists, "a Done row is behind Details")
         XCTAssertFalse(row("req-hook").exists)
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Must visit night out spot in London")).count, 0)
@@ -2326,13 +2327,30 @@ final class CreationUITests: XCTestCase {
             }
             XCTAssertTrue(section.waitForExistence(timeout: 5), "\(kind) block is inside Details")
         }
-        // The unchecked receipt rows are the "look" block, never listed a second time.
+        // The unchecked receipt rows are the "look" block, never listed a second time, and a receipt the
+        // server folded into another row has no row of its own.
         XCTAssertFalse(row("req-hook").exists)
+        XCTAssertFalse(row("req-hook-part").exists)
         attachScreenshot(app, "collapsed-reply-expanded")
 
         toggle.tap()
         XCTAssertEqual(toggle.value as? String, "Collapsed")
         XCTAssertFalse(row("req-skyline").exists)
+    }
+
+    /// At the largest accessibility text size the toggle keeps its label and 44 pt target, and the lead
+    /// and the Couldn't row still wrap instead of clipping.
+    func testCollapsedReplyAtAccessibilityTextSize() {
+        let app = launchReplyFixture("review-details", extraArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.staticTexts["Kria: I did 1 of your 4 asks."].waitForExistence(timeout: 20))
+        let toggle = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-details-toggle-")).firstMatch
+        for _ in 0..<6 where !toggle.exists { app.descendants(matching: .any)["Conversation history"].firstMatch.swipeUp(velocity: .slow) }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        scrollIntoView(toggle, in: app)
+        XCTAssertEqual(toggle.label, "Details · 5")
+        XCTAssertGreaterThanOrEqual(toggle.frame.height, 44)
+        XCTAssertLessThanOrEqual(toggle.frame.maxX, app.frame.maxX)
+        attachScreenshot(app, "collapsed-reply-accessibility-xxxl")
     }
 
     // MARK: one reply, two questions (KRI-802)

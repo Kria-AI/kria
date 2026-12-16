@@ -1713,13 +1713,18 @@ final class CreationChatFixture: @unchecked Sendable {
                         ["requirement_id": "req-crowd", "status": "partial", "verification": "unchecked"],
                         ["requirement_id": "req-skyline", "status": "met", "verification": "checked", "reason": "Checked in the video."],
                         ["requirement_id": "req-drone", "status": "not_possible", "reason": "None of your clips is aerial footage."],
+                        // Said once under "Have a look" by the server's one-row-per-sentence fold: no row of its own.
+                        ["requirement_id": "req-hook-part", "status": "met", "verification": "checked", "reason": "Checked in the video."],
                     ]
                     append("assistant_review",
                            text: "Have a look at these in the video:\n- Must visit night out spot in London\n- Keep the crowd noise low",
                            payload: ["turn_id": turnID, "turn_value": "review", "schema_version": 2,
                                      "requirement_receipts": receipts,
                                      "reply_lead": "I did 1 of your 4 asks.",
+                                     "reply_rows": ["req-skyline", "req-drone"],
                                      "reply_details": [
+                                        ["kind": "heads_up", "title": "Heads-up for this video:", "visible": true,
+                                         "lines": ["I can't use the opening hook idea on this video yet, so it won't be shown as text"]],
                                         ["kind": "look", "title": "Have a look at these in the video:",
                                          "lines": ["Must visit night out spot in London", "Keep the crowd noise low"]],
                                         ["kind": "sourced", "title": "Sourced on-screen explanations:",
@@ -2398,6 +2403,7 @@ final class CreationChatFixture: @unchecked Sendable {
                         ["id": "req-crowd", "kind": "audio", "description": "Keep the crowd noise low"],
                         ["id": "req-skyline", "kind": "select", "description": "Keep the London skyline shot"],
                         ["id": "req-drone", "kind": "select", "description": "End on a drone shot"],
+                        ["id": "req-hook-part", "kind": "text", "description": "Must visit night out spot in London"],
                     ]]
         }
         return ["thread_id": threadID, "version": 1,

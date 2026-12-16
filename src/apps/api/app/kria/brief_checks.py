@@ -19655,13 +19655,17 @@ class ReplyParts:
     wrote, whole (``text`` may be cut at ``MAX_REPLY_CHARS``). ``kept_summary`` is the model's own
     summary when it is the reply (every judged ask met), whose ``lead`` is then empty.
     ``has_outcomes``: the plan's own group / label rows are in ``text`` and in no receipt, so
-    the reply cannot be told as a lead over the receipt rows."""
+    the reply cannot be told as a lead over the receipt rows. ``row_ids``: the asks of the rows
+    ``text`` lists as Done / Partly / Couldn't, one per sentence the creator wrote
+    (`_one_row_per_ask`): a receipt outside it (a sentence said once under "Have a look", an ask
+    nothing judged) is not a row of this reply."""
 
     text: str
     lead: str
     look: tuple[str, ...] = ()
     kept_summary: str = ""
     has_outcomes: bool = False
+    row_ids: tuple[str, ...] = ()
 
 
 def reply_and_lead_from_receipts(
@@ -19816,7 +19820,11 @@ def reply_parts_from_receipts(
         text = "\n".join(part for part in ((summary or "").strip(), body) if part)
         kept_summary = (summary or "").strip()
     parts = functools.partial(
-        ReplyParts, look=look, kept_summary=kept_summary, has_outcomes=has_outcomes
+        ReplyParts,
+        look=look,
+        kept_summary=kept_summary,
+        has_outcomes=has_outcomes,
+        row_ids=tuple(receipt.requirement_id for receipt in judged),
     )
     if len(text) > MAX_REPLY_CHARS and body:
         from app.config import settings as _fit_settings  # noqa: PLC0415
