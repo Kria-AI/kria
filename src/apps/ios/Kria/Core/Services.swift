@@ -1543,7 +1543,8 @@ enum KriaClientProtocolContract {
     /// saves the same pieces (a build that also names `captionPieces`); older builds keep the whole cue shrunk to fit.
     /// 75 (KRI-1779): the caption size slider and pinch go up to `EditorLimits.captionSizePx` (240 px); the server's
     /// chat sizes captions past the earlier 160 px top only for this build.
-    static let version = 75
+    /// 76: draws a draft or finished-render reply as its lead line with the rest behind "Details" (`reply_details`).
+    static let version = 76
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
