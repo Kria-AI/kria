@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.224.0] - 2026-12-16
+
+### Changed
+- feat(kria): an order nobody stated plays the story parts, photos included (KRI-1816) (#2772) <!-- release-pr: 2772 -->
+
 ## [0.91.223.0] - 2026-12-16
 
 ### Fixed
