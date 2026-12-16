@@ -31,12 +31,11 @@ REST_BASE = "https://rest.fal.ai"
 API_BASE = "https://api.fal.ai"
 STORAGE_TYPE = "fal-cdn-v3"
 
-_API_HOST_SUFFIXES = (".fal.run", ".fal.ai")
-_CDN_HOST_SUFFIXES = (".fal.media", ".fal.ai", ".fal.run")
+_API_DOMAINS = ("fal.run", "fal.ai")
+_CDN_DOMAINS = ("fal.media", "fal.ai", "fal.run")
 _MODEL_ID = re.compile(r"^[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)+$")
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _TIMEOUT = httpx.Timeout(30.0, connect=10.0)
-_ERROR_BODY_LIMIT = 300
 
 __all__ = [
     "FalStatus",
@@ -120,19 +119,19 @@ def _require_creator(creator: object) -> None:
         raise TypeError("fal calls need a ConsentedCreator from require_generated_media_consent")
 
 
-def _trusted_url(url: str, suffixes: tuple[str, ...]) -> str:
+def _trusted_url(url: str, domains: tuple[str, ...]) -> str:
     """The key only goes to fal hosts, whatever URL fal or a caller hands us."""
     parsed = urlparse(url)
     host = parsed.hostname or ""
-    if parsed.scheme != "https" or not host.endswith(suffixes):
+    if parsed.scheme != "https" or not any(host == d or host.endswith(f".{d}") for d in domains):
         raise FalTransportError("refusing to send fal credentials to an untrusted URL")
     return url
 
 
 def _status_error(response: httpx.Response, *, submit: bool = False) -> FalTransportError:
-    body = _redact(response.text[:_ERROR_BODY_LIMIT])
+    # The body stays out of the message: fal 422s echo the prompt and input file URLs.
     return FalTransportError(
-        f"fal returned HTTP {response.status_code}: {body}",
+        f"fal returned HTTP {response.status_code}",
         status_code=response.status_code,
         request_may_have_been_accepted=submit and response.status_code >= 500,
     )
@@ -196,9 +195,9 @@ def submit(
     try:
         submission = FalSubmission(
             request_id=str(data["request_id"]),
-            status_url=_trusted_url(str(data["status_url"]), _API_HOST_SUFFIXES),
-            response_url=_trusted_url(str(data["response_url"]), _API_HOST_SUFFIXES),
-            cancel_url=_trusted_url(str(data["cancel_url"]), _API_HOST_SUFFIXES),
+            status_url=_trusted_url(str(data["status_url"]), _API_DOMAINS),
+            response_url=_trusted_url(str(data["response_url"]), _API_DOMAINS),
+            cancel_url=_trusted_url(str(data["cancel_url"]), _API_DOMAINS),
         )
     except KeyError:
         # The request is queued and billable even though we cannot track it.
@@ -215,7 +214,7 @@ def status(
     creator: ConsentedCreator, status_url: str, *, client: httpx.Client | None = None
 ) -> FalStatus:
     _require_creator(creator)
-    response = _send(client, "GET", _trusted_url(status_url, _API_HOST_SUFFIXES), headers=_auth())
+    response = _send(client, "GET", _trusted_url(status_url, _API_DOMAINS), headers=_auth())
     if response.status_code not in (200, 202):
         raise _status_error(response)
     data = _json_object(response)
@@ -232,7 +231,7 @@ def result(
     creator: ConsentedCreator, response_url: str, *, client: httpx.Client | None = None
 ) -> dict[str, Any]:
     _require_creator(creator)
-    response = _send(client, "GET", _trusted_url(response_url, _API_HOST_SUFFIXES), headers=_auth())
+    response = _send(client, "GET", _trusted_url(response_url, _API_DOMAINS), headers=_auth())
     if response.status_code != 200:
         raise _status_error(response)
     return _json_object(response)
@@ -242,7 +241,7 @@ def cancel(
     creator: ConsentedCreator, cancel_url: str, *, client: httpx.Client | None = None
 ) -> Literal["removed", "stop_requested", "already_completed", "not_found"]:
     _require_creator(creator)
-    response = _send(client, "PUT", _trusted_url(cancel_url, _API_HOST_SUFFIXES), headers=_auth())
+    response = _send(client, "PUT", _trusted_url(cancel_url, _API_DOMAINS), headers=_auth())
     outcomes = {
         200: "removed",
         202: "stop_requested",
@@ -291,7 +290,7 @@ def read_private_output(
 ) -> bytes:
     """Download an output file whose ACL forbids anonymous reads, using a storage token."""
     _require_creator(creator)
-    _trusted_url(url, _CDN_HOST_SUFFIXES)
+    _trusted_url(url, _CDN_DOMAINS)
     token_response = _send(
         client,
         "POST",

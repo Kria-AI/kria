@@ -150,12 +150,13 @@ def test_a_timeout_after_sending_reports_an_unknown_outcome_without_leaking(crea
     assert len(rec.requests) == 1
 
 
-def test_the_key_is_redacted_from_fal_error_bodies(creator) -> None:
-    rec = Recorder(lambda r: httpx.Response(401, text=f"bad credentials Key {SECRET}"))
+def test_fal_error_bodies_stay_out_of_the_exception(creator) -> None:
+    echoed = f"prompt: my private idea Key {SECRET} https://v3.fal.media/files/secret.mp4"
+    rec = Recorder(lambda r: httpx.Response(422, text=echoed))
     with pytest.raises(fal_transport.FalTransportError) as err:
         fal_transport.result(creator, SUBMIT_JSON["response_url"], client=rec.client)
-    assert SECRET not in str(err.value)
-    assert err.value.status_code == 401
+    assert str(err.value) == "fal returned HTTP 422"
+    assert err.value.status_code == 422
 
 
 def test_the_key_is_not_sent_to_a_foreign_host(creator) -> None:
@@ -170,6 +171,21 @@ def test_the_key_is_not_sent_to_a_foreign_host(creator) -> None:
         with pytest.raises(fal_transport.FalTransportError):
             fal_transport.read_private_output(creator, url, client=rec.client)
     assert rec.requests == []
+
+
+def test_the_bare_cdn_domain_is_trusted_for_reads(creator) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/storage/auth/token":
+            return httpx.Response(200, json={"token": "t"})
+        return httpx.Response(200, content=b"v")
+
+    rec = Recorder(handler)
+    assert (
+        fal_transport.read_private_output(
+            creator, "https://fal.media/files/a.mp4", client=rec.client
+        )
+        == b"v"
+    )
 
 
 def test_a_foreign_status_url_in_the_submit_response_is_refused(creator) -> None:
