@@ -76,6 +76,7 @@ from app.kria.freeze_ask import (
 )
 from app.kria.photo_placement import own_photo_placements, place_photos
 from app.kria.speed_ask import SpeedSpec, live_speeds
+from app.kria.story_context_ask import creator_labels
 from app.kria.text_sequence import is_text_sequence
 from app.kria.text_shape_ask import CURVED, CURVED_TEXT_BEND, text_shape
 from app.pipeline.best_parts import (
@@ -160,7 +161,14 @@ from app.services.spoken_roles import (
     window_holds,
     window_inside,
 )
-from app.services.story_parts import MediaRecord, StoryPart, scatter, story_order, theme_of
+from app.services.story_parts import (
+    MediaRecord,
+    StoryPart,
+    label_parts,
+    scatter,
+    story_order,
+    theme_of,
+)
 from app.text_fold import loose_words
 
 FPS = 30
@@ -2285,6 +2293,9 @@ def plan_unified_montage(
         dated = [visual for visual in visuals if visual.capture_time is not None]
         records = [_story_record(clip) for clip in clips]
         story_parts = story_order(records, [_story_record(visual) for visual in dated]) or []
+        # Her words for each part (KRI-1816) name it; they never become a clip's label (that
+        # stays the place or landmark it would be: context is not a command).
+        story_parts = label_parts(story_parts, creator_labels(strategy.get("choice_answers")))
         if story_parts:
             by_ref = {item.ref_id: item for item in (*clips, *dated)}
             ordered = [by_ref[media_id] for part in story_parts for media_id in part.media_ids]

@@ -4315,6 +4315,81 @@
    "app/agents/editor_ops_v2/timed_overlays.py",
    "Those photos are already there.",
    "Bu fotoğraflar zaten orada."
+  ],
+  [
+   "app/kria/story_context_ask.py",
+   "1 photo",
+   "1 fotoğraf"
+  ],
+  [
+   "app/kria/story_context_ask.py",
+   "1 video",
+   "1 video"
+  ],
+  [
+   "app/kria/story_context_ask.py",
+   "Afternoon",
+   "Öğleden sonra"
+  ],
+  [
+   "app/kria/story_context_ask.py",
+   "Evening",
+   "Akşam"
+  ],
+  [
+   "app/kria/story_context_ask.py",
+   "I split your photos and clips into parts by when and where you took them.",
+   "Fotoğraflarını ve kliplerini çekildikleri zamana ve yere göre bölümlere ayırdım."
+  ],
+  [
+   "app/kria/story_context_ask.py",
+   "Morning",
+   "Sabah"
+  ],
+  [
+   "app/kria/story_context_ask.py",
+   "Night",
+   "Gece"
+  ],
+  [
+   "app/kria/story_context_ask.py",
+   "Part {index}",
+   "{index}. bölüm"
+  ],
+  [
+   "app/kria/story_context_ask.py",
+   "Use my answers",
+   "Cevaplarımı kullan"
+  ],
+  [
+   "app/kria/story_context_ask.py",
+   "What was happening in each?",
+   "Her birinde ne oluyordu?"
+  ],
+  [
+   "app/kria/story_context_ask.py",
+   "What were you doing?",
+   "Ne yapıyordun?"
+  ],
+  [
+   "app/kria/story_context_ask.py",
+   "You decide",
+   "Sen karar ver"
+  ],
+  [
+   "app/kria/story_context_ask.py",
+   "{n} photos",
+   "{n} fotoğraf"
+  ],
+  [
+   "app/kria/story_context_ask.py",
+   "{n} videos",
+   "{n} video"
+  ],
+  [
+   "app/services/song_order.py",
+   "I told you what was happening in each part.",
+   "Her bölümde ne olduğunu anlattım."
   ]
  ],
  "retired": [

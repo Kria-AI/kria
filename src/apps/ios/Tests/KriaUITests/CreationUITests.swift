@@ -2475,6 +2475,61 @@ final class CreationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["chat-answering-question"].exists)
     }
 
+    /// KRI-1816: the story question is answered row by row. Failure modes: the rows are not drawn (the card falls back
+    /// to option blocks); the text above repeats the rows; Send goes out with nothing typed; the rows are lost on the
+    /// way (`choice_selection.rows`); an empty row is sent; the card stays open after the answer.
+    func testStoryQuestionSendsEachPartsWordsOnce() {
+        let app = launchChoiceQuestionFixture(capability: "story")
+        XCTAssertTrue(app.descendants(matching: .any)["choice-card"].waitForExistence(timeout: 15))
+        for key in ["p1", "p2", "p3"] {
+            XCTAssertTrue(app.descendants(matching: .any)["choice-row-\(key)"].exists, "row \(key) is a field")
+        }
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Part 1 · 7 photos")).count, 1,
+                       "the row line shows once, on the card")
+        XCTAssertFalse(app.buttons["choice-option-told"].exists, "no option blocks for a row card")
+        let send = app.buttons["choice-rows-send"]
+        XCTAssertTrue(send.exists)
+        XCTAssertFalse(send.isEnabled, "nothing typed yet")
+        attachScreenshot(app, "story-question-open")
+        typeIntoRow(app.descendants(matching: .any)["choice-row-p1"], "Christmas market with Deniz", in: app)
+        typeIntoRow(app.descendants(matching: .any)["choice-row-p3"], "The match", in: app)
+        attachScreenshot(app, "story-question-typed")
+        scrollIntoView(send, in: app)
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        let echo = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "choice[told] rows[p1=Christmas market with Deniz;p3=The match]")).firstMatch
+        XCTAssertTrue(echo.waitForExistence(timeout: 10), "the server received her words for the rows she filled")
+        let answered = app.descendants(matching: .any)["choice-card-answered"]
+        XCTAssertTrue(answered.waitForExistence(timeout: 5))
+        XCTAssertTrue(answered.label.contains("You answered"), "her words are her message, not a chosen option: \(answered.label)")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Part 1: Christmas market with Deniz")).firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["choice-row-p1"].exists)
+        attachScreenshot(app, "story-question-answered")
+    }
+
+    /// The conversation can still be moving under the keyboard when the tap lands, so the tap repeats until the row
+    /// has focus.
+    private func typeIntoRow(_ field: XCUIElement, _ text: String, in app: XCUIApplication) {
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        for _ in 0..<3 where !focused.evaluate(with: field) {
+            scrollIntoView(field, in: app)
+            field.tap()
+            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: focused, object: field)], timeout: 3)
+        }
+        XCTAssertTrue(focused.evaluate(with: field), "the row takes typing")
+        field.typeText(text)
+    }
+
+    func testStoryQuestionLetKriaDecideSendsTheRecommendedOption() {
+        let app = launchChoiceQuestionFixture(capability: "story")
+        let decide = app.buttons["answer-let-kria-decide"]
+        XCTAssertTrue(decide.waitForExistence(timeout: 15))
+        scrollIntoView(decide, in: app)
+        decide.tap()
+        let echo = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "choice[kria] rows[]")).firstMatch
+        XCTAssertTrue(echo.waitForExistence(timeout: 10))
+    }
+
     func testCreativeCopyWithoutChoiceCapabilityKeepsTextOptions() {
         let app = launchChoiceQuestionFixture(capability: "creative-copy-legacy")
         let fallback = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "I have an idea · Generate one · Skip it")).firstMatch

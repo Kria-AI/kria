@@ -233,7 +233,9 @@ struct ChatMessageRow: View {
         var content = message.displayedContent
         if choiceAsk != nil, let question = message.choiceQuestion {
             let footer = question.options.map(\.label).joined(separator: " · ")
-            content = content.components(separatedBy: "\n").filter { $0.trimmingCharacters(in: .whitespaces) != footer }
+            // KRI-1816: a row card shows its rows itself.
+            let onCard = Set([footer] + question.rows.map(\.line))
+            content = content.components(separatedBy: "\n").filter { !onCard.contains($0.trimmingCharacters(in: .whitespaces)) }
                 .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         }
         if voiceoverScriptMode != nil, let script = message.voiceoverScript {

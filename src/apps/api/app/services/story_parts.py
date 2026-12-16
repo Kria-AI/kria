@@ -256,6 +256,21 @@ def default_order(
     return scatter(in_parts, undated), parts
 
 
+def label_parts(parts: Sequence[StoryPart], labels: Mapping[str, str]) -> list[StoryPart]:
+    """``parts`` with the creator's words for each (``creator_label``, KRI-1816): the words most of
+    its media carry, by media id (``story_context_ask.creator_labels``), so a part of the played
+    selection is named like the part of the whole day she answered for. Unnamed parts as given."""
+    named: list[StoryPart] = []
+    for part in parts:
+        words = _most_common(labels.get(media_id) for media_id in part.media_ids)
+        named.append(
+            part.model_copy(update={"creator_label": words, "context_known": True})
+            if words
+            else part
+        )
+    return named
+
+
 def part_labels(parts: Sequence[StoryPart]) -> dict[str, str]:
     """media id -> its part's name, for the parts that have one (two or more parts only: one part
     is the whole video and names nothing)."""

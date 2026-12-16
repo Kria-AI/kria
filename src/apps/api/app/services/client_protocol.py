@@ -42,6 +42,9 @@ SCENE_CLIPS_FEATURE = "sceneClips"
 # KRI-1778 (Tadic, #prs 2026-12-07): a build whose editor previews a Talking caption in one-row
 # pieces at the creator's size (`CaptionLineFit`), so the server may save the same pieces.
 CAPTION_PIECES_FEATURE = "captionPieces"
+# KRI-1816: a build whose choice card has a field per row, so the story question (what happened in
+# each part of the day) can be asked of it (`story_context_ask`).
+STORY_CONTEXT_FEATURE = "storyContext"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26
@@ -209,6 +212,8 @@ CAPTION_PIECES_PROTOCOL = 74
 LARGE_CAPTION_SIZE_PROTOCOL = 75
 
 REPLY_DETAILS_PROTOCOL = 76
+
+STORY_CONTEXT_PROTOCOL = 77
 
 
 def chat_caption_size_max_px() -> int:

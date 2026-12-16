@@ -581,6 +581,7 @@ def test_reaction_beats_prompt_section_omitted_when_capability_unavailable() -> 
         ),
     )
     turn = Template(_get_raw("main_creator_turn")).safe_substitute(
+        today_section="",
         creator_context=agent_input.creator_context or "(not available)",
         creator_direction=agent_input.creator_direction or "(none)",
         item_context=agent_input.item_context or "(not available)",

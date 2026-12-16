@@ -40,6 +40,11 @@ struct ChoiceQuestionCard: View {
                 }
             }
             .accessibilityIdentifier("choice-card-answered")
+        } else if !question.rows.isEmpty && heldKey == nil {
+            ChoiceRowsCard(question: question, isBusy: isBusy, isLocked: isTyping, submit: submit)
+                .padding(.top, 2)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("choice-card")
         } else if question.hasPreviews && heldKey == nil {
             DesignPreviewStrip(question: question, projectID: projectID, isSending: isBusy, isLocked: isTyping,
                                typeMyOwn: question.allowFreeText ? typeMyOwn : nil) { option, message in
@@ -88,5 +93,81 @@ struct ChoiceQuestionCard: View {
     /// Hidden when nothing is recommended and in a reply that asks the clips too.
     private var decideOption: ChoiceQuestion.Option? {
         allowsDecide && heldKey == nil ? question.options.first(where: \.recommended) : nil
+    }
+}
+
+/// KRI-1816: a question answered row by row (the story question: what happened in each part of the day). Each row is a
+/// field under its line; "Send" goes with what she wrote, "Let Kria decide" with the option Kria recommends.
+struct ChoiceRowsCard: View {
+    let question: ChoiceQuestion
+    var isBusy = false
+    var isLocked = false
+    let submit: (ChoiceSelectionSubmission, String) -> Void
+
+    /// The server keeps this many characters of a row.
+    private static let maxCharacters = 80
+
+    @State private var words: [String: String] = [:]
+    @State private var sending = false
+    @State private var sendFailed = false
+    @FocusState private var focused: String?
+
+    private var failureText: String { String(localized: "Couldn’t send your answer.") }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(question.rows) { row in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(verbatim: row.line).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                    TextField(row.placeholder, text: binding(row.key), axis: .vertical)
+                        .kriaType(.button).foregroundStyle(KriaColor.ink).tint(KriaColor.sky)
+                        .focused($focused, equals: row.key)
+                        .lineLimit(1...3)
+                        .submitLabel(.next)
+                        .padding(.horizontal, 14).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                        .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .accessibilityLabel(Text(verbatim: row.line))
+                        .accessibilityIdentifier("choice-row-\(row.key)")
+                }
+            }
+            if sendFailed {
+                KriaInlineFailure(text: failureText, announces: false).accessibilityIdentifier("answer-send-failed")
+            }
+            Button("Send") {
+                guard let (submission, message) = question.rowsAnswer(words) else { return }
+                send(submission, message)
+            }
+            .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: isBusy && sending))
+            .disabled(isBusy || isLocked || question.rowsAnswer(words) == nil)
+            .accessibilityIdentifier("choice-rows-send")
+            if let decide = question.options.first(where: \.recommended) {
+                Button("Let Kria decide") { send(question.submission(for: decide), "Let Kria decide") }
+                    .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium, fullWidth: true))
+                    .disabled(isBusy || isLocked)
+                    .accessibilityIdentifier("answer-let-kria-decide")
+            }
+        }
+        .onChange(of: isBusy) { wasBusy, nowBusy in
+            if wasBusy, !nowBusy, sending {
+                // Still open after the send ended: it failed. The words stay in the fields for another try.
+                sending = false
+                sendFailed = true
+                KriaAnnouncements.post(failureText, highPriority: true, repeatsAfter: 0)
+            }
+        }
+    }
+
+    private func send(_ submission: ChoiceSelectionSubmission, _ message: String) {
+        focused = nil
+        sendFailed = false
+        sending = true
+        submit(submission, message)
+    }
+
+    private func binding(_ key: String) -> Binding<String> {
+        Binding(get: { words[key] ?? "" },
+                set: { words[key] = String($0.prefix(Self.maxCharacters)) })
     }
 }

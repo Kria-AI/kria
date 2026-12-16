@@ -65,6 +65,7 @@ from app.agents.main_creator import (
     MainCreatorInput,
     MainCreatorOutput,
     photo_placement_taught,
+    today_utc,
 )
 from app.agents.story_sequencer import (
     StorySequencerAgent,
@@ -164,6 +165,7 @@ from app.kria.reply_language import (
     say,
 )
 from app.kria.select_asks import ONLY_KIND_FACT, only_video_ask, selection_author
+from app.kria.story_context_ask import is_story_answer
 from app.kria.strategy_policy import (
     RefusedStrategy,
     check_strategy_for_runtime_v2,
@@ -3816,6 +3818,7 @@ async def _unrecorded_creator_lines(
         if str(row.content).strip()
         and not is_duplicate_answer(getattr(row, "payload", None))
         and not is_removed(getattr(row, "payload", None), removed)
+        and not is_story_answer(getattr(row, "payload", None))
     ]
     # Same rule as `_full_creator_request`: the newest line is the current message.
     if rows and str(rows[-1].content).strip() == user_message.strip():
@@ -3866,7 +3869,12 @@ async def _steered_away_lines(db: AsyncSession, *, thread_id: uuid.UUID) -> list
             continue
         if sequence == through:
             current = turn_id
-        if turn_id and isinstance(content, str) and not is_duplicate_answer(payload):
+        if (
+            turn_id
+            and isinstance(content, str)
+            and not is_duplicate_answer(payload)
+            and not is_story_answer(payload)
+        ):
             messages[turn_id] = (sequence, content)
     if not current:
         return []
@@ -4041,6 +4049,16 @@ async def _load_creator_inputs(
         )
     else:
         manifest_for_model = manifest
+    from app.kria.story_context_ask import (  # noqa: PLC0415
+        creator_labels,
+        story_context_answer,
+        with_creator_facts,
+    )
+
+    # KRI-1816: her words for each part of the day ride on its media as `creator` facts.
+    story_answer = story_context_answer(thread_events)
+    if story_answer is not None:
+        media_context = with_creator_facts(media_context, creator_labels([story_answer]))
     agent_input = MainCreatorInput(
         user_message=user_message,
         creator_context=creator_summary,
@@ -4066,6 +4084,7 @@ async def _load_creator_inputs(
         voiceover_script_available=voiceover_script.available(
             manifest, voiceover_attached=bool(getattr(item, "voiceover_gcs_path", None))
         ),
+        today=today_utc(),
         **extra,
     )
     # KRI-1560: read before the rollback below expires ``item``.
@@ -8405,7 +8424,10 @@ def _creator_messages(events: Sequence[tuple[str, Any]]) -> str:
     return "\n".join(
         str(payload[CONTENT_KEY])
         for role, payload in events
-        if role == "user" and isinstance(payload, dict) and payload.get(CONTENT_KEY)
+        if role == "user"
+        and isinstance(payload, dict)
+        and payload.get(CONTENT_KEY)
+        and not is_story_answer(payload)
     )
 
 
@@ -8810,6 +8832,8 @@ async def _gate_unresolved_choices(
         if settings.informative_text_designs_enabled
         else None
     ) or _creator_messages(events)
+    from app.kria import story_context_ask  # noqa: PLC0415
+
     capability = ChoiceCapability(
         max_duration_s=_edit_cap_s(strategy),
         creator_id=creator_id,
@@ -8818,6 +8842,10 @@ async def _gate_unresolved_choices(
         client_protocol=planned.client_protocol,
         creator_request=creator_request,
         thread_id=thread_id,
+        # KRI-1816: the story question is asked once per chat, before its first draft.
+        **story_context_ask.capability_fields(
+            events, enriched_snapshot, facts_on=settings.clip_facts_for(creator_id)
+        ),
     )
     resolution = resolve_choices(
         strategy,
@@ -8943,7 +8971,10 @@ async def _gate_unresolved_choices(
                 diagnostics=outcome_diagnostics("recovery", "length_inputs_waiting"),
             ),
         )
-    if not resolution.answers and not none_answers.answers:
+    # KRI-1816: her answer to the story question, read from the chat's events on every turn.
+    story_answer = story_context_ask.story_context_answer(events)
+    story_answers = (story_answer,) if story_answer is not None else ()
+    if not resolution.answers and not none_answers.answers and not story_answers:
         return _with_narration_note(
             planned,
             strategy,
@@ -8959,8 +8990,11 @@ async def _gate_unresolved_choices(
             answered_brief(typed_brief, resolution.strategy), strategy, events
         )
     chosen = resolution.strategy
-    if none_answers.answers:
-        chosen = {**chosen, "choice_answers": [*resolution.answers, *none_answers.answers]}
+    if none_answers.answers or story_answers:
+        chosen = {
+            **chosen,
+            "choice_answers": [*resolution.answers, *none_answers.answers, *story_answers],
+        }
     summary = _summary_with_notices(
         model_summary, [*plan_notices, *resolution.notices, *none_answers.notices]
     )

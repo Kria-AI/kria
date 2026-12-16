@@ -146,6 +146,7 @@ from app.kria.route_disclosure import (
     with_route_declines,
 )
 from app.kria.select_asks import exclusion_facts, only_video_ask
+from app.kria.story_context_ask import is_story_answer
 from app.kria.text_trim import trim_at_word
 from app.kria.turn_outcome import (
     APPROVAL_EXPIRED_CODE,
@@ -3363,8 +3364,11 @@ def _complete_draft_turn(
                         # (`research_preview.basis_digest`), so that strategy stays as planned.
                         # A length the creator stated (message, brief, answer) is theirs.
                         _card_source = db.get(CreationThreadEvent, turn.source_event_id)
+                        # KRI-1816: her story answer describes the day; it states no length.
                         _stated = creator_duration(
-                            creator_texts=[_card_source.content or ""] if _card_source else [],
+                            creator_texts=[_card_source.content or ""]
+                            if _card_source and not is_story_answer(_card_source.payload)
+                            else [],
                             brief=brief,
                             authoritative_answers=(document.strategy or {}).get("choice_answers")
                             or (),

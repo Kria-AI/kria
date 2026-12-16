@@ -573,7 +573,11 @@ async def _validate_choice_selection(
             current_revision=int(thread.revision),
         )
     offered = {str(o.get("key")) for o in question.get("options") or [] if isinstance(o, dict)}
-    if selection.option_key not in offered:
+    # KRI-1816: row answers only for a question that has those rows.
+    rows = {str(r.get("key")) for r in question.get("rows") or [] if isinstance(r, dict)}
+    if selection.option_key not in offered or (
+        selection.rows is not None and not set(selection.rows) <= rows
+    ):
         raise RuntimeFailure(
             422,
             "choice_selection_invalid",
