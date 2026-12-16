@@ -1938,6 +1938,8 @@ private struct CreationWorkspaceView: View {
     private func choiceAsk(for message: ChatTranscriptMessage) -> AskCardState<String, (ChoiceSelectionSubmission, String) -> Void>? {
         guard let question = message.choiceQuestion else { return nil }
         let phase: AskPhase<String>? = askFold.phase(message.id, question.questionID, answer: {
+            // KRI-1816: a row card's answer is her own words, which her message shows; the card only says it was answered.
+            if !question.rows.isEmpty { return "" }
             let chosen = answeredChoices[question.questionID].flatMap { question.option(key: $0.optionKey)?.label }
             return chosen ?? answerMessage(of: message, askID: question.questionID)?.content ?? ""
         })
@@ -1969,7 +1971,7 @@ private struct CreationWorkspaceView: View {
                 }
                 question = nil
             } else if let choice = message.choiceQuestion {
-                question = message.clipQuestion == nil ? choice : nil
+                question = message.clipQuestion == nil && choice.rows.isEmpty ? choice : nil
             }
         }
         return echoes

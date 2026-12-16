@@ -1544,7 +1544,9 @@ enum KriaClientProtocolContract {
     /// 75 (KRI-1779): the caption size slider and pinch go up to `EditorLimits.captionSizePx` (240 px); the server's
     /// chat sizes captions past the earlier 160 px top only for this build.
     /// 76: draws a draft or finished-render reply as its lead line with the rest behind "Details" (`reply_details`).
-    static let version = 76
+    /// 77 (KRI-1816): the choice card answers a question row by row (`ChoiceRowsCard`), so the server may ask what
+    /// happened in each part of the day (a build that also names `storyContext`).
+    static let version = 77
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
@@ -1553,8 +1555,10 @@ enum KriaClientProtocolContract {
     /// `sceneSegments` (KRI-1737): this editor previews a take paused for a scene and locks the scene's row, so the server
     /// may place a scene as its own part of the video.
     /// `captionPieces` (KRI-1778): this editor previews Talking captions in one-row pieces, so the server saves them so too.
+    /// `storyContext` (KRI-1816) is the chat card that answers a question row by row, not a renderer.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
-                                     "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop", "captionPieces"]
+                                     "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop", "captionPieces",
+                                     "storyContext"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }

@@ -39,12 +39,25 @@ struct ChoiceQuestion: Equatable, Sendable {
         var panelIDs: [String] = []
     }
 
+    /// KRI-1816: one answer field of a question answered row by row (the story question: what happened in each part
+    /// of the day). `title · detail` is also a line of the message text above the card.
+    struct Row: Equatable, Sendable, Identifiable {
+        let key: String
+        let title: String
+        let detail: String
+        let placeholder: String
+        var id: String { key }
+        var line: String { detail.isEmpty ? title : "\(title) · \(detail)" }
+    }
+
     let version: Int
     let questionID: String
     let options: [Option]
     let allowFreeText: Bool
     /// The server's collector kind (`choice_questions.CONFLICT_*`), such as `intro_look`; nil when it names none.
     var kind: String? = nil
+    /// KRI-1816: the rows the card answers together; empty for every other question.
+    var rows: [Row] = []
 
     /// Highest `choice_question.version` this build understands; newer payloads degrade to the text question.
     /// Version 2 adds an optional `preview` per option; a version 1 question parses exactly as before.
@@ -74,8 +87,33 @@ struct ChoiceQuestion: Equatable, Sendable {
         }
         // One option is not a choice: keep the plain text question.
         guard options.count >= 2 else { return nil }
+        var seenRows = Set<String>()
+        let rows: [Row] = (fields["rows"]?.arrayValue ?? []).compactMap { entry in
+            guard let object = entry.objectValue,
+                  let key = object["key"]?.stringValue, !key.isEmpty, seenRows.insert(key).inserted,
+                  let title = object["title"]?.stringValue, !title.isEmpty else { return nil }
+            return Row(key: key, title: title, detail: object["detail"]?.stringValue ?? "",
+                       placeholder: object["placeholder"]?.stringValue ?? "")
+        }
         return ChoiceQuestion(version: version, questionID: questionID, options: options,
-                              allowFreeText: fields["allow_free_text"]?.boolValue ?? true, kind: fields["kind"]?.stringValue)
+                              allowFreeText: fields["allow_free_text"]?.boolValue ?? true, kind: fields["kind"]?.stringValue,
+                              rows: Array(rows.prefix(Self.maxRows)))
+    }
+
+    /// The most rows a card answers (the server asks at most this many).
+    static let maxRows = 3
+
+    /// KRI-1816: the answer of a row card. `told` with her words per row, or the recommended option ("Let Kria decide")
+    /// when she wrote nothing. The message reads as she answered: one line per row she filled.
+    func rowsAnswer(_ words: [String: String]) -> (ChoiceSelectionSubmission, String)? {
+        let filled = rows.compactMap { row -> (Row, String)? in
+            let text = (words[row.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : (row, text)
+        }
+        guard !filled.isEmpty, let told = option(key: "told") else { return nil }
+        let submission = ChoiceSelectionSubmission(questionID: questionID, optionKey: told.key,
+                                                   rows: Dictionary(uniqueKeysWithValues: filled.map { ($0.0.key, $0.1) }))
+        return (submission, filled.map { "\($0.0.title): \($0.1)" }.joined(separator: "\n"))
     }
 
     func option(key: String) -> Option? { options.first { $0.key == key } }
@@ -126,8 +164,11 @@ extension ChoiceQuestion.Preview {
 struct ChoiceSelectionSubmission: Encodable, Equatable, Sendable {
     let questionID: String
     let optionKey: String
+    /// KRI-1816: her words per row key; omitted from the body when nil.
+    var rows: [String: String]? = nil
     enum CodingKeys: String, CodingKey {
         case questionID = "question_id"
         case optionKey = "option_key"
+        case rows
     }
 }

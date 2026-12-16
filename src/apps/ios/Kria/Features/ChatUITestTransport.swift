@@ -767,7 +767,7 @@ final class CreationChatFixture: @unchecked Sendable {
             // KRIA_CHAT_CHOICE_QUESTION: "1" = server advertises choice_questions; "refuse-first" = the same, and the first
             // answer is refused; "legacy" = it still sends the
             // choice_question payload but does not advertise the capability (old-server text fallback).
-            if ["1", "refuse-first", "creative-copy"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) { capabilities["choice_questions"] = true }
+            if ["1", "refuse-first", "creative-copy", "story"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) { capabilities["choice_questions"] = true }
             if HeldDraftReplayFixture.isEnabled || DesignPickerUITestFixture.isEnabled { capabilities["choice_questions"] = true }
             if OverlaySetUITestFixture.isEnabled { capabilities["overlay_sets"] = true }
             // `KRIA_CHAT_SCENE_SETS_CAPABILITY=0`: the events arrive but the server does not offer the card.
@@ -1918,7 +1918,35 @@ final class CreationChatFixture: @unchecked Sendable {
                     ])
                 }
             } else if runtime == 2, ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"] != nil {
-                if ["creative-copy", "creative-copy-legacy"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) {
+                if ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"] == "story" {
+                    // KRI-1816: the story question as the server's gate builds it for prod thread b44103a6
+                    // (`scripts/kria/score_fenerbahce_lask_trip.py`); the answer echoes the rows it received.
+                    if let selection = body["choice_selection"] as? [String: Any] {
+                        let rows = (selection["rows"] as? [String: String] ?? [:]).sorted { $0.key < $1.key }
+                            .map { "\($0.key)=\($0.value)" }.joined(separator: ";")
+                        append("assistant_response", text: "Got it. choice[\(selection["option_key"] ?? "")] rows[\(rows)]")
+                    } else {
+                        append("assistant_response", text: "I split your photos and clips into parts by when and where you took them. What was happening in each?\nPart 1 · 7 photos · Altstadt, Salzburgo\nPart 2 · 3 videos · Innere Stadt, Linz\nPart 3 · 2 photos, 3 videos · Froschberg, Linz", payload: [
+                            "turn_id": turnID, "turn_value": "question",
+                            "choice_question": [
+                                "version": 1, "question_id": "story-q", "conflict": "story_context", "kind": "story_context",
+                                "allow_free_text": false, "input_digest": "story-digest",
+                                "options": [
+                                    ["key": "told", "label": "Use my answers", "recommended": false],
+                                    ["key": "kria", "label": "You decide", "recommended": true, "aliases": ["skip"]],
+                                ],
+                                "rows": [
+                                    ["key": "p1", "title": "Part 1", "detail": "7 photos · Altstadt, Salzburgo",
+                                     "placeholder": "Altstadt, Salzburgo", "media_ids": ["asset-1"]],
+                                    ["key": "p2", "title": "Part 2", "detail": "3 videos · Innere Stadt, Linz",
+                                     "placeholder": "Innere Stadt, Linz", "media_ids": ["clip-1"]],
+                                    ["key": "p3", "title": "Part 3", "detail": "2 photos, 3 videos · Froschberg, Linz",
+                                     "placeholder": "Froschberg, Linz", "media_ids": ["clip-2"]],
+                                ],
+                            ] as [String: Any],
+                        ])
+                    }
+                } else if ["creative-copy", "creative-copy-legacy"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) {
                     if let selection = body["choice_selection"] as? [String: Any] {
                         append("assistant_response", text: "Got it. choice[\(selection["option_key"] ?? "")]")
                     } else if (body["message"] as? String ?? "").hasPrefix("A midnight") {
