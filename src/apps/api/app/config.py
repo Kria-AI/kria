@@ -3619,6 +3619,12 @@ class Settings(BaseSettings):
     # false = no model call and no new entry (a story order already written stays the thread's
     # order). Apply: fly secret + restart api and worker.
     kria_story_sequencer_enabled: bool = False
+    # Story parts (prod thread b44103a6): where the creator said nothing about the order, the phone
+    # montage plays clips and dated Visuals part by part in filming time (`services.story_parts`),
+    # and the clip-order card lists that order with the Visuals in it. false = upload order with
+    # Visuals spread between the clips, and a card of clips only, byte-identical. Apply: fly
+    # secret + restart api and worker.
+    story_parts_order_enabled: bool = True
     # KRI-1358 (de1): approval readiness reads the same "the phone Voiceover compiler renders
     # this" fact the draft turn reads, so one clip's own sound under the voice is judged on the
     # phone draft instead of refused as "only works in a voiceover edit made on your iPhone".

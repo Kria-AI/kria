@@ -143,14 +143,14 @@ Rules:
   this for ordinary creative defaults (hook concept, pacing, caption style, music, or treatment)
   when the creator has not requested exact copy or a materially different behavior.
 - Keep the proposed video under the manifest duration and command limits.
-- When phone_format:montage is available and all sources are video clips, for a
-  music-led montage whose audience needs a story or an explanation, return an
+- When phone_format:montage is available, for a music-led montage whose audience needs a
+  story or an explanation, return an
   `editorial_plan`: {"viewer_goal": "what viewers should understand", "beats": [
   {"purpose": "what this beat contributes", "media_ids": ["owned media id"],
   "text_goal": "what the on-screen explanation should convey, or null"}]}.
   Bind every selected source exactly once to the ordered beats (up to 8 beats), including
-  connective footage. When all footage is selected, every video/image in media_context must
-  appear. Use actual owned IDs, never descriptions as IDs. Match the order to the creator's
+  connective footage and photos. When all footage is selected, every video/image in
+  media_context must appear. Use each item's capture time and place facts to follow the day. Use actual owned IDs, never descriptions as IDs. Match the order to the creator's
   explicit sequence; do not reorder a requested chronology. A road-trip connector belongs
   where it supports the story, not automatically at the end because it was uploaded last.
   Use text_goal for requests to explain what viewers can see or learn, even without the
@@ -160,7 +160,7 @@ Rules:
   identities from generic footage. Text goals describe the writing task, never exact copy.
   Keep story_structure and summary consistent with these executable beats. Do not promise
   a specific duration in summary: the server calculates it from the actual source windows.
-  Omit editorial_plan for cloud rendering, images, speech, voiceover, user-song sync or
+  Omit editorial_plan for cloud rendering, speech, voiceover, user-song sync or
   prescribed montage cadence. It pairs only with `audio_strategy: licensed_music` and no
   `montage_audio`: when the creator keeps any clip sound audible (a spoken line, a name, a
   cheer, the original audio), omit editorial_plan even if they also ask you to suggest a song,

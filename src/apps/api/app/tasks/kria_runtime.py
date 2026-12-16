@@ -5321,14 +5321,12 @@ def _clip_order_card_block(
             .order_by(CreationThreadEvent.sequence)
         ).all()
         events = [(role, payload) for role, payload in rows]
-        assignments = [row for row in (item.clip_assignments or []) if isinstance(row, dict)]
-        attachment = list(
-            dict.fromkeys(
-                row["media_id"]
-                for row in assignments
-                if isinstance(row.get("media_id"), str) and row["media_id"]
-            )
-        )
+        from app.services.story_parts import load_ledger_base_sync  # noqa: PLC0415
+
+        # STORY_PARTS_ORDER_ENABLED: the card starts from the story-parts order, Visuals in it.
+        base = load_ledger_base_sync(db, item)
+        assignments = [row for row in base.rows if isinstance(row, dict)]
+        attachment = list(base.ids)
         # This turn's rows fold with the thread's (a reset row takes the older entries back).
         state = ledger.current_clip_order(
             attachment_ids=attachment,
@@ -5347,8 +5345,10 @@ def _clip_order_card_block(
                 (), (strategy or {}).get("resolved_clip_intents") if strategy else None
             ),
             stated=card_mod.stated_ids(strategy),
-            only=card_mod.played_ids(strategy),
+            only=card_mod.card_ids(strategy, state.order),
             editable=editable,
+            parts=base.labels,
+            story=base.story,
         )
     except Exception:  # noqa: BLE001 - the card must never break a turn
         log.warning("kria_clip_order_card_failed", thread_id=str(thread.id), exc_info=True)

@@ -117,6 +117,21 @@ def played_ids(strategy: Mapping[str, Any] | None) -> frozenset[str] | None:
     return ids or None
 
 
+def card_ids(strategy: Mapping[str, Any] | None, order: Sequence[str]) -> frozenset[str] | None:
+    """The items of ``order`` the strip lists for this draft (``build_card``'s ``only``).
+
+    ``played_ids``, and with story parts the ledger also holds the item's Visuals
+    (``story_parts.ledger_base``): only a montage without a recorded voiceover plays them
+    (``planner._held_visual_pool``), so any other draft lists its clips alone."""
+    played = played_ids(strategy)
+    if not isinstance(strategy, Mapping) or (
+        strategy.get("edit_format") == "montage" and strategy.get("audio_strategy") != "voiceover"
+    ):
+        return played
+    clips = frozenset(media_id for media_id in order if not media_id.startswith("asset-"))
+    return clips if played is None else played & clips
+
+
 # ── reading the thread ─────────────────────────────────────────────────────────────────────────
 
 
@@ -143,8 +158,12 @@ def card_order(card: Mapping[str, Any] | None) -> list[str]:
 
 
 def _card_groups(card: Mapping[str, Any] | None) -> dict[str, str]:
+    """The creator's group words a card carried. A part's name (``part``) is the server's, never
+    the creator's words, so it is not read back as one."""
     return {
-        str(c["media_id"]): str(c["group"]) for c in (card or {}).get("cards", ()) if c.get("group")
+        str(c["media_id"]): str(c["group"])
+        for c in (card or {}).get("cards", ())
+        if c.get("group") and c.get("group") != c.get("part")
     }
 
 
@@ -264,6 +283,8 @@ def build_card(
     confirm: bool | None = None,
     editable: bool = True,
     rebased: bool = False,
+    parts: Mapping[str, str] | None = None,
+    story: bool = False,
 ) -> dict[str, Any]:
     """The card for ``state`` (the order as it stands now), against what the creator last saw.
 
@@ -272,7 +293,10 @@ def build_card(
     ``editable`` is False once a video exists (the timeline is the order, so a card cannot drag
     it). ``only`` limits the strip to the clips the edit plays. ``groups`` is the creator's own
     words for a clip's group; groups the previous card carried are kept, so a drag never loses a
-    name.
+    name. ``parts`` names the story part each item belongs to (``story_parts.part_labels``): the
+    card's ``part``, and its ``group`` where the creator gave none. ``story``: the order nobody
+    moved is the story-parts order (``story_parts.LedgerBase.story``), so a place nobody chose
+    reads as the AI's, not as the upload order.
     """
     previous = last_card(events)
     order = [m for m in state.order if only is None or m in only]
@@ -293,7 +317,9 @@ def build_card(
             return moved_by
         if media_id in stated:
             return ledger.CREATOR_TEXT
-        return carried_source.get(media_id, moved_by)
+        if media_id in carried_source:
+            return carried_source[media_id]
+        return ledger.AI_STORY if story else moved_by
 
     sources = {media_id: source_of(media_id) for media_id in order}
     rows = [row for row in assignments if isinstance(row, Mapping)]
@@ -312,9 +338,10 @@ def build_card(
             "position": position,
             "label": labels.get(media_id) or f"Clip {position}",
             "kind": kind_of.get(media_id, "video"),
-            "group": words.get(media_id),
+            "group": words.get(media_id) or (parts or {}).get(media_id),
             "source": sources[media_id],
             "moved": media_id in moved,
+            **({"part": (parts or {})[media_id]} if media_id in (parts or {}) else {}),
         }
         for position, media_id in enumerate(order, start=1)
     ]
@@ -334,7 +361,7 @@ def build_card(
         **({"rebased": True} if rebased else {}),
         # KRIA_STORY_SEQUENCER_ENABLED: the story sequencer chose some of these places (their
         # cards read `ai_story`). Absent otherwise, so every other card is byte-identical.
-        **({"story": True} if state.story_ids.intersection(order) else {}),
+        **({"story": True} if story or state.story_ids.intersection(order) else {}),
     }
 
 

@@ -7721,6 +7721,7 @@ def unified_visual(row: Any) -> Any:
     """
     from app.pipeline.unified_montage import UnifiedClip  # noqa: PLC0415
     from app.services.clip_facts import visual_capture_time  # noqa: PLC0415
+    from app.services.story_parts import visual_place  # noqa: PLC0415
 
     kind = "image" if row.kind == "image" else "video"
     if kind == "video" and not (row.duration_s and row.duration_s > 0):
@@ -7732,6 +7733,7 @@ def unified_visual(row: Any) -> Any:
         duration_s=float(row.duration_s or 0.0),
         analysis=dict(row.analysis or {}),
         capture_time=visual_capture_time(getattr(row, "capture", None)),
+        place=visual_place(getattr(row, "capture", None)),
         lane="asset",
         kind=kind,
         manifest_id=f"asset-{row.id}",
@@ -7790,6 +7792,8 @@ def _plan_phone_user_song_montage(
     plan_authority: bool = False,
     freeze_frames: bool = False,
     requirements: Sequence[Any] | None = None,
+    story_default: bool = False,
+    carried_order: Sequence[str] = (),
 ) -> Any:
     """Plan the creator-song montage, with the song's lyrics as captions when asked (KRI-569).
 
@@ -7815,6 +7819,8 @@ def _plan_phone_user_song_montage(
         output_orientation_reason=output_orientation_reason,
         freeze_frames=freeze_frames,
         requirements=requirements,
+        story_default=story_default,
+        carried_order=carried_order,
     )
     if not settings.song_captions_enabled:
         return plan
@@ -7984,6 +7990,8 @@ def _plan_phone_user_song_core(
     output_orientation_reason: str | None = None,
     freeze_frames: bool = False,
     requirements: Sequence[Any] | None = None,
+    story_default: bool = False,
+    carried_order: Sequence[str] = (),
 ) -> tuple[Any, Any]:
     """Plan a phone montage around the creator's own song (KRI-374).
 
@@ -8045,6 +8053,8 @@ def _plan_phone_user_song_core(
             song_generation=generation,
             output_orientation=output_orientation,
             output_orientation_reason=output_orientation_reason,
+            story_default=story_default,
+            carried_order=carried_order,
         )
 
     if sync == "background":
@@ -8351,6 +8361,7 @@ def _unified_montage_clips(
         capture_time_from_facts,
         facts_for_prompt,
     )
+    from app.services.story_parts import place_of  # noqa: PLC0415
 
     clips: list[UnifiedClip] = []
     for path, entry in zip(clip_paths, entries, strict=True):
@@ -8369,6 +8380,7 @@ def _unified_montage_clips(
                 analysis=entry.get("analysis") or {},
                 facts=tuple(facts),
                 capture_time=capture_time_from_facts(facts),
+                place=place_of(facts),
             )
         )
     return clips
@@ -8385,11 +8397,13 @@ def _plan_phone_unified_montage(
     approved_length_plan: Mapping[str, Any] | None,
     contract: Any,
     assignments: Sequence[Mapping[str, Any]] = (),
+    carried_order: Sequence[str] = (),
 ) -> Any:
     """The phone montage plan of a job with no creator song (KRI-190).
 
     ``assignments`` are the item's clip rows in the app's order: "clip 2" in the creator's
-    words is the second (Leverkusen M2 run 3).
+    words is the second (Leverkusen M2 run 3). ``carried_order`` is the order the approved
+    snapshot's clip-order ledger carries (``clips`` already arrive in it).
 
     Deterministic: no model call, no storage, no write. The pre-approval check (KRI-775)
     runs this same plan on the brief, strategy and media snapshot approval pins, so a draft
@@ -8440,6 +8454,22 @@ def _plan_phone_unified_montage(
         # the freeze); otherwise the text stays straight and the receipt says so.
         text_bend=text_bend_planned_for(client_protocol),
         clip_numbers=app_clip_numbers(assignments),
+        story_default=story_default_for(contract, carried_order),
+        carried_order=carried_order,
+    )
+
+
+def story_default_for(contract: Any, carried_order: Sequence[str]) -> bool:
+    """May the montage order what nobody ordered by story parts? Only with the switch on and
+    nothing outside the plan fixing the order: no order the ledger carries (the creator's drag,
+    message or edit, or the AI's story order) and none the render contract pins and the phone
+    verifier would hold the render to (KRI-503)."""
+    from app.services.story_parts import story_parts_order_on  # noqa: PLC0415
+
+    return bool(
+        story_parts_order_on()
+        and not carried_order
+        and not (contract is not None and getattr(contract, "order_required", False))
     )
 
 
@@ -8662,6 +8692,12 @@ def _run_phone_unified_montage_job(
                 capability="stillImages" if visual.kind == "image" else "visualVideos",
             )
 
+    from app.services.clip_order_ledger import snapshot_order  # noqa: PLC0415
+
+    binding = snapshot.get("creator_brief_binding")
+    carried_order = snapshot_order(
+        binding.get("media_snapshot") if isinstance(binding, Mapping) else None
+    )
     with pipeline_trace_for(job_id):
         entries = [dict(by_assignment_path.get(path) or {}) for path in clip_paths]
         if facts_on and view.wants_per_clip_text:
@@ -8718,6 +8754,8 @@ def _run_phone_unified_montage_job(
                     )
                 ),
                 requirements=brief.live() if brief is not None else None,
+                story_default=story_default_for(contract, carried_order),
+                carried_order=carried_order,
             )
         else:
             if plan_authority:
@@ -8734,6 +8772,7 @@ def _run_phone_unified_montage_job(
                 approved_length_plan=approved_length_plan,
                 contract=contract,
                 assignments=assignments,
+                carried_order=carried_order,
             )
     # Complete the initial text lane before the canonical generation is pinned.
     # This uses the request already bound to this job, never a newer thread message.

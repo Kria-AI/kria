@@ -97,6 +97,7 @@ def _raw(**update) -> str:
 
 
 _UNSET = object()
+PHOTO = CreatorMediaRef(media_id="asset-photo-11111111-1111-1111-1111-111111111111", kind="image")
 MUSIC_LED = {"montage_audio": _UNSET, "audio_strategy": "licensed_music"}
 
 
@@ -134,6 +135,20 @@ def test_m1_reply_drops_the_plan_and_keeps_the_kept_lines_and_the_rest() -> None
     assert not any(media_id in logged for media_id in ALL)
 
 
+def test_a_plan_with_a_visuals_photo_is_kept() -> None:
+    """Prod thread b44103a6: a Visuals photo is a beat like a clip, not a reason to drop the
+    story order of a mixed trip."""
+    plan = _plan([*ALL, PHOTO.media_id])
+    strategy, dropped = _parse(
+        _raw(**MUSIC_LED, media_scope=_UNSET, selected_media_ids=[], editorial_plan=plan),
+        _input(media=[*_input().capability_manifest.media, PHOTO]),
+    )
+
+    assert dropped == []
+    assert strategy.editorial_plan is not None
+    assert strategy.editorial_plan.model_dump(mode="json") == plan
+
+
 @pytest.mark.parametrize(
     ("update", "agent_input", "reason"),
     [
@@ -142,21 +157,19 @@ def test_m1_reply_drops_the_plan_and_keeps_the_kept_lines_and_the_rest() -> None
         ({"audio_strategy": "original_audio", "montage_audio": _UNSET}, None, "audio_strategy"),
         ({**MUSIC_LED, "edit_format": "day_vlog"}, None, "edit_format"),
         (MUSIC_LED, _input(has_voiceover=True), "voiceover"),
+        # Every clip and Visual is in scope: a plan that leaves the photo out does not cover it.
         (
-            MUSIC_LED,
-            _input(
-                media=[
-                    *_input().capability_manifest.media,
-                    CreatorMediaRef(
-                        media_id="asset-photo-11111111-1111-1111-1111-111111111111",
-                        kind="image",
-                    ),
-                ]
-            ),
-            "non_video_media",
+            {
+                **MUSIC_LED,
+                "media_scope": _UNSET,
+                "selected_media_ids": [],
+                "editorial_plan": _plan(ALL),
+            },
+            _input(media=[*_input().capability_manifest.media, PHOTO]),
+            "coverage",
         ),
     ],
-    ids=["original_audio", "day_vlog", "recorded_voiceover", "photo_in_manifest"],
+    ids=["original_audio", "day_vlog", "recorded_voiceover", "photo_left_out"],
 )
 def test_a_plan_the_edit_cannot_run_is_dropped_not_refused(update, agent_input, reason) -> None:
     strategy, dropped = _parse(_raw(**update), agent_input)

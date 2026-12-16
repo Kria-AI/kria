@@ -1717,6 +1717,49 @@ closer" to the end. No device render of a story-ordered draft has been inspected
 failure-mode list is its docstring; it runs the real contract, readiness and
 `preflight_montage_plan`, with hand-written rankings).
 
+## An order nobody stated plays the story parts (`STORY_PARTS_ORDER_ENABLED`, KRI-1816)
+
+Prod thread b44103a6: a day trip's photos and videos played in upload order with the photos
+spread evenly. `services/story_parts.py` is the one rule for the order nobody chose.
+
+**Segmentation** (`segment_story_parts`, pure). Dated items sort by capture time (upload order on
+a tie) and start a new part after a gap over `SPLIT_GAP` (2 h, strictly over) or where the
+geocoded place changes; a place change between two placed items is cut at the largest gap
+between them, so an unplaced item goes with the side it was filmed closer to. Undated items join
+the part whose themes (clip-record setting, else subject) share the most words, else the last
+part. Fewer than two dated items: one `attachment` part, nothing reordered. Naive capture times
+read as undated; repeated ids count once.
+
+**Where it applies.** `plan_unified_montage(story_default=...)` orders by `story_parts` only when
+the brief has no order ask (live or let go of, `BriefView.order_said`), no hand reorder, seed or
+ordering answer, and `generative_build.story_default_for` finds no carried ledger order and no
+contract that requires an order (KRI-503). The clips and dated Visuals play part by part; undated
+Visuals are spread as before; a described sequence seats on top; spoken roles may still move a
+clip; an approved editorial plan wins. The song montage reads the same gate. Off, or with fewer
+than two dated items, the plan is byte-identical.
+
+**The card and the ledger.** `story_parts.ledger_base` is what the ledger replays over (its
+`attachment_ids`) in the planner (`_turn_clip_order`), the drag turn and the approve-time rebind
+(`kria/runtime.py`) and the turn worker's card (`_clip_order_card_block`): the same order over the
+clip assignments and the item's Visuals, read with the same facts the montage reads (clip facts
+only with the clip-facts gate; a Visual's own capture). Each card carries its part's name as
+`part`, and as `group` where the creator gave no words (`_card_groups` never reads a part name back
+as the creator's). `card_ids` lists Visuals only for a montage without a recorded voiceover.
+Editor slots name a Visual by its bare id; `story_parts.base_id` maps them to `asset-` ids so a
+rendered order keeps its photos. A drag that moves a photo is carried in the snapshot's
+`clip_order_ids`, and the montage seats a carried Visual where that order puts it
+(`unified_montage._carried_visuals`).
+
+**Editorial plans with photos.** The Main Creator no longer drops an editorial plan because a
+Visual is attached; a photo is a beat. The render contract and the montage bind beats by manifest
+id (`asset-` for a Visual); a photo placed on top is a card over the video, not a cut
+(`editorial_order(drop=...)`).
+
+**Replay.** `make kria-replay FIXTURE=fenerbahce-lask-trip` (CI:
+`tests/kria/test_fenerbahce_lask_trip_replay.py`): parts, montage order, card totals (16 over
+everything, 14 over the draft's selection, same order as the montage), nothing pinned, the switch
+off reproducing the recorded prod plan, and the creator's order winning.
+
 ## Overlay generation on the thread (`overlay_set` events, KRI-1646)
 
 Generated overlays are asked for, answered and made in the chat, and a relaunch resumes with no second

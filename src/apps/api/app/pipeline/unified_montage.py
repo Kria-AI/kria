@@ -160,6 +160,7 @@ from app.services.spoken_roles import (
     window_holds,
     window_inside,
 )
+from app.services.story_parts import MediaRecord, StoryPart, scatter, story_order, theme_of
 from app.text_fold import loose_words
 
 FPS = 30
@@ -233,6 +234,8 @@ class UnifiedClip:
     capture_time: datetime | None = None
     lane: str = "clip"
     kind: str = "video"
+    # Where it was filmed (``ClipPlace.label``), for story parts. None without a geocoded place.
+    place: str | None = None
     # The creator manifest's id (``asset-<uuid>`` for a Visual), which brief
     # scopes and resolved clip intents use. None means ``media_id``.
     manifest_id: str | None = None
@@ -264,6 +267,9 @@ class BriefView:
     # it waived the check, not the wish: the montage still plays by filming time where the
     # footage is dated, and nothing claims or verifies it (see ``plan_unified_montage``).
     kept_filming_order: bool = False
+    # The brief has an order ask, live or let go of: the creator said something about the
+    # order, so no story-parts default replaces it (``plan_unified_montage``).
+    order_said: bool = False
     # KRI-585: an order requirement says "the order I added them", so what the clips
     # say never moves one (filming-time keys set ``order_by_capture`` instead).
     order_basis_stated: bool = False
@@ -493,6 +499,7 @@ def brief_view(brief: Any, *, after_opening_texts: tuple[Any, ...] = ()) -> Brie
         wants_order=wants_order,
         order_by_capture=order_capture,
         kept_filming_order=not wants_order and _dropped_filming_order(brief),
+        order_said=any(req.kind == "order" for req in brief.requirements),
         order_basis_stated=basis_stated,
         random_order_seed=None if order_capture else random_seed,
         per_clip_text_is_time=wants_time,
@@ -682,6 +689,8 @@ class UnifiedMontagePlan:
     endpoint_places: dict[str, Any] = field(default_factory=dict)
     # The Visuals-pool ids among ``clip_ids`` (KRI-217), in plan order.
     visual_ids: list[str] = field(default_factory=list)
+    # The parts the order followed (``ordering_basis == "story_parts"``), else empty.
+    story_parts: list[StoryPart] = field(default_factory=list)
     # Explicit photo placement is recorded separately from ``visual_ids`` because overlay
     # images never become primary-track cuts. Pins are private worker inputs that bind the
     # exact bytes after the real recipe clock exists.
@@ -925,6 +934,16 @@ class UnifiedMontagePlan:
             "short_label_clip_ids": list(self.short_label_clip_ids),
             "ordering_basis": self.ordering_basis,
             "ordering_fallback_clip_ids": list(self.ordering_fallback_clip_ids),
+            **(
+                {
+                    "story_parts": [
+                        part.model_dump(mode="json", exclude={"creator_label"})
+                        for part in self.story_parts
+                    ]
+                }
+                if self.story_parts
+                else {}
+            ),
             "route": dict(self.route),
             "endpoint_places": dict(self.endpoint_places),
             **visuals,
@@ -1959,21 +1978,42 @@ def _ordering_choice(strategy: Mapping[str, Any], enabled: bool) -> str | None:
 
 
 def _scatter(clips: Sequence[UnifiedClip], visuals: Sequence[UnifiedClip]) -> list[UnifiedClip]:
-    """Spread ``visuals`` evenly between ``clips``; the first cut stays a clip.
+    """Spread ``visuals`` evenly between ``clips``; the first cut stays a clip (``scatter``)."""
+    return scatter(clips, visuals)
 
-    Visual ``j`` of ``m`` goes after ``round((j + 1) * n / (m + 1))`` of the
-    ``n`` clips (at least one), so 6 clips and 2 photos read C C P C C P C C.
-    """
-    n, m = len(clips), len(visuals)
-    after = [max(1, int(math.floor((j + 1) * n / (m + 1) + 0.5))) for j in range(m)]
-    merged: list[UnifiedClip] = []
-    pending = list(zip(after, visuals, strict=True))
-    for index, clip in enumerate(clips, start=1):
-        merged.append(clip)
-        while pending and pending[0][0] <= index:
-            merged.append(pending.pop(0)[1])
-    merged.extend(visual for _slot, visual in pending)
-    return merged
+
+def _story_record(clip: UnifiedClip) -> MediaRecord:
+    return MediaRecord(
+        media_id=clip.ref_id,
+        kind="image" if clip.kind == "image" else "video",
+        capture_time=clip.capture_time,
+        place=clip.place,
+        theme=theme_of(clip.analysis),
+    )
+
+
+def _carried_visuals(
+    ordered: Sequence[UnifiedClip], visuals: Sequence[UnifiedClip], carried: Sequence[str]
+) -> tuple[list[UnifiedClip], list[UnifiedClip]]:
+    """``ordered`` with the Visuals the creator's carried order places seated where it places
+    them, and the Visuals it does not name (to be spread as before).
+
+    The clip-order card lists Visuals beside the clips (story parts), so a drag can move one:
+    it plays after the clip the carried order puts before it (first when nothing is). The clips
+    keep the order the plan gave them."""
+    rank = {media_id: index for index, media_id in enumerate(carried)}
+    placed = [visual for visual in visuals if visual.ref_id in rank]
+    if not placed:
+        return list(ordered), list(visuals)
+    merged = list(ordered)
+    for visual in sorted(placed, key=lambda v: rank[v.ref_id]):
+        before = [
+            i
+            for i, item in enumerate(merged)
+            if item.ref_id in rank and rank[item.ref_id] < rank[visual.ref_id]
+        ]
+        merged.insert(before[-1] + 1 if before else 0, visual)
+    return merged, [visual for visual in visuals if visual.ref_id not in rank]
 
 
 # ── background song (KRI-374) ────────────────────────────────────────────────
@@ -2079,6 +2119,8 @@ def plan_unified_montage(
     clip_speed: bool = False,
     text_bend: bool = False,
     clip_numbers: Sequence[str] = (),
+    story_default: bool = False,
+    carried_order: Sequence[str] = (),
 ) -> UnifiedMontagePlan:
     """Build the guided fast-montage plan for ``clips`` (attachment order).
 
@@ -2145,6 +2187,17 @@ def plan_unified_montage(
     KRI-1030: the opening title is never drawn on top of the first clip's own label with the
     same creator words (a re-draft's ``opening_title`` beside the brief's "title on the palm
     trees"); the clip's label stays, where the creator put it, and covers the opening.
+
+    ``story_default`` (``STORY_PARTS_ORDER_ENABLED``, prod thread b44103a6) says nothing outside
+    this plan fixed the order: no order the creator's clip-order ledger carries, no order the
+    render contract pins. Then, where the brief asks nothing about the order either (no order
+    ask, hand reorder, seed or ordering answer), the clips and the dated Visuals play part by
+    part in filming time (``story_parts.story_order``) and only undated Visuals are spread;
+    ``ordering_basis`` is ``story_parts`` and ``story_parts`` records the parts. Fewer than two
+    dated items, or off, the order is byte-identical.
+
+    ``carried_order`` is the order the ledger carries (``clip_order_ledger.snapshot_order``):
+    ``clips`` already arrive in it, and a Visual it names plays where it puts it.
     """
     view = view or BriefView()
     if view.kept_filming_order and not view.order_by_capture and not creator_order:
@@ -2226,9 +2279,18 @@ def plan_unified_montage(
         # Fewer than two dated items: nothing to sort, so the Visuals spread as before.
         timed_visuals = []
         ordered, basis, fallback_ids = _order(clips, view, creator_order)
+    choice = _ordering_choice(strategy, clip_intents_enabled)
+    story_parts: list[StoryPart] = []
+    if story_default and basis == "attachment" and not view.order_said and choice is None:
+        dated = [visual for visual in visuals if visual.capture_time is not None]
+        records = [_story_record(clip) for clip in clips]
+        story_parts = story_order(records, [_story_record(visual) for visual in dated]) or []
+        if story_parts:
+            by_ref = {item.ref_id: item for item in (*clips, *dated)}
+            ordered = [by_ref[media_id] for part in story_parts for media_id in part.media_ids]
+            basis, timed_visuals = "story_parts", dated
     timed_ids = {visual.media_id for visual in timed_visuals}
     spread_visuals = [visual for visual in visuals if visual.media_id not in timed_ids]
-    choice = _ordering_choice(strategy, clip_intents_enabled)
     if choice == "group_first":
         # The creator chose grouping over strict filming order (KRI-282). Blocks are
         # built from the chronological order above, so each block stays chronological.
@@ -2241,7 +2303,7 @@ def plan_unified_montage(
     seats = SpokenSeats()
     if (
         speech_order
-        and basis == "attachment"
+        and basis in ("attachment", "story_parts")
         and not view.order_by_capture
         and not view.order_basis_stated
         and choice is None
@@ -2261,21 +2323,27 @@ def plan_unified_montage(
         ordered = speech_ordered(ordered, seats.roles, key=lambda clip: clip.ref_id)
     if sequence:
         ordered = _apply_sequence(ordered, sequence)
+    if carried_order:
+        ordered, spread_visuals = _carried_visuals(ordered, spread_visuals, carried_order)
     ordered = _scatter(ordered, spread_visuals)
     editorial = strategy.get("editorial_plan")
     if editorial is not None:
         from app.services.editorial_plan import editorial_order
 
-        existing = [clip.media_id for clip in ordered]
+        # Beats name a Visual by its manifest id (``asset-<uuid>``); a photo shown on top is a
+        # card over the video, not one of its cuts.
+        existing = [clip.ref_id for clip in ordered]
         ids = editorial_order(
             editorial,
             existing,
             required_order=existing if view.order_by_capture or creator_order else (),
             sequence=sequence,
+            drop=[visual.ref_id for visual in photo_overlays],
         )
-        by_id = {clip.media_id: clip for clip in ordered}
+        by_id = {clip.ref_id: clip for clip in ordered}
         ordered = [by_id[media_id] for media_id in ids]
         basis = "approved_editorial_plan"
+        story_parts = []
 
     if view.order_by_capture:
         # Visuals that did not join the chronology keep their spread slot, and the
@@ -3157,6 +3225,7 @@ def plan_unified_montage(
         short_label_clip_ids=short,
         ordering_basis=basis,
         ordering_fallback_clip_ids=fallback_ids,
+        story_parts=story_parts,
         duration_s=total_s,
         brief_version=view.version,
         wants_per_clip_text=labels_requested,

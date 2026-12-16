@@ -502,6 +502,7 @@ def preflight_montage_plan(
             approved_length_plan=envelope,
             contract=contract,
             assignments=rows,
+            carried_order=ledger_order,
         )
     return plan, aliases
 

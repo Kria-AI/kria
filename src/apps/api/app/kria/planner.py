@@ -7794,12 +7794,16 @@ async def _turn_clip_order(
     added, and after a render the editor timeline (which already holds every drag and manual
     edit). Never raises: a turn that cannot read the order plans without it."""
     try:
+        from app.services.story_parts import base_id, load_ledger_base  # noqa: PLC0415
+
+        # STORY_PARTS_ORDER_ENABLED: what nobody moved is the story-parts order, Visuals in it.
+        base = await load_ledger_base(db, item)
         assignments = [
             row
-            for row in (item.clip_assignments or [])
-            if isinstance(row, dict) and isinstance(row.get("media_id"), str) and row["media_id"]
+            for row in base.rows
+            if isinstance(row, Mapping) and isinstance(row.get("media_id"), str) and row["media_id"]
         ]
-        attachment = tuple(dict.fromkeys(row["media_id"] for row in assignments))
+        attachment = base.ids
         rows = (
             await db.execute(
                 select(CreationThreadEvent.role, CreationThreadEvent.payload)
@@ -7827,7 +7831,7 @@ async def _turn_clip_order(
             _editor_target_miss.reset(miss_token)
         if target is not None:
             shown = clip_order_ledger.first_appearance(
-                slot.get("media_id")
+                base_id(slot.get("media_id"), attachment)
                 for slot in target.snapshot.get("slots") or []
                 if isinstance(slot, dict) and not slot.get("removed")
             )
@@ -7876,6 +7880,8 @@ async def _turn_clip_order(
             confirmed_ids=(
                 tuple(clip_order_card.card_order(card)) if card and card.get("confirmed") else ()
             ),
+            rows=tuple(assignments),
+            parts=base.labels,
         )
     except Exception:  # noqa: BLE001 - the ledger must never break a turn
         log.warning("kria_clip_order_state_failed", thread_id=str(thread_id), exc_info=True)

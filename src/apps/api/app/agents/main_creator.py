@@ -2700,9 +2700,11 @@ def _editorial_plan_misfit(
 ) -> list[str]:
     """KRI-806: why `strategy.editorial_plan` cannot run (empty = it can).
 
-    Only a music-led phone montage of video clips orders footage by the plan, and the
-    plan must bind exactly the clips the edit uses: the creator's selection (after media
-    normalisation), else every clip -- the set the worker checks it against again.
+    Only a music-led phone montage orders footage by the plan, and the plan must bind exactly
+    the media the edit uses: the creator's selection (after media normalisation), else every
+    clip and Visual -- the set the worker checks it against again. A Visuals photo is a beat
+    like a clip (prod thread b44103a6: dropping the plan whenever a photo was attached threw
+    away the story order of a mixed trip).
     """
 
     from app.services.editorial_plan import editorial_order
@@ -2714,7 +2716,6 @@ def _editorial_plan_misfit(
             ("edit_format", strategy.edit_format != "montage"),
             ("phone_montage_unavailable", montage is None or not montage.available),
             ("voiceover", manifest.has_voiceover),
-            ("non_video_media", any(media.kind != "video" for media in manifest.media)),
             ("audio_strategy", strategy.audio_strategy != "licensed_music"),
             ("montage_cadence", strategy.montage_cadence is not None),
             ("montage_audio", strategy.montage_audio is not None),

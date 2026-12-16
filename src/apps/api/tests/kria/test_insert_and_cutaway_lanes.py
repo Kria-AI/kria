@@ -114,11 +114,13 @@ TAIL_OPEN_INSERT = "exists only as `insert_clips`"
 # KRI-1651: removing the new six-line per-photo/overlay duration paragraph restores all four
 # previous digests; the insert/cutaway lane gates are unchanged.
 # Removing the new story and event guidance reproduces the previous prompt digest(s).
+# Story parts (prod thread b44103a6): the editorial-plan guidance takes photos as beats: all four
+# re-pinned (before: cf16e3da… / 25cb4850… / 8b1125af… / d8565c29…).
 MAIN_PROMPT_SHA = {
-    "neither": "cf16e3da93216143f153393788767e639007b21aacb664d3be5e2ef9ad6c7895",
-    (True, True): "25cb4850e4c330e4b4308779572524f46921bb7cdb9fa444d911c31363668d13",
-    (True, False): "8b1125af3b52e40a46a5d7215a1d18d48222e8acfdc7e6d86a2ee1e6efe2c20c",
-    (False, True): "d8565c2993abfe83d1a1daa73d59600ffe19e99e1296ed198a089a06ad9f45bf",
+    "neither": "73f5dbfe5670d478db2b887c7558f58cf58e6e4b8f8e8d26c14952e1e89f7830",
+    (True, True): "6c0a3e64fb0c067e59e2ff309da21b6c0c10207c56526d0dd8ca9cde494819d4",
+    (True, False): "bf37c9a8c7d76be0dc6d665212a92ca1b9ae43ae5749f17c09161dfcf236ac21",
+    (False, True): "2dd3146b0282d9b09db196636ce1571317d4af653a80d255372efa1f50cd7902",
 }
 MAIN_NOTE_SHA = {
     ask_refusals.CAPABILITY_MENTION: (

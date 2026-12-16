@@ -1,6 +1,6 @@
 """Shared approval/worker rules for a grounded editorial sequence."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from app.schemas.editorial_plan import EditorialPlan
 from app.services.clip_order_sequence import SequenceRow, apply_sequence
@@ -12,9 +12,12 @@ def editorial_order(
     *,
     required_order: Sequence[str] = (),
     sequence: Sequence[SequenceRow] = (),
+    drop: Collection[str] = (),
 ) -> list[str]:
+    """The plan's beat order over ``available_ids``. ``drop`` are ids the plan may name that are
+    not cuts of this edit (a photo the creator placed on top is a card over the video)."""
     typed = plan if isinstance(plan, EditorialPlan) else EditorialPlan.model_validate(plan)
-    ids = [media_id for beat in typed.beats for media_id in beat.media_ids]
+    ids = [media_id for beat in typed.beats for media_id in beat.media_ids if media_id not in drop]
     if set(ids) != set(available_ids):
         raise ValueError("editorial plan must cover exactly the selected footage")
     if required_order and ids != list(required_order):
