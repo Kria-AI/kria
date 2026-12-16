@@ -39,7 +39,7 @@ the same 14 in the same order; the card over everything lists all 16.
 
 Prod also wrote 8 sourced rows (design B1) from 10 cited match facts and laid them over the whole
 video: goal lines over the Salzburg market photos and the Linz streets before kickoff. The fixture
-keeps those facts (public sources) and rows as `recorded.research`. Checks 8 to 13 run the real
+keeps those facts (public sources) and rows as `recorded.research`. Checks 8 to 14 run the real
 pre-approval research step (`research_preview.prepare`) over the worker's plan, with the search
 replaying those facts and a stub writer. With the story parts, the writer is offered only the
 three windows over the stadium and the next evening's photo; the market and the city walk stay

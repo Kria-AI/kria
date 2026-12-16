@@ -27,6 +27,7 @@ CHECKS = (
     "hook_names_the_occasion",
     "writer_cannot_reach_pre_match",
     "layers_told_the_parts",
+    "legacy_windows_follow_the_parts",
     "nothing_narrows_without_a_split",
     "checker_rejects_prod_rows",
 )

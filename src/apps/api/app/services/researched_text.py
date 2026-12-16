@@ -924,9 +924,9 @@ class ResearchReviewAgent(Agent[ResearchReviewInput, ResearchReviewOutput]):
                 else ""
             )
             + (
-                "Slots, windows and the hook carry part, the part of the day they play over: "
-                "reject a play, score or result over a part whose topic_relevant is false. "
-                if _parted(input.context.snapshot)
+                "Windows and the hook carry part, the part of the day they play over: reject a "
+                "play, score or result over a part whose topic_relevant is false. "
+                if input.designed is not None and _parted(input.context.snapshot)
                 else ""
             )
             + "Return ONE JSON OBJECT for the ENTIRE revision, "
@@ -2180,18 +2180,6 @@ def designed_operations(
             raise ResearchUnavailable(
                 f"The hook title is longer than {hook_window['max_characters']} characters"
             )
-        hook_part = _hook_part(snapshot, hook_window).get("part")
-        if (
-            hook_part
-            and not hook_part["topic_relevant"]
-            and _SCORE_IN_COPY.search(written.hook.text)
-        ):
-            # KRI-1816: the opening plays a part from before the topic (the city before the
-            # match); a score there gives the ending away over footage it is not about.
-            raise ResearchUnavailable(
-                "The hook plays over footage from before the topic: name the occasion and keep "
-                "the score for the lines"
-            )
         additions.append(place(written.hook.text, hook_window, hook_facts, "hook"))
     budget = design_row_budget(hook_window)
     rows_written = sum(2 if caption.heading else 1 for caption in written.captions)
@@ -2424,6 +2412,12 @@ def run_researched_revision(
                         f"Design {text_design} needs one line on every clip; no line for "
                         + ", ".join(uncovered)
                     )
+                if not final and _hook_gives_score_early(result, snapshot):
+                    # Asked once; a second such hook still renders, as it did before the parts.
+                    raise ResearchUnavailable(
+                        "The hook plays over footage from before the topic: name the occasion "
+                        "and keep the score for the lines"
+                    )
                 review_input = ResearchReviewInput(context=copy_input, designed=result)
             review = ResearchReviewAgent(default_client()).run(review_input, ctx=research_ctx)
             if not review.approved:
@@ -2463,6 +2457,19 @@ def run_researched_revision(
         unmet_requests=[
             {"request": "research", "reason": reason} for reason in result.unmet_requests
         ],
+    )
+
+
+def _hook_gives_score_early(written: DesignedCopyOutput, snapshot: dict) -> bool:
+    """A score in a hook over a part from before the topic (KRI-1816: the city before the
+    match), which gives the ending away over footage it is not about."""
+    hook = _hook_part(snapshot, design_opening(snapshot)[0])
+    part = (hook or {}).get("part")
+    return bool(
+        written.hook
+        and part
+        and not part["topic_relevant"]
+        and _SCORE_IN_COPY.search(written.hook.text)
     )
 
 

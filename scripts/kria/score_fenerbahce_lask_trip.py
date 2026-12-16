@@ -37,14 +37,16 @@ Checks (VERIFIED / NOT VERIFIED):
 
 Text follows the part (KRI-1816 PR 2). Prod also laid the researched match facts (8 sourced rows,
 design B1) evenly over the whole video: goal lines over the Salzburg market photos and the Linz
-streets before kickoff. Checks 8 to 13 run the REAL pre-approval research step
+streets before kickoff. Checks 8 to 14 run the REAL pre-approval research step
 (`research_preview.prepare` -> `creation_model_snapshot` -> `with_story_parts` ->
 `run_researched_revision` -> `designed_operations`) over the worker's plan, with the search
 replaying the 10 recorded facts, a stub writer and an approving reviewer. A stub proves the
 server's fence, not the model's obedience. Text designs and phone text styling are on, as the
-recorded rows (design B1) show they were for this job.
+recorded rows (design B1) show they were for this job. The preflight is stubbed with the
+worker's own plan (the real one declines offline at its route gate), and the render's
+`compose(candidate)` passing the plan's parts is not exercised here.
 
-Failure modes, written before the code:
+Failure modes, from the task's list:
 a. No parts (the switch off, one part, a topic no part shows or every part shows) still changes
    the windows, the prompts or the ops.
 b. A window that joins a Linz street clip to the first stadium photo is offered for a match line.
@@ -60,20 +62,26 @@ j. Nothing left to offer after the parts (all the match footage under the hook):
    text, instead of the windows as before.
 k. An approved row whose clips moved replays anyway (unchanged: the pinned replay checks each
    row's clips, `pinned_research_operations`).
+l. The legacy explanation path (no text design) still offers windows over the city.
+m. Research with zero facts, or text bars on the clips: unchanged (the search's own refusal; text
+   bars only add candidate windows, which the same filter reads). Not exercised here.
 
 8. facts_follow_the_parts (b, c, d, h): every line sits over the stadium or the next evening's
    photo (``MATCH_ITEMS``, from the answer key), every one of those clips carries a line, and the
    note counts no bare clip.
 9. hook_names_the_occasion (f): the hook is tagged with the market part, off the topic; a hook
    with the score is sent back once with the reason, and the corrected hook carries no score.
+   With no correction round left, such a hook still renders, as it did before the parts.
 10. writer_cannot_reach_pre_match (g): an answer for the five windows the guide had before the
     parts is refused ("no valid output window").
 11. layers_told_the_parts (i): the layers writer's slots carry their parts, on the topic exactly
     for ``MATCH_ITEMS``, and its prompt puts an unplaced layer over those slots.
-12. nothing_narrows_without_a_split (a, j): with ``STORY_PARTS_TEXT_ENABLED=false`` the writer is
+12. legacy_windows_follow_the_parts (l): with text designs off, every window offered to the
+    legacy explanation writer sits over ``MATCH_ITEMS``.
+13. nothing_narrows_without_a_split (a): with ``STORY_PARTS_TEXT_ENABLED=false`` the writer is
     offered the windows over the whole video, untagged; one part, or a topic no part shows,
-    leaves the snapshot as it was.
-13. checker_rejects_prod_rows: negative control, the recorded prod rows fail check 8's test.
+    leaves the snapshot as it was. (j, nothing left to offer, is not exercised.)
+14. checker_rejects_prod_rows: negative control, the recorded prod rows fail check 8's test.
 
 Exits 1 unless every check is VERIFIED.
 """
@@ -601,7 +609,7 @@ def run() -> dict:
 
 
 def _text_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
-    """Checks 8 to 13: the researched text follows the story parts (KRI-1816 PR 2)."""
+    """Checks 8 to 14: the researched text follows the story parts (KRI-1816 PR 2)."""
     from app.kria import research_preview
     from app.kria.brief import CreativeBrief
     from app.services import researched_text
@@ -661,6 +669,16 @@ def _text_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
         why = "a hook with the score was not sent back with the reason"
     elif prepared.status != "ready" or hook is None or any(ch.isdigit() for ch in hook["text"]):
         why = f"the corrected hook is not the occasion: {hook}"
+    monkeypatch.setattr("app.config.settings.research_correction_round_enabled", False)
+    last_round = _prepare(
+        monkeypatch,
+        fixture,
+        plan,
+        _guide_writer([], hooks=(("LASK 2–2 Fenerbahçe", "fact-8"),)),
+    )
+    monkeypatch.setattr("app.config.settings.research_correction_round_enabled", True)
+    if why is None and last_round.status != "ready":
+        why = f"with no round left, a score hook fails the research: {last_round.reason}"
     checks.append(
         _check(
             "hook_names_the_occasion",
@@ -730,6 +748,33 @@ def _text_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
     ):
         why = "the layers prompt still puts an unplaced layer over the whole video"
     checks.append(_check("layers_told_the_parts", why, {"on_topic": sorted(on_topic)}))
+
+    monkeypatch.setattr("app.config.settings.informative_text_designs_enabled", False)
+    legacy_inputs: list = []
+
+    def legacy(_self: Any, copy_input: Any, ctx: Any = None) -> Any:
+        legacy_inputs.append(copy_input)
+        raise research_preview.ResearchNotFinished("stop once the legacy writer was asked")
+
+    with contextlib.suppress(research_preview.ResearchNotFinished):
+        _prepare(monkeypatch, fixture, plan, legacy)
+    monkeypatch.setattr("app.config.settings.informative_text_designs_enabled", True)
+    offered = legacy_inputs[0].snapshot["research_windows"] if legacy_inputs else []
+    items = {name(m) for row in offered for m in row["media_ids"]}
+    why = None
+    if not legacy_inputs or legacy_inputs[0].text_design is not None:
+        why = "the legacy explanation writer was not asked"
+    elif not offered:
+        why = "the legacy writer was offered no window"
+    elif items - MATCH_ITEMS:
+        why = f"a legacy window sits over the day before the match: {sorted(items - MATCH_ITEMS)}"
+    checks.append(
+        _check(
+            "legacy_windows_follow_the_parts",
+            why,
+            {"offered": _offered(legacy_inputs[0]) if legacy_inputs else []},
+        )
+    )
 
     monkeypatch.setattr("app.config.settings.story_parts_text_enabled", False)
     calls = []

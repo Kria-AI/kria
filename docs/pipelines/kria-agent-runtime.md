@@ -1779,7 +1779,8 @@ budget never joins two runs across one off it. Every reader of "every window" (t
 `max_captions`) reads the offered set, so the other parts stay bare without being counted. With
 nothing left to offer, the windows are those before the parts. The hook keeps the opening (the
 video's title); tagged off the topic, it is told to name the occasion, and a score in it is sent
-back once. The prompts drop "use early fan footage for setting" and add the part guidance only on
+back once (a second such hook still renders, as before). A design's reviewer is told to reject a
+play, score or result over a part off the topic; the layers reviewer is unchanged. The prompts drop "use early fan footage for setting" and add the part guidance only on
 a tagged snapshot; untagged, every research prompt is byte-identical. Slots handed to the layers
 writer carry their part, and its default window is the slots on the topic.
 
