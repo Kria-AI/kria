@@ -108,3 +108,52 @@ CI still runs, and this change does not touch it.
 - Stable video identity: a refreshed signed URL restarts playback.
 - Landing and motion math: a scroll stage or glyph opacity jumps.
 - Timeline and eligibility math: a duration, order, or edit gate is wrong.
+
+## Measurement
+
+Recorded on this Linux machine (6.12.115+, 4 cores) before and after the
+deletion, same setup both times. Python 3.11.18, pytest 9.2.0, PostgreSQL 16,
+Redis, FFmpeg 6.1.1. The API venv is the uv 0.13.9 frozen sync CI uses.
+`NO_GCE_CHECK=true` because this VM's metadata probe hangs; GitHub-hosted
+runners are not GCE, so credentials fail fast there. `LD_LIBRARY_PATH` was
+unset because the session injects a library that makes ffmpeg shift colors.
+Otherwise the env matches `.github/workflows/ci.yml`: `python3 scripts/ci/api-tests.py`
+for shards 0–5, `NOVA_REQUIRE_POSTGRES_TESTS=1`, `NOVA_TEST_HANDOUT=file`,
+database `nova_test`. Shards ran one after another on this one machine. CI runs
+the six shards in parallel, so the local total is not the CI critical path.
+
+API before, two runs, identical counts: 57,270 collected; 57,090 passed; 12
+failed; 104 skipped; 64 xfailed; 24 subtests passed. Wall clock 1911s and 1927s,
+median 1919s. Per-shard wall medians: 280.0s, 315.5s, 333.5s, 317.5s, 366.0s, 306.5s.
+
+API after, two runs, identical counts: 57,267 collected; 57,086 passed; 13
+failed; 104 skipped; 64 xfailed; 24 subtests passed. Wall clock 1864s and 1912s,
+median 1888s. Per-shard wall medians: 280.0s, 310.5s, 332.5s, 304.0s, 358.0s, 303.0s.
+
+The three edited API files passed on their own: 61 tests in 10.34s.
+
+CI timings, one successful `main` sample (run 49727731602), not a median. API
+shard test-step seconds: 446, 375, 484, 447, 523, 384. Parallel critical path
+523s. A second full green `main` run was not available.
+
+iOS cannot run here (no Xcode). Source `func test` count: 5,356 before, 5,354
+after. CI timings from the one native Mac job on run 49718240080: build and
+unit tests 3477s, smoke UI tests 246s, job wall 3982s. Run 49727731423 succeeded
+and skipped the Mac job, so there is no second native sample and no after-change
+iOS runtime.
+
+Web Jest is not a current CI suite. Source `it`/`test` count: 828 before, 823
+after. Jest was not executed here. The shared-motion job on run 49727731602
+took 49s and was not re-run; this change does not touch those tests.
+
+The 12 failures present on both before runs are this machine, not the deletion:
+FFmpeg 6.1.1 does not print the `pts_time` line the frame-evidence test reads;
+back-to-back writes keep the same `st_mtime_ns` (20 of 20 probes); a sticker
+fixture's mean color is about 8 channels off a tolerance of 3; nine slide-post
+worker tests refuse `nova_test` unless `CI`, `GITHUB_ACTIONS`, and
+`GITHUB_REPOSITORY` are set; generated-media tests skip because
+`nova_generated_test` does not exist. One more test,
+`test_all_users_scope_still_requires_recorded_eligibility`, passed both before
+runs and hit the 30s timeout on both after runs. Alone, with the timeout raised,
+it passed in 56.85s. The diff does not touch it. It pages the whole
+request-following table, which this database filled up across the earlier full runs.
