@@ -501,7 +501,7 @@ final class CreationChatFixture: @unchecked Sendable {
     /// `planning` (the first turn stays planning), `card` (its card is up), `rendering` (its approved video is being made),
     /// `stale` (the first Steer finds the revision moved), `refused` (the Steer lands after the video started),
     /// `trash_race` (like `card`; the first trash / Edit finds the revision moved and Kria picks the message up before the
-    /// retry).
+    /// retry), `late_reply` (the first turn plans until a message waits behind it, then its reply and card arrive).
     /// `KRIA_CHAT_STEER_NOW_CAP=0` is a server with the switch off.
     private var steerMode: String? { ProcessInfo.processInfo.environment["KRIA_CHAT_STEER_NOW"] }
     private var steerSwitchOn: Bool { steerMode != nil && ProcessInfo.processInfo.environment["KRIA_CHAT_STEER_NOW_CAP"] != "0" }
@@ -509,6 +509,8 @@ final class CreationChatFixture: @unchecked Sendable {
     private var steerWaiting: [String: String] = [:]
     private var steerAccepted: [String: String] = [:]
     private var steerPromotion: [String: Int] = [:]
+    /// `late_reply`: polls the first turn has planned since a message started waiting behind it.
+    private var steerLateReply: [String: Int] = [:]
     private var steerStaleServed = false
     private let steerApprovalID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
     static let steerFirstSummary = "Open on the laugh and keep the pacing quick."
@@ -1627,7 +1629,9 @@ final class CreationChatFixture: @unchecked Sendable {
             append("user_message", role: "user", text: body["message"] as? String, payload: userPayload, clientEventID: turnID)
             if runtime == 2, let mode = steerMode, body["scope"] == nil {
                 // The first turn's card is up at once, except while it is held planning.
-                if steerAccepted[id] == "pending", !["planning", "stale"].contains(mode) {
+                if steerAccepted[id] == "pending", mode == "late_reply" {
+                    steerLateReply[id] = 0
+                } else if steerAccepted[id] == "pending", !["planning", "stale"].contains(mode) {
                     append("assistant_response", text: "Your draft is ready for review.", payload: ["turn_id": turnID])
                     append("draft_applied", payload: ["turn_id": turnID, "draft_id": id])
                     append("approval_requested", payload: ["approval_id": approvalID, "turn_id": turnID])
@@ -2125,6 +2129,14 @@ final class CreationChatFixture: @unchecked Sendable {
                 append("draft_applied", payload: ["turn_id": turnID, "draft_id": id])
                 editorTurnTicks[id] = nil
             } else { editorTurnTicks[id] = tick + 1 }
+        }
+        if parts.last == "delta", let tick = steerLateReply[id], let first = steerActive[id], steerWaiting[id] != nil {
+            if tick >= 3 {
+                append("assistant_response", text: "Your draft is ready for review.", payload: ["turn_id": first])
+                append("draft_applied", payload: ["turn_id": first, "draft_id": id])
+                append("approval_requested", payload: ["approval_id": approvalID, "turn_id": first])
+                steerLateReply[id] = nil
+            } else { steerLateReply[id] = tick + 1 }
         }
         if parts.last == "delta", let tick = steerPromotion[id], let promoted = steerActive[id] {
             // The promoted message plans for a few polls (the Thinking row), then its own card arrives.

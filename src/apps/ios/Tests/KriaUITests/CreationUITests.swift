@@ -3745,7 +3745,9 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(eventually(timeout: 10) { !app.otherElements["review-section-title"].exists }, "the Review sheet closes")
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         attach(app, "append-only-render-twice")
-        XCTAssertNil(perfCounters(app)["chat.rowMoved"], "no row moved or landed above one already drawn")
+        let counts = perfCounters(app)
+        XCTAssertNotNil(counts["timeline.build"], "the probe reads the chat's counters")
+        XCTAssertNil(counts["chat.rowMoved"], "no row moved or landed above one already drawn")
     }
 
     private func perfCounters(_ app: XCUIApplication) -> [String: Int] {

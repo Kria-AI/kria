@@ -15,10 +15,13 @@ final class ChatAppendOnlyUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// The message is sent while Kria plans the first turn; that turn's reply arrives after it, then the creator steers.
     func testSteeredMessageJoinsTheChatAtTheBottom() {
-        let app = launch(["KRIA_CHAT_STEER_NOW": "card"])
-        XCTAssertTrue(element(app, "direction-stage").waitForExistence(timeout: 15))
+        let app = launch(["KRIA_CHAT_STEER_NOW": "late_reply"])
+        XCTAssertTrue(element(app, "chat-thinking").waitForExistence(timeout: 10), "Kria is working on the first message")
         send(app, Self.typedRequest)
+        XCTAssertTrue(element(app, "chat-waiting-bar").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "direction-stage").waitForExistence(timeout: 20), "the first turn's card arrives while the message waits")
         let steer = app.buttons["chat-steer-now"]
         XCTAssertTrue(steer.waitForExistence(timeout: 10))
 
@@ -31,10 +34,10 @@ final class ChatAppendOnlyUITests: XCTestCase {
         XCTAssertTrue(element(app, "direction-stage").waitForExistence(timeout: 20), "the steered message's card arrives")
         let firstReply = app.staticTexts.matching(identifier: "Kria: Your draft is ready for review.").allElementsBoundByIndex
             .map(\.frame.minY).min() ?? app.staticTexts["Kria: Your draft is ready for review."].frame.minY
-        XCTAssertGreaterThan(bubble.frame.minY, firstReply, "the message joins below the first turn's reply")
+        XCTAssertGreaterThan(bubble.frame.minY, firstReply, "the message joins below the reply that came while it waited")
         XCTAssertLessThan(bubble.frame.minY, stop.frame.minY, "and above what Kria said about it")
         attach(app, "append-only-steered-message")
-        XCTAssertNil(counters(app)["chat.rowMoved"], "no row moved or landed above one already drawn")
+        assertNoRowMoved(app)
     }
 
     func testTypedAnswerKeepsTheNextAskBelowIt() {
@@ -56,7 +59,7 @@ final class ChatAppendOnlyUITests: XCTestCase {
         XCTAssertTrue(reply.waitForExistence(timeout: 10))
         XCTAssertGreaterThan(reply.frame.minY, moments.frame.minY, "Kria's reply to the answer lands below the released ask")
         attach(app, "append-only-ask-after-answer")
-        XCTAssertNil(counters(app)["chat.rowMoved"], "no row moved or landed above one already drawn")
+        assertNoRowMoved(app)
     }
 
     // MARK: - Helpers
@@ -96,6 +99,12 @@ final class ChatAppendOnlyUITests: XCTestCase {
         XCTAssertTrue(send.waitForExistence(timeout: 5))
         XCTAssertTrue(eventually(timeout: 5) { send.isEnabled })
         send.tap()
+    }
+
+    private func assertNoRowMoved(_ app: XCUIApplication) {
+        let counts = counters(app)
+        XCTAssertNotNil(counts["timeline.build"], "the probe reads the chat's counters")
+        XCTAssertNil(counts["chat.rowMoved"], "no row moved or landed above one already drawn")
     }
 
     private func counters(_ app: XCUIApplication) -> [String: Int] {
