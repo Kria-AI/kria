@@ -1834,8 +1834,10 @@ never a brief request (`answers_intro_look_card`). Her words reach the Main Crea
 facts on each part's media, and the montage plan as `StoryPart.creator_label`
 (`story_parts.label_parts`, matched by media id because the played selection is re-segmented).
 They are never put on the clips' facts, so a place label stays the place. Her answer message is
-never re-read as a request on a later turn either: the KRI-814 read of earlier lines and Steer
-now's stopped messages skip it (`is_story_answer`;
+never read as a request either. Every model-facing reader of her lines (`model_text`: the Main
+Creator's message and history, the clip-intent planner's raw request, the gate's request, the
+research and suggestion pins) gets one neutral line in its place, and the KRI-814 read of
+earlier lines and Steer now's stopped messages skip it (`is_story_answer`;
 `tests/kria/test_story_answer_not_a_request_postgres.py`).
 
 **Replay.** The same fixture: asked once on the thin request with three rows, not asked when her

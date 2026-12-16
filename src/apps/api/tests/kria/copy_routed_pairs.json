@@ -4385,6 +4385,11 @@
    "app/kria/story_context_ask.py",
    "{n} videos",
    "{n} video"
+  ],
+  [
+   "app/services/song_order.py",
+   "I told you what was happening in each part.",
+   "Her bölümde ne olduğunu anlattım."
   ]
  ],
  "retired": [

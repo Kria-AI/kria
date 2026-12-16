@@ -8424,7 +8424,10 @@ def _creator_messages(events: Sequence[tuple[str, Any]]) -> str:
     return "\n".join(
         str(payload[CONTENT_KEY])
         for role, payload in events
-        if role == "user" and isinstance(payload, dict) and payload.get(CONTENT_KEY)
+        if role == "user"
+        and isinstance(payload, dict)
+        and payload.get(CONTENT_KEY)
+        and not is_story_answer(payload)
     )
 
 

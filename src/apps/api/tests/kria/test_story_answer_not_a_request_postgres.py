@@ -1,9 +1,9 @@
-"""KRI-1816: her answer to the story question is context, never a request read on a later turn.
+"""KRI-1816: her answer to the story question is context, never a request.
 
 The answer is a user message ("Part 1: Christmas market with Deniz") carrying
-`choice_selection.rows`. The answer turn itself never reaches the brief reader
-(`answers_intro_look_card`), but two later-turn paths re-read earlier creator lines into the
-request the brief reader gets. Ways it can go wrong:
+`choice_selection.rows`. Her words reach the plan only as facts on each part's media. The
+answer turn itself never reaches the brief reader (`answers_intro_look_card`), but other paths
+read earlier creator lines. Ways it can go wrong:
 
 1. No brief recorded yet (KRI-814): a later message is read together with every earlier line, so
    her story words become requirements ("show Deniz").
@@ -12,6 +12,9 @@ request the brief reader gets. Ways it can go wrong:
 3. Over-filtering: an earlier typed request (not a story answer) is dropped as well.
 4. The answer names a row the question never had, or sends rows to a question without any, and
    is stored anyway (the fold would then label parts from a made-up key).
+5. Every-message readers (the clip-intent planner's raw request, the choice gate's request, the
+   research and suggestion pins) read her words, and the numbered "Part 1: ..." lines are taken
+   as an order or a quote to place.
 
 Real planner and runtime on real Postgres; only the model calls are stubbed.
 """
@@ -21,9 +24,13 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.config import settings
 from app.database import sync_session
+from app.kria.planner import _load_raw_creator_request
+from app.kria.request_budget import creator_request_text_sync
 from app.kria.runtime import RuntimeFailure
 from app.models import CreationThread
 from app.tasks.kria_runtime import _append_sync_event
@@ -146,6 +153,28 @@ async def test_a_stopped_story_answer_is_not_read_with_the_newer_message(monkeyp
 
     assert LATER in seen
     assert STORY_WORDS not in seen
+
+
+@pytest.mark.asyncio
+async def test_every_message_readers_read_her_story_answer_as_a_neutral_line() -> None:
+    """F5 and F3: her typed lines stay word for word; the story answer is one neutral line."""
+    user_id, thread_id, _ = _seed_runtime_project()
+    await _send(user_id, thread_id, TYPED)
+    _story_answered(thread_id, turn_id=str(uuid.uuid4()))
+    engine = create_async_engine(settings.asyncpg_database_url, poolclass=NullPool)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            raw = await _load_raw_creator_request(db, thread_id=thread_id, user_message=LATER)
+    finally:
+        await engine.dispose()
+    with sync_session() as db:
+        pinned = creator_request_text_sync(db, thread_id=thread_id, through_sequence=None)
+
+    for read in (raw, pinned):
+        assert TYPED in read
+        assert STORY_WORDS not in read
+        assert "Part 1" not in read
+    assert LATER in raw
 
 
 def _rows(question: dict, rows: dict[str, str]) -> dict:

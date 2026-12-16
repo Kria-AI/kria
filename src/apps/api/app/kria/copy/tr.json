@@ -771,6 +771,7 @@
     "I ticked the clips I found for {shown}{more}. Tap any others that show it too, or untick one that doesn't.": "{shown}{more} için bulduğum klipleri işaretledim. Bunu gösteren başka klip varsa ona da dokun, göstermeyenin işaretini kaldır.",
     "I ticked the first clip you filmed for \"{category_get}\".": "\"{category_get}\" için çektiğin ilk klibi işaretledim.",
     "I ticked the last clip you filmed for \"{category_get}\".": "\"{category_get}\" için çektiğin son klibi işaretledim.",
+    "I told you what was happening in each part.": "Her bölümde ne olduğunu anlattım.",
     "I told you which part of the song I filmed.": "Şarkının hangi kısmını çektiğimi söyledim.",
     "I translated the {language_name_translated} speech into {rendered_name} captions.": "{language_name_translated} konuşmayı {rendered_name} altyazıya çevirdim.",
     "I turned off {label}": "{v1}{v2} kapattım",

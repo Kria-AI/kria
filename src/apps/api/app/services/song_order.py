@@ -95,6 +95,10 @@ SONG_RANGE_ANSWER_MESSAGE_TR = "Şarkının hangi kısmını çektiğimi söyled
 # folded from the choice payload and the server's card, never from an unresolved "these".
 SIMPLER_VERSION_ANSWER_MESSAGE = "I accepted the omissions listed on your simpler-version card."
 SIMPLER_VERSION_ANSWER_MESSAGE_TR = "Daha basit sürüm kartında belirtilen çıkarmaları onayladım."
+# KRI-1816: her words for the story question reach the planner as facts on each part's media,
+# never as an instruction any request reader re-reads.
+STORY_ANSWER_MESSAGE = "I told you what was happening in each part."
+STORY_ANSWER_MESSAGE_TR = "Her bölümde ne olduğunu anlattım."
 
 
 def _stand_in(language: str | None, *, en: str, tr: str, **values: object) -> str:
@@ -124,6 +128,10 @@ def model_text(payload: Any, content: Any, *, language: str | None = None) -> st
                 en=SIMPLER_VERSION_ANSWER_MESSAGE,
                 tr=SIMPLER_VERSION_ANSWER_MESSAGE_TR,
             )
+        from app.kria.story_context_ask import is_story_answer  # noqa: PLC0415
+
+        if is_story_answer(payload):
+            return _stand_in(language, en=STORY_ANSWER_MESSAGE, tr=STORY_ANSWER_MESSAGE_TR)
         if isinstance(payload.get(SONG_ORDER_ANSWER_KEY), Mapping):
             return _stand_in(
                 language, en=SONG_ORDER_ANSWER_MESSAGE, tr=SONG_ORDER_ANSWER_MESSAGE_TR

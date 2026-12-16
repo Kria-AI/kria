@@ -510,6 +510,15 @@ def _gate(
     return resolve_choices(strategy, answered_brief(brief, strategy), snapshot, events, capability)
 
 
+def _as_read(events: list) -> str:
+    """Her request as the planner hands it to the gate: every user line through ``model_text``,
+    so a story answer reads as its neutral line, never her words."""
+    from app.services.choice_questions import CONTENT_KEY
+    from app.services.song_order import model_text
+
+    return "\n".join(model_text(p, p.get(CONTENT_KEY)) for role, p in events if role == "user")
+
+
 def _snapshot(fixture: dict) -> dict:
     return {
         "clip_assignments": fixture["clip_assignments"],
@@ -570,8 +579,9 @@ def _story_checks(fixture: dict, monkeypatch: Any) -> list[dict]:
             **card,
         ),
     ]
-    second = _gate(fixture, brief, answered, request)
-    third = _gate(fixture, brief, [*answered, _user("Make it faster", **card)], request)
+    later = [*answered, _user("Make it faster", **card)]
+    second = _gate(fixture, brief, answered, _as_read(answered))
+    third = _gate(fixture, brief, later, _as_read(later))
     answer = story_context_answer(answered)
     chosen = {**fixture["creator_strategy"], "choice_answers": [answer] if answer else []}
     backstop = open_conflicts(chosen, brief, _snapshot(fixture), ChoiceCapability())
@@ -600,6 +610,8 @@ def _story_checks(fixture: dict, monkeypatch: Any) -> list[dict]:
         why = f"rows are {[row['placeholder'] for row in rows]}"
     elif CONFLICT_STORY_CONTEXT in {_kind(second), _kind(third)}:
         why = "the story question was asked again"
+    elif any(w in _as_read(later) for w in ANSWERS.values()):
+        why = "her story words are in the request the gate reads"
     elif any(c.kind == CONFLICT_STORY_CONTEXT for c in backstop):
         why = "the approval backstop asks the story question"
     elif (
