@@ -4435,9 +4435,11 @@
     {
       "id": "kri-1707-scene-designer",
       "needs_native": false,
-      "api_tests": "tests/evals/test_scene_designer_evals.py tests/agents/test_prompt_fingerprint.py",
+      "api_tests": "tests/evals/test_scene_designer_evals.py tests/agents/test_prompt_fingerprint.py tests/pipeline/test_scene_prod_20261216.py",
       "paths": [
         "src/apps/api/app/agents/scene_designer.py",
+        "src/apps/api/tests/pipeline/test_scene_prod_20261216.py",
+        "src/apps/api/tests/fixtures/scene_prod_2026_12_16/",
         "src/apps/api/app/pipeline/scene_design_rules.py",
         "src/apps/api/app/agents/skills/scene-design/",
         "src/apps/api/prompts/scene_designer.txt",

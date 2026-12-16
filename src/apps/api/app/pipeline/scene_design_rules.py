@@ -41,11 +41,13 @@ from app.pipeline import font_coverage
 from app.pipeline.scene_doc import (
     DEFAULT_FONT,
     MIN_TEXT_PX,
+    ArrowNode,
     AssetId,
     BigNumberPart,
     ComparisonPart,
     Counter,
     GroupNode,
+    LineNode,
     ListPart,
     PictureBackground,
     PictureNode,
@@ -513,6 +515,82 @@ def fit_issues(doc: SceneDoc) -> list[SceneIssue]:
     return issues
 
 
+MIN_LINE_TEXT_CONTRAST = 3.0  # the drawn-text check's own floor (scene_render)
+PLAIN_CAPTION_SIZE_RATIO = 1.5
+MIN_PLAIN_CAPTION_TEXTS = 3  # a title and one line is a layout; three or more lines is captions
+
+
+def _luminance(hex_color: str) -> float:
+    channels = [int(hex_color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def _contrast(a: str, b: str) -> float:
+    hi, lo = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def line_over_text_issues(doc: SceneDoc) -> list[SceneIssue]:
+    """A line or arrow drawn across text in a colour that cannot be read against the text.
+
+    The render refuses it as ``contrast N:1 under 3.0:1`` after the paid call and the scene fails
+    for good; named here, the repair turn fixes it. The text box is its own: centred on ``y``,
+    ``width`` wide, ``size * line_height`` tall for each line it may use. Nodes inside a group
+    are not placed on the scene's own axes, so only top-level nodes are checked, and a text with
+    a backing or sitting ``on`` a fill is read against that, not against the line.
+    """
+    texts = [n for n in doc.nodes if isinstance(n, TextNode) and n.backing is None and n.on is None]
+    issues: list[SceneIssue] = []
+    for line in doc.nodes:
+        if not isinstance(line, LineNode | ArrowNode):
+            continue
+        xs = [line.x + p[0] for p in line.points]
+        ys = [line.y + p[1] for p in line.points]
+        for text in texts:
+            half_h = text.size * text.line_height * text.max_lines / 2
+            half_w = text.width / 2
+            across = (
+                min(ys) - line.width / 2 <= text.y + half_h
+                and max(ys) + line.width / 2 >= text.y - half_h
+                and min(xs) <= text.x + half_w
+                and max(xs) >= text.x - half_w
+            )
+            if across and _contrast(line.color, text.color) < MIN_LINE_TEXT_CONTRAST:
+                issues.append(
+                    SceneIssue(
+                        "line_over_text",
+                        f"nodes.{line.id}",
+                        f"{line.id} crosses {text.id} and its colour reads under "
+                        f"{MIN_LINE_TEXT_CONTRAST:.0f}:1 against the text; move it clear of the "
+                        "text or pick a colour that contrasts with it",
+                    )
+                )
+    return issues
+
+
+def plain_caption_issues(doc: SceneDoc) -> list[SceneIssue]:
+    """Only text, in one face at nearly one size: the spoken words again, which the captions
+    already show. A scene earns its place with a figure, a picture, a drawn shape, or a real
+    jump in scale."""
+    nodes = [node for node, _ in _walk(doc.nodes, "nodes")]
+    texts = [n for n in nodes if isinstance(n, TextNode)]
+    if len(texts) < MIN_PLAIN_CAPTION_TEXTS or len(texts) != len(nodes):
+        return []
+    sizes = [n.size for n in texts]
+    if len({n.font for n in texts}) == 1 and max(sizes) / min(sizes) <= PLAIN_CAPTION_SIZE_RATIO:
+        return [
+            SceneIssue(
+                "plain_captions",
+                "nodes",
+                "this is her words typeset in one face at one size, which her captions already "
+                "show. Make one thing the scene: a large figure or word, a drawn line or shape, "
+                "or a picture, with a second face or a clear jump in scale",
+            )
+        ]
+    return []
+
+
 def _owner_path(path: str) -> str:
     """A part's generated text is fixed through the part: report the part's own path."""
     return ".".join(path.split(".")[:2])
@@ -537,6 +615,8 @@ __all__ = [
     "Sources",
     "fit_issues",
     "grounding_issues",
+    "line_over_text_issues",
+    "plain_caption_issues",
     "menu_font",
     "number_groups",
     "picture_issues",

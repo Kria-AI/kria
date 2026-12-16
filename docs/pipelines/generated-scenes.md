@@ -236,6 +236,8 @@ It is free (no ledger, no generated image) and resolved BEFORE the designer runs
    "photo"`; `scene_pictures.realize` swaps in the Visuals id. No ask, no `pictures` entry.
 
 The designer must draw the photo (`photo_not_drawn`) at least 480 by 600 (`photo_too_small`); either sends the answer back once. A photo that cannot be stored fails the make as `design_failed` before any paid design. Failure
+
+Two more rules send the answer back once (2026-12-16, from a real thread). `line_over_text`: a line or arrow drawn across a text node in a colour under 3:1 against it (a yellow strike over a white figure) would only fail at render, where the retry repeated it. `plain_captions`: three or more text nodes only, one face, sizes within 1.5x, is her words again; it needs a figure, shape, picture or a jump in scale. The proposer no longer offers a comparison unless both sides have a value in her words. When the designer cannot satisfy its rules in two calls the model-free fallback of her own words is still placed (a decision left open: it looks like captions).
 list S1 to S11: the docstring of `scene_photos.py`; tests `tests/services/test_scene_photos.py`
 and `tests/routes/test_scene_photo_chain.py`.
 
