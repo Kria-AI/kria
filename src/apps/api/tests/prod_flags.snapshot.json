@@ -1761,7 +1761,7 @@
     },
     "story_context_min_client_protocol": {
       "source": "default",
-      "value": 76
+      "value": 77
     },
     "story_directions_on_montage_enabled": {
       "source": "default",

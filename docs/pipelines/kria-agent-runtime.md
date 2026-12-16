@@ -1820,7 +1820,7 @@ It sits before the text look in `CONFLICT_PRIORITY`, is optional like the looks 
 by the approval backstop), and is not skipped by a standing delegation: only she knows what the
 parts were. A live per-clip text literal asks nothing.
 
-**Card.** A build at `STORY_CONTEXT_MIN_CLIENT_PROTOCOL` (76; `999` = kill switch, api + worker)
+**Card.** A build at `STORY_CONTEXT_MIN_CLIENT_PROTOCOL` (77; `999` = kill switch, api + worker)
 that also names `storyContext` in `X-Kria-Client-Features`. The `choice_question` carries
 `rows: [{key, title, detail, placeholder, media_ids}]` and `allow_free_text: false`; the
 options are `told` and `kria` ("You decide", recommended). The answer is `choice_selection` with

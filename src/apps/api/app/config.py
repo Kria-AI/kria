@@ -1675,7 +1675,7 @@ class Settings(BaseSettings):
     # above this that also names `storyContext` in `X-Kria-Client-Features` (its card has a field
     # per part). Kill switch: `fly secrets set STORY_CONTEXT_MIN_CLIENT_PROTOCOL=999` (api +
     # worker) + restart; messages sent after it are not asked.
-    story_context_min_client_protocol: int = 76
+    story_context_min_client_protocol: int = 77
     # KRI-901: an app build declaring `X-Kria-Client-Protocol` >= this shows the "Mark the
     # plate" card, so a phone Talking edit whose brief keeps text off an unmarked object asks
     # for the mark before approval. Lower builds and the web are never asked (approval as
