@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.218.0] - 2026-12-16
+
+### Changed
+- fix(scenes): retry chat scene asks and republish a lost enqueue (KRI-1743) (#2767) <!-- release-pr: 2767 -->
+
 ## [0.91.217.0] - 2026-12-16
 
 ### Changed
