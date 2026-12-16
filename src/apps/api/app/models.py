@@ -137,6 +137,10 @@ class User(Base):
     creator_memory_revision: Mapped[int] = mapped_column(
         BigInteger, nullable=False, server_default="0"
     )
+    # Notice the creator accepted before footage-derived prompts may leave Kria for the
+    # generated-media vendor (KRI-1837). NULL = never accepted.
+    generated_media_consent_version: Mapped[str | None] = mapped_column(Text)
+    generated_media_consent_at: Mapped[datetime | None] = mapped_column(TIMESTAMPTZ)
 
     jobs: Mapped[list["Job"]] = relationship(back_populates="user")
     oauth_tokens: Mapped[list["OAuthToken"]] = relationship(back_populates="user")

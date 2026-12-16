@@ -49,6 +49,7 @@ from app.routes import (
     editor_sources,
     editorial_taste,
     generated_media,
+    generated_media_consent,
     generative_jobs,
     intro_styles,
     kria_runtime,
@@ -464,6 +465,7 @@ app.include_router(device_render.router, prefix="/me", tags=["phone-rendering"])
 app.include_router(native_activity.router, prefix="/me", tags=["native-activity"])
 app.include_router(notification_installations.router, prefix="/me", tags=["native-notifications"])
 app.include_router(memory.router, prefix="/me", tags=["memory"])
+app.include_router(generated_media_consent.router, prefix="/me", tags=["generated-media"])
 app.include_router(memory.direction_router, tags=["direction-overrides"])
 app.include_router(presigned.router, prefix="/presigned-urls", tags=["presigned"])
 app.include_router(clips.router, prefix="/clips", tags=["clips"])
