@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.221.0] - 2026-12-16
+
+### Changed
+- fix(ios): keep timeline thumbnails warm and make the preview track the drag (KRI-1788) (#2738) <!-- release-pr: 2738 -->
+
 ## [0.91.220.0] - 2026-12-16
 
 ### Changed
