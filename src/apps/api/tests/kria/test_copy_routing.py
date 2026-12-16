@@ -1015,6 +1015,19 @@ EXPECTED: dict[str, dict[str, Any]] = {
                     ["B1", "Running guide", "Akan anlatım"],
                 ],
             ],
+            "story_context": [
+                [
+                    "I split your photos and clips into parts by when and where you took them.",
+                    "What was happening in each?",
+                    "I split your photos and clips into parts by when and where you took them. What was happening in each?\nPart 1 · Morning · 2 photos · Kadıköy, İstanbul\nPart 2 · 1 video",
+                    "Use my answers",
+                    "",
+                    "You decide",
+                    "",
+                    'I split your photos and clips into parts by when and where you took them. Unfortunately what was happening in each? The most I can do is: Use my answers. Reply "Use my answers" to go with that, or change your request.',
+                ],
+                [[], ["skip", "geç", "atla"]],
+            ],
             "coverage_cap_below_coverage": [
                 [
                     "The selected footage cannot meet the included-clip constraints.",
@@ -2593,6 +2606,19 @@ EXPECTED: dict[str, dict[str, Any]] = {
                     ["A3", "Centred display serif"],
                     ["B1", "Running guide", "Akan anlatım", "Word pop"],
                 ],
+            ],
+            "story_context": [
+                [
+                    "Fotoğraflarını ve kliplerini çekildikleri zamana ve yere göre bölümlere ayırdım.",
+                    "Her birinde ne oluyordu?",
+                    "Fotoğraflarını ve kliplerini çekildikleri zamana ve yere göre bölümlere ayırdım. Her birinde ne oluyordu?\n1. bölüm · Sabah · 2 fotoğraf · Kadıköy, İstanbul\n2. bölüm · 1 video",
+                    "Cevaplarımı kullan",
+                    "",
+                    "Sen karar ver",
+                    "",
+                    'Fotoğraflarını ve kliplerini çekildikleri zamana ve yere göre bölümlere ayırdım. Maalesef her birinde ne oluyordu? Yapabileceğim en fazla şu: Cevaplarımı kullan. Bunu istiyorsan "Cevaplarımı kullan" yaz ya da isteğini değiştir.',
+                ],
+                [["Use my answers"], ["skip", "geç", "atla", "You decide"]],
             ],
             "coverage_cap_below_coverage": [
                 [

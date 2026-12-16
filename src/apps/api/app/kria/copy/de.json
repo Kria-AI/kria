@@ -2369,6 +2369,20 @@
     "These photos cannot be safely moved in this edit.": "Diese Fotos lassen sich in diesem Schnitt nicht sicher verschieben.",
     "One of those photos is not in this edit any more.": "Eines dieser Fotos ist nicht mehr in diesem Schnitt.",
     "A photo the plan placed on top of a video has no full-screen cut to bring back here, so it stays on top.": "Für ein Foto, das der Plan über ein Video gelegt hat, gibt es hier keinen Vollbild-Schnitt zum Zurückholen, deshalb bleibt es oben.",
-    "Those photos are already there.": "Diese Fotos sind schon dort."
+    "Those photos are already there.": "Diese Fotos sind schon dort.",
+    "I split your photos and clips into parts by when and where you took them.": "Ich habe deine Fotos und Clips danach in Teile aufgeteilt, wann und wo du sie aufgenommen hast.",
+    "What was happening in each?": "Was ist in jedem Teil passiert?",
+    "Use my answers": "Meine Antworten verwenden",
+    "You decide": "Entscheide du",
+    "Part {index}": "Teil {index}",
+    "What were you doing?": "Was hast du gemacht?",
+    "Morning": "Vormittag",
+    "Afternoon": "Nachmittag",
+    "Evening": "Abend",
+    "Night": "Nacht",
+    "1 photo": "1 Foto",
+    "{n} photos": "{n} Fotos",
+    "1 video": "1 Video",
+    "{n} videos": "{n} Videos"
   }
 }
