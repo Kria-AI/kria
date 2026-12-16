@@ -212,6 +212,31 @@ def test_p6_the_trigger_twice_offers_one_set_with_one_proposer_call(monkeypatch)
     assert chain.scene_events(world) == first and len(world.replay.proposer_prompts) == 1
 
 
+def test_p22_a_database_error_writing_the_sets_is_retried_and_offers_one_set(monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    from app.services import scene_set_open
+    from app.tasks.scene_sets import open_planned_scene_set
+
+    world = chain.seed(monkeypatch)
+    real = scene_set_open._write
+    calls = []
+
+    def lost_once(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        calls.append(1)
+        if len(calls) == 1:
+            raise OperationalError("insert", {}, Exception("connection lost"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(scene_set_open, "_write", lost_once)
+    result = open_planned_scene_set.apply(kwargs={"thread_id": str(world.thread_id)})
+    assert result.get() == "opened" and len(calls) == 2
+    first = chain.scene_events(world)
+    assert open_planned_set(world.thread_id) == "exists"
+    assert chain.scene_events(world) == first
+    assert len({event["set_id"] for event in first}) == len(first)
+
+
 @pytest.mark.parametrize(
     ("features", "protocol"),
     [((), chain.PROTOCOL), ((SCENE_SETS_FEATURE,), chain.PROTOCOL - 1), ((), None)],

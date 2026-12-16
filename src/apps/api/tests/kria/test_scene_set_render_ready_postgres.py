@@ -136,6 +136,29 @@ def test_o3_a_reply_after_the_video_does_not_hide_it(world):
     assert len(event.payload["scenes"]) == 4
 
 
+def test_o5_a_database_error_writing_the_set_is_retried_and_offers_one_set(world, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    from app.tasks import kria_runtime
+
+    chain.video_made(world)
+    real = kria_runtime._append_sync_event
+    calls = []
+
+    def lost_once(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        calls.append(1)
+        if len(calls) == 1:
+            raise OperationalError("insert", {}, Exception("connection lost"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(kria_runtime, "_append_sync_event", lost_once)
+    result = scene_sets.open_server_scene_set.apply(kwargs={"thread_id": str(world.thread_id)})
+    assert result.get() == "opened" and len(calls) == 2
+    assert len(_scene_events(world.thread_id)) == 1
+    assert open_server_set(world.thread_id) == "exists"
+    assert len(_scene_events(world.thread_id)) == 1
+
+
 def test_o4_the_creator_speaks_while_the_ideas_are_proposed(world, monkeypatch):
     chain.video_made(world)
     real = world.replay.invoke
