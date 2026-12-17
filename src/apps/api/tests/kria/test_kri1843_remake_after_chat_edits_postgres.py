@@ -21,6 +21,13 @@ C. The title she asked for after skipping one.
    old skip and refuses the draft ("You asked to leave that text out").
 4. Words she did not type in quotes are drawn with no question (covered by
    `tests/kria/test_kri1843_title_after_skip.py`: an unquoted later title is reopened, never hers).
+Found after the first fix (the journeys above never record her first "add a title", which the real
+extractor does), written before its fix:
+5. Her first "add a title", which the skip settled, stays live in the brief the redo binds: the
+   card lists it under "Have a look at these" ("I can't confirm where this draft's title came
+   from"), and approval readiness (on in production) holds the redo on it.
+6. Only the first redo keeps it settled: her words become that redo's decision, so a second redo
+   no longer sees a skipped title and the settled ask comes back.
 
 D. An ask Kria already answered "not possible".
 5. The redo lists it under "take a look at these" as if it might be in the video (the incident).
@@ -50,7 +57,12 @@ from app.database import sync_session
 from app.kria import planner
 from app.kria.brief import BriefUpdate, load_latest_brief_sync
 from app.kria.brief_binding import BriefBinding
-from app.models import CreationThread, CreatorAgentApproval, CreatorEditDraft
+from app.models import (
+    CreationThread,
+    CreativeBriefVersion,
+    CreatorAgentApproval,
+    CreatorEditDraft,
+)
 from app.tasks import kria_runtime
 from tests.kria.test_kri945_global_text_journey import _dismiss_card
 from tests.kria.test_kri1660_intro_look_e2e_postgres import MEDIA_ID, _saved_talking_edit
@@ -212,7 +224,7 @@ def _approval_binding(turn_id) -> BriefBinding:  # noqa: ANN001
         return BriefBinding.model_validate(draft.snapshot_json["brief_binding"])
 
 
-async def _chat_to_redo(saved: SimpleNamespace) -> SimpleNamespace:
+async def _chat_to_redo(saved: SimpleNamespace, *, logo: bool = True) -> SimpleNamespace:
     """Production's order: ask for a title, skip it, ask for hers (an in-place edit), ask for a 3D
     logo (refused, with the redo offer), then "redo"."""
     chat = saved.chat
@@ -226,6 +238,9 @@ async def _chat_to_redo(saved: SimpleNamespace) -> SimpleNamespace:
     await _dismiss_card(chat)
     titled = await chat.send(f'Actually, add the "{TITLE}" title instead.', {})
     assert titled.event_type == "draft_applied", titled.content
+    if not logo:
+        redone = await chat.send("redo", copy.deepcopy(REDO))
+        return SimpleNamespace(chat=chat, skipped=skipped, titled=titled, redone=redone)
     refused = await chat.send(LOGO, {})
     assert refused.event_type == "assistant_response", refused.content
     assert "redo" in refused.content, refused.content
@@ -275,6 +290,56 @@ async def test_redo_keeps_the_title_she_asked_for_after_skipping_one(monkeypatch
     assert " ".join(row["text"] for row in _drawn(monkeypatch, job)) == TITLE
 
 
+def _look_section(event) -> str:  # noqa: ANN001
+    """The reply's "Have a look at these" part (this test app draws no separate details)."""
+    _, _, look = event.content.partition("Have a look at these")
+    return look
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("readiness", [False, True], ids=["readiness_off", "readiness_on"])
+async def test_redo_keeps_her_skip_of_the_title_she_first_asked_for(monkeypatch, readiness):
+    """Failure modes 5 and 6: her first "add a title" recorded, as production's extractor does."""
+    monkeypatch.setattr(settings, "kria_approval_readiness_enabled", readiness)
+    saved = _scripted(monkeypatch)
+    with sync_session() as db:
+        # Production's thread had a brief before her title ask (version 5 recorded it).
+        db.add(CreativeBriefVersion(thread_id=saved.thread_id, version=1, requirements=[]))
+        db.commit()
+    scripted = planner._call_brief_extractor
+
+    async def reads_her_message(inputs, *, creator_request, **kwargs):  # noqa: ANN001, ANN202
+        # The real extractor reads her message too, and reads "redo" as a rebuild.
+        said = creator_request or inputs.agent_input.user_message
+        read = await scripted(inputs, creator_request=said, **kwargs)
+        if inputs.agent_input.user_message.strip() == "redo":
+            read.request_scope = "rebuild"
+        return read
+
+    monkeypatch.setattr(planner, "_call_brief_extractor", reads_her_message)
+    run = await _chat_to_redo(saved, logo=False)
+    chat = run.chat
+    with sync_session() as db:
+        stored = load_latest_brief_sync(db, chat.thread_id)
+    first = next(req for req in stored.live() if req.scope == "title" and req.literal is None)
+
+    for redo in (1, 2):
+        if redo == 2:
+            # Production redid twice: her words are now the first redo's own decision.
+            await _dismiss_card(chat)
+            run.redone = await chat.send("redo", copy.deepcopy(REDO))
+        assert run.redone.event_type == "draft_applied", (redo, run.redone.content)
+        assert chat.strategy.get("opening_title") == TITLE, redo
+        assert "Add an opening title" not in run.redone.content, (redo, run.redone.content)
+        bound = _approval_binding(chat.turn_ids[-1]).brief
+        assert [req.id for req in bound.live() if req.scope == "title"] == [
+            _title_requirement(bound).id
+        ], (redo, first.id)
+    # Her approval passes every re-check, and the Talking worker draws her title.
+    job = await _approve_and_dispatch(chat)
+    assert " ".join(row["text"] for row in _drawn(monkeypatch, job)) == TITLE
+
+
 @pytest.mark.asyncio
 async def test_redo_reports_an_ask_it_already_refused_as_not_done(monkeypatch):
     saved = _scripted(monkeypatch)
@@ -284,13 +349,7 @@ async def test_redo_reports_an_ask_it_already_refused_as_not_done(monkeypatch):
     receipts = {r["requirement_id"]: r for r in run.redone.payload["requirement_receipts"]}
     logo = receipts[run.logo_id]
     assert (logo["status"], logo["verification"]) == ("not_possible", "checked"), logo
-    looks = [
-        line
-        for detail in run.redone.payload.get("reply_details") or []
-        if detail.get("kind") == "look"
-        for line in detail.get("lines") or []
-    ]
-    assert not any(LOGO in line for line in looks), looks
+    assert LOGO not in _look_section(run.redone), run.redone.content
     assert LOGO in run.redone.content
     # The refusal is not a shortfall to rule on: the redo still reaches its approval card.
     with sync_session() as db:

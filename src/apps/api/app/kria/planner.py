@@ -299,6 +299,7 @@ from app.services.creative_copy_decisions import (
     question_message,
     title_asked_after_skip,
     title_offered,
+    titles_settled_by_skip,
     wording_question,
 )
 from app.services.creative_copy_gate import OPEN_COPY_STATES
@@ -8445,7 +8446,7 @@ async def _title_asked_after_skip(
     thread_id: uuid.UUID,
     creator_id: uuid.UUID,
     creator_text: str | None,
-) -> tuple[dict[str, CreativeCopyState], PlannedKriaTurn]:
+) -> tuple[dict[str, CreativeCopyState], PlannedKriaTurn, tuple[str, ...]]:
     """KRI-1843 C: a title she asked for after skipping one is not left out by the old skip.
 
     An in-place edit adds her words to the video and records no decision, so the fold still
@@ -8454,21 +8455,24 @@ async def _title_asked_after_skip(
     the fold (the strategy below, the commit and approval gates, the brief this draft binds, the
     renderer) agrees on them. A later ask without her quoted words reopens the title instead: the
     gate asks about it, and never draws words she did not approve.
+
+    Also returns the title asks the skip settled (`titles_settled_by_skip`): with the title back,
+    on this redo and every one after it, they stay settled in the brief the draft binds.
     """
     state = creative.get("opening_title")
-    if state is None or not state.cancelled or not settings.creative_brief_for(creator_id):
-        return creative, planned
+    if state is None or state.skipped_at is None or not settings.creative_brief_for(creator_id):
+        return creative, planned, ()
     brief = await load_latest_brief(db, thread_id)
     if planned.brief_updates:
         with suppress(BriefUpdateBatchError):
             brief = apply_updates(
                 brief, planned.brief_updates, source_turn_id=_THIS_TURN, creator_text=creator_text
             )
-    ask = title_asked_after_skip(
-        events, creative, brief.live() if brief is not None else (), this_turn=_THIS_TURN
-    )
+    live = brief.live() if brief is not None else ()
+    settled = titles_settled_by_skip(events, creative, live, this_turn=_THIS_TURN)
+    ask = title_asked_after_skip(events, creative, live, this_turn=_THIS_TURN)
     if ask is None:
-        return creative, planned
+        return creative, planned, settled
     digest = media_digest(planned.media_snapshot)
     log.info(
         "kria_title_asked_after_skip",
@@ -8489,6 +8493,7 @@ async def _title_asked_after_skip(
                 dependency_digest=digest,
             ),
             replace(planned, creative_copy_resolution=resolution),
+            settled,
         )
     reopened = CreativeCopyState(
         target="opening_title",
@@ -8496,7 +8501,7 @@ async def _title_asked_after_skip(
         status="revise" if ask.literal else "authorship",
         candidate=ask.literal,
     )
-    return {**creative, "opening_title": reopened}, planned
+    return {**creative, "opening_title": reopened}, planned, settled
 
 
 async def _gate_unresolved_choices(
@@ -8544,7 +8549,7 @@ async def _gate_unresolved_choices(
         ("assistant", {"creative_copy_resolution": planned.creative_copy_resolution}),
     ]
     creative = fold_creative_copy(folded, dependency_digest=media_digest(planned.media_snapshot))
-    creative, planned = await _title_asked_after_skip(
+    creative, planned, skipped_title_asks = await _title_asked_after_skip(
         db,
         planned,
         creative,
@@ -8621,6 +8626,12 @@ async def _gate_unresolved_choices(
         strategy = {**strategy, "omitted_copy_targets": omitted}
     elif "omitted_copy_targets" in strategy:
         strategy = {key: value for key, value in strategy.items() if key != "omitted_copy_targets"}
+    # KRI-1843: a skipped title supersedes every title ask; one her later ask brought back keeps
+    # those the skip settled superseded (`answered_brief`), so they are never bound live again.
+    if skipped_title_asks and "opening_title" not in omitted:
+        strategy = {**strategy, "skipped_title_asks": list(skipped_title_asks)}
+    elif "skipped_title_asks" in strategy:
+        strategy = {key: value for key, value in strategy.items() if key != "skipped_title_asks"}
     if approved_copy or strategy != arguments.get("strategy"):
         strategy = {**strategy, **approved_copy}
         apply_intent = apply_intent.model_copy(

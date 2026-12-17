@@ -570,6 +570,10 @@ class CreativeStrategy(_CreatorModel):
     omitted_copy_targets: SkipJsonSchema[list[Literal["opening_title", "closing_title"]] | None] = (
         Field(default=None, max_length=2)
     )
+    # KRI-1843: server-owned like ``omitted_copy_targets``. The brief's title asks the creator's
+    # skip settled, kept settled once her own later ask brings the title back; `answered_brief`
+    # supersedes them. Omitted when unset, so stored strategies stay byte-identical.
+    skipped_title_asks: SkipJsonSchema[list[str] | None] = Field(default=None, max_length=32)
     # KRI-178 (flag PHONE_SUBTITLED_REACTION_BEATS_ENABLED). Same rationale as
     # clip_intents immediately above: default None keeps stored strategies and
     # every exclude_none hash byte-identical when unused, and SkipJsonSchema
@@ -738,6 +742,7 @@ class CreativeStrategy(_CreatorModel):
             "ordering_choice",
             "choice_answers",
             "omitted_copy_targets",
+            "skipped_title_asks",
             "reaction_beats",
             "sfx_ask",
             "closing_media",

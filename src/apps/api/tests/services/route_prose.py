@@ -25,8 +25,9 @@ FREE_TEXT_STRATEGY_FIELDS = (
     "font_family",
     "text_color",
 )
-# Opaque media identifiers: route-relevant only by presence, never by content.
-IDENTIFIER_STRATEGY_FIELDS = ("hero_media_id", "selected_media_ids")
+# Opaque media identifiers: route-relevant only by presence, never by content. KRI-1843:
+# ``skipped_title_asks`` holds brief requirement ids, read only by `answered_brief`.
+IDENTIFIER_STRATEGY_FIELDS = ("hero_media_id", "selected_media_ids", "skipped_title_asks")
 # Structured sub-models the dispatchers never read for routing (matrix: upstream_resolved /
 # preference_only); their strings are not reachable from the resolver's typed projection.
 STRUCTURED_STRATEGY_FIELDS = (

@@ -11,7 +11,7 @@ import hashlib
 import json
 import unicodedata
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -331,6 +331,9 @@ class CreativeCopyState:
     # KRI-1843: the index, in the events folded, of the event that settled this state. Not part
     # of a state's identity, so states compare as before.
     at: int | None = field(default=None, compare=False, repr=False)
+    # KRI-1843: the index of her newest skip of this text, kept when a later decision replaces the
+    # skip (her own words after it): the title asks stated up to it stay settled.
+    skipped_at: int | None = field(default=None, compare=False, repr=False)
 
 
 # A suggestion card shows its exact words and the creator's tap approves them. The server records
@@ -407,6 +410,7 @@ def fold_creative_copy(
     latest_question_id: dict[Target, str] = {}
     states: dict[Target, CreativeCopyState] = {}
     taps: set[tuple[str, str]] = set()
+    skipped_at: dict[Target, int] = {}
     for index, (role, payload) in enumerate(events):
         if not isinstance(payload, Mapping):
             continue
@@ -429,6 +433,8 @@ def fold_creative_copy(
                 target = resolution["target"]
                 latest_question_id.pop(target, None)
                 cancelled = resolution["status"] == "cancelled"
+                if cancelled:
+                    skipped_at[target] = index
                 current = resolution.get("dependency_digest") == dependency_digest
                 text = resolution.get("text")
                 states[target] = CreativeCopyState(
@@ -452,6 +458,7 @@ def fold_creative_copy(
                 latest_question_id[target] = str(question.get("question_id"))
                 if question.get(TITLE_OFFER_KEY) is True:
                     states.pop(target, None)
+                    skipped_at.pop(target, None)
                     continue
                 # A new server question supersedes any older candidate or approval for
                 # this target. This also makes a replacement suggestion re-approval-only.
@@ -548,7 +555,9 @@ def fold_creative_copy(
                 )
         elif option == OPT_CANCEL and question.get(TITLE_OFFER_KEY) is True:
             states.pop(target, None)
+            skipped_at.pop(target, None)
         elif option == OPT_CANCEL:
+            skipped_at[target] = index
             states[target] = CreativeCopyState(
                 target=target,
                 at=index,
@@ -560,7 +569,10 @@ def fold_creative_copy(
             states[target] = CreativeCopyState(
                 target=target, dependency_digest=dependency_digest, status=option, at=index
             )
-    return states
+    return {
+        target: replace(state, skipped_at=skipped_at.get(target)) if target in skipped_at else state
+        for target, state in states.items()
+    }
 
 
 def _picked_candidate(question: Mapping[str, Any], option: str) -> str | None:
@@ -760,14 +772,7 @@ def title_asked_after_skip(
     state = states.get("opening_title")
     if state is None or not state.cancelled or state.at is None:
         return None
-    said_at: dict[str, int] = {}
-    newest = -1
-    for index, (role, payload) in enumerate(events):
-        if role != "user" or not isinstance(payload, Mapping):
-            continue
-        newest = index
-        if payload.get("turn_id"):
-            said_at.setdefault(str(payload["turn_id"]), index)
+    place = _title_ask_places(events, this_turn=this_turn)
     texts = [
         str(payload[CONTENT_KEY])
         for index, (role, payload) in enumerate(events)
@@ -778,13 +783,12 @@ def title_asked_after_skip(
     ]
     later: list[tuple[int, Any]] = []
     for req in requirements:
-        if not (req.live and req.kind == "text" and req.scope == "title"):
+        if not _is_title_ask(req):
             continue
         off = (req.facts or {}).get("title")
         if off is False or (isinstance(off, str) and off.strip().casefold() == "off"):
             continue
-        source = req.source_turn_id
-        at = newest if source == this_turn else said_at.get(str(source)) if source else None
+        at = place(req)
         if at is not None and at > state.at:
             later.append((at, req))
     if not later:
@@ -793,6 +797,65 @@ def title_asked_after_skip(
     literal = normalize_copy(req.literal) if req.literal else None
     quoted = literal if literal and creator_quoted(literal, texts) else None
     return TitleAskAfterSkip(requirement_id=str(req.id), literal=literal, words=quoted)
+
+
+def _is_title_ask(req: Any) -> bool:
+    return bool(req.live and req.kind == "text" and req.scope == "title")
+
+
+def _title_ask_places(
+    events: Sequence[tuple[str, Mapping[str, Any] | None]], *, this_turn: str
+) -> Callable[[Any], int | None]:
+    """Where a requirement was asked: its source turn's message in ``events``.
+
+    One stamped ``this_turn`` is at the newest message; one with no source turn, or a turn not in
+    ``events``, cannot be placed (None).
+    """
+    said_at: dict[str, int] = {}
+    newest = -1
+    for index, (role, payload) in enumerate(events):
+        if role != "user" or not isinstance(payload, Mapping):
+            continue
+        newest = index
+        if payload.get("turn_id"):
+            said_at.setdefault(str(payload["turn_id"]), index)
+
+    def place(req: Any) -> int | None:
+        source = req.source_turn_id
+        if source == this_turn:
+            return newest
+        return said_at.get(str(source)) if source else None
+
+    return place
+
+
+def titles_settled_by_skip(
+    events: Sequence[tuple[str, Mapping[str, Any] | None]],
+    states: Mapping[str, CreativeCopyState],
+    requirements: Iterable[Any],
+    *,
+    this_turn: str,
+) -> tuple[str, ...]:
+    """The live title asks her newest skip of the opening title settled (KRI-1843 C).
+
+    A skip settles the title asks stated up to it. While the title stays skipped the strategy
+    leaves it out and `answered_brief` supersedes every title ask; once her own later ask brings
+    it back (`title_asked_after_skip`, and every redo after it), the asks before the skip must stay
+    settled, or the draft binds them live and readiness holds it on a title it can't check. An ask
+    that cannot be placed (no source turn) is settled too, as the skip settled it before.
+    """
+    state = states.get("opening_title")
+    if state is None or state.skipped_at is None:
+        return ()
+    place = _title_ask_places(events, this_turn=this_turn)
+    settled = []
+    for req in requirements:
+        if not _is_title_ask(req):
+            continue
+        at = place(req)
+        if at is None or at <= state.skipped_at:
+            settled.append(str(req.id))
+    return tuple(settled)
 
 
 __all__ = [
@@ -818,5 +881,6 @@ __all__ = [
     "suggestion_resolution",
     "title_asked_after_skip",
     "title_offered",
+    "titles_settled_by_skip",
     "wording_question",
 ]
