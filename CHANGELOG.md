@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.236.0] - 2026-12-17
+
+### Fixed
+- fix(kria): keep editing the last finished video after the creator stops a render (KRI-1843) (#2782) <!-- release-pr: 2782 -->
+
 ## [0.91.235.0] - 2026-12-17
 
 ### Fixed
