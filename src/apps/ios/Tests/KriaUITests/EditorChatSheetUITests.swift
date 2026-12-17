@@ -43,6 +43,11 @@ final class EditorChatSheetUITests: XCTestCase {
             .map(\.value).max() ?? 0
         print("KRI-1842 squeezedLayouts=\(squeezed) worstBlockAfterTapMs=\(worst) scrollToEnd+\((after["chat.scrollToEnd"] ?? 0) - (before["chat.scrollToEnd"] ?? 0))")
         XCTAssertEqual(squeezed, 0, "opening the keyboard laid the conversation out \(squeezed) times with less than a row of room")
+        // The keyboard belongs to this sheet's composer, not to the main chat's composer behind the editor.
+        guard let typing = composer(app) else { return }
+        typing.typeText("Brighter")
+        let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "Brighter"), object: typing)
+        XCTAssertEqual(XCTWaiter.wait(for: [typed], timeout: 5), .completed, "what she types lands in the sheet's composer")
     }
 
     private func sendWithTheSheetOpen(suggestions: [String: String]) {
