@@ -8432,6 +8432,10 @@ def _creator_messages(events: Sequence[tuple[str, Any]]) -> str:
     )
 
 
+# This turn's own brief updates are not stored yet, so they have no turn id of their own.
+_THIS_TURN = "kri1843:this-turn"
+
+
 async def _title_asked_after_skip(
     db: AsyncSession,
     planned: PlannedKriaTurn,
@@ -8458,9 +8462,11 @@ async def _title_asked_after_skip(
     if planned.brief_updates:
         with suppress(BriefUpdateBatchError):
             brief = apply_updates(
-                brief, planned.brief_updates, source_turn_id=None, creator_text=creator_text
+                brief, planned.brief_updates, source_turn_id=_THIS_TURN, creator_text=creator_text
             )
-    ask = title_asked_after_skip(events, creative, brief.live() if brief is not None else ())
+    ask = title_asked_after_skip(
+        events, creative, brief.live() if brief is not None else (), this_turn=_THIS_TURN
+    )
     if ask is None:
         return creative, planned
     digest = media_digest(planned.media_snapshot)

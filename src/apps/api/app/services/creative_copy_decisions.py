@@ -734,6 +734,8 @@ def title_asked_after_skip(
     events: Sequence[tuple[str, Mapping[str, Any] | None]],
     states: Mapping[str, CreativeCopyState],
     requirements: Iterable[Any],
+    *,
+    this_turn: str,
 ) -> TitleAskAfterSkip | None:
     """The opening title she asked for after the skip that ``states`` still hold, else None.
 
@@ -743,9 +745,10 @@ def title_asked_after_skip(
     decision (an in-place editor edit adds her words straight to the video), so the fold still
     reads "skipped" and a full re-plan would leave her later title out (KRI-1843 C).
 
-    A requirement is placed at its source turn's message in ``events``. One with no source turn
-    is this turn's own: its message is the newest. A "no title" ask (``facts.title`` off) is never
-    a title ask.
+    A requirement is placed at its source turn's message in ``events``. One stamped ``this_turn``
+    (this turn's own updates, not stored yet) is at the newest message. A stored one with no source
+    turn (a legacy row) cannot be placed, so it never undoes the skip. A "no title" ask
+    (``facts.title`` off) is never a title ask.
     """
     from app.services.choice_questions import CONTENT_KEY  # noqa: PLC0415 - import cycle
 
@@ -768,7 +771,7 @@ def title_asked_after_skip(
         if off is False or (isinstance(off, str) and off.strip().casefold() == "off"):
             continue
         source = req.source_turn_id
-        at = said_at.get(str(source)) if source is not None else newest
+        at = newest if source == this_turn else said_at.get(str(source)) if source else None
         if at is not None and at > state.at:
             later.append((at, req))
     if not later:

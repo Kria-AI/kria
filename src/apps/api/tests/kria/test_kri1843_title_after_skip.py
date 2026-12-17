@@ -6,8 +6,9 @@ after a skip. These pin the cases it does not reach, from its failure list:
 2. A title ask stated BEFORE the skip comes back (the skip must still win over it).
 4. Words she did not type in quotes are drawn with no question: they must come back as a reopened
    title (``words`` None), never as her approved words.
-Also: a "no title" ask is never a title ask; an ask with no source turn is this turn's own (the
-newest message), so a title asked in the remake's own message counts; with no skip, nothing.
+Also: a "no title" ask is never a title ask; this turn's own ask (``this_turn``) is the newest
+message, so a title asked in the remake's own message counts; a stored ask with no source turn
+(a legacy row) is never placed after the skip; with no skip, nothing.
 """
 
 from __future__ import annotations
@@ -50,9 +51,12 @@ def _title(source: str | None, literal: str | None = "Camp lantern", **facts: An
     )
 
 
+THIS_TURN = "this-turn"
+
+
 def _ask(events: list[tuple[str, Any]], *requirements: BriefRequirement):
     states = fold_creative_copy(events, dependency_digest=DIGEST)
-    return title_asked_after_skip(events, states, requirements)
+    return title_asked_after_skip(events, states, requirements, this_turn=THIS_TURN)
 
 
 def test_a_title_asked_before_the_skip_stays_skipped():
@@ -90,10 +94,15 @@ def test_a_no_title_ask_is_never_a_title_ask(off):
     assert _ask(events, _title("t2", literal=None, title=off)) is None
 
 
-def test_an_ask_with_no_source_turn_is_this_turns_own():
+def test_this_turns_own_ask_is_the_newest_message():
     events = [SKIP, _said("t2", 'Redo it with the "Camp lantern" title')]
-    ask = _ask(events, _title(None))
+    ask = _ask(events, _title(THIS_TURN))
     assert ask is not None and ask.words == "Camp lantern"
+
+
+def test_a_stored_ask_with_no_source_turn_never_undoes_the_skip():
+    events = [_said("t1", 'Add the "Camp lantern" title'), SKIP, _said("t2", "redo")]
+    assert _ask(events, _title(None)) is None
 
 
 def test_a_superseded_title_ask_is_ignored():
