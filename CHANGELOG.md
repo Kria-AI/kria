@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.235.0] - 2026-12-17
+
+### Fixed
+- fix(ios): name a full iPhone when a file can't be added, with Retry (KRI-1840) (#2781) <!-- release-pr: 2781 -->
+
 ## [0.91.234.0] - 2026-12-17
 
 ### Changed
