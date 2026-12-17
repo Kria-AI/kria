@@ -9,7 +9,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from types import SimpleNamespace
 from typing import Any
 
@@ -34,6 +34,7 @@ from app.kria.brief_checks import (
     plan_facts_from_editor_payload,
     plan_facts_from_strategy,
     reason_in_every_language,
+    said_cant_before_receipt,
     speaker_background_waits_for_render,
     talking_caption_promise,
     unsaid_cue_reason,
@@ -775,6 +776,7 @@ def assess_readiness(
     order_execution: Mapping[str, Any] | None = None,
     order_source_context: OrderReplacementSourceContext | None = None,
     plan_blockers: Sequence[RequirementReceipt] = (),
+    recorded_refusals: Collection[str] = (),
     adopt_recheck: bool = False,
 ) -> dict[str, Any]:
     """Account for every live ID using existing policy, checkers and contract.
@@ -791,6 +793,12 @@ def assess_readiness(
     speed ask that plan can't place. Each one replaces the draft check's verdict, so the
     creator hears it before the card. They only ever hold a draft back, never make one ready,
     so an approval re-check that does not run the plan can never disagree with a ready draft.
+
+    ``recorded_refusals`` (KRI-1843 D) are the live asks the chat already answered "I can't"
+    when the draft was judged (`recorded_refusals.recorded_refusal_ids`), pinned on its binding
+    (`BriefBinding.recorded_refusal_ids`) so every re-check reads the same ids. One nothing checked
+    is declined with that answer ("I still can't do this, as I said earlier"): approvable, as the
+    chat already told the creator. A checker's own verdict is never replaced.
 
     KRI-901: ``protected_marks`` says this draft renders on the phone Talking writer for an
     app that shows the mark card (`protected_targets.marks_route`); only then do
@@ -895,6 +903,7 @@ def assess_readiness(
             order_execution=order_execution,
             order_source_context=order_source_context,
             plan_blockers=plan_blockers,
+            recorded_refusals=recorded_refusals,
         )
         again = report.get("recheck")
         report["recheck"] = {
@@ -1123,20 +1132,29 @@ def assess_readiness(
             and _no_pre_render_checker(req, facts)
             else "evidence_missing"
         )
-        order_line = None
+        decline_line = None
         if req.id in declined and own in {"unverified", "evidence_missing"}:
             # Nothing checked this ask, and the route cannot read it: said plainly, approvable.
             # (A checker's own verdict, e.g. the words are missing, is never hidden by this.)
             own = "declined"
+        elif (
+            req.id in recorded_refusals
+            and not checked
+            and not is_story_requirement
+            and own in {"unverified", "evidence_missing"}
+        ):
+            # KRI-1843 D: nothing checked this ask, and the chat already said it can't be done.
+            own = "declined"
+            decline_line = said_cant_before_receipt(req).reason
         elif own == "evidence_missing" and _order_not_promised(
             req, facts, contract, editor_draft=editor_payload is not None
         ):
             own = "declined"
-            order_line = say(en=_ORDER_NOT_PROMISED, tr=_REASON_TR[_ORDER_NOT_PROMISED])
+            decline_line = say(en=_ORDER_NOT_PROMISED, tr=_REASON_TR[_ORDER_NOT_PROMISED])
         disposition = "unsupported" if policy_problem else own
         own_reason = (
-            order_line
-            if order_line is not None
+            decline_line
+            if decline_line is not None
             else declined[req.id].text
             if own == "declined"
             else receipt.reason
@@ -1679,6 +1697,7 @@ async def assess_saved_document(  # noqa: ANN201
         prepared_collection_story=document.prepared_collection_story,
         creator_id=creator_id,
         prepared_research=document.brief_binding.prepared_research,
+        recorded_refusals=document.brief_binding.recorded_refusal_ids,
     )
     if digest(media_identity(snapshot_media(item))) != report["media_digest"]:
         raise ApprovalReadinessError(

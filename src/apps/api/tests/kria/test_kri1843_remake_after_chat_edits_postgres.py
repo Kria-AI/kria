@@ -28,6 +28,23 @@ D. An ask Kria already answered "not possible".
    approvable, as the refusal already told her.
 7. The ask restated after the refusal, or judged again by a checker, still reads the old refusal
    (covered by `tests/kria/test_kri1843_recorded_refusals.py`).
+
+D under approval readiness (on in production: every account), written before its fix.
+8. Readiness judges the redo with its own receipts, which have no checker for the refused ask:
+   it is ``evidence_missing`` and holds the redo ("I can't confirm this draft does it yet"), or
+   ``unverified`` and approvable while the card lists it under "Have a look at these".
+9. The card and readiness disagree: one says "Couldn't" while the other holds or hides the ask.
+10. The approval's re-check does not know about the refusal: it re-assesses the ask on its own,
+    its report no longer matches the saved one, and the tap fails ("Something this saved edit
+    depends on has changed").
+11. The re-checks read the thread again instead of what the draft was judged on: a chat message
+    after the draft changes the answer, so an unchanged draft stops being approvable, or a later
+    refusal makes an older draft approvable (the ids are pinned on the brief binding).
+12. A pinned id overrides a checker's own verdict (words found missing, an ask proven met), or
+    an ask no longer live (covered by `tests/kria/test_kri1843_readiness_refusals.py`).
+13. A binding with no refusals changes its digest or wire shape (every stored binding must still
+    verify, `test_kri881_reader_tolerance.py`), or a rebuilt binding (dragged clip order, research
+    narrowed) drops the pinned ids (`test_kri1843_readiness_refusals.py`).
 """
 
 from __future__ import annotations
@@ -50,7 +67,13 @@ from app.database import sync_session
 from app.kria import planner
 from app.kria.brief import BriefUpdate, load_latest_brief_sync
 from app.kria.brief_binding import BriefBinding
-from app.models import CreationThread, CreatorAgentApproval, CreatorEditDraft
+from app.kria.recorded_refusals import SAID_CANT_BEFORE
+from app.models import (
+    CreationThread,
+    CreativeBriefVersion,
+    CreatorAgentApproval,
+    CreatorEditDraft,
+)
 from app.tasks import kria_runtime
 from tests.kria.test_kri945_global_text_journey import _dismiss_card
 from tests.kria.test_kri1660_intro_look_e2e_postgres import MEDIA_ID, _saved_talking_edit
@@ -320,3 +343,62 @@ async def test_redo_reports_an_ask_it_already_refused_as_not_done(monkeypatch):
     assert (reviewed["status"], reviewed["verification"]) == ("not_possible", "checked"), reviewed
     assert reply.parts is not None
     assert not any(LOGO in line for line in reply.parts.look), reply.text
+
+
+def _saved_readiness(turn_id) -> dict:  # noqa: ANN001
+    with sync_session() as db:
+        approval = db.execute(
+            select(CreatorAgentApproval).where(CreatorAgentApproval.turn_id == turn_id)
+        ).scalar_one_or_none()
+        assert approval is not None, "the redo has no approval card"
+        draft = db.get(CreatorEditDraft, approval.draft_id)
+        return draft.snapshot_json["brief_coverage"]["approval_readiness"]
+
+
+@pytest.mark.asyncio
+async def test_redo_under_approval_readiness_says_couldnt_and_approves(monkeypatch):
+    monkeypatch.setattr(settings, "kria_approval_readiness_enabled", True)
+    saved = _scripted(monkeypatch)
+    with sync_session() as db:
+        # Her first request, read with nothing to pin (production's thread had a brief before the
+        # title ask; readiness holds any draft of a thread with none).
+        db.add(CreativeBriefVersion(thread_id=saved.thread_id, version=1, requirements=[]))
+        db.commit()
+    scripted = planner._call_brief_extractor
+
+    async def newest_message(inputs, *, creator_request, **kwargs):  # noqa: ANN001, ANN202
+        # With a brief saved the extractor reads her newest message alone (`brief_context`).
+        # Her first "add a title" stays unrecorded, as in the journeys above.
+        said = inputs.agent_input.user_message
+        if not creator_request and said != "Add an opening title":
+            creator_request = said
+        return await scripted(inputs, creator_request=creator_request, **kwargs)
+
+    monkeypatch.setattr(planner, "_call_brief_extractor", newest_message)
+    run = await _chat_to_redo(saved)
+
+    # The redo is offered, not held behind "I can't confirm this draft does it yet".
+    assert run.redone.event_type == "draft_applied", run.redone.content
+    readiness = _saved_readiness(run.chat.turn_ids[-1])
+    assert readiness["ready"], readiness
+    row = {r["requirement_id"]: r for r in readiness["requirements"]}[run.logo_id]
+    assert row["disposition"] == "declined", row
+    # Decided once: every re-check reads the refusal the draft was judged on, not the thread.
+    assert _approval_binding(run.chat.turn_ids[-1]).recorded_refusal_ids == [run.logo_id]
+    # Its card says the refusal again, never "have a look", in the words readiness approved.
+    receipts = {r["requirement_id"]: r for r in run.redone.payload["requirement_receipts"]}
+    logo = receipts[run.logo_id]
+    assert (logo["status"], logo["verification"]) == ("not_possible", "checked"), logo
+    assert logo["reason"] == row["reason"] == SAID_CANT_BEFORE
+    looks = [
+        line
+        for detail in run.redone.payload.get("reply_details") or []
+        if detail.get("kind") == "look"
+        for line in detail.get("lines") or []
+    ]
+    assert not any(LOGO in line for line in looks), looks
+    assert LOGO in run.redone.content
+    assert SAID_CANT_BEFORE in run.redone.content
+    # Her tap re-runs readiness on what the draft pinned, and it still agrees.
+    job = await _approve_and_dispatch(run.chat)
+    assert job.all_candidates["creator_strategy"]["opening_title"] == TITLE

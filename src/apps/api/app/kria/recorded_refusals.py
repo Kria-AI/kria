@@ -11,11 +11,16 @@ behind a simpler-version offer. The refused ask stays in the brief, as the creat
 Only the chat's own answer counts, and only while it is the newest verdict on an ask stated at or
 before it. A render's, a draft's or an intent review's "can't" is not reused (a remake may do
 those), and a receipt the re-plan judged itself is never overwritten.
+
+Under approval readiness the ids are decided once, when the draft is judged
+(`recorded_refusal_ids`), and pinned on its brief binding (`BriefBinding.recorded_refusal_ids`):
+every re-assessment of that draft reads the pinned ids, never the thread again, so a chat message
+after the draft cannot change whether it is approvable.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from app.kria.brief import BriefRequirement
@@ -66,42 +71,93 @@ def _refused_at(events: Sequence[VerdictEvent]) -> dict[str, int]:
     return {rid: index for rid, (index, refused) in newest.items() if refused}
 
 
-def with_recorded_refusals(
-    receipts: Sequence[RequirementReceipt],
-    requirements: Iterable[BriefRequirement],
-    events: Sequence[VerdictEvent],
-) -> list[RequirementReceipt]:
-    """``receipts`` with each unchecked one the chat already refused reported as not done.
+def recorded_refusal_ids(
+    requirements: Iterable[BriefRequirement], events: Sequence[VerdictEvent]
+) -> list[str]:
+    """The live requirement ids, in brief order, whose newest verdict is the chat's "I can't".
 
     ``events`` are the thread's stored events in order (``user_message`` ones carry their turn id).
     A requirement counts as refused when its source turn's message comes before the refusal: an
-    ask restated or changed since then is a new ask, and keeps its receipt.
+    ask restated or changed since then is a new ask.
     """
     refused_at = _refused_at(events)
     if not refused_at:
-        return list(receipts)
+        return []
     said_at: dict[str, int] = {}
     for index, (event_type, payload) in enumerate(events):
         if event_type == _CREATOR_MESSAGE and isinstance(payload, Mapping):
             turn_id = payload.get("turn_id")
             if turn_id:
                 said_at.setdefault(str(turn_id), index)
-    live = {req.id: req for req in requirements if req.live}
-    out: list[RequirementReceipt] = []
-    for receipt in receipts:
-        req = live.get(receipt.requirement_id)
-        refusal = refused_at.get(receipt.requirement_id)
-        stated = said_at.get(str(req.source_turn_id)) if req and req.source_turn_id else None
-        if (
-            req is not None
-            and refusal is not None
-            and receipt.verification == "unchecked"
-            and stated is not None
-            and stated < refusal
-        ):
-            receipt = said_cant_before_receipt(req)
-        out.append(receipt)
+    out: list[str] = []
+    for req in requirements:
+        refusal = refused_at.get(req.id)
+        stated = said_at.get(str(req.source_turn_id)) if req.source_turn_id else None
+        if req.live and refusal is not None and stated is not None and stated < refusal:
+            out.append(req.id)
     return out
 
 
-__all__ = ["SAID_CANT_BEFORE", "VerdictEvent", "with_recorded_refusals"]
+def with_said_cant_before(
+    receipts: Sequence[RequirementReceipt],
+    requirements: Iterable[BriefRequirement],
+    refused_ids: Collection[str],
+) -> list[RequirementReceipt]:
+    """``receipts`` with each unchecked one in ``refused_ids`` reported as not done."""
+    live = {req.id: req for req in requirements if req.live and req.id in refused_ids}
+    return [
+        said_cant_before_receipt(live[receipt.requirement_id])
+        if receipt.requirement_id in live and receipt.verification == "unchecked"
+        else receipt
+        for receipt in receipts
+    ]
+
+
+def with_recorded_refusals(
+    receipts: Sequence[RequirementReceipt],
+    requirements: Iterable[BriefRequirement],
+    events: Sequence[VerdictEvent],
+) -> list[RequirementReceipt]:
+    """``receipts`` with each unchecked one the chat already refused reported as not done."""
+    requirements = list(requirements)
+    return with_said_cant_before(receipts, requirements, recorded_refusal_ids(requirements, events))
+
+
+def load_recorded_refusal_ids_sync(
+    db: Any, *, thread_id: object, requirements: Iterable[BriefRequirement]
+) -> list[str]:
+    """`recorded_refusal_ids` over the thread's stored events, reading only the turn ids and
+    receipts it needs."""
+    from sqlalchemy import select  # noqa: PLC0415
+
+    from app.models import CreationThreadEvent  # noqa: PLC0415
+
+    payload = CreationThreadEvent.payload
+    rows = db.execute(
+        select(
+            CreationThreadEvent.event_type,
+            payload["turn_id"].astext,
+            payload["turn_value"].astext,
+            payload["requirement_receipts"],
+        )
+        .where(CreationThreadEvent.thread_id == thread_id)
+        .order_by(CreationThreadEvent.sequence)
+    ).all()
+    events = [
+        (
+            event_type,
+            {"turn_id": turn_id, "turn_value": turn_value, "requirement_receipts": stored},
+        )
+        for event_type, turn_id, turn_value, stored in rows
+    ]
+    return recorded_refusal_ids(requirements, events)
+
+
+__all__ = [
+    "SAID_CANT_BEFORE",
+    "VerdictEvent",
+    "load_recorded_refusal_ids_sync",
+    "recorded_refusal_ids",
+    "with_recorded_refusals",
+    "with_said_cant_before",
+]
