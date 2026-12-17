@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import unicodedata
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
@@ -731,11 +730,6 @@ class TitleAskAfterSkip:
     words: str | None
 
 
-# A creator's own message naming a title (EN/TR/DE, casefolded): what makes a title row restamped
-# after a skip her later ask rather than a model's rewording (KRI-1843).
-_NAMES_TITLE = re.compile(r"\b(?:titles?|titel\w*|ba[sş]l[iı]k\w*|überschrift\w*|heading)\b")
-
-
 def title_asked_after_skip(
     events: Sequence[tuple[str, Mapping[str, Any] | None]],
     states: Mapping[str, CreativeCopyState],
@@ -753,9 +747,9 @@ def title_asked_after_skip(
 
     A requirement is placed at its source turn's message in ``events``. One stamped ``this_turn``
     (this turn's own updates, not stored yet) is at the newest message. A stored one with no source
-    turn (a legacy row) cannot be placed, so it never undoes the skip. Any change restamps a row's
-    source turn, so a row placed after the skip counts only when her own message there names a
-    title, or a message of hers after the skip says its words. A "no title" ask (``facts.title``
+    turn (a legacy row) cannot be placed, so it never undoes the skip. A row the brief extractor
+    changed after the skip counts: its ``change`` is the model's record that her message there was
+    about the title (KRI-667: never re-read from her words). A "no title" ask (``facts.title``
     off) is never a title ask.
 
     Her messages are read as stored (``CONTENT_KEY``, the first 400 characters): quoted words past
@@ -774,15 +768,14 @@ def title_asked_after_skip(
         newest = index
         if payload.get("turn_id"):
             said_at.setdefault(str(payload["turn_id"]), index)
-    said: dict[int, str] = {
-        index: normalize_copy(payload[CONTENT_KEY])
+    texts = [
+        str(payload[CONTENT_KEY])
         for index, (role, payload) in enumerate(events)
         if index > state.at
         and role == "user"
         and isinstance(payload, Mapping)
         and payload.get(CONTENT_KEY)
-    }
-    later_words = " | ".join(said.values()).casefold()
+    ]
     later: list[tuple[int, Any]] = []
     for req in requirements:
         if not (req.live and req.kind == "text" and req.scope == "title"):
@@ -792,16 +785,13 @@ def title_asked_after_skip(
             continue
         source = req.source_turn_id
         at = newest if source == this_turn else said_at.get(str(source)) if source else None
-        if at is None or at <= state.at:
-            continue
-        words = normalize_copy(req.literal).casefold() if req.literal else ""
-        if _NAMES_TITLE.search(said.get(at, "").casefold()) or (words and words in later_words):
+        if at is not None and at > state.at:
             later.append((at, req))
     if not later:
         return None
     _at, req = max(later, key=lambda row: row[0])
     literal = normalize_copy(req.literal) if req.literal else None
-    quoted = literal if literal and creator_quoted(literal, said.values()) else None
+    quoted = literal if literal and creator_quoted(literal, texts) else None
     return TitleAskAfterSkip(requirement_id=str(req.id), literal=literal, words=quoted)
 
 
