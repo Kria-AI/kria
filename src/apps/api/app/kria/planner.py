@@ -299,6 +299,7 @@ from app.services.creative_copy_decisions import (
     question_message,
     title_asked_after_skip,
     title_offered,
+    titles_settled_by_skip,
     wording_question,
 )
 from app.services.creative_copy_gate import OPEN_COPY_STATES
@@ -2690,21 +2691,33 @@ _GUARDED_MISSES = frozenset(
 _FAILED_JOB_STATUSES = frozenset(
     {"processing_failed", "variants_failed", "matching_failed", "no_labeled_tracks"}
 )
+# What `services.job_cancel.lock_and_cancel_job` leaves: the creator's Stop, or an admin cancel.
+_STOPPED_JOB_STATUS = "cancelled"
 
 
 def job_never_rendered(job: Any) -> bool:
-    """The item's current job FAILED and never produced (or started) a variant.
+    """The item's current job FAILED, or the creator stopped it, and it has no video.
 
     There is nothing to edit in place and nothing in flight, so a follow-up is a
     re-plan of the brief, not an "editor target unavailable" dead end. A job with any
     ready/in-flight variant (or one that is still queued/processing) is NOT this case.
+
+    KRI-1843: a stopped job (`cancel_render`, status `cancelled`) is terminal like a failed
+    one. Left out of this, her next chat edit found no ready variant on the stopped job and
+    never looked at the video she still had (`_last_ready_render`), so every edit was refused.
+    A row the stop left `rendering`/`pending` will never finish, so only `ready` counts there.
     """
-    if getattr(job, "status", None) not in _FAILED_JOB_STATUSES:
+    status = getattr(job, "status", None)
+    stopped = status == _STOPPED_JOB_STATUS
+    if not stopped and status not in _FAILED_JOB_STATUSES:
         return False
     variants = (getattr(job, "assembly_plan", None) or {}).get("variants") or []
     return not any(
         isinstance(row, dict)
-        and (row.get("render_status") == "ready" or row.get("render_status") in _IN_FLIGHT_STATUSES)
+        and (
+            row.get("render_status") == "ready"
+            or (not stopped and row.get("render_status") in _IN_FLIGHT_STATUSES)
+        )
         for row in variants
     )
 
@@ -3132,17 +3145,20 @@ async def _load_editor_target(
     # The editor snapshot reads only editable lanes (never rendered artifacts), so a
     # creator's CURRENT editor state may be answered while a render is in flight; a
     # state built on an older render is caught as stale just below.
+    # A stopped job is terminal: a row it left in flight will never be ready (KRI-1843).
+    stopped = getattr(job, "status", None) == _STOPPED_JOB_STATUS
+    in_flight_row = None if stopped else target_row
     if (
         variant is None
         and editor_state is not None
-        and target_row
-        and target_row.get("render_status") in _IN_FLIGHT_STATUSES
+        and in_flight_row
+        and in_flight_row.get("render_status") in _IN_FLIGHT_STATUSES
     ):
-        variant = target_row
+        variant = in_flight_row
     if (
         variant is None
-        and target_row
-        and target_row.get("render_status") in _IN_FLIGHT_STATUSES | {_PHONE_RENDER_IN_FLIGHT}
+        and in_flight_row
+        and in_flight_row.get("render_status") in _IN_FLIGHT_STATUSES | {_PHONE_RENDER_IN_FLIGHT}
     ):
         # The creator just saved the editor (or a render is queued, here or on the phone):
         # the target exists and will be ready again shortly. Not a missing/failed variant.
@@ -8445,7 +8461,7 @@ async def _title_asked_after_skip(
     thread_id: uuid.UUID,
     creator_id: uuid.UUID,
     creator_text: str | None,
-) -> tuple[dict[str, CreativeCopyState], PlannedKriaTurn]:
+) -> tuple[dict[str, CreativeCopyState], PlannedKriaTurn, tuple[str, ...]]:
     """KRI-1843 C: a title she asked for after skipping one is not left out by the old skip.
 
     An in-place edit adds her words to the video and records no decision, so the fold still
@@ -8454,21 +8470,24 @@ async def _title_asked_after_skip(
     the fold (the strategy below, the commit and approval gates, the brief this draft binds, the
     renderer) agrees on them. A later ask without her quoted words reopens the title instead: the
     gate asks about it, and never draws words she did not approve.
+
+    Also returns the title asks the skip settled (`titles_settled_by_skip`): with the title back,
+    on this redo and every one after it, they stay settled in the brief the draft binds.
     """
     state = creative.get("opening_title")
-    if state is None or not state.cancelled or not settings.creative_brief_for(creator_id):
-        return creative, planned
+    if state is None or state.skipped_at is None or not settings.creative_brief_for(creator_id):
+        return creative, planned, ()
     brief = await load_latest_brief(db, thread_id)
     if planned.brief_updates:
         with suppress(BriefUpdateBatchError):
             brief = apply_updates(
                 brief, planned.brief_updates, source_turn_id=_THIS_TURN, creator_text=creator_text
             )
-    ask = title_asked_after_skip(
-        events, creative, brief.live() if brief is not None else (), this_turn=_THIS_TURN
-    )
+    live = brief.live() if brief is not None else ()
+    settled = titles_settled_by_skip(events, creative, live, this_turn=_THIS_TURN)
+    ask = title_asked_after_skip(events, creative, live, this_turn=_THIS_TURN)
     if ask is None:
-        return creative, planned
+        return creative, planned, settled
     digest = media_digest(planned.media_snapshot)
     log.info(
         "kria_title_asked_after_skip",
@@ -8489,6 +8508,7 @@ async def _title_asked_after_skip(
                 dependency_digest=digest,
             ),
             replace(planned, creative_copy_resolution=resolution),
+            settled,
         )
     reopened = CreativeCopyState(
         target="opening_title",
@@ -8496,7 +8516,7 @@ async def _title_asked_after_skip(
         status="revise" if ask.literal else "authorship",
         candidate=ask.literal,
     )
-    return {**creative, "opening_title": reopened}, planned
+    return {**creative, "opening_title": reopened}, planned, settled
 
 
 async def _gate_unresolved_choices(
@@ -8544,7 +8564,7 @@ async def _gate_unresolved_choices(
         ("assistant", {"creative_copy_resolution": planned.creative_copy_resolution}),
     ]
     creative = fold_creative_copy(folded, dependency_digest=media_digest(planned.media_snapshot))
-    creative, planned = await _title_asked_after_skip(
+    creative, planned, skipped_title_asks = await _title_asked_after_skip(
         db,
         planned,
         creative,
@@ -8621,6 +8641,12 @@ async def _gate_unresolved_choices(
         strategy = {**strategy, "omitted_copy_targets": omitted}
     elif "omitted_copy_targets" in strategy:
         strategy = {key: value for key, value in strategy.items() if key != "omitted_copy_targets"}
+    # KRI-1843: a skipped title supersedes every title ask; one her later ask brought back keeps
+    # those the skip settled superseded (`answered_brief`), so they are never bound live again.
+    if skipped_title_asks and "opening_title" not in omitted:
+        strategy = {**strategy, "skipped_title_asks": list(skipped_title_asks)}
+    elif "skipped_title_asks" in strategy:
+        strategy = {key: value for key, value in strategy.items() if key != "skipped_title_asks"}
     if approved_copy or strategy != arguments.get("strategy"):
         strategy = {**strategy, **approved_copy}
         apply_intent = apply_intent.model_copy(
