@@ -70,6 +70,7 @@ _DECISION_FIELDS: dict[str, frozenset[str]] = {
             "title_animation",
             "label_position",
             "omitted_copy_targets",
+            "skipped_title_asks",
         }
     ),
     "length": frozenset({"target_duration_s", "duration_approval"}),

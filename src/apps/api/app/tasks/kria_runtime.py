@@ -394,6 +394,37 @@ def _full_creator_request_sync(db, *, thread_id: uuid.UUID, through_sequence: in
     return None if request_over_budget(request, tap_message="", brief=None) else request
 
 
+def _with_recorded_refusals_sync(  # noqa: ANN001
+    db, *, thread_id: uuid.UUID, receipts: list, requirements: list
+) -> list:
+    """KRI-1843 D: an unchecked receipt the chat already answered "I can't" reads "Couldn't"
+    (`recorded_refusals`), never "have a look". Reads only the turn ids and receipts it needs."""
+    if db is None or not any(receipt.verification == "unchecked" for receipt in receipts):
+        # A review built with no session (a unit caller) has no stored verdicts to read.
+        return receipts
+    from app.kria.recorded_refusals import with_recorded_refusals  # noqa: PLC0415
+
+    payload = CreationThreadEvent.payload
+    rows = db.execute(
+        select(
+            CreationThreadEvent.event_type,
+            payload["turn_id"].astext,
+            payload["turn_value"].astext,
+            payload["requirement_receipts"],
+        )
+        .where(CreationThreadEvent.thread_id == thread_id)
+        .order_by(CreationThreadEvent.sequence)
+    ).all()
+    events = [
+        (
+            event_type,
+            {"turn_id": turn_id, "turn_value": turn_value, "requirement_receipts": stored},
+        )
+        for event_type, turn_id, turn_value, stored in rows
+    ]
+    return with_recorded_refusals(receipts, requirements, events)
+
+
 def _marks_route_sync(  # noqa: ANN001
     db,
     *,
@@ -3556,6 +3587,13 @@ def _complete_draft_turn(
                         # An ask the render route does not read is answered plainly now.
                         receipts = with_route_declines(
                             receipts, answered, document.strategy, route=route_name
+                        )
+                    if not editor_turn and not readiness_required:
+                        # KRI-1843 D: a re-plan has no checker for an ask the chat refused.
+                        # Not under approval readiness: its six re-assessments would each need the
+                        # thread's verdicts to agree with the saved report (open, KRI-1843).
+                        receipts = _with_recorded_refusals_sync(
+                            db, thread_id=thread.id, receipts=receipts, requirements=brief.live()
                         )
                     bound = False
                     if editor_turn and not compiled.diff.unavailable:
@@ -9873,6 +9911,10 @@ def _approved_generation_requirements_reply(
     )
     order = {req_id: index for index, req_id in enumerate(live)}
     receipts.sort(key=lambda receipt: order.get(receipt.requirement_id, len(order)))
+    # KRI-1843 D: an ask the chat already refused is "Couldn't", never a look at the video.
+    receipts = _with_recorded_refusals_sync(
+        db, thread_id=thread.id, receipts=receipts, requirements=brief.live()
+    )
     # KRI-558: an ask no check could decide says what the finished video holds, never
     # "I can't verify this one automatically".
     receipts = [

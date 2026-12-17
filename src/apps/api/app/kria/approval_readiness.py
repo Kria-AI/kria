@@ -101,6 +101,7 @@ _TEXT_FIELDS = frozenset(
         "clip_intents",
         "resolved_clip_intents",
         "omitted_copy_targets",
+        "skipped_title_asks",
         "caption_style",
         "song_captions",
         "font_family",
