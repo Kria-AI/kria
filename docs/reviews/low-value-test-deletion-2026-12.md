@@ -1,10 +1,13 @@
-# Low-value test deletion (2026-12-16)
+# Low-value test deletion (2026-12-16, second pass 2026-12-17)
 
 The suite is too large to pair every remaining test with a bug, so the remaining
 tests are grouped by the behavior they protect. A test stayed when a specific
 bug could be named. A test was deleted only when its assertions were a version
-literal, a copy or label pin, a "does not throw", or a duplicate of a stronger
-test of the same path. Mixed tests were kept whole. Nothing was rewritten.
+literal, a copy or label pin, a "does not throw", a duplicate of a stronger
+test of the same path, or a mock so complete that the test could not fail.
+Mixed tests were kept whole. Nothing was rewritten. Items marked "Second pass"
+were added on 2026-12-17 after a read of the call-only, heavily mocked,
+duplicate-body, crash-only, and copy leads. The counts below are cumulative.
 
 KRI-198 already removed the earlier class-name, constant, and prompt-substring
 pins. This pass did not delete tests that catch a named incident, a kill-switch
@@ -53,13 +56,47 @@ never hears the error.
   repeated the action-label shape check already in
   `job-failure-copy.test.ts`, which also checks the recovery action and that the
   raw failure code does not reach the creator.
+- Second pass. `src/apps/api/tests/evals/test_asset_user_context_payloads.py`
+  was the same two tests as `tests/agents/test_asset_user_context_payloads.py`
+  (`test_overlay_placement_prompt_labels_user_context`,
+  `test_visual_treatment_prompt_labels_user_context`). The agents file still
+  checks that creator-authored `user_context` reaches both prompts. This was a
+  copied unit test, not an eval replay fixture.
+- Second pass. `src/apps/api/tests/kria/test_pinned_text_ranges.py::test_the_apply_strategy_tool_schema_still_does_not_grow`
+  repeated `test_pinned_texts.py::test_the_apply_strategy_tool_schema_does_not_grow`
+  (the same `pinned_texts` absence on `CreativeStrategy`).
+- Second pass. `src/apps/api/tests/pipeline/test_slide_post_sizes.py::test_cache_digests_are_pinned`
+  repeated the two digest pins in
+  `test_slide_post_framing.py::test_unframed_slide_cache_digest_is_unchanged`.
+  The sizes file still checks that an unset Fit is not serialized and that a
+  Fit change moves the digest.
+- Second pass. `src/apps/api/tests/routes/test_generative_jobs.py::test_dispatch_edit_carousel_absent_alone_is_not_a_valid_edit_field`
+  called `dispatch_edit_variant` with the same empty payload as
+  `test_dispatch_edit_rejects_empty_payload`. The sibling that passes an
+  explicit carousel `null` still checks that a clear is a real edit.
+- Second pass. `src/apps/api/tests/tasks/test_conformance_build.py::test_gemini_upload_failure_does_not_raise`
+  patched `_run` to raise, the same wrapper path as
+  `test_agent_failure_does_not_raise`. The gemini upload itself was never
+  invoked. The remaining test still checks that an agent failure does not fail
+  the task.
+
+### Over-mocked
+
+- Second pass. `src/apps/api/tests/tasks/test_conformance_build.py::test_inner_run_persists_verdict`
+  swallowed every exception from `_run` and asserted nothing, so a missed
+  write still passed. `test_conformance_persisted_on_success` still checks
+  that the wrapper enters `_run` with the ownership epoch.
 
 ### Empty groups
 
-No test was deleted as a snapshot, a was-it-called assertion, an over-mocked
-test, or a "no nameable bug" leftover. Call-count tests that stayed are ones
-where the call is the bug: the wrong renderer ran, Gemini ran on a cache hit,
-or a kill switch still took the new path.
+No test was deleted as a snapshot or a was-it-called assertion. Call-count
+tests that stayed are ones where the call is the bug: the wrong renderer ran,
+Gemini ran on a cache hit, a kill switch still took the new path, a render
+worker was woken for the wrong queue, or a credential tier was skipped. A
+second pass read the call-only, heavily mocked, crash-only, and copy leads and
+left those groups in place when a bug could be named. `XCTAssertNoThrow` on
+`validate()` stays: the bug is a legal recipe being rejected. Mixed class-name
+and copy tests were not rewritten.
 
 ## Remaining tests, grouped
 
@@ -157,3 +194,33 @@ worker tests refuse `nova_test` unless `CI`, `GITHUB_ACTIONS`, and
 runs and hit the 30s timeout on both after runs. Alone, with the timeout raised,
 it passed in 56.85s. The diff does not touch it. It pages the whole
 request-following table, which this database filled up across the earlier full runs.
+
+## Second pass (2026-12-17)
+
+Same machine and the same runner script. Before is still the `main` baseline
+above (collected 57,270, median wall 1919s), recorded before any deletion on
+this PR. After is this branch once the second-pass deletions are in.
+
+API after, two runs, identical counts: 57,260 collected; 57,078 passed; 14
+failed; 104 skipped; 64 xfailed; 24 subtests passed. Wall clock 2196s and 2252s,
+median 2224s. Per-shard wall medians: 322.5s, 302.0s, 317.0s, 354.5s, 612.5s,
+315.5s.
+
+The seven deleted API tests account for the drop from 57,267 collected (after
+the first pass) to 57,260. The median wall is higher than the `main` baseline.
+The added minutes are in shard 4's process wall (589s and 636s) while that
+shard's pytest phase stayed about 5 minutes (305s and 321s). This database has
+been filled by the earlier full runs. Deleting seven fast tests does not add
+that time.
+
+Thirteen of the fourteen failures are the same on both second-pass runs: the
+twelve environment failures from the baseline, plus the request-following 30s
+timeout. The fourteenth failure was a different undo test each run
+(`test_undo_puts_back_exactly_what_the_creator_had[orientation]`, then
+`test_u1_undo_gives_the_card_back_once[transition-editor]`). Both logged
+`kria_turn_lease_lost` with the lease already expired by about 270–300 seconds.
+Run alone, those cases passed: 19 tests in 10.88s. The diff does not touch them.
+
+The five edited API files passed on their own: 289 tests in 30.51s. No web or
+iOS test changed in this pass, so those source counts stay 823 and 5,354.
+Native iOS still cannot run here.
