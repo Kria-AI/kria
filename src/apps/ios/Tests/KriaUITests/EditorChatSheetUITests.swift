@@ -25,10 +25,14 @@ final class EditorChatSheetUITests: XCTestCase {
     /// rest from the one it does see, and pins its end again after every guess: on the iPhone 15 simulator the content
     /// height swung between 4,800 and 5,600 pt a dozen times inside that one layout. The same chat with the keyboard up
     /// in the main chat (274 pt of conversation) never froze.
+    ///
+    /// The sheet now rises to full height before the keyboard. Raised by the app (not dragged by hand), the sheet laid
+    /// the conversation out at two heights in turn as the keyboard came up, and the end was pinned again inside each of
+    /// those layouts: the conversation went blank, and stayed blank, above the keyboard.
     func testTypingInTheEditorChatSheetNeverSqueezesTheConversation() {
         let app = launchEditorWithHistory(extra: ["KRIA_PERF_COUNTERS": "1"])
         defer { app.terminate() }
-        guard openEditorConversation(app) != nil, let field = composer(app) else { return }
+        guard let sheet = openEditorConversation(app), let field = composer(app) else { return }
         let before = counters(app)
         XCTAssertNotNil(before["main.uptimeMs"], "the app's perf counters can be read")
         field.tap()
@@ -43,6 +47,7 @@ final class EditorChatSheetUITests: XCTestCase {
             .map(\.value).max() ?? 0
         print("KRI-1842 squeezedLayouts=\(squeezed) worstBlockAfterTapMs=\(worst) scrollToEnd+\((after["chat.scrollToEnd"] ?? 0) - (before["chat.scrollToEnd"] ?? 0))")
         XCTAssertEqual(squeezed, 0, "opening the keyboard laid the conversation out \(squeezed) times with less than a row of room")
+        guard assertConversationIsDrawn(app, sheet: sheet, moment: "keyboard up") else { return }
         // The keyboard belongs to this sheet's composer, not to the main chat's composer behind the editor.
         guard let typing = composer(app) else { return }
         typing.typeText("Brighter")

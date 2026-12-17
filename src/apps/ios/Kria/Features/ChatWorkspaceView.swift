@@ -2951,7 +2951,7 @@ private struct CreationWorkspaceView: View {
     private var editorConversation: some View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 }) {
+        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 }, pinsEndAfterResize: true) {
             conversationLeading
         } content: {
             conversationHistory(rows.history, echoes: echoes)
