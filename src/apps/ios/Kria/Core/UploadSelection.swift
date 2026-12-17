@@ -1,5 +1,7 @@
+import AVFoundation
 import Foundation
 import KriaMediaEngine
+import Photos
 
 // KRI-125: uploads start while the user is still choosing, and the picker remembers what they
 // already chose. The types here are deliberately UI-free so the rules are unit-testable
@@ -132,6 +134,12 @@ struct UploadFailure: Identifiable, Equatable, Sendable {
         case uploadFailed
         /// A leftover record that can no longer be resumed; it has to be chosen again.
         case cannotResume
+        /// KRI-1840: the iPhone had no room to add the file. Nothing is wrong with the file, and the coordinator
+        /// holds a way to add it again, so Retry works once space was freed.
+        case outOfSpace
+
+        /// Retry does something for this failure.
+        var isRetryable: Bool { self == .uploadFailed || self == .outOfSpace }
     }
 }
 
@@ -240,4 +248,58 @@ extension SourcePrewarmer {
             Perf.event("upload.proxyTranscode.started")
             return try await AVFoundationProxyGenerator(preset: .analysis).makeProxy(for: source, destination: destination)
         })
+}
+
+/// KRI-1840: tells a full iPhone apart from a file that really can't be used. A full phone used to read
+/// "couldn't be read", with no reason and no way to try again.
+enum UploadIntakeFailure {
+    /// With less free space than this, a failure that names no reason of its own is put down to the full phone: the
+    /// system does not always say why a hand-over failed.
+    static let lowSpaceBytes: Int64 = 1_000_000_000
+
+    static var outOfSpaceMessage: String { String(localized: "This iPhone is low on storage. Free up space, then try again.") }
+    static var unreadableMessage: String { String(localized: "This file couldn’t be read. Try Files or choose it again.") }
+
+    /// The error, or one it wraps, is the system saying there is no room.
+    static func isOutOfSpace(_ error: Error) -> Bool {
+        if case MediaEngineError.insufficientStorage = error { return true }
+        let error = error as NSError
+        switch (error.domain, error.code) {
+        case (NSCocoaErrorDomain, NSFileWriteOutOfSpaceError),
+             (NSPOSIXErrorDomain, Int(ENOSPC)), (NSPOSIXErrorDomain, Int(EDQUOT)),
+             (PHPhotosErrorDomain, PHPhotosError.notEnoughSpace.rawValue),
+             (AVFoundationErrorDomain, AVError.diskFull.rawValue):
+            return true
+        default: break
+        }
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? Error, isOutOfSpace(underlying) { return true }
+        if let several = error.userInfo[NSMultipleUnderlyingErrorsKey] as? [Error] { return several.contains(where: isOutOfSpace) }
+        return false
+    }
+
+    /// The failure already tells the creator what is wrong, so free space is never blamed for it.
+    static func namesItsOwnReason(_ error: Error) -> Bool {
+        switch error {
+        case is CancellationError, is CreationUploadError, is UploadConsentError, is MediaSourceContractError, is APIError, is URLError: true
+        case let export as LibraryAssetExportError: export != .writeFailed
+        // A write that didn't finish is what a full disk looks like; the engine's other errors say what they are.
+        case let engine as MediaEngineError: ![.exportFailed, .thumbnailWriteFailed].contains(engine)
+        default: false
+        }
+    }
+
+    /// `error` nil: the hand-over produced no file and no error.
+    static func isOutOfSpace(_ error: Error?, freeBytes: Int64?) -> Bool {
+        if let error {
+            if isOutOfSpace(error) { return true }
+            if namesItsOwnReason(error) { return false }
+        }
+        guard let freeBytes else { return false }
+        return freeBytes < lowSpaceBytes
+    }
+
+    /// Room left for the app's own files, counting what iOS would clear to make space.
+    static func freeBytes() -> Int64? {
+        try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+    }
 }

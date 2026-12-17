@@ -15,12 +15,21 @@ struct PhotoItemFileLoader {
     ///   - hasProvider: whether the item came from the system picker (true) or was made from an identifier (false).
     ///   - viaProvider: loads the picker item's file; nil/throw means the provider could not deliver it.
     func load(identifier: String, hasProvider: Bool, viaProvider: () async throws -> URL?) async throws -> URL {
+        var providerFailure: Error?
         if hasProvider {
             do { if let url = try await viaProvider() { return url } }
             catch is CancellationError { throw CancellationError() }
-            catch { /* fall through: Photos can still hand the original over directly */ }
+            catch { providerFailure = error /* fall through: Photos can still hand the original over directly */ }
         }
-        return try await exporter.exportFile(localIdentifier: identifier)
+        do {
+            return try await exporter.exportFile(localIdentifier: identifier)
+        } catch {
+            // KRI-1840: the provider found the phone full, and the fallback failed for another reason (without
+            // library access it finds no asset). The full phone is the one the creator can do something about.
+            if let providerFailure, !(error is CancellationError),
+               UploadIntakeFailure.isOutOfSpace(providerFailure), !UploadIntakeFailure.isOutOfSpace(error) { throw providerFailure }
+            throw error
+        }
     }
 
     func load(item: PhotosPickerItem, identifier: String) async throws -> URL {

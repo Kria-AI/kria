@@ -1588,6 +1588,34 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["You: Suggest an edit."].waitForExistence(timeout: 10))
     }
 
+    /// KRI-1840: a full iPhone is named with what to do about it and a Retry, never as a file that "couldn't be read".
+    func testAFullPhoneNamesTheStorageAndOffersRetry() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA"] = "1"
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "full"
+        app.launch()
+        createFreshChat(in: app)
+        app.chooseFormat("montage")
+
+        let banner = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "low on storage")).firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(banner.label.contains("This iPhone is low on storage"), banner.label)
+        XCTAssertTrue(banner.label.contains("Free up space, then try again."), banner.label)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "couldn’t be read")).firstMatch.exists)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Full iPhone notice with Retry"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        let retry = app.buttons["Retry"]
+        XCTAssertTrue(retry.exists)
+        retry.tap()
+
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 5), "the line goes once the file is being added again")
+    }
+
     func testIncomingResponseDoesNotPullReaderFromScrolledHistory() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat"]
