@@ -73,7 +73,7 @@ def _job(user_id, item_id, *, status, variants):  # noqa: ANN001, ANN202
     )
 
 
-def _seed(*, failed_current: bool):  # noqa: ANN202
+def _seed(*, failed_current: bool, stopped: str | None = None):  # noqa: ANN202
     user_id, thread_id, session_id = _seed_runtime_project()
     variant = FIXTURE["variant"]
     with sync_session() as db:
@@ -85,8 +85,18 @@ def _seed(*, failed_current: bool):  # noqa: ANN202
         db.flush()
         current = ready
         if failed_current:
-            current = _job(user_id, item.id, status="processing_failed", variants=[])
-            current.failure_reason = "creation_text_failed"
+            # KRI-1843: `stopped` is the remake the creator stopped. `cancel_render` leaves the
+            # job `cancelled` with no variant ("queued": prod job c01f0724, 4 s after it was
+            # queued) or with the row it was still rendering ("rendering"), which never finishes.
+            current = _job(
+                user_id,
+                item.id,
+                status="cancelled" if stopped else "processing_failed",
+                variants=[{**variant, "render_status": "rendering"}]
+                if stopped == "rendering"
+                else [],
+            )
+            current.failure_reason = "cancelled_by_user" if stopped else "creation_text_failed"
             db.add(current)
             db.flush()
         item.current_job_id = current.id
@@ -291,18 +301,24 @@ def _no_approval(turn_id) -> bool:  # noqa: ANN001
         )
 
 
+_SHORTER = "Make the video shorter, showing each text shorter"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("failed_current", "message"),
+    ("failed_current", "stopped", "message"),
     [
-        (False, "Make the video shorter, showing each text shorter"),
-        (True, "Revert to the old version. Make the video shorter, showing each text shorter"),
+        (False, None, _SHORTER),
+        (True, None, f"Revert to the old version. {_SHORTER}"),
+        # KRI-1843: after her own Stop the same plain edit must land on the video she still has.
+        (True, "queued", _SHORTER),
+        (True, "rendering", _SHORTER),
     ],
 )
 async def test_follow_up_stages_a_shorter_edit_on_the_ready_video(
-    monkeypatch, failed_current, message
+    monkeypatch, failed_current, stopped, message
 ):
-    case = _seed(failed_current=failed_current)
+    case = _seed(failed_current=failed_current, stopped=stopped)
     seen, creator = _agents(monkeypatch, case, _shorter)
     jobs = _jobs(case.user_id)
 

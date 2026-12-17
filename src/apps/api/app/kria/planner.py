@@ -2689,21 +2689,33 @@ _GUARDED_MISSES = frozenset(
 _FAILED_JOB_STATUSES = frozenset(
     {"processing_failed", "variants_failed", "matching_failed", "no_labeled_tracks"}
 )
+# What `services.job_cancel.lock_and_cancel_job` leaves: the creator's Stop, or an admin cancel.
+_STOPPED_JOB_STATUS = "cancelled"
 
 
 def job_never_rendered(job: Any) -> bool:
-    """The item's current job FAILED and never produced (or started) a variant.
+    """The item's current job FAILED, or the creator stopped it, and it has no video.
 
     There is nothing to edit in place and nothing in flight, so a follow-up is a
     re-plan of the brief, not an "editor target unavailable" dead end. A job with any
     ready/in-flight variant (or one that is still queued/processing) is NOT this case.
+
+    KRI-1843: a stopped job (`cancel_render`, status `cancelled`) is terminal like a failed
+    one. Left out of this, her next chat edit found no ready variant on the stopped job and
+    never looked at the video she still had (`_last_ready_render`), so every edit was refused.
+    A row the stop left `rendering`/`pending` will never finish, so only `ready` counts there.
     """
-    if getattr(job, "status", None) not in _FAILED_JOB_STATUSES:
+    status = getattr(job, "status", None)
+    stopped = status == _STOPPED_JOB_STATUS
+    if not stopped and status not in _FAILED_JOB_STATUSES:
         return False
     variants = (getattr(job, "assembly_plan", None) or {}).get("variants") or []
     return not any(
         isinstance(row, dict)
-        and (row.get("render_status") == "ready" or row.get("render_status") in _IN_FLIGHT_STATUSES)
+        and (
+            row.get("render_status") == "ready"
+            or (not stopped and row.get("render_status") in _IN_FLIGHT_STATUSES)
+        )
         for row in variants
     )
 
@@ -3131,17 +3143,20 @@ async def _load_editor_target(
     # The editor snapshot reads only editable lanes (never rendered artifacts), so a
     # creator's CURRENT editor state may be answered while a render is in flight; a
     # state built on an older render is caught as stale just below.
+    # A stopped job is terminal: a row it left in flight will never be ready (KRI-1843).
+    stopped = getattr(job, "status", None) == _STOPPED_JOB_STATUS
+    in_flight_row = None if stopped else target_row
     if (
         variant is None
         and editor_state is not None
-        and target_row
-        and target_row.get("render_status") in _IN_FLIGHT_STATUSES
+        and in_flight_row
+        and in_flight_row.get("render_status") in _IN_FLIGHT_STATUSES
     ):
-        variant = target_row
+        variant = in_flight_row
     if (
         variant is None
-        and target_row
-        and target_row.get("render_status") in _IN_FLIGHT_STATUSES | {_PHONE_RENDER_IN_FLIGHT}
+        and in_flight_row
+        and in_flight_row.get("render_status") in _IN_FLIGHT_STATUSES | {_PHONE_RENDER_IN_FLIGHT}
     ):
         # The creator just saved the editor (or a render is queued, here or on the phone):
         # the target exists and will be ready again shortly. Not a missing/failed variant.
