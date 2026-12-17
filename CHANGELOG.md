@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.238.0] - 2026-12-17
+
+### Changed
+- fix(ios): raise the editor chat sheet before the keyboard so it can't freeze (KRI-1842) (#2786) <!-- release-pr: 2786 -->
+
 ## [0.91.237.0] - 2026-12-17
 
 ### Fixed
