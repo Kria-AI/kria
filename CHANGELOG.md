@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.233.0] - 2026-12-17
+
+### Changed
+- docs(kri-1801): record the four iPhone recovery runs (#2780) <!-- release-pr: 2780 -->
+
 ## [0.91.232.0] - 2026-12-16
 
 ### Changed
