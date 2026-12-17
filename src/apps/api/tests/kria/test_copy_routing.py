@@ -4734,6 +4734,7 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "Saving your upload didn't finish. Try again.",
             "This edit needs a part of Kria that's switched off for now. Try again later.",
             "This video was cancelled.",
+            "You stopped this video before it finished. Your edit and footage are saved. Ask for a change, or ask me to make it again.",
             "Your clips were too heavy to process in one go. Try fewer or shorter clips.",
             "Something went wrong while assembling your video. Try again.",
             "Analyzing your footage didn't finish. Try again.",
@@ -4802,6 +4803,7 @@ EXPECTED: dict[str, dict[str, Any]] = {
                 "duyuyor. Daha sonra tekrar dene."
             ),
             "Bu video iptal edildi.",
+            "Bu videoyu bitmeden sen durdurdun. Düzenlemen ve çekimlerin kayıtlı. Bir değişiklik iste ya da yeniden yapmamı söyle.",
             "Kliplerin tek seferde işlenemeyecek kadar ağır. Daha az ya da daha kısa klip dene.",
             "Videon birleştirilirken bir şeyler ters gitti. Tekrar dene.",
             "Çekimlerinin analizi tamamlanmadı. Tekrar dene.",

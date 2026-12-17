@@ -3748,6 +3748,20 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(reply.exists)
         assertTouchTarget(reply.frame.height)
         XCTAssertFalse(app.buttons["Open editor"].exists)
+
+        // The projects drawer agrees with the card: her stop, not "Needs attention".
+        app.buttons["Open projects"].tap()
+        func labelled(_ fragment: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
+        }
+        XCTAssertTrue(eventually(timeout: 10) { labelled("Stopped").exists }, app.debugDescription)
+        XCTAssertFalse(labelled("Needs attention").exists)
+        app.buttons["Close projects"].tap()
+        XCTAssertTrue(eventually(timeout: 5) { !app.buttons["drawer-new-chat"].exists })
+
+        // "Make it again" is a request to Kria in the creator's own words, sent like any message.
+        app.buttons["stopped-stage-make-again"].tap()
+        XCTAssertTrue(app.staticTexts["You: Make this video again."].waitForExistence(timeout: 15), app.debugDescription)
     }
 
     func testLivePlanFeedStopHidesWhenTheRenderCannotBeCancelled() {

@@ -56352,6 +56352,86 @@
           }
         }
       }
+    },
+    "You stopped this video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Du hast dieses Video gestoppt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu videoyu sen durdurdun"
+          }
+        }
+      }
+    },
+    "Your edit and footage are saved. Make it again, or tell me what to change." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dein Edit und dein Material sind gespeichert. Mach es nochmal oder sag mir, was ich ändern soll."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Düzenlemen ve çekimlerin kayıtlı. Yeniden yap ya da neyi değiştireceğimi söyle."
+          }
+        }
+      }
+    },
+    "Make it again" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nochmal machen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yeniden yap"
+          }
+        }
+      }
+    },
+    "Make this video again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mach dieses Video nochmal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu videoyu yeniden yap."
+          }
+        }
+      }
+    },
+    "Stopped" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Gestoppt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Durduruldu"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

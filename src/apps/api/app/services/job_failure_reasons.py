@@ -192,6 +192,14 @@ JOB_FAILURE_COPY: dict[str, tuple[str, str]] = {
         ),
     ),
     "cancelled_by_admin": ("This video was cancelled.", "Bu video iptal edildi."),
+    # KRI-1843: the creator tapped Stop (`runtime.cancel_render`). Her own choice, never a
+    # failure: app builds before KRI-1843 show this line under their "wasn't made" title.
+    "cancelled_by_user": (
+        "You stopped this video before it finished. Your edit and footage are saved. Ask "
+        "for a change, or ask me to make it again.",
+        "Bu videoyu bitmeden sen durdurdun. Düzenlemen ve çekimlerin kayıtlı. Bir "
+        "değişiklik iste ya da yeniden yapmamı söyle.",
+    ),
     "render_oom": (
         "Your clips were too heavy to process in one go. Try fewer or shorter clips.",
         "Kliplerin tek seferde işlenemeyecek kadar ağır. Daha az ya da daha kısa klip dene.",

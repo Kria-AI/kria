@@ -1352,6 +1352,34 @@ struct FailedStage: View {
     }
 }
 
+/// The creator stopped the render herself (KRI-1843): her choice, so no failure title and none of the server's
+/// failure lines. Her approved edit is saved; she can have it made again or ask for a change.
+struct StoppedStage: View {
+    let makeAgain: () -> Void
+    let replyInChat: () -> Void
+    var isBusy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            AssistantHeading(
+                title: String(localized: "You stopped this video"),
+                bodyText: String(localized: "Your edit and footage are saved. Make it again, or tell me what to change.")
+            )
+            VStack(alignment: .leading, spacing: 10) {
+                Button("Make it again", action: makeAgain)
+                    .buttonStyle(CanonicalPrimaryButtonStyle())
+                    .disabled(isBusy)
+                    .accessibilityIdentifier("stopped-stage-make-again")
+                Button("Reply to Kria", action: replyInChat)
+                    .buttonStyle(CanonicalSecondaryButtonStyle())
+                    .accessibilityIdentifier("stopped-stage-reply")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("stopped-stage")
+    }
+}
+
 struct ThinkingRow: View {
     var body: some View {
         KriaShimmerText(String(localized: "Thinking"), font: KriaFont.body(12), color: KriaColor.zinc)
