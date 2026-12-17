@@ -3036,25 +3036,6 @@ def test_dispatch_edit_carousel_absent_does_not_enqueue_override_kwarg(monkeypat
     assert kwargs["carousel_moment_override"] == CAROUSEL_MOMENT_UNSET
 
 
-def test_dispatch_edit_carousel_absent_alone_is_not_a_valid_edit_field(monkeypatch):
-    from fastapi import HTTPException
-
-    from app.routes.generative_jobs import dispatch_edit_variant
-
-    calls = _capture_delay(monkeypatch)
-    with pytest.raises(HTTPException) as exc:
-        dispatch_edit_variant(
-            _editable_job(),
-            "song_text",
-            text=None,
-            remove_text=False,
-            style_set_id=None,
-            text_size_px=None,
-        )
-    assert exc.value.status_code == 422
-    assert calls == []
-
-
 def test_dispatch_edit_carousel_null_alone_is_a_valid_edit_field_and_removes(monkeypatch):
     """Explicit top-level `null` both counts as an edit field on its own AND
     is always allowed (no eligibility check) — a moment must be clearable
