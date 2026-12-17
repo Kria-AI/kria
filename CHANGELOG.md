@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.237.0] - 2026-12-17
+
+### Fixed
+- fix(kria): redo keeps a title asked after a skip and reports refused asks as not done (KRI-1843) (#2784) <!-- release-pr: 2784 -->
+
 ## [0.91.236.0] - 2026-12-17
 
 ### Fixed
