@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.234.0] - 2026-12-17
+
+### Changed
+- KRI-1800 Read-only report of every creator's creation attempts (#2758) <!-- release-pr: 2758 -->
+
 ## [0.91.233.0] - 2026-12-17
 
 ### Changed
