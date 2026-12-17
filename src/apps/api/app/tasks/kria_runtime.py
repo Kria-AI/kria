@@ -3590,6 +3590,8 @@ def _complete_draft_turn(
                         )
                     if not editor_turn and not readiness_required:
                         # KRI-1843 D: a re-plan has no checker for an ask the chat refused.
+                        # Not under approval readiness: its six re-assessments would each need the
+                        # thread's verdicts to agree with the saved report (open, KRI-1843).
                         receipts = _with_recorded_refusals_sync(
                             db, thread_id=thread.id, receipts=receipts, requirements=brief.live()
                         )
