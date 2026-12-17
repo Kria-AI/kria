@@ -8841,6 +8841,11 @@ _REASON_TR[_ORDER_NOT_PROMISED] = (
     "Bu tür bir videoda klip sırasını henüz garanti edemiyorum, o yüzden sıra istediğin gibi "
     "olmayabilir"
 )
+# KRI-1843 D: an ask the chat already answered "I can't" (the ask ledger's refusal), as a later
+# full re-plan reports it (`recorded_refusals`): a limit said before, so a "Couldn't" line, never
+# "have a look" and never a simpler-version offer (format-limit list below, `is_judged`).
+SAID_CANT_BEFORE = "I still can't do this, as I said earlier"
+_REASON_TR[SAID_CANT_BEFORE] = "Bunu hâlâ yapamıyorum, daha önce söylediğim gibi"
 
 
 def _loc(reason: str) -> str:
@@ -8871,6 +8876,21 @@ def reasons_in_every_language(reasons: Iterable[str]) -> tuple[str, ...]:
 RENDER_PROMISE_TEXTS = frozenset(reasons_in_every_language(RENDER_PROMISE_REASONS))
 # A phone Talking edit's plain answers (KRI-705), as `is_judged` reads them by prefix.
 _TALKING_HONEST_PREFIXES = reasons_in_every_language(_TALKING_HONEST_EN)
+
+
+_SAID_CANT_BEFORE_REASONS = frozenset(reason_in_every_language(SAID_CANT_BEFORE))
+
+
+def is_said_cant_before_reason(reason: object) -> bool:
+    """True for the reason of an ask reported with the chat's earlier "I can't" (KRI-1843 D)."""
+    return isinstance(reason, str) and reason in _SAID_CANT_BEFORE_REASONS
+
+
+def said_cant_before_receipt(req: BriefRequirement) -> RequirementReceipt:
+    """``req`` reported as not done because the chat already said it can't be (KRI-1843 D)."""
+    return _receipt(
+        req, "not_possible", SAID_CANT_BEFORE, verification="checked", stage="understood"
+    )
 
 
 # NO_TITLE_REASON is the English text; a receipt written in another language carries its
@@ -8986,6 +9006,8 @@ _FORMAT_LIMIT_EN: tuple[str, ...] = (
     _NARRATED_WHOLE_VOICEOVER_PLAN,
     _NARRATED_ORDER_PLAN,
     *_SB_FORMAT_LIMITS,
+    # KRI-1843 D: an ask the chat already answered "I can't"; a remake has no simpler plan for it.
+    SAID_CANT_BEFORE,
 )
 _FORMAT_LIMIT_REASON_PREFIXES: tuple[str, ...] = (
     *reasons_in_every_language(_FORMAT_LIMIT_EN),
@@ -18785,6 +18807,9 @@ def is_judged(req: BriefRequirement | None, receipt: RequirementReceipt) -> bool
         # An ask the render route does not read is a plain answer ("I can't animate..."),
         # though no checker owns it (route_disclosure).
         return True
+    if receipt.status == "not_possible" and is_said_cant_before_reason(receipt.reason):
+        # KRI-1843 D: the chat's earlier "I can't" for an ask no checker owns.
+        return True
     if (
         req is not None
         and receipt.status in {"partial", "not_possible"}
@@ -19958,6 +19983,7 @@ __all__ = [
     "honest_reply_lines",
     "InsertClipFact",
     "NO_TITLE_REASON",
+    "SAID_CANT_BEFORE",
     "NARRATED_ALIGNMENT_RECOVERY",
     "RenderBlockRecovery",
     "NARRATED_ALIGNED_BASES",
@@ -19988,6 +20014,7 @@ __all__ = [
     "is_format_limit",
     "is_judged",
     "is_no_title_reason",
+    "is_said_cant_before_reason",
     "is_spoken_text_cue",
     "judged_at_render",
     "FINAL_SOURCE_CUTS",

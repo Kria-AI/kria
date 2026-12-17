@@ -1,0 +1,107 @@
+"""Which title ask a skip still settles, as a full re-plan reads it (KRI-1843 C).
+
+The journey (`test_kri1843_remake_after_chat_edits_postgres.py`) covers her quoted title asked
+after a skip. These pin the cases it does not reach, from its failure list:
+
+2. A title ask stated BEFORE the skip comes back (the skip must still win over it).
+4. Words she did not type in quotes are drawn with no question: they must come back as a reopened
+   title (``words`` None), never as her approved words.
+Also: a "no title" ask is never a title ask; an ask with no source turn is this turn's own (the
+newest message), so a title asked in the remake's own message counts; with no skip, nothing.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from app.kria.brief import BriefRequirement
+from app.services.choice_questions import CONTENT_KEY
+from app.services.creative_copy_decisions import fold_creative_copy, title_asked_after_skip
+
+DIGEST = "media-digest"
+SKIP = (
+    "assistant",
+    {
+        "creative_copy_resolution": {
+            "target": "opening_title",
+            "status": "cancelled",
+            "text": None,
+            "dependency_digest": DIGEST,
+        }
+    },
+)
+
+
+def _said(turn_id: str, text: str) -> tuple[str, dict[str, Any]]:
+    return "user", {"turn_id": turn_id, CONTENT_KEY: text}
+
+
+def _title(source: str | None, literal: str | None = "Camp lantern", **facts: Any):
+    return BriefRequirement(
+        id="r5",
+        kind="text",
+        scope="title",
+        literal=literal,
+        description="an opening title",
+        facts=facts,
+        source_turn_id=source,
+    )
+
+
+def _ask(events: list[tuple[str, Any]], *requirements: BriefRequirement):
+    states = fold_creative_copy(events, dependency_digest=DIGEST)
+    return title_asked_after_skip(events, states, requirements)
+
+
+def test_a_title_asked_before_the_skip_stays_skipped():
+    events = [_said("t1", 'Add the title "Camp lantern"'), SKIP, _said("t2", "redo")]
+    assert _ask(events, _title("t1")) is None
+
+
+def test_her_quoted_title_after_the_skip_is_hers():
+    events = [_said("t1", "Add a title"), SKIP, _said("t2", 'Add the "Camp lantern" title')]
+    ask = _ask(events, _title("t2"))
+    assert ask is not None
+    assert (ask.literal, ask.words) == ("Camp lantern", "Camp lantern")
+
+
+@pytest.mark.parametrize(
+    "message", ["Add the title Camp lantern", "Make a title about the camp lantern"]
+)
+def test_unquoted_words_after_the_skip_reopen_the_title_and_are_never_hers(message):
+    events = [_said("t1", "Add a title"), SKIP, _said("t2", message)]
+    ask = _ask(events, _title("t2"))
+    assert ask is not None
+    assert ask.words is None
+
+
+def test_a_wordless_title_ask_after_the_skip_reopens_it():
+    events = [SKIP, _said("t2", "Actually add a title")]
+    ask = _ask(events, _title("t2", literal=None))
+    assert ask is not None
+    assert (ask.literal, ask.words) == (None, None)
+
+
+@pytest.mark.parametrize("off", [False, "off", " OFF "])
+def test_a_no_title_ask_is_never_a_title_ask(off):
+    events = [SKIP, _said("t2", "No title please")]
+    assert _ask(events, _title("t2", literal=None, title=off)) is None
+
+
+def test_an_ask_with_no_source_turn_is_this_turns_own():
+    events = [SKIP, _said("t2", 'Redo it with the "Camp lantern" title')]
+    ask = _ask(events, _title(None))
+    assert ask is not None and ask.words == "Camp lantern"
+
+
+def test_a_superseded_title_ask_is_ignored():
+    events = [SKIP, _said("t2", 'Add the "Camp lantern" title')]
+    gone = _title("t2").model_copy(update={"status": "superseded"})
+    assert _ask(events, gone) is None
+
+
+def test_with_no_skip_nothing_changes():
+    events = [_said("t2", 'Add the "Camp lantern" title')]
+    assert _ask(events, _title("t2")) is None

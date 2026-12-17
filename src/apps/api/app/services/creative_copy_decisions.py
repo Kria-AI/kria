@@ -12,7 +12,7 @@ import json
 import unicodedata
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from app.kria.reply_language import current_reply_language
@@ -328,6 +328,9 @@ class CreativeCopyState:
     provenance: str | None = None
     # The wording question the creator approved with a tap (None for any other state).
     question_id: str | None = None
+    # KRI-1843: the index, in the events folded, of the event that settled this state. Not part
+    # of a state's identity, so states compare as before.
+    at: int | None = field(default=None, compare=False, repr=False)
 
 
 # A suggestion card shows its exact words and the creator's tap approves them. The server records
@@ -404,7 +407,7 @@ def fold_creative_copy(
     latest_question_id: dict[Target, str] = {}
     states: dict[Target, CreativeCopyState] = {}
     taps: set[tuple[str, str]] = set()
-    for role, payload in events:
+    for index, (role, payload) in enumerate(events):
         if not isinstance(payload, Mapping):
             continue
         if role == "assistant":
@@ -417,7 +420,7 @@ def fold_creative_copy(
                 decided = _suggestion_state(resolution, taps, dependency_digest)
                 if decided is not None:
                     latest_question_id.pop(decided.target, None)
-                    states[decided.target] = decided
+                    states[decided.target] = replace(decided, at=index)
             if (
                 isinstance(resolution, Mapping)
                 and resolution.get("target") in {"opening_title", "closing_title"}
@@ -430,6 +433,7 @@ def fold_creative_copy(
                 text = resolution.get("text")
                 states[target] = CreativeCopyState(
                     target=target,
+                    at=index,
                     dependency_digest=str(resolution.get("dependency_digest") or ""),
                     status="cancelled" if cancelled else "approved" if current else "stale",
                     approved=text if current and isinstance(text, str) and text else None,
@@ -476,6 +480,7 @@ def fold_creative_copy(
                 )
                 states[target] = CreativeCopyState(
                     target=target,
+                    at=index,
                     dependency_digest=str(question.get("dependency_digest") or ""),
                     status=status,
                     candidate=candidate,
@@ -514,6 +519,7 @@ def fold_creative_copy(
         if picked is not None:
             states[target] = CreativeCopyState(
                 target=target,
+                at=index,
                 dependency_digest=dependency_digest,
                 status="approved",
                 candidate=picked,
@@ -530,6 +536,7 @@ def fold_creative_copy(
             if candidate and question.get("candidate_digest") == candidate_digest:
                 states[target] = CreativeCopyState(
                     target=target,
+                    at=index,
                     dependency_digest=dependency_digest,
                     status="approved",
                     candidate=candidate,
@@ -544,13 +551,14 @@ def fold_creative_copy(
         elif option == OPT_CANCEL:
             states[target] = CreativeCopyState(
                 target=target,
+                at=index,
                 dependency_digest=dependency_digest,
                 status="cancelled",
                 cancelled=True,
             )
         elif option in {OPT_GENERATE, OPT_REVISE, OPT_WRITE_MY_OWN}:
             states[target] = CreativeCopyState(
-                target=target, dependency_digest=dependency_digest, status=option
+                target=target, dependency_digest=dependency_digest, status=option, at=index
             )
     return states
 
@@ -709,6 +717,76 @@ def answers_title_offer(events: Events) -> bool:
     return answering
 
 
+@dataclass(frozen=True)
+class TitleAskAfterSkip:
+    """A live opening-title ask the creator made after the skip the fold still holds (KRI-1843).
+
+    ``words`` are the title's words when she typed exactly them in quotes after the skip (KRI-682:
+    already hers, nothing to approve); otherwise None, and the title is asked about, never drawn.
+    """
+
+    requirement_id: str
+    literal: str | None
+    words: str | None
+
+
+def title_asked_after_skip(
+    events: Sequence[tuple[str, Mapping[str, Any] | None]],
+    states: Mapping[str, CreativeCopyState],
+    requirements: Iterable[Any],
+) -> TitleAskAfterSkip | None:
+    """The opening title she asked for after the skip that ``states`` still hold, else None.
+
+    ``states`` is ``fold_creative_copy(events, ...)`` and ``requirements`` the brief's live
+    requirements. A skip settles only the title asks stated up to it, the way an approval binds
+    only those stated up to its tap (`planner._with_approved_copy`). Some later asks write no
+    decision (an in-place editor edit adds her words straight to the video), so the fold still
+    reads "skipped" and a full re-plan would leave her later title out (KRI-1843 C).
+
+    A requirement is placed at its source turn's message in ``events``. One with no source turn
+    is this turn's own: its message is the newest. A "no title" ask (``facts.title`` off) is never
+    a title ask.
+    """
+    from app.services.choice_questions import CONTENT_KEY  # noqa: PLC0415 - import cycle
+
+    state = states.get("opening_title")
+    if state is None or not state.cancelled or state.at is None:
+        return None
+    said_at: dict[str, int] = {}
+    newest = -1
+    for index, (role, payload) in enumerate(events):
+        if role != "user" or not isinstance(payload, Mapping):
+            continue
+        newest = index
+        if payload.get("turn_id"):
+            said_at.setdefault(str(payload["turn_id"]), index)
+    later: list[tuple[int, Any]] = []
+    for req in requirements:
+        if not (req.live and req.kind == "text" and req.scope == "title"):
+            continue
+        off = (req.facts or {}).get("title")
+        if off is False or (isinstance(off, str) and off.strip().casefold() == "off"):
+            continue
+        source = req.source_turn_id
+        at = said_at.get(str(source)) if source is not None else newest
+        if at is not None and at > state.at:
+            later.append((at, req))
+    if not later:
+        return None
+    _at, req = max(later, key=lambda row: row[0])
+    literal = normalize_copy(req.literal) if req.literal else None
+    texts = [
+        str(payload[CONTENT_KEY])
+        for index, (role, payload) in enumerate(events)
+        if index > state.at
+        and role == "user"
+        and isinstance(payload, Mapping)
+        and payload.get(CONTENT_KEY)
+    ]
+    quoted = literal if literal and creator_quoted(literal, texts) else None
+    return TitleAskAfterSkip(requirement_id=str(req.id), literal=literal, words=quoted)
+
+
 __all__ = [
     "APPROVED_COPY_FACT",
     "CANDIDATE_KEY_PREFIX",
@@ -720,6 +798,7 @@ __all__ = [
     "SUGGESTION_PIN_KEY",
     "TITLE_OFFER_KEY",
     "CreativeCopyState",
+    "TitleAskAfterSkip",
     "answers_title_offer",
     "authorship_question",
     "bind_approved_copy",
@@ -729,6 +808,7 @@ __all__ = [
     "media_digest",
     "normalize_copy",
     "suggestion_resolution",
+    "title_asked_after_skip",
     "title_offered",
     "wording_question",
 ]

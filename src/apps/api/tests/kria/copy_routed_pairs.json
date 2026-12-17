@@ -4390,6 +4390,11 @@
    "app/services/song_order.py",
    "I told you what was happening in each part.",
    "Her bölümde ne olduğunu anlattım."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "I still can't do this, as I said earlier",
+   "Bunu hâlâ yapamıyorum, daha önce söylediğim gibi"
   ]
  ],
  "retired": [

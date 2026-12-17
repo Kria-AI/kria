@@ -297,6 +297,7 @@ from app.services.creative_copy_decisions import (
     normalize_copy,
     positional_labels_grounded,
     question_message,
+    title_asked_after_skip,
     title_offered,
     wording_question,
 )
@@ -8431,6 +8432,67 @@ def _creator_messages(events: Sequence[tuple[str, Any]]) -> str:
     )
 
 
+async def _title_asked_after_skip(
+    db: AsyncSession,
+    planned: PlannedKriaTurn,
+    creative: dict[str, CreativeCopyState],
+    *,
+    events: list[tuple[str, Any]],
+    thread_id: uuid.UUID,
+    creator_id: uuid.UUID,
+    creator_text: str | None,
+) -> tuple[dict[str, CreativeCopyState], PlannedKriaTurn]:
+    """KRI-1843 C: a title she asked for after skipping one is not left out by the old skip.
+
+    An in-place edit adds her words to the video and records no decision, so the fold still
+    holds the skip and a full re-plan ("redo") left her later title out. Her own quoted words
+    become this turn's ``creator_supplied`` decision, written with the draft, so every reader of
+    the fold (the strategy below, the commit and approval gates, the brief this draft binds, the
+    renderer) agrees on them. A later ask without her quoted words reopens the title instead: the
+    gate asks about it, and never draws words she did not approve.
+    """
+    state = creative.get("opening_title")
+    if state is None or not state.cancelled or not settings.creative_brief_for(creator_id):
+        return creative, planned
+    brief = await load_latest_brief(db, thread_id)
+    if planned.brief_updates:
+        with suppress(BriefUpdateBatchError):
+            brief = apply_updates(
+                brief, planned.brief_updates, source_turn_id=None, creator_text=creator_text
+            )
+    ask = title_asked_after_skip(events, creative, brief.live() if brief is not None else ())
+    if ask is None:
+        return creative, planned
+    digest = media_digest(planned.media_snapshot)
+    log.info(
+        "kria_title_asked_after_skip",
+        thread_id=str(thread_id),
+        requirement_id=ask.requirement_id,
+        quoted=ask.words is not None,
+    )
+    if ask.words is not None and planned.creative_copy_resolution is None:
+        resolution = {
+            "target": "opening_title",
+            "status": "creator_supplied",
+            "text": ask.words,
+            "dependency_digest": digest,
+        }
+        return (
+            fold_creative_copy(
+                [*events, ("assistant", {"creative_copy_resolution": resolution})],
+                dependency_digest=digest,
+            ),
+            replace(planned, creative_copy_resolution=resolution),
+        )
+    reopened = CreativeCopyState(
+        target="opening_title",
+        dependency_digest=digest,
+        status="revise" if ask.literal else "authorship",
+        candidate=ask.literal,
+    )
+    return {**creative, "opening_title": reopened}, planned
+
+
 async def _gate_unresolved_choices(
     db: AsyncSession,
     planned: PlannedKriaTurn,
@@ -8471,12 +8533,19 @@ async def _gate_unresolved_choices(
     # and current owned-media digest are all checked by ``fold_creative_copy``; a model
     # cannot manufacture an approval by emitting a field in its strategy.
     thread_events = await _load_thread_events(db, thread_id)
-    creative = fold_creative_copy(
-        [
-            *thread_events,
-            ("assistant", {"creative_copy_resolution": planned.creative_copy_resolution}),
-        ],
-        dependency_digest=media_digest(planned.media_snapshot),
+    folded = [
+        *thread_events,
+        ("assistant", {"creative_copy_resolution": planned.creative_copy_resolution}),
+    ]
+    creative = fold_creative_copy(folded, dependency_digest=media_digest(planned.media_snapshot))
+    creative, planned = await _title_asked_after_skip(
+        db,
+        planned,
+        creative,
+        events=folded,
+        thread_id=thread_id,
+        creator_id=creator_id,
+        creator_text=creator_text,
     )
     for state in creative.values():
         if not state.approved and not state.cancelled:
