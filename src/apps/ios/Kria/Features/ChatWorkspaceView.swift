@@ -3176,7 +3176,7 @@ private struct CreationWorkspaceView: View {
                     // on older servers), so it never shows here; "make it again" is a request in her own words.
                     StoppedStage(
                         makeAgain: { Task { await send(message: String(localized: "Make this video again.")) } },
-                        replyInChat: { composerFocused = true },
+                        replyInChat: { focusComposer() },
                         isBusy: isActing || isSending || pendingUploadCount > 0
                     ).id("stopped")
                 } else {
