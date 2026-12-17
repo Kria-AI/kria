@@ -18,6 +18,33 @@ final class EditorChatSheetUITests: XCTestCase {
         sendWithTheSheetOpen(suggestions: ["KRIA_SUGGESTION_CHIPS": "1"])
     }
 
+    /// KRI-1842: on an iPhone 15 (TestFlight 2236) tapping Message Kria in this sheet froze the app before the keyboard
+    /// came up, three times out of three; iOS killed it (0x8BADF00D) with the main thread inside the sheet's keyboard
+    /// layout, still updating the conversation's scroll view. The keyboard opened over the half-height sheet and left
+    /// the conversation 0-30 pt tall. At that height the lazy transcript sees almost none of its rows, guesses the
+    /// rest from the one it does see, and pins its end again after every guess: on the iPhone 15 simulator the content
+    /// height swung between 4,800 and 5,600 pt a dozen times inside that one layout. The same chat with the keyboard up
+    /// in the main chat (274 pt of conversation) never froze.
+    func testTypingInTheEditorChatSheetNeverSqueezesTheConversation() {
+        let app = launchEditorWithHistory(extra: ["KRIA_PERF_COUNTERS": "1"])
+        defer { app.terminate() }
+        guard openEditorConversation(app) != nil, let field = composer(app) else { return }
+        let before = counters(app)
+        XCTAssertNotNil(before["main.uptimeMs"], "the app's perf counters can be read")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the software keyboard comes up")
+        // Let the sheet finish moving before reading what the conversation went through.
+        Thread.sleep(forTimeInterval: 2)
+        let after = counters(app)
+        let squeezed = (after["chat.squeezedLayout"] ?? 0) - (before["chat.squeezedLayout"] ?? 0)
+        // Reported, not asserted (timings vary with the Mac's load): the longest the main thread was blocked after the tap.
+        let tappedAt = before["main.uptimeMs"] ?? 0
+        let worst = after.filter { $0.key.hasPrefix("main.stall@") && Int($0.key.dropFirst("main.stall@".count)) ?? 0 >= tappedAt }
+            .map(\.value).max() ?? 0
+        print("KRI-1842 squeezedLayouts=\(squeezed) worstBlockAfterTapMs=\(worst) scrollToEnd+\((after["chat.scrollToEnd"] ?? 0) - (before["chat.scrollToEnd"] ?? 0))")
+        XCTAssertEqual(squeezed, 0, "opening the keyboard laid the conversation out \(squeezed) times with less than a row of room")
+    }
+
     private func sendWithTheSheetOpen(suggestions: [String: String]) {
         let app = launchEditorWithHistory(extra: suggestions)
         defer { app.terminate() }
@@ -112,6 +139,18 @@ final class EditorChatSheetUITests: XCTestCase {
         }
         button.tap()
         return true
+    }
+
+    /// The app's DEBUG perf counters (`KRIA_PERF_COUNTERS=1`), read from their invisible label.
+    private func counters(_ app: XCUIApplication) -> [String: Int] {
+        let probe = app.staticTexts["perf-counters"]
+        guard probe.waitForExistence(timeout: 5) else { return [:] }
+        var result: [String: Int] = [:]
+        for line in probe.label.split(separator: "\n") {
+            let parts = line.split(separator: "=", maxSplits: 1)
+            if parts.count == 2, let value = Int(parts[1]) { result[String(parts[0])] = value }
+        }
+        return result
     }
 
     private func sentBubble(_ text: String, app: XCUIApplication) -> XCUIElement {

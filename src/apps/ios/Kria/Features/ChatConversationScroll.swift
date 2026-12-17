@@ -3,6 +3,9 @@ import SwiftUI
 /// The identity of the newest rows' block in the transcript.
 private let newestRowsID = "chat-newest-rows"
 
+/// Less room than this (pt, between the insets) cannot show one row of the transcript.
+private let squeezedViewport: CGFloat = 120
+
 /// Incoming replies follow the bottom only while the creator is reading there.
 /// Text reveal changes opacity, not geometry, and never drives this scroll view.
 ///
@@ -112,6 +115,9 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             // On a long transcript (12-receipt replies) that loop did not settle: after "Make it without these" it
             // rebuilt every row 90+ times in a few seconds, or forever, and iOS killed the app (0x8BADF00D). New
             // content refills the budget; re-measuring alone cannot keep scrolling.
+            // KRI-1842: laid out (insets known) with less room than a row, the lazy stack cannot settle: it guesses the
+            // rows it cannot see from the one it can, and the pinned end moves with every guess. Counted for UI tests.
+            if new.viewport < squeezedViewport, new.inset > 0 { Perf.event("chat.squeezedLayout") }
             guard followsLatest, !userIsScrolling else { return }
             let viewportChanged = old.inset != new.inset || old.viewport != new.viewport
             guard viewportChanged || (old.height != new.height && heightFollows.take()) else { return }

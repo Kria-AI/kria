@@ -1455,6 +1455,9 @@ struct ChatComposer: View {
     let send: () -> Void
     /// When set, + opens the floating tray (Record, Upload, script, voiceover) instead of calling `attach`.
     var attachMenu: ChatAttachMenu? = nil
+    /// When set, a tap on the unfocused field calls this instead of taking the keyboard itself: the host makes
+    /// room first and then focuses the field (KRI-1842, the editor's half-height chat sheet).
+    var beforeTyping: (() -> Void)? = nil
     @State private var showsTray = false
 
     private var dictationIsBusy: Bool {
@@ -1594,6 +1597,14 @@ struct ChatComposer: View {
                         send()
                     } else {
                         isFocused.wrappedValue = false
+                    }
+                }
+                .overlay {
+                    if let beforeTyping, !isFocused.wrappedValue {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture(perform: beforeTyping)
+                            .accessibilityHidden(true)
                     }
                 }
         }
