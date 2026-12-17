@@ -678,7 +678,7 @@ struct FootageStage: View {
     /// the user chose.
     var failures: [UploadFailure] = []
     var dismissFailure: (UUID) -> Void = { _ in }
-    /// Retries the upload behind a failure that still has its record (`cause == .uploadFailed`).
+    /// Retries the upload behind a failure that can be retried (`cause.isRetryable`).
     var retryFailure: (UUID) -> Void = { _ in }
     /// Ready photos and videos in the PlanItemAsset Visuals pool.
     var visualCount = 0
@@ -771,9 +771,9 @@ struct FootageStage: View {
             if !failures.isEmpty {
                 // One notice, not one per file (KRI-211): a file that couldn't be sent never holds up the rest.
                 KriaNoticeCard(
-                    tone: .failure, title: UploadFailureBanner.message(for: failures),
+                    tone: .failure, title: UploadFailureBanner.message(for: failures), message: UploadFailureBanner.detail(for: failures),
                     action: UploadFailureBanner.canRetry(failures)
-                        ? KriaNoticeAction(title: String(localized: "Retry")) { for failure in failures where failure.cause == .uploadFailed { retryFailure(failure.id) } } : nil,
+                        ? KriaNoticeAction(title: String(localized: "Retry")) { for failure in failures where failure.cause.isRetryable { retryFailure(failure.id) } } : nil,
                     link: KriaNoticeAction(title: String(localized: "Dismiss")) { failures.forEach { dismissFailure($0.id) } })
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("footage-upload-failures")
@@ -1438,26 +1438,33 @@ struct RecoveryCard: View {
 
 /// Copy for the "some files weren't sent" banner (KRI-211). Says what actually happened: never
 /// "couldn't be read" for a network failure, and only "won't be sent" where that is true.
+/// KRI-1840: nor for a full iPhone, or for a file that was read and then refused for a reason of its own.
 enum UploadFailureBanner {
     static func message(for failures: [UploadFailure]) -> String {
-        let unreadable = failures.filter { $0.cause == .unreadable }.count
-        let failedUpload = failures.filter { $0.cause == .uploadFailed }.count
-        let cannotResume = failures.filter { $0.cause == .cannotResume }.count
-        switch (unreadable > 0, failedUpload > 0, cannotResume > 0) {
-        case (true, false, false):
-            return String(localized: "\(unreadable) files couldn’t be read and won’t be sent")
-        case (false, true, false):
-            return String(localized: "\(failedUpload) files couldn’t upload")
-        case (false, false, true):
-            return String(localized: "\(cannotResume) files couldn’t be resumed and won’t be sent")
-        default:
-            return String(localized: "\(failures.count) files won’t be sent")
+        func all(_ cause: UploadFailure.Cause) -> Bool { failures.allSatisfy { $0.cause == cause } }
+        if all(.outOfSpace) { return String(localized: "This iPhone is low on storage") }
+        if all(.unreadable), failures.allSatisfy({ $0.message == UploadIntakeFailure.unreadableMessage }) {
+            return String(localized: "\(failures.count) files couldn’t be read and won’t be sent")
         }
+        if all(.uploadFailed) { return String(localized: "\(failures.count) files couldn’t upload") }
+        if all(.cannotResume) { return String(localized: "\(failures.count) files couldn’t be resumed and won’t be sent") }
+        return String(localized: "\(failures.count) files won’t be sent")
     }
 
-    /// Only an upload that failed on the way still has its record, so only that can be retried.
+    /// The line under the title: what to do about a full phone, or the one reason every file that was left out shares.
+    /// Nil when the files failed for different reasons, or the title has already said it (couldn't be read, couldn't
+    /// upload, couldn't be resumed).
+    static func detail(for failures: [UploadFailure]) -> String? {
+        if failures.allSatisfy({ $0.cause == .outOfSpace }) { return String(localized: "Free up space, then try again.") }
+        guard failures.allSatisfy({ $0.cause == .unreadable }), let reason = failures.first?.message,
+              failures.allSatisfy({ $0.message == reason }), reason != UploadIntakeFailure.unreadableMessage else { return nil }
+        return reason
+    }
+
+    /// An upload that failed on the way still has its record, and a file the phone had no room for can be added
+    /// again; nothing else can be retried.
     static func canRetry(_ failures: [UploadFailure]) -> Bool {
-        failures.contains { $0.cause == .uploadFailed }
+        failures.contains { $0.cause.isRetryable }
     }
 }
 
@@ -1483,6 +1490,9 @@ struct ChatComposer: View {
     let send: () -> Void
     /// When set, + opens the floating tray (Record, Upload, script, voiceover) instead of calling `attach`.
     var attachMenu: ChatAttachMenu? = nil
+    /// When set, a tap on the unfocused field calls this instead of taking the keyboard itself: the host makes
+    /// room first and then focuses the field (KRI-1842, the editor's half-height chat sheet).
+    var beforeTyping: (() -> Void)? = nil
     @State private var showsTray = false
 
     private var dictationIsBusy: Bool {
@@ -1622,6 +1632,14 @@ struct ChatComposer: View {
                         send()
                     } else {
                         isFocused.wrappedValue = false
+                    }
+                }
+                .overlay {
+                    if let beforeTyping, !isFocused.wrappedValue {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture(perform: beforeTyping)
+                            .accessibilityHidden(true)
                     }
                 }
         }

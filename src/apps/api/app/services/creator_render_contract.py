@@ -555,6 +555,15 @@ FIELD_MATRIX: dict[str, FieldRule] = {
     ),
     **_rules(
         "upstream_resolved",
+        "creative_copy_decisions",
+        "skipped_title_asks[]",
+        note=(
+            "KRI-1843: server-folded; the brief's title asks a skip settled stay superseded "
+            "once the creator's later ask brings the title back (answered_brief)"
+        ),
+    ),
+    **_rules(
+        "upstream_resolved",
         "creator_capabilities",
         "edit_format",
         "archetype",

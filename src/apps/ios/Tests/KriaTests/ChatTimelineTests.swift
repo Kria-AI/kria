@@ -232,19 +232,45 @@ final class ChatTimelineTests: XCTestCase {
         XCTAssertEqual(message("  Make it cinematic \n", ready: 0, pending: 0), "Make it cinematic")
     }
 
+    private func uploadFailure(_ cause: UploadFailure.Cause, _ message: String = UploadIntakeFailure.unreadableMessage) -> UploadFailure {
+        UploadFailure(id: UUID(), projectID: UUID(), role: .clip, filename: "a.mov", message: message, cause: cause)
+    }
+
     /// KRI-211: the banner says what actually happened, and only an upload that failed on the way (and
     /// still has its record) offers Retry. A network failure is never "couldn't be read".
     func testUploadFailureBannerCopyFollowsTheCause() {
-        func failure(_ cause: UploadFailure.Cause) -> UploadFailure {
-            UploadFailure(id: UUID(), projectID: UUID(), role: .clip, filename: "a.mov", message: "x", cause: cause)
-        }
-        XCTAssertEqual(UploadFailureBanner.message(for: [failure(.unreadable)]), "1 file couldn’t be read and won’t be sent")
-        XCTAssertEqual(UploadFailureBanner.message(for: [failure(.unreadable), failure(.unreadable)]), "2 files couldn’t be read and won’t be sent")
-        XCTAssertEqual(UploadFailureBanner.message(for: [failure(.uploadFailed)]), "1 file couldn’t upload")
-        XCTAssertEqual(UploadFailureBanner.message(for: [failure(.cannotResume)]), "1 file couldn’t be resumed and won’t be sent")
-        XCTAssertEqual(UploadFailureBanner.message(for: [failure(.unreadable), failure(.uploadFailed)]), "2 files won’t be sent")
-        XCTAssertFalse(UploadFailureBanner.canRetry([failure(.unreadable), failure(.cannotResume)]))
-        XCTAssertTrue(UploadFailureBanner.canRetry([failure(.unreadable), failure(.uploadFailed)]))
+        XCTAssertEqual(UploadFailureBanner.message(for: [uploadFailure(.unreadable)]), "1 file couldn’t be read and won’t be sent")
+        XCTAssertEqual(UploadFailureBanner.message(for: [uploadFailure(.unreadable), uploadFailure(.unreadable)]), "2 files couldn’t be read and won’t be sent")
+        XCTAssertEqual(UploadFailureBanner.message(for: [uploadFailure(.uploadFailed, "x")]), "1 file couldn’t upload")
+        XCTAssertEqual(UploadFailureBanner.message(for: [uploadFailure(.cannotResume, "x")]), "1 file couldn’t be resumed and won’t be sent")
+        XCTAssertEqual(UploadFailureBanner.message(for: [uploadFailure(.unreadable), uploadFailure(.uploadFailed, "x")]), "2 files won’t be sent")
+        XCTAssertFalse(UploadFailureBanner.canRetry([uploadFailure(.unreadable), uploadFailure(.cannotResume, "x")]))
+        XCTAssertTrue(UploadFailureBanner.canRetry([uploadFailure(.unreadable), uploadFailure(.uploadFailed, "x")]))
+    }
+
+    /// KRI-1840: a full iPhone is named, with Retry, instead of "couldn't be read".
+    func testUploadFailureBannerNamesAFullPhoneAndOffersRetry() {
+        let full = uploadFailure(.outOfSpace, UploadIntakeFailure.outOfSpaceMessage)
+        XCTAssertEqual(UploadFailureBanner.message(for: [full]), "This iPhone is low on storage")
+        XCTAssertEqual(UploadFailureBanner.detail(for: [full]), "Free up space, then try again.")
+        XCTAssertTrue(UploadFailureBanner.canRetry([full]))
+        XCTAssertEqual(UploadFailureBanner.message(for: [full, uploadFailure(.outOfSpace, UploadIntakeFailure.outOfSpaceMessage)]), "This iPhone is low on storage")
+        // Next to a file that failed for another reason: the count, and Retry for the one that can use it.
+        let mixed = [full, uploadFailure(.unreadable)]
+        XCTAssertEqual(UploadFailureBanner.message(for: mixed), "2 files won’t be sent")
+        XCTAssertNil(UploadFailureBanner.detail(for: mixed))
+        XCTAssertTrue(UploadFailureBanner.canRetry(mixed))
+    }
+
+    /// KRI-1840: a file that was read but refused says why, never "couldn't be read".
+    func testUploadFailureBannerShowsAFailuresOwnReason() {
+        let tooLong = uploadFailure(.unreadable, "This video is too long.")
+        XCTAssertEqual(UploadFailureBanner.message(for: [tooLong]), "1 file won’t be sent")
+        XCTAssertEqual(UploadFailureBanner.detail(for: [tooLong]), "This video is too long.")
+        XCTAssertEqual(UploadFailureBanner.detail(for: [tooLong, uploadFailure(.unreadable, "This video is too long.")]), "This video is too long.", "a shared reason is said once")
+        XCTAssertNil(UploadFailureBanner.detail(for: [tooLong, uploadFailure(.unreadable, "This file type is not supported here.")]))
+        XCTAssertNil(UploadFailureBanner.detail(for: [uploadFailure(.unreadable)]), "the title already says it couldn't be read")
+        XCTAssertNil(UploadFailureBanner.detail(for: [uploadFailure(.uploadFailed, "The network connection was lost.")]), "\"couldn't upload\" already says what happened")
     }
 
     /// KRI-211: a record whose upload/attach failed stays for Retry but Send must not wait for it;

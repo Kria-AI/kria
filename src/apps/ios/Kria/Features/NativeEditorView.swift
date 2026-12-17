@@ -10,6 +10,9 @@ struct NativeEditorView: View {
     /// Changes when the conversation asks to close its sheet (its "Open editor" while this editor is open).
     private let conversationCloseID: UUID?
     private let conversationActivity: NativeEditorAIActivity?
+    /// The conversation sheet's height, when the conversation's owner steers it (KRI-1842: it raises the sheet before
+    /// the keyboard comes); nil keeps it here.
+    private let conversationDetent: Binding<PresentationDetent>?
     /// The chat's scene sets (KRI-1713): a selected card that is a made scene can be changed from here. Nil when the
     /// editor was opened without its chat.
     private let sceneSets: SceneSetCoordinator?
@@ -42,6 +45,7 @@ struct NativeEditorView: View {
     @State private var opensRetryConversation = false
     @State private var showsOriginalsRecovery = false
     @State private var showsConversation = false
+    @State private var localConversationDetent: PresentationDetent = .medium
     /// KRI-589: Draw mode. `appendingTo` is the drawing "Draw more" adds to; nil starts a new drawing.
     @State private var drawMode: DrawMode?
     @StateObject private var sketch = NativeDrawingSketch()
@@ -89,6 +93,7 @@ struct NativeEditorView: View {
         conversationAcceptedID: UUID? = nil,
         conversationCloseID: UUID? = nil,
         conversationActivity: NativeEditorAIActivity? = nil,
+        conversationDetent: Binding<PresentationDetent>? = nil,
         conversation: (() -> AnyView)? = nil,
         sceneSets: SceneSetCoordinator? = nil,
         onBack: @escaping () -> Void
@@ -101,6 +106,7 @@ struct NativeEditorView: View {
         self.conversationAcceptedID = conversationAcceptedID
         self.conversationCloseID = conversationCloseID
         self.conversationActivity = conversationActivity
+        self.conversationDetent = conversationDetent
         _session = StateObject(
             wrappedValue: sharedSession ?? initialDraft.map {
                 NativeEditorSession(
@@ -257,7 +263,7 @@ struct NativeEditorView: View {
             .sheet(isPresented: $showsConversation) {
                 if let conversation {
                     conversation()
-                        .presentationDetents([.medium, .large])
+                        .presentationDetents([.medium, .large], selection: conversationDetent ?? $localConversationDetent)
                         .presentationDragIndicator(.visible)
                 }
             }

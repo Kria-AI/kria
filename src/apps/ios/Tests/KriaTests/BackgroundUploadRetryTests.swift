@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import KriaMediaEngine
+import Photos
 import XCTest
 import UIKit
 @testable import Kria
@@ -290,6 +291,358 @@ import UIKit
         XCTAssertEqual(loads, 2)
         XCTAssertTrue(coordinator.failures.isEmpty)
         XCTAssertEqual(coordinator.records.count, 1)
+    }
+
+    // MARK: KRI-1840 a full iPhone names the space and offers Retry
+
+    /// What the system throws when a write finds no room: Cocoa's code, wrapping the POSIX one.
+    private static let diskFull = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError,
+                                          userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))])
+    /// A failure that says nothing about its reason, as the picker's hand-over can produce.
+    private static let unexplained = NSError(domain: "CoreTransferable.TransferableError", code: 0)
+    private static let plenty: Int64 = 50_000_000_000
+    private static let nearlyFull: Int64 = 200_000_000
+
+    private func photoRequest(_ asset: String, _ projectID: UUID) -> BackgroundUploadCoordinator.PhotoSelectionRequest {
+        .init(assetIdentifier: asset, projectID: projectID, role: .visual, purpose: .cloudRenderSource, itemID: "item-1", limit: nil, attachedMediaIDs: [])
+    }
+
+    private func exportCopy(of source: URL) throws -> URL {
+        let copy = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString)-photo.jpg")
+        try FileManager.default.copyItem(at: source, to: copy)
+        return copy
+    }
+
+    func testEveryOutOfSpaceDomainIsRecognised() {
+        let errors: [Error] = [
+            CocoaError(.fileWriteOutOfSpace), POSIXError(.ENOSPC), POSIXError(.EDQUOT),
+            NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.notEnoughSpace.rawValue),
+            NSError(domain: AVFoundationErrorDomain, code: AVError.diskFull.rawValue),
+            MediaEngineError.insufficientStorage,
+        ]
+        for error in errors { XCTAssertTrue(UploadIntakeFailure.isOutOfSpace(error), "\(error)") }
+    }
+
+    func testOutOfSpaceIsFoundInsideWrappedErrors() {
+        let inner = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+        let middle = NSError(domain: AVFoundationErrorDomain, code: AVError.unknown.rawValue, userInfo: [NSUnderlyingErrorKey: inner])
+        let outer = NSError(domain: "CoreTransferable.TransferableError", code: 0, userInfo: [NSUnderlyingErrorKey: middle])
+        XCTAssertTrue(UploadIntakeFailure.isOutOfSpace(outer))
+        let several = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError, userInfo: [
+            NSMultipleUnderlyingErrorsKey: [NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoSuchFileError), inner],
+        ])
+        XCTAssertTrue(UploadIntakeFailure.isOutOfSpace(several))
+    }
+
+    func testOtherFailuresAreNeverCalledOutOfSpace() {
+        let known: [Error] = [
+            CreationUploadError.tooLarge, CreationUploadError.unsupportedType, CreationUploadError.tooLong(limitSeconds: 60, role: .clip),
+            URLError(.notConnectedToInternet), APIError.requestFailed(status: 500), APIError.offline,
+            LibraryAssetExportError.assetNotFound, LibraryAssetExportError.timedOut, CancellationError(),
+            MediaEngineError.unsupportedCapability, MediaEngineError.waveformFailed,
+        ]
+        for error in known {
+            XCTAssertFalse(UploadIntakeFailure.isOutOfSpace(error), "\(error)")
+            XCTAssertFalse(UploadIntakeFailure.isOutOfSpace(error, freeBytes: 0), "\(error) keeps its own reason on a full phone")
+        }
+        XCTAssertFalse(UploadIntakeFailure.isOutOfSpace(Self.unexplained))
+        XCTAssertFalse(UploadIntakeFailure.isOutOfSpace(Self.unexplained, freeBytes: Self.plenty))
+        XCTAssertFalse(UploadIntakeFailure.isOutOfSpace(nil, freeBytes: Self.plenty))
+        XCTAssertFalse(UploadIntakeFailure.isOutOfSpace(Self.unexplained, freeBytes: nil), "free space that can't be read proves nothing")
+        XCTAssertTrue(UploadIntakeFailure.isOutOfSpace(Self.unexplained, freeBytes: Self.nearlyFull))
+        XCTAssertTrue(UploadIntakeFailure.isOutOfSpace(nil, freeBytes: Self.nearlyFull))
+        XCTAssertTrue(UploadIntakeFailure.isOutOfSpace(LibraryAssetExportError.writeFailed, freeBytes: Self.nearlyFull))
+        XCTAssertTrue(UploadIntakeFailure.isOutOfSpace(MediaEngineError.exportFailed, freeBytes: Self.nearlyFull))
+        XCTAssertFalse(UploadIntakeFailure.isOutOfSpace(MediaEngineError.exportFailed, freeBytes: Self.plenty))
+    }
+
+    func testOutOfSpaceInEnqueueNamesTheSpaceAndRetryAddsTheFile() async throws {
+        let (coordinator, projectID, source, cleanup) = try visualCoordinator(attach: false)
+        defer { cleanup() }
+        coordinator.freeStorageBytes = { Self.plenty }
+        var full = true
+        coordinator.linkIntoRecovery = { url in
+            if full { throw Self.diskFull }
+            return try BackgroundUploadCoordinator.linkIntoRecoveryDirectory(url)
+        }
+
+        let accepted = await enqueueVisual(coordinator, projectID, source)
+
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(coordinator.failures.count, 1)
+        let failure = try XCTUnwrap(coordinator.failures.first)
+        XCTAssertEqual(failure.cause, .outOfSpace)
+        XCTAssertEqual(failure.message, UploadIntakeFailure.outOfSpaceMessage)
+        XCTAssertFalse(failure.message.contains("read"))
+        XCTAssertTrue(coordinator.records.isEmpty)
+        XCTAssertTrue(UploadFailureBanner.canRetry(coordinator.failures))
+        XCTAssertEqual(UploadFailureBanner.message(for: coordinator.failures), "This iPhone is low on storage")
+        XCTAssertEqual(UploadFailureBanner.detail(for: coordinator.failures), "Free up space, then try again.")
+
+        full = false   // the creator freed space
+        await coordinator.retryUpload(recordID: failure.id)
+
+        XCTAssertTrue(coordinator.failures.isEmpty)
+        XCTAssertEqual(coordinator.records.count, 1, "Retry added the same file without picking it again")
+    }
+
+    func testRetryWhileStillFullKeepsOneLine() async throws {
+        let (coordinator, projectID, source, cleanup) = try visualCoordinator(attach: false)
+        defer { cleanup() }
+        coordinator.freeStorageBytes = { Self.plenty }
+        coordinator.linkIntoRecovery = { _ in throw Self.diskFull }
+        _ = await enqueueVisual(coordinator, projectID, source)
+        let first = try XCTUnwrap(coordinator.failures.first)
+
+        await coordinator.retryUpload(recordID: first.id)
+        await coordinator.retryUpload(recordID: first.id)
+
+        XCTAssertEqual(coordinator.failures.count, 1)
+        XCTAssertEqual(coordinator.failures.first?.cause, .outOfSpace)
+        XCTAssertTrue(UploadFailureBanner.canRetry(coordinator.failures), "still retryable once space is freed")
+        XCTAssertTrue(coordinator.inFlight.isEmpty, "a failed retry holds no slot against the limit")
+        XCTAssertTrue(coordinator.records.isEmpty)
+    }
+
+    func testRetryAfterOutOfSpaceOnAPhotosPickFetchesItAgain() async throws {
+        let (coordinator, projectID, source, cleanup) = try visualCoordinator(attach: false)
+        defer { cleanup() }
+        coordinator.freeStorageBytes = { Self.plenty }
+        var loads = 0
+        coordinator.select(photoRequest("asset-full", projectID)) {
+            loads += 1
+            if loads == 1 { throw Self.diskFull }
+            return try self.exportCopy(of: source)
+        }
+        for _ in 0..<200 where coordinator.failures.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+        let failure = try XCTUnwrap(coordinator.failures.first)
+        XCTAssertEqual(failure.cause, .outOfSpace)
+        XCTAssertEqual(failure.message, UploadIntakeFailure.outOfSpaceMessage)
+        XCTAssertTrue(UploadFailureBanner.canRetry(coordinator.failures))
+
+        await coordinator.retryUpload(recordID: failure.id)
+        for _ in 0..<200 where coordinator.records.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+
+        XCTAssertEqual(loads, 2, "the export is gone, so Retry asks Photos for the file again")
+        XCTAssertTrue(coordinator.failures.isEmpty)
+        XCTAssertEqual(coordinator.records.count, 1)
+    }
+
+    func testAPhotosPickThatRunsOutOfSpaceWhileBeingPreparedRetriesByFetchingItAgain() async throws {
+        let (coordinator, projectID, source, cleanup) = try visualCoordinator(attach: false)
+        defer { cleanup() }
+        coordinator.freeStorageBytes = { Self.plenty }
+        var full = true
+        coordinator.linkIntoRecovery = { url in
+            if full { throw Self.diskFull }
+            return try BackgroundUploadCoordinator.linkIntoRecoveryDirectory(url)
+        }
+        var loads = 0
+        coordinator.select(photoRequest("asset-prep", projectID)) { loads += 1; return try self.exportCopy(of: source) }
+        for _ in 0..<200 where coordinator.failures.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+        let failure = try XCTUnwrap(coordinator.failures.first)
+        XCTAssertEqual(failure.cause, .outOfSpace)
+
+        full = false
+        await coordinator.retryUpload(recordID: failure.id)
+        for _ in 0..<200 where coordinator.records.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+
+        XCTAssertEqual(loads, 2)
+        XCTAssertTrue(coordinator.failures.isEmpty)
+        XCTAssertEqual(coordinator.records.count, 1)
+    }
+
+    func testUnexplainedHandOverFailureOnANearlyFullPhoneNamesTheSpace() async throws {
+        let (coordinator, projectID, _, cleanup) = try visualCoordinator(attach: false)
+        defer { cleanup() }
+        coordinator.freeStorageBytes = { Self.nearlyFull }
+        await coordinator.select(photoRequest("asset-quiet", projectID)) { throw Self.unexplained }?.value
+
+        let failure = try XCTUnwrap(coordinator.failures.first)
+        XCTAssertEqual(failure.cause, .outOfSpace)
+        XCTAssertEqual(failure.message, UploadIntakeFailure.outOfSpaceMessage)
+        XCTAssertTrue(UploadFailureBanner.canRetry(coordinator.failures))
+    }
+
+    func testUnexplainedFailureWithPlentyOfSpaceStaysUnreadable() async throws {
+        let (coordinator, projectID, _, cleanup) = try visualCoordinator(attach: false)
+        defer { cleanup() }
+        coordinator.freeStorageBytes = { Self.plenty }
+        await coordinator.select(photoRequest("asset-bad", projectID)) { throw Self.unexplained }?.value
+
+        let failure = try XCTUnwrap(coordinator.failures.first)
+        XCTAssertEqual(failure.cause, .unreadable)
+        XCTAssertEqual(failure.message, UploadIntakeFailure.unreadableMessage)
+        XCTAssertFalse(UploadFailureBanner.canRetry(coordinator.failures))
+        XCTAssertEqual(UploadFailureBanner.message(for: coordinator.failures), "1 file couldn’t be read and won’t be sent")
+    }
+
+    func testAKnownReasonIsNeverReplacedByTheLowSpaceLine() async throws {
+        let (coordinator, projectID, source, cleanup) = try visualCoordinator(attach: false)
+        defer { cleanup() }
+        coordinator.freeStorageBytes = { 0 }
+        UploadRetryProtocol.handler = { $0.finish(500, Data()) }
+
+        _ = await enqueueVisual(coordinator, projectID, source)
+        await coordinator.select(photoRequest("asset-gone", projectID)) { throw LibraryAssetExportError.assetNotFound }?.value
+
+        XCTAssertEqual(coordinator.failures.count, 2)
+        for failure in coordinator.failures {
+            XCTAssertEqual(failure.cause, .unreadable)
+            XCTAssertNotEqual(failure.message, UploadIntakeFailure.outOfSpaceMessage)
+        }
+        XCTAssertFalse(UploadFailureBanner.canRetry(coordinator.failures))
+    }
+
+    func testCancellingDuringAnOutOfSpaceFailureShowsNothing() async throws {
+        let (coordinator, projectID, source, cleanup) = try visualCoordinator(attach: false)
+        defer { cleanup() }
+        coordinator.freeStorageBytes = { 0 }
+        // Un-chosen while Photos was handing the file over.
+        await coordinator.select(photoRequest("asset-unticked", projectID)) { throw CancellationError() }?.value
+        // Un-chosen in the moment the disk filled up.
+        coordinator.linkIntoRecovery = { _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            throw Self.diskFull
+        }
+        let accepted = await Task { await self.enqueueVisual(coordinator, projectID, source) }.value
+
+        XCTAssertFalse(accepted)
+        XCTAssertTrue(coordinator.failures.isEmpty, "un-choosing is not a failure")
+    }
+
+    func testRetryAfterOutOfSpaceOnAPickWithNoIdentifierLoadsItAgain() async throws {
+        let (coordinator, projectID, source, cleanup) = try visualCoordinator(attach: false)
+        defer { cleanup() }
+        coordinator.freeStorageBytes = { Self.plenty }
+        let id = UUID()
+        var loads = 0
+        coordinator.markInFlight(id, projectID: projectID, role: .visual)
+
+        await coordinator.enqueuePicked(recordID: id, projectID: projectID, role: .visual, purpose: .cloudRenderSource, itemID: "item-1", limit: nil) {
+            loads += 1
+            if loads == 1 { throw Self.diskFull }
+            return try self.exportCopy(of: source)
+        }
+
+        let failure = try XCTUnwrap(coordinator.failures.first)
+        XCTAssertEqual(failure.id, id)
+        XCTAssertEqual(failure.cause, .outOfSpace)
+        XCTAssertEqual(failure.message, UploadIntakeFailure.outOfSpaceMessage)
+        XCTAssertTrue(coordinator.inFlight.isEmpty)
+
+        await coordinator.retryUpload(recordID: id)
+
+        XCTAssertEqual(loads, 2)
+        XCTAssertTrue(coordinator.failures.isEmpty)
+        XCTAssertEqual(coordinator.records.map(\.id), [id])
+    }
+
+    func testAPickThatHandsOverNothingIsUnreadableUnlessThePhoneIsNearlyFull() async throws {
+        let (coordinator, projectID, _, cleanup) = try visualCoordinator(attach: false)
+        defer { cleanup() }
+        func pick() async -> UploadFailure? {
+            let id = UUID()
+            coordinator.markInFlight(id, projectID: projectID, role: .visual)
+            await coordinator.enqueuePicked(recordID: id, projectID: projectID, role: .visual, purpose: .cloudRenderSource, itemID: "item-1", limit: nil) { nil }
+            return coordinator.failures.first { $0.id == id }
+        }
+
+        coordinator.freeStorageBytes = { Self.plenty }
+        let unreadable = await pick()
+        coordinator.freeStorageBytes = { Self.nearlyFull }
+        let full = await pick()
+
+        XCTAssertEqual(unreadable?.cause, .unreadable)
+        XCTAssertEqual(unreadable?.message, UploadIntakeFailure.unreadableMessage)
+        XCTAssertEqual(full?.cause, .outOfSpace)
+        XCTAssertEqual(full?.message, UploadIntakeFailure.outOfSpaceMessage)
+        XCTAssertTrue(coordinator.inFlight.isEmpty)
+    }
+
+    /// A Photos export is renamed into staging, and staging is removed when the attempt fails. With no way to fetch the
+    /// file again there is nothing for Retry to run, so none is offered: the line still names the space.
+    func testOutOfSpaceAfterTheFileWasTakenLeavesNothingBehindAndOffersNoDeadRetry() async throws {
+        let key = "kria.test.full.\(UUID().uuidString)"
+        let projectID = UUID()
+        let source = FileManager.default.temporaryDirectory.appending(path: "full-\(UUID().uuidString).mp4")
+        try Data("bytes that find no room".utf8).write(to: source)
+        let projectDirectory = BackgroundUploadCoordinator.projectDirectory(projectID)
+        defer {
+            UserDefaults.standard.removeObject(forKey: key)
+            UserDefaults.standard.removeObject(forKey: "\(key).preparing")
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: projectDirectory.root)
+        }
+        let configuration = UploadRetryProtocol.configuration()
+        UploadRetryProtocol.handler = { $0.finish(200, Data("{}".utf8)) }
+        let api = KriaAPI(baseURL: URL(string: "https://uploads.test")!, tokenStore: NativeEditorMemoryTokenStore(), session: URLSession(configuration: configuration))
+        let coordinator = BackgroundUploadCoordinator(api: api, defaultsKey: key, sessionConfiguration: configuration, backgroundActivity: RecordingBackgroundActivityAssertion())
+        coordinator.freeStorageBytes = { Self.plenty }
+        coordinator.linkIntoRecovery = { _ in throw Self.diskFull }
+        let recovery = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "KriaUploads")
+
+        let accepted = await coordinator.enqueue(fileURL: source, projectID: projectID, source: .photos, consentGiven: true, purpose: .cloudRenderSource, role: .clip)
+
+        XCTAssertFalse(accepted)
+        let failure = try XCTUnwrap(coordinator.failures.first)
+        XCTAssertEqual(failure.message, UploadIntakeFailure.outOfSpaceMessage)
+        XCTAssertEqual(failure.cause, .unreadable, "nothing can re-run this intake, so it is not offered as retryable")
+        XCTAssertFalse(UploadFailureBanner.canRetry(coordinator.failures))
+        XCTAssertEqual(UploadFailureBanner.message(for: coordinator.failures), "1 file won’t be sent")
+        XCTAssertEqual(UploadFailureBanner.detail(for: coordinator.failures), UploadIntakeFailure.outOfSpaceMessage)
+        let left = ((try? FileManager.default.contentsOfDirectory(atPath: recovery.path)) ?? []).filter { $0.hasSuffix(source.lastPathComponent) }
+        XCTAssertEqual(left, [], "the failed attempt must not make a full phone fuller")
+        let originals = (try? FileManager.default.contentsOfDirectory(atPath: projectDirectory.originals.path)) ?? []
+        XCTAssertEqual(originals, [])
+        let stillStaged = UserDefaults.standard.data(forKey: "\(key).preparing").flatMap { try? JSONDecoder().decode([PreparingUpload].self, from: $0) } ?? []
+        XCTAssertTrue(stillStaged.isEmpty)
+    }
+
+    func testRerecordOutOfSpaceKeepsTheTakeAndCanRetry() async throws {
+        let key = "kria.test.full.rerecord.\(UUID().uuidString)"
+        let projectID = UUID()
+        // A recorded take lives in the app's own storage and is linked, not moved, so it is still there to retry.
+        let takes = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "KriaTestTakes-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: takes, withIntermediateDirectories: true)
+        let take = takes.appending(path: "Take.mp4")
+        try Data("a new take".utf8).write(to: take)
+        let projectDirectory = BackgroundUploadCoordinator.projectDirectory(projectID)
+        defer {
+            UserDefaults.standard.removeObject(forKey: key)
+            UserDefaults.standard.removeObject(forKey: "\(key).preparing")
+            try? FileManager.default.removeItem(at: takes)
+            try? FileManager.default.removeItem(at: projectDirectory.root)
+        }
+        let configuration = UploadRetryProtocol.configuration()
+        UploadRetryProtocol.handler = { transport in
+            guard transport.request.httpMethod != "PUT" else { return }   // held open: the upload stays in flight
+            transport.finish(200, Data(#"[{"media_id":"clip-new","upload_url":"https://uploads.test/put","gcs_path":"users/u/clip.mp4","content_type":"video/mp4","upload_headers":{}}]"#.utf8))
+        }
+        let api = KriaAPI(baseURL: URL(string: "https://uploads.test")!, tokenStore: NativeEditorMemoryTokenStore(), session: URLSession(configuration: configuration))
+        let coordinator = BackgroundUploadCoordinator(api: api, defaultsKey: key, sessionConfiguration: configuration, backgroundActivity: RecordingBackgroundActivityAssertion())
+        coordinator.freeStorageBytes = { Self.plenty }
+        var full = true
+        coordinator.linkIntoRecovery = { url in
+            if full { throw Self.diskFull }
+            return try BackgroundUploadCoordinator.linkIntoRecoveryDirectory(url)
+        }
+        let id = UUID()
+
+        _ = await coordinator.enqueue(fileURL: take, projectID: projectID, source: .files, consentGiven: true, purpose: .cloudRenderSource, role: .clip, recordID: id, replacesMediaID: "media-old")
+
+        let failure = try XCTUnwrap(coordinator.failures.first)
+        XCTAssertEqual(failure.cause, .outOfSpace)
+        XCTAssertEqual(failure.message, "\(UploadIntakeFailure.outOfSpaceMessage) \(RerecordFailure.unchanged)")
+        XCTAssertEqual(failure.replacesMediaID, "media-old")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: take.path), "the recording itself is kept")
+
+        full = false
+        await coordinator.retryUpload(recordID: id)
+
+        XCTAssertTrue(coordinator.failures.isEmpty)
+        XCTAssertEqual(coordinator.records.first?.replacesMediaID, "media-old", "the retry is still a swap of the same take")
+        await coordinator.cancel(recordID: id)
     }
 
     func testTransientPolicySchedule() {

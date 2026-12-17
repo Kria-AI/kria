@@ -19645,6 +19645,22 @@
         }
       }
     },
+    "Free up space, then try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schaff Platz und versuch es nochmal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yer aç, sonra tekrar dene."
+          }
+        }
+      }
+    },
     "From" : {
       "localizations" : {
         "de" : {
@@ -45926,6 +45942,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu iPhone şu anda bu videoyu oluşturamıyor. Projen kaydedildi."
+          }
+        }
+      }
+    },
+    "This iPhone is low on storage" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf diesem iPhone ist wenig Speicher frei"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu iPhone’da depolama alanı az"
           }
         }
       }

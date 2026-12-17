@@ -6305,12 +6305,16 @@ def answered_brief(brief: Any, strategy: Any) -> Any:
     data = _as_dict(strategy)
     answers = [a for a in data.get("choice_answers") or [] if isinstance(a, Mapping)]
     omitted = data.get("omitted_copy_targets") or []
-    if brief is None or (not answers and not omitted):
+    # KRI-1843: the title asks her skip settled, when her later ask brought the title back.
+    skipped = {str(req_id) for req_id in data.get("skipped_title_asks") or []}
+    if brief is None or (not answers and not omitted and not skipped):
         return brief
     changed: dict[str, Any] = {
         req.id: req.model_copy(update={"status": "superseded"})
         for req in _live(brief)
-        if "opening_title" in omitted and req.kind == "text" and req.scope == "title"
+        if ("opening_title" in omitted or req.id in skipped)
+        and req.kind == "text"
+        and req.scope == "title"
     }
     from app.kria.opening_cut_ask import (  # noqa: PLC0415
         END_SPOKEN_FACT,

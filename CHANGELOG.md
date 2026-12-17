@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.236.0] - 2026-12-17
+
+### Fixed
+- fix(kria): keep editing the last finished video after the creator stops a render (KRI-1843) (#2782) <!-- release-pr: 2782 -->
+
+## [0.91.235.0] - 2026-12-17
+
+### Fixed
+- fix(ios): name a full iPhone when a file can't be added, with Retry (KRI-1840) (#2781) <!-- release-pr: 2781 -->
+
+## [0.91.234.0] - 2026-12-17
+
+### Changed
+- KRI-1800 Read-only report of every creator's creation attempts (#2758) <!-- release-pr: 2758 -->
+
+## [0.91.233.0] - 2026-12-17
+
+### Changed
+- docs(kri-1801): record the four iPhone recovery runs (#2780) <!-- release-pr: 2780 -->
+
 ## [0.91.232.0] - 2026-12-16
 
 ### Changed

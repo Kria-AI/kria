@@ -36,6 +36,7 @@ SERVER_FIELDS = {
     "ordering_choice",
     "choice_answers",
     "omitted_copy_targets",
+    "skipped_title_asks",
     "song_captions",
     "creator_duration_s",
     "target_duration_requested",
