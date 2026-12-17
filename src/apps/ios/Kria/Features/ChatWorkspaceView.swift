@@ -769,7 +769,7 @@ private struct CreationWorkspaceView: View {
             ? .resolve(thread: fullThread) : .none
         return RerecordPhase.Facts(
             offer: offer, replaceInFlight: swapping,
-            failure: failure.map { RerecordFailure(code: nil, message: $0.message, retryable: $0.cause == .uploadFailed) },
+            failure: failure.map { RerecordFailure(code: nil, message: $0.message, retryable: $0.cause.isRetryable) },
             debt: RerecordPlanDebt.owed(state: threadState, activeJobID: fullThread?.activeJobID ?? currentProject.activeJobID?.uuidString, events: events)
         )
     }
@@ -2627,15 +2627,18 @@ private struct CreationWorkspaceView: View {
         #if DEBUG
         // KRI-211 fixtures: `1` = one file that couldn't be read; `record` = an upload that failed on
         // the way and still has its record (Retry). Neither may block Send.
+        // KRI-1840: `full` = a file the phone had no room for (Retry).
         .task(id: project.id) {
             switch ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] {
             case "1":
                 model.uploads.reportFailure(
                     projectID: project.id, role: .clip, filename: "Selected item",
-                    message: "This file couldn’t be read. Try Files or choose it again."
+                    message: UploadIntakeFailure.unreadableMessage
                 )
             case "record":
                 model.uploads.seedFailedUploadForTesting(projectID: project.id)
+            case "full":
+                model.uploads.seedOutOfSpaceFailureForTesting(projectID: project.id)
             default:
                 break
             }

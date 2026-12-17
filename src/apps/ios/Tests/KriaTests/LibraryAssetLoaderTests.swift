@@ -56,6 +56,25 @@ final class LibraryAssetLoaderTests: XCTestCase {
         XCTAssertEqual(exporter.calls.identifiers, ["a", "b"])
     }
 
+    /// KRI-1840: the phone was full when the picker handed the file over. The fallback then fails for a reason of its own
+    /// (here: no library access), which must not hide the one the creator can act on.
+    func testProviderOutOfSpaceIsNotReplacedByTheFallbacksFailure() async {
+        let exporter = FakeExporter(url: exported, failure: LibraryAssetExportError.assetNotFound)
+        do {
+            _ = try await PhotoItemFileLoader(exporter: exporter).load(identifier: "a", hasProvider: true) { throw CocoaError(.fileWriteOutOfSpace) }
+            XCTFail("expected failure")
+        } catch {
+            XCTAssertTrue(UploadIntakeFailure.isOutOfSpace(error), "\(error)")
+        }
+        // Any other provider failure still gives way to the fallback's.
+        do {
+            _ = try await PhotoItemFileLoader(exporter: exporter).load(identifier: "b", hasProvider: true) { throw URLError(.cannotOpenFile) }
+            XCTFail("expected failure")
+        } catch {
+            XCTAssertEqual(error as? LibraryAssetExportError, .assetNotFound)
+        }
+    }
+
     func testCancellationIsNotSwallowedIntoAnExport() async {
         let exporter = FakeExporter(url: exported)
         do {
