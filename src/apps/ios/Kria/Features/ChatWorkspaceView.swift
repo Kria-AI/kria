@@ -535,6 +535,17 @@ private struct CreationWorkspaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.projectsDrawerOpen) private var projectsDrawerOpen
     @FocusState private var composerFocused: Bool
+    /// The editor's chat sheet has its own composer focus (KRI-1842), owned inside the sheet (`SheetComposerFocus`):
+    /// a focus shared with the main chat, which stays alive behind the editor, handed programmatic keyboard requests to
+    /// the hidden main composer, and a @FocusState owned out here cannot move focus inside the sheet's presentation.
+    /// Bump `editorFocusRequest` / `editorBlurRequest` to ask; `editorComposerHasFocus` mirrors the answer.
+    @State private var editorFocusRequest = 0
+    @State private var editorBlurRequest = 0
+    @State private var editorComposerHasFocus = false
+    /// The editor's chat sheet (KRI-1842): shown, its height, and a keyboard waiting for it to rise (`focusComposer`).
+    @State private var editorConversationShown = false
+    @State private var editorConversationDetent: PresentationDetent = .medium
+    @State private var editorTypingWaitsForRoom = false
     /// Reference-typed and observation-tracked per reader: typing re-renders only
     /// `ChatComposer`, not this whole workspace (timeline rebuild + every row).
     @State private var promptDraft = ChatPromptDraft()
@@ -1473,7 +1484,7 @@ private struct CreationWorkspaceView: View {
                     if edit {
                         let typed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
                         prompt = typed.isEmpty ? waiting.text : waiting.text + " " + typed
-                        composerFocused = true
+                        focusComposer()
                     }
                     _ = try? await refreshDelta()
                     return
@@ -1502,7 +1513,7 @@ private struct CreationWorkspaceView: View {
                         if edit {
                             let typed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
                             prompt = typed.isEmpty ? waiting.text : waiting.text + " " + typed
-                            composerFocused = true
+                            focusComposer()
                         }
                         return
                     }
@@ -1746,7 +1757,7 @@ private struct CreationWorkspaceView: View {
                            // One tap: the sentence is started (after whatever the creator already
                            // typed), the keyboard is up, and only the right name is left to type.
                            prompt = label.correctionDraft(appendingTo: prompt)
-                           composerFocused = true
+                           focusComposer()
                        },
                        clipSelectionMode: clipSelectionMode(for: message),
                        clipSelectionMedia: clipSelectionMedia(for: message),
@@ -1766,7 +1777,7 @@ private struct CreationWorkspaceView: View {
                        voiceoverScriptMode: voiceoverScriptMode(for: message),
                        answerOwn: { startAnsweringOwn(message) },
                        editOption: { words in editOwnTitle(words, for: message) },
-                       isAnsweringOwn: answeringQuestion != nil && composerFocused,
+                       isAnsweringOwn: answeringQuestion != nil && anyComposerFocused,
                        changeHeldChoice: { questionBatches[message.id]?.releaseChoice() })
     }
 
@@ -2047,19 +2058,87 @@ private struct CreationWorkspaceView: View {
             other: { startAnsweringOwn(message) },
             isSending: pending != nil,
             pendingOption: pending.flatMap { pending in message.replyOptions.first { $0 == pending.content } },
-            isTyping: answeringQuestion != nil && composerFocused
+            isTyping: answeringQuestion != nil && anyComposerFocused
         )
     }
 
     /// "Type my own": the composer takes focus, keeps a link to the question, and nothing is sent.
     private func startAnsweringOwn(_ message: ChatTranscriptMessage) {
         answeringQuestion = message.id
-        composerFocused = true
+        focusComposer()
+    }
+
+    /// KRI-1842: the focus of the editor chat sheet's composer, owned inside the sheet. The workspace asks through the
+    /// two request counters and reads `hasFocus`.
+    private struct SheetComposerFocus<Composer: View>: View {
+        let focusRequest: Int
+        let blurRequest: Int
+        @Binding var hasFocus: Bool
+        @ViewBuilder let composer: (FocusState<Bool>.Binding) -> Composer
+        @FocusState private var focused: Bool
+
+        var body: some View {
+            composer($focused)
+                .onChange(of: focusRequest) { focused = true }
+                .onChange(of: blurRequest) { focused = false }
+                .onChange(of: focused) { _, now in hasFocus = now }
+                .onDisappear { hasFocus = false }
+        }
+    }
+
+    /// KRI-1842: holds a keyboard request until the editor's chat sheet has finished rising. The sheet's height lives
+    /// here, not in the workspace, so the frames of the rise redraw only this modifier.
+    private struct FocusOnceSheetSettles: ViewModifier {
+        @Binding var waiting: Bool
+        let focus: () -> Void
+        @State private var height: CGFloat = 0
+
+        func body(content: Content) -> some View {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                // Every frame of the rise changes the height and restarts the wait.
+                .task(id: Wait(waiting: waiting, height: height)) {
+                    guard waiting else { return }
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled, waiting else { return }
+                    waiting = false
+                    focus()
+                }
+        }
+
+        private struct Wait: Equatable {
+            let waiting: Bool
+            let height: CGFloat
+        }
+    }
+
+    /// Gives the composer the keyboard. KRI-1842: in the editor's half-height chat sheet the keyboard covered all but
+    /// 0-30 pt of the conversation, and laying out the lazy transcript in that strip inside the keyboard's animation
+    /// froze an iPhone 15 until iOS killed the app. So the sheet rises to full height first; the keyboard comes once it
+    /// stands still (`FocusOnceSheetSettles`).
+    private func focusComposer() {
+        guard editorConversationShown else {
+            composerFocused = true
+            return
+        }
+        guard editorConversationDetent != .large else {
+            editorFocusRequest += 1
+            return
+        }
+        editorTypingWaitsForRoom = true
+        editorConversationDetent = .large
+    }
+
+    private var anyComposerFocused: Bool { composerFocused || editorComposerHasFocus }
+
+    private func dismissComposerKeyboard() {
+        composerFocused = false
+        editorBlurRequest += 1
     }
 
     private func jumpToQuestion() {
         guard let id = composerAnswering else { return }
-        composerFocused = false
+        dismissComposerKeyboard()
         questionJump = ChatQuestionJump(messageID: id, isNewest: conversationRows.latest.contains { $0.entry.id == id })
     }
 
@@ -2741,6 +2820,7 @@ private struct CreationWorkspaceView: View {
                     conversationAcceptedID: conversationAcceptedID,
                     conversationCloseID: editorConversationCloseID,
                     conversationActivity: editorAIActivity,
+                    conversationDetent: $editorConversationDetent,
                     conversation: { AnyView(editorConversation) },
                     sceneSets: showsSceneSets ? sceneSets : nil,
                     onBack: close
@@ -2874,7 +2954,7 @@ private struct CreationWorkspaceView: View {
     private var editorConversation: some View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
+        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 }, pinsEndAfterResize: true) {
             conversationLeading
         } content: {
             conversationHistory(rows.history, echoes: echoes)
@@ -2884,17 +2964,29 @@ private struct CreationWorkspaceView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 waitingBar
-                ChatComposer(
-                    text: promptBinding, isSending: isSending || isActing,
-                    canAttach: editorSession.canAuthorVisuals, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || sendGate().blocksForFootage,
-                    placeholder: composerAnswering != nil ? String(localized: "Type your answer") : String(localized: "Tell Kria what you want…"),
-                    answering: composerAnswering, showAnsweringQuestion: jumpToQuestion,
-                    cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
-                    isFocused: $composerFocused, dictation: dictationForComposer, dictationTerms: dictationContextTerms, attach: { showChatLibrary() }, send: { Task { await sendComposerDraft() } }
-                )
+                SheetComposerFocus(focusRequest: editorFocusRequest, blurRequest: editorBlurRequest, hasFocus: $editorComposerHasFocus) { focus in
+                    ChatComposer(
+                        text: promptBinding, isSending: isSending || isActing,
+                        canAttach: editorSession.canAuthorVisuals, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || sendGate().blocksForFootage,
+                        placeholder: composerAnswering != nil ? String(localized: "Type your answer") : String(localized: "Tell Kria what you want…"),
+                        answering: composerAnswering, showAnsweringQuestion: jumpToQuestion,
+                        cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
+                        isFocused: focus, dictation: dictationForComposer, dictationTerms: dictationContextTerms, attach: { showChatLibrary() }, send: { Task { await sendComposerDraft() } },
+                        beforeTyping: editorConversationDetent == .large ? nil : { focusComposer() }
+                    )
+                }
             }
         }
-        .onAppear { activateDraftStorage() }
+        .onAppear {
+            editorConversationShown = true
+            activateDraftStorage()
+        }
+        .onDisappear {
+            editorConversationShown = false
+            editorTypingWaitsForRoom = false
+            editorConversationDetent = .medium
+        }
+        .modifier(FocusOnceSheetSettles(waiting: $editorTypingWaitsForRoom) { editorFocusRequest += 1 })
         .background(KriaColor.paper)
         .accessibilityIdentifier("native-editor-project-conversation")
         .sheet(isPresented: visibleChatVisualSheet(inEditor: true)) { chatVisualSheet }
@@ -3089,7 +3181,7 @@ private struct CreationWorkspaceView: View {
                         retry: fullThread?.failedRenderExecutionID != nil ? { Task { await retryApprovedRender() } } : nil,
                         nonRetryableReasonCode: fullThread?.lastAssistantErrorCode,
                         declineReason: fullThread?.lastAssistantDeclineReason,
-                        replyInChat: { composerFocused = true }
+                        replyInChat: { focusComposer() }
                     ).id("failed")
                 }
             }
@@ -3101,7 +3193,7 @@ private struct CreationWorkspaceView: View {
         DeviceRenderPanel(key: key, sessions: model.deviceRenders,
             retryApproved: model.deviceRenders.retryNeedsApproval(key) ? { await retryApprovedRender() } : nil,
             // The edit needs a change only the conversation can make: hand over the composer.
-            reviewInChat: { composerFocused = true }) {
+            reviewInChat: { focusComposer() }) {
             await refreshCapabilities()
             await refreshDeviceRender(retry: true)
             // The retry re-pins the delivery server-side without a thread revision;
@@ -3115,7 +3207,7 @@ private struct CreationWorkspaceView: View {
     /// Render on this iPhone, Try again, a change in the composer) against its own record.
     private func routedDeviceRenderPanel(_ key: DeviceRenderKey) -> some View {
         DeviceRenderPanel(key: key, sessions: model.deviceRenders,
-            reviewInChat: { composerFocused = true }) {
+            reviewInChat: { focusComposer() }) {
             await refreshCapabilities()
             await refreshDeviceRender(key, retry: true)
         }
@@ -3265,7 +3357,7 @@ private struct CreationWorkspaceView: View {
         chatPictureRequest = request
         editorSession.select(nil)
         editorSession.visualPanelDrafts.visualCategory = .media
-        composerFocused = false
+        dismissComposerKeyboard()
         showsChatVisuals = true
     }
 
@@ -3842,7 +3934,7 @@ private struct CreationWorkspaceView: View {
                 edit: {
                     guard let draft = model.sendDispatcher.edit(projectID: project.id) else { return }
                     prompt = draft
-                    composerFocused = true
+                    focusComposer()
                 }
             )
         }
