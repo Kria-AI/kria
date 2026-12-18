@@ -748,6 +748,13 @@ class Settings(BaseSettings):
     # fal.ai (KRI-1837). SecretStr keeps the key out of repr() and logs.
     fal_key: SecretStr = SecretStr("")
     fal_output_expiry_seconds: int = Field(default=3600, ge=60, le=86400)
+    # KRI-1818: sends fal calls to services/fal_fake.py, for iPhone lanes on a dev stack.
+    fal_fake_transport: bool = False
+    # USD per month for all of fal and for video, and the most one request may cost. The environment
+    # cap applies as well. 0 refuses everything.
+    ai_fal_monthly_budget_usd: float = Field(default=100, ge=0, le=1000)
+    ai_fal_video_budget_usd: float = Field(default=100, ge=0, le=1000)
+    ai_fal_max_request_usd: float = Field(default=1.0, ge=0, le=10)
     creator_comparison_capture_enabled: bool = False
     creator_comparison_capture_dir: str = ""
     creator_comparison_holdout_capture_dir: str = ""
@@ -3413,6 +3420,15 @@ class Settings(BaseSettings):
             and not self.main_creator_agent_execution_enabled
         ):
             raise ValueError("main creator auto iteration requires execution")
+        return self
+
+    @model_validator(mode="after")
+    def _fake_fal_needs_a_fake_key(self) -> "Settings":
+        if self.fal_fake_transport and (
+            not self.fal_key.get_secret_value().startswith("fake-")
+            or self.ai_usage_environment == "production"
+        ):
+            raise ValueError("FAL_FAKE_TRANSPORT needs FAL_KEY=fake-fal-key outside production")
         return self
 
     # Agent/session retention (days). Job- and creator-session-scoped agent

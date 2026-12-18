@@ -20,6 +20,7 @@ from typing import Any
 
 import structlog
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from app.agents._runtime import (
     AiBudgetExceededError,
@@ -630,6 +631,7 @@ _GENERATED_CAPABILITIES = {
     # KRI-1714: a picture inside a generated scene spends the image budget.
     "generated_scene_picture": "image",
     "generated_narration": "narration",
+    "generated_video": "video",
 }
 _FEATURE_CAPABILITIES = {
     "intent_review": "intent_review",
@@ -648,6 +650,7 @@ _CAPABILITIES = frozenset(
         "suggestions",
         "planning",
         "scene_frame_check",
+        "video",
     }
 )
 _OPENAI_ONLY_CAPABILITIES = frozenset(
@@ -655,8 +658,8 @@ _OPENAI_ONLY_CAPABILITIES = frozenset(
 )
 # Capabilities whose reservations are enforced even while AI_COST_CONTROL_ENABLED is off, so a
 # missing ledger never becomes unmetered spend.
-_ALWAYS_ENFORCED_CAPABILITIES = _OPENAI_ONLY_CAPABILITIES | {"planning"}
-_CREDIT_PROVIDERS = frozenset({"openai", "anthropic"})
+_ALWAYS_ENFORCED_CAPABILITIES = _OPENAI_ONLY_CAPABILITIES | {"planning", "video"}
+_CREDIT_PROVIDERS = frozenset({"openai", "anthropic", "fal"})
 
 
 def _credit_capability(request: PaidCallRequest) -> str | None:
@@ -681,6 +684,10 @@ def _credit_capability(request: PaidCallRequest) -> str | None:
         or request.provider not in _CREDIT_PROVIDERS
         or (capability in _OPENAI_ONLY_CAPABILITIES and request.provider != "openai")
     ):
+        raise AiCostControlPolicyError(scope="credit:capability", reason="invalid_capability")
+    # Video is all we buy from fal. A fal call with no capability would skip the ledger while
+    # AI_COST_CONTROL_ENABLED is off.
+    if (capability == "video") != (request.provider == "fal"):
         raise AiCostControlPolicyError(scope="credit:capability", reason="invalid_capability")
     if capability in {"image", "narration"}:
         enabled = (
@@ -743,6 +750,8 @@ def reserve_paid_call(request: PaidCallRequest) -> ReservationReceipt | None:
         return None
     if not math.isfinite(request.estimated_cost_usd) or request.estimated_cost_usd < 0:
         raise AiCostControlPolicyError(scope="credit:estimate", reason="invalid_cost_estimate")
+    if request.provider == "fal" and request.estimated_cost_usd == 0:
+        raise AiCostControlPolicyError(scope="credit:estimate", reason="unpriced_call")
     now = datetime.now(UTC)
     environment = settings.ai_usage_environment
     estimate = max(0.000001, float(request.estimated_cost_usd))
@@ -1299,6 +1308,62 @@ def settle_paid_call_cost(
     return cost
 
 
+def close_paid_call(
+    db: Session,
+    idempotency_key: str,
+    *,
+    cost_usd: Decimal | None,
+    resolved_model: str,
+    provider_request_id: str | None = None,
+    usage_json: dict[str, Any] | None = None,
+) -> Decimal | None:
+    """Settle a call at ``cost_usd``, or release it when None, in the caller's transaction.
+
+    The charge and the row it paid for commit together or not at all, so this raises where
+    `settle_paid_call_cost` logs. A call that is already closed keeps its booking. Returns the
+    booked cost, None when nothing was charged.
+    """
+    reservation_id = db.scalar(
+        text("SELECT id FROM ai_cost_reservations WHERE idempotency_key = :key"),
+        {"key": idempotency_key},
+    )
+    if reservation_id is None:
+        if cost_usd is None:
+            return None
+        raise CostControlUnavailableError("this charge has no reservation")
+    _lock_credit_provider(db, reservation_id=reservation_id)
+    db.execute(
+        text(
+            """
+            UPDATE ai_cost_reservations SET
+                status = :status, settled_cost_usd = :cost,
+                settled_at = CASE WHEN :status = 'settled' THEN now() END,
+                resolved_model = :resolved_model,
+                provider_request_id = :provider_request_id,
+                usage_json = COALESCE(usage_json, '{}'::jsonb) || CAST(:usage_json AS JSONB),
+                updated_at = now()
+            WHERE id = :id AND status = ANY(:open)
+            """
+        ),
+        {
+            "id": reservation_id,
+            "status": "released" if cost_usd is None else "settled",
+            "open": ["provider_started", "unknown"] + (["reserved"] if cost_usd is None else []),
+            "cost": cost_usd,
+            "resolved_model": resolved_model,
+            "provider_request_id": provider_request_id,
+            "usage_json": json.dumps(usage_json or {}),
+        },
+    )
+    return db.scalar(
+        text(
+            "SELECT settled_cost_usd FROM ai_cost_reservations "
+            "WHERE id = :id AND status = 'settled'"
+        ),
+        {"id": reservation_id},
+    )
+
+
 def _transition_reservation(
     receipt: ReservationReceipt | None,
     *,
@@ -1412,10 +1477,10 @@ def mark_paid_call_started(receipt: ReservationReceipt | None) -> None:
                     "UPDATE ai_cost_reservations SET status = 'provider_started', "
                     "provider_started_at = now(), updated_at = now() "
                     "WHERE id = :id AND status = 'reserved' "
-                    "AND (provider NOT IN ('openai', 'anthropic') "
+                    "AND (provider <> ALL(:credit_providers) "
                     "OR expires_at > clock_timestamp())"
                 ),
-                {"id": str(receipt.id)},
+                {"id": str(receipt.id), "credit_providers": sorted(_CREDIT_PROVIDERS)},
             )
             if result.rowcount != 1:
                 raise ProviderOutcomeUnknownError(

@@ -1242,7 +1242,9 @@ def manage_render_worker_lifecycle(self) -> str:
 
 @celery_app.task(name="tasks.reconcile_generated_media")
 def reconcile_generated_media_task():
+    from app.services.fal_video_jobs import sweep_fal_request_deletions
     from app.services.generated_media import reconcile_generated_media
 
     with sync_session() as db:
-        return reconcile_generated_media(db)
+        result = reconcile_generated_media(db)
+    return {**result, "fal_payloads": sweep_fal_request_deletions()}

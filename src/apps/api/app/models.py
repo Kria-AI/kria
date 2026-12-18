@@ -3,6 +3,7 @@
 
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     ARRAY,
@@ -4635,13 +4636,23 @@ class GeneratedMediaOperation(Base):
             "user_id", "plan_item_id", "client_event_id", name="uq_generated_media_event"
         ),
         CheckConstraint(
-            "capability IN ('image', 'image_edit', 'narration', 'scene')",
+            "capability IN ('image', 'image_edit', 'narration', 'scene', 'video')",
             name="ck_generated_media_capability",
         ),
         CheckConstraint(
-            "state IN ('pending', 'submitting', 'rendering', 'provider_complete', 'ready', "
-            "'unknown', 'failed')",
+            "state IN ('pending', 'submitting', 'queued', 'rendering', 'provider_complete', "
+            "'ready', 'unknown', 'failed', 'cancelled')",
             name="ck_generated_media_state",
+        ),
+        CheckConstraint(
+            "(capability = 'video') = (take_key IS NOT NULL)", name="ck_generated_media_take"
+        ),
+        Index(
+            "uq_generated_media_take",
+            "user_id",
+            "take_key",
+            unique=True,
+            postgresql_where=text("take_key IS NOT NULL"),
         ),
         CheckConstraint(
             "(capability = 'scene') = (scene_doc IS NOT NULL)",
@@ -4687,12 +4698,41 @@ class GeneratedMediaOperation(Base):
     # KRI-1706: the checked document a `scene` operation renders, kept so the scene can be remade
     # or reworded later. Its prompt is `request_metadata["prompt"]`.
     scene_doc: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # KRI-1818: a `video` operation is one paid fal job (`services/fal_video_jobs.py`).
+    take_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    approved_digest: Mapped[str | None] = mapped_column(Text, nullable=True)
+    price_version: Mapped[str | None] = mapped_column(Text, nullable=True)
+    estimate_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6), nullable=True)
+    # What the ledger booked. NULL when nothing was charged, or not yet.
+    actual_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6), nullable=True)
+    fal_status_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fal_response_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fal_cancel_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The provider's bytes, private. `output_path` and `content_sha256` are the 1080x1920 copy.
+    original_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    original_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMPTZ, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMPTZ, server_default=func.now(), onupdate=func.now()
     )
     expires_at: Mapped[datetime] = mapped_column(
         TIMESTAMPTZ, nullable=False, server_default=text("now() + interval '24 hours'")
+    )
+
+
+class FalRequestDeletion(Base):
+    """A fal request whose payloads must still be erased. No foreign key: the row outlives the
+    account (KRI-1818)."""
+
+    __tablename__ = "fal_request_deletions"
+    __table_args__ = (Index("idx_fal_request_deletions_due", "next_attempt_at"),)
+    request_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        TIMESTAMPTZ, nullable=False, server_default=func.now()
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMPTZ, nullable=False, server_default=func.now()
     )
 
 

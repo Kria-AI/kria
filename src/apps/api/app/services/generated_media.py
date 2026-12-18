@@ -316,6 +316,11 @@ def retry_generated_storage(db, operation_id, *, owner_id, item_id):
         # A scene keeps no bytes to store again; its document makes it again (KRI-1706).
         db.commit()
         return operation
+    if operation.capability == "video":
+        from app.services.fal_video_jobs import retry_video_admission
+
+        retry_video_admission(db, operation)
+        return operation
     try:
         admit_generated_asset(db, operation, owner_id=owner_id, plan_item_id=item_id)
     except (OSError, ValueError, SQLAlchemyError, GoogleAPIError) as exc:
@@ -680,14 +685,15 @@ def operation_response(operation):
 def reconcile_generated_media(db):
     from sqlalchemy import update
 
+    from app.services.fal_video_jobs import reconcile_video_jobs
     from app.services.generated_scenes import reconcile_scenes
 
     now = datetime.now(UTC)
     stale = db.execute(
         update(GeneratedMediaOperation)
         .where(
-            # A scene has no provider outcome to lose and may wait behind a long render.
-            GeneratedMediaOperation.capability != "scene",
+            # Scenes and videos have their own recovery. A video's also moves the ledger.
+            GeneratedMediaOperation.capability.notin_(("scene", "video")),
             GeneratedMediaOperation.state.in_(("pending", "submitting")),
             GeneratedMediaOperation.updated_at < now - timedelta(minutes=5),
         )
@@ -696,4 +702,5 @@ def reconcile_generated_media(db):
     scenes_lost = reconcile_scenes(db, now=now)
     expired = cleanup_expired_generated_media(db, now=now)
     db.commit()
-    return {"stale": stale, "scenes_lost": scenes_lost, "expired": expired}
+    videos = reconcile_video_jobs(db, now=now)
+    return {"stale": stale, "scenes_lost": scenes_lost, "expired": expired, "videos": videos}

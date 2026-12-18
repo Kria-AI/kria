@@ -36,8 +36,12 @@ _CDN_DOMAINS = ("fal.media", "fal.ai", "fal.run")
 _MODEL_ID = re.compile(r"^[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)+$")
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+# Small reads that are asked again. They run on `light`, whose two slots also answer chat turns.
+_READ_TIMEOUT = httpx.Timeout(5.0)
+_CANCEL_TIMEOUT = httpx.Timeout(10.0)
 
 __all__ = [
+    "FalOutputTooLarge",
     "FalStatus",
     "FalSubmission",
     "FalTransportError",
@@ -63,6 +67,10 @@ class FalTransportError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.request_may_have_been_accepted = request_may_have_been_accepted
+
+
+class FalOutputTooLarge(Exception):
+    """The output file is larger than the caller accepts."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,8 +141,17 @@ def _status_error(response: httpx.Response, *, submit: bool = False) -> FalTrans
     return FalTransportError(
         f"fal returned HTTP {response.status_code}",
         status_code=response.status_code,
-        request_may_have_been_accepted=submit and response.status_code >= 500,
+        # Only a 4xx proves that fal did not queue the job.
+        request_may_have_been_accepted=submit and not 400 <= response.status_code < 500,
     )
+
+
+def _http_client() -> httpx.Client:
+    if settings.fal_fake_transport:
+        from app.services.fal_fake import dev_fake  # noqa: PLC0415
+
+        return dev_fake().client()
+    return httpx.Client(timeout=_TIMEOUT, follow_redirects=False)
 
 
 def _send(
@@ -143,12 +160,21 @@ def _send(
     url: str,
     *,
     submit: bool = False,
+    max_bytes: int | None = None,
     **kwargs: Any,
 ) -> httpx.Response:
     owned = client is None
-    http = client or httpx.Client(timeout=_TIMEOUT, follow_redirects=False)
+    http = client or _http_client()
     try:
-        return http.request(method, url, **kwargs)
+        if max_bytes is None:
+            return http.request(method, url, **kwargs)
+        with http.stream(method, url, **kwargs) as response:
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                body += chunk
+                if len(body) > max_bytes:
+                    raise FalOutputTooLarge(f"fal output is larger than {max_bytes} bytes")
+            return httpx.Response(response.status_code, content=bytes(body))
     except httpx.HTTPError as exc:
         # Type name only: httpx messages can carry the URL, which may be a signed one.
         before_send = isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
@@ -186,23 +212,26 @@ def submit(
         "POST",
         f"{QUEUE_BASE}/{model_id}",
         submit=True,
-        headers={**_auth(), **_privacy_headers()},
+        # fal re-queues a job up to 10 times after a runner error unless told not to.
+        headers={**_auth(), **_privacy_headers(), "X-Fal-No-Retry": "1"},
         json=payload,
     )
     if response.status_code not in (200, 201):
         raise _status_error(response, submit=True)
-    data = _json_object(response)
     try:
+        data = _json_object(response)
         submission = FalSubmission(
             request_id=str(data["request_id"]),
             status_url=_trusted_url(str(data["status_url"]), _API_DOMAINS),
             response_url=_trusted_url(str(data["response_url"]), _API_DOMAINS),
             cancel_url=_trusted_url(str(data["cancel_url"]), _API_DOMAINS),
         )
-    except KeyError:
+        if not _REQUEST_ID.match(submission.request_id):
+            raise FalTransportError("fal returned an unusable request id")
+    except (KeyError, FalTransportError):
         # The request is queued and billable even though we cannot track it.
         raise FalTransportError(
-            "fal submit response is missing queue fields",
+            "fal accepted the submit but its response is unusable",
             status_code=response.status_code,
             request_may_have_been_accepted=True,
         ) from None
@@ -214,7 +243,8 @@ def status(
     creator: ConsentedCreator, status_url: str, *, client: httpx.Client | None = None
 ) -> FalStatus:
     _require_creator(creator)
-    response = _send(client, "GET", _trusted_url(status_url, _API_DOMAINS), headers=_auth())
+    url = _trusted_url(status_url, _API_DOMAINS)
+    response = _send(client, "GET", url, headers=_auth(), timeout=_READ_TIMEOUT)
     if response.status_code not in (200, 202):
         raise _status_error(response)
     data = _json_object(response)
@@ -231,7 +261,8 @@ def result(
     creator: ConsentedCreator, response_url: str, *, client: httpx.Client | None = None
 ) -> dict[str, Any]:
     _require_creator(creator)
-    response = _send(client, "GET", _trusted_url(response_url, _API_DOMAINS), headers=_auth())
+    url = _trusted_url(response_url, _API_DOMAINS)
+    response = _send(client, "GET", url, headers=_auth(), timeout=_READ_TIMEOUT)
     if response.status_code != 200:
         raise _status_error(response)
     return _json_object(response)
@@ -241,7 +272,8 @@ def cancel(
     creator: ConsentedCreator, cancel_url: str, *, client: httpx.Client | None = None
 ) -> Literal["removed", "stop_requested", "already_completed", "not_found"]:
     _require_creator(creator)
-    response = _send(client, "PUT", _trusted_url(cancel_url, _API_DOMAINS), headers=_auth())
+    url = _trusted_url(cancel_url, _API_DOMAINS)
+    response = _send(client, "PUT", url, headers=_auth(), timeout=_CANCEL_TIMEOUT)
     outcomes = {
         200: "removed",
         202: "stop_requested",
@@ -286,9 +318,16 @@ def upload_input(
 
 
 def read_private_output(
-    creator: ConsentedCreator, url: str, *, client: httpx.Client | None = None
+    creator: ConsentedCreator,
+    url: str,
+    *,
+    client: httpx.Client | None = None,
+    max_bytes: int | None = None,
 ) -> bytes:
-    """Download an output file whose ACL forbids anonymous reads, using a storage token."""
+    """Download an output file whose ACL forbids anonymous reads, using a storage token.
+
+    A refused token request carries no `status_code`, so a bad key never reads as an expired file.
+    """
     _require_creator(creator)
     _trusted_url(url, _CDN_DOMAINS)
     token_response = _send(
@@ -299,13 +338,19 @@ def read_private_output(
         json={},
     )
     if token_response.status_code != 200:
-        raise _status_error(token_response)
+        raise FalTransportError(f"fal storage token returned HTTP {token_response.status_code}")
     token_body = _json_object(token_response)
     token = token_body.get("token")
     if not isinstance(token, str) or not token:
         raise FalTransportError("fal storage token response has no token")
     scheme = str(token_body.get("token_type") or "Bearer")
-    fetched = _send(client, "GET", url, headers={"Authorization": f"{scheme} {token}"})
+    fetched = _send(
+        client,
+        "GET",
+        url,
+        max_bytes=max_bytes,
+        headers={"Authorization": f"{scheme} {token}"},
+    )
     if fetched.status_code != 200:
         raise _status_error(fetched)
     return fetched.content
@@ -317,8 +362,7 @@ def delete_fal_request_payloads(
     """Erase fal's stored payloads and output files for one request.
 
     Takes no creator on purpose: account erasure must be able to call it after consent is gone.
-    It sends no creator data. KRI-1818 owns recording request ids and calling this from the
-    erasure sweep. fal answers 400 while the request is still running.
+    It sends no creator data. fal answers 400 while the request is still running.
     """
     if not _REQUEST_ID.match(request_id):
         raise ValueError("request_id is not a fal request id")
@@ -327,6 +371,7 @@ def delete_fal_request_payloads(
         "DELETE",
         f"{API_BASE}/v1/models/requests/{request_id}/payloads",
         headers={**_auth(), "Idempotency-Key": f"kria-delete-{request_id}"},
+        timeout=_READ_TIMEOUT,
     )
     if response.status_code in (200, 202, 204):
         return "deleted"
