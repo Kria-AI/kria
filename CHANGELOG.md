@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.242.0] - 2026-12-18
+
+### Fixed
+- fix(kria): find the match from "last week" and the footage instead of asking its date (KRI-1855) (#2791) <!-- release-pr: 2791 -->
+
 ## [0.91.241.0] - 2026-12-18
 
 ### Changed
