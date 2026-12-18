@@ -504,6 +504,29 @@ def test_a_poll_during_the_cancel_never_charges_a_job_fal_removed(world):
     assert world.reservation(op)["status"] == "released"
 
 
+def test_a_poll_already_under_way_never_charges_a_job_fal_removed(world):
+    """The poll read the row before the cancel was written down, and answers before fal does."""
+    op = world.submit()
+    poll_done = threading.Event()
+    cancel = threading.Thread(target=world.cancel, args=(op,))
+
+    def cancel_starts():
+        world.fake.on_answer = {"cancel": lambda: poll_done.wait(timeout=20)}
+        cancel.start()
+        while not world.fake.seen("cancel"):
+            time.sleep(0.01)
+
+    world.fake.status_code = 404
+    world.fake.on_answer["status"] = cancel_starts
+    outcome = world.poll(op)
+    poll_done.set()
+    cancel.join()
+    op = world.op(op.id)
+    assert (op.state, op.actual_usd) == ("cancelled", None)
+    assert world.reservation(op)["status"] == "released"
+    assert outcome == "waiting"
+
+
 def test_a_crash_during_the_cancel_is_settled_by_the_next_poll(world, monkeypatch):
     """Nobody read whether fal removed the job for free, so its estimate counts."""
 

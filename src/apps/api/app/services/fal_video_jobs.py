@@ -127,7 +127,8 @@ _CLOSE_POLLS, _SLOW_POLL_DELAY_S = 30, 20
 # A row that has not moved for this long may have lost its worker. Asking again is harmless.
 _IDLE = timedelta(minutes=3)
 _SUBMIT_LOST = timedelta(minutes=5)
-# Longer than `fal_transport.cancel` can take. Until then a poll leaves the job alone.
+# Longer than `fal_transport.cancel` can take. Until then no poll settles the job: fal may be about
+# to say it was removed for free.
 CANCEL_ANSWER_WAIT = timedelta(seconds=60)
 # How long kept bytes wait, from their arrival or the creator's last retry.
 _KEEP_BYTES = timedelta(hours=24)
@@ -416,11 +417,9 @@ def poll_video_job(
     estimate = operation.estimate_usd
     if creator is None:
         # The creator no longer accepts the current notice: touch fal only to erase.
-        return _close(operation_id, "consent_required", charge=estimate, erase_at_provider=True)
-    cancel = operation.request_metadata.get("cancel")
-    if cancel and cancel["answer"] is None:
-        if datetime.fromisoformat(cancel["at"]) > datetime.now(UTC) - CANCEL_ANSWER_WAIT:
-            return _ask_again(operation_id, attempt)
+        return _close(
+            operation_id, attempt, "consent_required", charge=estimate, erase_at_provider=True
+        )
 
     asking, charge = "status", estimate
     try:
@@ -435,7 +434,9 @@ def poll_video_job(
                 error_type=status.error_type,
                 billed_as_estimate=not free,
             )
-            return _close(operation_id, "provider_failed", charge=None if free else estimate)
+            return _close(
+                operation_id, attempt, "provider_failed", charge=None if free else estimate
+            )
         asking = "result"
         result = fal_transport.result(creator, operation.fal_response_url, client=client)
         facts = _result_facts(result)
@@ -446,10 +447,10 @@ def poll_video_job(
         failure_code = _FINAL_ANSWERS[asking].get(exc.status_code)
         if failure_code is None:
             return _ask_again(operation_id, attempt, slowly=True)
-        return _close(operation_id, failure_code, charge=charge)
+        return _close(operation_id, attempt, failure_code, charge=charge)
     except (FalOutputTooLarge, UnusableClip) as exc:
         log.warning("fal_video_malformed", operation_id=str(operation_id), reason=str(exc))
-        return _close(operation_id, "malformed_output", charge=charge)
+        return _close(operation_id, attempt, "malformed_output", charge=charge)
     with sync_session() as db:
         operation = _locked(db, operation_id, missing_ok=True)
         if operation is None or not _awaits_fal(operation):
@@ -514,6 +515,7 @@ def _ask_again(operation_id: uuid.UUID, attempt: int, *, slowly: bool = False) -
 
 def _close(
     operation_id: uuid.UUID,
+    attempt: int,
     failure_code: str,
     *,
     charge: Decimal | None,
@@ -524,8 +526,12 @@ def _close(
         operation = _locked(db, operation_id, missing_ok=True)
         if operation is None or not _awaits_fal(operation):
             return "skipped"
-        operation.actual_usd = _book(db, operation, charge)
         cancel = operation.request_metadata.get("cancel")
+        if cancel and cancel["answer"] is None:
+            if datetime.fromisoformat(cancel["at"]) > datetime.now(UTC) - CANCEL_ANSWER_WAIT:
+                db.rollback()
+                return _ask_again(operation_id, attempt)
+        operation.actual_usd = _book(db, operation, charge)
         stopped = cancel and cancel["answer"] not in {"already_completed", "not_found"}
         if stopped and failure_code in {"provider_failed", "provider_request_missing"}:
             transition(operation, "cancelled")
