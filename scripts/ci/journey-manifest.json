@@ -4834,15 +4834,18 @@
     {
       "id": "kri-1816-story-parts-order",
       "needs_native": false,
-      "api_tests": "tests/kria/test_fenerbahce_lask_trip_replay.py tests/kria/test_leverkusen_m1_simpler_keeps_filming_order.py tests/kria/test_story_answer_not_a_request_postgres.py",
+      "api_tests": "tests/kria/test_fenerbahce_lask_trip_replay.py tests/kria/test_fenerbahce_lask_undated_replay.py tests/kria/test_leverkusen_m1_simpler_keeps_filming_order.py tests/kria/test_story_answer_not_a_request_postgres.py",
       "paths": [
         "scripts/kria/score_fenerbahce_lask_trip.py",
+        "scripts/kria/score_fenerbahce_lask_undated.py",
         "src/apps/api/app/kria/research_preview.py",
         "src/apps/api/app/services/researched_text.py",
         "src/apps/api/app/kria/story_context_ask.py",
         "src/apps/api/app/services/story_parts.py",
         "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-trip/",
+        "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-undated/",
         "src/apps/api/tests/kria/test_fenerbahce_lask_trip_replay.py",
+        "src/apps/api/tests/kria/test_fenerbahce_lask_undated_replay.py",
         "src/apps/api/tests/kria/test_story_answer_not_a_request_postgres.py"
       ]
     }

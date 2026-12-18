@@ -8398,12 +8398,14 @@ def _plan_phone_unified_montage(
     contract: Any,
     assignments: Sequence[Mapping[str, Any]] = (),
     carried_order: Sequence[str] = (),
+    shown_order: Sequence[str] = (),
 ) -> Any:
     """The phone montage plan of a job with no creator song (KRI-190).
 
     ``assignments`` are the item's clip rows in the app's order: "clip 2" in the creator's
     words is the second (Leverkusen M2 run 3). ``carried_order`` is the order the approved
-    snapshot's clip-order ledger carries (``clips`` already arrive in it).
+    snapshot's clip-order ledger carries (``clips`` already arrive in it); ``shown_order`` the
+    order its clip-order card showed where nobody chose one (``snapshot_shown``).
 
     Deterministic: no model call, no storage, no write. The pre-approval check (KRI-775)
     runs this same plan on the brief, strategy and media snapshot approval pins, so a draft
@@ -8456,6 +8458,7 @@ def _plan_phone_unified_montage(
         clip_numbers=app_clip_numbers(assignments),
         story_default=story_default_for(contract, carried_order),
         carried_order=carried_order,
+        shown_order=shown_order,
     )
 
 
@@ -8692,12 +8695,12 @@ def _run_phone_unified_montage_job(
                 capability="stillImages" if visual.kind == "image" else "visualVideos",
             )
 
-    from app.services.clip_order_ledger import snapshot_order  # noqa: PLC0415
+    from app.services.clip_order_ledger import snapshot_order, snapshot_shown  # noqa: PLC0415
 
     binding = snapshot.get("creator_brief_binding")
-    carried_order = snapshot_order(
-        binding.get("media_snapshot") if isinstance(binding, Mapping) else None
-    )
+    approved_media = binding.get("media_snapshot") if isinstance(binding, Mapping) else None
+    carried_order = snapshot_order(approved_media)
+    shown_order = snapshot_shown(approved_media)
     with pipeline_trace_for(job_id):
         entries = [dict(by_assignment_path.get(path) or {}) for path in clip_paths]
         if facts_on and view.wants_per_clip_text:
@@ -8773,6 +8776,7 @@ def _run_phone_unified_montage_job(
                 contract=contract,
                 assignments=assignments,
                 carried_order=carried_order,
+                shown_order=shown_order,
             )
     # Complete the initial text lane before the canonical generation is pinned.
     # This uses the request already bound to this job, never a newer thread message.

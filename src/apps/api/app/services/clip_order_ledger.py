@@ -613,6 +613,9 @@ SNAPSHOT_KEY = "clip_order_ids"
 # KRIA_STORY_SEQUENCER_ENABLED: set beside SNAPSHOT_KEY when the order holds places the story
 # sequencer chose, so a receipt says "an order that fits the story", not "the order you have".
 STORY_SNAPSHOT_KEY = "clip_order_story"
+# STORY_PARTS_ORDER_ENABLED: the order a draft's clip-order card showed, where nobody moved
+# anything (`with_shown`); the montage plays it, nothing else reads it as anyone's statement.
+SHOWN_SNAPSHOT_KEY = "clip_order_shown"
 
 
 def group_words_by_clip(resolved_intents: object) -> dict[str, str]:
@@ -753,8 +756,13 @@ def with_clip_order_ids(snapshot: Mapping[str, Any], state: ClipOrderState) -> d
 def with_order(
     snapshot: Mapping[str, Any], order: Sequence[str], *, story: bool = False
 ) -> dict[str, Any]:
-    """``snapshot`` carrying ``order``; ``story`` says the story sequencer chose part of it."""
-    out = {key: value for key, value in snapshot.items() if key != STORY_SNAPSHOT_KEY}
+    """``snapshot`` carrying ``order``; ``story`` says the story sequencer chose part of it. An
+    order nobody moved that a card showed (``SHOWN_SNAPSHOT_KEY``) gives way to it."""
+    out = {
+        key: value
+        for key, value in snapshot.items()
+        if key not in (STORY_SNAPSHOT_KEY, SHOWN_SNAPSHOT_KEY)
+    }
     out[SNAPSHOT_KEY] = list(order)
     if story:
         out[STORY_SNAPSHOT_KEY] = True
@@ -770,6 +778,26 @@ def snapshot_order(snapshot: Mapping[str, Any] | None) -> list[str]:
 def snapshot_story(snapshot: Mapping[str, Any] | None) -> bool:
     """Whether the order a snapshot carries holds places the story sequencer chose."""
     return bool(snapshot_order(snapshot)) and (snapshot or {}).get(STORY_SNAPSHOT_KEY) is True
+
+
+def with_shown(snapshot: Mapping[str, Any], order: Sequence[str]) -> dict[str, Any]:
+    """``snapshot`` carrying the order its draft's clip-order card showed when nobody had moved
+    anything (``clip_order_card.shown_pin``), so the montage plays what the creator saw.
+
+    Not ``SNAPSHOT_KEY``: that one is a statement (the creator's, or the story sequencer's) that
+    the render contract pins, readiness calls confirmed and story parts give way to. This one
+    only holds the montage to the order the card showed; neither key is read by
+    ``media_identity``, so neither invalidates an approval."""
+    return {**snapshot, SHOWN_SNAPSHOT_KEY: list(order)}
+
+
+def snapshot_shown(snapshot: Mapping[str, Any] | None) -> list[str]:
+    """The shown order a snapshot carries, [] when it carries none or carries someone's order
+    (``snapshot_order``), which then wins."""
+    if snapshot_order(snapshot):
+        return []
+    raw = (snapshot or {}).get(SHOWN_SNAPSHOT_KEY)
+    return [str(item) for item in raw if isinstance(item, str)] if isinstance(raw, list) else []
 
 
 def story_decided_ids(entries: Iterable[LedgerEntry]) -> frozenset[str]:

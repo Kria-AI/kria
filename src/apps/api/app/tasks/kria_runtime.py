@@ -4844,6 +4844,7 @@ def _complete_draft_turn(
             editable=(
                 document is not None and document.kind == "strategy" and item.current_job_id is None
             ),
+            media_snapshot=planned.media_snapshot,
         )
         draft_event = _append_sync_event(
             db,
@@ -5375,6 +5376,7 @@ def _clip_order_card_block(
     client_protocol: int | None,
     strategy: Mapping[str, Any] | None = None,
     editable: bool = True,
+    media_snapshot: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     """The event fields and the reply text for the order the creator will see after this turn.
 
@@ -5398,32 +5400,25 @@ def _clip_order_card_block(
         events = [(role, payload) for role, payload in rows]
         from app.services.story_parts import load_ledger_base_sync  # noqa: PLC0415
 
-        # STORY_PARTS_ORDER_ENABLED: the card starts from the story-parts order, Visuals in it.
-        base = load_ledger_base_sync(db, item)
-        assignments = [row for row in base.rows if isinstance(row, dict)]
-        attachment = list(base.ids)
+        brief = load_latest_brief_sync(db, thread.id)
+        # STORY_PARTS_ORDER_ENABLED: the card starts from the default order of what the draft
+        # plays, Visuals in it; a draft's own snapshot pins the order it shows (`shown_pin`).
+        base = load_ledger_base_sync(db, item, strategy=strategy, brief=brief)
         # This turn's rows fold with the thread's (a reset row takes the older entries back).
         state = ledger.current_clip_order(
-            attachment_ids=attachment,
+            attachment_ids=list(base.ids),
             entries=ledger.fold_clip_order(
                 [*events, ("assistant", {ledger.LEDGER_KEY: list(entries)})]
             ),
         )
-        brief = load_latest_brief_sync(db, thread.id)
-        card = card_mod.build_card(
+        card = card_mod.card_for(
             state,
-            assignments,
+            base,
             events=events,
             brief_version=brief.version if brief else 0,
-            applies=card_mod.card_applies(strategy) if strategy is not None else None,
-            groups=card_mod.known_group_words(
-                (), (strategy or {}).get("resolved_clip_intents") if strategy else None
-            ),
-            stated=card_mod.stated_ids(strategy),
-            only=card_mod.card_ids(strategy, state.order),
+            strategy=strategy,
+            media_snapshot=media_snapshot,
             editable=editable,
-            parts=base.labels,
-            story=base.story,
         )
     except Exception:  # noqa: BLE001 - the card must never break a turn
         log.warning("kria_clip_order_card_failed", thread_id=str(thread.id), exc_info=True)

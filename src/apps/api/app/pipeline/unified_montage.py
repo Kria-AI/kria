@@ -165,6 +165,8 @@ from app.services.story_parts import (
     MediaRecord,
     StoryPart,
     label_parts,
+    planner_ids,
+    planner_order,
     scatter,
     story_order,
     theme_of,
@@ -2129,6 +2131,7 @@ def plan_unified_montage(
     clip_numbers: Sequence[str] = (),
     story_default: bool = False,
     carried_order: Sequence[str] = (),
+    shown_order: Sequence[str] = (),
 ) -> UnifiedMontagePlan:
     """Build the guided fast-montage plan for ``clips`` (attachment order).
 
@@ -2202,10 +2205,15 @@ def plan_unified_montage(
     ask, hand reorder, seed or ordering answer), the clips and the dated Visuals play part by
     part in filming time (``story_parts.story_order``) and only undated Visuals are spread;
     ``ordering_basis`` is ``story_parts`` and ``story_parts`` records the parts. Fewer than two
-    dated items, or off, the order is byte-identical.
+    dated items, the planner's own story order where it may stand (``story_parts.planner_ids``,
+    prod thread 88edb12f; ``ordering_basis`` ``planner_order``, every Visual placed by it). Off,
+    the order is byte-identical.
 
     ``carried_order`` is the order the ledger carries (``clip_order_ledger.snapshot_order``):
     ``clips`` already arrive in it, and a Visual it names plays where it puts it.
+    ``shown_order`` is the order the approved draft's clip-order card showed where nobody chose
+    one (``clip_order_ledger.snapshot_shown``): it plays as shown, whatever this plan's own
+    default would be now.
     """
     view = view or BriefView()
     if view.kept_filming_order and not view.order_by_capture and not creator_order:
@@ -2300,6 +2308,14 @@ def plan_unified_montage(
             by_ref = {item.ref_id: item for item in (*clips, *dated)}
             ordered = [by_ref[media_id] for part in story_parts for media_id in part.media_ids]
             basis, timed_visuals = "story_parts", dated
+        elif (
+            listed := planner_order(
+                [_story_record(item) for item in (*clips, *visuals)], planner_ids(strategy)
+            )
+        ) is not None:
+            by_ref = {item.ref_id: item for item in (*clips, *visuals)}
+            ordered = [by_ref[media_id] for media_id in listed]
+            basis, timed_visuals = "planner_order", list(visuals)
     timed_ids = {visual.media_id for visual in timed_visuals}
     spread_visuals = [visual for visual in visuals if visual.media_id not in timed_ids]
     if choice == "group_first":
@@ -2314,7 +2330,7 @@ def plan_unified_montage(
     seats = SpokenSeats()
     if (
         speech_order
-        and basis in ("attachment", "story_parts")
+        and basis in ("attachment", "story_parts", "planner_order")
         and not view.order_by_capture
         and not view.order_basis_stated
         and choice is None
@@ -2337,6 +2353,10 @@ def plan_unified_montage(
     if carried_order:
         ordered, spread_visuals = _carried_visuals(ordered, spread_visuals, carried_order)
     ordered = _scatter(ordered, spread_visuals)
+    if shown_order:
+        from app.services.clip_order_ledger import ordered_by_ids  # noqa: PLC0415
+
+        ordered = ordered_by_ids(ordered, shown_order, key=lambda clip: clip.ref_id)
     editorial = strategy.get("editorial_plan")
     if editorial is not None:
         from app.services.editorial_plan import editorial_order

@@ -1772,6 +1772,45 @@ id (`asset-` for a Visual); a photo placed on top is a card over the video, not 
 everything, 14 over the draft's selection, same order as the montage), nothing pinned, the switch
 off reproducing the recorded prod plan, and the creator's order winning.
 
+### The card is the order that renders (prod thread 88edb12f)
+
+The same trip reused from the library had no capture times. The card listed 12 of the 15 items
+that played (it filtered by the model's `selected_media_ids`, while `turn_visuals` keeps every
+photo no creator signal rules out), and both the card and the montage spread the photos over the
+upload order although the planner had listed its pick as the story it described.
+
+- **One played set.** `story_parts.played_inputs(assignments, pool, strategy=, brief=)` is what a
+  draft plays: the clips dispatch hands the worker (`_creator_selected_clip_paths` without a
+  proposal, `_collapse_duplicate_uploads`) and, for a montage without a recorded voiceover, the
+  Visuals `turn_visuals` keeps minus photos placed on top. `ledger_base`/`load_ledger_base[_sync]`
+  take the draft's `strategy` and `brief` and build the base over it, so scatter slots and part
+  boundaries match the montage. Readers: the turn card (`clip_order_card.card_for`), the planner
+  (`draft_ledger_base`, the newest draft's), the drag turn, the approve-time close and rebind.
+  `card_ids` lists the whole base for such a montage; `story_context_ask` still reads the whole day.
+- **The planner's story when nothing is dated.** `story_parts.planner_ids(strategy)` is the model's
+  ordered pick when it may stand: `selection_author` model, `media_scope` selected, a guided story
+  or explainer direction with a `story_structure`, no ordering choice, order row or editorial
+  plan, and no order in the brief. With fewer than two dated items, `default_order` and the
+  montage's story branch play it (`planner_order`; basis `planner_order` in the plan record, card
+  source `ai_story`). An item it did not list plays after the listed item whose theme shares the
+  most words, else before the next listed item it was uploaded beside. Dated parts still win.
+- **The shown order is pinned.** After the gate and the story sequencer, `planner._with_shown_order`
+  stamps `clip_order_shown` (`clip_order_ledger.with_shown`) on the approval-bound snapshot with
+  the order the card shows (`clip_order_card.shown_pin`, spoken welcome/sign-off seats applied),
+  and the card shows exactly that. The montage plays it last (`plan_unified_montage(shown_order=)`,
+  read through `snapshot_shown`). It is not `clip_order_ids`: the contract, readiness, receipts and
+  `story_default_for` ignore it, story parts still label the plan, and `media_identity` never
+  reads it. A creator's or the sequencer's order (`with_order`) drops it. Not pinned: a stated
+  order, a creator position, an order basis in the brief, a rendered draft.
+- **Editorial plans show no card** (`card_applies`): the beats own the order and a drag never
+  moved them.
+
+Replay: `make kria-replay FIXTURE=fenerbahce-lask-undated`
+(`tests/kria/test_fenerbahce_lask_undated_replay.py`): card set and order equal the worker plan
+(`preflight_montage_plan`) for the incident, a clip subset, a creator pick, a fast montage, a
+videos-only ask, a photo on top, dated and mixed media, a welcome clip and a creator drag; the
+switch off replays production.
+
 ### Researched text follows the parts (`STORY_PARTS_TEXT_ENABLED`, KRI-1816 PR 2)
 
 The same thread's researched match facts were laid evenly over the whole video, goal lines over

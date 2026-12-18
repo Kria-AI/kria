@@ -249,7 +249,9 @@ class Case:
         )
         # What approval binds: a creator's order (`with_clip_order_ids`), else the shown one.
         snapshot = ledger.with_clip_order_ids(snapshot, self.state)
-        planned = {**snapshot, "length_plan": {"spoken_order": {"roles": roles}}} if roles else snapshot
+        planned = (
+            {**snapshot, "length_plan": {"spoken_order": {"roles": roles}}} if roles else snapshot
+        )
         self.pin = card_mod.shown_pin(self.state, self.strategy, self.brief, planned)
         self.snapshot = ledger.with_shown(snapshot, self.pin) if self.pin else snapshot
         self.card = card_mod.card_for(
@@ -347,8 +349,7 @@ def run() -> dict:
             _check(
                 "card_lists_every_played_item",
                 None
-                if set(incident.card_ids) == set(played) == every
-                and set(recorded["card"]) != every
+                if set(incident.card_ids) == set(played) == every and set(recorded["card"]) != every
                 else f"card {sorted(incident.card_ids)} played {sorted(played)}",
                 {"card": len(incident.card_ids), "played": len(played)},
             )
@@ -388,9 +389,8 @@ def run() -> dict:
         )
         creator_pick = _strategy(fixture, selection_author="creator")
         fast = _strategy(fixture, direction="fast_montage")
-        videos_only = Case(
-            fixture, brief=_brief(fixture, _requirement("r9", "select", {"only_media_kind": "video"}))
-        )
+        only_videos = _requirement("r9", "select", {"only_media_kind": "video"})
+        videos_only = Case(fixture, brief=_brief(fixture, only_videos))
         overlay = Case(
             fixture,
             brief=_brief(
@@ -445,13 +445,13 @@ def run() -> dict:
         checks.append(_check("dated_and_mixed_agree", "; ".join(f for f in failures if f) or None))
 
         # FM2: a welcome the clips' words seat first is first on the card too.
-        welcome = Case(fixture, roles={f"analysis-proxy-{WELCOME}-49FE-4EA1-84E3-EFDA77F5B0A8": "opening"})
+        clip_ids = [clip["media_id"] for clip in fixture["clip_assignments"]]
+        welcome_id = next(media_id for media_id in clip_ids if WELCOME in media_id)
+        welcome = Case(fixture, roles={welcome_id: "opening"})
         checks.append(
             _check(
                 "welcome_leads_on_card_and_render",
-                None
-                if welcome.card_ids[0] == WELCOME
-                else f"card opens on {welcome.card_ids[0]}",
+                None if welcome.card_ids[0] == WELCOME else f"card opens on {welcome.card_ids[0]}",
                 {"card": welcome.card_ids},
             )
             if welcome.card_ids == welcome.played()

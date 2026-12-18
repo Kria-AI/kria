@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any, Literal
 
 from app.kria.reply_language import say
@@ -70,7 +71,8 @@ def card_applies(strategy: Mapping[str, Any] | None) -> bool:
     (`creator_render_contract._unstated_order_defaults_to_attachment`): a guided edit format
     with the original or licensed audio, not the native program, and an order nobody asked to be
     random, group-first or by filming time (those orders are not the creator's to drag), with no
-    ``order_by`` basis on any intent.
+    ``order_by`` basis on any intent, and no editorial plan (its beats replace whatever order the
+    strip would show, and a drag cannot move them).
     """
     from app.agents._schemas.edit_format import GUIDED_EDIT_FORMATS  # noqa: PLC0415
 
@@ -82,6 +84,7 @@ def card_applies(strategy: Mapping[str, Any] | None) -> bool:
         and strategy.get("audio_strategy") in {"original_audio", "licensed_music"}
         and strategy.get("render_program") != "native"
         and strategy.get("ordering_choice") not in {"random", "group_first", "chronological"}
+        and strategy.get("editorial_plan") is None
         and not any(
             isinstance(intent, Mapping) and intent.get("order_by")
             for intent in (intents if isinstance(intents, Sequence) else ())
@@ -120,14 +123,17 @@ def played_ids(strategy: Mapping[str, Any] | None) -> frozenset[str] | None:
 def card_ids(strategy: Mapping[str, Any] | None, order: Sequence[str]) -> frozenset[str] | None:
     """The items of ``order`` the strip lists for this draft (``build_card``'s ``only``).
 
-    ``played_ids``, and with story parts the ledger also holds the item's Visuals
-    (``story_parts.ledger_base``): only a montage without a recorded voiceover plays them
-    (``planner._held_visual_pool``), so any other draft lists its clips alone."""
+    With story parts the ledger base is already what the draft plays
+    (``story_parts.played_inputs``: the selected clips and every Visual the montage places, not
+    the model's pick of them), so a montage without a recorded voiceover lists all of it; any
+    other draft lists its clips alone. Off: ``played_ids``, as before."""
+    from app.services.story_parts import story_parts_order_on  # noqa: PLC0415
+
     played = played_ids(strategy)
     if not isinstance(strategy, Mapping) or (
         strategy.get("edit_format") == "montage" and strategy.get("audio_strategy") != "voiceover"
     ):
-        return played
+        return None if story_parts_order_on() and isinstance(strategy, Mapping) else played
     clips = frozenset(media_id for media_id in order if not media_id.startswith("asset-"))
     return clips if played is None else played & clips
 
@@ -363,6 +369,92 @@ def build_card(
         # cards read `ai_story`). Absent otherwise, so every other card is byte-identical.
         **({"story": True} if story or state.story_ids.intersection(order) else {}),
     }
+
+
+def shown_pin(
+    state: ledger.ClipOrderState,
+    strategy: Mapping[str, Any] | None,
+    brief: Any,
+    media_snapshot: Mapping[str, Any] | None,
+) -> list[str] | None:
+    """The order a draft's card shows where nobody chose one, to carry on its approval-bound
+    snapshot (``clip_order_ledger.with_shown``) so the montage plays it; None when nothing is to
+    be pinned.
+
+    Prod thread 88edb12f: an order nobody chose was replanned at render, so any input that
+    changed after the card (a capture time, an analysis, a switch) could play another one. Only
+    with ``STORY_PARTS_ORDER_ENABLED`` (the card then lists what plays), for a draft that shows
+    the strip (``card_applies``), and only where no one else orders the clips: a creator's or
+    the story sequencer's order (``with_clip_order_ids``), a stated position, or an order the
+    brief states (the render contract pins those itself). A welcome the clips' own words seat
+    first, or a sign-off they seat last (the gate's ``spoken_order``), is where the card shows
+    it, as the montage plays it.
+    """
+    from app.services.spoken_roles import speech_ordered  # noqa: PLC0415
+    from app.services.story_parts import story_parts_order_on  # noqa: PLC0415
+
+    if (
+        not story_parts_order_on()
+        or not card_applies(strategy)
+        or not isinstance(media_snapshot, Mapping)
+        or ledger.snapshot_order(media_snapshot)
+        or state.basis == "confirmed"
+        or state.story_ids
+        or stated_ids(strategy)
+    ):
+        return None
+    if brief is not None:
+        from app.pipeline.unified_montage import brief_view  # noqa: PLC0415
+
+        view = brief_view(brief)
+        if (
+            view.order_said
+            or view.order_by_capture
+            or view.order_basis_stated
+            or view.kept_filming_order
+        ):
+            return None
+    only = card_ids(strategy, state.order)
+    order = [media_id for media_id in state.order if only is None or media_id in only]
+    if len(order) < 2:
+        return None
+    plan = media_snapshot.get("length_plan")
+    spoken = plan.get("spoken_order") if isinstance(plan, Mapping) else None
+    roles = spoken.get("roles") if isinstance(spoken, Mapping) else None
+    if isinstance(roles, Mapping) and roles:
+        order = speech_ordered(order, {str(k): v for k, v in roles.items()}, key=str)
+    return order
+
+
+def card_for(
+    state: ledger.ClipOrderState,
+    base: Any,
+    *,
+    events: Sequence[tuple[str, Mapping[str, Any] | None]],
+    brief_version: int,
+    strategy: Mapping[str, Any] | None,
+    media_snapshot: Mapping[str, Any] | None = None,
+    editable: bool = True,
+) -> dict[str, Any]:
+    """A turn's card over its ledger ``base`` (``story_parts.LedgerBase``): exactly the order the
+    draft's snapshot pins when it carries a shown one (``clip_order_ledger.snapshot_shown``),
+    else ``state`` limited to what the draft plays."""
+    pin = ledger.snapshot_shown(media_snapshot)
+    if pin:
+        state = replace(state, order=tuple(ledger.ordered_by_ids(list(state.order), pin, key=str)))
+    return build_card(
+        state,
+        [row for row in base.rows if isinstance(row, dict)],
+        events=events,
+        brief_version=brief_version,
+        applies=card_applies(strategy) if strategy is not None else None,
+        groups=known_group_words((), (strategy or {}).get("resolved_clip_intents")),
+        stated=stated_ids(strategy),
+        only=frozenset(pin) if pin else card_ids(strategy, state.order),
+        editable=editable,
+        parts=base.labels,
+        story=base.story,
+    )
 
 
 def listing_text(card: Mapping[str, Any]) -> str:
