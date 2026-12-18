@@ -1,9 +1,11 @@
+import CoreGraphics
 import XCTest
 
 /// KRI-1591: the clip-order card. Under the draft message Kria shows the order the clips will play in as a numbered
 /// strip; "Change order" opens a sheet to reorder them, "Use this order" sends the whole order as ONE turn.
 /// KRIA_CHAT_CLIP_ORDER picks the server: "1" (4 clips), "many19" / "many40", "hidden" (the card is not shown),
-/// "locked" (a video exists: read-only), "many7" / "many12" (a strip that scrolls), "unknown" (a newer server: unknown source, missing and extra keys), "two"
+/// "photos" (two pool photos between videos, in two story parts, pictures from the plan item's Visuals), "photos-empty"
+/// (that read lists nothing) and "photos-fail-once" (its first read fails), "locked" (a video exists: read-only), "many7" / "many12" (a strip that scrolls), "unknown" (a newer server: unknown source, missing and extra keys), "two"
 /// (an older draft carries a card too), "rebase" (the first drag is not applied as sent), "error" (the confirm closes
 /// the approval with an `assistant_error` that carries the card), "lost" (the first confirm never gets an answer),
 /// "caps-off" (the switch is off). KRIA_CHAT_CLIP_ORDER_ECHO=1 makes the server say what a turn carried, as other
@@ -249,6 +251,132 @@ final class ClipOrderUITests: XCTestCase {
         tile.tap()
         XCTAssertTrue(element(app, "clip-order-preview").waitForExistence(timeout: 10))
         XCTAssertTrue(element(app, "clip-order-preview-caption").label.hasSuffix("was 1st"), element(app, "clip-order-preview-caption").label)
+    }
+
+    // MARK: photos and story parts (KRI-1852)
+
+    private static let photoA = "asset-d9627a79-b228-4db0-9cbb-201f6f921bb2"
+    private static let photoB = "asset-5b1e0c3a-7d44-4f0e-9a21-3c6d8e2f9b77"
+
+    /// The share of an element's pixels that have the single most common colour. The placeholder is one flat fill with
+    /// a small glyph and label on it (most of the tile is that fill); a real photo has no colour that covers a third of
+    /// it. Read from a screenshot because the picture itself is hidden from accessibility, so "no placeholder element"
+    /// would also pass when nothing is drawn.
+    private func dominantShare(_ element: XCUIElement, region: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) -> Double {
+        guard let whole = element.screenshot().image.cgImage else { return 1 }
+        let crop = CGRect(x: region.minX * Double(whole.width), y: region.minY * Double(whole.height),
+                          width: region.width * Double(whole.width), height: region.height * Double(whole.height))
+        guard let image = whole.cropping(to: crop.integral) else { return 1 }
+        let width = image.width, height = image.height
+        var data = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(data: &data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 1 }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var bins: [Int: Int] = [:]
+        for index in stride(from: 0, to: data.count, by: 4) {
+            let key = Int(data[index] >> 3) << 10 | Int(data[index + 1] >> 3) << 5 | Int(data[index + 2] >> 3)
+            bins[key, default: 0] += 1
+        }
+        return Double(bins.values.max() ?? 0) / Double(width * height)
+    }
+
+    private func showsAPicture(_ element: XCUIElement, region: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) -> Bool {
+        dominantShare(element, region: region) < 0.5
+    }
+
+    private func waitForPicture(_ element: XCUIElement, _ what: String, region: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1), timeout: TimeInterval = 20) {
+        XCTAssertTrue(element.waitForExistence(timeout: 10), what)
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline, !showsAPicture(element, region: region) { Thread.sleep(forTimeInterval: 0.4) }
+        let shot = XCTAttachment(screenshot: element.screenshot())
+        shot.name = what
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertTrue(showsAPicture(element, region: region), "\(what) is still the placeholder (most common colour covers \(dominantShare(element, region: region)))")
+    }
+
+    func testAPhotoTileShowsItsPictureAndEachPartIsNamed() {
+        let app = launch(mode: "photos")
+        waitForStrip(app, count: 5)
+        let tile = element(app, "clip-order-tile-\(Self.photoA)")
+        XCTAssertEqual(tile.label, "Clip 2, photo, open preview", "a photo says it is one")
+        XCTAssertEqual(element(app, "clip-order-tile-fixture-clip").label, "Clip 1, open preview", "a video reads as before")
+        waitForPicture(tile, "the first photo tile")
+        waitForPicture(element(app, "clip-order-tile-\(Self.photoB)"), "the second photo tile")
+        XCTAssertEqual(tile.value as? String, "the lit stall", "the server's words, never the file name")
+        XCTAssertEqual(element(app, "clip-order-part-fixture-clip").label, "Christmas market")
+        XCTAssertFalse(element(app, "clip-order-part-\(Self.photoA)").exists, "the same part is named once")
+        XCTAssertEqual(element(app, "clip-order-part-\(Self.photoB)").label, "The match")
+        XCTAssertFalse(element(app, "clip-order-previews-failed").exists)
+        XCTAssertEqual(order(app), ["fixture-clip", Self.photoA, Self.photoB, "fixture-clip-2", "fixture-clip-3"], "parts never reorder anything")
+        attach(app, "Strip with photos and parts")
+    }
+
+    func testTheSheetAndTheLargePreviewShowThePhotoAndThePartNames() {
+        let app = launch(mode: "photos")
+        waitForStrip(app, count: 5)
+        openSheet(app)
+        waitForPicture(element(app, "clip-order-thumb-\(Self.photoA)"), "the photo's sheet thumbnail")
+        XCTAssertEqual(element(app, "clip-order-sheet-part-fixture-clip").label, "Christmas market")
+        XCTAssertFalse(element(app, "clip-order-sheet-part-\(Self.photoA)").exists)
+        XCTAssertEqual(element(app, "clip-order-sheet-part-\(Self.photoB)").label, "The match")
+        let row = element(app, "clip-order-row-\(Self.photoA)").label
+        XCTAssertTrue(row.hasPrefix("the lit stall, position 2 of 5, Photo, Christmas market"), row)
+        attach(app, "Sheet with photos and part names")
+        app.buttons["clip-order-thumb-\(Self.photoA)"].tap()
+        XCTAssertTrue(element(app, "clip-order-preview").waitForExistence(timeout: 10))
+        waitForPicture(element(app, "clip-preview-player-\(Self.photoA)"), "the large preview (its middle, clear of the dimmed sheet around it)", region: CGRect(x: 0.15, y: 0.2, width: 0.7, height: 0.5))
+        XCTAssertFalse(element(app, "clip-preview-not-on-device").exists, "a photo has no video to be missing")
+        XCTAssertEqual(element(app, "clip-order-preview-caption").label, "Clip 2 of 5 · Christmas market")
+        attach(app, "Large preview of a photo")
+    }
+
+    func testWhenTheVisualsReadListsNothingTheTilesStayPlaceholdersAndSayNothingFalse() {
+        let app = launch(mode: "photos-empty")
+        waitForStrip(app, count: 5)
+        let tile = element(app, "clip-order-tile-\(Self.photoA)")
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        sleep(3)
+        let flat = dominantShare(tile)
+        XCTAssertFalse(showsAPicture(tile), "with no picture on hand the tile is the placeholder (this is also the check's negative control): \(flat)")
+        XCTAssertGreaterThan(flat, 0.7, "the placeholder is one flat fill, well clear of the 0.5 picture threshold")
+        XCTAssertEqual(tile.label, "Clip 2, photo, open preview", "still a photo, still named")
+        XCTAssertFalse(element(app, "clip-order-previews-failed").exists, "a photo the pool no longer lists is not a failed read")
+        XCTAssertEqual(element(app, "clip-order-part-fixture-clip").label, "Christmas market", "parts do not need pictures")
+        attach(app, "Photos without pictures")
+    }
+
+    func testAFailedVisualsReadSaysSoAndTryAgainBringsThePictures() {
+        let app = launch(mode: "photos-fail-once")
+        waitForStrip(app, count: 5)
+        let notice = element(app, "clip-order-previews-failed")
+        XCTAssertTrue(notice.waitForExistence(timeout: 15), "the creator is told the previews did not load")
+        XCTAssertTrue(app.staticTexts["Some previews didn’t load."].exists)
+        XCTAssertFalse(showsAPicture(element(app, "clip-order-tile-\(Self.photoA)")))
+        attach(app, "Previews failed")
+        sleep(9) // the fixture answers every read from its first 8 seconds with an error
+        let retry = app.buttons["clip-order-previews-failed-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        bringIntoView(retry, in: app)
+        retry.tap()
+        waitForPicture(element(app, "clip-order-tile-\(Self.photoA)"), "the photo after Try again")
+        XCTAssertTrue(wait("exists == false", on: element(app, "clip-order-previews-failed"), timeout: 10))
+    }
+
+    func testPhotosAndPartNamesAtTheLargestTextSize() {
+        let app = launch(mode: "photos", extra: ["UI_TEST_DYNAMIC_TYPE_SIZE": "accessibility5"])
+        waitForStrip(app, count: 5)
+        let strip = element(app, "clip-order-tiles")
+        bringIntoView(strip, in: app)
+        let caption = element(app, "clip-order-part-fixture-clip")
+        XCTAssertTrue(caption.waitForExistence(timeout: 10))
+        let tile = element(app, "clip-order-tile-fixture-clip")
+        XCTAssertLessThanOrEqual(caption.frame.maxY, tile.frame.minY + 1, "the part name sits above its tiles, not over them")
+        XCTAssertLessThanOrEqual(caption.frame.maxY, strip.frame.maxY + 1)
+        let photo = element(app, "clip-order-tile-\(Self.photoA)")
+        for _ in 0..<6 where !photo.isHittable { strip.swipeLeft() }
+        waitForPicture(photo, "the photo tile at the largest text")
+        attach(app, "Photos and parts at the largest text")
     }
 
     // MARK: sizes

@@ -107,22 +107,30 @@ struct ClipTileInfo: Equatable {
 /// Thumbnails for the Visuals-pool candidates of a clip question. Pool photos and videos are not chat media, so
 /// the chat state never lists them; the iPhone looks them up in the plan item's Visuals instead.
 enum ClipPoolMedia {
-    /// The question's pool candidates (`asset-<uuid>`), in candidate order.
-    static func poolIDs(in question: ClipQuestion) -> [String] {
+    /// The pool candidates (`asset-<uuid>`) among `ids`, in order, once each.
+    static func poolIDs(in ids: [String]) -> [String] {
         var seen = Set<String>()
-        return question.categories.flatMap(\.candidateMediaIDs).filter { $0.hasPrefix("asset-") && seen.insert($0).inserted }
+        return ids.filter { $0.hasPrefix("asset-") && seen.insert($0).inserted }
     }
 
-    /// One entry per pool candidate that the Visuals read lists, in candidate order, so appending them to the
-    /// chat media numbers them exactly as the picker already did. A candidate the read lacks is left out.
-    static func media(for question: ClipQuestion, pool: [CreationVisual]) -> [CreationAttachedMedia] {
+    /// The question's pool candidates, in candidate order.
+    static func poolIDs(in question: ClipQuestion) -> [String] { poolIDs(in: question.categories.flatMap(\.candidateMediaIDs)) }
+
+    /// One entry per pool id that the Visuals read lists, in the order given, so appending them to the chat media
+    /// numbers them exactly as the picker already did. An id the read lacks is left out.
+    static func media(ids: [String], pool: [CreationVisual]) -> [CreationAttachedMedia] {
         let byID = Dictionary(pool.map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-        return poolIDs(in: question).compactMap { candidateID in
+        return poolIDs(in: ids).compactMap { candidateID in
             guard let visual = byID[String(candidateID.dropFirst("asset-".count)).lowercased()] else { return nil }
-            // A video's `display_url` is the raw file, never a poster; a photo's is its signed preview.
-            let thumbnail = visual.kind == "video" ? visual.previewURL : (visual.displayURL ?? visual.sourceURL)
+            // A video's `display_url` is the raw file, never a poster. A photo's smallest rendition comes first
+            // (a HEIC original or a 12 MP file is never what a 72 pt tile downloads).
+            let thumbnail = visual.kind == "video" ? visual.previewURL : (visual.previewURL ?? visual.displayURL ?? visual.sourceURL)
             return CreationAttachedMedia(id: candidateID, filename: visual.sourceFilename ?? String(localized: "Visual", comment: "Fallback name for a photo or video in the pool"), kind: visual.kind, previewURL: thumbnail)
         }
+    }
+
+    static func media(for question: ClipQuestion, pool: [CreationVisual]) -> [CreationAttachedMedia] {
+        media(ids: poolIDs(in: question), pool: pool)
     }
 }
 
