@@ -115,12 +115,13 @@ TAIL_OPEN_INSERT = "exists only as `insert_clips`"
 # previous digests; the insert/cutaway lane gates are unchanged.
 # Removing the new story and event guidance reproduces the previous prompt digest(s).
 # Story parts (prod thread b44103a6): the editorial-plan guidance takes photos as beats: all four
-# re-pinned (before: cf16e3da… / 25cb4850… / 8b1125af… / d8565c29…).
+# KRI-1855 (no date question): restoring the old event paragraph and ask sentence reproduces
+# all four previous digests (before: 73f5dbfe… / 6c0a3e64… / bf37c9a8… / 2dd3146b…).
 MAIN_PROMPT_SHA = {
-    "neither": "73f5dbfe5670d478db2b887c7558f58cf58e6e4b8f8e8d26c14952e1e89f7830",
-    (True, True): "6c0a3e64fb0c067e59e2ff309da21b6c0c10207c56526d0dd8ca9cde494819d4",
-    (True, False): "bf37c9a8c7d76be0dc6d665212a92ca1b9ae43ae5749f17c09161dfcf236ac21",
-    (False, True): "2dd3146b0282d9b09db196636ce1571317d4af653a80d255372efa1f50cd7902",
+    "neither": "5adc0c72a63df821a9aa0776148c2f93ceb04d56a7d8343aaba9e4416cb28633",
+    (True, True): "26bff2008c7bf92c842c56c17ea3bd9263ed398e2f6893f8962e157f19b165ca",
+    (True, False): "fc7b972875730eeeaf42abf688211284a82188ac3f8f07677cbc6c59da1674b9",
+    (False, True): "11a0294dc6676a36707e1a433d91b83475e2b781aa46026cb4bc8001a70f35ab",
 }
 MAIN_NOTE_SHA = {
     ask_refusals.CAPABILITY_MENTION: (

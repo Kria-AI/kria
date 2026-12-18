@@ -126,12 +126,13 @@ pytestmark = pytest.mark.journey("kri-586-hook-copy")
 # Story and research changes the shared base and event guidance changes the brief.
 # Removing those two hunks reproduced all four previous hashes.
 # Story parts (prod thread b44103a6): the editorial-plan guidance takes photos as beats: all four
-# re-pinned (before: add8c814… / da65bb25… / d9aaf66f… / 5d8cc777…).
+# KRI-1855 (no date question): restoring the old event paragraph and ask sentence reproduces
+# all four previous hashes (before: 76bc3771… / e024e55a… / e7bf58d9… / a293fd95…).
 PRE_CHANGE_PROMPT_SHA = {
-    (True, True): "76bc37717f9686aa871711eea107b103a0e615a4c55238533e7431dad18d0d47",
-    (True, False): "e024e55a4954b848ac51484fdbda12c513dcc55ba3c76ddfd4009d893a90bcd8",
-    (False, True): "e7bf58d9be744e6a0a5d20bb9f506c51763a63e38d6474be4af0d85a2c8d6e96",
-    (False, False): "a293fd95b0e7f8b296f30ec8ca9c307a255a7ccce39757a64d9df8751f3eac58",
+    (True, True): "fa932cbccedecc0031648886d2aa37071d4de567403a9a8b019c9908945ea482",
+    (True, False): "e5a1702489cb07a08363445497329632c13a3ab62aba73b7900240cb92c38469",
+    (False, True): "c883fea0893d8c1ce7ea10ba73c9a5aa1aab4d9f4c1256aceaf7a84b97e82725",
+    (False, False): "6cbb67a6219356a5db64b9f9be6036a961ca91a6edee9860062d3c1b15543cfb",
 }
 
 

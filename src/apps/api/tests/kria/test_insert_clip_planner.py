@@ -435,7 +435,8 @@ def _extractor_prompt(**kw) -> str:
 # from f8a8e0b780319462….
 # KRI-1651 (per-photo/overlay duration paragraph); removing it reproduces 63a08717391b….
 # Removing the new story and event guidance reproduces the previous prompt digest(s).
-_BRIEF_SECTION_BEFORE_INSERTS = "86751cb4c3378a0c69c5a34af9a8f64311ced2bd2926c3f94bf986eeb0973a7d"
+# KRI-1855: restoring the old event paragraph reproduces 86751cb4c3378a0c….
+_BRIEF_SECTION_BEFORE_INSERTS = "2c8d654887cde35833ce756129678ee74876ba2d1f1a086fefa420558b7f8750"
 
 
 def test_a_closed_rollout_leaves_the_brief_section_byte_identical_to_before_inserts():
