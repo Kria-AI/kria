@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.244.0] - 2026-12-18
+
+### Added
+- feat(fal): run approved video jobs once and keep the result (KRI-1818) (#2790) <!-- release-pr: 2790 -->
+
 ## [0.91.243.0] - 2026-12-18
 
 ### Changed
