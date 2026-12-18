@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.239.0] - 2026-12-18
+
+### Changed
+- fix(media-library): saved uploads keep when and where they were filmed on reuse (KRI-1853) (#2788) <!-- release-pr: 2788 -->
+
 ## [0.91.238.0] - 2026-12-17
 
 ### Changed
