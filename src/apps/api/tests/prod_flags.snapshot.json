@@ -433,6 +433,10 @@
       "source": "default",
       "value": true
     },
+    "fal_fake_transport": {
+      "source": "default",
+      "value": false
+    },
     "freehand_drawing_enabled": {
       "source": "default",
       "value": true

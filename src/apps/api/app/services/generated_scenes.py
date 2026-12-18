@@ -26,13 +26,14 @@ from typing import Any, Literal, TypeVar
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import ColumnElement, func, literal, select, text, update
+from sqlalchemy import ColumnElement, func, literal, select, text
 from sqlalchemy.orm import Session
 
 from app import storage
 from app.config import settings
 from app.models import GeneratedMediaOperation, PlanItemAsset
 from app.pipeline.scene_doc import CANVAS_H, CANVAS_W, SCENE_FPS, SceneDoc, check_scene_doc
+from app.services.generated_media_admission import sweep_operations
 from app.services.phone_sources import SCENE_ALPHA_SUFFIX
 from app.services.visual_pool_capacity import VISUALS_FULL, has_room_sync, require_room_sync
 
@@ -488,10 +489,18 @@ class SceneVideo:
 
 
 def inspect_scene_video(path: Path, doc: dict[str, Any]) -> SceneVideo:
-    """Refuse a file the phone could not compose, so a bad scene fails here and never at bind.
+    video = inspect_full_screen_video(path)
+    expected = SceneDoc.model_validate(doc).duration_frames / SCENE_FPS
+    if abs(video.duration_s - expected) > _DURATION_SLACK_S:
+        raise ValueError("scene video duration does not match its document")
+    return video
+
+
+def inspect_full_screen_video(path: Path) -> SceneVideo:
+    """Refuse a file the phone could not compose, so a bad one fails here and never at bind.
 
     The bind-time checks (`probed_phone_video`) run on these exact bytes, plus what a
-    full-screen scene must be: upright 1080x1920, as long as its document.
+    full-screen scene must be: upright 1080x1920.
     """
     from app.pipeline.probe import probe_video  # noqa: PLC0415
     from app.services.phone_visuals import probed_phone_video  # noqa: PLC0415
@@ -506,9 +515,6 @@ def inspect_scene_video(path: Path, doc: dict[str, Any]) -> SceneVideo:
         0,
     ):
         raise ValueError("scene video is not an upright 1080x1920 frame")
-    expected = SceneDoc.model_validate(doc).duration_frames / SCENE_FPS
-    if abs(facts["duration_s"] - expected) > _DURATION_SLACK_S:
-        raise ValueError("scene video duration does not match its document")
     probe = probe_video(str(path))
     with path.open("rb") as source:
         digest = hashlib.file_digest(source, "sha256").hexdigest()
@@ -550,14 +556,18 @@ def store_scene_video(claim: Claim, local: Path, video: SceneVideo) -> storage.O
         video.sha256,
         transparent=claim.doc["background"]["type"] == "transparent",
     )
+    return store_verified_video(local, path, sha256=video.sha256)
+
+
+def store_verified_video(local: Path, path: str, *, sha256: str) -> storage.ObjectMetadata:
     metadata = storage.upload_local_file_immutable(str(local), path, "video/mp4")
-    if not metadata.generation or metadata.size != video.byte_count:
+    if not metadata.generation or metadata.size != local.stat().st_size:
         raise ValueError("scene storage identity mismatch")
     with tempfile.TemporaryDirectory(prefix="scene-verify-") as directory:
         stored = Path(directory) / "stored.mp4"
         storage.download_generation_to_file(path, str(stored), generation=str(metadata.generation))
         with stored.open("rb") as source:
-            if hashlib.file_digest(source, "sha256").hexdigest() != video.sha256:
+            if hashlib.file_digest(source, "sha256").hexdigest() != sha256:
                 raise ValueError("scene stored digest mismatch")
     return metadata
 
@@ -574,10 +584,27 @@ def admit_scene(
     if operation is None:
         db.commit()
         return None
+    add_scene_visual(db, operation, video, metadata, prompt=claim.prompt, title=claim.title)
+    operation.state = "ready"
+    operation.failure_code = None
+    db.commit()
+    return operation
+
+
+def add_scene_visual(
+    db: Session,
+    operation: GeneratedMediaOperation,
+    video: SceneVideo,
+    metadata: storage.ObjectMetadata,
+    *,
+    prompt: str,
+    title: str,
+) -> None:
+    """Add the stored video's ready Visuals row. The caller moves the operation and commits."""
     asset = PlanItemAsset(
         id=uuid.uuid4(),
-        user_id=claim.owner_id,
-        plan_item_id=claim.item_id,
+        user_id=operation.user_id,
+        plan_item_id=operation.plan_item_id,
         kind="video",
         status="ready",
         media_status="ready",
@@ -589,8 +616,8 @@ def admit_scene(
         duration_s=video.duration_s,
         source_filename="scene.mp4",
         content_hash=video.sha256,
-        analysis=scene_analysis(video, prompt=claim.prompt, title=claim.title),
-        user_context=claim.title or None,
+        analysis=scene_analysis(video, prompt=prompt, title=title),
+        user_context=title or None,
     )
     db.add(asset)
     db.flush([asset])
@@ -600,24 +627,19 @@ def admit_scene(
     operation.mime_type = "video/mp4"
     operation.content_sha256 = video.sha256
     operation.duration_s = video.duration_s
-    operation.state = "ready"
-    operation.failure_code = None
-    db.commit()
-    return operation
 
 
 def reconcile_scenes(db: Session, *, now: datetime | None = None) -> int:
     """Fail scenes nothing will finish. The caller commits."""
     cutoff = (now or datetime.now(UTC)) - STALE_AFTER
-    return db.execute(
-        update(GeneratedMediaOperation)
-        .where(
-            GeneratedMediaOperation.capability == "scene",
-            GeneratedMediaOperation.state.in_(("pending", "rendering")),
-            GeneratedMediaOperation.updated_at < cutoff,
-        )
-        .values(state="failed", failure_code="scene_render_lost")
-    ).rowcount
+    return sweep_operations(
+        db,
+        GeneratedMediaOperation.capability == "scene",
+        GeneratedMediaOperation.state.in_(("pending", "rendering")),
+        GeneratedMediaOperation.updated_at < cutoff,
+        state="failed",
+        failure_code="scene_render_lost",
+    )
 
 
 @dataclass(frozen=True)

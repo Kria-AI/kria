@@ -107,6 +107,8 @@ FINAL_OUTPUT_REQUIRED: set[tuple[str, str]] = {
     # Generated scenes (KRI-1705): raw RGBA from the Deno renderer to the scene MP4 the
     # phone plays as-is. Scenes are flat colours and gradients, the banding worst case.
     ("app/pipeline/scene_render.py", "_encode_command"),
+    # A generated clip's 1080x1920 copy (KRI-1818), which the phone plays as-is.
+    ("app/pipeline/generated_clip.py", "make_phone_copy"),
 }
 
 # libx264 presets ordered from fastest to slowest. Anything at or stricter
@@ -137,6 +139,7 @@ FILES_TO_AUDIT: list[str] = [
     "app/tasks/custom_effects_render.py",
     "app/pipeline/authored_timeline.py",
     "app/pipeline/scene_render.py",
+    "app/pipeline/generated_clip.py",
 ]
 
 

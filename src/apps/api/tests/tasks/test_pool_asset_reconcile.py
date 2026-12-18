@@ -54,6 +54,8 @@ class _Session:
         # single-column SELECT prefix specifically, not just the substring.
         if str(stmt).startswith("SELECT plan_item_assets.id \nFROM plan_item_assets"):
             return _Rows(self.preview_rows)
+        if "FROM generated_media_operations" in str(stmt):
+            return _Rows([])
         return _Rows(self.rows)
 
     def commit(self):
