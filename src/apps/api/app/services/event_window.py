@@ -1,0 +1,404 @@
+"""When a creator's event took place, from their own words and their footage.
+
+Prod thread 88edb12f (2026-12-18): "Last week I went to fenerbahce away against lask in champions
+league. Add details from the match and create a vlog." The teams, the competition and the week
+name one match, yet the planner asked for its date. ``resolve_relative_window`` turns the creator's
+time words ("last week", "geçen hafta", "on Saturday", "9 December") and the footage's capture
+dates into a window of dates that the research search looks in, so the search finds the fixture
+and the creator is never asked for a date the server can look up.
+
+The window is a hint for the search, never a claim shown to the creator, so it is generous. No
+creator time zone is stored: a phrase is read for every local date one day either side of the UTC
+``today`` and the readings are joined, and a capture date is widened by a day each side. Weeks
+start on Monday or Sunday, so both are read. The footage is filmed in the past, so a bare weekday
+or "this weekend" is the most recent one, and future words ("tomorrow", "yarın") give nothing.
+
+Pure: no clock, no model call. ``today`` is passed in.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.text_fold import loose_text
+
+WindowBasis = Literal["explicit", "relative_phrase", "footage_capture"]
+
+# Footage spread over more than this is a camera roll, not one event.
+_MAX_FOOTAGE_SPAN = timedelta(days=31)
+_DAY = timedelta(days=1)
+
+
+class EventWindow(BaseModel):
+    """The dates an event lies within. ``phrase`` is the matched rule's label ("last week"),
+    the ISO dates for an explicit date, never the creator's text: it is rendered into a prompt."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    start: date
+    end: date
+    basis: WindowBasis
+    phrase: str = Field(default="", max_length=200)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> EventWindow:
+        if self.start > self.end:
+            raise ValueError("An event window starts before it ends")
+        return self
+
+
+Span = tuple[date, date]
+
+
+def _week_start(day: date) -> date:
+    """The earlier of this week's Monday and Sunday starts."""
+    monday = day - timedelta(days=day.weekday())
+    sunday = day - timedelta(days=(day.weekday() + 1) % 7)
+    return min(monday, sunday)
+
+
+def _weekday_before(day: date, weekday: int) -> date:
+    """The most recent ``weekday`` (Monday = 0) strictly before ``day``."""
+    return day - timedelta(days=(day.weekday() - weekday - 1) % 7 + 1)
+
+
+def _last_weekend(day: date) -> Span:
+    saturday = _weekday_before(day, 5)
+    if day.weekday() == 6:  # Sunday: yesterday was this weekend's Saturday
+        saturday -= timedelta(days=7)
+    return saturday, saturday + _DAY
+
+
+def _this_weekend(day: date) -> Span:
+    if day.weekday() == 5:
+        return day, day
+    if day.weekday() == 6:
+        return day - _DAY, day
+    saturday = _weekday_before(day, 5)
+    return saturday, saturday + _DAY
+
+
+def _previous_month(day: date) -> Span:
+    end = day.replace(day=1) - _DAY
+    return end.replace(day=1), end
+
+
+def _days_ago(n: int) -> Callable[[date], Span]:
+    return lambda day: (day - timedelta(days=n), day - timedelta(days=n))
+
+
+def _weeks_ago(n: int) -> Callable[[date], Span]:
+    return lambda day: (day - timedelta(days=7 * n + 3), day - timedelta(days=7 * n - 3))
+
+
+def _last_weekday(weekday: int) -> Callable[[date], Span]:
+    """ "last Tuesday": the most recent one, or the one before it when that one is this week."""
+
+    def span(day: date) -> Span:
+        recent = _weekday_before(day, weekday)
+        if recent >= _week_start(day):
+            return recent - timedelta(days=7), recent
+        return recent, recent
+
+    return span
+
+
+def _on_weekday(weekday: int) -> Callable[[date], Span]:
+    """ "on Saturday": the most recent one, today or a week ago when today is that day."""
+
+    def span(day: date) -> Span:
+        if day.weekday() == weekday:
+            return day - timedelta(days=7), day
+        recent = _weekday_before(day, weekday)
+        return recent, recent
+
+    return span
+
+
+@dataclass(frozen=True)
+class _Rule:
+    label: str
+    pattern: re.Pattern[str]
+    span: Callable[[re.Match[str]], Callable[[date], Span]]
+
+
+def _rule(label: str, pattern: str, span: Callable[[date], Span]) -> _Rule:
+    return _Rule(label, re.compile(pattern), lambda _m: span)
+
+
+_NUMBERS = {
+    "a": 1,
+    "an": 1,
+    "one": 1,
+    "a couple of": 2,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "bir": 1,
+    "iki": 2,
+    "uc": 3,
+    "dort": 4,
+    "bes": 5,
+    "alti": 6,
+    "yedi": 7,
+    "sekiz": 8,
+    "dokuz": 9,
+    "on": 10,
+}
+_COUNT = r"(\d{1,2}|" + "|".join(sorted(_NUMBERS, key=len, reverse=True)) + ")"
+
+
+def _count(match: re.Match[str]) -> int:
+    word = match.group(1)
+    return int(word) if word.isdigit() else _NUMBERS[word]
+
+
+_EN_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+# Folded (``loose_text``) Turkish names, Monday first. "pazar" is also a market ("Noel pazarı"),
+# so a bare Sunday needs "günü" or "geçen".
+_TR_DAYS = ("pazartesi", "sali", "carsamba", "persembe", "cuma", "cumartesi", "pazar")
+_TR_SUFFIX = r"(?:'?(?:[dt][ae]|ki|y?[ae]))?"
+_LAST = r"(?:last|this past|past|previous|gecen|gectigimiz)"
+
+
+def _weekday_rules() -> list[_Rule]:
+    rules = []
+    for index, (en, tr) in enumerate(zip(_EN_DAYS, _TR_DAYS, strict=True)):
+        name = en.capitalize()
+        rules.append(
+            _rule(f"last {name}", rf"\b{_LAST}\s+(?:{en}|{tr}{_TR_SUFFIX})\b", _last_weekday(index))
+        )
+    for index, (en, tr) in enumerate(zip(_EN_DAYS, _TR_DAYS, strict=True)):
+        bare_tr = rf"{tr}\s+gunu" if tr == "pazar" else rf"{tr}(?:\s+gunu)?{_TR_SUFFIX}"
+        rules.append(
+            _rule(
+                f"on {en.capitalize()}",
+                rf"\b(?:(?:on\s+)?{en}(?:'s)?|{bare_tr})\b",
+                _on_weekday(index),
+            )
+        )
+    return rules
+
+
+# Longest phrases first: a matched span is blanked before the next rule reads the text, so
+# "the day before yesterday" is never also "yesterday" and "geçen hafta sonu" never "geçen hafta".
+_RULES: tuple[_Rule, ...] = (
+    _rule(
+        "the day before yesterday",
+        r"\b(?:the\s+)?day\s+before\s+yesterday\b|\b(?:evvelsi|onceki)\s+gun\w*|\bdunden\s+once\b",
+        _days_ago(2),
+    ),
+    _rule(
+        "a few days ago",
+        r"\b(?:a\s+)?(?:few|several)\s+days\s+ago\b|\bbirkac\s+gun\s+once\b|\bbir\s+kac\s+gun\s+once\b",
+        lambda day: (day - timedelta(days=6), day - timedelta(days=2)),
+    ),
+    _Rule(
+        "days ago",
+        re.compile(rf"\b{_COUNT}\s+(?:days?\s+ago|gun\s+once)\b"),
+        lambda m: _days_ago(_count(m)),
+    ),
+    _Rule(
+        "weeks ago",
+        re.compile(rf"\b{_COUNT}\s+(?:weeks?\s+ago|hafta\s+once)\b"),
+        lambda m: _weeks_ago(_count(m)),
+    ),
+    _rule(
+        "last weekend",
+        r"\b(?:last|this\s+past|past|previous)\s+weekend\b|\b(?:gecen|gectigimiz)\s+hafta\s?sonu\w*",
+        _last_weekend,
+    ),
+    _rule(
+        "this weekend",
+        r"\b(?:this|the|over\s+the|at\s+the)\s+weekend\b|\b(?:bu\s+)?hafta\s?sonu\w*",
+        _this_weekend,
+    ),
+    _rule(
+        "the past week",
+        r"\b(?:this|the)\s+past\s+week\b",
+        lambda day: (day - timedelta(days=7), day),
+    ),
+    _rule(
+        "last week",
+        r"\b(?:last|past|previous)\s+week\b|\b(?:gecen|gectigimiz)\s+hafta(?:ki|da|ya)?\b",
+        lambda day: (_week_start(day) - timedelta(days=7), day - _DAY),
+    ),
+    _rule(
+        "this week",
+        r"\b(?:earlier\s+)?this\s+week\b|\bbu\s+hafta(?:ki|da)?\b",
+        lambda day: (_week_start(day), day),
+    ),
+    _rule(
+        "last month",
+        r"\b(?:last|previous)\s+month\b|\b(?:gecen|gectigimiz)\s+ay(?:ki|da)?\b",
+        _previous_month,
+    ),
+    _rule(
+        "this month",
+        r"\b(?:earlier\s+)?this\s+month\b|\bbu\s+ay(?:ki|da)?\b",
+        lambda day: (day.replace(day=1), day),
+    ),
+    _rule(
+        "yesterday",
+        r"\byesterday\b|\blast\s+night\b|\bdun(?:ku)?\b",
+        _days_ago(1),
+    ),
+    _rule(
+        "today",
+        r"\btoday\b|\btonight\b|\bthis\s+(?:morning|afternoon|evening)\b"
+        r"|\bbugun\w*|\bbu\s+(?:sabah|aksam|gece|ogleden\s+sonra)\w*",
+        _days_ago(0),
+    ),
+    *_weekday_rules(),
+)
+
+# Per month: English names, then the folded Turkish one.
+_MONTH_NAMES = (
+    (("january", "jan"), "ocak"),
+    (("february", "feb"), "subat"),
+    (("march", "mar"), "mart"),
+    (("april", "apr"), "nisan"),
+    (("may",), "mayis"),
+    (("june", "jun"), "haziran"),
+    (("july", "jul"), "temmuz"),
+    (("august", "aug"), "agustos"),
+    (("september", "sept", "sep"), "eylul"),
+    (("october", "oct"), "ekim"),
+    (("november", "nov"), "kasim"),
+    (("december", "dec"), "aralik"),
+)
+_MONTHS = {
+    name: number
+    for number, (english, turkish) in enumerate(_MONTH_NAMES, start=1)
+    for name in (*english, turkish)
+}
+
+
+def _alternation(names: Iterable[str]) -> str:
+    return "(" + "|".join(sorted(names, key=len, reverse=True)) + ")"
+
+
+_ORDINAL = r"(?:st|nd|rd|th)?"
+_YEAR = r"(?:,?\s+(\d{4}))?"
+# (pattern, group order of year/month/day); month groups are names, the rest digits. Turkish
+# writes the day first ("9 Aralık"), and "Ekim 2 gol" is "my team, 2 goals", so a month name
+# comes first only in English.
+_DATES: tuple[tuple[re.Pattern[str], tuple[int, int, int]], ...] = (
+    (re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b"), (1, 2, 3)),
+    (re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b"), (3, 2, 1)),
+    (
+        re.compile(
+            rf"\b(\d{{1,2}}){_ORDINAL}\s+(?:of\s+)?{_alternation(_MONTHS)}\b(?:'\w+)?{_YEAR}"
+        ),
+        (3, 2, 1),
+    ),
+    (
+        re.compile(
+            rf"\b{_alternation(n for english, _ in _MONTH_NAMES for n in english)}\.?\s+"
+            rf"(\d{{1,2}}){_ORDINAL}\b{_YEAR}"
+        ),
+        (3, 1, 2),
+    ),
+)
+
+
+def _explicit_dates(text: str, today: date) -> tuple[list[date], str]:
+    found: list[date] = []
+    for pattern, (y, m, d) in _DATES:
+        for match in pattern.finditer(text):
+            month_raw = match.group(m)
+            month = int(month_raw) if month_raw.isdigit() else _MONTHS[month_raw]
+            year_raw = match.group(y)
+            try:
+                day = date(int(year_raw) if year_raw else today.year, month, int(match.group(d)))
+                if not year_raw and day > today + _DAY:
+                    # No year: the most recent one (footage is filmed in the past).
+                    day = day.replace(year=today.year - 1)
+            except ValueError:
+                continue
+            found.append(day)
+        text = pattern.sub(lambda hit: " " * len(hit.group(0)), text)
+    return found, text
+
+
+def _relative(text: str, today: date) -> EventWindow | None:
+    spans: list[Span] = []
+    labels: list[str] = []
+    for rule in _RULES:
+        for match in rule.pattern.finditer(text):
+            reading = rule.span(match)
+            spans.extend(reading(today + timedelta(days=shift)) for shift in (-1, 0, 1))
+            label = (
+                f"{_count(match)} {rule.label}"
+                if rule.label in ("days ago", "weeks ago")
+                else rule.label
+            )
+            if label not in labels:
+                labels.append(label)
+        text = rule.pattern.sub(lambda hit: " " * len(hit.group(0)), text)
+    if not spans:
+        return None
+    return EventWindow(
+        start=min(start for start, _ in spans),
+        end=max(end for _, end in spans),
+        basis="relative_phrase",
+        phrase=", ".join(labels),
+    )
+
+
+def _footage(times: Iterable[datetime], today: date) -> Span | None:
+    days = sorted(
+        moment.astimezone(UTC).date()
+        for moment in times
+        if moment.tzinfo is not None and moment.astimezone(UTC).date() <= today + _DAY
+    )
+    if not days or days[-1] - days[0] > _MAX_FOOTAGE_SPAN:
+        return None
+    return days[0] - _DAY, days[-1] + _DAY
+
+
+def resolve_relative_window(
+    utterance: str,
+    today: date,
+    clip_capture_times: Sequence[datetime] | None = None,
+) -> EventWindow | None:
+    """The dates the creator's event lies within, or ``None`` when nothing dates it.
+
+    An explicit date in the creator's words wins. Otherwise their time words, read against
+    ``today`` (UTC); footage capture dates narrow those words when they agree with them and date
+    the event alone when there are no words. Footage that disagrees with the words is ignored:
+    it may be reused or old.
+    """
+    text = loose_text(utterance or "")
+    explicit, text = _explicit_dates(text, today)
+    if explicit:
+        return EventWindow(
+            start=min(explicit),
+            end=max(explicit),
+            basis="explicit",
+            phrase=", ".join(sorted({day.isoformat() for day in explicit})),
+        )
+    words = _relative(text, today)
+    filmed = _footage(clip_capture_times or (), today)
+    if filmed is not None and (
+        words is None or (filmed[0] <= words.end and words.start <= filmed[1])
+    ):
+        return EventWindow(
+            start=max(filmed[0], words.start) if words else filmed[0],
+            end=min(filmed[1], words.end) if words else filmed[1],
+            basis="footage_capture",
+            phrase=words.phrase if words else "",
+        )
+    return words
