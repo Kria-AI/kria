@@ -1,0 +1,176 @@
+{
+  "agent": "nova.creator.main",
+  "prompt_version": "mc-7e67dd54a784",
+  "input": {
+    "user_message": "Last week I went to fenerbahce away against lask in champions league. Add details from the match and create a vlog.",
+    "creator_request": "Last week I went to fenerbahce away against lask in champions league. Add details from the match and create a vlog.",
+    "creator_context": "",
+    "item_context": "Untitled video; montage; no recorded voiceover.",
+    "media_context": [
+      {
+        "media_id": "clip-walk",
+        "kind": "video",
+        "duration_s": 18.4,
+        "analysis_only_not_copy": {
+          "subject": "group of people walking outdoors at night"
+        },
+        "facts": [
+          {
+            "kind": "capture_time",
+            "value": "2026-12-09T17:41:00Z",
+            "provenance": "exif"
+          },
+          {
+            "kind": "place",
+            "value": "Innere Stadt, Linz, Austria",
+            "provenance": "geocode"
+          }
+        ]
+      },
+      {
+        "media_id": "clip-smoke",
+        "kind": "video",
+        "duration_s": 9.7,
+        "analysis_only_not_copy": {
+          "subject": "crowd holding phones under red smoke"
+        },
+        "facts": [
+          {
+            "kind": "capture_time",
+            "value": "2026-12-09T19:02:00Z",
+            "provenance": "exif"
+          },
+          {
+            "kind": "place",
+            "value": "Raiffeisen Arena, Linz, Austria",
+            "provenance": "geocode"
+          }
+        ]
+      },
+      {
+        "media_id": "clip-stands",
+        "kind": "video",
+        "duration_s": 3.1,
+        "analysis_only_not_copy": {
+          "subject": "fans cheering in a stadium"
+        },
+        "facts": [
+          {
+            "kind": "capture_time",
+            "value": "2026-12-09T20:33:00Z",
+            "provenance": "exif"
+          },
+          {
+            "kind": "place",
+            "value": "Raiffeisen Arena, Linz, Austria",
+            "provenance": "geocode"
+          }
+        ]
+      },
+      {
+        "media_id": "photo-market",
+        "kind": "image",
+        "analysis_only_not_copy": {
+          "subject": "Christmas market in Salzburg"
+        },
+        "facts": [
+          {
+            "kind": "capture_time",
+            "value": "2026-12-09T09:15:00Z",
+            "provenance": "exif"
+          },
+          {
+            "kind": "place",
+            "value": "Altstadt, Salzburg, Austria",
+            "provenance": "geocode"
+          }
+        ]
+      }
+    ],
+    "conversation": [],
+    "capability_manifest": {
+      "schema_version": 1,
+      "item_id": "item-1",
+      "edit_format": "montage",
+      "render_program": "guided",
+      "has_voiceover": false,
+      "media": [
+        {
+          "media_id": "clip-walk",
+          "kind": "video",
+          "duration_s": 18.4
+        },
+        {
+          "media_id": "clip-smoke",
+          "kind": "video",
+          "duration_s": 9.7
+        },
+        {
+          "media_id": "clip-stands",
+          "kind": "video",
+          "duration_s": 3.1
+        },
+        {
+          "media_id": "photo-market",
+          "kind": "image"
+        }
+      ],
+      "catalog": [],
+      "capabilities": {
+        "dispatch_render": {
+          "available": true
+        },
+        "draft_guided_proposal": {
+          "available": true
+        },
+        "media_overlays": {
+          "available": false,
+          "reason_code": "disabled_by_setting"
+        },
+        "sound_effects": {
+          "available": false,
+          "reason_code": "disabled_by_setting"
+        },
+        "wide_looks": {
+          "available": false,
+          "reason_code": "disabled_by_setting"
+        }
+      },
+      "limits": {
+        "max_media_refs": 50,
+        "max_catalog_refs": 50,
+        "max_commands": 4,
+        "max_output_duration_s": 120.0
+      },
+      "context_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "brief_enabled": true,
+    "today": "2026-12-18"
+  },
+  "raw_text": "{\"action\": {\"kind\": \"propose_strategy\", \"strategy\": {\"direction\": \"guided_story\", \"edit_format\": \"montage\", \"archetype\": \"day_vlog\", \"audio_strategy\": \"original_audio\", \"story_structure\": [\"The morning at the Christmas market\", \"The walk to the stadium at night\", \"The stands under red smoke\", \"The fans cheering\"], \"caption_style\": \"clean\", \"intro_hook\": null, \"pacing\": \"fast\", \"target_duration_s\": 30, \"render_program\": \"guided\", \"selected_media_ids\": [], \"optional_treatments\": [], \"rationale\": \"An away-day vlog in filming order; the match details are researched before approval.\"}, \"summary\": \"I'll cut this as a day vlog of your away trip, from the Christmas market to the stands, and look up the match details from last week's game at LASK before you approve.\"}, \"brief_updates\": [{\"operation\": \"add\", \"kind\": \"text\", \"scope\": \"global\", \"literal\": null, \"description\": \"Add details from the match\", \"facts\": {\"research\": {\"topic\": \"Fenerbahçe away at LASK, UEFA Champions League, last week\", \"request_quote\": \"Add details from the match\"}}}, {\"operation\": \"add\", \"kind\": \"style\", \"scope\": \"global\", \"literal\": null, \"description\": \"create a vlog\", \"facts\": {}}]}",
+  "output": {},
+  "meta": {
+    "source": "hand_authored_golden",
+    "notes": "Prod thread 88edb12f (2026-12-18): the request names the teams, the competition and 'last week', and the planner asked 'What was the match date?'. Input mirrors the first turn (wording verbatim, media scrubbed to four items with their capture time and place). raw_text is HAND-AUTHORED to the rewritten rule (no paid call): it records the research with the creator's time words and proposes the edit. In replay the cassette ignores the prompt, so the output checks are fixture shape; prompt_contains/prompt_excludes render the real prompt. A live run (optional, paid) is what checks the model.",
+    "forbids_ask_user": true,
+    "prompt_contains": [
+      "TODAY 2026-12-18 (UTC). A date before today is in the past.",
+      "never ask for the date, the score, the opponent or which fixture",
+      "never ask for a public fact the server can look up"
+    ],
+    "prompt_excludes": [
+      "If the specific event is unclear, ask which one before claiming outcomes"
+    ],
+    "event_research": {
+      "request_quote": "Add details from the match",
+      "topic_words": [
+        "fenerbahce",
+        "lask",
+        "champions league",
+        "last week"
+      ]
+    }
+  },
+  "prompt_sha": "unpinned"
+}

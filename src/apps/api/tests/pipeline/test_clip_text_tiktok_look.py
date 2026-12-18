@@ -73,7 +73,8 @@ FIXTURE = Path(__file__).parent / "fixtures" / "clip_text_look_flag_off_rows.jso
 # cde47331ebba583f….
 # Removing the new story and event guidance reproduces the previous prompt digest(s).
 # Story parts (prod thread b44103a6): photos are editorial-plan beats; before: 1e0b7c7c50b588f0….
-PROMPT_GOLDEN_SHA256 = "42f0da8efc672bcc50fda77f88c929fa2a47feb6f2419608f2320112add4a3ef"
+# KRI-1855: restoring the old event paragraph and ask sentence reproduces 42f0da8efc672bcc….
+PROMPT_GOLDEN_SHA256 = "e2d02ad60925bd00d9b6e5b940fdb932f6a39a6f6ab88fae0187d5524aad9884"
 FACE_V2 = (0.12, 0.29, 0.79, 0.67)
 
 

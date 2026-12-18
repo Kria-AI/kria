@@ -120,6 +120,35 @@ def test_main_creator_eval(
         assert not any(fact.get("display_mode") for fact in facts if "insert_clip" in fact)
         assert not any(fact.get("clip_sound") == "on" for fact in facts)
 
+    event = fixture.meta.get("event_research")
+    if event:
+        # Prod thread 88edb12f: teams, competition and "last week" identify the match, so the
+        # answer records the research with the creator's time words and proposes the edit. A
+        # hand-authored answer proves the shape parses; only a live run measures the model.
+        from datetime import date
+
+        from app.services.event_window import resolve_relative_window
+        from app.text_fold import loose_text
+
+        assert result.output is not None
+        assert result.output["action"]["kind"] == "propose_strategy"
+        research = [
+            row["facts"]["research"]
+            for row in result.output["brief_updates"]
+            if row["kind"] == "text" and "research" in row["facts"]
+        ]
+        assert len(research) == 1, research
+        assert research[0]["request_quote"] == event["request_quote"]
+        assert research[0]["request_quote"] in fixture.input["user_message"]
+        topic = research[0]["topic"]
+        for word in event["topic_words"]:
+            assert word in loose_text(topic), word
+        today = date.fromisoformat(fixture.input["today"])
+        said = resolve_relative_window(fixture.input["user_message"], today)
+        written = resolve_relative_window(topic, today)
+        # A date in the topic must be one the creator gave.
+        assert written is None or written.basis != "explicit" or written == said, topic
+
     restart = fixture.meta.get("restart_brief")
     if restart:
         # KRI-1189: an unquoted restart ask is `cut_restarts`, and `cut_lines` hold only the

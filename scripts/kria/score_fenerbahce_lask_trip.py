@@ -102,6 +102,30 @@ text look instead (her request and "December 9 2026", from a build that names ``
 18. checker_sees_a_label_leak: negative control, the same answer put on the clips as facts
    changes the clip labels, and check 17's comparison catches it.
 
+The date the planner asked for (prod thread 88edb12f, 2026-12-18, the same away match): "Last week
+I went to fenerbahce away against lask in champions league. Add details from the match and create
+a vlog." named the teams, the competition and the week, and the planner asked "What was the match
+date?". The Main Creator rule no longer asks (its prompt is checked by the eval fixture
+``main_creator/kri_event_research_last_week_no_date_question.json``); here the REAL pre-approval
+research step (`research_preview.prepare` -> `run_researched_revision` -> `dated`) runs over the
+worker's plan with her wording, a brief whose topic keeps "last week", the day she asked, and the
+search stubbed to record what it was sent. The answer key is the match day the recorded search
+found (``MATCH_DAY``, its first fact), not the resolver's output.
+
+19. search_reads_last_week: the search is told today (2026-12-18) and a window that holds the match
+    day, both in its prompt, and the topic the story parts read is unchanged.
+20. words_date_it_without_footage: with no capture dates (reused library media), her words alone
+    give a window that holds the match day, and the prompt says which words.
+21. footage_dates_a_typo: the earlier thread's "Last eeek" gives no window from words; the story
+    parts' capture dates date the search instead.
+22. a_later_turn_keeps_the_footage_date: the same thread planned again on 2026-12-30, when "last
+    week" alone points at 20-30 December: the footage's capture dates still date the search.
+23. basis_reads_the_day_asked: research done for one day is never served for another, and the draft
+    commit (from the persisted terms) and the background task (from the payload) recompute the
+    same basis.
+24. checker_rejects_a_wrong_week: negative control, "Yesterday" with no capture dates gives a window
+    without the match day, and check 19's test rejects it.
+
 Exits 1 unless every check is VERIFIED.
 """
 
@@ -110,6 +134,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import copy
+import dataclasses
 import json
 import os
 import socket
@@ -362,17 +387,34 @@ def _guide_writer(calls: list, *, hooks: tuple[tuple[str, str], ...] = (), windo
     return write
 
 
-def _prepare(monkeypatch: Any, fixture: dict, plan: Any, writer: Any, *, brief: Any = None) -> Any:
+def _prepare(
+    monkeypatch: Any,
+    fixture: dict,
+    plan: Any,
+    writer: Any,
+    *,
+    brief: Any = None,
+    creator_request: str | None = None,
+    asked_on: str | None = None,
+    searched: list | None = None,
+) -> Any:
     """The pre-approval research for the approved job (`research_preview.prepare`), offline: the
     preflight returns the worker's own plan, the search the recorded facts, the reviewer approves.
+    ``searched`` collects the requests the search was sent.
     """
     from app.kria import research_preview
     from app.kria.brief import CreativeBrief
     from app.services import phone_montage_preflight, researched_text
 
     evidence = _evidence(fixture)
+
+    def search(_self: Any, request: Any, ctx: Any = None) -> Any:
+        if searched is not None:
+            searched.append(request)
+        return evidence
+
     monkeypatch.setattr(phone_montage_preflight, "preflight_montage_plan", lambda **_: (plan, {}))
-    monkeypatch.setattr(researched_text.GroundedResearchAgent, "run", lambda *_a, **_k: evidence)
+    monkeypatch.setattr(researched_text.GroundedResearchAgent, "run", search)
     monkeypatch.setattr(researched_text.ResearchCopyAgent, "run", writer)
     monkeypatch.setattr(
         researched_text.ResearchReviewAgent,
@@ -389,7 +431,8 @@ def _prepare(monkeypatch: Any, fixture: dict, plan: Any, writer: Any, *, brief: 
             brief=brief,
             strategy=fixture["creator_strategy"],
             media_snapshot={},
-            creator_request=fixture["creator_request"],
+            creator_request=creator_request or fixture["creator_request"],
+            asked_on=asked_on,
         ),
         visuals=[],
     )
@@ -1014,6 +1057,7 @@ def run() -> dict:
         checks.extend(_text_checks(monkeypatch, fixture, plan))
 
         checks.extend(_story_checks(fixture, monkeypatch))
+        checks.extend(_window_checks(monkeypatch, fixture, plan))
     summary = {
         verdict: sum(c["verdict"] == verdict for c in checks)
         for verdict in ("VERIFIED", "NOT VERIFIED")
@@ -1219,6 +1263,186 @@ def _text_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
             "checker_rejects_prod_rows",
             None if prod - MATCH_ITEMS else "the recorded prod rows pass as sitting over the match",
             {"prod_rows_over_pre_match": sorted(prod - MATCH_ITEMS)},
+        )
+    )
+    return checks
+
+
+# Prod thread 88edb12f (2026-12-18), the same away match: her first message named the teams, the
+# competition and the week, and the planner asked "What was the match date?".
+LAST_WEEK_REQUEST = (
+    "Last week I went to fenerbahce away against lask in champions league. Add details from the "
+    "match and create a vlog."
+)
+ASKED_ON = "2026-12-18"
+# The answer key: the day of the match, from the recorded search's own first fact.
+MATCH_DAY = "2026-12-09"
+LAST_WEEK_TOPIC = "Fenerbahçe away at LASK, UEFA Champions League, last week"
+
+
+def _last_week_brief(fixture: dict) -> Any:
+    """Her brief as the rewritten rule records it: the research topic keeps "last week"."""
+    from app.kria.brief import CreativeBrief
+
+    raw = copy.deepcopy(fixture["brief"])
+    research = next(row for row in raw["requirements"] if row["id"] == "r1")
+    research["description"] = "Add details from the match"
+    research["facts"] = {
+        "research": {"topic": LAST_WEEK_TOPIC, "request_quote": "Add details from the match"}
+    }
+    return CreativeBrief.model_validate(raw)
+
+
+def _searched_window(
+    monkeypatch: Any,
+    fixture: dict,
+    plan: Any,
+    request: str,
+    brief: Any,
+    *,
+    asked_on: str = ASKED_ON,
+) -> tuple[Any, Any, str]:
+    """The pre-approval research for ``request``: its result, the search's request and prompt."""
+    from app.services.researched_text import GroundedResearchAgent
+
+    searched: list = []
+    prepared = _prepare(
+        monkeypatch,
+        fixture,
+        plan,
+        _guide_writer([]),
+        brief=brief,
+        creator_request=request,
+        asked_on=asked_on,
+        searched=searched,
+    )
+    sent = searched[0] if searched else None
+    prompt = GroundedResearchAgent.render_prompt(None, sent) if sent is not None else ""
+    return prepared, sent, prompt
+
+
+def _holds_the_match(sent: Any) -> bool:
+    window = getattr(sent, "window", None)
+    return window is not None and str(window.start) <= MATCH_DAY <= str(window.end)
+
+
+def _window_detail(sent: Any) -> dict:
+    window = getattr(sent, "window", None)
+    return window.model_dump(mode="json") if window is not None else {}
+
+
+def _window_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
+    """Checks 19 to 24: "last week" reaches the search, so the planner never needs the date."""
+    from datetime import date
+
+    from app.kria import research_preview
+    from app.services.event_window import resolve_relative_window
+
+    monkeypatch.setattr("app.config.settings.informative_text_designs_enabled", True)
+    monkeypatch.setattr("app.config.settings.phone_text_styling_enabled", True)
+    monkeypatch.setattr("app.config.settings.story_parts_text_enabled", True)
+    brief = _last_week_brief(fixture)
+    checks: list[dict] = []
+
+    prepared, sent, prompt = _searched_window(monkeypatch, fixture, plan, LAST_WEEK_REQUEST, brief)
+    why = None
+    if sent is None:
+        why = f"the search never ran: {prepared.status} {prepared.reason}"
+    elif str(sent.today) != ASKED_ON:
+        why = f"the search was told today is {sent.today}"
+    elif not _holds_the_match(sent):
+        why = "the search window misses the match day"
+    elif f"between {sent.window.start} and {sent.window.end}" not in prompt:
+        why = "the search prompt does not name the window"
+    elif f"Today is {ASKED_ON}" not in prompt:
+        why = "the search prompt does not name today"
+    elif sent.topic != LAST_WEEK_TOPIC:
+        why = "the window changed the topic the story parts read"
+    elif prepared.status != "ready":
+        why = f"research {prepared.status}: {prepared.reason}"
+    checks.append(_check("search_reads_last_week", why, _window_detail(sent)))
+
+    # Reused library media can arrive without its capture time: her words alone must do.
+    undated = dataclasses.replace(plan, story_parts=[])
+    _prepared, sent, prompt = _searched_window(
+        monkeypatch, fixture, undated, LAST_WEEK_REQUEST, brief
+    )
+    why = None
+    if sent is None or not _holds_the_match(sent):
+        why = "without footage dates the search window misses the match day"
+    elif sent.window.basis != "relative_phrase":
+        why = f"the window came from {sent.window.basis}"
+    elif '"last week"' not in prompt:
+        why = "the search prompt does not say which words dated it"
+    checks.append(_check("words_date_it_without_footage", why, _window_detail(sent)))
+
+    prepared, sent, _prompt = _searched_window(monkeypatch, fixture, plan, REQUEST, brief)
+    why = None
+    if resolve_relative_window(REQUEST, date.fromisoformat(ASKED_ON)) is not None:
+        why = "the typo request dates itself: this check no longer tests the footage"
+    elif sent is None or not _holds_the_match(sent):
+        why = "the footage's capture dates did not date the search"
+    elif sent.window.basis != "footage_capture":
+        why = f"the window came from {sent.window.basis}"
+    checks.append(_check("footage_dates_a_typo", why, _window_detail(sent)))
+
+    # The thread resumed days later: "last week" read on 2026-12-30 points at 20-30 December.
+    later = "2026-12-30"
+    _prepared, sent, prompt = _searched_window(
+        monkeypatch, fixture, plan, LAST_WEEK_REQUEST, brief, asked_on=later
+    )
+    words_alone = resolve_relative_window(LAST_WEEK_REQUEST, date.fromisoformat(later))
+    why = None
+    if words_alone is None or str(words_alone.start) <= MATCH_DAY:
+        why = "her words alone still hold the match on the later day: this check tests nothing"
+    elif sent is None or not _holds_the_match(sent):
+        why = "a later turn's search lost the match day"
+    elif f"Today is {later}" not in prompt:
+        why = "the later turn's search was not told its own day"
+    checks.append(_check("a_later_turn_keeps_the_footage_date", why, _window_detail(sent)))
+
+    def inputs(asked_on: str) -> Any:
+        return research_preview.ResearchInputs(
+            creator_id="creator-1",
+            thread_id="thread-1",
+            item_id="item-1",
+            edit_format="montage",
+            brief=brief,
+            strategy=fixture["creator_strategy"],
+            media_snapshot={},
+            creator_request=LAST_WEEK_REQUEST,
+            asked_on=asked_on,
+        )
+
+    today, tomorrow = inputs(ASKED_ON), inputs("2026-12-19")
+    terms = today.terms
+    recomputed = research_preview.basis_digest(
+        today.found[1],
+        today.strategy,
+        today.media_snapshot,
+        creator_request=terms["creator_request"],
+        brief=brief,
+        language=terms["language"],
+        asked_on=terms["asked_on"],
+    )
+    why = None
+    if today.basis == tomorrow.basis:
+        why = "research done on one day is served for another"
+    elif recomputed != today.basis:
+        why = "the draft commit's basis (from the persisted terms) differs from the research's"
+    elif research_preview.ResearchInputs.from_payload(today.payload()).basis != today.basis:
+        why = "the background task's inputs lose the day asked"
+    checks.append(_check("basis_reads_the_day_asked", why))
+
+    wrong = LAST_WEEK_REQUEST.replace("Last week", "Yesterday")
+    _prepared, sent, _prompt = _searched_window(monkeypatch, fixture, undated, wrong, brief)
+    checks.append(
+        _check(
+            "checker_rejects_a_wrong_week",
+            "a window from the wrong day passes as holding the match"
+            if _holds_the_match(sent)
+            else None,
+            _window_detail(sent),
         )
     )
     return checks

@@ -12,11 +12,12 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from app.agents._model_client import default_client
 from app.agents._prompt_fingerprint import prompt_fingerprint
@@ -43,6 +44,7 @@ from app.schemas.research import (
     ReviewedClip,
 )
 from app.services.editor_limits import MAX_EDITOR_OPS
+from app.services.event_window import EventWindow, resolve_relative_window
 from app.text_fold import loose_text
 
 # The writer, layers and review prompts are written in this file. The grounded-search
@@ -99,6 +101,10 @@ class ResearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     topic: str = Field(min_length=3, max_length=500)
     request_quote: str = Field(min_length=4, max_length=400)
+    # Server-owned (`dated`), never planner-written: left out of the wire schema the planners
+    # answer in, and of dumps while unset, so an undated request is byte-identical.
+    today: SkipJsonSchema[date | None] = Field(default=None, exclude_if=lambda v: v is None)
+    window: SkipJsonSchema[EventWindow | None] = Field(default=None, exclude_if=lambda v: v is None)
 
     @field_validator("topic")
     @classmethod
@@ -114,6 +120,25 @@ class ResearchRequest(BaseModel):
     def authorize(self, utterance: str) -> None:
         if self.request_quote not in utterance:
             raise ResearchUnavailable("Research must come from the creator's current request")
+
+
+def dated(
+    request: ResearchRequest,
+    utterance: str,
+    *,
+    asked_on: date | None = None,
+    filmed: Sequence[datetime] = (),
+) -> ResearchRequest:
+    """``request`` with the day the creator asked and the dates their event lies within.
+
+    ``asked_on`` is the UTC day the creator's message arrived (today when unknown); ``filmed``
+    the footage's capture times. Prod thread 88edb12f: the planner asked for the date of a match
+    the creator called "last week"; the search now looks there instead.
+    """
+    today = asked_on or datetime.now(UTC).date()
+    return request.model_copy(
+        update={"today": today, "window": resolve_relative_window(utterance, today, filmed)}
+    )
 
 
 def cited_facts(response: Any) -> list[dict[str, Any]]:
@@ -202,12 +227,37 @@ class ResearchSearchClient(OpenAITextClient):
         )
 
 
+_WINDOW_SOURCE = {
+    "explicit": "the date the creator gave",
+    "relative_phrase": "the creator's words {phrase}",
+    "footage_capture": "when the creator's footage was filmed",
+}
+
+
+def _when(request: ResearchRequest) -> str:
+    """Today and the event's dates (`dated`), server-computed: never creator or model text."""
+    if request.today is None:
+        return ""
+    when = f"Today is {request.today.isoformat()} (UTC). "
+    window = request.window
+    if window is not None:
+        source = _WINDOW_SOURCE[window.basis].format(phrase=json.dumps(window.phrase))
+        when += (
+            f"From {source}, the creator's event took place between {window.start.isoformat()} "
+            f"and {window.end.isoformat()}. If the topic is a dated public event such as a match, "
+            "race or concert, research the one in that window that matches the topic's "
+            "participants and competition, and begin with one line naming it: competition and "
+            "stage, home and away sides, venue, date and final result. "
+        )
+    return when
+
+
 class GroundedResearchAgent(Agent[ResearchRequest, ResearchEvidence]):
     tool_price_version = "openai-sol-search-2026-12-08.v1"
     spec = AgentSpec(
         name="nova.research.public_facts",
         prompt_id="public_facts",
-        prompt_version="v7-open-web-search",
+        prompt_version="v8-event-window",
         model=SOL,
         max_attempts=1,
         timeout_s=55,
@@ -239,7 +289,9 @@ class GroundedResearchAgent(Agent[ResearchRequest, ResearchEvidence]):
             "Write one short factual claim per line with its citation at the end of that line. "
             "No headings. Give distinct details covering the lead-up, event, result and "
             "significance where relevant. Omit unsupported claims. "
-            "Topic (data): " + json.dumps(input.topic, ensure_ascii=False)
+            + _when(input)
+            + "Topic (data): "
+            + json.dumps(input.topic, ensure_ascii=False)
         )
 
     def parse(self, raw_text: str, input: ResearchRequest) -> ResearchEvidence:
@@ -1712,7 +1764,12 @@ def _timeline_binding(slots: list[dict]) -> list[dict]:
 
 
 def research_facts(
-    request: ResearchRequest, *, utterance: str, ctx: RunContext | None = None
+    request: ResearchRequest,
+    *,
+    utterance: str,
+    ctx: RunContext | None = None,
+    asked_on: date | None = None,
+    filmed: Sequence[datetime] = (),
 ) -> ResearchEvidence:
     """Primary-source facts for the creator's own research ask, for the text composer to write.
 
@@ -1723,6 +1780,7 @@ def research_facts(
     from app.agents._runtime import TerminalSchemaError  # noqa: PLC0415
 
     request.authorize(utterance)
+    request = dated(request, utterance, asked_on=asked_on, filmed=filmed)
     research_ctx = replace(ctx, thought_summary_callback=None) if ctx else None
     try:
         return GroundedResearchAgent(ResearchSearchClient()).run(request, ctx=research_ctx)
@@ -1986,6 +2044,8 @@ def write_research_layers(
     snapshot: dict,
     ctx: RunContext | None = None,
     text_design: str | None = None,
+    asked_on: date | None = None,
+    filmed: Sequence[datetime] = (),
 ) -> tuple[ResearchLayersOutput, ResearchEvidence]:
     """Search, write the text layers, then the deterministic checks and the claim review.
 
@@ -1994,7 +2054,9 @@ def write_research_layers(
     """
     from app.kria.reply_language import current_reply_language  # noqa: PLC0415
 
-    evidence = research_facts(request, utterance=utterance, ctx=ctx)
+    evidence = research_facts(
+        request, utterance=utterance, ctx=ctx, asked_on=asked_on, filmed=filmed
+    )
     research_ctx = replace(ctx, thought_summary_callback=None) if ctx else None
     bound = {
         "slots": _bound_slots(snapshot),
@@ -2339,6 +2401,8 @@ def run_researched_revision(
     look: dict | None = None,
     handled_elsewhere: tuple[str, ...] = (),
     text_design: str | None = None,
+    asked_on: date | None = None,
+    filmed: Sequence[datetime] = (),
 ):
     """Called by both creation composition and follow-up chat, under the turn deadline.
 
@@ -2346,7 +2410,7 @@ def run_researched_revision(
     None keeps the ops exactly as before. ``handled_elsewhere`` names the parts of the
     request another step applies, so the research agents do not demand them. ``text_design``
     (KRI-1580, a stamped job only) writes a hook title and the facts in that design's shape;
-    None keeps the legacy explanations."""
+    None keeps the legacy explanations. ``asked_on`` and ``filmed`` date the search (`dated`)."""
     from app.agents.edit_copilot import EditCopilotOutput
     from app.kria.reply_language import say  # noqa: PLC0415
 
@@ -2362,7 +2426,9 @@ def run_researched_revision(
         # No window over a part the topic is about: the windows as before, and so the prompts.
         snapshot = {key: value for key, value in snapshot.items() if key != "story_parts"}
     research_ctx = replace(ctx, thought_summary_callback=None) if ctx else None
-    evidence = GroundedResearchAgent(ResearchSearchClient()).run(request, ctx=research_ctx)
+    evidence = GroundedResearchAgent(ResearchSearchClient()).run(
+        dated(request, utterance, asked_on=asked_on, filmed=filmed), ctx=research_ctx
+    )
     # Bound media-only input: public search never receives the private draft.
     bound = {
         "slots": _bound_slots(snapshot),
