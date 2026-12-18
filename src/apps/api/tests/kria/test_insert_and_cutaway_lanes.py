@@ -118,10 +118,10 @@ TAIL_OPEN_INSERT = "exists only as `insert_clips`"
 # KRI-1855 (no date question): restoring the old event paragraph and ask sentence reproduces
 # all four previous digests (before: 73f5dbfe… / 6c0a3e64… / bf37c9a8… / 2dd3146b…).
 MAIN_PROMPT_SHA = {
-    "neither": "5adc0c72a63df821a9aa0776148c2f93ceb04d56a7d8343aaba9e4416cb28633",
-    (True, True): "26bff2008c7bf92c842c56c17ea3bd9263ed398e2f6893f8962e157f19b165ca",
-    (True, False): "fc7b972875730eeeaf42abf688211284a82188ac3f8f07677cbc6c59da1674b9",
-    (False, True): "11a0294dc6676a36707e1a433d91b83475e2b781aa46026cb4bc8001a70f35ab",
+    "neither": "1ddad3ff09978c00ce1fb7520ac78aa69f8df1ff01ec14fe78b513e84fe9945f",
+    (True, True): "714fceb3dba937af0510296664c649aa2747bae40234d68a21fd10d288e1a7a9",
+    (True, False): "f17afe0a8792d4dc04271fdef427332a34a0eb30c1bd9b36668159e8c0b5c164",
+    (False, True): "4ec8f95f6312deaaacb4ede3149d659da47a13f8b73ab85e2045a024d9d4ae14",
 }
 MAIN_NOTE_SHA = {
     ask_refusals.CAPABILITY_MENTION: (

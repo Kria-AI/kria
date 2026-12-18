@@ -37,6 +37,7 @@ CHECKS = (
     "search_reads_last_week",
     "words_date_it_without_footage",
     "footage_dates_a_typo",
+    "a_later_turn_keeps_the_footage_date",
     "basis_reads_the_day_asked",
     "checker_rejects_a_wrong_week",
 )

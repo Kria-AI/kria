@@ -118,11 +118,13 @@ found (``MATCH_DAY``, its first fact), not the resolver's output.
     give a window that holds the match day, and the prompt says which words.
 21. footage_dates_a_typo: the earlier thread's "Last eeek" gives no window from words; the story
     parts' capture dates date the search instead.
-22. basis_reads_the_day_asked: research done for one day is never served for another, and the draft
+22. a_later_turn_keeps_the_footage_date: the same thread planned again on 2026-12-30, when "last
+    week" alone points at 20-30 December: the footage's capture dates still date the search.
+23. basis_reads_the_day_asked: research done for one day is never served for another, and the draft
     commit (from the persisted terms) and the background task (from the payload) recompute the
     same basis.
-23. checker_rejects_a_wrong_week: negative control, "Yesterday" (which the footage contradicts, so
-    the words win) gives a window without the match day, and check 19's test rejects it.
+24. checker_rejects_a_wrong_week: negative control, "Yesterday" with no capture dates gives a window
+    without the match day, and check 19's test rejects it.
 
 Exits 1 unless every check is VERIFIED.
 """
@@ -1292,7 +1294,13 @@ def _last_week_brief(fixture: dict) -> Any:
 
 
 def _searched_window(
-    monkeypatch: Any, fixture: dict, plan: Any, request: str, brief: Any
+    monkeypatch: Any,
+    fixture: dict,
+    plan: Any,
+    request: str,
+    brief: Any,
+    *,
+    asked_on: str = ASKED_ON,
 ) -> tuple[Any, Any, str]:
     """The pre-approval research for ``request``: its result, the search's request and prompt."""
     from app.services.researched_text import GroundedResearchAgent
@@ -1305,7 +1313,7 @@ def _searched_window(
         _guide_writer([]),
         brief=brief,
         creator_request=request,
-        asked_on=ASKED_ON,
+        asked_on=asked_on,
         searched=searched,
     )
     sent = searched[0] if searched else None
@@ -1324,7 +1332,7 @@ def _window_detail(sent: Any) -> dict:
 
 
 def _window_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
-    """Checks 19 to 23: "last week" reaches the search, so the planner never needs the date."""
+    """Checks 19 to 24: "last week" reaches the search, so the planner never needs the date."""
     from datetime import date
 
     from app.kria import research_preview
@@ -1378,6 +1386,21 @@ def _window_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
         why = f"the window came from {sent.window.basis}"
     checks.append(_check("footage_dates_a_typo", why, _window_detail(sent)))
 
+    # The thread resumed days later: "last week" read on 2026-12-30 points at 20-30 December.
+    later = "2026-12-30"
+    _prepared, sent, prompt = _searched_window(
+        monkeypatch, fixture, plan, LAST_WEEK_REQUEST, brief, asked_on=later
+    )
+    words_alone = resolve_relative_window(LAST_WEEK_REQUEST, date.fromisoformat(later))
+    why = None
+    if words_alone is None or str(words_alone.start) <= MATCH_DAY:
+        why = "her words alone still hold the match on the later day: this check tests nothing"
+    elif sent is None or not _holds_the_match(sent):
+        why = "a later turn's search lost the match day"
+    elif f"Today is {later}" not in prompt:
+        why = "the later turn's search was not told its own day"
+    checks.append(_check("a_later_turn_keeps_the_footage_date", why, _window_detail(sent)))
+
     def inputs(asked_on: str) -> Any:
         return research_preview.ResearchInputs(
             creator_id="creator-1",
@@ -1412,7 +1435,7 @@ def _window_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
     checks.append(_check("basis_reads_the_day_asked", why))
 
     wrong = LAST_WEEK_REQUEST.replace("Last week", "Yesterday")
-    _prepared, sent, _prompt = _searched_window(monkeypatch, fixture, plan, wrong, brief)
+    _prepared, sent, _prompt = _searched_window(monkeypatch, fixture, undated, wrong, brief)
     checks.append(
         _check(
             "checker_rejects_a_wrong_week",

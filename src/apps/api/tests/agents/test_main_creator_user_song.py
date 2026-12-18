@@ -129,9 +129,9 @@ pytestmark = pytest.mark.journey("kri-586-hook-copy")
 # KRI-1855 (no date question): restoring the old event paragraph and ask sentence reproduces
 # all four previous hashes (before: 76bc3771… / e024e55a… / e7bf58d9… / a293fd95…).
 PRE_CHANGE_PROMPT_SHA = {
-    (True, True): "fa932cbccedecc0031648886d2aa37071d4de567403a9a8b019c9908945ea482",
+    (True, True): "8cbfd65b88cc11c43c0078c72b6e759a4e60e39405efc145d6588435558553d0",
     (True, False): "e5a1702489cb07a08363445497329632c13a3ab62aba73b7900240cb92c38469",
-    (False, True): "c883fea0893d8c1ce7ea10ba73c9a5aa1aab4d9f4c1256aceaf7a84b97e82725",
+    (False, True): "9078a53d1c22376d05349d239ee5529636b0779df8baf07320e0b1d22fca22c1",
     (False, False): "6cbb67a6219356a5db64b9f9be6036a961ca91a6edee9860062d3c1b15543cfb",
 }
 

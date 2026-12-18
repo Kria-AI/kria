@@ -15,8 +15,9 @@ d. "last Saturday" said on a Saturday is a week ago.
 e. Future words give no window.
 f. An explicit date wins over footage and relative words; a date without a year is the most
    recent one; an impossible date, a scoreline or a kickoff time is not a date.
-g. Footage: a window when no words, narrowed by the words, ignored when it disagrees with them,
-   spans months, is undated or lies in the future.
+g. Footage: a window when no words, narrowed by the words, winning over words that disagree
+   (a thread resumed days after "last week"), ignored when it spans months, is undated or lies
+   in the future.
 h. Two phrases: the window holds both.
 i. No time words and no footage: no window (the planner still plans; the search runs undated).
 """
@@ -159,10 +160,11 @@ def test_footage_narrows_the_creators_words() -> None:
     assert window.phrase == "last week"
 
 
-def test_words_win_when_the_footage_disagrees() -> None:
-    window = resolve_relative_window("yesterday", FRI, [_utc(12, 2)])
-    assert window is not None
-    assert (window.start, window.end, window.basis) == (d(12, 16), d(12, 18), "relative_phrase")
+def test_the_footage_wins_when_the_words_disagree() -> None:
+    # "last week" said on 2026-12-18, the thread resumed on 2026-12-30: the words now point at
+    # 20-30 December, the footage still at the match.
+    window = resolve_relative_window("last week", date(2026, 12, 30), [_utc(12, 9), _utc(12, 10)])
+    assert window == EventWindow(start=d(12, 8), end=d(12, 11), basis="footage_capture")
 
 
 def test_an_explicit_date_wins_over_the_footage() -> None:

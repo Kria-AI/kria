@@ -1,6 +1,6 @@
 {
   "agent": "nova.creator.main",
-  "prompt_version": "mc-fed8b32bd07e",
+  "prompt_version": "mc-7e67dd54a784",
   "input": {
     "user_message": "Last week I went to fenerbahce away against lask in champions league. Add details from the match and create a vlog.",
     "creator_request": "Last week I went to fenerbahce away against lask in champions league. Add details from the match and create a vlog.",

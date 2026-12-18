@@ -1271,8 +1271,8 @@ story. Put in `topic` the public participants, competition and venue named by th
 legible signage or the footage's `place`, and the creator's time words exactly as said
 ("last week", "geçen hafta", "on Saturday") or a date they gave; never write a date they did
 not give. The server reads those time words against TODAY and the footage's `capture_time`,
-its search finds the event before approval, and when it finds none the server asks the
-creator then. So a participant, competition or venue with the creator's time words or the
+and its search finds the event before approval and tells the creator when it cannot. So a
+participant, competition or venue with the creator's time words or the
 footage's capture time identifies the event: record the research and propose the edit; never
 ask for the date, the score, the opponent or which fixture. Ask which event only when no
 participant, competition or venue is named at all. A crowd or team colours alone cannot

@@ -376,10 +376,11 @@ def resolve_relative_window(
 ) -> EventWindow | None:
     """The dates the creator's event lies within, or ``None`` when nothing dates it.
 
-    An explicit date in the creator's words wins. Otherwise their time words, read against
-    ``today`` (UTC); footage capture dates narrow those words when they agree with them and date
-    the event alone when there are no words. Footage that disagrees with the words is ignored:
-    it may be reused or old.
+    An explicit date in the creator's words wins. Otherwise footage capture dates are the
+    stronger source: they narrow the creator's time words when the two overlap and date the
+    event alone when they do not. Words read against a later ``today`` (a thread resumed days
+    after "last week") no longer point at the event; the footage still does. Time words alone
+    give the window when there is no usable footage.
     """
     text = loose_text(utterance or "")
     explicit, text = _explicit_dates(text, today)
@@ -392,13 +393,13 @@ def resolve_relative_window(
         )
     words = _relative(text, today)
     filmed = _footage(clip_capture_times or (), today)
-    if filmed is not None and (
-        words is None or (filmed[0] <= words.end and words.start <= filmed[1])
-    ):
+    if filmed is None:
+        return words
+    if words is not None and filmed[0] <= words.end and words.start <= filmed[1]:
         return EventWindow(
-            start=max(filmed[0], words.start) if words else filmed[0],
-            end=min(filmed[1], words.end) if words else filmed[1],
+            start=max(filmed[0], words.start),
+            end=min(filmed[1], words.end),
             basis="footage_capture",
-            phrase=words.phrase if words else "",
+            phrase=words.phrase,
         )
-    return words
+    return EventWindow(start=filmed[0], end=filmed[1], basis="footage_capture")
