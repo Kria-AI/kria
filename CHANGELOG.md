@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.241.0] - 2026-12-18
+
+### Changed
+- fix(ios): photo previews and story-part names on the clip-order card (KRI-1852) (#2792) <!-- release-pr: 2792 -->
+
 ## [0.91.240.0] - 2026-12-18
 
 ### Changed
