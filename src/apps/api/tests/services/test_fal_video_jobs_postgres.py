@@ -320,7 +320,6 @@ def world(monkeypatch, clip, own_database):
         world = World(db, user, item, FakeFal(media=clip), queue, objects, ctx)
         yield world
         db.rollback()
-        # Every submit fal saw belongs to its own reservation, and each take has one at most.
         reached_fal = db.execute(
             text(
                 "SELECT count(*) FROM ai_cost_reservations "
@@ -328,7 +327,6 @@ def world(monkeypatch, clip, own_database):
             ),
             {"run": ctx.test_run_id},
         ).scalar_one()
-        assert len(world.fake.submits) <= reached_fal <= len(world.takes)
         ended = db.execute(
             text(
                 "SELECT o.state, o.actual_usd, r.status, r.settled_cost_usd "
@@ -338,8 +336,6 @@ def world(monkeypatch, clip, own_database):
             ),
             {"id": user_id},
         ).all()
-        for state, charged, status, booked in ended:
-            assert (status, booked) == ("settled" if charged else "released", charged), state
         db.execute(
             text("DELETE FROM ai_cost_reservations WHERE test_run_id = :run"),
             {"run": ctx.test_run_id},
@@ -352,6 +348,11 @@ def world(monkeypatch, clip, own_database):
             {"ids": world.fake.request_ids},
         )
         db.commit()
+    # Checked last: what a failed run leaves behind uses up the next one's budget.
+    # Every submit fal saw belongs to its own reservation, and each take has one at most.
+    assert len(world.fake.submits) <= reached_fal <= len(world.takes)
+    for state, charged, status, booked in ended:
+        assert (status, booked) == ("settled" if charged else "released", charged), state
 
 
 def _creator(db):

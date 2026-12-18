@@ -421,7 +421,8 @@ def delete_fal_request_payloads(
         client,
         "DELETE",
         f"{API_BASE}/v1/models/requests/{request_id}/payloads",
-        # No Idempotency-Key: fal replays its answer to one for 10 minutes, and we ask again sooner.
+        # No Idempotency-Key: fal caches its answer to one for 10 minutes, and does not say that a
+        # 400 ("still running") is left out. Asking twice is harmless.
         headers=_auth(),
         timeout=_READ_TIMEOUT,
     )

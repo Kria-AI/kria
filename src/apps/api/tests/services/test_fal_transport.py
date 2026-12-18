@@ -365,7 +365,7 @@ def test_delete_payloads_targets_the_request_and_needs_no_creator() -> None:
     (request,) = rec.requests
     assert request.method == "DELETE"
     assert str(request.url) == "https://api.fal.ai/v1/models/requests/req-0123456789/payloads"
-    # fal replays its answer to a repeated key for 10 minutes, and "still running" is an answer.
+    # fal caches its answer to a key for 10 minutes, maybe also "still running".
     assert "Idempotency-Key" not in request.headers
     with pytest.raises(ValueError):
         fal_transport.delete_fal_request_payloads("../../admin")
