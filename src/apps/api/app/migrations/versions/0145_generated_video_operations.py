@@ -1,7 +1,7 @@
 """Paid fal video jobs ride the generated-media operation (KRI-1818).
 
-Revision ID: 0144
-Revises: 0143
+Revision ID: 0145
+Revises: 0144
 
 `fal_request_deletions` has no foreign keys because its rows outlive the account they came from. A
 trigger fills it, because posts, personas and accounts each delete operations by cascade.
@@ -10,8 +10,8 @@ trigger fills it, because posts, personas and accounts each delete operations by
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0144"
-down_revision = "0143"
+revision = "0145"
+down_revision = "0144"
 branch_labels = None
 depends_on = None
 

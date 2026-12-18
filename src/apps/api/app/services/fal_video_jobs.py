@@ -897,7 +897,7 @@ def _give_up_submit(db: Session, operation_id: uuid.UUID) -> str:
 
 
 def queue_payload_deletion(db: Session, request_id: str) -> None:
-    """For a row that stays, or never held the id. Deleting a row queues its own (0144)."""
+    """For a row that stays, or never held the id. Deleting a row queues its own (0145)."""
     db.execute(insert(FalRequestDeletion).values(request_id=request_id).on_conflict_do_nothing())
 
 

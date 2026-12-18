@@ -4479,7 +4479,7 @@
         "src/apps/api/app/tasks/fal_video_jobs.py",
         "src/apps/api/app/routes/admin_generated_media.py",
         "src/apps/api/app/cli/verify_cutaways.py",
-        "src/apps/api/app/migrations/versions/0144_generated_video_operations.py",
+        "src/apps/api/app/migrations/versions/0145_generated_video_operations.py",
         "src/apps/api/tests/fixtures/fake_fal.py",
         "src/apps/api/tests/services/test_fal_video_jobs_postgres.py",
         "src/apps/api/tests/services/test_fal_transport.py"

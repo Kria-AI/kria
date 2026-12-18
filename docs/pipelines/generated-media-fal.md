@@ -61,7 +61,7 @@ the row and the admin view say so (`actual_is_estimate`).
 `AI_FAL_MAX_REQUEST_USD` (1). There is no per-creator count. The environment-wide
 `AI_PRODUCTION_MONTHLY_BUDGET_USD` still applies to fal spend on top of these.
 
-**Erasure.** A database trigger (migration 0144) copies the fal request id of every deleted video
+**Erasure.** A database trigger (migration 0145) copies the fal request id of every deleted video
 operation to `fal_request_deletions`, whether a post, a persona or the account was deleted.
 `tasks.reconcile_generated_media` (every 5 minutes) calls `delete_fal_request_payloads` until fal
 answers deleted or not found. That removes payloads and output files, not uploaded input files, which
