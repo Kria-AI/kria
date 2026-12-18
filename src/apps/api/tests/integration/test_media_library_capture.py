@@ -23,6 +23,19 @@ h. Proxy and original sources of one video share one capture (it belongs to the 
 i. The first post is deleted before the reuse: the capture must survive on the asset.
 j. The phone sends its own reading with a reuse: that reading is the row's.
 k. Privacy: capture never enters thread state or events; queries are scoped to the owner.
+
+Expiry (owner ruling: where it was filmed must not outlive the media), written before the fix:
+l. The last cloud copy expires: the place and coarse location go, the capture time stays.
+m. A capture with a place and no time empties to ``{}`` and reads as "no capture", not an error.
+n. An asset with no capture, or with a time only, is left as it is.
+o. A video with a proxy and an original: one expiring while the other is still live (pinned by a
+   post) keeps the capture; it clears only when the last one expires.
+p. Warn-only manifests, a delete skipped for a fresh warning, and a later sweep that lists an
+   already deleted generation never clear anything (the re-run is a no-op).
+q. A re-saved clip or photo revives the asset: its new post gets the time only, never a place
+   back, and story parts still form by time.
+r. Account erasure first: the asset row is gone, the sweep finds nothing to clear.
+s. Privacy: nothing about the capture is logged.
 """
 
 import hashlib
@@ -34,15 +47,17 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from PIL import Image
 from sqlalchemy import delete, select
 from starlette.requests import Request
+from structlog.testing import capture_logs
 
 from app import storage
-from app.database import AsyncSessionLocal, engine
+from app.config import settings
+from app.database import AsyncSessionLocal, engine, sync_session
 from app.models import (
     ContentPlan,
     CreationThread,
@@ -50,17 +65,22 @@ from app.models import (
     CreationThreadUploadReservation,
     MediaAsset,
     MediaAssetReference,
+    MediaAssetSource,
     Persona,
     PlanItem,
     PlanItemAsset,
+    StorageRetentionEntry,
+    StorageRetentionManifest,
     User,
 )
 from app.pipeline import clip_cache
 from app.routes import creation_threads as threads
 from app.services import media_library_analysis as facts
 from app.services import media_library_ingest as ingest
+from app.services.media_library_capture import capture_of
 from app.services.media_library_projections import adopt_uploaded_visual, project_library_visual
 from app.services.story_parts import assignment_record, pool_record, story_order
+from app.tasks import storage_retention
 
 if not os.environ.get("DATABASE_URL", "").rsplit("/", 1)[-1].endswith("_test"):
     pytest.skip("Library capture requires a disposable database", allow_module_level=True)
@@ -161,10 +181,21 @@ async def world(monkeypatch):
                 )
             )
         await db.commit()
+    manifests: list[uuid.UUID] = []
     yield SimpleNamespace(
-        owner=owner, items=items, chats=chats, data=data, objects=objects, blobs=blobs, plan=plan
+        owner=owner,
+        items=items,
+        chats=chats,
+        data=data,
+        objects=objects,
+        blobs=blobs,
+        plan=plan,
+        manifests=manifests,
     )
     async with AsyncSessionLocal() as db:
+        await db.execute(
+            delete(StorageRetentionManifest).where(StorageRetentionManifest.id.in_(manifests))
+        )
         await db.execute(delete(PlanItemAsset).where(PlanItemAsset.user_id == owner))
         await db.execute(delete(User).where(User.id == owner))
         await db.commit()
@@ -536,3 +567,184 @@ async def test_capture_outlives_the_first_post_and_is_never_overwritten(world, m
         assert clips[0].get("capture") == elsewhere
         assert (await db.get(MediaAsset, saved_video, populate_existing=True)).capture == filmed
         assert (await db.get(MediaAsset, undated_photo)).capture is None
+
+
+def _expire(w, sources, *, action: str = "delete", warned: timedelta = timedelta(days=8)) -> dict:
+    """Run the approved retention executor over ``sources`` once they have been unused for 100
+    days, with a warning ``warned`` ago. ``action="warn"`` approves the warnings only."""
+    now = datetime.now(UTC)
+    with sync_session() as db:
+        # A reference write restarts a source's use clock (trigger 0117): age the sources last.
+        for source in sources:
+            row = db.get(MediaAssetSource, source.id)
+            row.created_at = row.last_used_at = now - timedelta(days=100)
+        listed = [("warn", "inactive_library_source_warning", now - warned)]
+        if action == "delete":
+            listed.append(("delete", "inactive_library_source", now - timedelta(days=1)))
+        for kind, reason, at in listed:
+            manifest = StorageRetentionManifest(
+                status="approved" if kind == action else "completed",
+                generated_at=now - timedelta(days=8),
+                report_only_until=now - timedelta(days=1),
+                approved_at=now - timedelta(hours=1),
+                approved_by="pytest",
+                summary_json={},
+            )
+            db.add(manifest)
+            db.flush()
+            w.manifests.append(manifest.id)
+            for source in sources:
+                db.add(
+                    StorageRetentionEntry(
+                        manifest_id=manifest.id,
+                        creator_id=w.owner,
+                        object_path=source.object_path,
+                        object_generation=source.object_generation,
+                        action=kind,
+                        reason=reason,
+                        eligible_at=at,
+                        size_bytes=source.byte_count,
+                        created_at=at,
+                    )
+                )
+        db.commit()
+    return storage_retention.execute_retention_manifest(str(manifest.id))
+
+
+async def _captures(assets) -> list:
+    async with AsyncSessionLocal() as db:
+        return [
+            (await db.get(MediaAsset, asset.id, populate_existing=True)).capture for asset in assets
+        ]
+
+
+@pytest.mark.asyncio
+async def test_expiry_forgets_where_media_was_filmed_but_keeps_when(world, monkeypatch):
+    """When an asset's last cloud copy expires, the place goes and the time stays."""
+    w = world
+    filmed = {
+        "capture_time": "2026-12-09T19:30:11Z",
+        "coarse_location": {"lat": 48.3, "lon": 14.27},
+        "place": {"sub_locality": "Froschberg", "locality": "Linz", "country": "Austria"},
+    }
+    when = {"capture_time": filmed["capture_time"]}
+    where = {key: filmed[key] for key in ("coarse_location", "place")}
+    earlier = {"capture_time": "2026-12-09T12:00:00Z"}
+    monkeypatch.setattr(settings, "storage_retention_delete_enabled", True)
+    monkeypatch.setattr(
+        storage_retention.storage,
+        "object_metadata_once",
+        lambda path, **kwargs: SimpleNamespace(generation=w.objects[path][0]),
+    )
+    monkeypatch.setattr(storage_retention.storage, "delete_object_generation", MagicMock())
+
+    async with AsyncSessionLocal() as db:
+        photos = [
+            await _saved_photo(db, w, 60 + index, first_item=uuid.uuid4()) for index in range(5)
+        ]
+        video, proxy = await _saved_video(db, w, 60, first_chat=w.chats[2])
+        original_path = f"users/{w.owner}/library/{video.id}/original.mov"
+        w.objects[original_path] = ("900", 1000, "video/quicktime")
+        original = MediaAssetSource(
+            id=uuid.uuid4(),
+            user_id=w.owner,
+            asset_id=video.id,
+            role="original",
+            object_path=original_path,
+            object_generation="900",
+            byte_count=1000,
+            content_type="video/quicktime",
+        )
+        db.add(original)
+        await db.flush()
+        # The proxy is in a post: that reference pins it.
+        await ingest.reference_library_source(
+            db,
+            owner_id=w.owner,
+            asset_id=video.id,
+            source_id=proxy.id,
+            creation_thread_id=w.chats[2],
+        )
+        for (asset, _source), capture in zip(
+            photos, (filmed, where, None, earlier, filmed), strict=True
+        ):
+            (await db.get(MediaAsset, asset.id)).capture = capture
+        (await db.get(MediaAsset, video.id)).capture = filmed
+        await db.commit()
+    (
+        (full, full_src),
+        (placed, placed_src),
+        (undated, undated_src),
+        (dated, dated_src),
+        (
+            control,
+            control_src,
+        ),
+    ) = photos
+
+    # Nothing is cleared before the bytes are gone: delete switched off, a warning without a
+    # week's notice, a warn-only manifest, and a video whose other copy is still in a post.
+    monkeypatch.setattr(settings, "storage_retention_delete_enabled", False)
+    assert _expire(w, [full_src]) == {"deleted": 0, "skipped": 0, "failed": 0}
+    monkeypatch.setattr(settings, "storage_retention_delete_enabled", True)
+    assert _expire(w, [control_src], warned=timedelta(0)) == {
+        "deleted": 0,
+        "skipped": 1,
+        "failed": 0,
+    }
+    assert _expire(w, [control_src], action="warn") == {"deleted": 0, "skipped": 0, "failed": 0}
+    assert _expire(w, [original, proxy]) == {"deleted": 1, "skipped": 1, "failed": 0}
+    assert await _captures([full, control, video]) == [filmed, filmed, filmed]
+
+    with capture_logs() as logs:
+        assert _expire(w, [full_src, placed_src, undated_src, dated_src]) == {
+            "deleted": 4,
+            "skipped": 0,
+            "failed": 0,
+        }
+    assert await _captures([full, placed, undated, dated, control]) == [
+        when,
+        {},
+        None,
+        earlier,
+        filmed,
+    ]
+    logged = json.dumps(logs, default=str)
+    assert "storage_retention.manifest_executed" in logged
+    assert not [word for word in ("Linz", "Froschberg", "48.3", "14.27") if word in logged]
+
+    # The post lets go of the video's proxy, and it expires too: now the video loses its place.
+    async with AsyncSessionLocal() as db:
+        await db.execute(
+            delete(MediaAssetReference).where(MediaAssetReference.asset_id == video.id)
+        )
+        await db.commit()
+    assert _expire(w, [proxy]) == {"deleted": 1, "skipped": 0, "failed": 0}
+    assert await _captures([video]) == [when]
+
+    # A later sweep that lists the expired generations again changes nothing.
+    assert _expire(w, [full_src, placed_src]) == {"deleted": 0, "skipped": 2, "failed": 0}
+    assert await _captures([full, placed]) == [when, {}]
+
+    # Re-saving the same photos revives their assets: the new post gets the time, never a place.
+    async with AsyncSessionLocal() as db:
+        revived = [
+            await _saved_photo(db, w, 60 + index, first_item=uuid.uuid4()) for index in (0, 1, 3)
+        ]
+        await db.commit()
+        assert [asset.id for asset, _ in revived] == [full.id, placed.id, dated.id]
+        for asset, _source in revived:
+            await project_library_visual(
+                db, owner_id=w.owner, item_id=w.items[1], asset_id=asset.id
+            )
+            await db.commit()
+        assert await capture_of(db, await db.get(MediaAsset, placed.id)) is None
+        _clips, visuals = await _rows(db, w.items[1])
+    assert {row.library_asset_id: row.capture for row in visuals} == {
+        full.id: when,
+        placed.id: None,
+        dated.id: earlier,
+    }
+    assert await _captures([full, placed]) == [when, {}]
+    parts = story_order([], [pool_record(row) for row in visuals])
+    assert parts and all(part.place is None for part in parts), parts
