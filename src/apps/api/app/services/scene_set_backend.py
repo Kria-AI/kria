@@ -140,7 +140,8 @@ _PASSAGE_WORD_CHARS = 48
 @dataclass(frozen=True)
 class SceneTake:
     """The take as the scene set sees it. ``words`` are ``{text, start_s, end_s}`` the video plays,
-    on the speech clock (``clock``), ``occupied`` the windows of every card on that clock (a
+    on the speech clock (``clock``), with ``said_at_s``, the word's second on the recording (a
+    Talking edit only), ``occupied`` the windows of every card on that clock (a
     full-screen scene may overlap none, on top of the video or full screen). ``job_id`` is None
     before the thread's first video (KRI-1716): the words are then the clip's own understanding,
     on its own seconds, with nothing to place onto (and no ``clock``)."""
@@ -277,7 +278,12 @@ def load_take(
         words, take_s = voiceover_take(ed.job.assembly_plan or {}, ed.variant)
     else:
         on_take = tuple(
-            {"text": w["word"], "start_s": float(w["start_s"]), "end_s": float(w["end_s"])}
+            {
+                "text": w["word"],
+                "start_s": float(w["start_s"]),
+                "end_s": float(w["end_s"]),
+                "said_at_s": float(w["start_s"]),
+            }
             for w in validated_words(edit.get("overlay_transcript"), key="text") or []
         )
         words = on_speech.words(on_take)

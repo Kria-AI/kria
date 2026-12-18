@@ -336,7 +336,7 @@ async def check(
                     db, thread, dict(sets), card
                 )
             except HTTPException as exc:
-                if exc.status_code != 404:
+                if exc.status_code not in (404, 409):  # gone, or a clip and not a scene
                     raise
     await db.rollback()
     from app.services.scene_duration import requested_seconds  # noqa: PLC0415

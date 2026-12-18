@@ -4395,6 +4395,116 @@
    "app/kria/brief_checks.py",
    "I still can't do this, as I said earlier",
    "Bunu hâlâ yapamıyorum, daha önce söylediğim gibi"
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This clip is gone.",
+   "Bu klip artık yok."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Make the video first, then add a clip.",
+   "Önce videoyu yap, sonra klip ekle."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The video does not say these words.",
+   "Videoda bu sözler geçmiyor."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Another card is too close. Move it, then try again.",
+   "Başka bir kart çok yakın. Onu taşıyıp yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The edit has changed. Check the words and try again.",
+   "Video değişti. Sözleri kontrol edip yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "A clip for these words is already being made.",
+   "Bu sözler için zaten bir klip hazırlanıyor."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Your Visuals are full. Remove one, then try again.",
+   "Görsellerin dolu. Birini silip yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This take cannot be used.",
+   "Bu çekim kullanılamıyor."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The clip has changed since then.",
+   "Klip o zamandan beri değişti."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria is working on this edit. Try again in a moment.",
+   "Kria bu video üzerinde çalışıyor. Birazdan yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The clip does not fit in this edit.",
+   "Klip bu videoya yerleşmiyor."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The clip is made but could not be saved. Try again.",
+   "Klip hazır ama kaydedilemedi. Yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria cannot make clips right now. Try again later.",
+   "Kria şu anda klip hazırlayamıyor. Daha sonra yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Allow generated media to make clips.",
+   "Klip hazırlamak için oluşturulan medyaya izin ver."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The clip could not be made. Try another take.",
+   "Klip hazırlanamadı. Yeni bir çekim dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "You removed this take from Visuals.",
+   "Bu çekimi Görseller'den sildin."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This take is late. It may still arrive, or you can try another.",
+   "Bu çekim gecikti. Yine de gelebilir ya da yenisini deneyebilirsin."
+  ],
+  [
+   "app/kria/scene_change.py",
+   "This is a generated clip. Try another take instead.",
+   "Bu, oluşturulmuş bir klip. Bunun yerine yeni bir çekim dene."
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Added a clip",
+   "Klip eklendi"
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Brought back the earlier clip",
+   "Önceki klip geri geldi"
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Changed the clip",
+   "Klip değiştirildi"
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Took the clip out",
+   "Klip çıkarıldı"
   ]
  ],
  "retired": [

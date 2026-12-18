@@ -808,6 +808,12 @@ class Settings(BaseSettings):
     generated_scenes_enabled: bool = False
     generated_scenes_user_ids: list[str] = []
     generated_scenes_daily_limit: int = Field(default=20, ge=0, le=200)
+    # KRI-1817: a model-made clip over the creator's words (`services/cutaways.py`). Paid, so it
+    # also needs the fal budget, and her scene gate above. Per-account JSON list of ids, ["*"]
+    # admits every account. Off = the cutaway routes are 404; cards already in an edit still play
+    # and save. Apply: fly secret + restart api and worker.
+    generated_cutaways_enabled: bool = False
+    generated_cutaways_user_ids: list[str] = []
     # KRI-1714: generated pictures inside scenes, the paid part. Also needs every image gate above
     # (`generated_media_enabled("image")`) and the scene gate, and a creator who agreed to
     # pictures on the scene card. Each picture spends the `image` capability under the ledger
@@ -989,6 +995,12 @@ class Settings(BaseSettings):
         if not self.generated_scenes_enabled or user_id is None:
             return False
         allowed = {value.strip() for value in self.generated_scenes_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
+    def generated_cutaways_for(self, user_id: object) -> bool:
+        if not self.generated_cutaways_enabled or user_id is None:
+            return False
+        allowed = {value.strip() for value in self.generated_cutaways_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
     # Daily comparison of delayed Standard Usage Cost export with Nova's

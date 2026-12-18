@@ -76,7 +76,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.kria import scene_backend
-from app.kria.reply_language import reply_language_for, say, thread_reply_language
+from app.kria.reply_language import reply_language_for, say, say_in, thread_reply_language
 from app.kria.scene_backend import SceneChange
 from app.kria.scene_set import (
     MAKE_LEASE,
@@ -248,6 +248,26 @@ async def reused_scene_rows(db, owner_id, item_id, cards):
     return result
 
 
+async def _shows_a_take(db, owner_id, item_id, card) -> bool:
+    """A cutaway's video has no scene document to change (`services.cutaways`)."""
+    from sqlalchemy import select
+
+    from app.models import GeneratedMediaOperation as Op
+
+    return bool(
+        await db.scalar(
+            select(Op.id)
+            .where(
+                Op.user_id == owner_id,
+                Op.plan_item_id == item_id,
+                Op.capability == "video",
+                Op.output_path == card.get("src_gcs_path"),
+            )
+            .limit(1)
+        )
+    )
+
+
 async def editable_card_record(db, thread, sets, card_id):
     try:
         return _card_row(sets, card_id)
@@ -275,6 +295,16 @@ async def editable_card_record(db, thread, sets, card_id):
     item_id = thread.active_plan_item_id
     row = (await reused_scene_rows(db, thread.creator_id, item_id, cards)).get(card_id)
     if not row:
+        if cards and await _shows_a_take(db, thread.creator_id, item_id, cards[0]):
+            raise _refusal(
+                409,
+                "not_a_scene",
+                say_in(
+                    thread_reply_language(thread),
+                    en="This is a generated clip. Try another take instead.",
+                    tr="Bu, oluşturulmuş bir klip. Bunun yerine yeni bir çekim dene.",
+                ),
+            )
         raise HTTPException(404, "Scene not found")
     key = str(uuid.uuid5(CHANGE_NAMESPACE, f"use:{item_id}:{card_id}"))
     # A copy has independent change history and no permission to spend on extra pictures.

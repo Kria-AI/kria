@@ -1,0 +1,564 @@
+"""Generated clips over speech, through the real routes on real Postgres with a fake fal (KRI-1817).
+
+The failure list this file covers is docs/pipelines/generated-scenes.md, "Generated cutaways". Each
+test names its rows. The number of paid submits is asserted in every test that approves a take.
+"""
+
+from __future__ import annotations
+
+import threading
+import uuid
+
+import pytest
+
+from app.config import settings
+from app.database import sync_session
+from app.models import CreatorAgentTurn, Job, PlanItemAsset, User
+from app.services import cutaways
+from tests.fixtures.fake_fal import fake_clip
+from tests.kria import cutaway_chain
+from tests.kria import scene_set_chain as chain
+from tests.kria.cutaway_chain import QUOTE, WINDOW
+from tests.services.scene_harness import require_test_database
+
+require_test_database()
+
+
+@pytest.fixture(scope="module")
+def clip() -> bytes:
+    return fake_clip(duration_s=3)
+
+
+@pytest.fixture
+def world(monkeypatch, clip):  # noqa: ANN001, ANN201
+    built = cutaway_chain.start(monkeypatch)
+    yield built
+    cutaway_chain.finish(built)
+
+
+def _window(card: dict) -> tuple[float, float]:
+    return card["start_s"], card["end_s"]
+
+
+def test_c10_c26_a_clip_covers_the_words_as_the_cut_video_says_them(world):
+    offer = world.quote()
+    assert (offer["start_s"], offer["length_s"]) == pytest.approx((8.8, 2.0))
+    card = world.tap(offer)
+    assert card["pending"] and [t["state"] for t in card["takes"]] == ["making"]
+    assert "usd" not in str(card).lower() and "price" not in str(card).lower()
+
+    world.work()
+    card = world.ok(f"/{card['cutaway_id']}/poll")
+    take = card["takes"][0]
+    assert (card["pending"], card["needs_review"], take["state"]) == (False, False, "ready")
+    assert card["active_take_id"] == take["take_id"]
+    assert _window(card) == pytest.approx(WINDOW)
+    (operation,) = world.operations()
+    assert [c["src_gcs_path"] for c in world.cards()] == [operation.output_path]
+    assert operation.output_path != operation.original_path
+
+    (request,) = world.fake.submits
+    assert request["payload"]["duration"] == 2
+    assert QUOTE in request["payload"]["prompt"]
+    facts = operation.request_metadata["cutaway"]
+    assert facts["prompt_version"] == cutaways.PROMPT_VERSION
+    assert world.ledger() == [("settled", 0.28)]
+
+    saved = chain.save_plays(world.edit)
+    assert saved["destination"] == "device"
+    assert list(WINDOW) in saved["windows"]
+
+
+def test_c26_a_clip_covers_a_voiceover_and_leaves_her_voice_alone(world, monkeypatch):
+    cutaway_chain.make_it_a_voiceover(world, monkeypatch)
+    before = world.saved_recipe()
+    card = world.make()
+    assert _window(card) == pytest.approx((9.8, 11.8))  # no cut on a Voiceover edit
+    after = world.saved_recipe()
+    assert [9.8, 11.8] in world.full_screen(after)
+
+    def others(recipe):
+        return [t for t in recipe.tracks if t.id != "subtitled-fullscreen"], recipe.text_layers
+
+    assert others(after) == others(before)
+
+
+def test_c8_a_montage_has_no_words_to_cover(world):
+    world.set_variant(resolved_archetype="montage")
+    assert world.refused("/quote", {"quote": QUOTE}) == "not_editable"
+
+
+def test_c1_a_repeated_tap_finds_the_take_it_bought(world):
+    offer = world.quote()
+    first = world.tap(offer)
+    assert world.tap(offer) == first
+    world.work()
+    placed = world.tap(offer)
+    assert placed["active_take_id"] == first["takes"][0]["take_id"]
+    assert world.tap(offer) == placed
+    assert (len(world.fake.submits), world.drafts()) == (1, 1)
+
+
+def test_c1_two_taps_at_once_buy_one_take(world):
+    offer = world.quote()
+    together = threading.Barrier(2)
+    answers = []
+
+    def press():
+        together.wait()
+        with sync_session() as db:
+            answers.append(
+                cutaways.approve_take(
+                    db,
+                    world.edit.user_id,
+                    world.edit.item_id,
+                    digest=offer["digest"],
+                    quote=offer["quote"],
+                )
+            )
+
+    taps = [threading.Thread(target=press) for _ in range(2)]
+    for tap in taps:
+        tap.start()
+    for tap in taps:
+        tap.join()
+    assert len(answers) == 2
+    assert len({answer["takes"][0]["take_id"] for answer in answers}) == 1
+    assert len(world.fake.submits) == 1
+
+
+def test_c2_c4_another_take_is_one_take_however_often_it_is_tapped(world):
+    cutaway_id = world.make()["cutaway_id"]
+    offers = [world.ok("/quote", {"cutaway_id": cutaway_id}) for _ in range(2)]
+    for offer in offers:
+        card = world.ok(f"/{cutaway_id}/takes", {"digest": offer["digest"]})
+    assert [t["state"] for t in card["takes"]] == ["ready", "making"]
+    assert len(world.fake.submits) == 2
+    assert world.refused("/quote", {"cutaway_id": cutaway_id}) == "take_in_progress"
+    assert world.refused("/quote", {"quote": QUOTE}) == "take_in_progress"
+    assert world.refused(f"/{cutaway_id}/takes", {"digest": "0" * 64}) == "take_in_progress"
+    assert len(world.fake.submits) == 2
+
+
+@pytest.mark.parametrize("change", ["words", "card", "digest"])
+def test_c3_a_stale_approval_buys_nothing(world, change):
+    offer = world.quote()
+    digest = offer["digest"]
+    if change == "words":
+        chain.pin_cut(world.edit, [(0.0, 2.5), (3.0, 6.1), (7.1, chain.TAKE_S)])
+    elif change == "card":
+        world.edit_draft(
+            {
+                "op": "patch_overlay",
+                "overlay_index": world.card_index("card-fullscreen"),
+                "patch": {"start_s": 10.5, "end_s": 12.0},
+            }
+        )
+    else:
+        digest = "0" * 64
+    assert world.refused("", {"quote": QUOTE, "digest": digest}) == "quote_changed"
+    assert (world.fake.submits, world.operations()) == ([], [])
+
+
+def test_c5_c11_c15_undo_takes_the_clip_out_for_good_and_keeps_the_take(world):
+    card = world.make()
+    path = f"/{card['cutaway_id']}/changes/{card['undo_change_id']}/undo"
+    for _ in range(2):
+        undone = world.ok(path)
+        assert (undone["active_take_id"], undone["card_id"], undone["pending"]) == (
+            None,
+            None,
+            False,
+        )
+    world.ok(f"/{card['cutaway_id']}/poll")
+    assert (world.cards(), world.drafts(), len(world.visuals())) == ([], 2, 1)
+
+    back = world.ok(f"/{card['cutaway_id']}/takes/{card['takes'][0]['take_id']}/choose")
+    assert _window(back) == pytest.approx(WINDOW)
+    assert len(world.fake.submits) == 1
+    world.ok(f"/{card['cutaway_id']}/changes/{back['undo_change_id']}/undo")
+
+    again = world.make()
+    assert again["cutaway_id"] == card["cutaway_id"]
+    assert [t["state"] for t in again["takes"]] == ["ready", "ready"]
+    assert again["active_take_id"] == again["takes"][1]["take_id"]
+    assert len(world.fake.submits) == 2
+
+
+def test_c11_a_clip_the_creator_removed_in_the_editor_stays_out(world):
+    card = world.make()
+    world.edit_draft({"op": "remove_overlay", "overlay_index": world.card_index(card["card_id"])})
+    polled = world.ok(f"/{card['cutaway_id']}/poll")
+    assert (polled["active_take_id"], polled["undo_change_id"], world.cards()) == (None, None, [])
+
+
+def test_c6_a_failed_take_can_be_followed_by_a_new_one(world):
+    world.fake.fail_with = "content_policy_violation"
+    card = world.make()
+    take = card["takes"][0]
+    assert (take["state"], take["code"], take["can_choose"]) == ("failed", "clip_failed", False)
+    assert take["message"] and not card["pending"]
+    world.fake.fail_with = None
+    card = world.another(card["cutaway_id"])
+    assert [t["state"] for t in card["takes"]] == ["failed", "ready"]
+    assert card["active_take_id"] == card["takes"][1]["take_id"]
+    assert len(world.fake.submits) == 2
+
+
+@pytest.mark.parametrize(
+    ("quote", "code"),
+    [
+        ("I scored 40 goals", "quote_not_found"),
+        ("...", "quote_not_found"),
+        ("Our coach", "quote_not_found"),  # the cleanup cut removed these words
+        ("See you next week", "no_room"),  # a full-screen card is there
+    ],
+)
+def test_c7_c8_a_passage_that_cannot_be_covered_is_refused(world, quote, code):
+    assert world.refused("/quote", {"quote": quote}) == code
+    assert world.refused("", {"quote": quote, "digest": "0" * 64}) == code
+    assert (world.fake.submits, world.drafts()) == ([], 0)
+
+
+def test_c8_a_clip_stops_before_the_next_card_and_long_words_get_three_seconds(world):
+    offer = world.quote("Friday")  # 1.7 s before the full-screen card
+    assert offer["length_s"] < 2.0
+    assert offer["start_s"] + offer["length_s"] == pytest.approx(17.0)
+    index = world.card_index("card-fullscreen")
+    world.edit_draft({"op": "patch_overlay", "overlay_index": index, "patch": {"start_s": 16.5}})
+    assert world.refused("/quote", {"quote": "Friday"}) == "no_room"
+    long = world.quote("I scored 12 goals across the season")
+    assert long["length_s"] == 3.0
+    world.tap(long)
+    assert world.fake.submits[-1]["payload"]["duration"] == 3
+
+
+def test_c9_c17_a_take_with_no_room_left_waits_for_the_creator(world):
+    card = world.tap(world.quote())
+    index = world.card_index("card-fullscreen")
+    world.edit_draft(
+        {"op": "patch_overlay", "overlay_index": index, "patch": {"start_s": 9.0, "end_s": 10.5}}
+    )
+    world.work()
+    for _ in range(2):
+        card = world.ok(f"/{card['cutaway_id']}/poll")
+        take = card["takes"][0]
+        assert (take["state"], take["code"], take["can_choose"]) == ("ready", "no_room", True)
+        assert not card["pending"] and card["active_take_id"] is None
+    choose = f"/{card['cutaway_id']}/takes/{take['take_id']}/choose"
+    assert world.refused(choose) == "no_room"
+    world.edit_draft(
+        {"op": "patch_overlay", "overlay_index": index, "patch": {"start_s": 14.0, "end_s": 15.5}}
+    )
+    card = world.ok(choose)
+    assert _window(card) == pytest.approx(WINDOW)
+    assert card["takes"][0]["code"] is None
+    assert len(world.fake.submits) == 1
+
+
+def test_c12_polls_that_arrive_together_place_one_card(world):
+    card = world.tap(world.quote())
+    world.work()
+    together = threading.Barrier(3)
+    answers = []
+
+    def poll():
+        together.wait()
+        with sync_session() as db:
+            answers.append(
+                cutaways.poll_cutaway(
+                    db, world.edit.user_id, world.edit.item_id, uuid.UUID(card["cutaway_id"])
+                )
+            )
+
+    polls = [threading.Thread(target=poll) for _ in range(3)]
+    for thread in polls:
+        thread.start()
+    for thread in polls:
+        thread.join()
+    assert len({answer["card_id"] for answer in answers}) == 1 and len(answers) == 3
+    assert (world.drafts(), len(world.cards())) == (1, 1)
+
+
+def test_c13_a_chat_turn_holds_the_clip_until_it_ends(world, monkeypatch):
+    card = world.tap(world.quote())
+    world.work()
+    busy = True
+    monkeypatch.setattr("app.services.intent_review_fence.thread_busy", lambda *_a, **_k: busy)
+    waiting = world.ok(f"/{card['cutaway_id']}/poll")
+    assert waiting["pending"] and waiting["takes"][0]["state"] == "ready"
+    choose = f"/{card['cutaway_id']}/takes/{card['takes'][0]['take_id']}/choose"
+    assert world.refused(choose) == "busy"
+    assert world.drafts() == 0
+    busy = False
+    assert world.ok(f"/{card['cutaway_id']}/poll")["active_take_id"]
+
+
+def test_c14_c15_c16_takes_replace_each_other_and_undo_in_order(world):
+    first = world.make()
+    cutaway_id = first["cutaway_id"]
+    second = world.another(cutaway_id)
+    one, two = (take["take_id"] for take in second["takes"])
+    assert second["active_take_id"] == two
+    assert (second["card_id"], _window(second)) == (first["card_id"], _window(first))
+    undo = f"/{cutaway_id}/changes/{{}}/undo"
+    assert world.refused(undo.format(first["undo_change_id"])) == "change_not_current"
+
+    chosen = world.ok(f"/{cutaway_id}/takes/{one}/choose")
+    assert chosen["active_take_id"] == one and _window(chosen) == _window(first)
+    drafts = world.drafts()
+    assert world.ok(f"/{cutaway_id}/takes/{one}/choose") == chosen
+    assert world.drafts() == drafts
+
+    back = world.ok(undo.format(chosen["undo_change_id"]))
+    assert (back["active_take_id"], back["undo_change_id"]) == (two, second["undo_change_id"])
+    back = world.ok(undo.format(second["undo_change_id"]))
+    assert (back["active_take_id"], back["undo_change_id"]) == (one, first["undo_change_id"])
+    assert world.ok(undo.format(first["undo_change_id"]))["card_id"] is None
+    assert (len(world.fake.submits), len(world.visuals())) == (2, 2)
+    assert world.refused(undo.format(uuid.uuid4())) == "not_found"
+
+
+def test_c17_the_clip_is_flagged_when_its_words_change_and_nothing_is_made(world):
+    card = world.make()
+    cues = chain.cues(chain.cut_clock())
+    at = next(i for i, cue in enumerate(cues) if QUOTE in cue["text"])
+
+    def reworded(text):
+        world.set_variant(
+            caption_cues=[{**c, "text": text} if i == at else c for i, c in enumerate(cues)]
+        )
+        return world.listed()[0]["needs_review"]
+
+    assert not reworded("I scored 12 goals across the YEAR!")
+    assert reworded("I scored 14 goals across the season.")
+    accepted = world.ok(f"/{card['cutaway_id']}/takes/{card['active_take_id']}/choose")
+    assert not accepted["needs_review"]
+    assert (len(world.fake.submits), world.drafts()) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "keep",
+    [
+        [(0.0, 6.1), (7.1, 9.7), (11.0, chain.TAKE_S)],  # the words are gone
+        [(0.0, 2.5), (5.9, 6.1), (7.1, chain.TAKE_S)],  # they are said 3.4 s earlier
+    ],
+)
+def test_c17_the_clip_is_flagged_when_its_words_are_cut_or_move(world, keep):
+    world.make()
+    cards = world.cards()
+    chain.pin_cut(world.edit, keep)
+    card = world.listed()[0]
+    assert card["needs_review"] and card["active_take_id"]
+    assert world.cards() == cards
+    assert len(world.fake.submits) == 1
+
+
+@pytest.mark.parametrize("failure", ["visuals_full", "storage_failed"])
+def test_c18_a_paid_file_that_could_not_be_stored_is_kept(world, monkeypatch, failure):
+    from app.services import fal_video_jobs as jobs
+    from app.services.visual_pool_capacity import VisualsFull
+
+    real, calls = jobs.make_phone_copy, []
+
+    def broken(*args):
+        calls.append(args)
+        raise VisualsFull() if failure == "visuals_full" else OSError("bucket down")
+
+    monkeypatch.setattr(jobs, "make_phone_copy", broken)
+    card = world.make()
+    take = card["takes"][0]
+    assert (take["state"], take["code"], take["can_choose"]) == ("failed", failure, True)
+    monkeypatch.setattr(jobs, "make_phone_copy", real)
+    card = world.ok(f"/{card['cutaway_id']}/takes/{take['take_id']}/choose")
+    assert card["pending"] and card["takes"][0]["state"] == "making"
+    world.work()
+    assert world.ok(f"/{card['cutaway_id']}/poll")["active_take_id"] == take["take_id"]
+    assert len(world.fake.submits) == 1
+
+
+def test_c19_an_unknown_take_does_not_block_another(world):
+    world.fake.submit_behaviour = "drop_response"
+    card = world.tap(world.quote())
+    assert [(t["state"], t["code"]) for t in card["takes"]] == [("unknown", "outcome_unknown")]
+    assert not card["pending"]
+    world.fake.submit_behaviour = "accept"
+    card = world.another(card["cutaway_id"])
+    assert card["active_take_id"] == card["takes"][1]["take_id"]
+    assert len(world.fake.submits) == 2
+
+
+def test_c20_a_spending_limit_or_a_missing_consent_is_said_plainly(world, monkeypatch):
+    monkeypatch.setattr(settings, "ai_fal_monthly_budget_usd", 0.01)
+    card = world.tap(world.quote())
+    take = card["takes"][0]
+    assert (take["state"], take["code"]) == ("failed", "budget_unavailable")
+    with sync_session() as db:
+        db.get(User, world.edit.user_id).generated_media_consent_version = None
+        db.commit()
+    offer = world.ok("/quote", {"cutaway_id": card["cutaway_id"]})
+    answer = world.call("", {"quote": QUOTE, "digest": offer["digest"]})
+    assert answer.status_code == 403
+    assert answer.json()["detail"]["code"] == "generated_media_consent_required"
+    assert world.fake.requests == []
+
+
+def test_c21_another_creator_finds_nothing(world, monkeypatch):
+    card = world.make()
+    stranger = cutaway_chain.start(monkeypatch)
+    monkeypatch.setattr(settings, "generated_cutaways_user_ids", ["*"])
+    monkeypatch.setattr(settings, "generated_scenes_user_ids", ["*"])
+    cutaway_id, take_id = card["cutaway_id"], card["takes"][0]["take_id"]
+    paths = [
+        ("GET", "", None),
+        ("POST", "/quote", {"quote": QUOTE}),
+        ("POST", "/quote", {"cutaway_id": cutaway_id}),
+        ("POST", "", {"quote": QUOTE, "digest": "0" * 64}),
+        ("POST", f"/{cutaway_id}/takes", {"digest": "0" * 64}),
+        ("POST", f"/{cutaway_id}/poll", None),
+        ("POST", f"/{cutaway_id}/takes/{take_id}/choose", None),
+        ("POST", f"/{cutaway_id}/changes/{card['undo_change_id']}/undo", None),
+    ]
+    for method, path, body in paths:
+        answer = world.call(path, body, method, user_id=stranger.edit.user_id)
+        assert answer.status_code == 404, (path, answer.text)
+    for method, path, body in paths[4:]:  # her own edit, with the other creator's ids
+        assert stranger.refused(path, body, method) == "not_found"
+    assert stranger.fake.submits == []
+
+
+@pytest.mark.parametrize(
+    "switch",
+    ["generated_cutaways_enabled", "generated_cutaways_user_ids", "generated_scenes_enabled"],
+)
+def test_c22_a_switch_turns_every_route_off(world, monkeypatch, switch):
+    card = world.make()
+    monkeypatch.setattr(settings, switch, [] if switch.endswith("ids") else False)
+    for method, path in (("GET", ""), ("POST", f"/{card['cutaway_id']}/poll")):
+        assert world.call(path, None, method).status_code == 404
+    assert world.call("/quote", {"quote": QUOTE}).status_code == 404
+
+
+def test_c22_a_saved_clip_plays_with_cutaways_off(world, monkeypatch):
+    world.make()
+    monkeypatch.setattr(settings, "generated_cutaways_enabled", False)
+    assert list(WINDOW) in chain.save_plays(world.edit)["windows"]
+
+
+async def test_c23_a_scene_route_does_not_change_a_clip(world):
+    from fastapi import HTTPException
+
+    import app.routes.scene_sets as routes
+
+    card = world.make()
+    for handler, args in (
+        (routes.scene_card_source, (card["card_id"],)),
+        (routes.scene_words, (card["card_id"],)),
+    ):
+        with pytest.raises(HTTPException) as refusal:
+            await chain.call(world.edit, handler, *args)
+        assert (refusal.value.status_code, refusal.value.detail["code"]) == (409, "not_a_scene")
+    with pytest.raises(HTTPException) as refusal:
+        await chain.call(world.edit, routes.scene_words, "no-such-card")
+    assert refusal.value.status_code == 404
+
+
+def test_c24_chat_is_not_offered_a_take_as_a_scene(world):
+    from app.services.generated_overlay_pool import load_pool_sync
+
+    world.make()
+    (asset,) = world.visuals()
+    assert (asset.analysis["source"], asset.analysis["cutaway"]) == ("generated_scene", True)
+    with sync_session() as db:
+        item, owner = world.edit.item_id, world.edit.user_id
+        assert load_pool_sync(db, item, owner) == []
+        assert [r["id"] for r in load_pool_sync(db, item, owner, ids=(asset.id,))] == [
+            str(asset.id)
+        ]
+
+
+async def test_c24_the_planner_lists_the_creators_visuals_without_a_take(world, monkeypatch):
+    from app.database import AsyncSessionLocal
+    from app.kria import planner
+    from app.models import CreationThreadEvent, PlanItem
+    from app.services.turn_checkpoint import turn_run_id
+
+    world.make()
+    thread_id, item_id, owner_id = world.edit.thread_id, world.edit.item_id, world.edit.user_id
+    with sync_session() as db:
+        shared = {"user_id": owner_id, "plan_item_id": item_id, "status": "ready"}
+        for kind, analysis in (("image", {}), ("video", {"source": "generated_scene"})):
+            path = f"users/{owner_id}/{uuid.uuid4()}"
+            db.add(PlanItemAsset(**shared, kind=kind, gcs_path=path, analysis=analysis))
+        event = CreationThreadEvent(
+            thread_id=thread_id,
+            sequence=900,
+            revision=900,
+            role="user",
+            event_type="user_message",
+            content="Add a picture",
+            payload={"client_features": ["visualLibraryEditing"], "client_protocol": 99},
+        )
+        db.add(event)
+        db.flush()
+        turn = CreatorAgentTurn(
+            thread_id=thread_id,
+            source_event_id=event.id,
+            client_event_id=str(uuid.uuid4()),
+            request_digest="0",
+            status="completed",
+        )
+        db.add(turn)
+        db.commit()
+        turn_id = turn.id
+    snapshot: dict = {}
+    token = turn_run_id.set(turn_id)
+    try:
+        async with AsyncSessionLocal() as db:
+            job = await db.get(Job, world.edit.job_id)
+            item = await db.get(PlanItem, item_id)
+            variant = job.assembly_plan["variants"][0]
+            await planner._attach_visual_variations(
+                db, snapshot=snapshot, job=job, variant=variant, item=item
+            )
+    finally:
+        turn_run_id.reset(token)
+    assert "scene" in [row["kind"] for row in snapshot["visual_library"]]
+    take = world.ok("", method="GET")["cutaways"][0]["takes"][0]
+    assert take["asset_id"] not in [row["id"] for row in snapshot["visual_library"]]
+
+
+def test_c25_the_older_operation_routes_have_no_take(world):
+    world.make()
+    (operation,) = world.operations()
+    base = f"/plan-items/{world.edit.item_id}/generated-media"
+    for method, path in (
+        ("GET", f"{base}/{operation.id}"),
+        ("POST", f"{base}/{operation.id}/retry-storage"),
+        ("POST", f"{base}/{operation.id}/accept"),
+    ):
+        answer = world.http(method, path, json={} if path.endswith("accept") else None)
+        assert answer.status_code == 404, (path, answer.text)
+
+
+def test_a_take_removed_from_visuals_cannot_be_chosen(world):
+    card = world.make()
+    world.ok(f"/{card['cutaway_id']}/changes/{card['undo_change_id']}/undo")
+    with sync_session() as db:
+        db.delete(db.get(PlanItemAsset, uuid.UUID(card["takes"][0]["asset_id"])))
+        db.commit()
+    take = world.listed()[0]["takes"][0]
+    assert (take["state"], take["code"], take["can_choose"]) == ("failed", "take_removed", False)
+    choose = f"/{card['cutaway_id']}/takes/{take['take_id']}/choose"
+    assert world.refused(choose) == "take_unavailable"
+
+
+def test_refusals_speak_the_chats_language(world):
+    from tests.kria.scene_change_chain import set_language
+
+    set_language(world.edit, "tr")
+    answer = world.call("/quote", {"quote": "no such words"})
+    assert answer.json()["detail"] == {
+        "code": "quote_not_found",
+        "message": "Videoda bu sözler geçmiyor.",
+    }

@@ -1010,3 +1010,149 @@ second on screen) after each scene, the export's audio against the take spliced 
 just inside each scene edge, and every caption's start against its word plus the scenes before
 it. `tests/routes/test_scene_segment_commit.py` and `tests/pipeline/test_phone_scene_segments.py`
 cover the failure list through the op, the Save and the compiler.
+
+## Generated cutaways (KRI-1817, KRI-1822)
+
+A cutaway is a short model-made video shown full screen over words the creator says, while her
+voice keeps running. It works on Talking and Voiceover edits. fal makes the video
+(`docs/pipelines/generated-media-fal.md`), the draft holds the card, and the phone renders it.
+Code: `app/services/cutaways.py` and `app/routes/cutaways.py`.
+
+It is off by default. An account needs `GENERATED_CUTAWAYS_ENABLED`, its id (or `"*"`) in
+`GENERATED_CUTAWAYS_USER_IDS`, and generated scenes. With a switch off, every route here is 404.
+Cards already in an edit still play, save and undo.
+
+### Data
+
+A **take** is one `GeneratedMediaOperation` with capability `video`. It never changes what it
+shows. Its video is a ready Visual with `analysis.source = "generated_scene"` and
+`analysis.cutaway = true`. A **cutaway** is all the takes made for one passage of one edit. There is
+no cutaway table: `request_metadata.cutaway` on each take holds the cutaway's id, the quoted words
+and the moves in the draft. The active take is read from the draft, so an editor Undo or Save can
+never disagree with it.
+
+### Wire contract (frozen for the chat and iPhone work)
+
+All routes need the iPhone app and start with `/plan-items/{item_id}/cutaways`. The server writes
+the prompt, the model and its settings. No response holds a price.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET` (the base path) | | `{"cutaways": [Cutaway]}`, oldest first. Changes nothing. |
+| `POST /quote` | `{"quote": "..."}` or `{"cutaway_id": "..."}` | `Quote`. Pays for nothing. |
+| `POST` (the base path) | `{"quote": "...", "digest": "..."}` | `Cutaway`. "Make clip". |
+| `POST /{cutaway_id}/takes` | `{"digest": "..."}` | `Cutaway`. "Try another take". |
+| `POST /{cutaway_id}/poll` | | `Cutaway`. Places a finished take. Send it every 3 s while `pending`. |
+| `POST /{cutaway_id}/takes/{take_id}/choose` | | `Cutaway`. Shows this take. Never pays. |
+| `POST /{cutaway_id}/changes/{change_id}/undo` | | `Cutaway`. Takes back the newest change. |
+
+```json
+{
+  "cutaway_id": "6f0c...", "quote": "I scored 12 goals", "digest": "9b1e...",
+  "start_s": 9.8, "length_s": 2.0
+}
+```
+
+```json
+{
+  "cutaway": true, "cutaway_id": "6f0c...", "quote": "I scored 12 goals",
+  "pending": false, "needs_review": false,
+  "active_take_id": "77aa...", "card_id": "c41d...", "start_s": 9.8, "end_s": 11.8,
+  "undo_change_id": "0d2b...",
+  "takes": [
+    {"take_id": "77aa...", "state": "ready", "can_choose": true, "asset_id": "51fe...",
+     "code": null, "message": null, "created_at": "2026-12-19T01:02:03Z"}
+  ]
+}
+```
+
+- **Digest.** It names one approval: these words at this time in the edit, this prompt, model and
+  price, after the newest take so far. Sending it again finds the same take and pays nothing. A take needs
+  a new quote, so "Try another take" is `POST /quote` with the `cutaway_id`, then `POST .../takes`.
+- **Quote.** The words must be said one after another. The first place that says them is used. The
+  clip starts with the first word and runs for as long as the words take, at least 2 s and at most
+  3 s. It stops before the next card, and is refused when less than 1.5 s is left. Words longer
+  than 3 s get their first 3 s covered. `start_s`, `length_s` and `end_s` are seconds of the video.
+- **After a relaunch** the app needs no digest: `GET` lists the cutaways and `poll` goes on.
+- **Finished take.** The first poll after a take is ready puts it in the draft, once. If she took
+  the card out, no poll brings it back. A later take replaces the earlier one in the same card.
+- **`pending`** means "poll again": a take is being made, or a chat turn holds the draft.
+- **`active_take_id`, `card_id`, `start_s`, `end_s`** are null when no card shows the cutaway.
+- **`can_choose`** is true when `choose` would work. On a take whose video could not be stored it
+  stores the paid file again.
+- **`needs_review`** means "Check this clip". Since the take was put there, the words were cut, the
+  captions over them were reworded, or the card no longer covers the first word. Nothing is made or
+  moved. Choosing a take accepts the edit as it is and clears it.
+- **Undo** takes back the newest change. It brings the earlier take back with its length, or takes
+  the first card out. Both takes stay in Visuals. Undoing the same change twice changes nothing.
+
+Take states:
+
+| `state` | `code` | Meaning |
+| --- | --- | --- |
+| `making` | | fal or our storage is working. |
+| `ready` | | The take is in Visuals. |
+| `ready` | `no_room`, `quote_not_found`, `placement_refused` | It is paid for and in Visuals, but could not be put in the edit. `choose` tries again. |
+| `failed` | `visuals_full`, `storage_failed` | The paid file waits for `choose`, for a day. |
+| `failed` | `budget_unavailable` | The spending limit refused it. Nothing was paid. |
+| `failed` | `consent_required` | She withdrew consent while it was made. |
+| `failed` | `clip_failed` | No usable video came back. |
+| `failed` | `take_removed` | She deleted it from Visuals. |
+| `unknown` | `outcome_unknown` | We lost contact with fal. It may still finish. She can make another take. |
+
+Refusals are `{"detail": {"code": "...", "message": "..."}}` with a sentence in the chat's language:
+
+| Status | `code` | When |
+| --- | --- | --- |
+| 403 | `generated_media_consent_required` | She has not accepted the notice. |
+| 404 | `not_found` | No such edit, cutaway, take or change of hers. |
+| 409 | `not_editable` | There is no Talking or Voiceover edit to place on. |
+| 409 | `quote_not_found` | The video does not say these words, or a cut removed them. |
+| 409 | `no_room` | Less than 1.5 s is free. |
+| 409 | `quote_changed` | The digest is stale. Quote again. |
+| 409 | `take_in_progress` | A take of this cutaway is being made. |
+| 409 | `visuals_full` | Visuals hold no more. |
+| 409 | `take_unavailable` | This take cannot be chosen. |
+| 409 | `change_not_current` | This is not the newest change the edit shows. |
+| 409 | `busy` | A chat turn holds the draft. Try again. |
+| 409 | `placement_refused` | The editor refused the card. |
+
+The scene routes (`/creation-threads/{id}/scene-cards/{card_id}/...`) answer 409 `not_a_scene` for
+a cutaway's card. Operation routes from before cutaways never return a take, because older apps
+cannot read its capability or states.
+
+A creator never needs to cancel: a take stops being `making` within about 12 minutes, and the clip
+can be undone. So there is no cancel route.
+
+### Failure list (written before the code)
+
+Tests: `tests/services/test_cutaways_postgres.py`. "Submits" counts paid requests to fal.
+
+| # | What goes wrong | What must happen | Submits |
+| --- | --- | --- | --- |
+| C1 | Make clip is tapped twice, or its answer is lost | One take | 1 |
+| C2 | "Try another take" is tapped twice from two quotes | One new take | 2 |
+| C3 | The edit changed after the quote | 409 `quote_changed` | 0 |
+| C4 | Another take while one is being made | 409 `take_in_progress`, at quote and at approval | 1 |
+| C5 | Make, undo, then approve a new quote for the same words | A new take of the same cutaway | 2 |
+| C6 | Make fails, then approve a new quote | A new take | 2 |
+| C7 | The words are not said, or only inside a removed pause | 409 `quote_not_found` | 0 |
+| C8 | Less than 1.5 s before the next card, or a card is there already | 409 `no_room`, the edit still plays | 0 |
+| C9 | A card was placed there while the take was made | The take is ready with `no_room`; `choose` works after the card moves | 1 |
+| C10 | The words moved on the video (a pause cut before them) | The card starts at the first word on the video | 1 |
+| C11 | She takes the card out, then a poll arrives | It stays out | 1 |
+| C12 | Two polls arrive together | One card, one draft revision | 1 |
+| C13 | A chat turn holds the draft | `pending`; the next poll places it | 1 |
+| C14 | Choose the earlier take | The card shows it, in the same window | 2 |
+| C15 | Undo, twice | One draft revision; both takes stay in Visuals | 1 or 2 |
+| C16 | Undo a change that is not the newest | 409 `change_not_current` | 2 |
+| C17 | A quoted word is cut or its caption reworded | `needs_review`; another word's caption is not | 1 |
+| C18 | Visuals are full when the file arrives | `visuals_full`; `choose` stores it after she makes room | 1 |
+| C19 | fal's outcome is unknown | `unknown`; another take can be made | 2 |
+| C20 | Budget or consent refuses | A plain reason | 0 |
+| C21 | Another creator's edit, cutaway or take | 404 | 0 |
+| C22 | A switch is off | 404 on every route; a Save still pins and plays the card | 0 |
+| C23 | A scene route is called for a cutaway's card | 409 `not_a_scene` | 0 |
+| C24 | The chat planner lists Visuals | No take is offered as a scene | 0 |
+| C25 | An older app reads operations | It never sees a take | 0 |
+| C26 | A Save after placement | The phone plays the 1080x1920 copy, silent, over the words | 1 |

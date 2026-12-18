@@ -527,12 +527,16 @@ def inspect_full_screen_video(path: Path) -> SceneVideo:
     )
 
 
-def scene_analysis(video: SceneVideo, *, prompt: str, title: str) -> dict[str, Any]:
+def scene_analysis(
+    video: SceneVideo, *, prompt: str, title: str, cutaway: bool = False
+) -> dict[str, Any]:
     """The pool row's analysis. A scene never goes through pool analysis: what it shows is
-    what its document says, so it is ready the moment it is stored."""
+    what its document says, so it is ready the moment it is stored. ``cutaway`` marks a video a
+    model made, which has no document (`is_cutaway`)."""
     description = _one_line(title, 120) or _one_line(prompt, 120)
     return {
         "source": GENERATED_SCENE_SOURCE,
+        **({"cutaway": True} if cutaway else {}),
         "width": CANVAS_W,
         "height": CANVAS_H,
         "display_width": CANVAS_W,
@@ -599,6 +603,7 @@ def add_scene_visual(
     *,
     prompt: str,
     title: str,
+    cutaway: bool = False,
 ) -> None:
     """Add the stored video's ready Visuals row. The caller moves the operation and commits."""
     asset = PlanItemAsset(
@@ -616,7 +621,7 @@ def add_scene_visual(
         duration_s=video.duration_s,
         source_filename="scene.mp4",
         content_hash=video.sha256,
-        analysis=scene_analysis(video, prompt=prompt, title=title),
+        analysis=scene_analysis(video, prompt=prompt, title=title, cutaway=cutaway),
         user_context=title or None,
     )
     db.add(asset)

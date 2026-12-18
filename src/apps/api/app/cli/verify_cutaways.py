@@ -15,6 +15,9 @@ the environment and a database named like ``nova_live_test``, and it never runs 
 second run resumes the first take instead of paying again; ``--take`` names another one. What was
 paid is remembered only in that database, so do not drop it between runs.
 
+The last ten place a clip on an edit through the creator's routes (KRI-1817). They use the test
+suite's edits, so they need the development dependencies. ``scene-regress`` runs on trunk too.
+
 ``image-regress`` uses only code that exists on trunk: copy this file into a trunk worktree, run
 it there too, then compare the two with ``--compare trunk/image-regress.json
 head/image-regress.json``.
@@ -24,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import io
 import json
 import os
@@ -46,6 +50,7 @@ from urllib.parse import urlparse
 LIVE_BUDGET_USD = 10.0
 DATABASE_LOCK = 2026121801
 RUN_PREFIX = "verify-cutaways:"
+FONT = str(Path(__file__).resolve().parents[2] / "assets" / "fonts" / "Inter-Regular.ttf")
 MODEL = "alibaba/happy-wan/prime/text-to-video"
 # Request 09 of "fal model routing and 11 tested prompts v1", word for word.
 BOOT = {
@@ -324,7 +329,7 @@ class Run:
     def _receipt(self) -> None:
         from PIL import Image, ImageDraw, ImageFont
 
-        font = ImageFont.load_default(size=20)
+        font = ImageFont.truetype(FONT, 20)
         lines = [("PASS " if self.passed else "FAIL ") + self.slug, ""]
         for c in self.checks:
             mark = "ok  " if c["passed"] else "BAD "
@@ -688,7 +693,7 @@ def cross_account(run: Run, _args: argparse.Namespace) -> None:
     stranger.db.close()
     run.evidence["answers"] = {who: [a.status_code, a.text[:200]] for who, a in answers.items()}
     run.evidence["admin"] = admin.json()
-    run.check("the owner reads it", answers.pop("owner").status_code == 200)
+    # Apps from before cutaways use this route and cannot read a take, so it has none for anyone.
     for who, answer in answers.items():
         run.check(f"{who}: 404", answer.status_code == 404, answer.status_code)
         run.check(f"{who}: no link or bytes", "http" not in answer.text, answer.text)
@@ -735,6 +740,320 @@ def _only_operation(run: Run) -> Any:
     )
 
 
+# ── Placement on a real draft (KRI-1817) ──────────────────────────────────────
+
+
+@contextlib.contextmanager
+def _cutaway_edit(run: Run) -> Any:
+    """A finished Talking edit with a pause cut, a fake fal and the real creator routes."""
+    import pytest
+
+    from tests.kria import cutaway_chain
+
+    with pytest.MonkeyPatch.context() as patch:
+        world = cutaway_chain.start(patch)
+        world.patch = patch
+        try:
+            yield world
+            run.evidence["edit"] = _edit_state(world.edit)
+            run.evidence["fal_submits"] = len(world.fake.submits)
+            run.evidence["ledger_rows"] = world.ledger()
+        finally:
+            cutaway_chain.finish(world)
+
+
+def _forget_async_connections() -> None:
+    """They belong to the event loop of an earlier request."""
+    from app.database import engine
+
+    engine.sync_engine.dispose(close=False)
+
+
+def _edit_state(edit: Any) -> dict[str, Any]:
+    from app.database import sync_session
+    from app.services import scene_placement
+    from app.services.scene_set_backend import load_take
+
+    with sync_session() as db:
+        ed = scene_placement.editable(db, edit.user_id, edit.item_id, lock=False)
+        shown = scene_placement.projected(db, ed).projected
+        take = load_take(db, edit.user_id, edit.item_id)
+        said = [
+            (w["text"], *map(take.clock.to_video, (w["start_s"], w["end_s"]))) for w in take.words
+        ]
+    return {
+        "length_s": take.take_s,
+        "words": [[text, round(a, 3), round(b, 3)] for text, a, b in said],
+        "captions": [
+            [c["text"], c["start_s"], c["end_s"]] for c in shown.get("caption_cues") or []
+        ],
+        "cards": [
+            [c["display_mode"], c["start_s"], c["end_s"], c["src_gcs_path"].rsplit("/", 2)[-2:]]
+            for c in shown.get("media_overlays") or []
+        ],
+    }
+
+
+def _draw_edit(run: Run, edit: Any, title: str) -> None:
+    """The edit's words, captions and cards against the video's seconds."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    state = _edit_state(edit)
+    font = ImageFont.truetype(FONT, 13)
+    scale, left = 92, 80
+    sheet = Image.new("RGB", (left + int(state["length_s"] * scale) + 20, 190), "white")
+    draw = ImageDraw.Draw(sheet)
+    draw.text((8, 6), title, fill="#111", font=font)
+
+    def row(y: int, name: str, bars: list[tuple[str, float, float, str]]) -> None:
+        draw.text((8, y + 6), name, fill="#555", font=font)
+        for text, start, end, color in bars:
+            box = (left + start * scale, y, left + end * scale - 1, y + 28)
+            draw.rectangle(box, fill=color, outline="#999")
+            fits = max(1, int((end - start) * scale / 7))
+            draw.text((box[0] + 3, y + 6), text[:fits], fill="#111", font=font)
+
+    row(34, "words", [(t, a, b, "#eef2f5") for t, a, b in state["words"]])
+    row(74, "captions", [(t, a, b, "#fff4cc") for t, a, b in state["captions"]])
+    colors = {"fullscreen": "#bfe3a8", "pip": "#d7d0f0"}
+    row(114, "cards", [(m, a, b, colors.get(m, "#ddd")) for m, a, b, _ in state["cards"]])
+    for second in range(int(state["length_s"]) + 1):
+        draw.text((left + second * scale, 156), f"{second}s", fill="#777", font=font)
+    run.frames.append(sheet)
+
+
+def _add_take_frames(run: Run, world: Any) -> None:
+    from app import storage
+
+    for number, take in enumerate(world.operations()):
+        if take.output_path:
+            local = run.out / f"{run.slug}-take-{number + 1}.mp4"
+            storage.download_generation_to_file(
+                take.output_path, str(local), generation=take.output_generation
+            )
+            run.add_frames(local, count=2)
+
+
+def _finish(run: Run, world: Any, title: str) -> None:
+    _draw_edit(run, world.edit, title)
+    _add_take_frames(run, world)
+
+
+def scene_regress(run: Run, _args: argparse.Namespace) -> None:
+    """One generated scene, made and placed. Trunk has all of this code: run it there too."""
+    import asyncio
+
+    import pytest
+
+    from app.config import settings
+    from app.database import engine
+    from app.kria import scene_backend, scene_set
+    from app.services.client_protocol import clear_request_context
+    from app.services.scene_set_open import open_server_set
+    from tests.kria import scene_set_chain as chain
+
+    async def make(edit: Any) -> Any:
+        chain.video_made(edit)
+        open_server_set(edit.thread_id)
+        set_id = scene_set.server_set_id(edit.thread_id, chain.GENERATION)
+        ideas = (await chain.open_set(edit, set_id)).scenes
+        scene_id = ideas[2].id
+        await chain.pick(edit, set_id, picks=[(uuid.UUID(scene_id), None)])
+        await chain.make(edit, set_id, scene_id)
+        chain.render_pending(edit)
+        started = time.monotonic()
+        view = await chain.make(edit, set_id, scene_id)
+        run.timings["ready_to_draft"] = round(time.monotonic() - started, 4)
+        await engine.dispose()
+        return next(s for s in view.scenes if s.id == scene_id)
+
+    _forget_async_connections()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(settings, "ai_cost_control_enabled", False)
+        edit = chain.seed(patch)
+        scene = asyncio.run(make(edit))
+        cards = chain.scene_cards(edit)
+        run.check("the scene is ready and placed", bool(scene.placement_id), scene.state)
+        windows = [[c["start_s"], c["end_s"]] for c in cards]
+        run.check("one card over its words", windows == [[9.8, 12.8]], windows)
+        run.evidence["edit"] = _edit_state(edit)
+        run.evidence["saved"] = chain.save_plays(edit)
+        run.check("a Save plays it", [9.8, 12.8] in run.evidence["saved"]["windows"])
+        _draw_edit(run, edit, "a generated scene")
+    scene_backend.register_backend(None)
+    clear_request_context()
+
+
+def talking_en(run: Run, _args: argparse.Namespace) -> None:
+    with _cutaway_edit(run) as world:
+        offer = world.quote()
+        run.evidence["quote"] = offer
+        card = world.tap(offer)
+        world.work()
+        started = time.monotonic()
+        card = world.ok(f"/{card['cutaway_id']}/poll")
+        run.timings["ready_to_draft"] = round(time.monotonic() - started, 4)
+        run.evidence["cutaway"] = card
+        words = {text: (a, b) for text, a, b in _edit_state(world.edit)["words"]}
+        run.check(
+            "the card starts with the quoted words",
+            card["start_s"] == words["I"][0],
+            card["start_s"],
+        )
+        run.check("it covers them to the end", card["end_s"] >= words["goals"][1], card["end_s"])
+        run.check("one second was cut before them", card["start_s"] == 8.8, card["start_s"])
+        run.check("fal saw one submit", len(world.fake.submits) == 1)
+        recipe = world.saved_recipe()
+        windows = world.full_screen(recipe)
+        run.check("a Save plays it", [card["start_s"], card["end_s"]] in windows, windows)
+        _finish(run, world, "English Talking edit, one second cut at 6.1 s")
+
+
+def voiceover_tr(run: Run, _args: argparse.Namespace) -> None:
+    with _cutaway_edit(run) as world:
+        from tests.kria import cutaway_chain, scene_change_chain
+
+        cutaway_chain.make_it_a_voiceover(world, world.patch, cutaway_chain.TURKISH)
+        scene_change_chain.set_language(world.edit, "tr")
+        before = world.saved_recipe()
+        card = world.make(cutaway_chain.TURKISH_QUOTE)
+        run.evidence["cutaway"] = card
+        after = world.saved_recipe()
+        windows = world.full_screen(after)
+        run.check("a Save plays it", [card["start_s"], card["end_s"]] in windows, windows)
+        run.check(
+            "the captions are unchanged",
+            bool(after.text_layers) and after.text_layers == before.text_layers,
+            len(after.text_layers),
+        )
+        voice = [[t for t in r.tracks if t.id != "subtitled-fullscreen"] for r in (before, after)]
+        run.check("every other track is unchanged", voice[0] == voice[1])
+        refusal = world.call("/quote", {"quote": "böyle bir söz yok"}).json()["detail"]
+        run.check("a refusal is in Turkish", "geçmiyor" in refusal["message"], refusal)
+        _finish(run, world, "Turkish Voiceover edit")
+
+
+def stale_digest(run: Run, _args: argparse.Namespace) -> None:
+    with _cutaway_edit(run) as world:
+        from tests.kria import scene_set_chain as chain
+
+        offer = world.quote()
+        chain.pin_cut(world.edit, [(0.0, 2.5), (3.0, 6.1), (7.1, chain.TAKE_S)])
+        code = world.refused("", {"quote": offer["quote"], "digest": offer["digest"]})
+        run.check("a stale approval is refused", code == "quote_changed", code)
+        run.check("fal was never contacted", not world.fake.requests, len(world.fake.requests))
+        run.check("no take was recorded", not world.operations())
+        _finish(run, world, "the edit was cut again after the quote")
+
+
+def alt_take(run: Run, _args: argparse.Namespace) -> None:
+    with _cutaway_edit(run) as world:
+        first = world.make()
+        second = world.another(first["cutaway_id"])
+        run.evidence["cutaway"] = second
+        one, two = second["takes"]
+        run.check("the second take shows", second["active_take_id"] == two["take_id"])
+        run.check("the first can be chosen", one["can_choose"], one["state"])
+        run.check("it is the same card", second["card_id"] == first["card_id"])
+        run.check("fal saw two submits", len(world.fake.submits) == 2, len(world.fake.submits))
+        _finish(run, world, "after another take")
+
+
+def restore_take(run: Run, _args: argparse.Namespace) -> None:
+    with _cutaway_edit(run) as world:
+        first = world.make()
+        second = world.another(first["cutaway_id"])
+        one = second["takes"][0]["take_id"]
+        asked = len(world.fake.requests)
+        card = world.ok(f"/{first['cutaway_id']}/takes/{one}/choose")
+        run.evidence["cutaway"] = card
+        run.check("the first take shows again", card["active_take_id"] == one)
+        same = [card["start_s"], card["end_s"]] == [first["start_s"], first["end_s"]]
+        run.check("in the same window", same, [card["start_s"], card["end_s"]])
+        run.check("fal was not contacted", len(world.fake.requests) == asked)
+        _finish(run, world, "after choosing the first take")
+
+
+def undo(run: Run, _args: argparse.Namespace) -> None:
+    with _cutaway_edit(run) as world:
+        second = world.another(world.make()["cutaway_id"])
+        card, steps = second, 0
+        while card["undo_change_id"]:
+            path = f"/{card['cutaway_id']}/changes/{card['undo_change_id']}/undo"
+            card, steps = world.ok(path), steps + 1
+        run.evidence["cutaway"] = card
+        run.check("two undos empty the edit", steps == 2 and not world.cards(), steps)
+        run.check("both takes stay in Visuals", len(world.visuals()) == 2, len(world.visuals()))
+        polled = world.ok(f"/{card['cutaway_id']}/poll")
+        run.check("a poll does not bring it back", polled["card_id"] is None)
+        _finish(run, world, "after undoing both changes")
+
+
+def needs_review(run: Run, _args: argparse.Namespace) -> None:
+    with _cutaway_edit(run) as world:
+        from tests.kria import scene_set_chain as chain
+
+        world.make()
+        cues = chain.cues(chain.cut_clock())
+        for cue in cues:
+            cue["text"] = cue["text"].replace("12 goals", "14 goals")
+        world.set_variant(caption_cues=cues)
+        card = world.listed()[0]
+        run.evidence["cutaway"] = card
+        run.check("the cutaway needs review", card["needs_review"])
+        run.check("the card is still there", len(world.cards()) == 1)
+        run.check("fal saw one submit", len(world.fake.submits) == 1, len(world.fake.submits))
+        _finish(run, world, 'the caption now says "14 goals"')
+
+
+def no_room(run: Run, _args: argparse.Namespace) -> None:
+    with _cutaway_edit(run) as world:
+        before = _edit_state(world.edit)
+        answer = world.call("/quote", {"quote": "See you next week"})
+        run.evidence["refusal"] = answer.json()["detail"]
+        run.check("it is refused", answer.status_code == 409, run.evidence["refusal"])
+        run.check("the edit is unchanged", _edit_state(world.edit) == before)
+        run.check("the edit still plays", [17.0, 18.5] in world.full_screen(world.saved_recipe()))
+        run.check("fal was never contacted", not world.fake.requests)
+        _finish(run, world, '"See you next week" is under a full-screen card')
+
+
+def not_a_scene(run: Run, _args: argparse.Namespace) -> None:
+    import asyncio
+
+    from fastapi import HTTPException
+
+    with _cutaway_edit(run) as world:
+        from app.database import engine
+        from app.routes import scene_sets
+        from tests.kria import scene_set_chain as chain
+
+        card = world.make()
+        take = card["takes"][0]["take_id"]
+        body = scene_sets.SceneChangeBody(kind="prompt", operation_id=take, prompt="Another boot")
+
+        async def ask(handler: Any, *args: Any) -> Any:
+            try:
+                return await chain.call(world.edit, handler, card["card_id"], *args)
+            except HTTPException as exc:
+                return [exc.status_code, exc.detail]
+            finally:
+                await engine.dispose()
+
+        asks = {
+            "source": (scene_sets.scene_card_source,),
+            "words": (scene_sets.scene_words,),
+            "prompt change": (scene_sets.change_scene, uuid.uuid4(), body),
+        }
+        _forget_async_connections()
+        for name, call in asks.items():
+            status, detail = asyncio.run(ask(*call))
+            run.check(f"{name}: 409 not_a_scene", (status, detail["code"]) == (409, "not_a_scene"))
+            run.evidence[name] = detail
+        run.check("fal saw one submit", len(world.fake.submits) == 1)
+        _finish(run, world, "a generated clip is not a scene")
+
+
 SCENARIOS: dict[str, Callable[[Run, argparse.Namespace], None]] = {
     "image-regress": image_regress,
     "boot-ready": boot_ready,
@@ -747,6 +1066,16 @@ SCENARIOS: dict[str, Callable[[Run, argparse.Namespace], None]] = {
     "cross-account": cross_account,
     "malformed": malformed,
     "fake-ready": fake_ready,
+    "scene-regress": scene_regress,
+    "talking-en": talking_en,
+    "voiceover-tr": voiceover_tr,
+    "stale-digest": stale_digest,
+    "alt-take": alt_take,
+    "restore-take": restore_take,
+    "undo": undo,
+    "needs-review": needs_review,
+    "no-room": no_room,
+    "not-a-scene": not_a_scene,
 }
 LIVE = "boot-ready"
 

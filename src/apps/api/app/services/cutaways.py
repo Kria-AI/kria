@@ -1,0 +1,640 @@
+"""A generated clip over the creator's own words, from quote to card to undo (KRI-1817).
+
+The wire contract and the failure list are in docs/pipelines/generated-scenes.md, "Generated
+cutaways". Every paid take is one operation of `fal_video_jobs`; every move in the edit is one draft
+revision of `scene_placement`. This module joins the two and keeps no state of its own: which take
+is active is read from the draft, and ``request_metadata["cutaway"]`` on each take holds the rest.
+
+Writes to that field happen under the post's row lock, in the transaction of the draft revision they
+describe, so a take can never be placed twice or be marked placed without its card.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from dataclasses import dataclass
+from typing import Any, Literal, NamedTuple
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, defer
+
+from app.agents._runtime import RunContext
+from app.models import GeneratedMediaOperation, PlanItem, User
+from app.services import scene_placement
+from app.services.fal_video_jobs import (
+    HAPPY_WAN_PRIME_T2V,
+    VideoJobRefused,
+    quote_video_job,
+    submit_video_job,
+)
+from app.services.generated_media import owned_item, retry_generated_storage
+from app.services.scene_placement import BUSY, PlacementRefused
+from app.services.scene_set_backend import SceneTake, load_take
+from app.services.visual_pool_capacity import VISUALS_FULL, VisualsFull, has_room_sync
+from app.text_fold import word_key
+
+MIN_CUTAWAY_S = 1.5
+SHORTEST_CLIP_S = 2
+LONGEST_CLIP_S = 3
+PROMPT_VERSION = "cutaway-template.v1"
+_NAMESPACE = uuid.UUID("3d1f0a52-6c1e-5f0b-9a37-52c5d3a7e911")
+_FIELD = "cutaway"
+_MAKING = frozenset({"pending", "submitting", "queued"})
+_EPS = 1e-3
+
+
+class CutawayRefused(Exception):
+    """``code`` is one of the contract's refusal codes."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+class Passage(NamedTuple):
+    """Quoted words the video plays. ``start_s`` and ``end_s`` are on the speech clock
+    (`scene_placement.Clock`), ``said_at_s`` is the first word's second on the recording."""
+
+    start_s: float
+    end_s: float
+    said_at_s: float
+
+
+@dataclass(frozen=True)
+class CutawayQuote:
+    cutaway_id: uuid.UUID
+    quote: str
+    digest: str
+    start_s: float  # of the video
+    length_s: float
+    payload: dict[str, Any]
+    approved_digest: str
+    job_id: uuid.UUID
+    said_at_s: float
+
+
+def _keys(quote: str) -> list[str]:
+    return [key for key in map(word_key, quote.split()) if key]
+
+
+def _runs(keys: list[str], words: list[str]) -> list[tuple[int, int]]:
+    """First and last index in ``words`` of every place that says ``keys`` in a row."""
+    said = [(i, key) for i, key in enumerate(map(word_key, words)) if key]
+    size = len(keys)
+    return [
+        (said[at][0], said[at + size - 1][0])
+        for at in range(len(said) - size + 1)
+        if size and [key for _, key in said[at : at + size]] == keys
+    ]
+
+
+def _find(take: SceneTake, quote: str, near_s: float | None = None) -> Passage | None:
+    """Where the video says ``quote``: its first place, or the one recorded nearest ``near_s``."""
+    places = [
+        Passage(first["start_s"], last["end_s"], first.get("said_at_s", first["start_s"]))
+        for first, last in (
+            (take.words[a], take.words[b])
+            for a, b in _runs(_keys(quote), [word["text"] for word in take.words])
+        )
+    ]
+    if near_s is None:
+        return places[0] if places else None
+    return min(places, key=lambda place: abs(place.said_at_s - near_s), default=None)
+
+
+def _window(take: SceneTake, passage: Passage, longest_s: float = LONGEST_CLIP_S) -> float | None:
+    """How long a clip that starts with the passage may run, or None when there is no room."""
+    start = passage.start_s
+    if any(a - _EPS <= start < b for a, b in take.occupied):
+        return None
+    room = min([take.take_s, *(a for a, _ in take.occupied if a > start)]) - start
+    wanted = max(passage.end_s - start, SHORTEST_CLIP_S)
+    length = min(wanted, longest_s, room)
+    return round(length, 3) if length >= MIN_CUTAWAY_S - _EPS else None
+
+
+def _prompt(quote: str) -> str:
+    return (
+        "Realistic cinematic cutaway for a spoken video. One continuous shot that illustrates "
+        f"these words: “{quote}”. One clear subject, one simple action, one setting. Natural "
+        "light, shallow depth of field, vertical framing. Any person is anonymous, with no face "
+        "in view. No text, captions, logos, brand names or watermarks."
+    )
+
+
+def _edit(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:
+    """The edit's words and cards now. A Montage has no words, and before the first video there is
+    nothing to place on."""
+    try:
+        take = load_take(db, owner_id, item_id)
+    except PlacementRefused as exc:
+        raise CutawayRefused(exc.code) from None
+    if take.job_id is None or take.host == "montage":
+        raise CutawayRefused("not_editable")
+    return take
+
+
+def _takes(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, cutaway_id: uuid.UUID | None = None
+) -> list[GeneratedMediaOperation]:
+    statement = (
+        select(GeneratedMediaOperation)
+        .options(defer(GeneratedMediaOperation.pending_content))  # up to 20 MB each
+        .where(
+            GeneratedMediaOperation.user_id == owner_id,
+            GeneratedMediaOperation.plan_item_id == item_id,
+            GeneratedMediaOperation.capability == "video",
+            GeneratedMediaOperation.request_metadata.has_key(_FIELD),
+        )
+        .order_by(GeneratedMediaOperation.created_at, GeneratedMediaOperation.id)
+        .execution_options(populate_existing=True)
+    )
+    if cutaway_id is not None:
+        statement = statement.where(
+            GeneratedMediaOperation.request_metadata[_FIELD]["id"].astext == str(cutaway_id)
+        )
+    return list(db.scalars(statement))
+
+
+def _known_takes(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, cutaway_id: uuid.UUID
+) -> list[GeneratedMediaOperation]:
+    takes = _takes(db, owner_id, item_id, cutaway_id)
+    if not takes:
+        raise CutawayRefused("not_found")
+    return takes
+
+
+def _facts(take: GeneratedMediaOperation) -> dict[str, Any]:
+    return take.request_metadata[_FIELD]
+
+
+def _is_making(take: GeneratedMediaOperation) -> bool:
+    return take.state in _MAKING or (take.state == "provider_complete" and not take.failure_code)
+
+
+# ── Quote and approval ────────────────────────────────────────────────────────
+
+
+def quote_cutaway(
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    *,
+    quote: str | None = None,
+    cutaway_id: uuid.UUID | None = None,
+) -> CutawayQuote:
+    """What one tap would buy: the next take for ``quote``, or for a cutaway she already has."""
+    owned_item(db, owner_id, item_id)
+    near_s = None
+    if cutaway_id is not None:
+        first = _facts(_known_takes(db, owner_id, item_id, cutaway_id)[0])
+        quote, near_s = first["quote"], first["said_at_s"]
+    quote = " ".join((quote or "").split())
+    scene = _scene(db, owner_id, item_id)
+    passage = _find(scene.take, quote, near_s)
+    if passage is None:
+        raise CutawayRefused("quote_not_found")
+    if cutaway_id is None:
+        said = f"{item_id}:{passage.said_at_s:.2f}:{' '.join(_keys(quote))}"
+        cutaway_id = uuid.uuid5(_NAMESPACE, said)
+    takes = _takes(db, owner_id, item_id, cutaway_id)
+    if shown := scene.card_of(takes):  # a new take goes where the earlier one plays
+        start_s = float(shown[1]["start_s"])
+        length_s = min(float(shown[1]["end_s"]) - start_s, LONGEST_CLIP_S)
+    else:
+        start_s, length_s = scene.take.clock.to_video(passage.start_s), _window(scene.take, passage)
+    if length_s is None:
+        raise CutawayRefused("no_room")
+    if any(map(_is_making, takes)):
+        raise CutawayRefused("take_in_progress")
+    if not has_room_sync(db, item_id):
+        raise CutawayRefused(VISUALS_FULL)
+    payload = {
+        "prompt": _prompt(quote),
+        "duration": SHORTEST_CLIP_S if length_s <= SHORTEST_CLIP_S else LONGEST_CLIP_S,
+        "resolution": "720p",
+        "aspect_ratio": "9:16",
+        "audio": False,
+    }
+    approved = quote_video_job(HAPPY_WAN_PRIME_T2V, payload).approved_digest
+    start_s, length_s = round(start_s, 3), round(length_s, 3)
+    names = {
+        "item": str(item_id),
+        "cutaway": str(cutaway_id),
+        "after": str(takes[-1].id) if takes else None,
+        "request": approved,
+        "window": [start_s, length_s],
+    }
+    digest = hashlib.sha256(json.dumps(names, sort_keys=True).encode()).hexdigest()
+    return CutawayQuote(
+        cutaway_id=cutaway_id,
+        quote=quote,
+        digest=digest,
+        start_s=start_s,
+        length_s=length_s,
+        payload=payload,
+        approved_digest=approved,
+        job_id=scene.take.job_id,
+        said_at_s=passage.said_at_s,
+    )
+
+
+def approve_take(
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    *,
+    digest: str,
+    quote: str | None = None,
+    cutaway_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    """Buy the take ``digest`` names, once. The digest is also the take's key, so a repeated tap
+    finds the take it already bought. Two taps take turns on the post's row, and the second sees
+    what the first bought."""
+    owned_item(db, owner_id, item_id)
+    _lock(db, owner_id, item_id)
+    bought = next((t for t in _takes(db, owner_id, item_id) if t.take_key == digest), None)
+    if bought is not None:
+        if cutaway_id not in (None, uuid.UUID(_facts(bought)["id"])):
+            raise CutawayRefused("quote_changed")
+        db.rollback()
+        return poll_cutaway(db, owner_id, item_id, uuid.UUID(_facts(bought)["id"]))
+    offer = quote_cutaway(db, owner_id, item_id, quote=quote, cutaway_id=cutaway_id)
+    if offer.digest != digest:
+        raise CutawayRefused("quote_changed")
+    facts = {
+        "id": str(offer.cutaway_id),
+        "quote": offer.quote,
+        "said_at_s": offer.said_at_s,
+        "prompt_version": PROMPT_VERSION,
+    }
+    try:
+        submit_video_job(
+            db,
+            owner_id=owner_id,
+            item_id=item_id,
+            take_key=digest,
+            model=HAPPY_WAN_PRIME_T2V,
+            payload=offer.payload,
+            approved_digest=offer.approved_digest,
+            ctx=RunContext(
+                creator_id=str(owner_id),
+                plan_item_id=str(item_id),
+                job_id=str(offer.job_id),
+                request_id=digest[:32],
+            ),
+            metadata={_FIELD: facts},
+        )
+    except VisualsFull:
+        raise CutawayRefused(VISUALS_FULL) from None
+    except VideoJobRefused as exc:
+        gone = exc.code == "operation_removed"
+        raise CutawayRefused("not_found" if gone else "budget_unavailable") from None
+    return read_cutaway(db, owner_id, item_id, offer.cutaway_id)
+
+
+def _lock(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> None:
+    """The creator before the post (`app.db_locks`), as `submit_video_job` takes them."""
+    db.get(User, owner_id, with_for_update={"key_share": True}, populate_existing=True)
+    db.get(PlanItem, item_id, with_for_update=True, populate_existing=True)
+
+
+# ── What the edit shows ───────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class _Scene:
+    """The edit as one read: its words, and its cards and captions on the video's clock."""
+
+    take: SceneTake
+    cards: list[dict[str, Any]]
+    cues: list[dict[str, Any]]
+
+    def card_of(
+        self, takes: list[GeneratedMediaOperation]
+    ) -> tuple[GeneratedMediaOperation, dict[str, Any]] | None:
+        by_path = {t.output_path: t for t in takes if t.output_path}
+        for card in self.cards:
+            if shown := by_path.get(card.get("src_gcs_path")):
+                return shown, card
+        return None
+
+    def standing(self, facts: dict[str, Any], card: dict[str, Any]) -> dict[str, bool]:
+        """What ties the card to the words. `needs_review` is one of these becoming false."""
+        passage = _find(self.take, facts["quote"], facts["said_at_s"])
+        if passage is None:
+            return {"said": False, "captioned": False, "covered": False}
+        start = self.take.clock.to_video(passage.start_s)
+        end = self.take.clock.to_video(passage.end_s)
+        caption = " ".join(
+            str(cue.get("text") or "")
+            for cue in self.cues
+            if float(cue["start_s"]) < end - _EPS and float(cue["end_s"]) > start + _EPS
+        )
+        return {
+            "said": True,
+            "captioned": bool(_runs(_keys(facts["quote"]), caption.split())),
+            "covered": float(card["start_s"]) - 0.1 <= start < float(card["end_s"]),
+        }
+
+
+def _scene(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> _Scene:
+    take = _edit(db, owner_id, item_id)
+    edit = scene_placement.projected(
+        db, scene_placement.editable(db, owner_id, item_id, lock=False)
+    ).projected
+
+    def rows(lane: str) -> list[dict[str, Any]]:
+        return [row for row in edit.get(lane) or [] if isinstance(row, dict)]
+
+    return _Scene(take, rows("media_overlays"), rows("caption_cues"))
+
+
+_FAILED_AS = {
+    "budget_unavailable": "budget_unavailable",
+    "consent_required": "consent_required",
+    "storage_failed": "storage_failed",
+    VISUALS_FULL: VISUALS_FULL,
+}
+
+
+def _take_view(take: GeneratedMediaOperation) -> dict[str, Any]:
+    code, can_choose = None, False
+    if _is_making(take):
+        state = "making"
+    elif take.state == "ready":
+        state, can_choose = "ready", take.asset_id is not None
+        code = _facts(take).get("refused") if can_choose else "take_removed"
+        if not can_choose:
+            state = "failed"
+    elif take.state == "unknown":
+        state, code = "unknown", "outcome_unknown"
+    else:
+        state, can_choose = "failed", take.state == "provider_complete"
+        code = _FAILED_AS.get(take.failure_code, "clip_failed")
+    return {
+        "take_id": str(take.id),
+        "state": state,
+        "code": code,
+        "can_choose": can_choose,
+        "asset_id": str(take.asset_id) if take.asset_id else None,
+        "created_at": take.created_at,
+    }
+
+
+def _newest_change(shown: GeneratedMediaOperation) -> dict[str, Any] | None:
+    """The newest change still standing that put ``shown`` in the edit."""
+    standing = [c for c in _facts(shown).get("changes", []) if not c["undone"]]
+    return max(standing, key=lambda change: change["n"], default=None)
+
+
+def _awaits_placement(takes: list[GeneratedMediaOperation]) -> bool:
+    """A take places itself once, and only while no later one was asked for."""
+    newest = takes[-1]
+    return newest.state == "ready" and bool(newest.asset_id) and not _facts(newest).get("settled")
+
+
+def _view(takes: list[GeneratedMediaOperation], scene: _Scene | None) -> dict[str, Any]:
+    shown = scene.card_of(takes) if scene else None
+    active, card = shown if shown else (None, None)
+    needs_review, change = False, None
+    if active is not None:
+        facts = _facts(active)
+        now = scene.standing(facts, card)
+        needs_review = any(was and not now[tie] for tie, was in facts.get("standing", {}).items())
+        change = _newest_change(active)
+    return {
+        "cutaway": True,
+        "cutaway_id": _facts(takes[0])["id"],
+        "quote": _facts(takes[0])["quote"],
+        "pending": any(map(_is_making, takes)) or (scene is not None and _awaits_placement(takes)),
+        "needs_review": needs_review,
+        "active_take_id": str(active.id) if active else None,
+        "card_id": card["id"] if card else None,
+        "start_s": card["start_s"] if card else None,
+        "end_s": card["end_s"] if card else None,
+        "undo_change_id": change["id"] if change else None,
+        "takes": [_take_view(take) for take in takes],
+    }
+
+
+def _scene_or_none(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> _Scene | None:
+    """A cutaway outlives its edit: with no edit to place on, its takes can still be listed."""
+    try:
+        return _scene(db, owner_id, item_id)
+    except CutawayRefused:
+        return None
+
+
+def read_cutaway(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, cutaway_id: uuid.UUID
+) -> dict[str, Any]:
+    takes = _known_takes(db, owner_id, item_id, cutaway_id)
+    return _view(takes, _scene_or_none(db, owner_id, item_id))
+
+
+def list_cutaways(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> list[dict[str, Any]]:
+    owned_item(db, owner_id, item_id)
+    cutaways: dict[str, list[GeneratedMediaOperation]] = {}
+    for take in _takes(db, owner_id, item_id):
+        cutaways.setdefault(_facts(take)["id"], []).append(take)
+    scene = _scene_or_none(db, owner_id, item_id) if cutaways else None
+    return [_view(takes, scene) for takes in cutaways.values()]
+
+
+# ── Moves in the edit ─────────────────────────────────────────────────────────
+
+
+def _note(db: Session, take: GeneratedMediaOperation, **facts: Any) -> None:
+    row = db.get(GeneratedMediaOperation, take.id, with_for_update=True, populate_existing=True)
+    row.request_metadata = {**row.request_metadata, _FIELD: {**_facts(row), **facts}}
+
+
+def poll_cutaway(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, cutaway_id: uuid.UUID
+) -> dict[str, Any]:
+    """Put a finished take in the edit, the first time anyone asks after it is ready."""
+    owned_item(db, owner_id, item_id)
+    if _awaits_placement(_known_takes(db, owner_id, item_id, cutaway_id)):
+        _lock(db, owner_id, item_id)
+        takes = _known_takes(db, owner_id, item_id, cutaway_id)
+        if _awaits_placement(takes):
+            try:
+                _show(db, owner_id, item_id, takes, takes[-1])
+            except CutawayRefused as exc:
+                db.rollback()
+                if exc.code != "not_editable":  # an edit may come back
+                    _note(db, takes[-1], settled=True, refused=exc.code)
+        db.commit()
+    return read_cutaway(db, owner_id, item_id, cutaway_id)
+
+
+def choose_take(
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    cutaway_id: uuid.UUID,
+    take_id: uuid.UUID,
+) -> dict[str, Any]:
+    owned_item(db, owner_id, item_id)
+    _lock(db, owner_id, item_id)
+    takes = _known_takes(db, owner_id, item_id, cutaway_id)
+    chosen = next((take for take in takes if take.id == take_id), None)
+    if chosen is None:
+        raise CutawayRefused("not_found")
+    if not _take_view(chosen)["can_choose"]:
+        raise CutawayRefused("take_unavailable")
+    if chosen.state == "provider_complete":
+        db.rollback()
+        retry_generated_storage(db, take_id, owner_id=owner_id, item_id=item_id)
+    elif _show(db, owner_id, item_id, takes, chosen) == BUSY:
+        raise CutawayRefused("busy")
+    db.commit()
+    return read_cutaway(db, owner_id, item_id, cutaway_id)
+
+
+def _show(
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    takes: list[GeneratedMediaOperation],
+    chosen: GeneratedMediaOperation,
+) -> Literal["busy"] | None:
+    """Make ``chosen`` the card: in place of the take that shows, else over the words."""
+    scene = _scene(db, owner_id, item_id)
+    shown = scene.card_of(takes)
+    if shown and shown[0].id == chosen.id:
+        standing = scene.standing(_facts(chosen), shown[1])
+        _note(db, chosen, settled=True, refused=None, standing=standing)
+        return None
+    before_s = float(shown[1]["end_s"]) - float(shown[1]["start_s"]) if shown else None
+    change = {
+        "id": str(uuid.uuid4()),
+        "n": 1 + sum(len(_facts(take).get("changes", [])) for take in takes),
+        "from_take_id": str(shown[0].id) if shown else None,
+        "from_length_s": before_s,
+        "undone": False,
+    }
+
+    def written(card: dict[str, Any]) -> None:
+        _note(
+            db,
+            chosen,
+            settled=True,
+            refused=None,
+            changes=[*_facts(chosen).get("changes", []), change],
+            standing=scene.standing(_facts(chosen), card),
+        )
+
+    if shown is None:
+        facts = _facts(chosen)
+        passage = _find(scene.take, facts["quote"], facts["said_at_s"])
+        if passage is None:
+            raise CutawayRefused("quote_not_found")
+        length_s = _window(scene.take, passage, longest_s=float(chosen.duration_s))
+        if length_s is None:
+            raise CutawayRefused("no_room")
+        placed = _placement(
+            scene_placement.place,
+            db,
+            owner_id,
+            item_id,
+            asset_id=chosen.asset_id,
+            start_s=passage.start_s,
+            end_s=passage.start_s + length_s,
+            clip=True,
+            on_write=written,
+        )
+    else:
+        placed = _placement(
+            scene_placement.replace,
+            db,
+            owner_id,
+            item_id,
+            card_id=str(shown[1]["id"]),
+            from_asset_id=shown[0].asset_id,
+            to_asset_id=chosen.asset_id,
+            length_s=min(before_s, float(chosen.duration_s)),
+            clip=True,
+            on_write=written,
+        )
+    return BUSY if placed == BUSY else None
+
+
+def _placement(move: Any, *args: Any, **kwargs: Any) -> Any:
+    try:
+        return move(*args, **kwargs)
+    except PlacementRefused as exc:
+        known = exc.code in {"not_editable", "placement_refused"}
+        raise CutawayRefused(exc.code if known else "take_unavailable") from None
+
+
+def undo_change(
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    cutaway_id: uuid.UUID,
+    change_id: uuid.UUID,
+) -> dict[str, Any]:
+    owned_item(db, owner_id, item_id)
+    _lock(db, owner_id, item_id)
+    takes = _known_takes(db, owner_id, item_id, cutaway_id)
+    found = next(
+        (
+            (take, change)
+            for take in takes
+            for change in _facts(take).get("changes", [])
+            if change["id"] == str(change_id)
+        ),
+        None,
+    )
+    if found is None:
+        raise CutawayRefused("not_found")
+    take, change = found
+    if change["undone"]:
+        db.rollback()
+        return read_cutaway(db, owner_id, item_id, cutaway_id)
+    shown = _scene(db, owner_id, item_id).card_of(takes)
+    if shown is None or shown[0].id != take.id or _newest_change(take) != change:
+        raise CutawayRefused("change_not_current")
+
+    def written(_card: dict[str, Any] | None) -> None:
+        changes = [
+            {**c, "undone": True} if c["id"] == change["id"] else c for c in _facts(take)["changes"]
+        ]
+        _note(db, take, changes=changes)
+
+    card_id = str(shown[1]["id"])
+    if change["from_take_id"] is None:
+        undone = _placement(
+            scene_placement.remove,
+            db,
+            owner_id,
+            item_id,
+            card_id=card_id,
+            clip=True,
+            on_write=written,
+        )
+    else:
+        earlier = next((t for t in takes if str(t.id) == change["from_take_id"]), None)
+        if earlier is None or earlier.asset_id is None:
+            raise CutawayRefused("take_unavailable")
+        undone = _placement(
+            scene_placement.replace,
+            db,
+            owner_id,
+            item_id,
+            card_id=card_id,
+            from_asset_id=take.asset_id,
+            to_asset_id=earlier.asset_id,
+            length_s=change["from_length_s"],
+            undo=True,
+            clip=True,
+            on_write=written,
+        )
+    if undone == BUSY:
+        raise CutawayRefused("busy")
+    return read_cutaway(db, owner_id, item_id, cutaway_id)

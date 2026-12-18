@@ -2965,6 +2965,8 @@ async def _attach_visual_variations(
                     PlanItemAsset.status == "ready",
                     PlanItemAsset.kind.in_(("image", "video")),
                     PlanItemAsset.deduplicated_to_asset_id.is_(None),
+                    # Chat cannot place a cutaway's take: it belongs to its own words.
+                    PlanItemAsset.analysis["cutaway"].astext.is_distinct_from("true"),
                 )
                 .order_by(PlanItemAsset.created_at.desc())
                 .limit(100)
