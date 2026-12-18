@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.240.0] - 2026-12-18
+
+### Changed
+- fix(kria): the clip-order card is the order that renders, every photo in it (KRI-1858) (#2793) <!-- release-pr: 2793 -->
+
 ## [0.91.239.0] - 2026-12-18
 
 ### Changed
