@@ -277,7 +277,7 @@ class Run:
     def record(self, operation: Any, fake: Any = None) -> None:
         from app.routes.admin_generated_media import AdminGeneratedMedia
 
-        fields = set(AdminGeneratedMedia.model_fields) - {"ledger_status"}
+        fields = set(AdminGeneratedMedia.model_fields) - {"ledger_status", "actual_is_estimate"}
         ledger = self.ledger(operation)
         self.evidence["operation"] = {name: getattr(operation, name) for name in sorted(fields)}
         self.evidence["request_metadata"] = operation.request_metadata

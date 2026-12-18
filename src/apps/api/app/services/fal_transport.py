@@ -15,6 +15,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
+from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -40,7 +42,8 @@ _REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 # Small reads that are asked again. They run on `light`, whose two slots also answer chat turns.
 _READ_TIMEOUT = httpx.Timeout(5.0)
-_CANCEL_TIMEOUT = httpx.Timeout(10.0)
+# For the whole call. httpx limits each read, so an answer sent a byte at a time has no limit.
+CANCEL_DEADLINE_S = 10.0
 # Only these prove that fal did not queue a submit. Any other answer may hide a paid job.
 _SUBMIT_REFUSED = frozenset({400, 401, 403, 404, 422, 429})
 
@@ -297,7 +300,20 @@ def cancel(
 ) -> Literal["removed", "stop_requested", "already_completed", "not_found"]:
     _require_creator(creator)
     url = _trusted_url(cancel_url, _API_DOMAINS)
-    response = _send(client, "PUT", url, headers=_auth(), timeout=_CANCEL_TIMEOUT)
+    answer: Future[httpx.Response] = Future()
+
+    def ask() -> None:
+        try:
+            response = _send(client, "PUT", url, headers=_auth(), timeout=CANCEL_DEADLINE_S)
+            answer.set_result(response)
+        except BaseException as exc:  # noqa: BLE001 - raised again by the caller's `result()`
+            answer.set_exception(exc)
+
+    threading.Thread(target=ask, daemon=True).start()
+    try:
+        response = answer.result(timeout=CANCEL_DEADLINE_S)
+    except TimeoutError:
+        raise FalTransportError("fal request failed: no whole answer in time") from None
     outcomes = {
         200: "removed",
         202: "stop_requested",

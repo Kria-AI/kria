@@ -18,24 +18,25 @@ import json
 import tempfile
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 import structlog
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import storage
 from app.agents._runtime import CostControlUnavailableError, RunContext, TerminalError
 from app.config import settings
 from app.database import sync_session
-from app.models import FalRequestDeletion, GeneratedMediaOperation, User
+from app.models import FalRequestDeletion, GeneratedMediaOperation, PlanItem, User
 from app.pipeline.generated_clip import UnusableClip, check_provider_clip, make_phone_copy
 from app.services import fal_transport
 from app.services.ai_cost_control import (
@@ -143,12 +144,14 @@ _GIVE_UP_AFTER = timedelta(hours=24)
 _IDLE = timedelta(minutes=3)
 _SUBMIT_LOST = timedelta(minutes=5)
 _WRITE_PAUSES_S = (0.2, 1, 3)
-_CANCEL_LOCK_WAIT = "2s"
+# Longer than `fal_transport.CANCEL_DEADLINE_S` and the retries that write the answer down.
+CANCEL_LEASE = timedelta(seconds=30)
 # How long kept bytes wait, from their arrival or the creator's last retry.
 _KEEP_BYTES = timedelta(hours=24)
 MAX_ADMISSION_TRIES = 3  # then only the creator's retry wakes the render worker
 # Past the admission task's hard time limit, the claim belongs to a worker that died.
 ADMISSION_LEASE = timedelta(seconds=300)
+_STORAGE_TIMEOUT_S = 5
 _DELETION_BACKOFF = timedelta(minutes=5)
 _DELETION_BACKOFF_MAX = timedelta(hours=6)
 
@@ -209,14 +212,22 @@ def quote_video_job(model: str, payload: dict[str, Any]) -> VideoQuote:
     return VideoQuote(price_version, estimate, digest)
 
 
-def _charge(operation: GeneratedMediaOperation, output_seconds: object) -> Decimal:
+class Charge(NamedTuple):
+    usd: Decimal | None  # None: nothing
+    is_estimate: bool = False
+
+
+FREE = Charge(None)
+
+
+def _charge(operation: GeneratedMediaOperation, output_seconds: object = None) -> Charge:
     """The approved rate times the seconds fal reports. The estimate when it reports none, or more
     than twice what was asked."""
     payload = operation.request_metadata["payload"]
     rate = USD_PER_SECOND[(operation.model, operation.price_version)][payload["resolution"]]
     if type(output_seconds) in (int, float) and 0 < output_seconds <= 2 * payload["duration"]:
-        return rate * Decimal(str(output_seconds))
-    return operation.estimate_usd
+        return Charge(rate * Decimal(str(output_seconds)))
+    return Charge(operation.estimate_usd, is_estimate=True)
 
 
 def submit_video_job(
@@ -237,6 +248,10 @@ def submit_video_job(
     ledger raises and adds no row. After that the outcome is on the row, unless the edit was
     deleted meanwhile (``operation_removed``).
     """
+    # An account deletion locks the post and then the user. Left to the new row's foreign keys, they
+    # would be locked the other way round.
+    if db.get(PlanItem, item_id, with_for_update=True) is None:
+        raise ValueError("Plan item not found")
     owned_item(db, owner_id, item_id)
     db.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
@@ -321,28 +336,29 @@ def submit_video_job(
         log.info(
             "fal_video_submitted", operation_id=str(operation_id), request_id=submission.request_id
         )
-    _keep_submit_answer(operation_id, submission, refused=refused)
+    _keep_answer(
+        operation_id,
+        lambda db: _write_submit_answer(db, operation_id, submission, refused=refused),
+    )
     operation = db.get(GeneratedMediaOperation, operation_id, populate_existing=True)
     if submission is not None and operation is not None:
         enqueue_poll(operation_id, attempt=0, countdown=POLL_DELAY_S)
     return _still_there(operation)
 
 
-def _keep_submit_answer(
-    operation_id: uuid.UUID, submission: FalSubmission | None, *, refused: bool
-) -> None:
+def _keep_answer(operation_id: uuid.UUID, write: Callable[[Session], None]) -> None:
     """Only this process knows what fal answered, so one database error must not lose it."""
     pauses = list(_WRITE_PAUSES_S)
     while True:
         try:
             with sync_session() as db:
-                _write_submit_answer(db, operation_id, submission, refused=refused)
+                write(db)
                 db.commit()
                 return
         except SQLAlchemyError:
             if not pauses:
                 raise
-            log.warning("fal_video_submit_write_retried", operation_id=str(operation_id))
+            log.warning("fal_video_write_retried", operation_id=str(operation_id))
             time.sleep(pauses.pop(0))
 
 
@@ -397,60 +413,68 @@ def cancel_video_job(
     item_id: uuid.UUID,
     client: httpx.Client | None = None,
 ) -> GeneratedMediaOperation:
-    """Take a queued job out of fal's queue. Unless fal removed it, the job stays ``queued`` and a
-    poll settles it.
+    """Ask fal to drop a job it still has. Unless fal removed it, the job goes on waiting and a poll
+    settles it.
 
-    The row stays locked while fal is asked. A poll or a deletion then waits for the answer instead
-    of settling a job fal is about to remove for free, and a second cancel is refused. If this
-    process dies, the database frees the lock and the ask already written down says that fal may
-    have acted.
+    The row says that fal is being asked, and until when. Until then a second cancel is refused,
+    and a poll does not close the job without a result, because fal may be about to say it was
+    free. No lock or connection is held meanwhile. If this process dies, the time runs out and the
+    ask without an answer says that fal may have acted.
     """
     get_generated_operation(db, operation_id, owner_id=owner_id, item_id=item_id)
     creator = require_generated_media_consent(db.get_one(User, owner_id, populate_existing=True))
-    ask = uuid.uuid4().hex
-    _note_cancel(_locked_for_cancel(db, operation_id), ask, None)
+    operation = _locked(db, operation_id)
+    if not _awaits_fal(operation):
+        db.commit()
+        raise VideoJobRefused("not_cancellable", "fal is not working on this clip")
+    if _cancel_running(operation):
+        db.commit()
+        raise VideoJobRefused("cancel_pending", "This clip is already being cancelled")
+    ask, until = uuid.uuid4().hex, datetime.now(UTC) + CANCEL_LEASE
+    _note_cancel(operation, ask, {"until": until.isoformat()})
+    cancel_url, request_id = operation.fal_cancel_url, operation.provider_request_id
     db.commit()
-    operation = _locked_for_cancel(db, operation_id)
     try:
-        answer = fal_transport.cancel(creator, operation.fal_cancel_url, client=client)
+        answer = fal_transport.cancel(creator, cancel_url, client=client)
     except FalTransportError:
         answer = "unavailable"
-    _note_cancel(operation, ask, answer)
-    if answer == "removed":
-        _book(db, operation_id, None, request_id=operation.provider_request_id)
-        transition(operation, "cancelled")
-    db.commit()
+    _keep_answer(
+        operation_id,
+        lambda db: _write_cancel_answer(db, operation_id, request_id, ask, answer),
+    )
     if answer == "unavailable":
         raise VideoJobRefused("cancel_unavailable", "The clip could not be cancelled")
-    return operation
+    return _still_there(db.get(GeneratedMediaOperation, operation_id, populate_existing=True))
 
 
-def _locked_for_cancel(db: Session, operation_id: uuid.UUID) -> GeneratedMediaOperation:
-    # Repeated taps must not each hold a connection for as long as fal takes.
-    db.execute(text(f"SET LOCAL lock_timeout = '{_CANCEL_LOCK_WAIT}'"))
-    try:
-        operation = _locked(db, operation_id)
-    except OperationalError as exc:
-        db.rollback()
-        if getattr(exc.orig, "pgcode", None) != "55P03":  # lock_not_available
-            raise
-        raise VideoJobRefused("cancel_pending", "This clip is already being cancelled") from exc
-    db.execute(text("SET LOCAL lock_timeout TO DEFAULT"))
-    if operation.capability != "video" or operation.state != "queued":
-        db.commit()
-        raise VideoJobRefused("not_cancellable", "Only a queued clip can be cancelled")
-    return operation
+def _write_cancel_answer(
+    db: Session, operation_id: uuid.UUID, request_id: str, ask: str, answer: str
+) -> None:
+    operation = _locked(db, operation_id, missing_ok=True)
+    if operation is not None:
+        _note_cancel(operation, ask, {"answer": answer})
+    if answer == "removed" and (operation is None or _awaits_fal(operation)):
+        _book(db, operation_id, None, request_id=request_id)
+        if operation is not None:
+            transition(operation, "cancelled")
 
 
-def _note_cancel(operation: GeneratedMediaOperation, ask: str, answer: str | None) -> None:
-    """Each ask keeps its own answer, so none can replace another. None: nobody read it."""
-    cancels = {**operation.request_metadata.get("cancels", {}), ask: answer}
+def _note_cancel(operation: GeneratedMediaOperation, ask: str, note: dict[str, str]) -> None:
+    """Each ask keeps its own answer, so none can replace another."""
+    cancels = {**operation.request_metadata.get("cancels", {}), ask: note}
     operation.request_metadata = {**operation.request_metadata, "cancels": cancels}
 
 
+def _cancel_running(operation: GeneratedMediaOperation) -> bool:
+    now = datetime.now(UTC)
+    notes = operation.request_metadata.get("cancels", {}).values()
+    return any("until" in note and datetime.fromisoformat(note["until"]) > now for note in notes)
+
+
 def _may_be_stopped(operation: GeneratedMediaOperation) -> bool:
-    answers = operation.request_metadata.get("cancels", {}).values()
-    return any(answer not in {"already_completed", "not_found"} for answer in answers)
+    """An ask nobody read an answer to counts."""
+    notes = operation.request_metadata.get("cancels", {}).values()
+    return any(note.get("answer") not in {"already_completed", "not_found"} for note in notes)
 
 
 def poll_video_job(
@@ -462,12 +486,10 @@ def poll_video_job(
         if operation is None or not _awaits_fal(operation):
             return "skipped"
         creator = _consented(db, operation)
-    estimate = operation.estimate_usd
+    asking, charge = "status", _charge(operation)
     if creator is None:
         # The creator no longer accepts the current notice: touch fal only to erase.
-        return _close(operation, "consent_required", charge=estimate, erase_at_provider=True)
-
-    asking, charge = "status", estimate
+        return _close(operation, "consent_required", charge, attempt, erase_at_provider=True)
     try:
         status = fal_transport.status(creator, operation.fal_status_url, client=client)
         if status.state != "COMPLETED":
@@ -480,7 +502,7 @@ def poll_video_job(
                 error_type=status.error_type,
                 billed_as_estimate=not free,
             )
-            return _close(operation, "provider_failed", charge=None if free else estimate)
+            return _close(operation, "provider_failed", FREE if free else charge, attempt)
         asking = "result"
         result = fal_transport.result(creator, operation.fal_response_url, client=client)
         facts = _result_facts(result)
@@ -489,12 +511,12 @@ def poll_video_job(
         content = _download(creator, result, client)
     except (FalOutputTooLarge, UnusableClip, UntrustedUrl) as exc:
         log.warning("fal_video_malformed", operation_id=str(operation_id), reason=str(exc))
-        return _close(operation, "malformed_output", charge=charge)
+        return _close(operation, "malformed_output", charge, attempt)
     except FalTransportError as exc:
         failure_code = _FINAL_ANSWERS[asking].get(exc.status_code)
         if failure_code is None:
             return _ask_again(operation, attempt, charge, after_error=True)
-        return _close(operation, failure_code, charge=charge)
+        return _close(operation, failure_code, charge, attempt)
     with sync_session() as db:
         operation = _settle(db, operation, charge)
         if operation is None:
@@ -539,56 +561,82 @@ def _download(
 
 
 def _ask_again(
-    polled: GeneratedMediaOperation, attempt: int, charge: Decimal, *, after_error: bool = False
+    polled: GeneratedMediaOperation, attempt: int, charge: Charge, *, after_error: bool = False
 ) -> str:
     if polled.created_at < datetime.now(UTC) - _GIVE_UP_AFTER:
-        return _close(polled, "provider_outcome_unknown", charge=charge)
+        return _close(polled, "provider_outcome_unknown", charge, attempt)
     with sync_session() as db:
         operation = _locked(db, polled.id, missing_ok=True)
         if operation is None or not _awaits_fal(operation):
             return "skipped"
+        return _wait(
+            db, operation, attempt, _POLL_DELAY_AFTER_ERROR_S if after_error else POLL_DELAY_S
+        )
+
+
+def _wait(db: Session, operation: GeneratedMediaOperation, attempt: int, countdown: int) -> str:
+    """Only the newest poll sends the next one, so a late or repeated message never starts a second
+    chain. It may still read a result: in a slow queue every message can be a late one."""
+    if attempt != _newest_poll(operation):
+        return "superseded"
+    if operation.state == "unknown":
         operation.updated_at = func.now()
-        if operation.state == "unknown":
-            db.commit()
-            return "waiting"  # reconcile asks again
-        if attempt + 1 >= MAX_POLL_ATTEMPTS:
-            transition(operation, "unknown", failure_code="provider_outcome_unknown")
-            db.commit()
-            return "unknown"
         db.commit()
-    enqueue_poll(
-        polled.id,
-        attempt=attempt + 1,
-        countdown=_POLL_DELAY_AFTER_ERROR_S if after_error else POLL_DELAY_S,
-    )
+        return "waiting"  # reconcile asks again
+    if attempt + 1 >= MAX_POLL_ATTEMPTS:
+        transition(operation, "unknown", failure_code="provider_outcome_unknown")
+        db.commit()
+        return "unknown"
+    _send_next_poll(db, operation, countdown)
     return "waiting"
 
 
+def _newest_poll(operation: GeneratedMediaOperation) -> int:
+    return operation.request_metadata.get("newest_poll", 0)
+
+
+def _send_next_poll(db: Session, operation: GeneratedMediaOperation, countdown: int) -> None:
+    attempt = _newest_poll(operation) + 1
+    operation.request_metadata = {**operation.request_metadata, "newest_poll": attempt}
+    db.commit()
+    enqueue_poll(operation.id, attempt=attempt, countdown=countdown)
+
+
 def _settle(
-    db: Session, polled: GeneratedMediaOperation, charge: Decimal | None
+    db: Session, polled: GeneratedMediaOperation, charge: Charge
 ) -> GeneratedMediaOperation | None:
     """Book what fal's answer cost, and return the row that waits for it. None when another poll
     was first, or when the post is gone, which does not undo the charge."""
     operation = _locked(db, polled.id, missing_ok=True)
     if operation is not None and not _awaits_fal(operation):
         return None
-    booked = _book(db, polled.id, charge, request_id=polled.provider_request_id)
+    booked = _book(db, polled.id, charge.usd, request_id=polled.provider_request_id)
     if operation is None:
         db.commit()
         return None
     operation.actual_usd = booked
+    operation.request_metadata = {
+        **operation.request_metadata,
+        "actual_is_estimate": charge.is_estimate,
+    }
     return operation
 
 
 def _close(
     polled: GeneratedMediaOperation,
     failure_code: str,
+    charge: Charge,
+    attempt: int,
     *,
-    charge: Decimal | None,
     erase_at_provider: bool = False,
 ) -> str:
-    """``charge`` None means fal charged nothing."""
+    """End a job without a result, unless a cancel may be about to learn that it was free."""
     with sync_session() as db:
+        operation = _locked(db, polled.id, missing_ok=True)
+        if operation is None and failure_code == "provider_request_missing":
+            return "skipped"  # the estimate stays counted unless a cancel removed the job
+        if operation is not None and _awaits_fal(operation) and _cancel_running(operation):
+            return _wait(db, operation, attempt, POLL_DELAY_S)
         operation = _settle(db, polled, charge)
         if operation is None:
             return "skipped"
@@ -620,13 +668,13 @@ def admit_video_job(operation_id: uuid.UUID) -> str:
         operation.failure_code = None
         operation.expires_at = max(operation.expires_at, now + ADMISSION_LEASE)
         db.commit()
-    failure, paths = None, []
+    failure = None
     try:
         with tempfile.TemporaryDirectory(prefix="fal-video-") as directory:
             original = Path(directory) / "original.mp4"
             original.write_bytes(operation.pending_content)
             check_provider_clip(original)
-            if _store(operation, claim, original, paths):
+            if _store(operation, claim, original):
                 return "ready"
     except UnusableClip as exc:
         failure = "malformed_output"
@@ -641,13 +689,11 @@ def admit_video_job(operation_id: uuid.UUID) -> str:
             error_class=type(exc).__name__,
             exc_info=True,
         )
-    return _end_try(operation_id, claim, failure, paths)
+    return _end_try(operation, claim, failure)
 
 
-def _store(
-    operation: GeneratedMediaOperation, claim: str, original: Path, paths: list[str]
-) -> bool:
-    """Adds each path to ``paths`` before writing it. False when the take moved on meanwhile."""
+def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bool:
+    """False when the take moved on meanwhile."""
     owner_id, item_id = operation.user_id, operation.plan_item_id
     with sync_session() as db:
         if not has_room_sync(db, item_id):
@@ -656,11 +702,8 @@ def _store(
     make_phone_copy(original, copy)
     video = inspect_full_screen_video(copy)
     copy_path = scene_video_path(owner_id, item_id, operation.id, video.sha256)
-    folder = copy_path.rpartition("/")[0]
-    original_path = f"{folder}/original-{operation.original_sha256}.mp4"
-    paths.append(original_path)
+    original_path = f"{_folder(operation)}original-{operation.original_sha256}.mp4"
     store_verified_video(original, original_path, sha256=operation.original_sha256)
-    paths.append(copy_path)
     metadata = store_verified_video(copy, copy_path, sha256=video.sha256)
     with sync_session() as db:
         require_room_sync(db, item_id)
@@ -682,21 +725,19 @@ def _store(
     return True
 
 
-def _end_try(operation_id: uuid.UUID, claim: str, failure: str | None, paths: list[str]) -> str:
-    """Delete what a try without a Visual stored, then write down why it ended.
+def _end_try(tried: GeneratedMediaOperation, claim: str, failure: str | None) -> str:
+    """Delete what the tries without a Visual stored, then write down why this one ended.
 
     Files are named by their content, so two tries of one take share them. A `ready` take or a
     newer try keeps them.
     """
     with sync_session() as db:
-        operation = _locked(db, operation_id, missing_ok=True)
+        operation = _locked(db, tried.id, missing_ok=True)
         if operation is not None and (
             operation.state == "ready" or _admission(operation).get("started_at") != claim
         ):
             return "superseded"
-        for path in paths:
-            if not storage.delete_object_best_effort(path):
-                log.warning("fal_video_file_kept", operation_id=str(operation_id), gcs_path=path)
+        _delete_files(tried)
         if operation is None or operation.state != "provider_complete":
             return "superseded"
         if failure == "malformed_output":
@@ -709,6 +750,50 @@ def _end_try(operation_id: uuid.UUID, claim: str, failure: str | None, paths: li
         operation.request_metadata = {**operation.request_metadata, "admission": {"tries": tries}}
         db.commit()
     return failure
+
+
+def _folder(operation: GeneratedMediaOperation) -> str:
+    """Holds this take's files and nothing else."""
+    path = scene_video_path(operation.user_id, operation.plan_item_id, operation.id, sha256="")
+    return f"{path.rpartition('/')[0]}/"
+
+
+def _delete_files(operation: GeneratedMediaOperation) -> bool:
+    folder = _folder(operation)
+    gone = storage.delete_prefix_verified(folder, timeout_s=_STORAGE_TIMEOUT_S).status
+    if gone != "verified_empty":
+        log.warning("fal_video_files_kept", operation_id=str(operation.id), status=gone)
+    return gone == "verified_empty"
+
+
+def _delete_files_of_failed_takes(db: Session, *, now: datetime) -> int:
+    """`admission` says that a try began, so files may exist. It goes once they are known to be
+    gone, which a dead worker or a storage error can put off."""
+    rows = db.scalars(
+        select(GeneratedMediaOperation)
+        .where(
+            GeneratedMediaOperation.capability == "video",
+            GeneratedMediaOperation.state == "failed",
+            GeneratedMediaOperation.request_metadata.has_key("admission"),
+            GeneratedMediaOperation.updated_at < now - _IDLE,
+        )
+        .order_by(GeneratedMediaOperation.updated_at)
+        .limit(10)
+    ).all()
+    db.commit()
+    deleted = 0
+    for row in rows:
+        gone = not _try_running(row) and _delete_files(row)
+        operation = _locked(db, row.id, missing_ok=True)
+        if operation is not None:
+            operation.updated_at = func.now()  # the others get their turn
+            if gone:
+                metadata = dict(operation.request_metadata)
+                metadata.pop("admission", None)
+                operation.request_metadata = metadata
+        db.commit()
+        deleted += gone
+    return deleted
 
 
 def _admission(operation: GeneratedMediaOperation) -> dict[str, Any]:
@@ -767,8 +852,11 @@ def reconcile_video_jobs(db: Session, *, now: datetime) -> dict[str, int]:
     counts = {"abandoned": 0, "lost": 0, "skipped": 0, "polled": 0, "admitted": 0}
     for operation_id, state, updated_at, tries in rows:
         if state in {"queued", "unknown"}:
-            enqueue_poll(operation_id, attempt=0, countdown=0)
-            counts["polled"] += 1
+            operation = _locked(db, operation_id, missing_ok=True)
+            if operation is not None and _awaits_fal(operation):
+                _send_next_poll(db, operation, countdown=0)
+                counts["polled"] += 1
+            db.commit()
         elif state == "provider_complete" and tries < MAX_ADMISSION_TRIES:
             enqueue_admission(operation_id)
             counts["admitted"] += 1
@@ -776,7 +864,7 @@ def reconcile_video_jobs(db: Session, *, now: datetime) -> dict[str, int]:
             _offer_retry_after_a_killed_try(db, operation_id)
         elif updated_at < now - _SUBMIT_LOST:
             counts[_give_up_submit(db, operation_id)] += 1
-    return counts
+    return {**counts, "files_deleted": _delete_files_of_failed_takes(db, now=now)}
 
 
 def _offer_retry_after_a_killed_try(db: Session, operation_id: uuid.UUID) -> None:

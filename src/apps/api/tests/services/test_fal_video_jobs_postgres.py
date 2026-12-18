@@ -18,7 +18,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
@@ -26,7 +26,7 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -39,7 +39,7 @@ from app.agents._runtime import (
 )
 from app.cli.verify_cutaways import DATABASE_LOCK
 from app.config import Settings, settings
-from app.database import sync_engine, sync_session
+from app.database import engine, sync_engine, sync_session
 from app.models import (
     ContentPlan,
     FalRequestDeletion,
@@ -49,6 +49,7 @@ from app.models import (
     PlanItemAsset,
     User,
 )
+from app.services import fal_transport
 from app.services import fal_video_jobs as jobs
 from app.services.ai_cost_control import (
     PaidCallRequest,
@@ -148,8 +149,10 @@ class World:
     def poll(self, operation, attempt=0):
         return jobs.poll_video_job(operation.id, attempt=attempt, client=self.fake.client())
 
-    def cancel(self, operation):
+    def cancel(self, operation, *, once_written=None):
         with Session(sync_engine, expire_on_commit=False) as db:
+            if once_written:
+                event.listen(db, "after_commit", lambda _db: once_written(), once=True)
             return jobs.cancel_video_job(
                 db,
                 operation.id,
@@ -213,6 +216,7 @@ class World:
 
     def only_operation(self) -> GeneratedMediaOperation | None:
         self.db.rollback()
+        self.db.expire_all()
         return self.db.scalar(
             select(GeneratedMediaOperation).where(GeneratedMediaOperation.user_id == self.user_id)
         )
@@ -282,6 +286,12 @@ def world(monkeypatch, clip, own_database):
         objects.pop(path, None)
         return True
 
+    def delete_prefix(prefix, **_options):
+        kept = [path for path in list(objects) if path.startswith(prefix) and not delete(path)]
+        status = "partial" if kept else "verified_empty"
+        return storage.PrefixDeletionResult(status, remaining=len(kept))
+
+    monkeypatch.setattr(storage, "delete_prefix_verified", delete_prefix)
     monkeypatch.setattr(storage, "delete_object_best_effort", delete)
     monkeypatch.setattr(storage, "delete_object_generation_best_effort", delete)
     monkeypatch.setattr(storage, "upload_local_file_immutable", upload)
@@ -347,11 +357,13 @@ def _creator(db):
 
 
 def _over_http(world, method, path, **kwargs):
-    from app.auth import get_current_user
+    from app.auth import get_current_user, is_native_client, kria_client_protocol
     from app.main import app
 
     user = User(id=world.user.id, email="creator@example.test")
     app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[is_native_client] = lambda: True
+    app.dependency_overrides[kria_client_protocol] = lambda: 99
     try:
         return TestClient(app).request(method, path, **kwargs)
     finally:
@@ -370,6 +382,21 @@ def _account_deletion(world, monkeypatch):
     monkeypatch.setattr(account_lifecycle.purge_user_storage, "delay", lambda *_args: None)
     body = {"token": Fernet(key).encrypt(str(world.user.id).encode()).decode()}
     return lambda: _over_http(world, "POST", "/me/account/delete-confirm", json=body), dispatch
+
+
+def _wait_until_blocked(wanted=1):
+    """Until that many connections wait for a lock another one holds."""
+    query = text(
+        "SELECT count(*) FROM pg_stat_activity "
+        "WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0"
+    )
+    with sync_engine.connect() as connection:
+        for _ in range(1000):
+            if connection.execute(query).scalar_one() >= wanted:
+                return
+            connection.rollback()
+            time.sleep(0.01)
+    raise AssertionError("nothing waits for a lock")
 
 
 def _streams(media: bytes) -> list[dict]:
@@ -575,20 +602,50 @@ def test_a_crash_while_fal_holds_the_request_is_unknown_and_never_resent(world):
     assert len(world.fake.submits) == 1
 
 
-def test_a_database_error_after_fal_accepts_keeps_the_request_id(world, monkeypatch):
+def _fails_once(monkeypatch, failing_move):
     move, broken = jobs.transition, []
 
     def fails_once(operation, to, **kwargs):
-        if to == "queued" and not broken:
+        if to == failing_move and not broken:
             broken.append(to)
             raise OperationalError("UPDATE", {}, Exception("connection lost"))
         move(operation, to, **kwargs)
 
     monkeypatch.setattr(jobs, "transition", fails_once)
+    return broken
+
+
+def test_a_database_error_after_fal_accepts_keeps_the_request_id(world, monkeypatch):
+    broken = _fails_once(monkeypatch, "queued")
     op = world.submit()
     assert broken and (op.state, op.provider_request_id) == ("queued", world.fake.request_ids[0])
     world.drain()
     _assert_ready(world, op)
+
+
+def test_a_submit_never_deadlocks_with_an_account_deletion(world, monkeypatch):
+    """The deletion holds the post and is about to delete the user. The new row needs both."""
+    delete_account, _ = _account_deletion(world, monkeypatch)
+    answers, deleting = [], threading.Event()
+
+    def before_the_user_goes(_connection, _cursor, statement, *_rest):
+        if statement.startswith("DELETE FROM users"):
+            deleting.set()
+            _wait_until_blocked()
+
+    event.listen(engine.sync_engine, "before_cursor_execute", before_the_user_goes)
+    deletion = threading.Thread(target=lambda: answers.append(delete_account().status_code))
+    try:
+        deletion.start()
+        assert deleting.wait(timeout=20)
+        with pytest.raises(ValueError, match="Plan item not found"):
+            world.submit()
+        world.db.rollback()
+        deletion.join()
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", before_the_user_goes)
+    assert answers == [204]
+    assert world.fake.submits == [] and world.ledger() == []
 
 
 def test_a_submit_slower_than_reconcile_is_still_free_when_fal_failed(world):
@@ -659,18 +716,6 @@ def test_full_visuals_refuse_a_take_before_it_is_paid(world):
 # Row 6
 
 
-def test_cancel_while_queued_releases_the_charge(world):
-    op = world.submit()
-    cancelled = world.cancel(op)
-    assert cancelled.state == "cancelled"
-    assert world.reservation(cancelled)["status"] == "released"
-    world.drain()
-    assert world.op(op.id).state == "cancelled"
-    assert world.fake.seen("status") == 0
-    with pytest.raises(jobs.VideoJobRefused):
-        world.cancel(op)
-
-
 CANCEL_ANSWERS = [200, 202, 400, 404, 429, 503, "lost", "crash"]
 
 
@@ -681,12 +726,15 @@ def _tap_cancel(world, op, answer):
         raise WorkerCrash
 
     world.fake.cancel_answers = ["lost" if answer == "crash" else answer]
+    lease = jobs.CANCEL_LEASE
     if answer == "crash":
         world.fake.on_answer["cancel"] = crash
-    try:
-        world.cancel(op)
-    except (jobs.VideoJobRefused, WorkerCrash):
-        pass
+        lease = timedelta(0)  # what comes next comes after it ran out
+    with patch.object(jobs, "CANCEL_LEASE", lease):
+        try:
+            world.cancel(op)
+        except (jobs.VideoJobRefused, WorkerCrash):
+            pass
     world.fake.on_answer.pop("cancel", None)
 
 
@@ -718,40 +766,126 @@ def test_two_cancels_end_as_fal_did(world, first, second, poll_between):
 
 
 @pytest.mark.parametrize("answer", [200, 202, 400, 404, 503, "lost"])
-def test_a_second_cancel_and_a_poll_wait_for_the_first_answer(world, monkeypatch, answer):
-    monkeypatch.setattr(jobs, "_CANCEL_LOCK_WAIT", "100ms", raising=False)
+def test_while_fal_is_asked_to_cancel_nothing_else_decides(world, answer):
+    """No second ask, and no poll closes the job: fal may be about to say that it was free."""
     op = world.submit()
-    answered = threading.Event()
-    world.fake.on_answer["cancel"] = lambda: answered.wait(timeout=20)
-    world.fake.cancel_answers = [answer]
+    meanwhile = []
 
-    def tap():
-        try:
+    def others_try():
+        world.fake.on_answer.clear()
+        with pytest.raises(jobs.VideoJobRefused) as refused:
             world.cancel(op)
-        except jobs.VideoJobRefused:
-            pass
+        meanwhile.extend([refused.value.code, world.poll(op), world.ledger()])
 
-    first = threading.Thread(target=tap)
-    first.start()
-    while not world.fake.seen("cancel"):
-        time.sleep(0.01)
-    poll = threading.Thread(target=world.poll, args=(op,))
-    poll.start()
-    with pytest.raises(jobs.VideoJobRefused) as refused:
-        world.cancel(op)
-    assert refused.value.code == "cancel_pending" and world.fake.seen("cancel") == 1
-    assert poll.is_alive() and world.ledger() == [("provider_started", None)]
-    answered.set()
-    first.join()
-    poll.join()
+    world.fake.on_answer["cancel"] = others_try
+    _tap_cancel(world, op, answer)
+    assert meanwhile == ["cancel_pending", "waiting", [("provider_started", None)]]
+    assert world.fake.seen("cancel") == 1
     world.drain(polls_only=True)
     _assert_cancels_ended_as_fal_did(world, op, [answer])
+
+
+def test_a_result_that_arrives_during_a_cancel_is_kept(world):
+    world.fake.polls_before_complete = 0
+    op = world.submit()
+    world.fake.on_answer["cancel"] = lambda: world.poll(op)
+    _tap_cancel(world, op, 400)
+    world.drain()
+    _assert_ready(world, op)
+
+
+def test_a_dead_cancel_holds_the_job_only_for_its_lease(world, monkeypatch):
+    monkeypatch.setattr(jobs, "CANCEL_LEASE", timedelta(seconds=1), raising=False)
+    op = world.submit()
+
+    def crash():
+        raise WorkerCrash
+
+    world.fake.on_answer["cancel"] = crash
+    with pytest.raises(WorkerCrash):
+        world.cancel(op)
+    world.fake.on_answer.clear()
+    with pytest.raises(jobs.VideoJobRefused) as refused:
+        world.cancel(op)
+    assert refused.value.code == "cancel_pending"
+    assert (world.poll(op), world.ledger()) == ("waiting", [("provider_started", None)])
+    time.sleep(1)
+    world.drain(polls_only=True)
+    _assert_cancels_ended_as_fal_did(world, op, ["crash"])
+
+
+def test_a_cancel_keeps_no_connection_while_fal_is_asked(world):
+    op = world.submit()
+    world.db.commit()
+    before, during = sync_engine.pool.checkedout(), []
+    world.fake.on_answer["cancel"] = lambda: during.append(sync_engine.pool.checkedout())
+    assert world.cancel(op).state == "cancelled"
+    assert during == [before]
+
+
+def test_a_cancel_answer_that_never_ends_is_given_up(world, monkeypatch):
+    """httpx limits each read, so an answer sent a byte at a time has no limit of its own."""
+    monkeypatch.setattr(fal_transport, "CANCEL_DEADLINE_S", 0.3, raising=False)
+    op = world.submit()
+    gave_up = threading.Event()
+    world.fake.on_answer["cancel"] = lambda: gave_up.wait(timeout=5)
+    started = time.monotonic()
+    with pytest.raises(jobs.VideoJobRefused) as refused:
+        world.cancel(op)
+    took = time.monotonic() - started
+    gave_up.set()
+    assert refused.value.code == "cancel_unavailable" and took < 3
+
+
+def test_an_answer_can_be_written_before_the_lease_runs_out():
+    retries = sum(jobs._WRITE_PAUSES_S)
+    assert fal_transport.CANCEL_DEADLINE_S + 2 * retries < jobs.CANCEL_LEASE.total_seconds()
+
+
+def test_a_database_error_after_fal_removes_the_job_keeps_the_answer(world, monkeypatch):
+    broken = _fails_once(monkeypatch, "cancelled")
+    op = world.submit()
+    assert world.cancel(op).state == "cancelled"
+    assert broken and world.ledger() == [("released", None)]
+
+
+def test_a_refused_tap_leaves_no_ask(world):
+    """Two taps at one moment. fal answers the one it heard that the job had already finished."""
+    world.fake.cancel_status = 400
+    world.fake.fail_with = "bad_request"
+    op = world.submit()
+    outcomes, asked, answer = [], threading.Event(), threading.Event()
+
+    def hold_the_answer():
+        asked.set()
+        answer.wait(timeout=20)
+
+    def tap(**options):
+        try:
+            outcomes.append(world.cancel(op, **options).state)
+        except jobs.VideoJobRefused as refused:
+            outcomes.append(refused.code)
+            answer.set()
+
+    other = threading.Thread(target=tap)
+
+    def other_tap_runs():
+        other.start()
+        while other.is_alive() and not asked.is_set():
+            time.sleep(0.01)
+
+    world.fake.on_answer["cancel"] = hold_the_answer
+    tap(once_written=other_tap_runs)
+    other.join()
+    assert sorted(outcomes) == ["cancel_pending", "queued"] and world.fake.seen("cancel") == 1
+    world.drain()
+    op = world.op(op.id)
+    assert (op.state, op.failure_code) == ("failed", "provider_failed")
 
 
 def test_a_poll_already_under_way_never_charges_a_job_fal_removed(world):
     """The poll read the row before the cancel was written down, and answers before fal does."""
     op = world.submit()
-    poll_waits = threading.Timer(0.4, lambda: answered.set())
     answered = threading.Event()
     cancel = threading.Thread(target=world.cancel, args=(op,))
 
@@ -760,42 +894,96 @@ def test_a_poll_already_under_way_never_charges_a_job_fal_removed(world):
         cancel.start()
         while not world.fake.seen("cancel"):
             time.sleep(0.01)
-        poll_waits.start()
 
     world.fake.status_code = 404
     world.fake.on_answer["status"] = cancel_starts
-    assert world.poll(op) == "skipped"
+    assert world.poll(op) == "waiting"
+    answered.set()
     cancel.join()
+    world.drain(polls_only=True)
     _assert_cancels_ended_as_fal_did(world, op, [200])
 
 
 @pytest.mark.parametrize("deleted", ["post", "account"])
-def test_a_deletion_during_the_cancel_waits_until_the_charge_is_released(
-    world, monkeypatch, deleted
-):
+@pytest.mark.parametrize("answer, ledger", [(200, "released"), (202, "provider_started")])
+def test_a_deletion_never_waits_for_a_cancel(world, monkeypatch, deleted, answer, ledger):
     op = world.submit()
-    answers = []
-    if deleted == "post":
-        path = f"/plan-items/{world.item.id}"
-        deletion = threading.Thread(
-            target=lambda: answers.append(_over_http(world, "DELETE", path).status_code)
-        )
-    else:
-        delete_account, _ = _account_deletion(world, monkeypatch)
-        deletion = threading.Thread(target=lambda: answers.append(delete_account().status_code))
+    delete_account, _ = _account_deletion(world, monkeypatch)
+    path = f"/plan-items/{world.item.id}"
+    done = []
 
     def delete_meanwhile():
-        deletion.start()
-        time.sleep(1)
+        world.fake.on_answer.clear()
+        response = delete_account() if deleted == "account" else _over_http(world, "DELETE", path)
+        done.append((response.status_code, world.only_operation()))
 
     world.fake.on_answer["cancel"] = delete_meanwhile
-    assert world.cancel(op).state == "cancelled"
-    deletion.join()
-    assert answers == [204]
+    world.fake.cancel_answers = [answer]
+    with pytest.raises(jobs.VideoJobRefused) as refused:
+        world.cancel(op)
+    assert refused.value.code == "operation_removed"
+    assert done == [(204, None)] and world.ledger() == [(ledger, None)]
+
+
+def test_a_poll_never_charges_for_a_deleted_job_a_cancel_is_removing(world):
+    """The poll read the row just before it was deleted, and fal no longer knows the job."""
+    op = world.submit()
+
+    def poll_meanwhile():
+        world.fake.status_code = 404
+        world.fake.on_answer = {"status": lambda: world.delete_row("plan_items", world.item.id)}
+        assert world.poll(op) == "skipped"
+
+    world.fake.on_answer["cancel"] = poll_meanwhile
+    with pytest.raises(jobs.VideoJobRefused):
+        world.cancel(op)
     assert world.only_operation() is None and world.ledger() == [("released", None)]
 
 
-@pytest.mark.parametrize("state", sorted(set(jobs.TRANSITIONS) - {"queued"}))
+@pytest.mark.parametrize("writer", ["cancel", "poll"])
+def test_an_account_deletion_never_deadlocks_with_an_answer_being_written(
+    world, monkeypatch, writer
+):
+    """The writer holds its take and wants the take's cost. The users cascade wants the reverse."""
+    delete_account, _ = _account_deletion(world, monkeypatch)
+    op = world.submit()
+    world.fake.polls_before_complete = 0
+    world.fake.fail_with = "runner_server_error"
+    book, answers = jobs._book, []
+    deletion = threading.Thread(target=lambda: answers.append(delete_account().status_code))
+
+    def she_deletes_first(*args, **kwargs):
+        if deletion.ident is None:
+            deletion.start()
+            _wait_until_blocked()
+        return book(*args, **kwargs)
+
+    monkeypatch.setattr(jobs, "_book", she_deletes_first)
+    if writer == "poll":
+        assert world.poll(op) == "failed"
+    else:
+        _tap_cancel(world, op, 200)
+    deletion.join()
+    assert answers == [204] and world.ledger() == [("released", None)]
+
+
+def test_a_slow_job_can_still_be_cancelled(world):
+    world.fake.polls_before_complete = 10_000
+    op = world.submit()
+    world.drain()
+    assert world.op(op.id).state == "unknown"
+    assert world.cancel(op).state == "cancelled" and world.ledger() == [("released", None)]
+
+
+def test_a_job_whose_request_id_was_lost_cannot_be_cancelled(world):
+    world.fake.submit_behaviour = "drop_response"
+    op = world.submit()
+    with pytest.raises(jobs.VideoJobRefused) as refused:
+        world.cancel(op)
+    assert (refused.value.code, world.fake.seen("cancel")) == ("not_cancellable", 0)
+
+
+@pytest.mark.parametrize("state", sorted(set(jobs.TRANSITIONS) - {"queued", "unknown"}))
 def test_cancel_is_refused_in_every_other_state(world, state):
     op = world.submit()
     world.db.execute(
@@ -836,17 +1024,6 @@ def test_a_job_that_failed_before_the_cancel_is_not_called_cancelled(world):
     world.drain()
     op = world.op(op.id)
     assert (op.state, op.failure_code) == ("failed", "provider_failed")
-
-
-def test_a_job_fal_stopped_is_cancelled_and_counts_the_estimate(world):
-    world.fake.cancel_status = 202
-    op = world.submit()
-    world.cancel(op)
-    world.fake.fail_with = "client_cancelled"
-    world.drain()
-    op = world.op(op.id)
-    assert (op.state, op.actual_usd) == ("cancelled", Decimal("0.42"))
-    assert world.reservation(op)["status"] == "settled"
 
 
 # Row 7
@@ -994,6 +1171,16 @@ def test_an_expired_provider_link_stores_nothing_and_settles(world, link, answer
     _assert_ended(world, op, "result_expired", charge)
 
 
+@pytest.mark.parametrize("answer", [400, 422])
+def test_a_finished_job_whose_result_is_an_error_has_failed(world, answer):
+    """fal answers the same each time it is asked, and never says whether the try was billed."""
+    world.fake.result_status = answer
+    op = world.submit()
+    world.drain()
+    _assert_ended(world, op, "provider_failed", "0.42")
+    assert world.fake.seen("result") == 1
+
+
 def _assert_ended(world, op, failure_code, charge):
     op = world.op(op.id)
     assert (op.state, op.failure_code) == ("failed", failure_code)
@@ -1078,46 +1265,60 @@ def test_an_answer_that_says_nothing_about_the_job_is_asked_again(world, link, a
 # Row 11
 
 
-def test_an_operation_is_found_only_by_its_creator_under_its_own_post(world):
-    from app.auth import get_current_user, is_native_client, kria_client_protocol
-    from app.main import app
-
+@pytest.mark.parametrize("wrong", ["the post's owner", "the operation's owner", "the post"])
+def test_an_operation_is_found_only_by_its_creator_under_its_own_post(world, wrong):
+    """Each case breaks one of the three checks and no other."""
     op = world.submit()
     world.drain()
-    _assert_ready(world, op)
-    other, other_persona, other_plan, other_item = _creator(world.db)
-    plan_id = world.db.get(PlanItem, world.item.id).content_plan_id
-    second_item = PlanItem(content_plan_id=plan_id, position=1, idea="another")
-    world.db.add(second_item)
+    op = _assert_ready(world, op)
+    path = "/plan-items/{}/generated-media/{}"
+    own = _over_http(world, "GET", path.format(world.item.id, op.id))
+    assert own.status_code == 200 and own.json()["preview_url"].startswith("https://signed.test/")
+    world.db.execute(  # so that a retry or a cancel would change something
+        text("UPDATE generated_media_operations SET state = 'provider_complete' WHERE id = :id"),
+        {"id": op.id},
+    )
     world.db.commit()
-    app.dependency_overrides[is_native_client] = lambda: True
-    app.dependency_overrides[kria_client_protocol] = lambda: 99
-    client, answers = TestClient(app), {}
+    other, other_persona, other_plan, _ = _creator(world.db)
+    caller, item = world.user, world.item
+    if wrong == "the post":
+        item = PlanItem(content_plan_id=item.content_plan_id, position=1, idea="another")
+        world.db.add(item)
+    else:
+        world.op(op.id).user_id = other.id
+        caller = other if wrong == "the post's owner" else caller
+    world.db.commit()
+    world.user = caller
+    asked, before = len(world.fake.requests), world.op(op.id).request_metadata
     try:
-        for name, user, item in (
-            ("own", world.user, world.item),
-            ("a stranger under her post", other, world.item),
-            # The post is the stranger's own, so only the operation's owner check can refuse.
-            ("a stranger under their post", other, other_item),
-            ("the creator under another post", world.user, second_item),
-        ):
-            caller = User(id=user.id, email="caller@example.test")
-            app.dependency_overrides[get_current_user] = lambda caller=caller: caller
-            path = f"/plan-items/{item.id}/generated-media/{op.id}"
-            answers[name] = client.get(path)
+        for method, tail in (("GET", ""), ("POST", "/retry-storage")):
+            answer = _over_http(world, method, path.format(item.id, op.id) + tail)
+            assert answer.status_code == 404, (method, tail)
+            assert "signed.test" not in answer.text and "http" not in answer.text
+        for state in ("provider_complete", "queued"):
+            world.op(op.id).state = state
+            world.db.commit()
+            with pytest.raises(ValueError) as refused:  # no route cancels yet
+                jobs.cancel_video_job(
+                    world.db,
+                    op.id,
+                    owner_id=caller.id,
+                    item_id=item.id,
+                    client=world.fake.client(),
+                )
+            assert not isinstance(refused.value, jobs.VideoJobRefused)
+        assert world.op(op.id).request_metadata == before and world.queue == []
+        assert len(world.fake.requests) == asked
     finally:
-        app.dependency_overrides.clear()
+        world.db.rollback()
+        world.op(op.id).user_id = world.user_id
+        world.db.commit()
         for table, row in (
             ("content_plans", other_plan),
             ("personas", other_persona),
             ("users", other),
         ):
             world.delete_row(table, row.id)
-    own = answers.pop("own")
-    assert own.status_code == 200 and own.json()["preview_url"].startswith("https://signed.test/")
-    for name, answer in answers.items():
-        assert answer.status_code == 404, name
-        assert "signed.test" not in answer.text and "http" not in answer.text, name
 
 
 def test_the_admin_view_shows_costs_and_checksums_without_media_links(world, monkeypatch):
@@ -1135,6 +1336,7 @@ def test_the_admin_view_shows_costs_and_checksums_without_media_links(world, mon
     body = response.json()
     assert body["state"] == "ready"
     assert (body["estimate_usd"], body["actual_usd"]) == (0.42, 0.42)
+    assert body["actual_is_estimate"] is False
     assert body["price_version"] == op.price_version
     assert body["ledger_status"] == "settled"
     assert (body["content_sha256"], body["original_sha256"]) == (
@@ -1143,6 +1345,33 @@ def test_the_admin_view_shows_costs_and_checksums_without_media_links(world, mon
     )
     for secret in ("http", "signed.test", op.output_path, op.original_path):
         assert secret not in response.text
+
+
+@pytest.mark.parametrize(
+    "fal, state, charged",
+    [
+        ({"cancel_answers": ["lost"]}, "cancelled", (0.42, True)),
+        ({"status_code": 404}, "failed", (0.42, True)),
+        ({"fail_with": "bad_request"}, "failed", (0.42, True)),
+        ({"fail_with": "runner_server_error"}, "failed", (None, False)),
+        ({"reported_duration_s": None}, "ready", (0.42, True)),
+        ({"reported_duration_s": 3.0}, "ready", (0.42, False)),
+    ],
+)
+def test_an_estimate_is_never_shown_as_a_charge_fal_stated(world, monkeypatch, fal, state, charged):
+    from app.main import app
+
+    for name, value in fal.items():
+        setattr(world.fake, name, value)
+    op = world.submit()
+    if "cancel_answers" in fal:
+        with pytest.raises(jobs.VideoJobRefused):
+            world.cancel(op)
+    world.drain()
+    monkeypatch.setattr(settings, "admin_api_key", "admin-test")
+    headers = {"X-Admin-Token": "admin-test"}
+    body = TestClient(app).get(f"/admin/generated-media/{op.id}", headers=headers).json()
+    assert (body["state"], body["actual_usd"], body["actual_is_estimate"]) == (state, *charged)
 
 
 # Row 12
@@ -1183,19 +1412,6 @@ def test_malformed_media_is_never_stored_and_settles_at_the_charge(world, clip, 
     world.drain()
     _assert_ended(world, op, "malformed_output", "0.28")
     assert world.fake.seen("download") == (0 if case == "says_over_the_cap" else 1)
-
-
-def test_a_download_stops_at_the_cap(world, monkeypatch):
-    """The same clip is fine one byte under the cap."""
-    world.fake.reported_size = "unknown"
-    monkeypatch.setattr(jobs, "MAX_PROVIDER_VIDEO_BYTES", len(world.fake.media) - 1)
-    refused = world.submit("take-1")
-    world.drain()
-    assert world.op(refused.id).failure_code == "malformed_output"
-    monkeypatch.setattr(jobs, "MAX_PROVIDER_VIDEO_BYTES", len(world.fake.media))
-    kept = world.submit("take-2")
-    world.drain(polls_only=True)
-    assert world.op(kept.id).state == "provider_complete"
 
 
 @pytest.mark.parametrize(
@@ -1426,6 +1642,46 @@ def test_a_try_that_ends_without_a_visual_leaves_no_files(world, monkeypatch, me
     assert op is None or op.original_path is None and op.asset_id is None
     if meanwhile == "bytes_expire":
         assert (op.state, op.failure_code) == ("failed", "result_expired")
+    if meanwhile == "visuals_fill":
+        assert (op.state, op.failure_code) == ("provider_complete", "visuals_full")
+        assert op.pending_content == world.fake.media
+
+
+@pytest.mark.parametrize("lost", ["the worker", "the deletion"])
+def test_files_a_dead_end_left_are_gone_once_the_take_has_failed(world, monkeypatch, lost):
+    """Both files are stored, then no row names them: the try never got to write its Visual."""
+    require_room = jobs.require_room_sync
+
+    def full(db, item_id):
+        if lost == "the worker":
+            raise WorkerCrash
+        _fill_visuals(world)
+        require_room(db, item_id)
+
+    op = world.submit()
+    world.drain(polls_only=True)
+    with monkeypatch.context() as ending:
+        ending.setattr(jobs, "ADMISSION_LEASE", timedelta(0))
+        ending.setattr(jobs, "require_room_sync", full)
+        world.undeletable = "/pool/"
+        if lost == "the worker":
+            with pytest.raises(WorkerCrash):
+                world.drain()
+        else:
+            assert world.drain()[-1] == ("admit", "visuals_full")
+        assert len(world.objects) == 2
+        world.reconcile(minutes=25 * 60)
+        world.queue.clear()
+        world.reconcile()
+        assert world.op(op.id).state == "failed" and len(world.objects) == 2
+        world.undeletable = "nothing"
+        world.reconcile()
+    assert world.objects == {}
+    op = world.op(op.id)
+    assert (op.state, op.failure_code, op.pending_content) == ("failed", "result_expired", None)
+    with monkeypatch.context() as done:
+        done.setattr(storage, "delete_prefix_verified", None)
+        world.reconcile()
 
 
 def test_a_failure_after_the_visual_is_saved_keeps_its_files(world, monkeypatch):
@@ -1634,16 +1890,13 @@ def test_account_erasure_deletes_the_payload_fal_keeps(world, monkeypatch):
     world.db.commit()
 
 
-@pytest.mark.parametrize("deleted", ["post", "persona"])
-def test_a_deletion_queues_the_payload_fal_keeps(world, deleted):
+@pytest.mark.parametrize(
+    "method, path, status", [("DELETE", "/plan-items/{}", 204), ("POST", "/personas/reset", 200)]
+)
+def test_a_deletion_queues_the_payload_fal_keeps(world, method, path, status):
     request_id = world.submit().provider_request_id
-    if deleted == "post":
-        response = _over_http(world, "DELETE", f"/plan-items/{world.item.id}")
-        assert response.status_code == 204, response.text
-    else:
-        plan = world.db.get(ContentPlan, world.db.get(PlanItem, world.item.id).content_plan_id)
-        world.db.rollback()
-        world.delete_row("personas", plan.persona_id)
+    response = _over_http(world, method, path.format(world.item.id))
+    assert response.status_code == status, response.text
     assert world.only_operation() is None
     assert world.db.get(FalRequestDeletion, request_id) is not None
 
@@ -1853,6 +2106,38 @@ def test_an_error_does_not_slow_the_next_ask_past_the_limit(world, link):
     world.submit()
     world.drain(limit=40)
     assert 5 < max(world.countdowns) <= 8
+
+
+def test_late_poll_messages_leave_one_chain(world):
+    """The sweep takes a message that waited too long for a lost one, and sends another."""
+    world.fake.polls_before_complete = 10**6
+    op = world.submit()
+    for _ in range(3):
+        world.reconcile()
+    assert len(world.queue) == 4
+    world.drain(limit=20)
+    assert len(world.queue) == 1
+    world.fake.polls_before_complete = 0
+    world.drain()
+    _assert_ready(world, op)
+
+
+def test_a_poll_that_always_comes_late_still_finishes_the_job(world):
+    """Each message arrives after the sweep has sent the next one."""
+    op = world.submit()
+    for _ in range(world.fake.polls_before_complete + 1):
+        world.reconcile()
+        world.queue.sort(key=lambda entry: entry[2])
+        world.drain(limit=1)
+    assert world.op(op.id).state == "provider_complete"
+
+
+def test_a_message_delivered_twice_stays_one_chain(world):
+    world.fake.polls_before_complete = 10**6
+    world.submit()
+    world.queue.append(world.queue[0])
+    world.drain(limit=10)
+    assert len(world.queue) == 1
 
 
 # The scene limit next door

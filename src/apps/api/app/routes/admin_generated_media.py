@@ -32,6 +32,7 @@ class AdminGeneratedMedia(BaseModel):
     price_version: str | None
     estimate_usd: float | None
     actual_usd: float | None
+    actual_is_estimate: bool  # fal never said what it charged
     ledger_status: str | None
     content_sha256: str | None
     original_sha256: str | None
@@ -53,7 +54,9 @@ async def generated_media_operation(
         text("SELECT status FROM ai_cost_reservations WHERE id = :id"),
         {"id": operation.reservation_id},
     )
-    fields = set(AdminGeneratedMedia.model_fields) - {"ledger_status"}
+    fields = set(AdminGeneratedMedia.model_fields) - {"ledger_status", "actual_is_estimate"}
     return AdminGeneratedMedia(
-        **{name: getattr(operation, name) for name in fields}, ledger_status=ledger_status
+        **{name: getattr(operation, name) for name in fields},
+        ledger_status=ledger_status,
+        actual_is_estimate=operation.request_metadata.get("actual_is_estimate", False),
     )
