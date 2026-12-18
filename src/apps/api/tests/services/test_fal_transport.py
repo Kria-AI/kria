@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import inspect
 import json
 import logging
@@ -178,11 +179,16 @@ class SlowFal:
         if self.starting_with == "its handshake":
             time.sleep(1)
         try:
-            with self._tls.wrap_socket(connection, server_side=True) as peer:
-                if request := peer.recv(65536):
-                    self._send(peer, request.split()[1].decode().partition("?")[0])
-                else:
+            secure = self._tls.wrap_socket(connection, server_side=True)
+            with secure as peer, peer.makefile("rb") as request:
+                first_line = request.readline()
+                if not first_line:
                     self.cut.set()
+                    return
+                # All of it: Linux resets a connection that is closed with something unread.
+                headers = http.client.parse_headers(request)
+                request.read(int(headers.get("Content-Length", 0)))
+                self._send(peer, first_line.split()[1].decode().partition("?")[0])
         except OSError:
             self.cut.set()
 
@@ -273,6 +279,7 @@ def test_an_answer_that_never_ends_is_cut_off(creator, monkeypatch, tls, call, s
     took = time.monotonic() - started
     cut = fal.cut.wait(timeout=2)
     fal.close()
+    assert str(err.value) == "fal request failed: no whole answer in time"
     assert took < 4 and cut
     assert err.value.status_code is None and err.value.timed_out
     assert err.value.request_may_have_been_accepted is (call == "submit")
