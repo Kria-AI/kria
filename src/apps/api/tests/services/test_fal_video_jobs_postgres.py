@@ -420,18 +420,6 @@ def _wait_until_blocked(wanted=1, *, or_ended=None):
     raise AssertionError("nothing waits for a lock")
 
 
-def _before_the_store_locks(monkeypatch, act):
-    """``act`` once the clip is encoded, just before the store asks for its locks. The encode takes
-    under 1 s on a laptop and 4 s on a slow CI runner, so no fixed wait will do."""
-    lock = jobs._lock_for_a_visual
-
-    def act_first(*args):
-        act()
-        return lock(*args)
-
-    monkeypatch.setattr(jobs, "_lock_for_a_visual", act_first)
-
-
 def _streams(media: bytes) -> list[dict]:
     with tempfile.NamedTemporaryFile(suffix=".mp4") as file:
         file.write(media)
@@ -1173,12 +1161,17 @@ def test_storing_a_clip_never_deadlocks_with_another_request(
     op = world.submit()
     world.drain(polls_only=True)
     world.db.commit()
-    store_locks = threading.Event()
-    _before_the_store_locks(monkeypatch, store_locks.set)
+    lock, store_locks = jobs._lock_for_a_visual, threading.Event()
 
-    def until_the_store_has_tried():
-        assert store_locks.wait(timeout=25)
+    def lock_for_a_visual(*args):
+        store_locks.set()
+        return lock(*args)
+
+    def until_the_store_has_tried():  # it encodes the clip first, for seconds on a slow runner
+        assert store_locks.wait(timeout=20)
         time.sleep(1.5)
+
+    monkeypatch.setattr(jobs, "_lock_for_a_visual", lock_for_a_visual)
 
     with _route_that_stops_halfway(world, route, until_the_store_has_tried) as answers:
         assert jobs.admit_video_job(op.id) == stored
@@ -1198,14 +1191,11 @@ def test_a_clip_waits_for_none_of_its_locks(world, monkeypatch, taken):
         ),
     }[taken]
     world.db.commit()
-    with sync_engine.connect() as another_request, monkeypatch.context() as patched:
-        ends = threading.Timer(3, another_request.rollback)  # or a store that waits never returns
-
-        def she_is_busy():
-            another_request.execute(lock)
-            ends.start()
-
-        _before_the_store_locks(patched, she_is_busy)
+    with sync_engine.connect() as another_request:
+        another_request.execute(lock)
+        # Only a store that waits lives to see this. It is long because the encode comes first.
+        ends = threading.Timer(20, another_request.rollback)
+        ends.start()
         assert jobs.admit_video_job(op.id) == "storage_failed"
         ends.cancel()
     assert world.objects == {}
