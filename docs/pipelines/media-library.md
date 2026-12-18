@@ -186,6 +186,22 @@ reuse of a reading the phone already sent. Assets whose every capture-bearing po
 before KRI-1853 stay undated. Capture never enters thread state or events, and the library API
 does not return it.
 
+Where it was filmed lasts only as long as the media (owner ruling, 2026-12-18). When retention
+deletes an asset's last cloud copy (`media_library_retention.finish_source_deletion`, no other
+source `available` or `deleting`), `media_library_capture.forget_where_filmed` strips `place`
+and `coarse_location` in the same transaction, under the owner lock, and keeps
+`capture_time`. A capture with nothing left becomes `{}`, which reads as no capture. Warnings,
+report-only manifests and skipped deletes never clear it, and a re-run is a no-op.
+
+- A copy that goes `missing` (access or re-upload verification found the bytes changed or
+  gone) is not expiry. An asset whose copies all went `missing` keeps its place, since
+  retention never deletes a `missing` copy.
+- Archive only hides the asset. Its copies still expire on the same clock, and the place goes
+  with the last one.
+- Account erasure deletes the asset row and its capture.
+- A re-saved clip or photo revives the asset with its time only. The post it is picked into
+  keeps the phone's new reading as its own; the asset never takes a place back.
+
 ## Camera-roll collections (KRI-729–732)
 
 The native collection flow reuses catalogue/source identities and local-original bindings.
@@ -343,7 +359,9 @@ repeatable export proof, offline evaluation contracts and remaining human eviden
 Archive hides future selection and preserves editable consumers. Catalogue
 membership and facts do not pin cloud copies; editable-post references do.
 Inactive copies receive warnings after 83 days and become eligible after 90 days
-and an actual seven-day warning lead. Catalogue records/facts survive expiry.
+and an actual seven-day warning lead. Catalogue records/facts survive expiry, except
+where the asset was filmed: its last copy's expiry clears it and keeps the time
+([Capture on reuse](#capture-on-reuse)).
 Confirmed account deletion removes captured post projections before owner/source
 cascades and retains existing durable erasure outboxes. Immediate primary-root
 cleanup is best effort; delayed verified sweeps cover both owned roots and late

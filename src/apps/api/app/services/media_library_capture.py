@@ -8,20 +8,35 @@ that still holds the phone's reading, found through the asset's own usage refere
 
 Capture is never read from the stored bytes: with the phone's "Use when and where clips and
 photos were taken" setting off nothing is sent, and the server cannot tell that from this bug.
+
+Where it was filmed lasts only as long as the media: when an asset's last cloud copy expires,
+``forget_where_filmed`` strips the place and coarse location and keeps the time.
 """
 
 from __future__ import annotations
 
 from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import Text, cast, func, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.kria.media_sources import ClipCapture
-from app.models import CreationThread, MediaAsset, MediaAssetReference, PlanItem, PlanItemAsset
+from app.models import (
+    CreationThread,
+    MediaAsset,
+    MediaAssetReference,
+    MediaAssetSource,
+    PlanItem,
+    PlanItemAsset,
+)
+from app.services.job_storage_paths import project_media_reference_lock_key
 
 # Posts read per asset, per lane, when deriving a missing capture.
 _POSTS_READ = 20
+# The parts of a capture that say where it was filmed.
+_WHERE = ("coarse_location", "place")
 
 
 def parse_capture(raw: object) -> ClipCapture | None:
@@ -43,13 +58,45 @@ async def capture_of(
     db: AsyncSession, asset: MediaAsset, *, sent: ClipCapture | None = None
 ) -> ClipCapture | None:
     """The capture for one use of ``asset``: what the phone ``sent`` with this use, else the
-    asset's own. The first capture seen is kept on the asset; a stored one is never replaced."""
+    asset's own. The first capture seen is kept on the asset; a stored one, even one emptied when
+    its media expired, is never replaced."""
     if asset.kind not in {"video", "image"}:
         return None
     stored = parse_capture(asset.capture)
-    if stored is None and (found := sent or await _from_posts(db, asset)) is not None:
+    if asset.capture is None and (found := sent or await _from_posts(db, asset)) is not None:
         stored = await _remember(db, asset, found)
     return sent or stored
+
+
+def forget_where_filmed(db: Session, expired: MediaAssetSource) -> None:
+    """Strip where ``expired``'s asset was filmed when no other cloud copy of it is left.
+
+    The capture time stays. A capture with nothing left is ``{}``, not NULL, so a later reuse or
+    re-save never puts a place back. A no-op on a re-run and on an asset without a place."""
+    owner = expired.user_id
+    # Under the owner fence, a source or reference written concurrently has either committed
+    # (and the statement below sees it) or waits for this transaction.
+    db.execute(select(func.pg_advisory_xact_lock(project_media_reference_lock_key(owner))))
+    live = select(MediaAssetSource.id).where(
+        MediaAssetSource.user_id == owner,
+        MediaAssetSource.asset_id == expired.asset_id,
+        MediaAssetSource.id != expired.id,
+        MediaAssetSource.status.in_(("available", "deleting")),
+    )
+    stripped = MediaAsset.capture
+    for key in _WHERE:
+        stripped = stripped.op("-", return_type=JSONB)(cast(key, Text))
+    db.execute(
+        update(MediaAsset)
+        .where(
+            MediaAsset.id == expired.asset_id,
+            MediaAsset.user_id == owner,
+            or_(*(MediaAsset.capture.has_key(key) for key in _WHERE)),
+            ~live.exists(),
+        )
+        .values(capture=stripped)
+        .execution_options(synchronize_session=False)
+    )
 
 
 async def _remember(
