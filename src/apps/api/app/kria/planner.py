@@ -7830,10 +7830,11 @@ async def _turn_clip_order(
     added, and after a render the editor timeline (which already holds every drag and manual
     edit). Never raises: a turn that cannot read the order plans without it."""
     try:
-        from app.services.story_parts import base_id, load_ledger_base  # noqa: PLC0415
+        from app.services.story_parts import base_id  # noqa: PLC0415
 
-        # STORY_PARTS_ORDER_ENABLED: what nobody moved is the story-parts order, Visuals in it.
-        base = await load_ledger_base(db, item)
+        # STORY_PARTS_ORDER_ENABLED: what nobody moved is the default order of what the newest
+        # draft plays, Visuals in it (the base its card was shown on).
+        base = await draft_ledger_base(db, thread_id=thread_id, item=item)
         assignments = [
             row
             for row in base.rows
@@ -7899,10 +7900,11 @@ async def _turn_clip_order(
         )
         # KRI-1594: clips are named with the creator's group words everywhere the card names them.
         try:
-            intents = await _active_resolved_clip_intents(db, thread_id)
+            active = await _active_strategy(db, thread_id)
         except Exception:  # noqa: BLE001 - a missing name costs a name, never the order
             log.warning("kria_clip_order_groups_failed", thread_id=str(thread_id), exc_info=True)
-            intents = None
+            active = None
+        intents = (active or {}).get("resolved_clip_intents")
         groups = clip_order_card.known_group_words(events, intents)
         # "Use this order" on the newest card: every clip on it is where the creator wants it.
         card = clip_order_card.last_card(events)
@@ -7924,9 +7926,9 @@ async def _turn_clip_order(
         return None
 
 
-async def _active_resolved_clip_intents(db: AsyncSession, thread_id: uuid.UUID) -> object:
-    """The resolved clip intents of the thread's newest strategy draft (the session's active
-    plan), for the creator's group words; None when there is none."""
+async def _active_strategy(db: AsyncSession, thread_id: uuid.UUID) -> dict | None:
+    """The thread's newest strategy draft (the session's active plan), None when there is none:
+    the creator's group words and what the draft plays are read from it."""
     active = (
         await db.execute(
             select(CreatorAgentSession.active_plan)
@@ -7938,7 +7940,23 @@ async def _active_resolved_clip_intents(db: AsyncSession, thread_id: uuid.UUID) 
         )
     ).scalar_one_or_none()
     strategy = active.get("strategy") if isinstance(active, dict) else None
-    return strategy.get("resolved_clip_intents") if isinstance(strategy, dict) else None
+    return strategy if isinstance(strategy, dict) else None
+
+
+async def draft_ledger_base(db: AsyncSession, *, thread_id: uuid.UUID, item: PlanItem) -> Any:
+    """The clip-order ledger base of the thread's newest draft (``story_parts.load_ledger_base``
+    over what it plays): the base its card was shown on, so a drag on that card replays over
+    the same items. Never raises: without the draft or its brief, the whole item."""
+    from app.services.story_parts import load_ledger_base  # noqa: PLC0415
+
+    strategy: dict | None = None
+    brief: CreativeBrief | None = None
+    try:
+        strategy = await _active_strategy(db, thread_id)
+        brief = await load_latest_brief(db, thread_id) if strategy is not None else None
+    except Exception:  # noqa: BLE001 - the whole item is the safe base
+        log.warning("kria_clip_order_draft_unread", thread_id=str(thread_id), exc_info=True)
+    return await load_ledger_base(db, item, strategy=strategy, brief=brief)
 
 
 _REORDER_OPS = frozenset({"reorder_clip", "reorder_clips_by"})
@@ -8432,7 +8450,86 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
             item_id=kwargs["item_id"],
             creator_text=kwargs.get("user_message"),
         )
+        planned = await _with_shown_order(
+            db,
+            planned,
+            turn_order,
+            thread_id=kwargs["thread_id"],
+            item=current,
+            creator_text=kwargs.get("user_message"),
+        )
     return planned
+
+
+async def _with_shown_order(
+    db: AsyncSession,
+    planned: PlannedKriaTurn,
+    turn: clip_order_ledger.TurnClipOrder,
+    *,
+    thread_id: uuid.UUID,
+    item: PlanItem | None,
+    creator_text: str | None,
+) -> PlannedKriaTurn:
+    """Prod thread 88edb12f: the order the draft's clip-order card shows is the order that renders.
+
+    Runs last on the FINAL draft (after the gate and the story sequencer), before any render,
+    for a build that is shown the card or its listing. The card is built after this turn from the
+    same base and entries (`clip_order_card.card_for`), and it shows the order this pins
+    (`clip_order_card.shown_pin`; nothing when someone else orders the clips). Never fails a turn.
+    """
+    from app.services import clip_order_card  # noqa: PLC0415
+    from app.services.story_parts import load_ledger_base  # noqa: PLC0415
+
+    plan = planned.plan
+    if (
+        item is None
+        or turn.rendered
+        or plan.mode != "act"
+        or not plan.intents
+        or plan.intents[0].tool_name != "draft.apply_strategy"
+        or not isinstance(planned.media_snapshot, dict)
+        or clip_order_card.card_gate(planned.client_protocol) == "none"
+    ):
+        return planned
+    strategy = plan.intents[0].arguments.get("strategy")
+    if not isinstance(strategy, dict) or not clip_order_card.card_applies(strategy):
+        return planned
+    try:
+        brief: CreativeBrief | None = await load_latest_brief(db, thread_id)
+        if planned.brief_updates and brief is not None:
+            with suppress(BriefUpdateBatchError):
+                brief = apply_updates(
+                    brief, planned.brief_updates, source_turn_id=None, creator_text=creator_text
+                )
+        base = await load_ledger_base(db, item, strategy=strategy, brief=brief)
+        rows = (
+            await db.execute(
+                select(CreationThreadEvent.role, CreationThreadEvent.payload)
+                .where(
+                    CreationThreadEvent.thread_id == thread_id,
+                    clip_order_ledger.ledger_events_clause(),
+                )
+                .order_by(CreationThreadEvent.sequence)
+            )
+        ).all()
+        events = [(role, payload) for role, payload in rows]
+        entries = list(planned.clip_order_entries or ())
+        state = clip_order_ledger.current_clip_order(
+            attachment_ids=list(base.ids),
+            entries=clip_order_ledger.fold_clip_order(
+                [*events, ("assistant", {clip_order_ledger.LEDGER_KEY: entries})]
+            ),
+        )
+        pin = clip_order_card.shown_pin(state, strategy, brief, planned.media_snapshot)
+    except Exception:  # noqa: BLE001 - an unpinned order is the order before this change
+        log.warning("kria_shown_order_failed", thread_id=str(thread_id), exc_info=True)
+        return planned
+    if pin is None:
+        return planned
+    log.info("kria_shown_order_pinned", thread_id=str(thread_id), basis=base.basis, count=len(pin))
+    return replace(
+        planned, media_snapshot=clip_order_ledger.with_shown(planned.media_snapshot, pin)
+    )
 
 
 def _creator_messages(events: Sequence[tuple[str, Any]]) -> str:

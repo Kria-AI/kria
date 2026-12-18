@@ -893,14 +893,21 @@ def run() -> dict:
         everything = card_mod.build_card(
             state, rows, events=[], brief_version=1, parts=base.labels, story=base.story
         )
-        selected = card_mod.build_card(
-            state,
-            rows,
+        # The draft's card: the base over what the draft plays (prod thread 88edb12f).
+        played_base = ledger_base(
+            fixture["clip_assignments"],
+            fixture["visuals"],
+            facts_on=True,
+            enabled=True,
+            strategy=strategy,
+            brief=brief,
+        )
+        selected = card_mod.card_for(
+            ledger.current_clip_order(attachment_ids=played_base.ids),
+            played_base,
             events=[],
             brief_version=1,
-            only=card_mod.card_ids(strategy, state.order),
-            parts=base.labels,
-            story=base.story,
+            strategy=strategy,
         )
         photos = [card for card in everything["cards"] if card["kind"] == "image"]
         named = all(
