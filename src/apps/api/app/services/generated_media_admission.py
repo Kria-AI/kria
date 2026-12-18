@@ -197,13 +197,22 @@ def admit_generated_asset(
 
 
 def cleanup_expired_generated_media(db: Session, *, now: datetime | None = None) -> int:
-    """Bound retained provider bytes without deleting owned admitted objects."""
-    result = db.execute(
-        update(GeneratedMediaOperation)
+    """Bound retained provider bytes without deleting owned admitted objects.
+
+    Locks rows by id, as an account deletion does, and leaves a locked row for the next sweep.
+    """
+    expired = db.scalars(
+        select(GeneratedMediaOperation.id)
         .where(
             GeneratedMediaOperation.expires_at <= (now or datetime.now(UTC)),
             GeneratedMediaOperation.pending_content.is_not(None),
         )
+        .order_by(GeneratedMediaOperation.id)
+        .with_for_update(skip_locked=True)
+    ).all()
+    db.execute(
+        update(GeneratedMediaOperation)
+        .where(GeneratedMediaOperation.id.in_(expired))
         .values(pending_content=None, state="failed", failure_code="result_expired")
     )
-    return result.rowcount
+    return len(expired)

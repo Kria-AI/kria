@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import subprocess
 import tempfile
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -42,6 +44,7 @@ from app.config import Settings, settings
 from app.database import engine, sync_engine, sync_session
 from app.models import (
     ContentPlan,
+    CreationThread,
     CreatorEditorialTasteExample,
     FalRequestDeletion,
     GeneratedMediaOperation,
@@ -60,6 +63,7 @@ from app.services.ai_cost_control import (
     reserve_paid_call,
 )
 from app.services.generated_media import (
+    cleanup_expired_generated_media,
     operation_response,
     reconcile_generated_media,
     retry_generated_storage,
@@ -604,6 +608,10 @@ def test_a_crash_while_fal_holds_the_request_is_unknown_and_never_resent(world):
     assert len(world.fake.submits) == 1
 
 
+def _die(*_args):
+    raise WorkerCrash
+
+
 def _fails_once(monkeypatch, failing_move):
     move, broken = jobs.transition, []
 
@@ -680,6 +688,63 @@ def test_a_submit_never_deadlocks_with_a_writer_that_holds_the_creator(world):
     finally:
         writer.join()
     assert (op.state, saved, len(world.fake.submits)) == ("queued", [True], 1)
+
+
+@contextmanager
+def _route_that_stops_halfway(world, route, meanwhile):
+    """Another request of hers, stopped with its first locks taken. Yields its status code, which
+    comes once the request may go on."""
+    item = world.db.get_one(PlanItem, world.item.id)
+    thread = CreationThread(
+        creator_id=world.user_id,
+        content_plan_id=item.content_plan_id,
+        active_plan_item_id=item.id,
+        title="Boot",
+    )
+    world.db.add(thread)
+    world.db.flush()
+    message = {
+        "message": "status?",
+        "client_event_id": str(uuid.uuid4()),
+        "expected_revision": 0,
+    }
+    method, path, body = {
+        "message": ("POST", f"/creation-threads/{thread.id}/messages", message),
+        "editor": ("POST", "/creation-threads/for-editor", {"item_id": str(item.id)}),
+        "deletion": ("DELETE", f"/plan-items/{item.id}", None),
+    }[route]
+    stop_at = {
+        "message": r"FROM creation_threads .* FOR UPDATE",
+        "editor": r"FROM plan_items .* FOR NO KEY UPDATE",
+        "deletion": r"DELETE FROM plan_items",
+    }[route]
+    world.db.commit()
+    holding, answers = threading.Event(), []
+
+    def stop(_connection, _cursor, statement, *_rest):
+        if not holding.is_set() and re.search(stop_at, statement, re.DOTALL):
+            holding.set()
+            meanwhile()
+
+    other = threading.Thread(
+        target=lambda: answers.append(_over_http(world, method, path, json=body).status_code)
+    )
+    event.listen(engine.sync_engine, "before_cursor_execute", stop)
+    try:
+        other.start()
+        assert holding.wait(timeout=20)
+        yield answers
+    finally:
+        other.join()
+        event.remove(engine.sync_engine, "before_cursor_execute", stop)
+
+
+@pytest.mark.parametrize("route, answer", [("message", 200), ("editor", 404)])
+def test_a_submit_never_deadlocks_with_a_chat_route(world, route, answer):
+    """Both routes lock the creator and then the post. The editor finds no video in it."""
+    with _route_that_stops_halfway(world, route, _wait_until_blocked) as answers:
+        op = world.submit()
+    assert (answers, op.state, len(world.fake.submits)) == ([answer], "queued", 1)
 
 
 def test_a_submit_slower_than_reconcile_is_still_free_when_fal_failed(world):
@@ -783,7 +848,10 @@ def _assert_cancels_ended_as_fal_did(world, op, answers):
         assert world.ledger() == [("released", None)]
     else:  # nobody read that it was free
         assert (op.state, op.actual_usd) == ("cancelled", Decimal("0.42"))
-        assert world.ledger() == [("settled", 0.42)]
+        assert op.request_metadata["actual_is_estimate"] is True
+        # After a crash the answer is still missing, so the estimate counts without being settled.
+        crashed = "crash" in answers[: world.fake.seen("cancel")]
+        assert world.ledger() == [("unknown", None) if crashed else ("settled", 0.42)]
 
 
 @pytest.mark.parametrize("poll_between", [False, True])
@@ -846,6 +914,79 @@ def test_a_dead_cancel_holds_the_job_only_for_its_lease(world, monkeypatch):
     time.sleep(1)
     world.drain(polls_only=True)
     _assert_cancels_ended_as_fal_did(world, op, ["crash"])
+
+
+@pytest.mark.parametrize(
+    "fal, polled, ended",
+    [
+        ({"status_code": 404}, "cancelled", ("cancelled", None, False, ("released", None))),
+        (
+            {"fail_with": "client_cancelled"},
+            "cancelled",
+            ("cancelled", None, False, ("released", None)),
+        ),
+        ({}, "complete", ("provider_complete", Decimal("0.42"), False, ("settled", 0.42))),
+        (
+            {"reported_duration_s": None},  # only the estimate, but fal delivered a clip
+            "complete",
+            ("provider_complete", Decimal("0.42"), True, ("settled", 0.42)),
+        ),
+        (
+            {"reported_duration_s": None, "file_url": "https://evil.example/output.mp4"},
+            "failed",  # delivered, though we cannot use it
+            ("failed", Decimal("0.42"), True, ("settled", 0.42)),
+        ),
+    ],
+)
+def test_removed_releases_what_was_only_our_estimate(world, monkeypatch, fal, polled, ended):
+    """The lease ran out, and a poll ended the job before fal's answer was written."""
+    monkeypatch.setattr(jobs, "CANCEL_LEASE", timedelta(0))
+    world.fake.polls_before_complete = 0
+    for name, value in fal.items():
+        setattr(world.fake, name, value)
+    op, meanwhile = world.submit(), []
+
+    def a_poll_ends_the_job():
+        world.fake.removed.clear()  # the poll asked just before fal removed it
+        meanwhile.append(world.poll(op))
+
+    world.fake.on_answer["cancel"] = a_poll_ends_the_job
+    world.cancel(op)
+    op = world.op(op.id)
+    is_estimate = op.request_metadata["actual_is_estimate"]
+    assert meanwhile == [polled]
+    assert (op.state, op.actual_usd, is_estimate, *world.ledger()) == ended
+
+
+@pytest.mark.parametrize("ended_by", ["consent_required", "provider_outcome_unknown"])
+def test_removed_is_free_after_we_stopped_asking(world, monkeypatch, ended_by):
+    """No clip arrived, so the estimate was ours and fal's late answer still counts."""
+    monkeypatch.setattr(jobs, "CANCEL_LEASE", timedelta(0))
+    op = world.submit()
+
+    def a_poll_ends_the_job():
+        world.fake.removed.clear()  # the poll asked just before fal removed it
+        if ended_by == "consent_required":
+            world.set_consent("older")
+        else:
+            world.age(25 * 60)
+        assert world.poll(op) == "failed"
+        assert world.ledger() == [("unknown", None)]
+
+    world.fake.on_answer["cancel"] = a_poll_ends_the_job
+    world.cancel(op)
+    op = world.op(op.id)
+    assert (op.state, op.failure_code, op.actual_usd) == ("failed", ended_by, None)
+    assert world.ledger() == [("released", None)]
+
+
+def test_a_missing_answer_does_not_hold_what_fal_says_is_free(world):
+    world.fake.fail_with = "runner_server_error"
+    op = world.submit()
+    _tap_cancel(world, op, "crash")
+    world.fake.removed.clear()  # the ask never reached fal
+    world.drain(polls_only=True)
+    assert (world.op(op.id).state, world.ledger()) == ("cancelled", [("released", None)])
 
 
 def test_a_cancel_keeps_no_connection_while_fal_is_asked(world):
@@ -999,6 +1140,103 @@ def test_an_account_deletion_never_deadlocks_with_an_answer_being_written(
         _tap_cancel(world, op, 200)
     deletion.join()
     assert answers == [204] and world.ledger() == [("released", None)]
+
+
+def test_an_account_deletion_never_deadlocks_with_a_clip_being_stored(world, monkeypatch):
+    """A new Visual needs the creator's media lock, which the deletion takes before the post."""
+    delete_account, _ = _account_deletion(world, monkeypatch)
+    op = world.submit()
+    world.drain(polls_only=True)
+    add_visual, answers = jobs.add_scene_visual, []
+    deletion = threading.Thread(target=lambda: answers.append(delete_account().status_code))
+
+    def she_deletes_first(*args, **kwargs):
+        deletion.start()
+        deletion.join(timeout=1)  # it waits for the post or for the media lock
+        assert deletion.is_alive()
+        return add_visual(*args, **kwargs)
+
+    monkeypatch.setattr(jobs, "add_scene_visual", she_deletes_first)
+    assert jobs.admit_video_job(op.id) == "ready"
+    deletion.join()
+    assert answers == [204]
+
+
+@pytest.mark.parametrize(
+    "route, answer, stored",
+    [("message", 200, "ready"), ("editor", 404, "ready"), ("deletion", 204, "superseded")],
+)
+def test_storing_a_clip_never_deadlocks_with_another_request(world, route, answer, stored):
+    """They take the creator, her media lock and the post in three different orders."""
+    op = world.submit()
+    world.drain(polls_only=True)
+    world.db.commit()
+    with _route_that_stops_halfway(world, route, lambda: time.sleep(1.5)) as answers:
+        assert jobs.admit_video_job(op.id) == stored
+    assert answers == [answer]
+
+
+def _expired_result(world):
+    """A paid result the creator never took, kept for longer than we keep bytes."""
+    return GeneratedMediaOperation(
+        id=uuid.uuid4(),
+        user_id=world.user.id,
+        plan_item_id=world.item.id,
+        client_event_id=str(uuid.uuid4()),
+        request_digest="0" * 64,
+        capability="image",
+        state="provider_complete",
+        pending_content=b"png",
+        expires_at=datetime.now(UTC) - timedelta(hours=1),
+    )
+
+
+def test_the_expiry_sweep_never_deadlocks_with_an_account_deletion(world, monkeypatch):
+    """The deletion locks the creator's operations by id, and these are stored the other way."""
+    delete_account, _ = _account_deletion(world, monkeypatch)
+    rows = sorted((_expired_result(world) for _ in range(2)), key=lambda row: row.id, reverse=True)
+    for row in rows:
+        world.db.add(row)
+        world.db.commit()
+    last_id, answers, swept = rows[0].id, [], []
+    world.db.commit()
+
+    def sweep():
+        with sync_session() as db:
+            cleanup_expired_generated_media(db)
+            db.commit()
+            swept.append(True)
+
+    sweeping = threading.Thread(target=sweep)
+    deletion = threading.Thread(target=lambda: answers.append(delete_account().status_code))
+    with sync_session() as holder:
+        holder.get_one(GeneratedMediaOperation, last_id, with_for_update=True)
+        sweeping.start()
+        sweeping.join(timeout=1)
+        deletion.start()
+        _wait_until_blocked(1 + sweeping.is_alive())
+    sweeping.join()
+    deletion.join()
+    assert (answers, swept) == ([204], [True])
+
+
+def test_the_expiry_sweep_takes_a_locked_row_the_next_time(world):
+    row = _expired_result(world)
+    world.db.add(row)
+    world.db.commit()
+    row_id = row.id
+    world.db.commit()
+    states = []
+    with sync_session() as holder:
+        holder.get_one(GeneratedMediaOperation, row_id, with_for_update=True)
+        for _ in range(2):
+            with sync_session() as db:
+                db.execute(text("SET LOCAL lock_timeout = '2s'"))
+                cleanup_expired_generated_media(db)
+                db.commit()
+            states.append(world.op(row_id).state)
+            holder.rollback()
+    assert states == ["provider_complete", "failed"]
 
 
 def test_a_slow_job_can_still_be_cancelled(world):
@@ -1684,19 +1922,15 @@ def test_a_try_that_ends_without_a_visual_leaves_no_files(world, monkeypatch, me
 @pytest.mark.parametrize("lost", ["the worker", "the deletion"])
 def test_files_a_dead_end_left_are_gone_once_the_take_has_failed(world, monkeypatch, lost):
     """Both files are stored, then no row names them: the try never got to write its Visual."""
-    require_room = jobs.require_room_sync
 
-    def full(db, item_id):
-        if lost == "the worker":
-            raise WorkerCrash
-        _fill_visuals(world)
-        require_room(db, item_id)
+    def stop(db, item_id):
+        raise WorkerCrash if lost == "the worker" else VisualsFull()
 
     op = world.submit()
     world.drain(polls_only=True)
     with monkeypatch.context() as ending:
         ending.setattr(jobs, "ADMISSION_LEASE", timedelta(0))
-        ending.setattr(jobs, "require_room_sync", full)
+        ending.setattr(jobs, "require_room_sync", stop)
         world.undeletable = "/pool/"
         if lost == "the worker":
             with pytest.raises(WorkerCrash):
@@ -1716,6 +1950,31 @@ def test_files_a_dead_end_left_are_gone_once_the_take_has_failed(world, monkeypa
     with monkeypatch.context() as done:
         done.setattr(storage, "delete_prefix_verified", None)
         world.reconcile()
+
+
+@pytest.mark.parametrize("beside_a_failed_take", [False, True])
+def test_the_file_sweep_leaves_a_ready_take_alone(world, monkeypatch, beside_a_failed_take):
+    ready = world.submit()
+    world.drain()
+    ready = _assert_ready(world, ready)
+    kept = dict(world.objects)
+    assert set(kept) == {ready.original_path, ready.output_path}
+    monkeypatch.setattr(jobs, "ADMISSION_LEASE", timedelta(0))
+    if beside_a_failed_take:
+        failed = world.submit("take-2")
+        world.drain(polls_only=True)
+        with monkeypatch.context() as dying:
+            dying.setattr(jobs, "require_room_sync", _die)
+            with pytest.raises(WorkerCrash):
+                world.drain()
+        assert len(world.objects) == 4
+        world.reconcile(minutes=25 * 60)
+        world.queue.clear()
+        world.reconcile()
+        assert world.op(failed.id).state == "failed"
+    world.reconcile()
+    assert world.objects == kept
+    _assert_ready(world, ready)
 
 
 def test_a_failure_after_the_visual_is_saved_keeps_its_files(world, monkeypatch):

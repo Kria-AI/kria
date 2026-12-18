@@ -3468,8 +3468,10 @@ async def confirm_account_deletion(
                 },
             ) from exc
 
-    # Follow the repository mutation order before taking any Job lock. Plan
-    # editors acquire ContentPlan -> Persona -> PlanItem -> Job.
+    # Follow the repository mutation order before taking any Job lock: the user first
+    # (`app.db_locks`; ``key_share`` lets foreign-key checks through). Plan editors acquire
+    # ContentPlan -> Persona -> PlanItem -> Job.
+    await db.get(User, user.id, with_for_update={"key_share": True})
     locked_plan_ids = (
         (
             await db.execute(

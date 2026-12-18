@@ -29,7 +29,7 @@ import httpx
 import structlog
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import storage
@@ -65,6 +65,7 @@ from app.services.generated_scenes import (
     scene_video_path,
     store_verified_video,
 )
+from app.services.job_storage_paths import project_media_reference_lock_key
 from app.services.visual_pool_capacity import (
     VISUALS_FULL,
     VisualsFull,
@@ -152,6 +153,7 @@ MAX_ADMISSION_TRIES = 3  # then only the creator's retry wakes the render worker
 # Past the admission task's hard time limit, the claim belongs to a worker that died.
 ADMISSION_LEASE = timedelta(seconds=300)
 _STORAGE_TIMEOUT_S = 5
+_LOCK_WAIT_S = 10
 _DELETION_BACKOFF = timedelta(minutes=5)
 _DELETION_BACKOFF_MAX = timedelta(hours=6)
 
@@ -248,9 +250,8 @@ def submit_video_job(
     ledger raises and adds no row. After that the outcome is on the row, unless the edit was
     deleted meanwhile (``operation_removed``).
     """
-    # An account deletion locks the post and then the user. Left to the new row's foreign keys, they
-    # would be locked the other way round. ``key_share`` lets in writers that hold the user and add
-    # a row naming the post.
+    # `app.db_locks`: the user before the post. ``key_share`` lets foreign-key checks through.
+    user = db.get(User, owner_id, with_for_update={"key_share": True}, populate_existing=True)
     if db.get(PlanItem, item_id, with_for_update={"key_share": True}) is None:
         raise ValueError("Plan item not found")
     owned_item(db, owner_id, item_id)
@@ -272,7 +273,7 @@ def submit_video_job(
     quote = quote_video_job(model, payload)
     if quote.approved_digest != approved_digest:
         raise VideoJobRefused("digest_mismatch", "The approval does not match this request")
-    creator = require_generated_media_consent(db.get_one(User, owner_id, populate_existing=True))
+    creator = require_generated_media_consent(user)
     if not has_room_sync(db, item_id):
         raise VisualsFull()
     operation = GeneratedMediaOperation(
@@ -454,16 +455,29 @@ def _write_cancel_answer(
     operation = _locked(db, operation_id, missing_ok=True)
     if operation is not None:
         _note_cancel(operation, ask, {"answer": answer})
-    if answer == "removed" and (operation is None or _awaits_fal(operation)):
-        _book(db, operation_id, None, request_id=request_id)
-        if operation is not None:
-            transition(operation, "cancelled")
+    if answer != "removed":
+        return
+    booked = _book(db, operation_id, None, request_id=request_id)  # a settled charge stays
+    if operation is None:
+        return
+    if _awaits_fal(operation):
+        transition(operation, "cancelled")
+    if booked is None:
+        _note_charge(operation, FREE)
 
 
 def _note_cancel(operation: GeneratedMediaOperation, ask: str, note: dict[str, str]) -> None:
     """Each ask keeps its own answer, so none can replace another."""
     cancels = {**operation.request_metadata.get("cancels", {}), ask: note}
     operation.request_metadata = {**operation.request_metadata, "cancels": cancels}
+
+
+def _note_charge(operation: GeneratedMediaOperation, charge: Charge) -> None:
+    operation.actual_usd = charge.usd
+    operation.request_metadata = {
+        **operation.request_metadata,
+        "actual_is_estimate": charge.is_estimate,
+    }
 
 
 def _cancel_running(operation: GeneratedMediaOperation) -> bool:
@@ -476,6 +490,11 @@ def _may_be_stopped(operation: GeneratedMediaOperation) -> bool:
     """An ask nobody read an answer to counts."""
     notes = operation.request_metadata.get("cancels", {}).values()
     return any(note.get("answer") not in {"already_completed", "not_found"} for note in notes)
+
+
+def _answer_missing(operation: GeneratedMediaOperation) -> bool:
+    notes = operation.request_metadata.get("cancels", {}).values()
+    return any("answer" not in note for note in notes)
 
 
 def poll_video_job(
@@ -604,22 +623,23 @@ def _send_next_poll(db: Session, operation: GeneratedMediaOperation, countdown: 
 
 
 def _settle(
-    db: Session, polled: GeneratedMediaOperation, charge: Charge
+    db: Session, polled: GeneratedMediaOperation, charge: Charge, *, hold: bool = False
 ) -> GeneratedMediaOperation | None:
     """Book what fal's answer cost, and return the row that waits for it. None when another poll
-    was first, or when the post is gone, which does not undo the charge."""
+    was first, or when the post is gone, which does not undo the charge. ``hold`` counts the charge
+    but leaves it open."""
     operation = _locked(db, polled.id, missing_ok=True)
     if operation is not None and not _awaits_fal(operation):
         return None
-    booked = _book(db, polled.id, charge.usd, request_id=polled.provider_request_id)
+    if hold:
+        hold_paid_call(db, _ledger_key(polled.id))
+    else:
+        booked = _book(db, polled.id, charge.usd, request_id=polled.provider_request_id)
+        charge = charge._replace(usd=booked)
     if operation is None:
         db.commit()
         return None
-    operation.actual_usd = booked
-    operation.request_metadata = {
-        **operation.request_metadata,
-        "actual_is_estimate": charge.is_estimate,
-    }
+    _note_charge(operation, charge)
     return operation
 
 
@@ -638,11 +658,16 @@ def _close(
             return "skipped"  # the estimate stays counted unless a cancel removed the job
         if operation is not None and _awaits_fal(operation) and _cancel_running(operation):
             return _wait(db, operation, attempt, POLL_DELAY_S)
-        operation = _settle(db, polled, charge)
+        no_result = failure_code in {"provider_failed", "provider_request_missing"}
+        stopped = operation is not None and no_result and _may_be_stopped(operation)
+        # A cancel's answer that is still missing may say that the job was free.
+        delivered = failure_code in {"malformed_output", "result_expired"}
+        unsure = charge.is_estimate and not delivered
+        hold = unsure and operation is not None and _answer_missing(operation)
+        operation = _settle(db, polled, charge, hold=hold)
         if operation is None:
             return "skipped"
-        no_result = failure_code in {"provider_failed", "provider_request_missing"}
-        if no_result and _may_be_stopped(operation):
+        if stopped:
             transition(operation, "cancelled")
         else:
             transition(operation, "failed", failure_code=failure_code)
@@ -707,6 +732,7 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
     store_verified_video(original, original_path, sha256=operation.original_sha256)
     metadata = store_verified_video(copy, copy_path, sha256=video.sha256)
     with sync_session() as db:
+        _lock_for_a_visual(db, owner_id, item_id)
         require_room_sync(db, item_id)
         operation = _locked(db, operation.id, missing_ok=True)
         if (
@@ -724,6 +750,27 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
         db.commit()
     enqueue_poster(asset_id)
     return True
+
+
+def _lock_for_a_visual(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> None:
+    """Take every lock a new Visual needs, or none of them. Other requests take these in different
+    orders, so a wait for one while holding another could deadlock."""
+    media_lock = project_media_reference_lock_key(owner_id)
+    give_up_at = time.monotonic() + _LOCK_WAIT_S
+    while time.monotonic() < give_up_at:
+        try:
+            db.get(
+                User, owner_id, with_for_update={"read": True, "key_share": True, "nowait": True}
+            )
+            db.get(PlanItem, item_id, with_for_update={"nowait": True})
+            if db.scalar(select(func.pg_try_advisory_xact_lock(media_lock))):
+                return
+        except OperationalError as exc:
+            if getattr(exc.orig, "pgcode", None) != "55P03":  # a locked row
+                raise
+        db.rollback()
+        time.sleep(0.1)
+    raise TimeoutError("the creator, her post or her media lock stayed taken")
 
 
 def _end_try(tried: GeneratedMediaOperation, claim: str, failure: str | None) -> str:
