@@ -11,6 +11,8 @@ import json
 import math
 import re
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import Any, Literal
@@ -23,6 +25,7 @@ from app.agents._model_client import default_client
 from app.agents._prompt_fingerprint import prompt_fingerprint
 from app.agents._runtime import (
     Agent,
+    AgentError,
     AgentSpec,
     ModelInvocation,
     ProviderOutcomeUnknownError,
@@ -33,7 +36,10 @@ from app.agents._text_providers import OpenAITextClient, _translate
 from app.agents.model_registry import JSON_COPILOT_MODEL, SOL
 from app.config import settings
 from app.schemas.research import (
+    MAX_PART_FACTS,
+    MAX_PART_SEARCHES,
     MAX_PREPARED_TEXTS,
+    MAX_SEARCH_FACTS,
     PreparedResearch,
     PreparedResearchLayer,
     PreparedResearchText,
@@ -168,7 +174,7 @@ def cited_facts(response: Any) -> list[dict[str, Any]]:
                 )
                 sources[source.url] = source.model_dump()
             for text, sources in lines.values():
-                if text and len(text) <= 3000 and len(facts) < 30:
+                if text and len(text) <= 3000 and len(facts) < MAX_SEARCH_FACTS:
                     facts.append(
                         {
                             "id": f"fact-{len(facts)}",
@@ -705,6 +711,20 @@ _PART_GUIDANCE = (
 )
 
 
+# KRI-1857: the parts searched on their own are supplied too, each written only from its own facts.
+_PART_RESEARCH_GUIDANCE = (
+    "The video plays parts of a day in order. Each slot, research window and the hook carry "
+    "part: the place and theme of the part they play over, and topic_relevant, whether the "
+    "creator's topic is about it. Windows over the parts the topic is about are supplied, and so "
+    "are windows over a part searched on its own: facts with a part_id were found for that part. "
+    "A window whose part.topic_relevant is false takes only facts with its part.part_id, and "
+    "every other window only facts without a part_id. Other parts stay without text. Set the "
+    "scene on the first supplied window. When hook_window.part.topic_relevant is false the hook "
+    "plays over a part from before the topic: name the occasion, and keep plays, scores and "
+    "results for the windows over the topic. "
+)
+
+
 def _event_guidance(snapshot: dict) -> str:
     if not _parted(snapshot):
         return _EVENT_GUIDANCE
@@ -712,7 +732,17 @@ def _event_guidance(snapshot: dict) -> str:
 
 
 def _part_guidance(snapshot: dict) -> str:
-    return _PART_GUIDANCE if _parted(snapshot) else ""
+    if not _parted(snapshot):
+        return ""
+    return _PART_RESEARCH_GUIDANCE if _searched_parts(snapshot) else _PART_GUIDANCE
+
+
+def _searched_parts(bound: dict) -> bool:
+    """Whether a window over a part off the topic is supplied: one searched on its own."""
+    return any(
+        not (window.get("part") or {}).get("topic_relevant", True)
+        for window in bound.get("research_windows") or []
+    )
 
 
 def _designed_copy_prompt(input: ResearchCopyInput, payload: dict) -> str:
@@ -923,6 +953,12 @@ class ResearchReviewAgent(Agent[ResearchReviewInput, ResearchReviewOutput]):
                 "and claims that a crowd shot shows a particular play. Allow a sourced event "
                 "recap over spectators at that event as context, without implying exact sync. "
                 if input.designed is not None or input.context.snapshot.get("event_context")
+                else ""
+            )
+            + (
+                "Facts with a part_id were searched for one part of the day: a line from them "
+                "over a window of that part is context for that part, not a wrong event. "
+                if any(fact.part_id for fact in input.context.evidence.facts)
                 else ""
             )
             + "Review proposed on-screen captions against cited facts AND the pictured subjects. "
@@ -1295,6 +1331,9 @@ def with_story_parts(snapshot: dict, parts: Sequence[Any], topic: str) -> dict:
     stadium's. Only a topic that splits the parts narrows anything: with the switch off, fewer
     than two parts in the draft, no part about the topic or every part about it, ``snapshot``
     comes back unchanged.
+
+    KRI-1857: the biggest parts off the topic (at most ``MAX_PART_SEARCHES``, by clips played)
+    carry ``search``, what they are searched for on their own (``part_search_topic``).
     """
     from app.services.story_parts import base_id, content_words  # noqa: PLC0415
 
@@ -1328,7 +1367,154 @@ def with_story_parts(snapshot: dict, parts: Sequence[Any], topic: str) -> dict:
         )
     if len({row["topic_relevant"] for row in rows}) < 2:
         return snapshot
+    if settings.story_part_research_enabled:
+        topics = {part.part_id: part_search_topic(part) for part in parts}
+        off_topic = [row for row in rows if not row["topic_relevant"] and topics[row["part_id"]]]
+        searched: set[str] = set()
+        for row in sorted(off_topic, key=lambda row: -len(row["media_ids"])):
+            # Two parts in one place and month would be one search paid twice (same ledger key).
+            topic = topics[row["part_id"]]
+            if len(searched) < MAX_PART_SEARCHES and topic not in searched:
+                row["search"] = topic
+                searched.add(topic)
     return {**snapshot, "story_parts": rows}
+
+
+_MONTHS = (
+    "January February March April May June July August September October November December"
+).split()
+
+
+def part_search_topic(part: Any) -> str | None:
+    """What a story part is searched for on its own (KRI-1857): the creator's words for it (the
+    story question), else the place the phone recorded, with the month it was filmed. Never what
+    a model saw in the clips: on-screen text comes only from cited sources and her own words.
+    None with neither words nor a place, so nothing is invented for that part.
+    """
+    month = f"{_MONTHS[part.start_at.month - 1]} {part.start_at.year}" if part.start_at else None
+    for named in (part.creator_label, None):
+        if not (named or part.place):
+            continue
+        topic = ", ".join(words for words in (named, part.place, month) if words)
+        try:
+            # A label with an address or an @ is not a public topic: search the place instead.
+            ResearchRequest(topic=topic, request_quote="part")
+        except ValueError:
+            continue
+        return topic
+    return None
+
+
+def part_search_topics(parts: Sequence[Any]) -> list[str | None]:
+    """Each part's ``part_search_topic`` where parts can be searched on their own, else []: what
+    a prepared research result was researched for (``research_preview.analysis_basis``)."""
+    if not (settings.story_parts_text_enabled and settings.story_part_research_enabled):
+        return []
+    topics = [part_search_topic(part) for part in parts] if len(parts) >= 2 else []
+    return topics if any(topics) else []
+
+
+def _part_facts(row: dict, request: ResearchRequest, ctx: RunContext | None) -> list[ResearchFact]:
+    """One story part's own cited facts, ids prefixed with its ``part_id``; [] when the search
+    fails, finds nothing, or is refused by the cost guard: the part then stays bare, as it did
+    before. A scoreline is dropped: the result is the topic's, never a part's (a part's search
+    can find the match, and "2–2" would land on the morning market). The search is told today
+    (``request.today``, KRI-1855) so a month reads against it, and never an event window: a
+    part's topic is a place and month, not the creator's event."""
+    try:
+        found = GroundedResearchAgent(ResearchSearchClient()).run(
+            ResearchRequest(
+                topic=row["search"], request_quote=request.request_quote, today=request.today
+            ),
+            ctx=ctx,
+        )
+    except (AgentError, ValueError) as exc:
+        log.info("research_part_search_empty", part_id=row["part_id"], reason=type(exc).__name__)
+        return []
+    kept = [fact for fact in found.facts if not _SCORE_IN_COPY.search(fact.text)]
+    return [
+        ResearchFact(
+            id=f"{row['part_id']}-{fact.id}",
+            text=fact.text,
+            sources=fact.sources,
+            part_id=row["part_id"],
+        )
+        for fact in kept[:MAX_PART_FACTS]
+    ]
+
+
+def _grounded(
+    request: ResearchRequest, snapshot: dict, ctx: RunContext | None
+) -> tuple[ResearchEvidence, list[ResearchFact]]:
+    """The topic's cited facts, and the facts of the story parts searched on their own.
+
+    Each part with a ``search`` is searched beside the topic, so the wait is one search, not
+    three. A failed part search never fails the topic's.
+    """
+    searched = [row for row in snapshot.get("story_parts") or [] if row.get("search")]
+    if not searched:
+        return GroundedResearchAgent(ResearchSearchClient()).run(request, ctx=ctx), []
+    with ThreadPoolExecutor(max_workers=len(searched), thread_name_prefix="part-search") as pool:
+        pending = [
+            pool.submit(copy_context().run, _part_facts, row, request, ctx) for row in searched
+        ]
+        evidence = GroundedResearchAgent(ResearchSearchClient()).run(request, ctx=ctx)
+        return evidence, [fact for future in pending for fact in future.result()]
+
+
+def _with_part_facts(
+    evidence: ResearchEvidence, found: list[ResearchFact], snapshot: dict, text_design: str | None
+) -> tuple[ResearchEvidence, dict, list[dict]] | None:
+    """The evidence, snapshot and windows with the parts whose search found facts offered too;
+    None when no window over such a part is offered beside one over the topic (the windows
+    then stay as they were, and so do the prompts)."""
+    researched = _with_researched(snapshot, {fact.part_id for fact in found})
+    windows = (
+        design_windows(researched, text_design) if text_design else research_windows(researched)
+    )
+    tagged = all(window.get("part") for window in windows)
+    if not (tagged and _over_the_topic(windows) and _searched_parts({"research_windows": windows})):
+        return None
+    merged = ResearchEvidence(
+        facts=[*evidence.facts, *found],
+        retrieved_at=evidence.retrieved_at,
+        search_entry_html=evidence.search_entry_html,
+    )
+    return merged, researched, windows
+
+
+def _with_researched(snapshot: dict, part_ids: set[str | None]) -> dict:
+    return {
+        **snapshot,
+        "story_parts": [
+            {**row, "researched": True} if row["part_id"] in part_ids else row
+            for row in snapshot.get("story_parts") or []
+        ],
+    }
+
+
+# The facts the windows over a story part are written from (KRI-1857): the topic's, the part's
+# own search (its ``part_id``), or none (it stays bare).
+_TOPIC = "topic"
+
+
+def _facts_source(row: dict | None) -> str | None:
+    if row is None:
+        return None
+    if row["topic_relevant"]:
+        return _TOPIC
+    return row["part_id"] if row.get("researched") else None
+
+
+def _slot_source(by_slot: dict[str, dict], slot: dict) -> str | None:
+    """The facts ``slot`` may carry (the topic's for every slot, with no parts)."""
+    return _facts_source(by_slot.get(slot["media_id"])) if by_slot else _TOPIC
+
+
+def _window_source(by_slot: dict[str, dict], media_ids: Sequence[str]) -> str | None:
+    """The facts a window may carry: one source under every clip, else none."""
+    sources = {_facts_source(by_slot.get(media_id)) for media_id in media_ids}
+    return sources.pop() if len(sources) == 1 else None
 
 
 def _parts_by_slot(snapshot: dict) -> dict[str, dict]:
@@ -1356,14 +1542,19 @@ def _window_part(by_slot: dict[str, dict], media_ids: Sequence[str]) -> dict | N
     }
 
 
-def _topic_windows(windows: list[dict], by_slot: dict[str, dict]) -> list[dict]:
-    """The windows over the parts the topic is about, tagged and renumbered; [] when none."""
+def _offered_windows(windows: list[dict], by_slot: dict[str, dict]) -> list[dict]:
+    """The windows over the parts the topic is about, and over the parts searched on their own,
+    tagged and renumbered; [] when none is over the topic."""
     offered = []
     for window in windows:
-        part = _window_part(by_slot, window["media_ids"])
-        if part is not None and part["topic_relevant"]:
+        if _window_source(by_slot, window["media_ids"]) is not None:
+            part = _window_part(by_slot, window["media_ids"])
             offered.append({**window, "id": f"window-{len(offered)}", "part": part})
-    return offered
+    return offered if _over_the_topic(offered) else []
+
+
+def _over_the_topic(windows: list[dict]) -> bool:
+    return any((window.get("part") or {}).get("topic_relevant", True) for window in windows)
 
 
 def _hook_part(snapshot: dict, hook: dict | None) -> dict | None:
@@ -1383,7 +1574,7 @@ def research_windows(snapshot: dict) -> list[dict]:
     windows = _research_windows(snapshot)
     if by_slot := _parts_by_slot(snapshot):
         # No window over a part about the topic: every window, as before the parts.
-        return _topic_windows(windows, by_slot) or windows
+        return _offered_windows(windows, by_slot) or windows
     return windows
 
 
@@ -1522,13 +1713,15 @@ def design_windows(snapshot: dict, text_design: str) -> list[dict]:
     speech timing, is refused as legacy refuses it); a pause cannot be joined across her
     words, so a guide on more pauses than its rows is offered the longest that fit.
 
-    Over story parts (``with_story_parts``, KRI-1816) a window never joins a clip in a part the
-    topic is about to one that is not, and only windows over the parts the topic is about are
-    offered, each tagged with its part; the rest of the video stays bare, and "every window"
-    means every offered one. No such window left: the windows as before the parts.
+    Over story parts (``with_story_parts``, KRI-1816) a window never joins clips written from
+    different facts (the topic's, a part's own search, or none), and only windows over the parts
+    the topic is about, or searched on their own (KRI-1857), are offered, each tagged with its
+    part; the rest of the video stays bare, and "every window" means every offered one. No
+    window over the topic left: the windows as before the parts.
     """
     if by_slot := _parts_by_slot(snapshot):
-        if offered := _design_windows(snapshot, text_design, by_slot):
+        offered = _design_windows(snapshot, text_design, by_slot)
+        if _over_the_topic(offered):
             return offered
     return _design_windows(snapshot, text_design, {})
 
@@ -1554,25 +1747,23 @@ def _design_windows(snapshot: dict, text_design: str, by_slot: dict[str, dict]) 
         return moments
     # Clips that touch or cross-fade share a stretch; a short clip joins its neighbour across
     # that cross-fade however long the creator set it, but never across a hole in the timeline,
-    # nor from a story part the topic is about into one it is not. The fourth field counts the
-    # clips off the topic so far: two runs with one between them are never joined.
+    # nor into a clip written from other facts (`_slot_source`). The fourth field counts those
+    # changes so far: two runs with another source between them are never joined.
     spans = []
     stretch = 0
-    off_topic = 0
+    segment = 0
     for index, slot in enumerate(slots):
         start, end = _window(slot)
-        on_topic = _on_topic(by_slot, slot)
         if index:
-            stretch += start > _window(slots[index - 1])[1] + _CLIP_JOIN_S or (
-                on_topic != _on_topic(by_slot, slots[index - 1])
-            )
+            changed = _slot_source(by_slot, slot) != _slot_source(by_slot, slots[index - 1])
+            stretch += start > _window(slots[index - 1])[1] + _CLIP_JOIN_S or changed
+            segment += changed
             start = max(start, _window(slots[index - 1])[1])
-        off_topic += not on_topic
         if index + 1 < len(slots):
             end = min(end, _window(slots[index + 1])[0])
         start = max(start, facts_start)
         if end > start:
-            spans.append((start, end, stretch, off_topic))
+            spans.append((start, end, stretch, segment))
     merged: list[list[float]] = []
     run: list[float] | None = None
     for start, end, stretch, before in spans:
@@ -1586,16 +1777,23 @@ def _design_windows(snapshot: dict, text_design: str, by_slot: dict[str, dict]) 
     if run is not None and merged and run[2] == merged[-1][2]:
         merged[-1][1] = run[1]
     if by_slot:
-        merged = [
-            run
-            for run in merged
-            if (
-                part := _window_part(
-                    by_slot, [row["media_id"] for row in _pictured(slots, *_rounded(run))]
-                )
+        merged = [run for run in merged if _run_source(by_slot, slots, run) is not None]
+    # KRI-1857: over the captions a design holds, the runs over a part searched on its own are
+    # joined, then dropped, before any run over the topic changes.
+    capacity = design_row_budget(hook) // (1 if guide else 2)
+    while len(merged) > capacity and (
+        own := [i for i, run in enumerate(merged) if _run_source(by_slot, slots, run) != _TOPIC]
+    ):
+        if pairs := [i for i in own if i + 1 in own and merged[i][3] == merged[i + 1][3]]:
+            index = min(
+                pairs,
+                key=lambda i: (merged[i][2] != merged[i + 1][2], merged[i + 1][1] - merged[i][0]),
             )
-            and part["topic_relevant"]
-        ]
+            merged[index : index + 2] = [
+                [merged[index][0], merged[index + 1][1], *merged[index][2:]]
+            ]
+        else:
+            del merged[min(own, key=lambda i: merged[i][1] - merged[i][0])]
     while guide and len(merged) > design_row_budget(hook):
         pairs = range(len(merged) - 1)
         # Over budget a guide line may still cross a hole, but only when no stretch is left
@@ -1609,7 +1807,7 @@ def _design_windows(snapshot: dict, text_design: str, by_slot: dict[str, dict]) 
             ),
         )
         if merged[index][3] != merged[index + 1][3]:
-            # Only runs with clips off the topic between them are left: the shortest stays bare.
+            # Only runs with other facts' clips between them are left: the shortest stays bare.
             del merged[min(range(len(merged)), key=lambda i: merged[i][1] - merged[i][0])]
             continue
         merged[index : index + 2] = [[merged[index][0], merged[index + 1][1], *merged[index][2:]]]
@@ -1632,14 +1830,14 @@ def _design_windows(snapshot: dict, text_design: str, by_slot: dict[str, dict]) 
     return result
 
 
+def _run_source(by_slot: dict[str, dict], slots: list[dict], run: Sequence[float]) -> str | None:
+    if not by_slot:
+        return _TOPIC
+    return _window_source(by_slot, [row["media_id"] for row in _pictured(slots, *_rounded(run))])
+
+
 def _rounded(run: Sequence[float]) -> tuple[float, float]:
     return round(run[0], 3), round(run[1], 3)
-
-
-def _on_topic(by_slot: dict[str, dict], slot: dict) -> bool:
-    """Whether ``slot`` plays in a story part the topic is about (every slot, with no parts)."""
-    row = by_slot.get(slot["media_id"])
-    return not by_slot or (row is not None and row["topic_relevant"])
 
 
 def _is_story_seed(bar: dict) -> bool:
@@ -2118,6 +2316,24 @@ def _check_designed_copy(label: str, text: str, cited: list[ResearchFact]) -> No
         )
 
 
+def _misbound(caption: Any, windows: dict[str, dict], facts: dict[str, ResearchFact]) -> bool:
+    """A caption citing facts found for another part of the day than the one under it
+    (KRI-1857): a window over a part searched on its own takes only that part's facts, every
+    other window only the topic's, so the score never lands on the morning market."""
+    part = (windows.get(caption.window_id) or {}).get("part")
+    owner = None if part is None or part["topic_relevant"] else part["part_id"]
+    return any(facts[key].part_id != owner for key in caption.evidence_ids if key in facts)
+
+
+def _check_part_facts(caption: Any, windows: dict[str, dict], facts: dict[str, ResearchFact]):
+    if _misbound(caption, windows, facts):
+        raise ResearchUnavailable(
+            f"“{caption.text}” on {caption.window_id} cites facts found for another part of the "
+            "day: a window whose part is not topic_relevant takes only facts with its part_id, "
+            "every other window only facts without a part_id"
+        )
+
+
 def _check_identity(caption: Any, request: str, visible_text: list[str]) -> None:
     if caption.scope != "object":
         return
@@ -2255,6 +2471,7 @@ def designed_operations(
         if window is None or caption.window_id in covered:
             raise ResearchUnavailable("An explanation has no valid output window")
         covered.add(caption.window_id)
+        _check_part_facts(caption, available, facts)
         seen = "\n".join(str(row.get("text", "")) for row in window["seen"])
         if caption.visual_quote not in seen:
             raise ResearchUnavailable("The pictured subject could not be confirmed")
@@ -2341,6 +2558,7 @@ def research_operations(
                 )
         if any(key not in facts for key in caption.evidence_ids):
             raise ResearchUnavailable("An explanation cites unavailable evidence")
+        _check_part_facts(caption, available_windows, facts)
         if caption.scope == "context":
             # Grounding segments often continue with "it" after naming a collection
             # in the preceding segment. The reviewer checks the cited claim; the
@@ -2426,9 +2644,13 @@ def run_researched_revision(
         # No window over a part the topic is about: the windows as before, and so the prompts.
         snapshot = {key: value for key, value in snapshot.items() if key != "story_parts"}
     research_ctx = replace(ctx, thought_summary_callback=None) if ctx else None
-    evidence = GroundedResearchAgent(ResearchSearchClient()).run(
-        dated(request, utterance, asked_on=asked_on, filmed=filmed), ctx=research_ctx
+    evidence, found = _grounded(
+        dated(request, utterance, asked_on=asked_on, filmed=filmed), snapshot, research_ctx
     )
+    event_report = _is_event_report(evidence)
+    if found and (offered := _with_part_facts(evidence, found, snapshot, text_design)):
+        # KRI-1857: the parts searched on their own are offered their windows too.
+        evidence, snapshot, windows = offered
     # Bound media-only input: public search never receives the private draft.
     bound = {
         "slots": _bound_slots(snapshot),
@@ -2436,7 +2658,7 @@ def run_researched_revision(
         "copy_constraints": snapshot.get("copy_constraints") or {},
     }
     bound["research_windows"] = windows
-    if _is_event_report(evidence):
+    if event_report:
         bound["event_context"] = True
     if text_design is not None:
         bound["hook_window"] = _hook_part(snapshot, design_opening(snapshot)[0])
@@ -2446,6 +2668,9 @@ def run_researched_revision(
         bound["max_captions"] = min(
             len(windows), design_row_budget(bound["hook_window"]) // rows_per_caption
         )
+    by_window = {row["id"]: row for row in windows}
+    by_fact = {fact.id: fact for fact in evidence.facts}
+    part_windows = {key for key in by_window if not _over_the_topic([by_window[key]])}
     correction = ""
     uncovered: list[str] = []
     for attempt in range(_CORRECTION_ROUNDS + 1):
@@ -2459,27 +2684,44 @@ def run_researched_revision(
             text_design=text_design,
         )
         result = ResearchCopyAgent(default_client()).run(copy_input, ctx=research_ctx)
-        try:
+
+        def placed(written: Any) -> tuple[list[dict], list[str], ResearchReviewInput]:
             if text_design is None:
-                ops = research_operations(result.captions, evidence, snapshot, utterance, look=look)
-                review_input = ResearchReviewInput(context=copy_input, proposed=result)
-            else:
-                ops, uncovered = designed_operations(
-                    result, evidence, snapshot, utterance, text_design, look=look
+                ops = research_operations(
+                    written.captions, evidence, snapshot, utterance, look=look
                 )
-                if uncovered and not final:
-                    raise ResearchUnavailable(
-                        f"Design {text_design} needs one line on every clip; no line for "
-                        + ", ".join(uncovered)
-                    )
-                if not final and _hook_gives_score_early(result, snapshot):
-                    # Asked once; a second such hook still renders, as it did before the parts.
-                    raise ResearchUnavailable(
-                        "The hook plays over footage from before the topic: name the occasion "
-                        "and keep the score for the lines"
-                    )
-                review_input = ResearchReviewInput(context=copy_input, designed=result)
+                return ops, [], ResearchReviewInput(context=copy_input, proposed=written)
+            ops, bare = designed_operations(
+                written, evidence, snapshot, utterance, text_design, look=look
+            )
+            return ops, bare, ResearchReviewInput(context=copy_input, designed=written)
+
+        try:
+            if final:
+                # KRI-1857: a line on another part's facts is dropped, never placed, and never
+                # costs her the other lines.
+                result = _captions_kept(result, lambda c: not _misbound(c, by_window, by_fact))
+            ops, uncovered, review_input = placed(result)
+            if uncovered and not final:
+                raise ResearchUnavailable(
+                    f"Design {text_design} needs one line on every clip; no line for "
+                    + ", ".join(uncovered)
+                )
+            if text_design is not None and not final and _hook_gives_score_early(result, snapshot):
+                # Asked once; a second such hook still renders, as it did before the parts.
+                raise ResearchUnavailable(
+                    "The hook plays over footage from before the topic: name the occasion "
+                    "and keep the score for the lines"
+                )
             review = ResearchReviewAgent(default_client()).run(review_input, ctx=research_ctx)
+            topic_only = _captions_kept(result, lambda c: c.window_id not in part_windows)
+            if not review.approved and final and topic_only is not result:
+                # KRI-1857: a rejected line over a part searched on its own never costs her the
+                # topic's lines. They are reviewed again alone and the parts stay bare, as before.
+                result = topic_only
+                ops, uncovered, review_input = placed(result)
+                uncovered = [key for key in uncovered if key not in part_windows]
+                review = ResearchReviewAgent(default_client()).run(review_input, ctx=research_ctx)
             if not review.approved:
                 raise ResearchUnavailable("Research needs correction: " + review.reason)
         except ResearchUnavailable as exc:
@@ -2520,6 +2762,14 @@ def run_researched_revision(
     )
 
 
+def _captions_kept(written: Any, keep: Any) -> Any:
+    """``written`` with only the captions ``keep`` accepts; ``written`` itself when all are."""
+    kept = [caption for caption in written.captions if keep(caption)]
+    if len(kept) == len(written.captions):
+        return written
+    return written.model_copy(update={"captions": kept})
+
+
 def _hook_gives_score_early(written: DesignedCopyOutput, snapshot: dict) -> bool:
     """A score in a hook over a part from before the topic (KRI-1816: the city before the
     match), which gives the ending away over footage it is not about."""
@@ -2534,7 +2784,8 @@ def _hook_gives_score_early(written: DesignedCopyOutput, snapshot: dict) -> bool
 
 
 def uncovered_design_windows(ops: list[dict], snapshot: dict) -> list[dict]:
-    """Running-guide (B1) windows no line covers, for the caller's note."""
+    """Running-guide (B1) windows no line covers, for the caller's note. The parts searched on
+    their own (KRI-1857) are read from the facts the writer was given."""
     lines = {
         (op["start_s"], op["end_s"])
         for op in ops
@@ -2542,6 +2793,13 @@ def uncovered_design_windows(ops: list[dict], snapshot: dict) -> list[dict]:
     }
     if not lines:
         return []
+    searched = {
+        fact.get("part_id")
+        for op in ops
+        for fact in (op.get("research") or {}).get("evidence_facts") or []
+    } - {None}
+    if searched:
+        snapshot = _with_researched(snapshot, searched)
     return [
         row for row in design_windows(snapshot, "B1") if (row["start_s"], row["end_s"]) not in lines
     ]
