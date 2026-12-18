@@ -249,8 +249,9 @@ def submit_video_job(
     deleted meanwhile (``operation_removed``).
     """
     # An account deletion locks the post and then the user. Left to the new row's foreign keys, they
-    # would be locked the other way round.
-    if db.get(PlanItem, item_id, with_for_update=True) is None:
+    # would be locked the other way round. ``key_share`` lets in writers that hold the user and add
+    # a row naming the post.
+    if db.get(PlanItem, item_id, with_for_update={"key_share": True}) is None:
         raise ValueError("Plan item not found")
     owned_item(db, owner_id, item_id)
     db.execute(

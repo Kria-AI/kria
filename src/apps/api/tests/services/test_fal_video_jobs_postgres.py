@@ -42,6 +42,7 @@ from app.config import Settings, settings
 from app.database import engine, sync_engine, sync_session
 from app.models import (
     ContentPlan,
+    CreatorEditorialTasteExample,
     FalRequestDeletion,
     GeneratedMediaOperation,
     Persona,
@@ -385,10 +386,11 @@ def _account_deletion(world, monkeypatch):
 
 
 def _wait_until_blocked(wanted=1):
-    """Until that many connections wait for a lock another one holds."""
+    """Until that many connections wait for a row another one holds. Tests that wait for their
+    turn (``own_database``) wait for an advisory lock and do not count."""
     query = text(
-        "SELECT count(*) FROM pg_stat_activity "
-        "WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0"
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+        "AND wait_event_type = 'Lock' AND wait_event <> 'advisory'"
     )
     with sync_engine.connect() as connection:
         for _ in range(1000):
@@ -646,6 +648,38 @@ def test_a_submit_never_deadlocks_with_an_account_deletion(world, monkeypatch):
         event.remove(engine.sync_engine, "before_cursor_execute", before_the_user_goes)
     assert answers == [204]
     assert world.fake.submits == [] and world.ledger() == []
+
+
+def test_a_submit_never_deadlocks_with_a_writer_that_holds_the_creator(world):
+    """Saving a taste profile locks the creator and then adds rows that name the post."""
+    holding, saved = threading.Event(), []
+
+    def save_taste():
+        with sync_session() as db:
+            db.get_one(User, world.user_id, with_for_update=True)
+            holding.set()
+            _wait_until_blocked()
+            db.add(
+                CreatorEditorialTasteExample(
+                    user_id=world.user_id,
+                    plan_item_id=item_id,
+                    source_sha256="0" * 64,
+                    content={},
+                )
+            )
+            db.commit()
+            saved.append(True)
+
+    item_id = world.item.id
+    world.db.commit()
+    writer = threading.Thread(target=save_taste)
+    writer.start()
+    assert holding.wait(timeout=20)
+    try:
+        op = world.submit()
+    finally:
+        writer.join()
+    assert (op.state, saved, len(world.fake.submits)) == ("queued", [True], 1)
 
 
 def test_a_submit_slower_than_reconcile_is_still_free_when_fal_failed(world):
@@ -2080,8 +2114,9 @@ def test_no_private_link_reaches_the_log(world, caplog):
     """Celery logs at INFO, where httpx writes the whole URL of every request."""
     caplog.set_level(logging.INFO)
     world.submit()
+    world.cancel(world.submit("take-2"))
     world.drain(polls_only=True)
-    assert world.fake.seen("download") == 1
+    assert (world.fake.seen("cancel"), world.fake.seen("download")) == (1, 1)
     with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200))) as other:
         other.get("https://another.example/kept")
     httpx_lines = [r.getMessage() for r in caplog.records if r.name == "httpx"]
