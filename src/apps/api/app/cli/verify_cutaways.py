@@ -461,16 +461,20 @@ def boot_ready(run: Run, args: argparse.Namespace) -> None:
 
 
 def fake_ready(run: Run, _args: argparse.Namespace) -> None:
-    """``completed_to_ready`` is our own work after fal."""
+    """``completed_to_ready`` at its worst: fal finishes just after a poll looked, so it counts
+    one whole poll delay and then our own work."""
     from app.services.fal_fake import fake_clip
 
-    fake = _fake(polls_before_complete=0, media=fake_clip())
+    fake = _fake(polls_before_complete=1, media=fake_clip())
+    looked: list[float] = []
+    fake.on_answer["status"] = lambda: looked.append(time.monotonic())
     operation = run.submit(fake.client())
-    started = time.monotonic()
-    run.drain(fake.client())
-    run.timings["completed_to_ready"] = round(time.monotonic() - started, 3)
+    run.drain(fake.client(), real_time=True)
+    span = round(time.monotonic() - looked[0], 3)
+    run.timings["completed_to_ready"] = span
     operation = run.operation(operation.id)
     _check_ready(run, operation, fake)
+    run.check("ready within 15 s of fal finishing", span < 15, span)
     run.check("fal saw one submit", len(fake.submits) == 1, len(fake.submits))
     run.record(operation, fake)
 
