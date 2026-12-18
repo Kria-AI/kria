@@ -164,6 +164,7 @@ READERS: dict[str, Skips | Accepts] = {
         "a scene takes a place of the cap"
     ),
     "app/services/media_library_projections.py::project_library_visual": Accepts(BOOKS),
+    "app/services/media_library_capture.py::_from_posts": Accepts(BY_ID),
     "app/services/pool_analysis_deadline.py::queue_backlog_stmt": Accepts(BOOKS),
     "app/services/slide_post_ai_authority.py::authority_snapshot": Accepts(
         "the lineage of every row"
