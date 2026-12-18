@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.243.0] - 2026-12-18
+
+### Changed
+- feat(kria): sourced text for the story parts before the research topic (KRI-1857) (#2789) <!-- release-pr: 2789 -->
+
 ## [0.91.242.0] - 2026-12-18
 
 ### Fixed
