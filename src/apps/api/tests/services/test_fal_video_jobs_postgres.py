@@ -402,20 +402,34 @@ def _account_deletion(world, monkeypatch):
     return lambda: _over_http(world, "POST", "/me/account/delete-confirm", json=body), dispatch
 
 
-def _wait_until_blocked(wanted=1):
-    """Until that many connections wait for a row another one holds. Tests that wait for their
-    turn (``own_database``) wait for an advisory lock and do not count."""
+def _wait_until_blocked(wanted=1, *, or_ended=None):
+    """Until that many connections wait for a row another one holds, or until the thread
+    ``or_ended`` is done. Tests that wait for their turn (``own_database``) wait for an advisory
+    lock and do not count."""
     query = text(
         "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
         "AND wait_event_type = 'Lock' AND wait_event <> 'advisory'"
     )
     with sync_engine.connect() as connection:
         for _ in range(1000):
-            if connection.execute(query).scalar_one() >= wanted:
+            ended = or_ended is not None and not or_ended.is_alive()
+            if ended or connection.execute(query).scalar_one() >= wanted:
                 return
             connection.rollback()
             time.sleep(0.01)
     raise AssertionError("nothing waits for a lock")
+
+
+def _before_the_store_locks(monkeypatch, act):
+    """``act`` once the clip is encoded, just before the store asks for its locks. The encode takes
+    under 1 s on a laptop and 4 s on a slow CI runner, so no fixed wait will do."""
+    lock = jobs._lock_for_a_visual
+
+    def act_first(*args):
+        act()
+        return lock(*args)
+
+    monkeypatch.setattr(jobs, "_lock_for_a_visual", act_first)
 
 
 def _streams(media: bytes) -> list[dict]:
@@ -1152,12 +1166,21 @@ def test_an_account_deletion_never_deadlocks_with_a_clip_being_stored(world, mon
     "route, answer, stored",
     [("message", 200, "ready"), ("editor", 404, "ready"), ("deletion", 204, "superseded")],
 )
-def test_storing_a_clip_never_deadlocks_with_another_request(world, route, answer, stored):
+def test_storing_a_clip_never_deadlocks_with_another_request(
+    world, monkeypatch, route, answer, stored
+):
     """They take the creator, her media lock and the post in three different orders."""
     op = world.submit()
     world.drain(polls_only=True)
     world.db.commit()
-    with _route_that_stops_halfway(world, route, lambda: time.sleep(1.5)) as answers:
+    store_locks = threading.Event()
+    _before_the_store_locks(monkeypatch, store_locks.set)
+
+    def until_the_store_has_tried():
+        assert store_locks.wait(timeout=25)
+        time.sleep(1.5)
+
+    with _route_that_stops_halfway(world, route, until_the_store_has_tried) as answers:
         assert jobs.admit_video_job(op.id) == stored
     assert answers == [answer]
 
@@ -1175,10 +1198,14 @@ def test_a_clip_waits_for_none_of_its_locks(world, monkeypatch, taken):
         ),
     }[taken]
     world.db.commit()
-    with sync_engine.connect() as another_request:
-        another_request.execute(lock)
+    with sync_engine.connect() as another_request, monkeypatch.context() as patched:
         ends = threading.Timer(3, another_request.rollback)  # or a store that waits never returns
-        ends.start()
+
+        def she_is_busy():
+            another_request.execute(lock)
+            ends.start()
+
+        _before_the_store_locks(patched, she_is_busy)
         assert jobs.admit_video_job(op.id) == "storage_failed"
         ends.cancel()
     assert world.objects == {}
@@ -1233,7 +1260,7 @@ def test_a_sweep_never_deadlocks_with_an_account_deletion(world, monkeypatch, ki
     with sync_session() as holder:
         holder.get_one(GeneratedMediaOperation, ids[0], with_for_update=True)
         sweeping.start()
-        sweeping.join(timeout=1)
+        _wait_until_blocked(or_ended=sweeping)
         deletion.start()
         _wait_until_blocked(1 + sweeping.is_alive())
     sweeping.join()
