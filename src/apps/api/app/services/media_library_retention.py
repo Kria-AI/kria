@@ -16,6 +16,7 @@ from sqlalchemy import and_, func, or_, select
 
 from app.config import settings
 from app.models import MediaAssetReference, MediaAssetSource, StorageRetentionEntry
+from app.services.media_library_capture import forget_where_filmed
 
 
 @dataclass(frozen=True)
@@ -240,7 +241,8 @@ def finish_source_deletion(
     deleted: bool,
     missing: bool = False,
 ) -> None:
-    """Retain source/analysis rows while recording the cloud-byte outcome."""
+    """Retain source/analysis rows while recording the cloud-byte outcome. Deleted bytes take
+    where the asset was filmed with them once they were its last copy (KRI-1853)."""
     source = db.scalar(
         select(MediaAssetSource)
         .where(
@@ -252,3 +254,5 @@ def finish_source_deletion(
     )
     if source is not None and source.status == "deleting":
         source.status = "deleted" if deleted else "missing" if missing else "available"
+        if deleted:
+            forget_where_filmed(db, source)

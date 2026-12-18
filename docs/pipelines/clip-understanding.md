@@ -437,6 +437,11 @@ list). Rollback: `fly secrets set CLIP_FACTS_ENABLED=false CLIP_FACTS_USER_IDS=[
    time) for every iOS clip that sends it, whether or not `CLIP_FACTS` is on for
    the account; only consumption is gated. The privacy manifest and App Store
    labels declare Coarse Location accordingly.
+   **Saved uploads (KRI-1853):** a reuse from the media library sends library ids
+   only, so the catalogue asset keeps the phone's first reading
+   (`media_assets.capture`) and `services/media_library_capture.capture_of` copies
+   it onto every post that reuses the clip or photo. See
+   [media-library.md](media-library.md#capture-on-reuse).
 3. At drafting time (`edit_proposal_build._run_draft_attempt`),
    `services/clip_facts.enrich_clip_facts` copies capture-derived facts onto
    `analysis["clip_facts"]` and asks `nova.video.landmark_guess` for one

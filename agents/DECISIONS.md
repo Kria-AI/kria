@@ -4309,3 +4309,7 @@ the fingerprint).
 **Rejected:** a model classifier (string matching split the fixture's parts correctly); place matching (Linz named both the walk and the stadium); a caption grounded in the part's place (a sourced row needs cited facts, the place label is in the phone's locale, and the creator's own part names arrive with PR 3).
 **Kill switch:** `STORY_PARTS_TEXT_ENABLED` (default `true`; fly secret + restart api and worker). Off, or with no parts, every research prompt and window is byte-identical. Guards: `tests/kria/test_fenerbahce_lask_trip_replay.py` checks 8 to 14.
 **Known limits:** no live writer run on a tagged snapshot; a dragged order, contract pin or editorial plan has no parts, so its text is spread as before; follow-up chat research has no parts.
+
+## [2026-12-18] Where a saved upload was filmed expires with its last cloud copy (KRI-1853)
+
+**Decision (Emir, 2026-12-18):** `media_assets.capture` keeps the time for good, but its place and coarse location are cleared in the transaction that marks the asset's last source `deleted` (`forget_where_filmed`, called from `finish_source_deletion`), so location never outlives the media; `missing` copies, warnings and skipped deletes keep it, and a revived asset gets the time only. Guard: `tests/integration/test_media_library_capture.py::test_expiry_forgets_where_media_was_filmed_but_keeps_when`.

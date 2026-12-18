@@ -7515,6 +7515,13 @@ async def _verify_registered_uploads(
             if library[1].object_path != expected_path:
                 await track_library_duplicate(db, user.id, expected_path)
             expected_path, generation = library[1].object_path, library[1].object_generation
+        capture = media.capture()
+        if library is not None and media.kind == "video":
+            # KRI-1853: a Saved-uploads reuse sends library ids only; the asset keeps the
+            # phone's first reading and gives it to every post that reuses it.
+            from app.services.media_library_capture import capture_of  # noqa: PLC0415
+
+            capture = await capture_of(db, library[0], sent=capture)
         verified.append(
             {
                 "media_id": _client_id(media.media_id),
@@ -7537,7 +7544,7 @@ async def _verify_registered_uploads(
                 "_path": expected_path,
                 **(
                     {"_capture": capture.model_dump(mode="json", exclude_none=True)}
-                    if (capture := media.capture()) is not None
+                    if capture is not None
                     else {}
                 ),
                 # The capture lives ONLY on the assignment (`capture` below), never inside the
