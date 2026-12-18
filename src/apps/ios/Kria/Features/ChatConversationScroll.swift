@@ -168,7 +168,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) { proxy.scrollTo(jump.messageID, anchor: .top) }
             }
         }
-        .kriaScrollEdgeFade(length: 56)
+        .kriaScrollEdgeFade(length: 56, aboveBottomInset: true)
         .overlay(alignment: .bottomTrailing) {
             ZStack {
                 if !followsLatest {

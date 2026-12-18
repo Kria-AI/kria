@@ -44,6 +44,7 @@ struct BrandPreviewHost: View {
             case "reply": ChatTasteScreen(kind: .reply)
             case "answered": ChatTasteScreen(kind: .answered)
             case "composer": ChatTasteScreen(kind: .composer)
+            case "fade": TranscriptFadePreview()
             case "editor": NativeEditorView(project: PreviewFixtures.editorProject, initialDraft: PreviewFixtures.editorDraft, initialPlaybackURL: Bundle.main.url(forResource: "montage", withExtension: "mp4"), onBack: {})
             case let value where value.hasPrefix("generate-"): GenerateImagePreviewHost(state: value)
             default:
@@ -187,6 +188,60 @@ private struct TasteComposer: View {
             answering: answering, isFocused: $focused, attach: {}, send: {}
         )
         .onAppear { draft = text }
+    }
+}
+
+/// A long transcript under the real composer, held away from the end so the bottom fade is live.
+private struct TranscriptFadePreview: View {
+    private let lines = [
+        "The ferry leaves before the light changes.",
+        "Galata is still in the shade.",
+        "The tram turns onto the avenue.",
+        "Keep every clip in the order it was filmed.",
+        "The first shot is a quiet one.",
+        "Add a hook to the opening.",
+        "Captions sit low, in white.",
+        "The sound of the water stays under the cut.",
+        "Don't rush the second clip.",
+        "Leave the last frame on the bridge.",
+        "This line should soften as it reaches the composer.",
+        "And this one continues underneath it.",
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach(0..<48, id: \.self) { index in
+                    let line = lines[index % lines.count]
+                    if index.isMultiple(of: 5) {
+                        HStack {
+                            Spacer(minLength: 64)
+                            Text(verbatim: line)
+                                .kriaType(.body)
+                                .foregroundStyle(KriaColor.ink)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        }
+                    } else {
+                        Text(verbatim: line)
+                            .kriaType(.body)
+                            .foregroundStyle(KriaColor.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 20)
+        }
+        .kriaScrollEdgeFade(length: 56, aboveBottomInset: true)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            WorkspaceHeader(project: PreviewFixtures.projects[1], showsEditorSwitch: false, openProjects: {}, openEditor: {}, openAccount: {})
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            TasteComposer(placeholder: String(localized: "Add instructions (optional)"))
+        }
+        .background(KriaColor.paper)
     }
 }
 #endif

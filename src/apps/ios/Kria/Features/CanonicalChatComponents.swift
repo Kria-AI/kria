@@ -102,8 +102,9 @@ struct ProjectsDrawer: View {
                     Text("Gallery").kriaType(.body)
                     Spacer()
                     Text(String(localized: "\(model.libraryProjects.count)\(model.libraryNextCursor == nil ? "" : "+") videos")).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
-                }.frame(minHeight: 48).padding(.horizontal, 8)
+                }.frame(minHeight: 48).padding(.horizontal, 8).contentShape(Rectangle())
             }
+            .buttonStyle(DrawerRowPressStyle())
             if let openCollections {
                 Button(action: openCollections) {
                     HStack(spacing: 12) {
@@ -1254,7 +1255,7 @@ private struct PromptChip: View {
     var label: String? = nil
     let action: (String) -> Void
     var body: some View {
-        KriaAnswerChip(title: label ?? text) { action(text) }
+        KriaAnswerChip(title: label ?? text, isSuggestion: true) { action(text) }
             .accessibilityLabel(String(localized: "Use suggestion: \(label ?? text)"))
     }
 }
@@ -1584,6 +1585,8 @@ struct ChatComposer: View {
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 8)
+        // The field is a capsule. Paper behind the whole bar keeps the transcript from showing through it and below it, so the scroll fade above is the last thing you read.
+        .background(KriaColor.paper)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: dictation?.phase)
         .onDisappear { dictation?.cancel() }
         .onChange(of: canSend, initial: true) { _, enabled in

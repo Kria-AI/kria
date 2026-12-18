@@ -85,6 +85,7 @@ final class ScrollEdgeFadeTests: XCTestCase {
         let m = metrics(offset: -92, content: 1000, container: 700, insets: insets)
         XCTAssertEqual(m.top, 0, "at rest the header inset must not count as hidden content")
         XCTAssertEqual(m.bottom, 1, "content below the composer is hidden content")
+        XCTAssertEqual(m.insetBottom, 84, "the composer inset is what lifts the fade above the bar")
     }
 
     func testFloatResidueIsNotTreatedAsHiddenContent() {
