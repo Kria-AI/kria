@@ -14,6 +14,7 @@ from pydantic import SecretStr
 from app.config import settings
 from app.models import User
 from app.services import fal_transport
+from app.services.fal_video_jobs import CANCEL_ANSWER_WAIT
 from app.services.generated_media_consent import (
     GENERATED_MEDIA_CONSENT_VERSION,
     ConsentedCreator,
@@ -117,6 +118,53 @@ def test_private_output_is_read_with_a_storage_token(creator) -> None:
         == b"video"
     )
     assert rec.requests[0].headers["Authorization"] == f"Key {SECRET}"
+
+
+def test_an_output_larger_than_the_caller_accepts_stops_downloading(creator) -> None:
+    sent: list[int] = []
+
+    def body():
+        for size in [1000] * 50:
+            sent.append(size)
+            yield b"x" * size
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/storage/auth/token":
+            return httpx.Response(200, json={"token": "tok-1"})
+        return httpx.Response(200, content=body())
+
+    def read(max_bytes: int) -> bytes:
+        return fal_transport.read_private_output(
+            creator,
+            "https://v3.fal.media/files/abc/out.mp4",
+            client=Recorder(handler).client,
+            max_bytes=max_bytes,
+        )
+
+    with pytest.raises(fal_transport.FalOutputTooLarge):
+        read(2500)
+    assert len(sent) == 3
+    sent.clear()
+    assert len(read(50_000)) == 50_000
+
+
+def test_small_reads_give_up_quickly_and_a_paid_submit_does_not(creator) -> None:
+    rec = Recorder(lambda r: httpx.Response(200, json={**SUBMIT_JSON, "status": "IN_QUEUE"}))
+    rec.client.timeout = fal_transport._TIMEOUT
+    fal_transport.status(creator, SUBMIT_JSON["status_url"], client=rec.client)
+    fal_transport.result(creator, SUBMIT_JSON["response_url"], client=rec.client)
+    fal_transport.delete_fal_request_payloads(SUBMIT_JSON["request_id"], client=rec.client)
+    fal_transport.submit(creator, "alibaba/happy-wan/prime/text-to-video", {}, client=rec.client)
+    *reads, submit = [request.extensions["timeout"]["read"] for request in rec.requests]
+    assert reads == [5.0, 5.0, 5.0] and submit == 30.0
+
+
+def test_a_cancel_gives_up_before_polls_stop_waiting_for_it(creator) -> None:
+    rec = Recorder(lambda r: httpx.Response(200, json={}))
+    rec.client.timeout = fal_transport._TIMEOUT
+    fal_transport.cancel(creator, SUBMIT_JSON["cancel_url"], client=rec.client)
+    (request,) = rec.requests
+    assert sum(request.extensions["timeout"].values()) < CANCEL_ANSWER_WAIT.total_seconds()
 
 
 def test_a_paid_submit_is_never_retried(creator) -> None:

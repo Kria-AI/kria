@@ -40,6 +40,8 @@ os.environ.setdefault("ALLOWED_ORIGINS", '["http://localhost:3000"]')
 # test env sets it explicitly — strict-path tests must pass the matching bearer
 # to exercise the real check (rather than relying on a fail-open bypass).
 os.environ.setdefault("INTERNAL_API_KEY", "test-internal-key")
+# Overrides, never defaults: a shell that sourced .env must not lend the suite a key that spends.
+os.environ["FAL_KEY"] = "fake-fal-key"
 
 # One database per xdist worker where the runner made them (KRI-1534 train; off by default).
 # Here, before any app module reads DATABASE_URL.
