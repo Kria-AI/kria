@@ -1,0 +1,246 @@
+{
+ "source": {
+  "thread": "88edb12f",
+  "plan_item": "b94ca09f",
+  "date": "2026-12-18",
+  "note": "Scrubbed from the read-only admin GET responses of the prod thread: user id, storage prefixes, file names and library ids removed; media ids, durations, the planner's strategy and what each item shows kept. No capture times: the media were reused from the library, so this is the undated case. 'recorded' is the clip-order card the creator saw (event 17) and the order research bound its slots to (the montage plan)."
+ },
+ "creator_request": "Last week I went to fenerbahce away against lask in champions league. Add details from the match and create a vlog. Fast switch between images",
+ "clip_assignments": [
+  {
+   "media_id": "analysis-proxy-A68B274D-749D-4B34-A5EA-6D0478BC8F57",
+   "kind": "video",
+   "duration_s": 18.4,
+   "analysis": {
+    "subject": "group of people walking outdoors at night",
+    "description": "A person walks behind others carrying cases of beer on a dark, wet street at night.",
+    "understanding": {
+     "setting": "street at night"
+    }
+   }
+  },
+  {
+   "media_id": "analysis-proxy-9F23657B-6FED-4F1D-96E7-C9CACB83D70A",
+   "kind": "video",
+   "duration_s": 9.666667,
+   "analysis": {
+    "subject": "crowd holding phones under red smoke",
+    "description": "A crowd of people holding up phones with red flares or smoke filling the street at night.",
+    "understanding": {
+     "setting": "street at night"
+    }
+   }
+  },
+  {
+   "media_id": "analysis-proxy-7CD4FF45-2242-498A-A9AF-4AF21ADCDCB8",
+   "kind": "video",
+   "duration_s": 4.8,
+   "analysis": {
+    "subject": "street celebration with fireworks",
+    "description": "People gather in a decorated street at night while fireworks explode overhead and red flares smoke on the ground.",
+    "understanding": {
+     "setting": "city street at night"
+    }
+   }
+  },
+  {
+   "media_id": "analysis-proxy-2EC04176-5554-4C74-AC84-22F549CF2986",
+   "kind": "video",
+   "duration_s": 3.0667,
+   "analysis": {
+    "subject": "fans cheering in a stadium",
+    "description": "Two enthusiastic fans chant and cheer in a stadium, holding up scarves.",
+    "understanding": {
+     "setting": "stadium stands at night"
+    }
+   }
+  },
+  {
+   "media_id": "analysis-proxy-8B5EDDF2-49FE-4EA1-84E3-EFDA77F5B0A8",
+   "kind": "video",
+   "duration_s": 3.4667,
+   "analysis": {
+    "subject": "stadium crowd",
+    "description": "A large crowd of football fans cheering and holding up flags and banners in a stadium under floodlights.",
+    "understanding": {
+     "setting": "stadium stands at night"
+    }
+   }
+  },
+  {
+   "media_id": "analysis-proxy-0A8FCE8E-5FA0-4C03-A51C-2819D089FD79",
+   "kind": "video",
+   "duration_s": 1.1,
+   "analysis": {
+    "subject": "fan celebrating at a football stadium",
+    "description": "A man in a beanie celebrates with a flag at a football match in a stadium.",
+    "understanding": {
+     "setting": "outdoor football stadium at night in the rain"
+    }
+   }
+  }
+ ],
+ "visuals": [
+  {
+   "media_id": "asset-2cfba351-0dfa-419e-bd5e-c246b338cf68",
+   "kind": "image",
+   "analysis": {
+    "subject": "night football stadium in snow",
+    "description": "A wide shot of a large lit football stadium at night during heavy snowfall, players on the green pitch."
+   }
+  },
+  {
+   "media_id": "asset-7fdbe569-a0dd-43e1-83af-4662515abcd5",
+   "kind": "image",
+   "analysis": {
+    "subject": "Fenerbahce football fans in stadium",
+    "description": "A crowd of football fans holding yellow and blue flags and banners with smoke filling the stadium."
+   }
+  },
+  {
+   "media_id": "asset-34dcd3ea-4032-4546-a895-06207587d8c3",
+   "kind": "image",
+   "analysis": {
+    "subject": "Fenerbahçe football fans holding flags and banner",
+    "description": "A dense crowd of supporters in a stadium hold up blue and yellow flags and a large banner amid smoke and flares."
+   }
+  },
+  {
+   "media_id": "asset-fbce77f5-e578-4671-b23a-2f3a327b2e25",
+   "kind": "image",
+   "analysis": {
+    "subject": "Two soccer fans smiling at stadium",
+    "description": "Two fans in yellow and blue scarves and beanies pose together in the stands during a match."
+   }
+  },
+  {
+   "media_id": "asset-f2720b20-e549-4968-a90a-6e5b294013c4",
+   "kind": "image",
+   "analysis": {
+    "subject": "Football fan cheering in stadium",
+    "description": "A football fan in a beanie and scarf cheering in the stands with a flag banner on the fence behind him."
+   }
+  },
+  {
+   "media_id": "asset-84a0b9e4-407d-4bbd-b41e-50cb765c7420",
+   "kind": "image",
+   "analysis": {
+    "subject": "Spar store storefront with people",
+    "description": "An eye-level photo of a Spar store entrance with people standing outside under a yellow building facade."
+   }
+  },
+  {
+   "media_id": "asset-165f400b-fd5c-4ef5-8acc-4e6f38f4139b",
+   "kind": "image",
+   "analysis": {
+    "subject": "narrow European pedestrian shopping street",
+    "description": "A narrow cobblestone shopping street lined with historic buildings, festive overhead lights and pedestrians in daylight."
+   }
+  },
+  {
+   "media_id": "asset-0c03b6a4-8a91-473e-b673-a8a379a26f3b",
+   "kind": "image",
+   "analysis": {
+    "subject": "Christmas market in Salzburg",
+    "description": "A busy public square in winter with a historic tower, festive market stalls and people walking around."
+   }
+  },
+  {
+   "media_id": "asset-8dbe8b5b-0511-4dfb-8be2-ea2ec36cf1c7",
+   "kind": "image",
+   "analysis": {
+    "subject": "Christmas market in a courtyard",
+    "description": "A festive outdoor Christmas market in a cobblestone courtyard with striped umbrellas and stalls with ornaments."
+   }
+  }
+ ],
+ "creator_strategy": {
+  "pacing": "fast",
+  "archetype": "day_vlog",
+  "direction": "guided_story",
+  "voice_mode": "per_clip",
+  "edit_format": "montage",
+  "media_scope": "selected",
+  "caption_style": "clean",
+  "montage_audio": {
+   "source_media_ids": [],
+   "preview_source_beds": false,
+   "preserve_source_audio": true
+  },
+  "audio_strategy": "original_audio",
+  "render_program": "guided",
+  "story_structure": [
+   "Open with a quick run of daytime street and Christmas-market photos to establish the trip.",
+   "Move into the nighttime walk, then the crowd filming red smoke.",
+   "Let the fireworks action register before moving inside the stadium.",
+   "Introduce the snowy pitch and flag-filled stands.",
+   "Finish with the fans cheering and a brief smiling photo together."
+  ],
+  "selection_author": "model",
+  "target_duration_s": 34,
+  "selected_media_ids": [
+   "asset-165f400b-fd5c-4ef5-8acc-4e6f38f4139b",
+   "asset-0c03b6a4-8a91-473e-b673-a8a379a26f3b",
+   "asset-8dbe8b5b-0511-4dfb-8be2-ea2ec36cf1c7",
+   "analysis-proxy-A68B274D-749D-4B34-A5EA-6D0478BC8F57",
+   "analysis-proxy-9F23657B-6FED-4F1D-96E7-C9CACB83D70A",
+   "analysis-proxy-7CD4FF45-2242-498A-A9AF-4AF21ADCDCB8",
+   "asset-2cfba351-0dfa-419e-bd5e-c246b338cf68",
+   "asset-34dcd3ea-4032-4546-a895-06207587d8c3",
+   "analysis-proxy-8B5EDDF2-49FE-4EA1-84E3-EFDA77F5B0A8",
+   "analysis-proxy-0A8FCE8E-5FA0-4C03-A51C-2819D089FD79",
+   "analysis-proxy-2EC04176-5554-4C74-AC84-22F549CF2986",
+   "asset-fbce77f5-e578-4671-b23a-2f3a327b2e25"
+  ],
+  "video_reuse_policy": "once",
+  "optional_treatments": []
+ },
+ "brief": {
+  "version": 1,
+  "requirements": [
+   {
+    "id": "r1",
+    "kind": "style",
+    "facts": {},
+    "scope": "global",
+    "status": "open",
+    "literal": null,
+    "description": "Fast switch between images",
+    "source_turn_id": "00000000-0000-4000-8000-00000000f00d"
+   }
+  ]
+ },
+ "recorded": {
+  "card": [
+   "A68B274D",
+   "2cfba351",
+   "9F23657B",
+   "34dcd3ea",
+   "fbce77f5",
+   "7CD4FF45",
+   "2EC04176",
+   "165f400b",
+   "8B5EDDF2",
+   "0c03b6a4",
+   "8dbe8b5b",
+   "0A8FCE8E"
+  ],
+  "played": [
+   "A68B274D",
+   "2cfba351",
+   "7fdbe569",
+   "9F23657B",
+   "34dcd3ea",
+   "fbce77f5",
+   "7CD4FF45",
+   "f2720b20",
+   "2EC04176",
+   "84a0b9e4",
+   "165f400b",
+   "8B5EDDF2",
+   "0c03b6a4",
+   "8dbe8b5b",
+   "0A8FCE8E"
+  ]
+ }
+}
