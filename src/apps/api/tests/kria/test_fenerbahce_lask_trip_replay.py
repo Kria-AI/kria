@@ -40,6 +40,17 @@ CHECKS = (
     "a_later_turn_keeps_the_footage_date",
     "basis_reads_the_day_asked",
     "checker_rejects_a_wrong_week",
+    "trip_parts_get_their_own_facts",
+    "her_words_lead_the_search",
+    "a_part_search_finding_nothing_stays_bare",
+    "wrong_part_facts_never_placed",
+    "a_rejected_part_line_keeps_the_topic",
+    "part_research_inert_without_facts",
+    "part_topics_in_the_basis",
+    "kept_sources_follow_the_part",
+    "parts_yield_the_rows_first",
+    "every_design_keeps_part_facts_on_their_part",
+    "one_search_per_topic",
 )
 
 

@@ -1771,6 +1771,10 @@
       "source": "default",
       "value": true
     },
+    "story_part_research_enabled": {
+      "source": "default",
+      "value": false
+    },
     "story_parts_order_enabled": {
       "source": "default",
       "value": true

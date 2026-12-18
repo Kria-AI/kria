@@ -188,6 +188,8 @@ def analysis_basis(
     analysis that moves a window, changes this, so a cached result researched for the
     old windows is never pinned (the render would refuse it after approval). ``slots`` is
     ``None`` when the draft does not render through the unified phone montage.
+    ``part_topics`` (KRI-1857, only when a story part can be searched on its own) is what each
+    part would be searched for: her words for it, else its place and month.
     """
     from app.pipeline.guided_story import compile_proposal_execution_plan  # noqa: PLC0415
     from app.pipeline.phone_guided_plan import UnsupportedPhonePlan  # noqa: PLC0415
@@ -196,6 +198,7 @@ def analysis_basis(
         MontagePreflightSkip,
         preflight_montage_plan,
     )
+    from app.services.researched_text import part_search_topics  # noqa: PLC0415
 
     rows = list(visuals() if callable(visuals) else visuals or [])
     try:
@@ -211,7 +214,9 @@ def analysis_basis(
     except UnsupportedPhonePlan:
         planned = None
     slots = None
+    part_topics: list[str | None] = []
     if planned is not None and planned is not MontagePreflightSkip.OTHER_WRITER:
+        part_topics = part_search_topics(planned[0].story_parts)
         snapshot = planned[0].snapshot
         _texts, slots = _lanes(compile_proposal_execution_plan(snapshot))
         if len(slots) == 1:
@@ -223,7 +228,10 @@ def analysis_basis(
                 slots[0]["moment_digest"] = hashlib.sha256(
                     json.dumps(context["overlapping_moments"], sort_keys=True).encode()
                 ).hexdigest()
-    return {"visuals": [_visual_identity(row) for row in rows], "slots": slots}
+    basis: dict[str, Any] = {"visuals": [_visual_identity(row) for row in rows], "slots": slots}
+    if part_topics:
+        basis["part_topics"] = part_topics
+    return basis
 
 
 @dataclass(frozen=True)
