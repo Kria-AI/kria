@@ -516,6 +516,7 @@ def run() -> dict:
                 and off.card_ids == clips_only
                 and off.played() == recorded["played"]
                 and card_mod.card_applies(editorial.strategy)
+                and ledger.snapshot_shown(incident.snapshot) == []
                 else f"card {off.card_ids} played {off.played()}",
             )
         )

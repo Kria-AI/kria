@@ -793,8 +793,11 @@ def with_shown(snapshot: Mapping[str, Any], order: Sequence[str]) -> dict[str, A
 
 def snapshot_shown(snapshot: Mapping[str, Any] | None) -> list[str]:
     """The shown order a snapshot carries, [] when it carries none or carries someone's order
-    (``snapshot_order``), which then wins."""
-    if snapshot_order(snapshot):
+    (``snapshot_order``), which then wins. [] with ``STORY_PARTS_ORDER_ENABLED`` off, so the
+    switch also lets go of drafts pinned while it was on."""
+    from app.services.story_parts import story_parts_order_on  # noqa: PLC0415
+
+    if not story_parts_order_on() or snapshot_order(snapshot):
         return []
     raw = (snapshot or {}).get(SHOWN_SNAPSHOT_KEY)
     return [str(item) for item in raw if isinstance(item, str)] if isinstance(raw, list) else []

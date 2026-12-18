@@ -5379,8 +5379,12 @@ def _active_draft_strategy(
 
     if not story_parts_order_on():
         return None
-    session_id = thread.active_creator_agent_session_id
-    session = db.get(CreatorAgentSession, session_id) if session_id is not None else None
+    try:
+        session_id = thread.active_creator_agent_session_id
+        session = db.get(CreatorAgentSession, session_id) if session_id is not None else None
+    except Exception:  # noqa: BLE001 - the card must never break a turn
+        log.warning("kria_clip_order_draft_unread", thread_id=str(thread.id), exc_info=True)
+        return None
     active = session.active_plan if session is not None else None
     strategy = active.get("strategy") if isinstance(active, dict) else None
     return strategy if isinstance(strategy, dict) else None
