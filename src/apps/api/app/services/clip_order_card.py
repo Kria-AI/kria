@@ -71,10 +71,11 @@ def card_applies(strategy: Mapping[str, Any] | None) -> bool:
     (`creator_render_contract._unstated_order_defaults_to_attachment`): a guided edit format
     with the original or licensed audio, not the native program, and an order nobody asked to be
     random, group-first or by filming time (those orders are not the creator's to drag), with no
-    ``order_by`` basis on any intent, and no editorial plan (its beats replace whatever order the
-    strip would show, and a drag cannot move them).
+    ``order_by`` basis on any intent. With ``STORY_PARTS_ORDER_ENABLED``, no editorial plan either
+    (its beats replace whatever order the strip would show, and a drag cannot move them).
     """
     from app.agents._schemas.edit_format import GUIDED_EDIT_FORMATS  # noqa: PLC0415
+    from app.services.story_parts import story_parts_order_on  # noqa: PLC0415
 
     if not isinstance(strategy, Mapping):
         return False
@@ -84,7 +85,7 @@ def card_applies(strategy: Mapping[str, Any] | None) -> bool:
         and strategy.get("audio_strategy") in {"original_audio", "licensed_music"}
         and strategy.get("render_program") != "native"
         and strategy.get("ordering_choice") not in {"random", "group_first", "chronological"}
-        and strategy.get("editorial_plan") is None
+        and (strategy.get("editorial_plan") is None or not story_parts_order_on())
         and not any(
             isinstance(intent, Mapping) and intent.get("order_by")
             for intent in (intents if isinstance(intents, Sequence) else ())

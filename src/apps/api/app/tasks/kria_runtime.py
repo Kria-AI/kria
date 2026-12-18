@@ -965,6 +965,7 @@ def _complete_response_turn(
                 else None,
                 clip_order_entries,
                 client_protocol=client_protocol,
+                strategy=_active_draft_strategy(db, thread),
                 editable=False,
             )
             if _retraction_rows(clip_order_entries) != tuple(clip_order_entries)
@@ -5365,6 +5366,24 @@ def _clip_order_payload(entries: Sequence[Mapping[str, Any]], turn_id: uuid.UUID
     from app.services.clip_order_ledger import LEDGER_KEY  # noqa: PLC0415
 
     return {LEDGER_KEY: [{**entry, "turn_id": str(turn_id)} for entry in entries]}
+
+
+def _active_draft_strategy(
+    db,  # noqa: ANN001 - SQLAlchemy sync Session
+    thread: CreationThread,
+) -> dict[str, Any] | None:
+    """The newest draft's strategy (the session's active plan), as the planner reads it for a
+    drag (`planner.draft_ledger_base`), so a card shown by a reply lists what that draft plays.
+    None with ``STORY_PARTS_ORDER_ENABLED`` off: that reply card read the whole item."""
+    from app.services.story_parts import story_parts_order_on  # noqa: PLC0415
+
+    if not story_parts_order_on():
+        return None
+    session_id = thread.active_creator_agent_session_id
+    session = db.get(CreatorAgentSession, session_id) if session_id is not None else None
+    active = session.active_plan if session is not None else None
+    strategy = active.get("strategy") if isinstance(active, dict) else None
+    return strategy if isinstance(strategy, dict) else None
 
 
 def _clip_order_card_block(

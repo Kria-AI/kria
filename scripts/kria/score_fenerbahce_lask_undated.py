@@ -515,6 +515,7 @@ def run() -> dict:
                 if off.pin is None
                 and off.card_ids == clips_only
                 and off.played() == recorded["played"]
+                and card_mod.card_applies(editorial.strategy)
                 else f"card {off.card_ids} played {off.played()}",
             )
         )
