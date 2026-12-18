@@ -330,7 +330,6 @@ def _same(label: str, card: list[str], played: list[str]) -> str | None:
 
 
 def run() -> dict:
-    _bootstrap()
     fixture = json.loads(FIXTURE.read_text())
     recorded = fixture["recorded"]
     checks: list[dict] = []
