@@ -26,13 +26,14 @@ from typing import Any, Literal, TypeVar
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import ColumnElement, func, literal, select, text, update
+from sqlalchemy import ColumnElement, func, literal, select, text
 from sqlalchemy.orm import Session
 
 from app import storage
 from app.config import settings
 from app.models import GeneratedMediaOperation, PlanItemAsset
 from app.pipeline.scene_doc import CANVAS_H, CANVAS_W, SCENE_FPS, SceneDoc, check_scene_doc
+from app.services.generated_media_admission import sweep_operations
 from app.services.phone_sources import SCENE_ALPHA_SUFFIX
 from app.services.visual_pool_capacity import VISUALS_FULL, has_room_sync, require_room_sync
 
@@ -631,15 +632,14 @@ def add_scene_visual(
 def reconcile_scenes(db: Session, *, now: datetime | None = None) -> int:
     """Fail scenes nothing will finish. The caller commits."""
     cutoff = (now or datetime.now(UTC)) - STALE_AFTER
-    return db.execute(
-        update(GeneratedMediaOperation)
-        .where(
-            GeneratedMediaOperation.capability == "scene",
-            GeneratedMediaOperation.state.in_(("pending", "rendering")),
-            GeneratedMediaOperation.updated_at < cutoff,
-        )
-        .values(state="failed", failure_code="scene_render_lost")
-    ).rowcount
+    return sweep_operations(
+        db,
+        GeneratedMediaOperation.capability == "scene",
+        GeneratedMediaOperation.state.in_(("pending", "rendering")),
+        GeneratedMediaOperation.updated_at < cutoff,
+        state="failed",
+        failure_code="scene_render_lost",
+    )
 
 
 @dataclass(frozen=True)

@@ -54,6 +54,7 @@ from app.services.generated_media_admission import (
     admit_generated_asset,
     cleanup_expired_generated_media,
     persist_generated_asset,
+    sweep_operations,
 )
 from app.services.generated_media_transport import (
     GENERATED_PRICE_VERSION,
@@ -683,22 +684,19 @@ def operation_response(operation):
 
 
 def reconcile_generated_media(db):
-    from sqlalchemy import update
-
     from app.services.fal_video_jobs import reconcile_video_jobs
     from app.services.generated_scenes import reconcile_scenes
 
     now = datetime.now(UTC)
-    stale = db.execute(
-        update(GeneratedMediaOperation)
-        .where(
-            # Scenes and videos have their own recovery. A video's also moves the ledger.
-            GeneratedMediaOperation.capability.notin_(("scene", "video")),
-            GeneratedMediaOperation.state.in_(("pending", "submitting")),
-            GeneratedMediaOperation.updated_at < now - timedelta(minutes=5),
-        )
-        .values(state="unknown", failure_code="provider_outcome_unknown")
-    ).rowcount
+    stale = sweep_operations(
+        db,
+        # Scenes and videos have their own recovery. A video's also moves the ledger.
+        GeneratedMediaOperation.capability.notin_(("scene", "video")),
+        GeneratedMediaOperation.state.in_(("pending", "submitting")),
+        GeneratedMediaOperation.updated_at < now - timedelta(minutes=5),
+        state="unknown",
+        failure_code="provider_outcome_unknown",
+    )
     scenes_lost = reconcile_scenes(db, now=now)
     expired = cleanup_expired_generated_media(db, now=now)
     db.commit()

@@ -77,12 +77,11 @@ log = structlog.get_logger()
 
 HAPPY_WAN_PRIME_T2V = "alibaba/happy-wan/prime/text-to-video"
 
-# List price in USD per output second, by resolution, from
-# https://fal.ai/models/alibaba/happy-wan/prime/text-to-video on 2026-12-18. An old version stays
-# here so a job approved under it settles at the price its creator approved.
-USD_PER_SECOND: dict[tuple[str, str], dict[str, Decimal]] = {
-    (HAPPY_WAN_PRIME_T2V, "fal-list-2026-12-18.v1"): {"720p": Decimal("0.14")},
-}
+# List price in USD per second asked for, by resolution, from
+# https://fal.ai/models/alibaba/happy-wan/prime/text-to-video on 2026-12-18. Until 2027-01-14 fal
+# charges half of it, and we book all of it. A row settles at its own estimate, so a new price only
+# needs a new version.
+USD_PER_SECOND = {HAPPY_WAN_PRIME_T2V: {"720p": Decimal("0.14")}}
 CURRENT_PRICE_VERSION = {HAPPY_WAN_PRIME_T2V: "fal-list-2026-12-18.v1"}
 # Every request states all of these, so no price depends on a default fal may change.
 PAYLOAD_FIELDS = frozenset({"prompt", "duration", "resolution", "aspect_ratio", "audio"})
@@ -117,13 +116,15 @@ UNBILLED_ERROR_TYPES = frozenset(
 
 MAX_PROVIDER_VIDEO_BYTES = 20 * 1024 * 1024  # ck_generated_media_bytes
 # What an answer about the job itself means, by what was asked. Any other error (a bad key, a rate
-# limit, an outage) says nothing about the job, so it is asked again.
+# limit, an outage) says nothing about the job, so it is asked again. So is a `_GONE` answer that
+# comes too early (`_may_be_gone`).
 _FINAL_ANSWERS = {
     "status": {404: "provider_request_missing"},
     "result": {
         200: "malformed_output",  # not an object
         400: "provider_failed",
         422: "provider_failed",
+        403: "result_expired",
         404: "result_expired",
         410: "result_expired",
     },
@@ -134,6 +135,7 @@ _FINAL_ANSWERS = {
         410: "result_expired",
     },
 }
+_GONE = frozenset({"provider_request_missing", "result_expired"})
 # A finished clip must be `ready` within 15 s. Looking costs up to one delay of it, so these stay
 # short for the 12 minutes a healthy job can take. After that reconcile asks every 5 minutes.
 POLL_DELAY_S = 4
@@ -189,18 +191,20 @@ class VideoQuote:
 
 def quote_video_job(model: str, payload: dict[str, Any]) -> VideoQuote:
     """The price and the digest a creator's tap approves. Refuses what has no known price."""
-    price_version = CURRENT_PRICE_VERSION.get(model, "")
-    rates = USD_PER_SECOND.get((model, price_version), {})
-    rate = rates.get(str(payload.get("resolution")))
-    seconds = payload.get("duration")
+    rate = USD_PER_SECOND.get(model, {}).get(str(payload.get("resolution")))
+    seconds, prompt = payload.get("duration"), payload.get("prompt")
     if (
         rate is None
         or set(payload) != PAYLOAD_FIELDS
         or type(seconds) is not int
         or seconds <= 0
         or payload["audio"] is not False
+        or payload["aspect_ratio"] != "9:16"
+        or not isinstance(prompt, str)
+        or not prompt.strip()
     ):
-        raise VideoJobRefused("unpriced", "This request has no known price")
+        raise VideoJobRefused("unpriced", "This is not a request we have a price for")
+    price_version = CURRENT_PRICE_VERSION[model]
     estimate = rate * seconds
     if estimate > Decimal(str(settings.ai_fal_max_request_usd)):
         raise VideoJobRefused("over_request_ceiling", "This request costs more than one job may")
@@ -220,16 +224,6 @@ class Charge(NamedTuple):
 
 
 FREE = Charge(None)
-
-
-def _charge(operation: GeneratedMediaOperation, output_seconds: object = None) -> Charge:
-    """The approved rate times the seconds fal reports. The estimate when it reports none, or more
-    than twice what was asked."""
-    payload = operation.request_metadata["payload"]
-    rate = USD_PER_SECOND[(operation.model, operation.price_version)][payload["resolution"]]
-    if type(output_seconds) in (int, float) and 0 < output_seconds <= 2 * payload["duration"]:
-        return Charge(rate * Decimal(str(output_seconds)))
-    return Charge(operation.estimate_usd, is_estimate=True)
 
 
 def submit_video_job(
@@ -452,34 +446,22 @@ def cancel_video_job(
 def _write_cancel_answer(
     db: Session, operation_id: uuid.UUID, request_id: str, ask: str, answer: str
 ) -> None:
+    """A poll that closed the job once the lease ran out has booked it, and that stays."""
     operation = _locked(db, operation_id, missing_ok=True)
     if operation is not None:
+        if not _awaits_fal(operation):
+            return
         _note_cancel(operation, ask, {"answer": answer})
-    if answer != "removed":
-        if operation is not None and not _awaits_fal(operation) and not _answer_missing(operation):
-            _book(db, operation_id, operation.actual_usd, request_id=request_id)
-        return
-    booked = _book(db, operation_id, None, request_id=request_id)  # a settled charge stays
-    if operation is None:
-        return
-    if _awaits_fal(operation):
-        transition(operation, "cancelled")
-    if booked is None:
-        _note_charge(operation, FREE)
+    if answer == "removed":
+        _book(db, operation_id, None, request_id=request_id)
+        if operation is not None:
+            transition(operation, "cancelled")
 
 
 def _note_cancel(operation: GeneratedMediaOperation, ask: str, note: dict[str, str]) -> None:
     """Each ask keeps its own answer, so none can replace another."""
     cancels = {**operation.request_metadata.get("cancels", {}), ask: note}
     operation.request_metadata = {**operation.request_metadata, "cancels": cancels}
-
-
-def _note_charge(operation: GeneratedMediaOperation, charge: Charge) -> None:
-    operation.actual_usd = charge.usd
-    operation.request_metadata = {
-        **operation.request_metadata,
-        "actual_is_estimate": charge.is_estimate,
-    }
 
 
 def _cancel_running(operation: GeneratedMediaOperation) -> bool:
@@ -494,11 +476,6 @@ def _may_be_stopped(operation: GeneratedMediaOperation) -> bool:
     return any(note.get("answer") not in {"already_completed", "not_found"} for note in notes)
 
 
-def _answer_missing(operation: GeneratedMediaOperation) -> bool:
-    notes = operation.request_metadata.get("cancels", {}).values()
-    return any("answer" not in note for note in notes)
-
-
 def poll_video_job(
     operation_id: uuid.UUID, *, attempt: int = 0, client: httpx.Client | None = None
 ) -> str:
@@ -508,7 +485,7 @@ def poll_video_job(
         if operation is None or not _awaits_fal(operation):
             return "skipped"
         creator = _consented(db, operation)
-    asking, charge = "status", _charge(operation)
+    asking, charge = "status", Charge(operation.estimate_usd, is_estimate=True)
     if creator is None:
         # The creator no longer accepts the current notice: touch fal only to erase.
         return _close(operation, "consent_required", charge, attempt, erase_at_provider=True)
@@ -528,7 +505,8 @@ def poll_video_job(
         asking = "result"
         result = fal_transport.result(creator, operation.fal_response_url, client=client)
         facts = _result_facts(result)
-        charge = _charge(operation, facts["duration"])
+        # fal bills the seconds we asked for, whatever length it reports.
+        charge = Charge(operation.estimate_usd)
         asking = "file"
         content = _download(creator, result, client)
     except (FalOutputTooLarge, UnusableClip, UntrustedUrl) as exc:
@@ -536,7 +514,8 @@ def poll_video_job(
         return _close(operation, "malformed_output", charge, attempt)
     except FalTransportError as exc:
         failure_code = _FINAL_ANSWERS[asking].get(exc.status_code)
-        if failure_code is None:
+        too_early = failure_code in _GONE and not _may_be_gone(operation, asking)
+        if failure_code is None or too_early:
             return _ask_again(operation, attempt, charge, after_error=True)
         return _close(operation, failure_code, charge, attempt)
     with sync_session() as db:
@@ -551,6 +530,13 @@ def poll_video_job(
         db.commit()
     enqueue_admission(operation_id)
     return "complete"
+
+
+def _may_be_gone(operation: GeneratedMediaOperation, asking: str) -> bool:
+    """fal keeps a job and its output for the expiry we asked for, unless a cancel removed it."""
+    kept_for = timedelta(seconds=settings.fal_output_expiry_seconds)
+    expired = operation.created_at < datetime.now(UTC) - kept_for
+    return expired or (asking == "status" and _may_be_stopped(operation))
 
 
 def _result_facts(result: dict[str, Any]) -> dict[str, Any]:
@@ -625,23 +611,22 @@ def _send_next_poll(db: Session, operation: GeneratedMediaOperation, countdown: 
 
 
 def _settle(
-    db: Session, polled: GeneratedMediaOperation, charge: Charge, *, hold: bool = False
+    db: Session, polled: GeneratedMediaOperation, charge: Charge
 ) -> GeneratedMediaOperation | None:
     """Book what fal's answer cost, and return the row that waits for it. None when another poll
-    was first, or when the post is gone, which does not undo the charge. ``hold`` counts the charge
-    but leaves it open."""
+    was first, or when the post is gone, which does not undo the charge."""
     operation = _locked(db, polled.id, missing_ok=True)
     if operation is not None and not _awaits_fal(operation):
         return None
-    if hold:
-        hold_paid_call(db, _ledger_key(polled.id))
-    else:
-        booked = _book(db, polled.id, charge.usd, request_id=polled.provider_request_id)
-        charge = charge._replace(usd=booked)
+    booked = _book(db, polled.id, charge.usd, request_id=polled.provider_request_id)
     if operation is None:
         db.commit()
         return None
-    _note_charge(operation, charge)
+    operation.actual_usd = booked
+    operation.request_metadata = {
+        **operation.request_metadata,
+        "actual_is_estimate": charge.is_estimate,
+    }
     return operation
 
 
@@ -660,16 +645,11 @@ def _close(
             return "skipped"  # the estimate stays counted unless a cancel removed the job
         if operation is not None and _awaits_fal(operation) and _cancel_running(operation):
             return _wait(db, operation, attempt, POLL_DELAY_S)
-        no_result = failure_code in {"provider_failed", "provider_request_missing"}
-        stopped = operation is not None and no_result and _may_be_stopped(operation)
-        # A cancel's answer that is still missing may say that the job was free.
-        delivered = failure_code in {"malformed_output", "result_expired"}
-        unsure = charge.is_estimate and not delivered
-        hold = unsure and operation is not None and _answer_missing(operation)
-        operation = _settle(db, polled, charge, hold=hold)
+        operation = _settle(db, polled, charge)
         if operation is None:
             return "skipped"
-        if stopped:
+        no_result = failure_code in {"provider_failed", "provider_request_missing"}
+        if no_result and _may_be_stopped(operation):
             transition(operation, "cancelled")
         else:
             transition(operation, "failed", failure_code=failure_code)
@@ -971,12 +951,12 @@ def sweep_fal_request_deletions(
         for row in due:
             try:
                 fal_transport.delete_fal_request_payloads(row.request_id, client=client)
-            except FalTransportError as exc:
+            except (FalTransportError, ValueError) as exc:  # ValueError: not a fal request id
                 log.warning(
                     "fal_payload_deletion_retry",
                     request_id=row.request_id,
                     attempts=row.attempts,
-                    status_code=exc.status_code,
+                    status_code=getattr(exc, "status_code", None),
                 )
                 counts["retry"] += 1
                 continue

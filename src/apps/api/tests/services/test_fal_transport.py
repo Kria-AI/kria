@@ -8,6 +8,7 @@ import logging
 import os
 import subprocess
 import sys
+import time
 import typing
 import uuid
 
@@ -151,15 +152,42 @@ def test_an_output_larger_than_the_caller_accepts_stops_downloading(creator) -> 
     assert len(read(50_000)) == 50_000
 
 
+def test_a_download_has_one_limit_for_the_whole_file(creator, monkeypatch) -> None:
+    """Each read is quick, so httpx alone would wait for the end."""
+    monkeypatch.setattr(fal_transport, "DOWNLOAD_DEADLINE_S", 0.2, raising=False)
+    sent: list[bytes] = []
+
+    def body():
+        for _ in range(40):
+            time.sleep(0.02)
+            sent.append(b"x")
+            yield b"x"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/storage/auth/token":
+            return httpx.Response(200, json={"token": "tok-1"})
+        return httpx.Response(200, content=body())
+
+    with pytest.raises(fal_transport.FalTransportError) as err:
+        fal_transport.read_private_output(
+            creator, "https://v3.fal.media/files/abc/out.mp4", client=Recorder(handler).client
+        )
+    assert err.value.status_code is None and len(sent) < 20
+
+
 def test_small_reads_give_up_quickly_and_a_paid_submit_does_not(creator) -> None:
-    rec = Recorder(lambda r: httpx.Response(200, json={**SUBMIT_JSON, "status": "IN_QUEUE"}))
+    answer = {**SUBMIT_JSON, "status": "IN_QUEUE", "token": "tok-1"}
+    rec = Recorder(lambda r: httpx.Response(200, json=answer))
     rec.client.timeout = fal_transport._TIMEOUT
     fal_transport.status(creator, SUBMIT_JSON["status_url"], client=rec.client)
     fal_transport.result(creator, SUBMIT_JSON["response_url"], client=rec.client)
     fal_transport.delete_fal_request_payloads(SUBMIT_JSON["request_id"], client=rec.client)
+    fal_transport.read_private_output(
+        creator, "https://v3.fal.media/files/abc/out.mp4", client=rec.client
+    )
     fal_transport.submit(creator, "alibaba/happy-wan/prime/text-to-video", {}, client=rec.client)
-    *reads, submit = [request.extensions["timeout"]["read"] for request in rec.requests]
-    assert reads == [5.0, 5.0, 5.0] and submit == 30.0
+    *reads, file, submit = [request.extensions["timeout"]["read"] for request in rec.requests]
+    assert reads == [5.0, 5.0, 5.0, 5.0] and (file, submit) == (10.0, 30.0)
 
 
 def test_a_paid_submit_is_never_retried(creator) -> None:
@@ -337,6 +365,8 @@ def test_delete_payloads_targets_the_request_and_needs_no_creator() -> None:
     (request,) = rec.requests
     assert request.method == "DELETE"
     assert str(request.url) == "https://api.fal.ai/v1/models/requests/req-0123456789/payloads"
+    # fal replays its answer to a repeated key for 10 minutes, and "still running" is an answer.
+    assert "Idempotency-Key" not in request.headers
     with pytest.raises(ValueError):
         fal_transport.delete_fal_request_payloads("../../admin")
 

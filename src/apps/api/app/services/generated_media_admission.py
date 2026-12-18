@@ -13,9 +13,10 @@ import uuid
 import wave
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from PIL import Image
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, select, update
 from sqlalchemy.orm import Session
 
 from app import storage
@@ -196,23 +197,27 @@ def admit_generated_asset(
     return operation
 
 
-def cleanup_expired_generated_media(db: Session, *, now: datetime | None = None) -> int:
-    """Bound retained provider bytes without deleting owned admitted objects.
-
-    Locks rows by id, as an account deletion does, and leaves a locked row for the next sweep.
-    """
-    expired = db.scalars(
+def sweep_operations(db: Session, *where: ColumnElement[bool], **values: Any) -> int:
+    """Locks rows by id, as an account deletion does, and leaves a locked row for the next sweep."""
+    ids = db.scalars(
         select(GeneratedMediaOperation.id)
-        .where(
-            GeneratedMediaOperation.expires_at <= (now or datetime.now(UTC)),
-            GeneratedMediaOperation.pending_content.is_not(None),
-        )
+        .where(*where)
         .order_by(GeneratedMediaOperation.id)
         .with_for_update(skip_locked=True)
     ).all()
     db.execute(
-        update(GeneratedMediaOperation)
-        .where(GeneratedMediaOperation.id.in_(expired))
-        .values(pending_content=None, state="failed", failure_code="result_expired")
+        update(GeneratedMediaOperation).where(GeneratedMediaOperation.id.in_(ids)).values(**values)
     )
-    return len(expired)
+    return len(ids)
+
+
+def cleanup_expired_generated_media(db: Session, *, now: datetime | None = None) -> int:
+    """Bound retained provider bytes without deleting owned admitted objects."""
+    return sweep_operations(
+        db,
+        GeneratedMediaOperation.expires_at <= (now or datetime.now(UTC)),
+        GeneratedMediaOperation.pending_content.is_not(None),
+        pending_content=None,
+        state="failed",
+        failure_code="result_expired",
+    )

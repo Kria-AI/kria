@@ -455,8 +455,8 @@ def boot_ready(run: Run, args: argparse.Namespace) -> None:
     run.record(operation)
     made = operation.request_metadata.get("provider_result")
     run.by_hand = (
-        f"Not checked here: fal's invoice line for {operation.provider_request_id} must say "
-        f"{operation.actual_usd} USD. fal reported {made}"
+        f"Not checked here: fal's invoice line for {operation.provider_request_id} must not be "
+        f"above {operation.actual_usd} USD, the list price we booked. fal reported {made}"
     )
 
 
@@ -717,7 +717,7 @@ def malformed(run: Run, _args: argparse.Namespace) -> None:
     )
     run.check("nothing is stored", not run.files() and not operation.pending_content, run.files())
     run.check(
-        "the reservation settled at fal's charge",
+        "the reservation settled at the charge",
         ledger["status"] == "settled" and ledger["settled_cost_usd"] == 0.42,
         ledger["settled_cost_usd"],
     )

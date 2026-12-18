@@ -16,6 +16,7 @@ import json
 import logging
 import re
 import threading
+import time
 from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -44,6 +45,9 @@ _TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 _READ_TIMEOUT = httpx.Timeout(5.0)
 # For the whole call. httpx limits each read, so an answer sent a byte at a time has no limit.
 CANCEL_DEADLINE_S = 10.0
+# For the whole file, plus at most one read. A file that takes 2 s once took 305 s.
+DOWNLOAD_DEADLINE_S = 45.0
+_DOWNLOAD_TIMEOUT = httpx.Timeout(10.0)
 # Only these prove that fal did not queue a submit. Any other answer may hide a paid job.
 _SUBMIT_REFUSED = frozenset({400, 401, 403, 404, 422, 429})
 
@@ -185,21 +189,25 @@ def _send(
     url: str,
     *,
     submit: bool = False,
+    download: bool = False,
     max_bytes: int | None = None,
     **kwargs: Any,
 ) -> httpx.Response:
     owned = client is None
     http = client or _http_client()
     quiet = _calling_fal.set(True)
+    give_up_at = time.monotonic() + DOWNLOAD_DEADLINE_S
     try:
-        if max_bytes is None:
+        if not download:
             return http.request(method, url, **kwargs)
         with http.stream(method, url, **kwargs) as response:
             body = bytearray()
             for chunk in response.iter_bytes():
                 body += chunk
-                if len(body) > max_bytes:
+                if max_bytes is not None and len(body) > max_bytes:
                     raise FalOutputTooLarge(f"fal output is larger than {max_bytes} bytes")
+                if time.monotonic() > give_up_at:
+                    raise httpx.ReadTimeout("no whole file in time")
             return httpx.Response(response.status_code, content=bytes(body))
     except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
         # Type name only: httpx messages can carry the URL, which may be a signed one.
@@ -376,6 +384,7 @@ def read_private_output(
         f"{REST_BASE}/storage/auth/token?storage_type={STORAGE_TYPE}",
         headers=_auth(),
         json={},
+        timeout=_READ_TIMEOUT,
     )
     if token_response.status_code != 200:
         raise FalTransportError(f"fal storage token returned HTTP {token_response.status_code}")
@@ -388,8 +397,10 @@ def read_private_output(
         client,
         "GET",
         url,
+        download=True,
         max_bytes=max_bytes,
         headers={"Authorization": f"{scheme} {token}"},
+        timeout=_DOWNLOAD_TIMEOUT,
     )
     if fetched.status_code != 200:
         raise _status_error(fetched)
@@ -410,7 +421,8 @@ def delete_fal_request_payloads(
         client,
         "DELETE",
         f"{API_BASE}/v1/models/requests/{request_id}/payloads",
-        headers={**_auth(), "Idempotency-Key": f"kria-delete-{request_id}"},
+        # No Idempotency-Key: fal replays its answer to one for 10 minutes, and we ask again sooner.
+        headers=_auth(),
         timeout=_READ_TIMEOUT,
     )
     if response.status_code in (200, 202, 204):

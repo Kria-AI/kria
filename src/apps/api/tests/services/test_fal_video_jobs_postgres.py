@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -63,7 +63,6 @@ from app.services.ai_cost_control import (
     reserve_paid_call,
 )
 from app.services.generated_media import (
-    cleanup_expired_generated_media,
     operation_response,
     reconcile_generated_media,
     retry_generated_storage,
@@ -72,6 +71,7 @@ from app.services.generated_media_consent import GENERATED_MEDIA_CONSENT_VERSION
 from app.services.generated_scenes import scenes_started_today
 from app.services.job_storage_paths import project_media_reference_lock_key
 from app.services.visual_pool_capacity import VisualsFull
+from app.tasks.fal_video_jobs import poll_fal_video_job
 from tests.fixtures.fake_fal import FAKE_FAL_KEY, FakeFal, fake_clip, truncated_clip
 
 if not (make_url(settings.database_url).database or "").endswith("_test"):
@@ -329,6 +329,17 @@ def world(monkeypatch, clip, own_database):
             {"run": ctx.test_run_id},
         ).scalar_one()
         assert len(world.fake.submits) <= reached_fal <= len(world.takes)
+        ended = db.execute(
+            text(
+                "SELECT o.state, o.actual_usd, r.status, r.settled_cost_usd "
+                "FROM generated_media_operations o "
+                "JOIN ai_cost_reservations r ON r.id = o.reservation_id WHERE o.user_id = :id "
+                "AND o.state IN ('provider_complete', 'ready', 'failed', 'cancelled')"
+            ),
+            {"id": user_id},
+        ).all()
+        for state, charged, status, booked in ended:
+            assert (status, booked) == ("settled" if charged else "released", charged), state
         db.execute(
             text("DELETE FROM ai_cost_reservations WHERE test_run_id = :run"),
             {"run": ctx.test_run_id},
@@ -850,9 +861,7 @@ def _assert_cancels_ended_as_fal_did(world, op, answers):
     else:  # nobody read that it was free
         assert (op.state, op.actual_usd) == ("cancelled", Decimal("0.42"))
         assert op.request_metadata["actual_is_estimate"] is True
-        # After a crash the answer is still missing, so the estimate counts without being settled.
-        crashed = "crash" in answers[: world.fake.seen("cancel")]
-        assert world.ledger() == [("unknown", None) if crashed else ("settled", 0.42)]
+        assert world.ledger() == [("settled", 0.42)]
 
 
 @pytest.mark.parametrize("poll_between", [False, True])
@@ -918,93 +927,43 @@ def test_a_dead_cancel_holds_the_job_only_for_its_lease(world, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "fal, polled, ended",
+    "poll_finds, state, charge, estimated",
     [
-        ({"status_code": 404}, "cancelled", ("cancelled", None, False, ("released", None))),
-        (
-            {"fail_with": "client_cancelled"},
-            "cancelled",
-            ("cancelled", None, False, ("released", None)),
-        ),
-        ({}, "complete", ("provider_complete", Decimal("0.42"), False, ("settled", 0.42))),
-        (
-            {"reported_duration_s": None},  # only the estimate, but fal delivered a clip
-            "complete",
-            ("provider_complete", Decimal("0.42"), True, ("settled", 0.42)),
-        ),
-        (
-            {"reported_duration_s": None, "file_url": "https://evil.example/output.mp4"},
-            "failed",  # delivered, though we cannot use it
-            ("failed", Decimal("0.42"), True, ("settled", 0.42)),
-        ),
+        ({"status_code": 404}, "cancelled", "0.42", True),
+        ({"fail_with": "client_cancelled"}, "cancelled", "0.42", True),
+        ({"fail_with": "runner_server_error"}, "cancelled", None, False),
+        ({}, "provider_complete", "0.42", False),
+        ({"file_url": "https://evil.example/output.mp4"}, "failed", "0.42", False),
+        ("a newer notice", "failed", "0.42", True),
+        ("a day without an answer", "failed", "0.42", True),
     ],
 )
-def test_removed_releases_what_was_only_our_estimate(world, monkeypatch, fal, polled, ended):
-    """The lease ran out, and a poll ended the job before fal's answer was written."""
+def test_removed_changes_nothing_once_the_job_is_closed(
+    world, monkeypatch, poll_finds, state, charge, estimated
+):
+    """The lease ran out, and a poll closed the job before fal's answer was written."""
     monkeypatch.setattr(jobs, "CANCEL_LEASE", timedelta(0))
-    world.fake.polls_before_complete = 0
-    for name, value in fal.items():
-        setattr(world.fake, name, value)
-    op, meanwhile = world.submit(), []
+    op, closed = world.submit(), []
 
-    def a_poll_ends_the_job():
+    def a_poll_closes_the_job():
         world.fake.removed.clear()  # the poll asked just before fal removed it
-        meanwhile.append(world.poll(op))
-
-    world.fake.on_answer["cancel"] = a_poll_ends_the_job
-    world.cancel(op)
-    op = world.op(op.id)
-    is_estimate = op.request_metadata["actual_is_estimate"]
-    assert meanwhile == [polled]
-    assert (op.state, op.actual_usd, is_estimate, *world.ledger()) == ended
-
-
-@pytest.mark.parametrize("ended_by", ["consent_required", "provider_outcome_unknown"])
-def test_removed_is_free_after_we_stopped_asking(world, monkeypatch, ended_by):
-    """No clip arrived, so the estimate was ours and fal's late answer still counts."""
-    monkeypatch.setattr(jobs, "CANCEL_LEASE", timedelta(0))
-    op = world.submit()
-
-    def a_poll_ends_the_job():
-        world.fake.removed.clear()  # the poll asked just before fal removed it
-        if ended_by == "consent_required":
+        if poll_finds == "a newer notice":
             world.set_consent("older")
-        else:
+        elif poll_finds == "a day without an answer":
             world.age(25 * 60)
-        assert world.poll(op) == "failed"
-        assert world.ledger() == [("unknown", None)]
+        else:
+            world.fake.polls_before_complete = 0
+            for name, value in poll_finds.items():
+                setattr(world.fake, name, value)
+        world.poll(op)
+        closed.append((world.op(op.id).state, world.ledger()))
 
-    world.fake.on_answer["cancel"] = a_poll_ends_the_job
+    world.fake.on_answer["cancel"] = a_poll_closes_the_job
     world.cancel(op)
     op = world.op(op.id)
-    assert (op.state, op.failure_code, op.actual_usd) == ("failed", ended_by, None)
-    assert world.ledger() == [("released", None)]
-
-
-@pytest.mark.parametrize("answer", [202, 400, 404, 503, "lost"])
-def test_the_last_answer_settles_what_waited_for_it(world, monkeypatch, answer):
-    """The lease ran out, and a poll ended the job before fal's answer was written."""
-    monkeypatch.setattr(jobs, "CANCEL_LEASE", timedelta(0))
-    op = world.submit()
-
-    def a_poll_ends_the_job():
-        world.fake.status_code = 404
-        assert world.poll(op) == "cancelled"
-        assert world.ledger() == [("unknown", None)]
-
-    world.fake.on_answer["cancel"] = a_poll_ends_the_job
-    with patch.object(world.fake, "cancel_answers", [answer]), suppress(jobs.VideoJobRefused):
-        world.cancel(op)
-    assert (world.op(op.id).state, world.ledger()) == ("cancelled", [("settled", 0.42)])
-
-
-def test_a_missing_answer_does_not_hold_what_fal_says_is_free(world):
-    world.fake.fail_with = "runner_server_error"
-    op = world.submit()
-    _tap_cancel(world, op, "crash")
-    world.fake.removed.clear()  # the ask never reached fal
-    world.drain(polls_only=True)
-    assert (world.op(op.id).state, world.ledger()) == ("cancelled", [("released", None)])
+    assert closed == [(op.state, world.ledger())] and op.state == state
+    assert op.actual_usd == (charge and Decimal(charge))
+    assert op.request_metadata["actual_is_estimate"] is estimated
 
 
 def test_a_cancel_keeps_no_connection_while_fal_is_asked(world):
@@ -1033,6 +992,14 @@ def test_a_cancel_answer_that_never_ends_is_given_up(world, monkeypatch):
 def test_an_answer_can_be_written_before_the_lease_runs_out():
     retries = sum(jobs._WRITE_PAUSES_S)
     assert fal_transport.CANCEL_DEADLINE_S + 2 * retries < jobs.CANCEL_LEASE.total_seconds()
+
+
+def test_one_poll_ends_before_its_task_is_stopped():
+    """A stopped task sends no next poll. httpx allows its limit for the connection, for TLS, for
+    what is sent and for each read. The status, the result and the token are one read each."""
+    small = 4 * fal_transport._READ_TIMEOUT.read
+    download = fal_transport.DOWNLOAD_DEADLINE_S + fal_transport._DOWNLOAD_TIMEOUT.read
+    assert 3 * small + download < poll_fal_video_job.soft_time_limit
 
 
 def test_a_database_error_after_fal_removes_the_job_keeps_the_answer(world, monkeypatch):
@@ -1194,53 +1161,76 @@ def test_storing_a_clip_never_deadlocks_with_another_request(world, route, answe
     assert answers == [answer]
 
 
-def test_a_clip_that_cannot_get_its_locks_is_tried_again(world, monkeypatch):
+@pytest.mark.parametrize("taken", ["the creator", "the post", "her media lock"])
+def test_a_clip_waits_for_none_of_its_locks(world, monkeypatch, taken):
     monkeypatch.setattr(jobs, "_LOCK_WAIT_S", 0.3)
     op = world.submit()
     world.drain(polls_only=True)
-    media_lock = project_media_reference_lock_key(world.user_id)
+    lock = {
+        "the creator": select(User.id).where(User.id == world.user_id).with_for_update(),
+        "the post": select(PlanItem.id).where(PlanItem.id == op.plan_item_id).with_for_update(),
+        "her media lock": select(
+            func.pg_advisory_xact_lock(project_media_reference_lock_key(world.user_id))
+        ),
+    }[taken]
+    world.db.commit()
     with sync_engine.connect() as another_request:
-        another_request.execute(select(func.pg_advisory_xact_lock(media_lock)))
+        another_request.execute(lock)
+        ends = threading.Timer(3, another_request.rollback)  # or a store that waits never returns
+        ends.start()
         assert jobs.admit_video_job(op.id) == "storage_failed"
+        ends.cancel()
     assert world.objects == {}
     assert jobs.admit_video_job(op.id) == "ready"
 
 
-def _expired_result(world):
-    """A paid result the creator never took, kept for longer than we keep bytes."""
-    return GeneratedMediaOperation(
-        id=uuid.uuid4(),
+SWEPT = {
+    "an expired result": ("image", "provider_complete", "failed"),
+    "a lost image": ("image", "submitting", "unknown"),
+    "a lost scene": ("scene", "rendering", "failed"),
+}
+
+
+def _add_swept_row(world, kind, operation_id=None):
+    capability, state, _ = SWEPT[kind]
+    row = GeneratedMediaOperation(
+        id=operation_id or uuid.uuid4(),
         user_id=world.user.id,
         plan_item_id=world.item.id,
         client_event_id=str(uuid.uuid4()),
         request_digest="0" * 64,
-        capability="image",
-        state="provider_complete",
-        pending_content=b"png",
+        request_metadata={},
+        capability=capability,
+        state=state,
+        pending_content=b"png" if state == "provider_complete" else None,
         expires_at=datetime.now(UTC) - timedelta(hours=1),
+        updated_at=datetime.now(UTC) - timedelta(days=1),
+        **({"scene_doc": {}} if capability == "scene" else {}),
     )
+    world.db.add(row)
+    world.db.commit()
+    return row.id
 
 
-def test_the_expiry_sweep_never_deadlocks_with_an_account_deletion(world, monkeypatch):
+@pytest.mark.parametrize("kind", SWEPT)
+def test_a_sweep_never_deadlocks_with_an_account_deletion(world, monkeypatch, kind):
     """The deletion locks the creator's operations by id, and these are stored the other way."""
     delete_account, _ = _account_deletion(world, monkeypatch)
-    rows = sorted((_expired_result(world) for _ in range(2)), key=lambda row: row.id, reverse=True)
-    for row in rows:
-        world.db.add(row)
-        world.db.commit()
-    last_id, answers, swept = rows[0].id, [], []
+    ids = sorted((uuid.uuid4() for _ in range(2)), reverse=True)
+    for operation_id in ids:
+        _add_swept_row(world, kind, operation_id)
+    answers, swept = [], []
     world.db.commit()
 
     def sweep():
         with sync_session() as db:
-            cleanup_expired_generated_media(db)
-            db.commit()
+            reconcile_generated_media(db)
             swept.append(True)
 
     sweeping = threading.Thread(target=sweep)
     deletion = threading.Thread(target=lambda: answers.append(delete_account().status_code))
     with sync_session() as holder:
-        holder.get_one(GeneratedMediaOperation, last_id, with_for_update=True)
+        holder.get_one(GeneratedMediaOperation, ids[0], with_for_update=True)
         sweeping.start()
         sweeping.join(timeout=1)
         deletion.start()
@@ -1250,11 +1240,10 @@ def test_the_expiry_sweep_never_deadlocks_with_an_account_deletion(world, monkey
     assert (answers, swept) == ([204], [True])
 
 
-def test_the_expiry_sweep_takes_a_locked_row_the_next_time(world):
-    row = _expired_result(world)
-    world.db.add(row)
-    world.db.commit()
-    row_id = row.id
+@pytest.mark.parametrize("kind", SWEPT)
+def test_a_sweep_takes_a_locked_row_the_next_time(world, kind):
+    row_id = _add_swept_row(world, kind)
+    _, waiting, ended = SWEPT[kind]
     world.db.commit()
     states = []
     with sync_session() as holder:
@@ -1262,11 +1251,10 @@ def test_the_expiry_sweep_takes_a_locked_row_the_next_time(world):
         for _ in range(2):
             with sync_session() as db:
                 db.execute(text("SET LOCAL lock_timeout = '2s'"))
-                cleanup_expired_generated_media(db)
-                db.commit()
+                reconcile_generated_media(db)
             states.append(world.op(row_id).state)
             holder.rollback()
-    assert states == ["provider_complete", "failed"]
+    assert states == [waiting, ended]
 
 
 def test_a_slow_job_can_still_be_cancelled(world):
@@ -1298,6 +1286,8 @@ def test_cancel_is_refused_in_every_other_state(world, state):
     assert refused.value.code == "not_cancellable"
     assert world.fake.seen("cancel") == 0
     assert world.op(op.id).state == state and world.ledger() == [("provider_started", None)]
+    world.op(op.id).state = "queued"
+    world.db.commit()
 
 
 @pytest.mark.parametrize(
@@ -1316,6 +1306,19 @@ def test_a_later_answer_never_hides_that_a_cancel_may_have_worked(world, answers
     world.drain()
     op = world.op(op.id)
     assert (op.state, op.actual_usd) == (state, Decimal("0.42"))
+
+
+@pytest.mark.parametrize("link", ["result_status", "download_status"])
+def test_a_clip_made_despite_a_cancel_is_not_lost_to_an_early_404(world, link):
+    """The cancel explains why fal forgot a job, not why a finished clip cannot be read yet."""
+    op = world.submit()
+    _tap_cancel(world, op, 202)
+    setattr(world.fake, link, 404)
+    world.drain(limit=8)
+    assert world.op(op.id).state == "queued"
+    setattr(world.fake, link, 200)
+    world.drain()
+    _assert_ready(world, op)
 
 
 def test_a_job_that_failed_before_the_cancel_is_not_called_cancelled(world):
@@ -1384,6 +1387,11 @@ def test_an_exhausted_budget_refuses_before_fal(world, monkeypatch, budget):
         (MODEL, {"duration": 0}, "unpriced"),
         (MODEL, {"audio": True}, "unpriced"),
         (MODEL, {"hdr": True}, "unpriced"),
+        (MODEL, {"aspect_ratio": "16:9"}, "unpriced"),
+        (MODEL, {"aspect_ratio": None}, "unpriced"),
+        (MODEL, {"prompt": ""}, "unpriced"),
+        (MODEL, {"prompt": " \n"}, "unpriced"),
+        (MODEL, {"prompt": ["a boot"]}, "unpriced"),
         (MODEL, {"duration": 8}, "over_request_ceiling"),
     ],
 )
@@ -1454,23 +1462,42 @@ def test_the_ledger_refuses_a_fal_call_without_a_price(world, estimate):
 # Row 10
 
 
-@pytest.mark.parametrize(
-    "link, answer, charge",
-    [
-        # fal never said how long the clip is, so the estimate counts.
-        ("result_status", 404, "0.42"),
-        ("result_status", 410, "0.42"),
-        ("download_status", 403, "0.28"),
-        ("download_status", 404, "0.28"),
-        ("download_status", 410, "0.28"),
-    ],
-)
-def test_an_expired_provider_link_stores_nothing_and_settles(world, link, answer, charge):
-    world.fake.reported_duration_s = 2.0
+# A 403, 404 or 410 may say that fal's copy is gone. The charge is an estimate until fal has
+# answered with a result.
+GONE = [
+    ("status_code", 404, "provider_request_missing", True),
+    ("result_status", 403, "result_expired", True),
+    ("result_status", 404, "result_expired", True),
+    ("result_status", 410, "result_expired", True),
+    ("download_status", 403, "result_expired", False),
+    ("download_status", 404, "result_expired", False),
+    ("download_status", 410, "result_expired", False),
+]
+
+
+@pytest.mark.parametrize("link, answer, failure_code, estimated", GONE)
+def test_gone_is_final_once_fals_copy_may_have_expired(
+    world, link, answer, failure_code, estimated
+):
     setattr(world.fake, link, answer)
     op = world.submit()
+    world.age(settings.fal_output_expiry_seconds // 60 + 1)
     world.drain()
-    _assert_ended(world, op, "result_expired", charge)
+    _assert_ended(world, op, failure_code, estimated=estimated)
+
+
+@pytest.mark.parametrize("link, answer, failure_code, estimated", GONE)
+def test_gone_is_asked_again_while_fal_must_still_have_it(
+    world, link, answer, failure_code, estimated
+):
+    setattr(world.fake, link, answer)
+    op = world.submit()
+    world.age(settings.fal_output_expiry_seconds // 60 - 1)
+    world.drain(limit=8)
+    assert (world.op(op.id).state, world.ledger()) == ("queued", [("provider_started", None)])
+    setattr(world.fake, link, 200)
+    world.drain()
+    _assert_ready(world, op)
 
 
 @pytest.mark.parametrize("answer", [400, 422])
@@ -1479,37 +1506,39 @@ def test_a_finished_job_whose_result_is_an_error_has_failed(world, answer):
     world.fake.result_status = answer
     op = world.submit()
     world.drain()
-    _assert_ended(world, op, "provider_failed", "0.42")
+    _assert_ended(world, op, "provider_failed", estimated=True)
     assert world.fake.seen("result") == 1
 
 
-def _assert_ended(world, op, failure_code, charge):
+def _assert_ended(world, op, failure_code, *, estimated):
     op = world.op(op.id)
     assert (op.state, op.failure_code) == ("failed", failure_code)
-    assert op.actual_usd == Decimal(charge)
-    assert world.ledger() == [("settled", float(charge))]
+    assert (op.actual_usd, op.request_metadata["actual_is_estimate"]) == (
+        Decimal("0.42"),
+        estimated,
+    )
+    assert world.ledger() == [("settled", 0.42)]
     assert world.objects == {} and op.asset_id is None and op.pending_content is None
 
 
 @pytest.mark.parametrize(
-    "fal, charge",
+    "fal, estimated",
     [
-        ({"file_url": "https://evil.example/output.mp4"}, "0.28"),
-        ({"file_url": "http://v3.fal.media/output.mp4"}, "0.28"),
-        ({"file_url": "https://[v3.fal.media/output.mp4"}, "0.28"),
-        ({"file_url": "https://v3.fal.media:port/output.mp4"}, "0.28"),
-        ({"download_status": 307}, "0.28"),
-        ({"result_body": b"<html>not found</html>"}, "0.42"),
-        ({"result_body": b"[]"}, "0.42"),
+        ({"file_url": "https://evil.example/output.mp4"}, False),
+        ({"file_url": "http://v3.fal.media/output.mp4"}, False),
+        ({"file_url": "https://[v3.fal.media/output.mp4"}, False),
+        ({"file_url": "https://v3.fal.media:port/output.mp4"}, False),
+        ({"download_status": 307}, False),
+        ({"result_body": b"<html>not found</html>"}, True),
+        ({"result_body": b"[]"}, True),
     ],
 )
-def test_a_result_we_can_never_open_ends_the_take(world, fal, charge):
-    world.fake.reported_duration_s = 2.0
+def test_a_result_we_can_never_open_ends_the_take(world, fal, estimated):
     for name, value in fal.items():
         setattr(world.fake, name, value)
     op = world.submit()
     world.drain()
-    _assert_ended(world, op, "malformed_output", charge)
+    _assert_ended(world, op, "malformed_output", estimated=estimated)
     assert {request.url.host for request in world.fake.requests} <= {
         "queue.fal.run",
         "rest.fal.ai",
@@ -1528,17 +1557,16 @@ def test_numbers_no_database_can_hold_do_not_lose_the_clip(world):
 
 
 @pytest.mark.parametrize(
-    "link, answer, charge",
+    "link, answer, estimated",
     [
-        ("polls_before_complete", 10**6, "0.42"),
-        ("status_code", 401, "0.42"),
-        ("result_status", 401, "0.42"),
-        ("token_status", 401, "0.28"),
-        ("download_status", 401, "0.28"),
+        ("polls_before_complete", 10**6, True),
+        ("status_code", 401, True),
+        ("result_status", 401, True),
+        ("token_status", 401, False),
+        ("download_status", 401, False),
     ],
 )
-def test_an_answer_that_never_comes_ends_the_take_after_a_day(world, link, answer, charge):
-    world.fake.reported_duration_s = 2.0
+def test_an_answer_that_never_comes_ends_the_take_after_a_day(world, link, answer, estimated):
     setattr(world.fake, link, answer)
     op = world.submit()
     world.drain()
@@ -1547,7 +1575,7 @@ def test_an_answer_that_never_comes_ends_the_take_after_a_day(world, link, answe
     assert world.op(op.id).state == "unknown" and world.ledger() == [("provider_started", None)]
     world.reconcile(minutes=2 * 60)
     world.drain()
-    _assert_ended(world, op, "provider_outcome_unknown", charge)
+    _assert_ended(world, op, "provider_outcome_unknown", estimated=estimated)
     assert world.reconcile() == []
 
 
@@ -1560,6 +1588,17 @@ def test_an_answer_that_says_nothing_about_the_job_is_asked_again(world, link, a
     assert world.op(op.id).state == "queued"
     assert world.reservation(world.op(op.id))["status"] == "provider_started"
     setattr(world.fake, link, 200)
+    world.drain()
+    _assert_ready(world, op)
+
+
+def test_a_download_that_takes_too_long_is_asked_for_again(world, monkeypatch):
+    monkeypatch.setattr(fal_transport, "DOWNLOAD_DEADLINE_S", 0.2, raising=False)
+    world.fake.on_answer["download"] = lambda: time.sleep(0.4)
+    op = world.submit()
+    assert world.drain(limit=3)[-1] == ("poll", "waiting")
+    assert world.countdowns[-1] == jobs._POLL_DELAY_AFTER_ERROR_S
+    world.fake.on_answer.clear()
     world.drain()
     _assert_ready(world, op)
 
@@ -1653,11 +1692,9 @@ def test_the_admin_view_shows_costs_and_checksums_without_media_links(world, mon
     "fal, state, charged",
     [
         ({"cancel_answers": ["lost"]}, "cancelled", (0.42, True)),
-        ({"status_code": 404}, "failed", (0.42, True)),
         ({"fail_with": "bad_request"}, "failed", (0.42, True)),
         ({"fail_with": "runner_server_error"}, "failed", (None, False)),
-        ({"reported_duration_s": None}, "ready", (0.42, True)),
-        ({"reported_duration_s": 3.0}, "ready", (0.42, False)),
+        ({}, "ready", (0.42, False)),
     ],
 )
 def test_an_estimate_is_never_shown_as_a_charge_fal_stated(world, monkeypatch, fal, state, charged):
@@ -1682,9 +1719,50 @@ def test_an_estimate_is_never_shown_as_a_charge_fal_stated(world, monkeypatch, f
 def _encoded(*options: str) -> bytes:
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "clip.mp4"
-        source = ("-f", "lavfi", "-i", "testsrc2=size=180x320:rate=24:duration=1")
+        source = (
+            *("-f", "lavfi", "-i", "testsrc2=size=720x1280:rate=24:duration=3"),
+            *("-f", "lavfi", "-i", "sine=duration=3"),
+        )
         subprocess.run(["ffmpeg", "-v", "error", *source, *options, str(path)], check=True)
         return path.read_bytes()
+
+
+TEN_BIT = ("-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le")
+# What the phone cannot play but our copy can be made from.
+PLAYABLE_AS_A_COPY = {
+    "ten_bit": TEN_BIT,
+    "vp9": ("-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8"),
+    "fragmented": (
+        *("-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "24"),
+        *("-movflags", "frag_keyframe+empty_moov"),
+    ),
+}
+
+
+def _hdr(transfer: str) -> bytes:
+    tags = f"setparams=color_primaries=bt2020:color_trc={transfer}:colorspace=bt2020nc"
+    return _encoded("-vf", tags, *TEN_BIT)
+
+
+@pytest.mark.parametrize("case", PLAYABLE_AS_A_COPY)
+def test_a_paid_clip_is_kept_when_our_copy_can_be_made_from_it(world, case):
+    world.fake.media = _encoded(*PLAYABLE_AS_A_COPY[case])
+    op = world.submit()
+    world.drain()
+    op = _assert_ready(world, op)
+    assert _streams(world.objects[op.output_path])[0]["pix_fmt"] == "yuv420p"
+
+
+def _cut_between_frames(clip: bytes) -> bytes:
+    """Half the frames are gone. In a silent clip the decoder has nothing to complain about."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "clip.mp4"
+        path.write_bytes(clip)
+        command = ["ffprobe", "-v", "error", "-select_streams", "v:0"]
+        command += ["-show_entries", "packet=pos,size", "-of", "json", str(path)]
+        packets = json.loads(subprocess.check_output(command))["packets"]
+    ends = sorted(int(packet["pos"]) + int(packet["size"]) for packet in packets)
+    return clip[: ends[len(ends) // 2]]
 
 
 def _damaged_in_the_middle(clip: bytes) -> bytes:
@@ -1695,10 +1773,12 @@ def _damaged_in_the_middle(clip: bytes) -> bytes:
 
 MALFORMED = {
     "truncated": lambda clip: (truncated_clip(clip), None),
+    "cut_between_frames": lambda clip: (_cut_between_frames(fake_clip()), None),
     "damaged": lambda clip: (_damaged_in_the_middle(clip), None),
     "not_an_mp4": lambda clip: (b"<html>expired</html>" * 50, None),
-    "wrong_codec": lambda clip: (_encoded("-c:v", "mpeg4"), None),
-    "wrong_pixels": lambda clip: (_encoded("-c:v", "libx264", "-pix_fmt", "yuv444p"), None),
+    "sound_only": lambda clip: (_encoded("-map", "1:a", "-c:a", "aac"), None),
+    "hdr_pq": lambda clip: (_hdr("smpte2084"), None),
+    "hdr_hlg": lambda clip: (_hdr("arib-std-b67"), None),
     "size_differs": lambda clip: (clip, len(clip) + 1),
     "says_over_the_cap": lambda clip: (clip, jobs.MAX_PROVIDER_VIDEO_BYTES + 1),
     # fal gives no size, so only the download itself can notice.
@@ -1709,25 +1789,20 @@ MALFORMED = {
 @pytest.mark.parametrize("case", MALFORMED)
 def test_malformed_media_is_never_stored_and_settles_at_the_charge(world, clip, case):
     world.fake.media, world.fake.reported_size = MALFORMED[case](clip)
-    world.fake.reported_duration_s = 2.0
     op = world.submit()
     world.drain()
-    _assert_ended(world, op, "malformed_output", "0.28")
+    _assert_ended(world, op, "malformed_output", estimated=False)
     assert world.fake.seen("download") == (0 if case == "says_over_the_cap" else 1)
 
 
-@pytest.mark.parametrize(
-    "reported, charge",
-    [(2.5, "0.35"), (3.5, "0.49"), (None, "0.42"), (3000, "0.42"), ("3.0", "0.42")],
-)
-def test_the_charge_follows_the_length_fal_reports(world, reported, charge):
-    """No length, or one nobody could have asked for, counts the approved estimate."""
+@pytest.mark.parametrize("reported", [3.041667, 2.5, None, 3000, "3.0"])
+def test_the_charge_is_for_the_seconds_we_asked_for(world, reported):
+    """fal billed 3 s for a 3 s request whose clip it reported as 3.041667 s."""
     world.fake.reported_duration_s = reported
     op = world.submit()
     world.drain()
-    op = world.op(op.id)
-    assert (op.state, op.actual_usd, op.estimate_usd) == ("ready", Decimal(charge), Decimal("0.42"))
-    assert float(world.reservation(op)["settled_cost_usd"]) == pytest.approx(float(charge))
+    op = _assert_ready(world, op)
+    assert op.request_metadata["actual_is_estimate"] is False
 
 
 # Row 13
@@ -2213,6 +2288,27 @@ def test_account_erasure_deletes_the_payload_fal_keeps(world, monkeypatch):
     world.db.commit()
 
 
+def test_one_bad_request_id_does_not_stop_the_erasures(world):
+    bad, good = "../../admin", "good-request-id"
+    for year, request_id in ((2000, bad), (2001, good)):
+        due = datetime(year, 1, 1, tzinfo=UTC)
+        world.db.add(FalRequestDeletion(request_id=request_id, next_attempt_at=due))
+    world.db.commit()
+    try:
+        jobs.sweep_fal_request_deletions(client=world.fake.client(), limit=2)
+        world.db.expire_all()
+        kept = world.db.get(FalRequestDeletion, bad)
+        assert kept.attempts == 1 and kept.next_attempt_at > datetime.now(UTC)
+        assert world.db.get(FalRequestDeletion, good) is None
+    finally:
+        world.db.rollback()
+        world.db.execute(
+            text("DELETE FROM fal_request_deletions WHERE request_id = ANY(:ids)"),
+            {"ids": [bad, good]},
+        )
+        world.db.commit()
+
+
 @pytest.mark.parametrize(
     "method, path, status", [("DELETE", "/plan-items/{}", 204), ("POST", "/personas/reset", 200)]
 )
@@ -2246,12 +2342,11 @@ def test_a_deletion_during_the_submit_closes_what_is_certain(world, behaviour, l
     [
         ("status", "runner_server_error", ("released", None)),
         ("status", "bad_request", ("settled", 0.42)),
-        ("download", None, ("settled", 0.28)),
+        ("download", None, ("settled", 0.42)),
     ],
 )
 def test_a_deletion_during_the_poll_still_closes_the_reservation(world, during, fail_with, ledger):
     world.fake.polls_before_complete = 0
-    world.fake.reported_duration_s = 2.0
     world.fake.fail_with = fail_with
     world.fake.on_answer[during] = lambda: world.delete_row("plan_items", world.item.id)
     world.submit()
@@ -2300,15 +2395,6 @@ def test_a_slow_job_goes_unknown_and_reconcile_still_finishes_it(world):
     world.reconcile()
     world.drain()
     _assert_ready(world, op)
-
-
-def test_a_request_fal_no_longer_knows_settles_at_the_estimate(world):
-    world.fake.status_code = 404
-    op = world.submit()
-    world.drain()
-    op = world.op(op.id)
-    assert (op.state, op.failure_code) == ("failed", "provider_request_missing")
-    assert world.reservation(op)["status"] == "settled"
 
 
 # Row 19

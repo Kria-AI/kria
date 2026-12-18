@@ -35,6 +35,7 @@ def _replace_check(name: str, condition: str) -> None:
 
 
 def upgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '5s'")
     for name in TEXT_COLUMNS:
         op.add_column(TABLE, sa.Column(name, sa.Text(), nullable=True))
     for name in COST_COLUMNS:
@@ -93,6 +94,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute(f"DROP TRIGGER trg_queue_fal_request_deletion ON {TABLE}")
     op.execute("DROP FUNCTION queue_fal_request_deletion()")
     op.drop_table("fal_request_deletions")
