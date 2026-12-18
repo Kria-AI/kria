@@ -351,10 +351,32 @@ async def test_reused_trip_footage_plays_in_story_parts(world):
         expected_parts = [
             (label, members & reused) for label, members in card.ANSWER_PARTS if members & reused
         ]
+
+        def scored(found):
+            return found and [
+                (part.label, {by_media.get(media_id, "orphan") for media_id in part.media_ids})
+                for part in found
+            ]
+
         assert parts is not None, "no story parts formed: the reused footage arrived undated"
-        assert [
-            (part.label, {by_media[media_id] for media_id in part.media_ids}) for part in parts
-        ] == expected_parts
+        assert scored(parts) == expected_parts
+
+        # Negative controls for the same comparison: the prod rows (no capture) and a resolver that
+        # gave each photo its neighbour's reading (count and order kept) are both rejected.
+        bare = [{k: v for k, v in row.items() if k != "capture"} for row in clips]
+        undated = [SimpleNamespace(**{**_pool_fields(row), "capture": None}) for row in visuals]
+        prod = story_order(
+            [assignment_record(row, facts_on=True) for row in bare],
+            [pool_record(row) for row in undated],
+        )
+        assert prod is None, "the prod rows form parts: the control no longer matches prod"
+        captures = [row.capture for row in visuals]
+        shifted = [
+            SimpleNamespace(**{**_pool_fields(row), "capture": captures[index - 1]})
+            for index, row in enumerate(visuals)
+        ]
+        wrong = story_order(records, [pool_record(row) for row in shifted])
+        assert scored(wrong) != expected_parts
 
         thread = await db.get(CreationThread, reuse_chat)
         events = (
@@ -368,6 +390,10 @@ async def test_reused_trip_footage_plays_in_story_parts(world):
         f"reused_videos={len(videos)} reused_photos={len(photos)} orphans={len(orphans)} "
         f"parts={[part.label for part in parts]}"
     )
+
+
+def _pool_fields(row: PlanItemAsset) -> dict:
+    return {"id": row.id, "kind": row.kind, "analysis": row.analysis}
 
 
 def _fixture_id(trip: dict, label: str) -> str:

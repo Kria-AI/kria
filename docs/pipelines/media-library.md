@@ -162,6 +162,30 @@ the existing cost ledger with duration pricing and no hidden SDK retries. Cache
 hits make no provider call. A live lease remains processing; failed analysis is
 retryable. Creative interpretation, corrections and take alignment stay per post.
 
+## Capture on reuse
+
+When and where a clip or photo was filmed (KRI-189, KRI-300) belongs to the catalogue asset
+(`media_assets.capture`, KRI-1853). The phone reads it only for a fresh pick, and a
+Saved-uploads reuse sends library ids only, so without it the reusing post's media arrive
+undated and story parts never form. `services/media_library_capture.capture_of` is the one
+seam:
+
+- The first capture the phone sends for an asset is kept on it: the thread attach that
+  registers the upload, or the Visuals upload that `adopt_uploaded_visual` catalogues. One
+  conditional `UPDATE`, so the first stored value wins and is never overwritten.
+- A thread attach (`_verify_registered_uploads`) and the Visuals projection
+  (`project_library_visual`) copy it onto the new clip assignment or pool row. A capture the
+  phone sends with that use is the row's own and wins for that row.
+- An asset saved before the column took the fullest reading a post of the same owner still
+  holds, found through its usage references (Visuals rows and the referencing threads' clip
+  assignments, keyed by `library_asset_id`, at most 20 per lane), and keeps it.
+
+Capture is never read from stored bytes: with the phone's capture setting off nothing is sent,
+and the server cannot tell that from a reuse. Turning the setting off later does not stop
+reuse of a reading the phone already sent. Assets whose every capture-bearing post was deleted
+before KRI-1853 stay undated. Capture never enters thread state or events, and the library API
+does not return it.
+
 ## Camera-roll collections (KRI-729–732)
 
 The native collection flow reuses catalogue/source identities and local-original bindings.

@@ -2764,6 +2764,10 @@ class MediaAsset(Base):
     )
     metadata_json: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
     creator_context: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    # KRI-1853: the phone's first reading of when/where this was filmed (``ClipCapture``), so a
+    # post that reuses the saved upload gets it too. Own column: whole-dict writers of
+    # ``metadata_json`` cannot drop it, and the library API does not echo it.
+    capture: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
     archived_at: Mapped[datetime | None] = mapped_column(TIMESTAMPTZ, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMPTZ, server_default=func.now())
