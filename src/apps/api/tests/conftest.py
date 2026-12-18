@@ -8,6 +8,7 @@ import gc
 import os
 import sys
 
+import httpx
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import OperationalError
@@ -42,6 +43,31 @@ os.environ.setdefault("ALLOWED_ORIGINS", '["http://localhost:3000"]')
 os.environ.setdefault("INTERNAL_API_KEY", "test-internal-key")
 # Overrides, never defaults: a shell that sourced .env must not lend the suite a key that spends.
 os.environ["FAL_KEY"] = "fake-fal-key"
+
+
+def _refuse_fal(request: httpx.Request) -> None:
+    if f".{request.url.host}".endswith((".fal.run", ".fal.ai", ".fal.media")):
+        raise AssertionError(f"a test tried to reach {request.url.host}")
+
+
+_send, _send_async = (
+    httpx.HTTPTransport.handle_request,
+    httpx.AsyncHTTPTransport.handle_async_request,
+)
+
+
+def _guarded_send(self, request):
+    _refuse_fal(request)
+    return _send(self, request)
+
+
+async def _guarded_send_async(self, request):
+    _refuse_fal(request)
+    return await _send_async(self, request)
+
+
+httpx.HTTPTransport.handle_request = _guarded_send
+httpx.AsyncHTTPTransport.handle_async_request = _guarded_send_async
 
 # One database per xdist worker where the runner made them (KRI-1534 train; off by default).
 # Here, before any app module reads DATABASE_URL.

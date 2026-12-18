@@ -20,14 +20,16 @@ FAKE_FAL_KEY = "fake-fal-key"
 
 
 @lru_cache(maxsize=4)
-def fake_clip(duration_s: int = 3) -> bytes:
+def fake_clip(duration_s: int = 3, *, audio: bool = False) -> bytes:
     """What Happy Wan Prime returns at 720p: 720x1280 at 24 fps, H.264, no audio."""
+    sound = ("-f", "lavfi", "-i", f"sine=duration={duration_s}", "-c:a", "aac") if audio else ()
     with tempfile.TemporaryDirectory(prefix="fake-fal-") as directory:
         path = Path(directory) / "clip.mp4"
         subprocess.run(
             [
                 *("ffmpeg", "-v", "error", "-f", "lavfi"),
                 *("-i", f"testsrc2=size=720x1280:rate=24:duration={duration_s}"),
+                *sound,
                 *("-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p"),
                 # The index comes first, so a file cut short still opens.
                 *("-movflags", "+faststart", str(path)),
@@ -52,8 +54,16 @@ class FakeFal:
         self.on_answer: dict[str, Callable[[], None]] = {}
         self.status_code = 200
         self.cancel_status = 200
+        # One per cancel, before `cancel_status`: a code, or "lost" when fal removed the job and
+        # its answer never arrived.
+        self.cancel_answers: list[int | str] = []
+        self.removed: set[str] = set()
         self.fail_with: str | None = None
         self.result_status = 200
+        # Raw bytes instead of the normal result, and the file link inside the normal one.
+        self.result_body: bytes | None = None
+        self.file_url: str | None = None
+        self.token_status = 200
         self.download_status = 200
         self.reported_size: int | None = None
         self.reported_duration_s: float | None = 3.0
@@ -91,10 +101,12 @@ class FakeFal:
             if action == "status":
                 return self._count("status", self._status(request_id))
             if action == "cancel":
-                return self._count("cancel", httpx.Response(self.cancel_status, json={}))
+                return self._cancel(request_id)
             return self._count("result", self._result(request_id))
         if path == "/storage/auth/token":
-            return self._count("token", httpx.Response(200, json={"token": "fake-token"}))
+            return self._count(
+                "token", httpx.Response(self.token_status, json={"token": "fake-token"})
+            )
         if host == "v3.fal.media":
             content = self.media if self.download_status == 200 else b""
             return self._count("download", httpx.Response(self.download_status, content=content))
@@ -134,7 +146,20 @@ class FakeFal:
             },
         )
 
+    def _cancel(self, request_id: str) -> httpx.Response:
+        answer = self.cancel_answers.pop(0) if self.cancel_answers else self.cancel_status
+        if request_id in self.removed:
+            answer = 404
+        if answer in (200, "lost"):
+            self.removed.add(request_id)
+        response = self._count("cancel", httpx.Response(200 if answer == "lost" else answer))
+        if answer == "lost":
+            raise httpx.ReadTimeout("fake fal removed the job and dropped its answer")
+        return response
+
     def _status(self, request_id: str) -> httpx.Response:
+        if request_id in self.removed:
+            return httpx.Response(404, json={})
         if self.status_code != 200:
             return httpx.Response(self.status_code, json={})
         self._polls[request_id] += 1
@@ -147,12 +172,14 @@ class FakeFal:
     def _result(self, request_id: str) -> httpx.Response:
         if self.result_status != 200:
             return httpx.Response(self.result_status, json={})
+        if self.result_body is not None:
+            return httpx.Response(200, content=self.result_body)
         size = len(self.media) if self.reported_size is None else self.reported_size
         return httpx.Response(
             200,
             json={
                 "video": {
-                    "url": f"https://v3.fal.media/files/{request_id}/output.mp4",
+                    "url": self.file_url or f"https://v3.fal.media/files/{request_id}/output.mp4",
                     "content_type": "video/mp4",
                     "file_size": size,
                     "width": 720,

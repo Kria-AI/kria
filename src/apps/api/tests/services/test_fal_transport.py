@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
+import os
+import subprocess
+import sys
 import typing
 import uuid
 
@@ -14,7 +18,6 @@ from pydantic import SecretStr
 from app.config import settings
 from app.models import User
 from app.services import fal_transport
-from app.services.fal_video_jobs import CANCEL_ANSWER_WAIT
 from app.services.generated_media_consent import (
     GENERATED_MEDIA_CONSENT_VERSION,
     ConsentedCreator,
@@ -159,14 +162,6 @@ def test_small_reads_give_up_quickly_and_a_paid_submit_does_not(creator) -> None
     assert reads == [5.0, 5.0, 5.0] and submit == 30.0
 
 
-def test_a_cancel_gives_up_before_polls_stop_waiting_for_it(creator) -> None:
-    rec = Recorder(lambda r: httpx.Response(200, json={}))
-    rec.client.timeout = fal_transport._TIMEOUT
-    fal_transport.cancel(creator, SUBMIT_JSON["cancel_url"], client=rec.client)
-    (request,) = rec.requests
-    assert sum(request.extensions["timeout"].values()) < CANCEL_ANSWER_WAIT.total_seconds()
-
-
 def test_a_paid_submit_is_never_retried(creator) -> None:
     rec = Recorder(lambda r: httpx.Response(503, text="try later"))
     with pytest.raises(fal_transport.FalTransportError) as err:
@@ -219,6 +214,73 @@ def test_the_key_is_not_sent_to_a_foreign_host(creator) -> None:
         with pytest.raises(fal_transport.FalTransportError):
             fal_transport.read_private_output(creator, url, client=rec.client)
     assert rec.requests == []
+
+
+def test_a_link_httpx_cannot_parse_is_refused_like_any_other(creator) -> None:
+    rec = Recorder(lambda r: httpx.Response(200, json={}))
+    for url in ("https://[fal.media/a.mp4", "https://fal.media:port/a.mp4", "https://\x00/a"):
+        with pytest.raises(fal_transport.FalTransportError):
+            fal_transport.read_private_output(creator, url, client=rec.client)
+        with pytest.raises(fal_transport.FalTransportError):
+            fal_transport.status(creator, url, client=rec.client)
+    assert rec.requests == []
+
+
+@pytest.mark.parametrize("upload_url", ["https://storage.example:port/put", "https://xn--/put"])
+def test_a_bad_upload_link_from_fal_is_a_transport_error(creator, upload_url) -> None:
+    body = {"upload_url": upload_url, "file_url": "https://v3.fal.media/files/a.mp4"}
+    rec = Recorder(lambda r: httpx.Response(200, json=body))
+    with pytest.raises(fal_transport.FalTransportError):
+        fal_transport.upload_input(creator, "a.mp4", "video/mp4", b"x", client=rec.client)
+
+
+def test_a_pre_signed_upload_link_never_reaches_the_log(creator, caplog) -> None:
+    body = {
+        "upload_url": "https://storage.example/put?signature=abc",
+        "file_url": "https://v3.fal.media/files/a.mp4",
+    }
+    rec = Recorder(lambda r: httpx.Response(200, json=body))
+    caplog.set_level(logging.INFO)
+    fal_transport.upload_input(creator, "a.mp4", "video/mp4", b"x", client=rec.client)
+    assert len(rec.requests) == 2
+    assert "signature" not in caplog.text and "fal" not in caplog.text
+
+
+def test_no_test_file_can_reach_fal_even_with_a_real_key_in_the_shell() -> None:
+    """In a process of its own, with nothing but the suite's conftest between it and fal."""
+    attempt = """
+import uuid, httpx, tests.conftest
+from app.config import settings
+from app.models import User
+from app.services import fal_transport as fal, generated_media_consent as consent
+print("key", settings.fal_key.get_secret_value())
+user = User(id=uuid.uuid4())
+user.generated_media_consent_version = consent.GENERATED_MEDIA_CONSENT_VERSION
+creator = consent.require_generated_media_consent(user)
+for call in (
+    lambda: fal.submit(creator, "alibaba/happy-wan/prime/text-to-video", {}),
+    lambda: httpx.get("https://v3.fal.media/files/a.mp4"),
+):
+    try:
+        call()
+    except AssertionError as exc:
+        print("refused", exc)
+"""
+    child = subprocess.run(
+        [sys.executable, "-c", attempt],
+        env={
+            **os.environ,
+            "FAL_KEY": "1b2c3d4e-0000-4000-8000-000000000000:not-a-real-key",
+            # Should the guard be missing, the call dies here and not at fal.
+            "HTTPS_PROXY": "http://127.0.0.1:9",
+        },
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    lines = child.stdout.splitlines()
+    assert "key fake-fal-key" in lines, child.stderr
+    assert len([line for line in lines if line.startswith("refused")]) == 2, child.stdout
 
 
 def test_the_bare_cdn_domain_is_trusted_for_reads(creator) -> None:

@@ -1313,9 +1313,7 @@ def close_paid_call(
     idempotency_key: str,
     *,
     cost_usd: Decimal | None,
-    resolved_model: str,
     provider_request_id: str | None = None,
-    usage_json: dict[str, Any] | None = None,
 ) -> Decimal | None:
     """Settle a call at ``cost_usd``, or release it when None, in the caller's transaction.
 
@@ -1323,24 +1321,19 @@ def close_paid_call(
     `settle_paid_call_cost` logs. A call that is already closed keeps its booking. Returns the
     booked cost, None when nothing was charged.
     """
-    reservation_id = db.scalar(
-        text("SELECT id FROM ai_cost_reservations WHERE idempotency_key = :key"),
-        {"key": idempotency_key},
-    )
+    reservation_id = _locked_reservation_id(db, idempotency_key)
     if reservation_id is None:
         if cost_usd is None:
             return None
         raise CostControlUnavailableError("this charge has no reservation")
-    _lock_credit_provider(db, reservation_id=reservation_id)
     db.execute(
         text(
             """
             UPDATE ai_cost_reservations SET
                 status = :status, settled_cost_usd = :cost,
                 settled_at = CASE WHEN :status = 'settled' THEN now() END,
-                resolved_model = :resolved_model,
+                resolved_model = requested_model,
                 provider_request_id = :provider_request_id,
-                usage_json = COALESCE(usage_json, '{}'::jsonb) || CAST(:usage_json AS JSONB),
                 updated_at = now()
             WHERE id = :id AND status = ANY(:open)
             """
@@ -1350,9 +1343,7 @@ def close_paid_call(
             "status": "released" if cost_usd is None else "settled",
             "open": ["provider_started", "unknown"] + (["reserved"] if cost_usd is None else []),
             "cost": cost_usd,
-            "resolved_model": resolved_model,
             "provider_request_id": provider_request_id,
-            "usage_json": json.dumps(usage_json or {}),
         },
     )
     return db.scalar(
@@ -1362,6 +1353,41 @@ def close_paid_call(
         ),
         {"id": reservation_id},
     )
+
+
+def hold_paid_call(db: Session, idempotency_key: str) -> str | None:
+    """Mark a started call ``unknown`` in the caller's transaction, so its estimate stays counted.
+
+    Returns the call's status. ``reserved`` proves the provider was never called, and the call
+    cannot start before that transaction ends (`mark_paid_call_started` takes the same lock).
+    """
+    reservation_id = _locked_reservation_id(db, idempotency_key)
+    if reservation_id is None:
+        return None
+    db.execute(
+        text(
+            "UPDATE ai_cost_reservations SET status = 'unknown', expires_at = :expires_at, "
+            "updated_at = now() WHERE id = :id AND status = 'provider_started'"
+        ),
+        {
+            "id": reservation_id,
+            "expires_at": datetime.now(UTC)
+            + timedelta(seconds=settings.ai_unknown_reservation_ttl_seconds),
+        },
+    )
+    return db.scalar(
+        text("SELECT status FROM ai_cost_reservations WHERE id = :id"), {"id": reservation_id}
+    )
+
+
+def _locked_reservation_id(db: Session, idempotency_key: str) -> uuid.UUID | None:
+    reservation_id = db.scalar(
+        text("SELECT id FROM ai_cost_reservations WHERE idempotency_key = :key"),
+        {"key": idempotency_key},
+    )
+    if reservation_id is not None:
+        _lock_credit_provider(db, reservation_id=reservation_id)
+    return reservation_id
 
 
 def _transition_reservation(

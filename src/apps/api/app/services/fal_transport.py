@@ -13,7 +13,9 @@ outcome is unknown.
 from __future__ import annotations
 
 import json
+import logging
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -39,12 +41,20 @@ _TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 # Small reads that are asked again. They run on `light`, whose two slots also answer chat turns.
 _READ_TIMEOUT = httpx.Timeout(5.0)
 _CANCEL_TIMEOUT = httpx.Timeout(10.0)
+# Only these prove that fal did not queue a submit. Any other answer may hide a paid job.
+_SUBMIT_REFUSED = frozenset({400, 401, 403, 404, 422, 429})
+
+# httpx logs every URL at INFO, the level our workers run at. Output links and pre-signed upload
+# links open private media, and an upload link can be on any host.
+_calling_fal: ContextVar[bool] = ContextVar("calling_fal", default=False)
+logging.getLogger("httpx").addFilter(lambda _record: not _calling_fal.get())
 
 __all__ = [
     "FalOutputTooLarge",
     "FalStatus",
     "FalSubmission",
     "FalTransportError",
+    "UntrustedUrl",
     "UploadedInput",
     "cancel",
     "delete_fal_request_payloads",
@@ -67,6 +77,10 @@ class FalTransportError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.request_may_have_been_accepted = request_may_have_been_accepted
+
+
+class UntrustedUrl(FalTransportError):
+    """Not a link we open, whoever asks."""
 
 
 class FalOutputTooLarge(Exception):
@@ -129,10 +143,19 @@ def _require_creator(creator: object) -> None:
 
 def _trusted_url(url: str, domains: tuple[str, ...]) -> str:
     """The key only goes to fal hosts, whatever URL fal or a caller hands us."""
-    parsed = urlparse(url)
-    host = parsed.hostname or ""
-    if parsed.scheme != "https" or not any(host == d or host.endswith(f".{d}") for d in domains):
-        raise FalTransportError("refusing to send fal credentials to an untrusted URL")
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        sent_to = httpx.URL(url).host
+    except (httpx.InvalidURL, ValueError):
+        host = sent_to = ""
+    if (
+        not host
+        or host != sent_to
+        or parsed.scheme != "https"
+        or not any(host == d or host.endswith(f".{d}") for d in domains)
+    ):
+        raise UntrustedUrl("refusing to send fal credentials to an untrusted URL")
     return url
 
 
@@ -141,8 +164,7 @@ def _status_error(response: httpx.Response, *, submit: bool = False) -> FalTrans
     return FalTransportError(
         f"fal returned HTTP {response.status_code}",
         status_code=response.status_code,
-        # Only a 4xx proves that fal did not queue the job.
-        request_may_have_been_accepted=submit and not 400 <= response.status_code < 500,
+        request_may_have_been_accepted=submit and response.status_code not in _SUBMIT_REFUSED,
     )
 
 
@@ -165,6 +187,7 @@ def _send(
 ) -> httpx.Response:
     owned = client is None
     http = client or _http_client()
+    quiet = _calling_fal.set(True)
     try:
         if max_bytes is None:
             return http.request(method, url, **kwargs)
@@ -175,7 +198,7 @@ def _send(
                 if len(body) > max_bytes:
                     raise FalOutputTooLarge(f"fal output is larger than {max_bytes} bytes")
             return httpx.Response(response.status_code, content=bytes(body))
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
         # Type name only: httpx messages can carry the URL, which may be a signed one.
         before_send = isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
         raise FalTransportError(
@@ -183,6 +206,7 @@ def _send(
             request_may_have_been_accepted=submit and not before_send,
         ) from None
     finally:
+        _calling_fal.reset(quiet)
         if owned:
             http.close()
 
