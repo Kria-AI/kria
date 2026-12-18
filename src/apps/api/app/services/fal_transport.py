@@ -15,9 +15,10 @@ from __future__ import annotations
 import json
 import logging
 import re
+import socket
 import threading
-import time
 from concurrent.futures import Future
+from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -43,11 +44,13 @@ _REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 # Small reads that are asked again. They run on `light`, whose two slots also answer chat turns.
 _READ_TIMEOUT = httpx.Timeout(5.0)
-# For the whole call. httpx limits each read, so an answer sent a byte at a time has no limit.
-CANCEL_DEADLINE_S = 10.0
-# For the whole file, plus at most one read. A file that takes 2 s once took 305 s.
-DOWNLOAD_DEADLINE_S = 45.0
 _DOWNLOAD_TIMEOUT = httpx.Timeout(10.0)
+# For a whole call, from the DNS lookup to the last byte. httpx limits each read, so an answer sent
+# a byte at a time has no limit of its own.
+ANSWER_DEADLINE_S = 10.0
+DOWNLOAD_DEADLINE_S = 45.0  # a file that takes 2 s once took 305 s
+SUBMIT_DEADLINE_S = 60.0  # giving up on an answer that still comes loses a paid job
+UPLOAD_DEADLINE_S = 300.0
 # Only these prove that fal did not queue a submit. Any other answer may hide a paid job.
 _SUBMIT_REFUSED = frozenset({400, 401, 403, 404, 422, 429})
 
@@ -79,10 +82,12 @@ class FalTransportError(Exception):
         message: str,
         *,
         status_code: int | None = None,
+        timed_out: bool = False,
         request_may_have_been_accepted: bool = False,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.timed_out = timed_out
         self.request_may_have_been_accepted = request_may_have_been_accepted
 
 
@@ -188,32 +193,81 @@ def _send(
     method: str,
     url: str,
     *,
+    deadline_s: float | None = None,
     submit: bool = False,
-    download: bool = False,
+    **kwargs: Any,
+) -> httpx.Response:
+    """One call with one limit for all of it.
+
+    It has a thread of its own, so that nothing it waits for can hold the caller longer. When the
+    time is up its connection is shut, which ends a read that waits, and with it the thread.
+    """
+    answer: Future[httpx.Response] = Future()
+    given_up = threading.Event()
+    sockets: list[socket.socket] = []
+
+    def trace(event: str, info: dict[str, Any]) -> None:
+        if event in ("connection.connect_tcp.complete", "connection.start_tls.complete"):
+            stream = info["return_value"]
+            sockets.append(stream.get_extra_info("socket"))
+            if given_up.is_set():
+                stream.close()  # or a submit that nobody waits for would still be sent
+
+    def ask() -> None:
+        try:
+            answer.set_result(
+                _request(client, method, url, submit=submit, extensions={"trace": trace}, **kwargs)
+            )
+        except BaseException as exc:  # noqa: BLE001 - raised again by `answer.result()`
+            answer.set_exception(exc)
+
+    threading.Thread(target=ask, name="fal-call", daemon=True).start()
+    try:
+        return answer.result(timeout=deadline_s or ANSWER_DEADLINE_S)
+    except TimeoutError:
+        raise FalTransportError(
+            "fal request failed: no whole answer in time",
+            timed_out=True,
+            request_may_have_been_accepted=submit,
+        ) from None
+    finally:
+        given_up.set()
+        if not answer.done():
+            for connection in sockets:
+                # Not `SSLSocket.shutdown`, which would take the TLS state from under the read.
+                # The plain socket was given to TLS and refuses.
+                with suppress(OSError):
+                    socket.socket.shutdown(connection, socket.SHUT_RDWR)
+
+
+def _request(
+    client: httpx.Client | None,
+    method: str,
+    url: str,
+    *,
+    submit: bool,
     max_bytes: int | None = None,
     **kwargs: Any,
 ) -> httpx.Response:
     owned = client is None
     http = client or _http_client()
     quiet = _calling_fal.set(True)
-    give_up_at = time.monotonic() + DOWNLOAD_DEADLINE_S
     try:
-        if not download:
+        if max_bytes is None:
             return http.request(method, url, **kwargs)
         with http.stream(method, url, **kwargs) as response:
             body = bytearray()
             for chunk in response.iter_bytes():
                 body += chunk
-                if max_bytes is not None and len(body) > max_bytes:
+                if len(body) > max_bytes:
                     raise FalOutputTooLarge(f"fal output is larger than {max_bytes} bytes")
-                if time.monotonic() > give_up_at:
-                    raise httpx.ReadTimeout("no whole file in time")
             return httpx.Response(response.status_code, content=bytes(body))
     except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
         # Type name only: httpx messages can carry the URL, which may be a signed one.
         before_send = isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
         raise FalTransportError(
             f"fal request failed: {type(exc).__name__}",
+            timed_out=isinstance(exc, httpx.TimeoutException),
             request_may_have_been_accepted=submit and not before_send,
         ) from None
     finally:
@@ -247,6 +301,7 @@ def submit(
         "POST",
         f"{QUEUE_BASE}/{model_id}",
         submit=True,
+        deadline_s=SUBMIT_DEADLINE_S,
         # fal re-queues a job up to 10 times after a runner error unless told not to.
         headers={**_auth(), **_privacy_headers(), "X-Fal-No-Retry": "1"},
         json=payload,
@@ -308,20 +363,7 @@ def cancel(
 ) -> Literal["removed", "stop_requested", "already_completed", "not_found"]:
     _require_creator(creator)
     url = _trusted_url(cancel_url, _API_DOMAINS)
-    answer: Future[httpx.Response] = Future()
-
-    def ask() -> None:
-        try:
-            response = _send(client, "PUT", url, headers=_auth(), timeout=CANCEL_DEADLINE_S)
-            answer.set_result(response)
-        except BaseException as exc:  # noqa: BLE001 - raised again by the caller's `result()`
-            answer.set_exception(exc)
-
-    threading.Thread(target=ask, daemon=True).start()
-    try:
-        response = answer.result(timeout=CANCEL_DEADLINE_S)
-    except TimeoutError:
-        raise FalTransportError("fal request failed: no whole answer in time") from None
+    response = _send(client, "PUT", url, headers=_auth(), timeout=ANSWER_DEADLINE_S)
     outcomes = {
         200: "removed",
         202: "stop_requested",
@@ -359,7 +401,14 @@ def upload_input(
     if urlparse(upload_url).scheme != "https":
         raise FalTransportError("fal returned a non-https upload URL")
     # The upload URL is pre-signed, so the fal key is deliberately not sent to it.
-    put = _send(client, "PUT", upload_url, headers={"Content-Type": content_type}, content=data)
+    put = _send(
+        client,
+        "PUT",
+        upload_url,
+        deadline_s=UPLOAD_DEADLINE_S,
+        headers={"Content-Type": content_type},
+        content=data,
+    )
     if not 200 <= put.status_code < 300:
         raise _status_error(put)
     return UploadedInput(file_url=file_url)
@@ -397,7 +446,7 @@ def read_private_output(
         client,
         "GET",
         url,
-        download=True,
+        deadline_s=DOWNLOAD_DEADLINE_S,
         max_bytes=max_bytes,
         headers={"Authorization": f"{scheme} {token}"},
         timeout=_DOWNLOAD_TIMEOUT,

@@ -6,8 +6,11 @@ import inspect
 import json
 import logging
 import os
+import socket
+import ssl
 import subprocess
 import sys
+import threading
 import time
 import typing
 import uuid
@@ -152,27 +155,145 @@ def test_an_output_larger_than_the_caller_accepts_stops_downloading(creator) -> 
     assert len(read(50_000)) == 50_000
 
 
-def test_a_download_has_one_limit_for_the_whole_file(creator, monkeypatch) -> None:
-    """Each read is quick, so httpx alone would wait for the end."""
-    monkeypatch.setattr(fal_transport, "DOWNLOAD_DEADLINE_S", 0.2, raising=False)
-    sent: list[bytes] = []
+class SlowFal:
+    """A real TLS server on this machine. It sends ``quick`` answers at once, and every other answer
+    a piece at a time for 5 s: from its first header on, or from its body on. Or it takes a second
+    to accept a connection."""
 
-    def body():
-        for _ in range(40):
-            time.sleep(0.02)
-            sent.append(b"x")
-            yield b"x"
+    def __init__(self, tls: ssl.SSLContext, quick: dict[str, dict], starting_with: str) -> None:
+        self._tls, self.quick, self.starting_with = tls, quick, starting_with
+        self.cut, self.asked = threading.Event(), []
+        self._listening = socket.create_server(("127.0.0.1", 0))
+        threading.Thread(target=self._serve, daemon=True).start()
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/storage/auth/token":
-            return httpx.Response(200, json={"token": "tok-1"})
-        return httpx.Response(200, content=body())
+    def _serve(self) -> None:
+        while True:
+            try:
+                connection, _ = self._listening.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._answer, args=(connection,), daemon=True).start()
 
+    def _answer(self, connection: socket.socket) -> None:
+        if self.starting_with == "its handshake":
+            time.sleep(1)
+        try:
+            with self._tls.wrap_socket(connection, server_side=True) as peer:
+                if request := peer.recv(65536):
+                    self._send(peer, request.split()[1].decode().partition("?")[0])
+                else:
+                    self.cut.set()
+        except OSError:
+            self.cut.set()
+
+    def _send(self, peer: ssl.SSLSocket, path: str) -> None:
+        self.asked.append(path)
+        start = b"HTTP/1.1 200 OK\r\nConnection: close\r\n"
+        if path in self.quick:
+            body = json.dumps(self.quick[path]).encode()
+            peer.sendall(start + b"Content-Length: %d\r\n\r\n" % len(body) + body)
+            return
+        peer.sendall(start)
+        if self.starting_with == "its body":
+            peer.sendall(b"Content-Length: 1000000\r\n\r\n")
+        for _ in range(100):
+            peer.sendall(b"X-More: y\r\n")
+            time.sleep(0.05)
+
+    def client(self) -> httpx.Client:
+        port = self._listening.getsockname()[1]
+
+        class Here(httpx.HTTPTransport):
+            def handle_request(self, request: httpx.Request) -> httpx.Response:
+                path = request.url.raw_path.decode()
+                request.url = httpx.URL(f"https://127.0.0.1:{port}{path}")
+                return super().handle_request(request)
+
+        return httpx.Client(transport=Here(verify=False), timeout=fal_transport._TIMEOUT)
+
+    def close(self) -> None:
+        self._listening.close()
+
+
+@pytest.fixture(scope="module")
+def tls(tmp_path_factory) -> ssl.SSLContext:
+    folder = tmp_path_factory.mktemp("tls")
+    key, cert = str(folder / "key.pem"), str(folder / "cert.pem")
+    command = ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1"]
+    command += ["-subj", "/CN=localhost", "-keyout", key, "-out", cert]
+    subprocess.run(command, check=True, capture_output=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    return context
+
+
+FILE = "https://v3.fal.media/files/abc/out.mp4"
+# The limit that must end each call, what it gets at once before that, and the call.
+CALLS = {
+    "submit": ("SUBMIT", {}, lambda by: fal_transport.submit(by, "alibaba/happy-wan", {})),
+    "status": ("ANSWER", {}, lambda by: fal_transport.status(by, SUBMIT_JSON["status_url"])),
+    "result": ("ANSWER", {}, lambda by: fal_transport.result(by, SUBMIT_JSON["response_url"])),
+    "cancel": ("ANSWER", {}, lambda by: fal_transport.cancel(by, SUBMIT_JSON["cancel_url"])),
+    "token": ("ANSWER", {}, lambda by: fal_transport.read_private_output(by, FILE)),
+    "file": (
+        "DOWNLOAD",
+        {"/storage/auth/token": {"token": "tok-1"}},
+        lambda by: fal_transport.read_private_output(by, FILE, max_bytes=10**6),
+    ),
+    "erase": (
+        "ANSWER",
+        {},
+        lambda by: fal_transport.delete_fal_request_payloads("req-0123456789"),
+    ),
+    "upload link": (
+        "ANSWER",
+        {},
+        lambda by: fal_transport.upload_input(by, "a", "video/mp4", b"x"),
+    ),
+    "upload": (
+        "UPLOAD",
+        {"/storage/upload/initiate": {"upload_url": "https://a.example/put", "file_url": FILE}},
+        lambda by: fal_transport.upload_input(by, "a", "video/mp4", b"x"),
+    ),
+}
+
+
+@pytest.mark.parametrize("starting_with", ["its headers", "its body"])
+@pytest.mark.parametrize("call", CALLS)
+def test_an_answer_that_never_ends_is_cut_off(creator, monkeypatch, tls, call, starting_with):
+    """Each read is quick, so httpx alone would wait for the end. Giving up has to close the
+    connection too, or every try would leave one open."""
+    limit, quick, ask = CALLS[call]
+    monkeypatch.setattr(fal_transport, f"{limit}_DEADLINE_S", 0.5)
+    fal = SlowFal(tls, quick, starting_with)
+    monkeypatch.setattr(fal_transport, "_http_client", fal.client)
+    started = time.monotonic()
     with pytest.raises(fal_transport.FalTransportError) as err:
-        fal_transport.read_private_output(
-            creator, "https://v3.fal.media/files/abc/out.mp4", client=Recorder(handler).client
-        )
-    assert err.value.status_code is None and len(sent) < 20
+        ask(creator)
+    took = time.monotonic() - started
+    cut = fal.cut.wait(timeout=2)
+    fal.close()
+    assert took < 4 and cut
+    assert err.value.status_code is None and err.value.timed_out
+    assert err.value.request_may_have_been_accepted is (call == "submit")
+    for thread in threading.enumerate():
+        if thread.name == "fal-call":
+            thread.join(timeout=2)
+            assert not thread.is_alive()
+
+
+def test_a_submit_given_up_while_it_connects_is_never_sent(creator, monkeypatch, tls):
+    """Nobody waits for its answer any more, so it would be a paid job without an id."""
+    monkeypatch.setattr(fal_transport, "SUBMIT_DEADLINE_S", 0.5)
+    fal = SlowFal(tls, {}, "its handshake")
+    monkeypatch.setattr(fal_transport, "_http_client", fal.client)
+    with pytest.raises(fal_transport.FalTransportError) as err:
+        fal_transport.submit(creator, "alibaba/happy-wan", {})
+    cut = fal.cut.wait(timeout=4)
+    fal.close()
+    assert fal.asked == []
+    assert cut
+    assert err.value.timed_out and err.value.request_may_have_been_accepted
 
 
 def test_small_reads_give_up_quickly_and_a_paid_submit_does_not(creator) -> None:

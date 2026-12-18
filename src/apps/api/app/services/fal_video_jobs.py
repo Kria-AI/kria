@@ -116,8 +116,8 @@ UNBILLED_ERROR_TYPES = frozenset(
 
 MAX_PROVIDER_VIDEO_BYTES = 20 * 1024 * 1024  # ck_generated_media_bytes
 # What an answer about the job itself means, by what was asked. Any other error (a bad key, a rate
-# limit, an outage) says nothing about the job, so it is asked again. So is a `_GONE` answer that
-# comes too early (`_may_be_gone`).
+# limit, an outage) says nothing about the job, so it is asked again. So is a `_GONE` answer until
+# fal has given it for long enough (`_is_gone`).
 _FINAL_ANSWERS = {
     "status": {404: "provider_request_missing"},
     "result": {
@@ -147,7 +147,7 @@ _GIVE_UP_AFTER = timedelta(hours=24)
 _IDLE = timedelta(minutes=3)
 _SUBMIT_LOST = timedelta(minutes=5)
 _WRITE_PAUSES_S = (0.2, 1, 3)
-# Longer than `fal_transport.CANCEL_DEADLINE_S` and the retries that write the answer down.
+# Longer than `fal_transport.ANSWER_DEADLINE_S` and the retries that write the answer down.
 CANCEL_LEASE = timedelta(seconds=30)
 # How long kept bytes wait, from their arrival or the creator's last retry.
 _KEEP_BYTES = timedelta(hours=24)
@@ -492,7 +492,7 @@ def poll_video_job(
     try:
         status = fal_transport.status(creator, operation.fal_status_url, client=client)
         if status.state != "COMPLETED":
-            return _ask_again(operation, attempt, charge)
+            return _ask_again(operation, attempt, charge, gone_since={})
         if status.error or status.error_type:
             free = status.error_type in UNBILLED_ERROR_TYPES
             log.warning(
@@ -514,10 +514,22 @@ def poll_video_job(
         return _close(operation, "malformed_output", charge, attempt)
     except FalTransportError as exc:
         failure_code = _FINAL_ANSWERS[asking].get(exc.status_code)
-        too_early = failure_code in _GONE and not _may_be_gone(operation, asking)
-        if failure_code is None or too_early:
-            return _ask_again(operation, attempt, charge, after_error=True)
-        return _close(operation, failure_code, charge, attempt)
+        # A file that does not arrive in time ends like one that is gone. Each try holds a slot for
+        # most of a minute, so the next is left to reconcile, which comes every 5 minutes.
+        slow_file = asking == "file" and exc.timed_out
+        if slow_file:
+            failure_code = "result_expired"
+        gone = failure_code in _GONE
+        if failure_code and (not gone or _is_gone(operation, asking)):
+            return _close(operation, failure_code, charge, attempt)
+        since = {asking: datetime.now(UTC).isoformat(), **_gone_since(operation)}
+        return _ask_again(
+            operation,
+            attempt,
+            charge,
+            countdown=None if slow_file else _POLL_DELAY_AFTER_ERROR_S,
+            gone_since=since if gone else None,
+        )
     with sync_session() as db:
         operation = _settle(db, operation, charge)
         if operation is None:
@@ -532,11 +544,20 @@ def poll_video_job(
     return "complete"
 
 
-def _may_be_gone(operation: GeneratedMediaOperation, asking: str) -> bool:
-    """fal keeps a job and its output for the expiry we asked for, unless a cancel removed it."""
+def _gone_since(operation: GeneratedMediaOperation) -> dict[str, str]:
+    """When fal first called the job (`status`), its result or its file gone, since it was last
+    known to work on the job."""
+    return operation.request_metadata.get("gone_since", {})
+
+
+def _is_gone(operation: GeneratedMediaOperation, asking: str) -> bool:
+    """One such answer can be wrong, however late the job finishes. But fal keeps an output for the
+    expiry we asked for, and it was made before the first one. A cancel also explains a job that fal
+    does not know."""
     kept_for = timedelta(seconds=settings.fal_output_expiry_seconds)
-    expired = operation.created_at < datetime.now(UTC) - kept_for
-    return expired or (asking == "status" and _may_be_stopped(operation))
+    since = _gone_since(operation).get(asking)
+    expired = since and datetime.fromisoformat(since) < datetime.now(UTC) - kept_for
+    return bool(expired) or (asking == "status" and _may_be_stopped(operation))
 
 
 def _result_facts(result: dict[str, Any]) -> dict[str, Any]:
@@ -569,7 +590,12 @@ def _download(
 
 
 def _ask_again(
-    polled: GeneratedMediaOperation, attempt: int, charge: Charge, *, after_error: bool = False
+    polled: GeneratedMediaOperation,
+    attempt: int,
+    charge: Charge,
+    *,
+    countdown: int | None = POLL_DELAY_S,
+    gone_since: dict[str, str] | None = None,
 ) -> str:
     if polled.created_at < datetime.now(UTC) - _GIVE_UP_AFTER:
         return _close(polled, "provider_outcome_unknown", charge, attempt)
@@ -577,17 +603,21 @@ def _ask_again(
         operation = _locked(db, polled.id, missing_ok=True)
         if operation is None or not _awaits_fal(operation):
             return "skipped"
-        return _wait(
-            db, operation, attempt, _POLL_DELAY_AFTER_ERROR_S if after_error else POLL_DELAY_S
-        )
+        if gone_since is not None and gone_since != _gone_since(operation):
+            operation.request_metadata = {**operation.request_metadata, "gone_since": gone_since}
+        return _wait(db, operation, attempt, countdown)
 
 
-def _wait(db: Session, operation: GeneratedMediaOperation, attempt: int, countdown: int) -> str:
+def _wait(
+    db: Session, operation: GeneratedMediaOperation, attempt: int, countdown: int | None
+) -> str:
     """Only the newest poll sends the next one, so a late or repeated message never starts a second
-    chain. It may still read a result: in a slow queue every message can be a late one."""
+    chain. It may still read a result: in a slow queue every message can be a late one. Without a
+    ``countdown`` the next one is left to reconcile."""
     if attempt != _newest_poll(operation):
+        db.commit()
         return "superseded"
-    if operation.state == "unknown":
+    if operation.state == "unknown" or countdown is None:
         operation.updated_at = func.now()
         db.commit()
         return "waiting"  # reconcile asks again
@@ -681,7 +711,7 @@ def admit_video_job(operation_id: uuid.UUID) -> str:
         with tempfile.TemporaryDirectory(prefix="fal-video-") as directory:
             original = Path(directory) / "original.mp4"
             original.write_bytes(operation.pending_content)
-            check_provider_clip(original)
+            check_provider_clip(original, operation.request_metadata["payload"]["duration"])
             if _store(operation, claim, original):
                 return "ready"
     except UnusableClip as exc:

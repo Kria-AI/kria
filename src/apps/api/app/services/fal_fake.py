@@ -6,6 +6,7 @@ The real transport builds every request, so its host allowlist, headers and URLs
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import tempfile
 import uuid
@@ -76,13 +77,16 @@ class FakeFal:
 
     @property
     def media(self) -> bytes:
-        if self._media is None:
-            self._media = fake_clip()
-        return self._media
+        return self._made("")
 
     @media.setter
     def media(self, value: bytes) -> None:
         self._media = value
+
+    def _made(self, request_id: str) -> bytes:
+        """The id says how long the clip is: on a dev stack another process may have submitted."""
+        asked = re.search(r"fake-(\d+)s-", request_id)
+        return self._media or fake_clip(int(asked[1]) if asked else 3)
 
     def client(self) -> httpx.Client:
         return httpx.Client(transport=httpx.MockTransport(self._answer))
@@ -108,7 +112,7 @@ class FakeFal:
                 "token", httpx.Response(self.token_status, json={"token": "fake-token"})
             )
         if host == "v3.fal.media":
-            content = self.media if self.download_status == 200 else b""
+            content = self._made(path) if self.download_status == 200 else b""
             return self._count("download", httpx.Response(self.download_status, content=content))
         if host == "api.fal.ai" and request.method == "DELETE":
             code = self.delete_statuses.pop(0) if self.delete_statuses else 200
@@ -127,7 +131,7 @@ class FakeFal:
         code = self.submit_behaviour.removeprefix("http_")
         if code != self.submit_behaviour:
             return httpx.Response(int(code), json={"detail": "fake"})
-        request_id = f"fake-{uuid.uuid4()}"
+        request_id = f"fake-{self.submits[-1]['payload']['duration']}s-{uuid.uuid4()}"
         self.request_ids.append(request_id)
         if self.submit_behaviour == "drop_response":
             raise httpx.ReadTimeout("fake fal accepted the job and dropped its answer")
@@ -174,7 +178,7 @@ class FakeFal:
             return httpx.Response(self.result_status, json={})
         if self.result_body is not None:
             return httpx.Response(200, content=self.result_body)
-        size = len(self.media) if self.reported_size is None else self.reported_size
+        size = len(self._made(request_id)) if self.reported_size is None else self.reported_size
         return httpx.Response(
             200,
             json={

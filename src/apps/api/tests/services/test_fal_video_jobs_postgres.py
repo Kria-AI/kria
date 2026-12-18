@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from celery.app.task import Task
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -181,6 +182,23 @@ class World:
             ),
             {"minutes": minutes, "id": self.user.id},
         )
+        self.db.expire_all()
+        mine = GeneratedMediaOperation.user_id == self.user.id
+        for operation in self.db.scalars(select(GeneratedMediaOperation).where(mine)):
+            since = {
+                asked: (datetime.fromisoformat(then) - timedelta(minutes=minutes)).isoformat()
+                for asked, then in operation.request_metadata.get("gone_since", {}).items()
+            }
+            if since:
+                # Not through the row, which would look as if it had just moved.
+                self.db.execute(
+                    text(
+                        "UPDATE generated_media_operations SET request_metadata = "
+                        "jsonb_set(request_metadata, '{gone_since}', CAST(:since AS jsonb)) "
+                        "WHERE id = :id"
+                    ),
+                    {"since": json.dumps(since), "id": operation.id},
+                )
         self.db.commit()
 
     def reconcile(self, *, minutes=10) -> list[str]:
@@ -980,7 +998,7 @@ def test_a_cancel_keeps_no_connection_while_fal_is_asked(world):
 
 def test_a_cancel_answer_that_never_ends_is_given_up(world, monkeypatch):
     """httpx limits each read, so an answer sent a byte at a time has no limit of its own."""
-    monkeypatch.setattr(fal_transport, "CANCEL_DEADLINE_S", 0.3, raising=False)
+    monkeypatch.setattr(fal_transport, "ANSWER_DEADLINE_S", 0.3, raising=False)
     op = world.submit()
     gave_up = threading.Event()
     world.fake.on_answer["cancel"] = lambda: gave_up.wait(timeout=5)
@@ -994,15 +1012,14 @@ def test_a_cancel_answer_that_never_ends_is_given_up(world, monkeypatch):
 
 def test_an_answer_can_be_written_before_the_lease_runs_out():
     retries = sum(jobs._WRITE_PAUSES_S)
-    assert fal_transport.CANCEL_DEADLINE_S + 2 * retries < jobs.CANCEL_LEASE.total_seconds()
+    assert fal_transport.ANSWER_DEADLINE_S + 2 * retries < jobs.CANCEL_LEASE.total_seconds()
 
 
 def test_one_poll_ends_before_its_task_is_stopped():
-    """A stopped task sends no next poll. httpx allows its limit for the connection, for TLS, for
-    what is sent and for each read. The status, the result and the token are one read each."""
-    small = 4 * fal_transport._READ_TIMEOUT.read
-    download = fal_transport.DOWNLOAD_DEADLINE_S + fal_transport._DOWNLOAD_TIMEOUT.read
-    assert 3 * small + download < poll_fal_video_job.soft_time_limit
+    """A stopped task sends no next poll. One poll asks for the status, the result, a token and the
+    file, and `test_an_answer_that_never_ends_is_cut_off` proves the limit of each."""
+    calls = 3 * fal_transport.ANSWER_DEADLINE_S + fal_transport.DOWNLOAD_DEADLINE_S
+    assert calls < poll_fal_video_job.soft_time_limit
 
 
 def test_a_database_error_after_fal_removes_the_job_keeps_the_answer(world, monkeypatch):
@@ -1493,27 +1510,66 @@ GONE = [
 ]
 
 
+@pytest.mark.parametrize("minutes", [1, 61, 10 * 60])
 @pytest.mark.parametrize("link, answer, failure_code, estimated", GONE)
-def test_gone_is_final_once_fals_copy_may_have_expired(
+def test_one_gone_answer_never_ends_a_take(world, link, answer, failure_code, estimated, minutes):
+    """However late the job finishes, fal may be wrong once."""
+    world.fake.polls_before_complete = 0
+    op = world.submit()
+    world.age(minutes)
+    setattr(world.fake, link, answer)
+    world.drain(limit=1)
+    assert (world.op(op.id).state, world.ledger()) == ("queued", [("provider_started", None)])
+    setattr(world.fake, link, 200)
+    world.drain()
+    _assert_ready(world, op)
+
+
+@pytest.mark.parametrize("link, answer, failure_code, estimated", GONE)
+def test_gone_is_final_once_fal_has_said_so_for_as_long_as_it_keeps_a_file(
     world, link, answer, failure_code, estimated
 ):
     setattr(world.fake, link, answer)
     op = world.submit()
-    world.age(settings.fal_output_expiry_seconds // 60 + 1)
-    world.drain()
+    world.drain(limit=8)
+    world.age(settings.fal_output_expiry_seconds // 60 - 1)
+    world.drain(limit=1)
+    assert world.op(op.id).state == "queued"
+    world.age(2)
+    world.drain(limit=1)
     _assert_ended(world, op, failure_code, estimated=estimated)
 
 
-@pytest.mark.parametrize("link, answer, failure_code, estimated", GONE)
-def test_gone_is_asked_again_while_fal_must_still_have_it(
-    world, link, answer, failure_code, estimated
-):
-    setattr(world.fake, link, answer)
+def test_what_a_late_poll_hears_counts_too(world):
+    """In a slow queue every poll is a late one."""
+    world.fake.download_status = 404
+    world.fake.polls_before_complete = 0
     op = world.submit()
-    world.age(settings.fal_output_expiry_seconds // 60 - 1)
-    world.drain(limit=8)
-    assert (world.op(op.id).state, world.ledger()) == ("queued", [("provider_started", None)])
-    setattr(world.fake, link, 200)
+    assert world.poll(op, attempt=7) == "superseded"
+    world.age(settings.fal_output_expiry_seconds // 60 + 1)
+    assert world.poll(op, attempt=7) == "failed"
+    _assert_ended(world, op, "result_expired", estimated=False)
+
+
+def test_gone_answers_far_apart_do_not_add_up(world):
+    """fal forgot the job for a moment, went on with it, forgot it again an hour later, and then
+    its finished clip could not be read once."""
+    world.fake.polls_before_complete = 2
+    op = world.submit()
+    for link, answer in (
+        ("status_code", 404),
+        ("status_code", 200),
+        ("status_code", 404),
+        ("status_code", 200),
+        ("result_status", 404),
+        ("download_status", 404),
+    ):
+        world.fake.result_status = 200
+        setattr(world.fake, link, answer)
+        world.drain(limit=1)
+        assert world.op(op.id).state == "queued", link
+        world.age(61)
+    world.fake.download_status = 200
     world.drain()
     _assert_ready(world, op)
 
@@ -1610,15 +1666,34 @@ def test_an_answer_that_says_nothing_about_the_job_is_asked_again(world, link, a
     _assert_ready(world, op)
 
 
-def test_a_download_that_takes_too_long_is_asked_for_again(world, monkeypatch):
-    monkeypatch.setattr(fal_transport, "DOWNLOAD_DEADLINE_S", 0.2, raising=False)
-    world.fake.on_answer["download"] = lambda: time.sleep(0.4)
+def _slow_file(world, monkeypatch):
+    monkeypatch.setattr(fal_transport, "DOWNLOAD_DEADLINE_S", 0.1)
+    world.fake.on_answer["download"] = lambda: time.sleep(0.2)
+
+
+def test_a_file_that_takes_too_long_is_left_to_the_next_sweep(world, monkeypatch):
+    """Its poll held one of the two slots that also answer chat."""
+    _slow_file(world, monkeypatch)
     op = world.submit()
-    assert world.drain(limit=3)[-1] == ("poll", "waiting")
-    assert world.countdowns[-1] == jobs._POLL_DELAY_AFTER_ERROR_S
+    world.drain()
+    assert world.fake.seen("download") == 1
+    assert (world.op(op.id).state, world.ledger()) == ("queued", [("provider_started", None)])
     world.fake.on_answer.clear()
+    monkeypatch.setattr(fal_transport, "DOWNLOAD_DEADLINE_S", 45.0)
+    assert world.reconcile() == ["poll"]
     world.drain()
     _assert_ready(world, op)
+
+
+def test_a_file_that_always_takes_too_long_is_given_up_after_a_few_tries(world, monkeypatch):
+    _slow_file(world, monkeypatch)
+    op = world.submit()
+    world.drain(limit=30)
+    for _ in range(30):  # the sweep runs every 5 minutes
+        world.reconcile(minutes=5)
+        world.drain(limit=30)
+    _assert_ended(world, op, "result_expired", estimated=False)
+    assert world.fake.seen("download") < 15
 
 
 # Row 11
@@ -1771,6 +1846,12 @@ def test_a_paid_clip_is_kept_when_our_copy_can_be_made_from_it(world, case):
     assert _streams(world.objects[op.output_path])[0]["pix_fmt"] == "yuv420p"
 
 
+def _cut_between_fragments(clip: bytes) -> bytes:
+    """The first of three seconds, whole in itself. fal's size is the size of what it sends."""
+    second_fragment = clip.index(b"moof", clip.index(b"moof") + 4) - 4
+    return clip[:second_fragment]
+
+
 def _cut_between_frames(clip: bytes) -> bytes:
     """Half the frames are gone. In a silent clip the decoder has nothing to complain about."""
     with tempfile.TemporaryDirectory() as directory:
@@ -1792,6 +1873,14 @@ def _damaged_in_the_middle(clip: bytes) -> bytes:
 MALFORMED = {
     "truncated": lambda clip: (truncated_clip(clip), None),
     "cut_between_frames": lambda clip: (_cut_between_frames(fake_clip()), None),
+    "cut_between_fragments": lambda clip: (
+        _cut_between_fragments(_encoded(*PLAYABLE_AS_A_COPY["fragmented"])),
+        None,
+    ),
+    "frames_without_a_time": lambda clip: (
+        _encoded("-an", "-c:v", "libx264", "-preset", "ultrafast", "-f", "h264"),
+        None,
+    ),
     "damaged": lambda clip: (_damaged_in_the_middle(clip), None),
     "not_an_mp4": lambda clip: (b"<html>expired</html>" * 50, None),
     "sound_only": lambda clip: (_encoded("-map", "1:a", "-c:a", "aac"), None),
@@ -1811,6 +1900,25 @@ def test_malformed_media_is_never_stored_and_settles_at_the_charge(world, clip, 
     world.drain()
     _assert_ended(world, op, "malformed_output", estimated=False)
     assert world.fake.seen("download") == (0 if case == "says_over_the_cap" else 1)
+
+
+@pytest.mark.parametrize("seconds, state", [(2.6, "failed"), (2.85, "ready")])
+def test_a_clip_may_be_a_little_shorter_than_asked(world, seconds, state):
+    """The two real clips of 3 s had 73 frames, 3.04 s."""
+    world.fake.media = _encoded("-t", str(seconds), "-preset", "ultrafast")
+    op = world.submit()
+    world.drain()
+    assert world.op(op.id).state == state and world.ledger() == [("settled", 0.42)]
+
+
+def test_the_fake_makes_the_seconds_it_is_asked_for(world):
+    """The dev stack runs on it, with any length, and polls in another process than it submits."""
+    world.fake = FakeFal()
+    op = world.submit(payload={**BOOT, "duration": 5})
+    world.fake = FakeFal()
+    world.drain()
+    op = world.op(op.id)
+    assert (op.state, op.duration_s) == ("ready", pytest.approx(5, abs=0.1))
 
 
 @pytest.mark.parametrize("reported", [3.041667, 2.5, None, 3000, "3.0"])
@@ -2466,6 +2574,8 @@ def test_the_lifecycle_rejects_edges_the_table_lacks(world):
 def test_a_visual_delete_that_fails_halfway_is_finished_by_the_sweep(world, monkeypatch, stuck):
     from app.tasks.maintenance import reconcile_stale_pool_assets
 
+    # The sweep orders a preview for every Visual without one, also what the verify CLI left.
+    monkeypatch.setattr(Task, "apply_async", lambda *_args, **_options: None)
     op = world.submit()
     world.drain()
     op = _assert_ready(world, op)
