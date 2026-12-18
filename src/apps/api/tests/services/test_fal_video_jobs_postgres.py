@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -28,7 +28,7 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
-from sqlalchemy import event, select, text
+from sqlalchemy import event, func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -70,6 +70,7 @@ from app.services.generated_media import (
 )
 from app.services.generated_media_consent import GENERATED_MEDIA_CONSENT_VERSION
 from app.services.generated_scenes import scenes_started_today
+from app.services.job_storage_paths import project_media_reference_lock_key
 from app.services.visual_pool_capacity import VisualsFull
 from tests.fixtures.fake_fal import FAKE_FAL_KEY, FakeFal, fake_clip, truncated_clip
 
@@ -980,6 +981,23 @@ def test_removed_is_free_after_we_stopped_asking(world, monkeypatch, ended_by):
     assert world.ledger() == [("released", None)]
 
 
+@pytest.mark.parametrize("answer", [202, 400, 404, 503, "lost"])
+def test_the_last_answer_settles_what_waited_for_it(world, monkeypatch, answer):
+    """The lease ran out, and a poll ended the job before fal's answer was written."""
+    monkeypatch.setattr(jobs, "CANCEL_LEASE", timedelta(0))
+    op = world.submit()
+
+    def a_poll_ends_the_job():
+        world.fake.status_code = 404
+        assert world.poll(op) == "cancelled"
+        assert world.ledger() == [("unknown", None)]
+
+    world.fake.on_answer["cancel"] = a_poll_ends_the_job
+    with patch.object(world.fake, "cancel_answers", [answer]), suppress(jobs.VideoJobRefused):
+        world.cancel(op)
+    assert (world.op(op.id).state, world.ledger()) == ("cancelled", [("settled", 0.42)])
+
+
 def test_a_missing_answer_does_not_hold_what_fal_says_is_free(world):
     world.fake.fail_with = "runner_server_error"
     op = world.submit()
@@ -1174,6 +1192,18 @@ def test_storing_a_clip_never_deadlocks_with_another_request(world, route, answe
     with _route_that_stops_halfway(world, route, lambda: time.sleep(1.5)) as answers:
         assert jobs.admit_video_job(op.id) == stored
     assert answers == [answer]
+
+
+def test_a_clip_that_cannot_get_its_locks_is_tried_again(world, monkeypatch):
+    monkeypatch.setattr(jobs, "_LOCK_WAIT_S", 0.3)
+    op = world.submit()
+    world.drain(polls_only=True)
+    media_lock = project_media_reference_lock_key(world.user_id)
+    with sync_engine.connect() as another_request:
+        another_request.execute(select(func.pg_advisory_xact_lock(media_lock)))
+        assert jobs.admit_video_job(op.id) == "storage_failed"
+    assert world.objects == {}
+    assert jobs.admit_video_job(op.id) == "ready"
 
 
 def _expired_result(world):

@@ -456,6 +456,8 @@ def _write_cancel_answer(
     if operation is not None:
         _note_cancel(operation, ask, {"answer": answer})
     if answer != "removed":
+        if operation is not None and not _awaits_fal(operation) and not _answer_missing(operation):
+            _book(db, operation_id, operation.actual_usd, request_id=request_id)
         return
     booked = _book(db, operation_id, None, request_id=request_id)  # a settled charge stays
     if operation is None:
