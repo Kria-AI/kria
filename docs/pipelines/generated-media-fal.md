@@ -21,13 +21,93 @@ and every creator is asked again.
 - A paid submit is never retried here. `FalTransportError.request_may_have_been_accepted` is true
   when the outcome is unknown, so the caller must look the request up before submitting again.
 
-## Open for KRI-1818 (account erasure)
+## Video jobs (KRI-1818)
 
-Nothing records fal request ids yet, so the erasure sweep cannot call fal.
-KRI-1818 must store `request_id` on every generated-media operation and call
-`delete_fal_request_payloads(request_id)` from the account erasure sweep (best effort; fal
-answers 400 while a request runs, so retry later). The delete removes payloads and output files,
-not uploaded input files. Input uploads expire only by the lifecycle header set at upload time.
+Service: `app/services/fal_video_jobs.py`. Tasks: `app/tasks/fal_video_jobs.py`. Media checks and the
+phone copy: `app/pipeline/generated_clip.py`. Admin view: `GET /admin/generated-media/{id}` (no
+media links). No creator route starts a job yet; the next PR of the program adds it.
+
+**One take, one charge.** The caller passes a `take_key`, unique per creator, and the
+`approved_digest` the creator saw in the quote. The same `take_key` always returns the same row and
+never submits twice. A `failed` or `unknown` take is final: trying again is a new approval with a
+new `take_key`. Nothing retries a paid submit, and fal is told not to re-run it
+(`X-Fal-No-Retry: 1`).
+
+**States.** `pending` → `submitting` (ledger reserved, about to call fal) → `queued` (fal's request
+id stored) → `provider_complete` (fal's bytes and the charge are ours) → `ready`. Ends: `failed`,
+`cancelled`, `unknown`. `TRANSITIONS` lists every legal move and `transition()` makes it; the one
+exception is `cleanup_expired_generated_media`, which fails takes whose kept bytes are a day old. A
+charge is written in the transaction that moves the row, so the ledger and the row never disagree.
+
+**Workers.** Polls run on `light`, 4 s apart and then 20 s, and the last one downloads fal's file:
+it expires after `FAL_OUTPUT_EXPIRY_SECONDS` whether or not a render worker is free. Checking,
+encoding and storing the kept bytes is the render worker's job, at most three times before it waits
+for the creator's retry. `reconcile_video_jobs` picks up every row a dead worker or lost message left
+behind.
+
+**What is stored.** fal's file unchanged (`original_path`) and a 1080x1920, 30 fps, silent H.264 copy
+for the phone (`output_path`).
+
+**Price.** `USD_PER_SECOND` holds $0.14 per output second at 720p for
+`alibaba/happy-wan/prime/text-to-video`, read from fal's public model page on 2026-12-18
+(`fal-list-2026-12-18.v1`). A new price is a new version next to the old one, because stored rows
+settle at the version they were approved at. A request the table cannot price is refused. The charge
+is the returned duration times the price, and the full estimate whenever fal's answer is unclear.
+
+**Budgets.** `AI_FAL_MONTHLY_BUDGET_USD` and `AI_FAL_VIDEO_BUDGET_USD` (both 100) and
+`AI_FAL_MAX_REQUEST_USD` (1). There is no per-creator count. The environment-wide
+`AI_PRODUCTION_MONTHLY_BUDGET_USD` still applies to fal spend on top of these.
+
+**Erasure.** A database trigger (migration 0144) copies the fal request id of every deleted video
+operation to `fal_request_deletions`, whether a post, a persona or the account was deleted.
+`tasks.reconcile_generated_media` (every 5 minutes) calls `delete_fal_request_payloads` until fal
+answers deleted or not found. That removes payloads and output files, not uploaded input files, which
+expire only by the lifecycle header set at upload time. Deleting the Visual deletes both stored files.
 
 Partner API models (Happy Wan, ElevenLabs Music) are hosted by the partner. fal's controls cover
 fal's copy only, so the notice must say the partner receives the prompt and any input media.
+
+### Verify
+
+```bash
+cd src/apps/api
+DATABASE_URL=postgresql://localhost/<name>_test \
+  .venv/bin/python -m app.cli.verify_cutaways --out /tmp/cutaways --scenario all
+```
+
+The database must be a migrated scratch one whose name ends in `_test`, and one run holds it at a
+time. fal and OpenAI are faked and a connection that leaves the machine raises. Each scenario writes
+`<slug>.json` and `<slug>.png`, and `report.json` sums them up. `--scenario boot-ready --live-fal` is
+the only paid run: it needs a real `FAL_KEY` in the environment and a database named like
+`nova_live_test`, and is never part of `all`. Keep that database: it is what remembers the take was
+paid.
+
+## Video jobs: failure modes (KRI-1818)
+
+Written before the code. Each mode names what must happen. `tests/services/test_fal_video_jobs_postgres.py`
+covers every row against real Postgres and a fake fal server, and every case asserts at most one
+provider submit per `take_key`.
+
+| # | Failure | Required outcome |
+| --- | --- | --- |
+| 1 | Double tap: two submits with one `take_key`, one after the other or at the same time | One row and one fal submit. The second call returns the first row. The same `take_key` with a different approved request is refused (`take_conflict`) and submits nothing. |
+| 2 | Worker crash after submit, before the first poll | The row is `queued` with its request id. Reconcile dispatches a poll for that request id and the row reaches `ready`. No second submit. |
+| 3 | Crash between reserve and submit | A stale `pending` row never reached fal: `failed` (`submit_abandoned`), reservation released. A stale `submitting` row may have: `unknown`, reservation `unknown`, never resubmitted. |
+| 4 | Lost submit response: timeout after send, 5xx, or a 2xx with an unreadable body or a foreign URL | `unknown`, reservation `unknown` (the estimate stays counted). No resend. Another tap with the same `take_key` returns the `unknown` row. |
+| 5 | fal refuses the submit (4xx, or the connection failed before sending) | `failed` (`provider_rejected`), reservation released. |
+| 6 | Cancellation | `queued` and fal answers `removed`: `cancelled`, reservation released. The cancel is written down before fal is asked, and polls wait for the answer, so a job fal removed is never charged. fal answers `stop_requested`, `already_completed` or `not_found`: the row stays `queued`, the poll finishes it, a result is kept as this take and charged once. A job that then ends without a result after `stop_requested`, or after a cancel whose answer was lost, is `cancelled` and settles at the estimate, because fal does not say a stopped job is free. Cancel in any other state is refused with no fal call. |
+| 7 | Stale success | A duplicate or late poll or admission for a row that is already `ready`, `failed` or `cancelled` changes nothing: no second download, Visuals row or settlement. A result is written only to the row that holds its request id, so a late take never replaces another take. |
+| 8 | Budget exhaustion | Refused before provider contact. The row is `failed` (`budget_unavailable`) and the ledger names a `provider:fal` scope. |
+| 9 | Unpriced request | A model and resolution missing from the price table, a missing or non-integer duration, audio not `false`, or an unknown parameter: refused (`unpriced`) before any row, reservation or provider contact. An estimate above `AI_FAL_MAX_REQUEST_USD` is refused (`over_request_ceiling`). The ledger refuses a fal estimate of zero or less. |
+| 10 | Expired provider link | The result (404, 410) or its file (403, 404, 410) is gone: `failed` (`result_expired`), nothing stored, the reservation settles at the provider charge, or at the estimate when fal never said it. Any other error (a bad key, a rate limit, an outage) says nothing about the job and is asked again. |
+| 11 | Cross-account read | Another creator's operation id answers 404 with no media link. The admin view returns no media links. |
+| 12 | Malformed or oversized media | Truncated, not an MP4, size different from fal's `file_size`, larger than the cap (checked before and after download), not H.264 or HEVC 4:2:0, or not decodable from start to end without an error: `failed` (`malformed_output`), nothing stored, the reservation settles at the provider charge. |
+| 13 | Consent missing, or its version bumped between submit and fetch | At submit: refused before any row, reservation or fal call. After submit: `failed` (`consent_required`). No further fal call with the creator's identity. The fal payload deletion is queued. The charge settles at the estimate. |
+| 14 | fal reports the job failed | `failed` (`provider_failed`). fal does not charge for server errors, so those error types release the reservation. Any other error may have used GPU time and may be billed, so it settles at the estimate: an unknown charge is never zero. |
+| 15 | Storage fails after the download, or Visuals are full | `provider_complete` keeps fal's bytes. A retry stores from those bytes without a fal call, three times by itself and then when the creator asks. A full Visuals pool is `visuals_full` and waits for the creator. The bytes are kept for 24 hours from their arrival or the last retry; then the take is `failed` (`result_expired`). |
+| 16 | A crash or database error between the charge and the row | Neither is written, and the next poll writes both. Two polls at once book one charge and keep one result. A database error after fal accepted the submit is retried, because only that process knows the request id. |
+| 17 | Account, persona or post deletion | Every stored fal request id is queued for payload deletion as its row is deleted. The sweep retries (fal answers 400 while a job runs) until fal answers deleted or not found. If the row is deleted while a submit is in flight, the returned request id goes straight to the same queue. |
+| 18 | Poll attempts run out while fal still works | `unknown` with the request id kept. Reconcile keeps polling. fal no longer knows the request id: `failed` (`provider_request_missing`), settled at the estimate. |
+| 19 | `FAL_FAKE_TRANSPORT` with a key that is not the fake sentinel | Settings refuse to load, so the process does not start. |
+| 20 | A test reaches the network | The whole suite runs with a fake key. These tests replay fal over `httpx.MockTransport`, and a real HTTP call raises. |
+| 21 | fal re-runs the job by itself | By default fal re-queues a job up to 10 times after a runner error. Every submit sends `X-Fal-No-Retry: 1`, so one approval runs at most once. |
