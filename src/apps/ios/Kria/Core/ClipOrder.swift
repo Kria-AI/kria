@@ -52,6 +52,9 @@ struct ClipOrderCard: Equatable, Sendable {
         /// Anything but `image` plays as a video.
         let isPhoto: Bool
         let group: String?
+        /// The story part this clip belongs to ("Christmas market"), when the server named one. Nil on a trip with
+        /// one part, on a card from before parts, and on every clip a part did not name.
+        let part: String?
         let source: Source
         let moved: Bool
         var id: String { mediaID }
@@ -89,6 +92,7 @@ struct ClipOrderCard: Equatable, Sendable {
             return (index, Item(
                 mediaID: mediaID, position: position, label: object["label"]?.stringValue,
                 isPhoto: object["kind"]?.stringValue == "image", group: object["group"]?.stringValue,
+                part: object["part"]?.stringValue.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 },
                 source: Source(wire: object["source"]?.stringValue), moved: object["moved"]?.booleanValue ?? false))
         }
         guard !parsed.isEmpty else { return nil }
@@ -103,6 +107,21 @@ struct ClipOrderCard: Equatable, Sendable {
     }
 
     func item(_ mediaID: String) -> Item? { items.first { $0.mediaID == mediaID } }
+}
+
+/// Where a new story part starts in the order the creator sees. Parts follow the clip, never the slot, so after a
+/// drag a part name is drawn where two neighbours now belong to different parts. Order and identity are untouched.
+enum ClipOrderParts {
+    /// One entry per id of `order`: the part name that starts there, else nil. All nil unless two different parts
+    /// are present (the server names parts only from two up, and one name over the whole order says nothing).
+    static func headings(order: [String], card: ClipOrderCard) -> [String?] {
+        let parts = order.map { card.item($0)?.part }
+        guard Set(parts.compactMap { $0 }).count >= 2 else { return order.map { _ in nil } }
+        return parts.enumerated().map { index, part in
+            guard let part, index == 0 || parts[index - 1] != part else { return nil }
+            return part
+        }
+    }
 }
 
 /// What a clip is called on screen. The server sends a label that is already safe to show; the phone never
@@ -323,10 +342,16 @@ struct ClipOrderSheetSeed: Identifiable, Equatable {
 struct ClipOrderPreviewSeed: Identifiable {
     let id = UUID()
     let item: ClipOrderCard.Item
-    let media: CreationAttachedMedia
     let number: Int
     let total: Int
     let was: Int?
+
+    /// The clip's picture from the media the chat holds right now (read when the preview draws, so a picture that
+    /// arrives or is re-signed after the tap still shows); a clip with none reads as a placeholder of its kind.
+    func media(in available: [CreationAttachedMedia]) -> CreationAttachedMedia {
+        available.first { $0.id == item.mediaID }
+            ?? CreationAttachedMedia(id: item.mediaID, filename: "", kind: item.isPhoto ? "image" : "video", previewURL: nil)
+    }
 }
 
 /// Owns the optimistic order and the one-turn-at-a-time send for the strip and its sheet. Lives on the workspace

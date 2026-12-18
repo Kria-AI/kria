@@ -428,13 +428,20 @@ struct ClipThumbnailView: View {
     let projectID: UUID?
     /// What the placeholder calls the media; nil reads "Clip N". Photos are named by the server (KRI-693).
     let name: String?
+    /// Decode size of the remote picture. Small tiles take `.thumb`; the large preview keeps `.poster`.
+    var variant: SlidePostImageCache.Variant = .poster
+    /// Called once when the signed URL would not load (it may have ended), so the owner can fetch a fresh one.
+    var onImageFailed: ((String) -> Void)?
     @State private var image: UIImage?
 
-    init(media: CreationAttachedMedia, position: Int, projectID: UUID?, name: String? = nil) {
+    init(media: CreationAttachedMedia, position: Int, projectID: UUID?, name: String? = nil,
+         variant: SlidePostImageCache.Variant = .poster, onImageFailed: ((String) -> Void)? = nil) {
         self.media = media
         self.position = position
         self.projectID = projectID
         self.name = name
+        self.variant = variant
+        self.onImageFailed = onImageFailed
         _image = State(initialValue: UIImage(contentsOfFile: CreationMediaPreview.url(mediaID: media.id).path))
     }
 
@@ -444,8 +451,14 @@ struct ClipThumbnailView: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if let url = media.previewURL, let key = media.thumbnailCacheKey {
-                CachedPosterImage(url: url, key: key) { phase in
-                    if let loaded = phase.image { loaded.resizable().scaledToFill() } else { placeholder }
+                CachedPosterImage(url: url, key: key, variant: variant) { phase in
+                    if let loaded = phase.image {
+                        loaded.resizable().scaledToFill()
+                    } else {
+                        placeholder.onChange(of: phase.error != nil, initial: true) { _, failed in
+                            if failed { onImageFailed?(media.id) }
+                        }
+                    }
                 }
             } else {
                 placeholder

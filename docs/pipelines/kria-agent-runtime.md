@@ -1534,6 +1534,13 @@ render carries none; the newest card in the thread is what the creator last saw)
   story order: after a render the order the plan laid out, before one the story sequencer's
   (`KRIA_STORY_SEQUENCER_ENABLED`; the card then also has `story: true`). `spoken_roles` is not
   produced (no such ledger actor).
+- `kind` / `part` on the iPhone (KRI-1852): a photo is `kind: "image"` with an `asset-<uuid>` id, a plan item
+  Visual and not chat media, and the card carries no picture URL (events keep signed URLs). The phone reads
+  the plan item's Visuals once per set of `asset-` ids (`ClipPoolPreviews`, shared with the clip picker) and
+  draws the smallest rendition (`preview_url`, then `display_url`); a failed read says so with a retry, and
+  signed URLs are read again before the hour ends. `part` is drawn as a name above the clips of each part
+  (strip) and above the row that starts it (sheet), only when two parts exist, and follows the clip when the
+  creator drags. `group` is not drawn: it equals the clip's own words when the creator gave any.
 - `moved`: moved since the previous card in the thread (the minimal set: moving one clip past three marks
   that clip). The first card has none.
 - `shown`: the strip is in the chat. True only with 2+ clips and at least one position whose source is not a

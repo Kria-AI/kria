@@ -370,6 +370,22 @@
         }
       }
     },
+    "Some previews didn’t load." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Einige Vorschauen wurden nicht geladen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bazı önizlemeler yüklenemedi."
+          }
+        }
+      }
+    },
     "Start time" : {
       "localizations" : {
         "de" : {
@@ -12527,6 +12543,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Klip %lld, önizlemeyi aç"
+          }
+        }
+      }
+    },
+    "Clip %lld, photo, open preview" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Clip %lld, Foto, Vorschau öffnen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Klip %lld, fotoğraf, önizlemeyi aç"
           }
         }
       }

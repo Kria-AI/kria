@@ -211,7 +211,7 @@ struct ChatMessageRow: View {
     var objectMarkMode: ObjectMarkCardMode? = nil
     /// KRI-723: how to present `message.momentOrderQuestion`. nil (old server, not the open ask) = text only.
     var momentOrder: AskCardState<String, (MomentOrderAnswer) -> Void>? = nil
-    /// KRI-1591: the clip-order strip under this message (it reads `songOrderMedia` for thumbnails). nil = nothing.
+    /// KRI-1591: the clip-order strip under this message (it carries its own thumbnails). nil = nothing.
     var clipOrder: ClipOrderStripInput? = nil
     /// Tappable answers for a plain `assistant_response` question. nil = not the newest unanswered question
     /// (or no options): no chips are drawn, so history never keeps stale tappable answers.
@@ -293,7 +293,7 @@ struct ChatMessageRow: View {
                     // every child, which read each option chip as the question.
                     .accessibilityLabel(String(localized: "Kria: \(shownContent)"))
                 if let clipOrder {
-                    ClipOrderStripCard(clipOrder, media: songOrderMedia, projectID: projectID)
+                    ClipOrderStripCard(clipOrder, projectID: projectID)
                 }
                 if !message.options.isEmpty, let onSelectOption {
                     QuestionOptionsRow(
