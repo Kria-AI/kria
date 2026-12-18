@@ -41,6 +41,6 @@ Try a spoken list, a number and a long pause. Check that the words appear in ord
 
 ## Event recaps
 
-Ask for on-screen copy about an identifiable public event. Include enough information to distinguish the event, such as the participants, location and month, and specify the fan perspective if it matters. Check the research preview before approval. A single edited upload can supply multiple timed observations. Crowd reactions can carry context without being evidence of the precise play. A request for literal text or a transcript alone should not trigger search.
+Ask for on-screen copy about an identifiable public event. Name the participants or the competition, and say when in your own words ("last week", "geçen hafta"), or let the footage's capture date say it. Kria reads those against today, so it never asks for the exact date; it asks only when the search finds no such event. Specify the fan perspective if it matters. Check the research preview before approval. A single edited upload can supply multiple timed observations. Crowd reactions can carry context without being evidence of the precise play. A request for literal text or a transcript alone should not trigger search.
 
 Use the informative text design gates for the running guide. Compare the opening, busiest shot and final line during replay. Confirm the result is scoped to its competition and that no creator-authored title or timing has been replaced.
