@@ -1053,23 +1053,25 @@ def test_flag_off_the_brief_sections_are_the_bytes_they_were_before_the_opening(
     # KRI-1651: removing the new six-line photo-duration paragraph from both shared brief
     # sections reproduces all six previous digests, including the rendered extractor prompts.
     # Removing the public event guidance also recovers all six pre-event digests.
+    # KRI-1855: restoring the old public event paragraph ("If the specific event is unclear, ask
+    # which one") recovers all six previous digests.
     assert brief_prompt_section() is _BRIEF_PROMPT_SECTION
     assert digest(brief_prompt_section()) == (
-        "86751cb4c3378a0c69c5a34af9a8f64311ced2bd2926c3f94bf986eeb0973a7d"
+        "2c8d654887cde35833ce756129678ee74876ba2d1f1a086fefa420558b7f8750"
     )
     assert digest(brief_prompt_section(True)) == (
-        "8e53b33c97b440264fd80cb8592bed67da70f518fb3d54dc13bd330e35a76861"
+        "93a10d3ed4a0620c785e47e928a3949bcd6a1ed3f3257dff08838ab607433e21"
     )
     assert digest(without_visuals_paragraph(_narrow_brief_section(False))) == (
-        "0b3218d3889d2ef89dd343feff2aa2d15bf9eb44ab34aab5d9e83b8569618929"
+        "4ffa79d083bab1459f3d0b935410288e922a6c5bcbd5f352c4c60b726919db0b"
     )
     assert digest(without_visuals_paragraph(_narrow_brief_section(True))) == (
-        "c4a3e59b5191bca2bae28a22878e0037a76b0bda31b6c9e6aea9923c02610ac1"
+        "25dddbcfcb5641da1a2b838a1b0f87d914528734b3e3e999c50a8634e02b8020"
     )
     # and the whole extractor prompt, byte for byte (captured from that same tree)
     for insert_open, expected in (
-        (False, "5daef090cd30030cee54b9360cc91f820187accc5c0acd31cf0091f514ab31f8"),
-        (True, "189be404a821c5302ef49610fb513d15674530c5a4af19e325010aa2228180f4"),
+        (False, "a08eb65e80962ba52f40008db69850183a35a11ee7f6eb415a6fc5f16caeb167"),
+        (True, "816eaa091f914c7fcc4316cf477e593186c8b882a3eb109101a9b1b0a592ce2c"),
     ):
         rendered = BriefExtractorAgent(None).render_prompt(
             BriefExtractionInput(

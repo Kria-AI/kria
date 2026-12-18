@@ -1267,8 +1267,8 @@ approval. The topic goes ONLY inside `research`; a bare `topic` fact means nothi
 and leaves the ask unresearched.
 A request to tell what happened at an identifiable public event in on-screen text also
 needs that typed research, even without the word "research". Quote the exact request for the
-story. Put in `topic` the public participants, competition and venue that the creator,
-legible signage or the footage's `place` name, and the creator's time words exactly as said
+story. Put in `topic` the public participants, competition and venue named by the creator,
+legible signage or the footage's `place`, and the creator's time words exactly as said
 ("last week", "geçen hafta", "on Saturday") or a date they gave; never write a date they did
 not give. The server reads those time words against TODAY and the footage's `capture_time`,
 its search finds the event before approval, and when it finds none the server asks the
