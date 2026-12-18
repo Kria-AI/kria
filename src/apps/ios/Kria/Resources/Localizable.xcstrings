@@ -15862,6 +15862,22 @@
         }
       }
     },
+    "Describe your video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beschreibe dein Video"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Videonuzu tarif edin"
+          }
+        }
+      }
+    },
     "Deselect" : {
       "localizations" : {
         "de" : {
@@ -25819,6 +25835,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Diğer oluşturma seçenekleri"
+          }
+        }
+      }
+    },
+    "More ideas" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weitere Ideen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Başka fikirler"
           }
         }
       }

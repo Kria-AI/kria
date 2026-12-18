@@ -41,6 +41,9 @@ struct BrandPreviewHost: View {
                 .frame(width: 174)
                 .padding(20)
             case "projects": ProjectsDrawer(close: {}, openGallery: {})
+            case "reply": ChatTasteScreen(kind: .reply)
+            case "answered": ChatTasteScreen(kind: .answered)
+            case "composer": ChatTasteScreen(kind: .composer)
             case "editor": NativeEditorView(project: PreviewFixtures.editorProject, initialDraft: PreviewFixtures.editorDraft, initialPlaybackURL: Bundle.main.url(forResource: "montage", withExtension: "mp4"), onBack: {})
             case let value where value.hasPrefix("generate-"): GenerateImagePreviewHost(state: value)
             default:
@@ -61,7 +64,9 @@ struct BrandPreviewHost: View {
                             }
                         }.padding(20).frame(maxWidth: 620, alignment: .leading).frame(maxWidth: .infinity)
                     }
-                    ChatComposer(text: $text, isSending: false, canAttach: state != "format", isFocused: $composerFocused, attach: {}, send: {})
+                    ChatComposer(text: $text, isSending: false, canAttach: state != "format",
+                                 placeholder: state == "format" ? String(localized: "Describe your video") : String(localized: "Add instructions (optional)"),
+                                 isFocused: $composerFocused, attach: {}, send: {})
                 }
             }
         }
@@ -74,6 +79,114 @@ struct BrandPreviewHost: View {
         if ProcessInfo.processInfo.environment["UI_TEST_DYNAMIC_TYPE_SIZE"] == "accessibility5" { return .accessibility5 }
         if ProcessInfo.processInfo.environment["KRIA_BRAND_LARGE_TEXT"] == "1" { return .accessibility3 }
         return .large
+    }
+}
+
+/// The three chat screens in the taste proposal, built from the real components.
+private struct ChatTasteScreen: View {
+    enum Kind { case reply, answered, composer }
+    let kind: Kind
+
+    private var project: ProjectSummary {
+        kind == .composer ? PreviewFixtures.projects[0] : PreviewFixtures.projects[1]
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if kind != .composer {
+                WorkspaceHeader(project: project, showsEditorSwitch: false, openProjects: {}, openEditor: {}, openAccount: {})
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    switch kind {
+                    case .reply: reply
+                    case .answered: answered
+                    case .composer: composers
+                    }
+                }
+                .padding(.horizontal, kind == .composer ? 0 : 16)
+                .padding(.vertical, 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if kind == .reply {
+                TasteComposer(placeholder: String(localized: "Add instructions (optional)"))
+            } else if kind == .answered {
+                TasteComposer(placeholder: String(localized: "Add instructions (optional)"))
+            }
+        }
+        .background(KriaColor.paper)
+    }
+
+    private var reply: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            ChatMessageRow(message: ChatTranscriptMessage(id: "you", role: .user, content: "Let's make a montage"))
+            FootageStage(format: .montage, mediaCount: 3, maximumClipCount: 10, uploads: [], progress: UploadProgressStore(), addFootage: {})
+            VStack(spacing: 8) {
+                clip("ferry.mov")
+                clip("galata.mov")
+                clip("tram.mov")
+            }
+            SuggestionChipRow(chips: [
+                SuggestionChip(id: "cut", kind: "default_edit", label: "Let Kria cut the first version", message: "Cut the first version", rank: 1, isDefaultEdit: true),
+                SuggestionChip(id: "hook", kind: "idea", label: "Add a hook to the opening", message: "Add a hook", rank: 2, why: "The first shot is a quiet one"),
+                SuggestionChip(id: "captions", kind: "idea", label: "Add captions", message: "Add captions", rank: 3),
+                SuggestionChip(id: "sfx", kind: "idea", label: "Add sound effects", message: "Add sound effects", rank: 4),
+            ], send: { _ in })
+        }
+    }
+
+    private var answered: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            ChatMessageRow(message: ChatTranscriptMessage(id: "you", role: .user, content: "Suggest an edit."))
+            ChatMessageRow(message: ChatTranscriptMessage(id: "ask", role: .assistant, content: "Which do you prefer?"))
+            HStack {
+                Spacer(minLength: 64)
+                KriaYouChose(text: "Keep it strictly chronological")
+            }
+            ChatMessageRow(message: ChatTranscriptMessage(id: "got", role: .assistant, content: "Got it. I'll keep every clip in the order you filmed it."))
+        }
+    }
+
+    private var composers: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            composerRow("Empty new chat", TasteComposer(placeholder: String(localized: "Describe your video"), canAttach: false))
+            composerRow("Empty", TasteComposer())
+            composerRow("Ready to send", TasteComposer(text: "Make the opening faster"))
+            composerRow("Multi-line", TasteComposer(text: "Make the opening faster, cut the tram clip in half and put the captions low in white"))
+            composerRow("Sending", TasteComposer(text: "Make the opening faster", isSending: true))
+            composerRow("Answering a question", TasteComposer(text: "", placeholder: String(localized: "Type your answer"), answering: "question"))
+        }
+    }
+
+    private func composerRow(_ title: String, _ composer: TasteComposer) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: title).kriaType(.caption).foregroundStyle(KriaColor.mutedInk).padding(.horizontal, 16)
+            composer
+        }
+    }
+
+    private func clip(_ name: String) -> some View {
+        KriaMediaRow(name: name, status: .ready("Video · Ready"), trailing: .check, onFill: true) {
+            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(KriaColor.selectionSoft)
+        }
+    }
+}
+
+private struct TasteComposer: View {
+    var text = ""
+    var isSending = false
+    var placeholder = String(localized: "Add instructions (optional)")
+    var answering: String? = nil
+    var canAttach = true
+    @FocusState private var focused: Bool
+    @State private var draft = ""
+
+    var body: some View {
+        ChatComposer(
+            text: $draft, isSending: isSending, canAttach: canAttach, placeholder: placeholder,
+            answering: answering, isFocused: $focused, attach: {}, send: {}
+        )
+        .onAppear { draft = text }
     }
 }
 #endif

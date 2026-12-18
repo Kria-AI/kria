@@ -14,16 +14,17 @@ struct KriaAnswerChip: View {
     var caption: String?
     var state: KriaAnswerState = .idle
     var typeMyOwn = false
-    /// KRI-1273: an AI suggestion (glass with a turning light) instead of the gray answer chip.
+    /// A resting suggestion: white, a hairline, no spinning edge. The one primary is a Butter button, not this chip.
     var isSuggestion = false
     var isLead = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) { content }
-            .buttonStyle(KriaAnswerChipStyle(state: state, isSuggestion: isSuggestion, isLead: isLead))
+            .buttonStyle(KriaAnswerChipStyle(state: state, isSuggestion: isSuggestion))
             .disabled(state == .sending)
             .accessibilityLabel(accessibilityTitle)
+            .accessibilityValue(isLead ? String(localized: "Recommended") : "")
             .accessibilityAddTraits(state == .selected ? .isSelected : [])
     }
 
@@ -65,24 +66,30 @@ struct KriaAnswerChip: View {
 private struct KriaAnswerChipStyle: ButtonStyle {
     let state: KriaAnswerState
     let isSuggestion: Bool
-    let isLead: Bool
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
+        let reduced = KriaMotion.isReduced(reduceMotion)
         configuration.label
-            .padding(.horizontal, 18).padding(.vertical, 8)
+            .padding(.horizontal, isSuggestion ? 16 : 18).padding(.vertical, 8)
             .frame(minHeight: 44)
             .background { background(pressed: configuration.isPressed) }
             .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .opacity(isEnabled || state == .sending ? 1 : 0.4)
+            .scaleEffect(configuration.isPressed && !reduced ? 0.97 : 1)
+            .animation(reduced ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 
     @ViewBuilder private func background(pressed: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        if isSuggestion, state != .selected {
-            KriaAIChipBackground(isLead: isLead, pressed: pressed)
+        if state == .selected {
+            shape.fill(KriaColor.ink)
+        } else if isSuggestion {
+            shape.fill(pressed ? KriaColor.fillPressed : KriaColor.paper)
+                .overlay(shape.stroke(KriaColor.ink.opacity(0.12), lineWidth: 1))
         } else {
-            shape.fill(state == .selected ? KriaColor.ink : (pressed ? KriaColor.fillPressed : KriaColor.fill))
+            shape.fill(pressed ? KriaColor.fillPressed : KriaColor.fill)
         }
     }
 }
@@ -375,8 +382,8 @@ struct KriaAnsweredReceipt: View {
     }
 }
 
-/// What the creator chose (Paper S2.08): a small "You chose" caption over a right-aligned ink capsule. A card whose
-/// answer is not a choice (what was kept) names its own caption.
+/// What the creator chose: a small "You chose" caption over the same neutral bubble as a creator turn.
+/// A card whose answer is not a choice (what was kept) names its own caption.
 struct KriaYouChose: View {
     let text: String
     var caption: String?
@@ -384,11 +391,11 @@ struct KriaYouChose: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
             Text(caption ?? String(localized: "You chose")).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
-            Text(text).kriaType(.button).foregroundStyle(KriaColor.paper)
+            Text(text).kriaType(.body).foregroundStyle(KriaColor.ink)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 18).padding(.vertical, 12)
-                .background(KriaColor.ink, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .ignore)

@@ -16,11 +16,15 @@ struct KriaWordmark: View {
 struct KriaIcon: View {
     enum Kind { case menu, pencil, more, close, plus, gallery, settings, move, resize }
     let kind: Kind
-    init(_ kind: Kind) { self.kind = kind }
+    var color: Color = KriaColor.ink
+    init(_ kind: Kind, color: Color = KriaColor.ink) {
+        self.kind = kind
+        self.color = color
+    }
     var body: some View {
         Group {
             if kind == .settings {
-                Image(systemName: "gearshape").font(.system(size: 21, weight: .regular))
+                Image(systemName: "gearshape").font(.system(size: 21, weight: .regular)).foregroundStyle(color)
             } else {
                 Canvas { context, size in
                     context.scaleBy(x: size.width / 24, y: size.height / 24)
@@ -48,7 +52,7 @@ struct KriaIcon: View {
                         line(5, 5, 19, 19); line(12, 19, 19, 19); line(19, 19, 19, 12)
                     case .settings: break
                     }
-                    context.stroke(path, with: .color(KriaColor.ink), style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
+                    context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
                 }
             }
         }.frame(width: 22, height: 22).accessibilityHidden(true)
