@@ -346,7 +346,9 @@ BATCH_SIZE = 500
 # Rows whose transaction stamped updated_at before our read but committed after it are read on
 # the next run: the cursor steps back this far once caught up. The unique key absorbs re-reads.
 OVERLAP = timedelta(minutes=5)
-RETENTION_DAYS = 180
+# Kept 30 days, like the other purged records (U2, decided by Emir 2026-12-19): a failure older
+# than that is forgotten even if it was never fixed.
+RETENTION_DAYS = 30
 RETENTION_BATCH = 5000
 STALL_SCAN_LIMIT = 200
 _ZERO = uuid.UUID(int=0)
@@ -716,7 +718,8 @@ DEFINITIONS: dict[str, str] = {
         "error) are not here, and a quiet account or a delivered video is never taken as proof "
         "of a broken screen. A row keeps its last 20 retried failures. Editor reply codes from "
         "model labels are grouped by family (editor_target_*, editor_*). Incidents are kept "
-        "180 days; an erased account takes its incidents with it."
+        "30 days, so a failure older than that is forgotten even if it was never fixed; an "
+        "erased account takes its incidents with it."
     ),
 }
 
