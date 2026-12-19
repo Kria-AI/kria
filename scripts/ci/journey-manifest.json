@@ -4723,6 +4723,7 @@
         "KriaTests/SceneSetTests/testThePromptFieldStopsAtTheServersLimit",
         "KriaTests/SceneSetTests/testOnlyARealEditSendsAPromptAndEditingAnIdeaPicksIt",
         "KriaTests/SceneSetTests/testThePromptLimitCountsCodePointsLikeTheServerAndNeverSplitsACharacter",
+        "KriaTests/SceneSetTests/testThePromptCountShowsFrom400CodePointsAndReads500AtTheLimit",
         "KriaTests/SceneSetTests/testOwnPromptsKeepTheirOrderAndAnUntickedOneIsNotSent",
         "KriaTests/SceneSetTests/testCancelLeavesTheDraftAsItWas",
         "KriaTests/SceneSetTests/testPicksAreSentInTheSetsOrder",
@@ -4745,6 +4746,8 @@
         "KriaUITests/SceneChatUITests/testRelaunchingMidMakingFinishesWithoutPayingTwice",
         "KriaUITests/SceneChatUITests/testNotNowMakesNothingAndTheOwnPromptStopsAtTheLimit",
         "KriaUITests/SceneChatUITests/testTurkishLongTitlesARightToLeftQuoteAndTheLargestTextKeepTheActionsOnTheCard",
+        "KriaUITests/SceneChatUITests/testAtTheLargestTextTheLineBeingTypedStaysVisible",
+        "KriaUITests/SceneChatUITests/testAtTheLargestTextThePromptReachesTheLimitWithoutJumping",
         "KriaUITests/SceneChatUITests/testWithoutTheCapabilityNoSceneCardIsDrawn"
       ],
       "paths": [
@@ -4782,6 +4785,7 @@
         "KriaTests/NativeEditorSessionTests/testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne",
         "KriaTests/NativeEditorSessionTests/testANewlyPlacedSceneCardPlaysFromHerVisuals",
         "KriaUITests/SceneChatUITests/testEditPromptMakesANewVersionInTheSameCardAndUndoBringsTheEarlierSceneBack",
+        "KriaUITests/SceneChatUITests/testAtTheLargestTextAMadeScenesPromptIsEditedInItsOwnSheet",
         "KriaUITests/SceneChatUITests/testTryAgainWhileAnotherChangeIsInFlightSaysSoAndThatChangeFinishesFirst",
         "KriaUITests/SceneChatUITests/testEditWordsShowsATurkishRefusalThenSavesWithOneLineRemoved",
         "KriaUITests/SceneChatUITests/testWordsAnOlderSceneCannotEditSayWhyAndTryAgainStillWorks",

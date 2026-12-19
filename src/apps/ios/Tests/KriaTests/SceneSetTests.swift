@@ -24,6 +24,9 @@ import XCTest
 /// - a prompt the field allows that the server refuses: the server counts code points, so an emoji counts two or more;
 /// - an undo racing a make or a retry into the same draft;
 /// - a make the server refuses for good (409, 404, 426) spinning forever with no word.
+/// - KRI-1812: the count under a prompt drifting between the chat's field and the largest-text sheet, which edit one
+///   prompt: shown below 400, missing at 400, counting characters where the server counts code points, or reading past
+///   500.
 @MainActor
 final class SceneSetTests: XCTestCase {
     private func row(_ id: String, _ state: String, own: Bool = false, retryable: Bool = false, title: String? = nil,
@@ -161,6 +164,13 @@ final class SceneSetTests: XCTestCase {
         draft.setText(String(repeating: "a", count: 520))
         XCTAssertEqual(draft.editor?.text.count, ScenePickDraft.maxPromptLength)
         XCTAssertEqual(ScenePickDraft.maxPromptLength, 500)
+    }
+
+    func testThePromptCountShowsFrom400CodePointsAndReads500AtTheLimit() {
+        XCTAssertNil(ScenePickDraft.promptCount(String(repeating: "a", count: 399)))
+        XCTAssertEqual(ScenePickDraft.promptCount(String(repeating: "a", count: 400)), "400/500")
+        XCTAssertEqual(ScenePickDraft.promptCount(String(repeating: "👍🏽", count: 200)), "400/500", "code points, as the server counts")
+        XCTAssertEqual(ScenePickDraft.promptCount(ScenePickDraft.capped(String(repeating: "a", count: 520))), "500/500")
     }
 
     func testOnlyARealEditSendsAPromptAndEditingAnIdeaPicksIt() throws {

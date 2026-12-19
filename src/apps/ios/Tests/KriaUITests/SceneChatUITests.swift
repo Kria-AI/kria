@@ -328,6 +328,8 @@ final class SceneChatUITests: XCTestCase {
         openIdeas(app)
         app.buttons["scene-describe-own"].tap()
         XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "scene-editor-card").exists, "at the default text size the prompt is edited in the card")
+        XCTAssertFalse(element(app, "scene-editor-sheet").exists, "with no sheet (KRI-1812)")
         field(app).typeText(String(repeating: "Goal. ", count: 87))
         let count = element(app, "scene-editor-count")
         XCTAssertTrue(count.waitForExistence(timeout: 5))
@@ -440,6 +442,64 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertTrue(own.isSelected, "a saved own prompt is picked")
         XCTAssertTrue(own.label.contains("Taraftar ayakta."), "the card shows the typed prompt: \(own.label)")
         shot(app, "kri1812-saved-largest")
+    }
+
+    private func waitUntilGone(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)],
+                       timeout: timeout) == .completed
+    }
+
+    func testAtTheLargestTextThePromptReachesTheLimitWithoutJumping() {
+        let app = launch(["KRIA_CHAT_SCENE_IDEAS": "long"], language: "tr", largestText: true)
+        openIdeas(app, language: "tr")
+        let idea = app.buttons["scene-idea-0"]
+        bringDown(idea, in: app)
+        settle(idea)
+        let before = idea.label
+        app.buttons["scene-idea-0-edit"].tap()
+        let sheet = element(app, "scene-editor-sheet")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "at the largest text the prompt opens in its own sheet")
+        XCTAssertFalse(element(app, "scene-editor-card").exists, "and not inside the chat")
+        let prompt = field(app)
+        startTyping(prompt, in: app)
+        XCTAssertFalse(element(app, "scene-editor-count").exists, "no count below 400 characters")
+        prompt.typeText(String(repeating: "Gol. ", count: 104))
+        let count = element(app, "scene-editor-count")
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertTrue(count.label.hasPrefix("500"), "the sheet stops at the server's limit, as the card does: \(count.label)")
+        XCTAssertEqual((prompt.value as? String)?.count, 500)
+        settle(prompt)
+        assertReadable(prompt, in: app, save: "scene-editor-save", "at 500 characters")
+        let strip = readableStrip(app, save: "scene-editor-save")
+        XCTAssertTrue(strip.contains(count.frame.minY) && strip.contains(count.frame.maxY),
+                      "the count stays on screen: \(count.frame), readable \(strip)")
+        XCTAssertTrue(app.buttons["scene-editor-cancel"].isHittable, "Cancel stays in reach with the keyboard up")
+        shot(app, "kri1812-limit-largest")
+        app.buttons["scene-editor-cancel"].tap()
+        XCTAssertTrue(waitUntilGone(sheet), "Cancel closes the sheet")
+        XCTAssertEqual(app.buttons["scene-idea-0"].label, before, "Cancel leaves the idea as it was")
+        XCTAssertFalse(app.buttons["scene-idea-0"].isSelected, "and does not pick it")
+    }
+
+    func testAtTheLargestTextAMadeScenesPromptIsEditedInItsOwnSheet() {
+        let app = launch(largestText: true)
+        makeOneScene(app)
+        change(app, "Edit prompt")
+        let sheet = element(app, "scene-change-sheet")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 8), "Edit prompt opens its own sheet")
+        XCTAssertFalse(element(app, "scene-change-editor").exists, "and not inside the chat")
+        let prompt = textInput(app, "scene-change-field")
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        XCTAssertEqual(prompt.value as? String, "Eleven dots move from a 4-4-2 to a 4-3-3.", "the sheet opens on the scene's prompt")
+        XCTAssertFalse(app.buttons["scene-change-save"].isEnabled, "nothing to save before an edit")
+        startTyping(prompt, in: app)
+        prompt.typeText(" More contrast.")
+        settle(prompt)
+        assertReadable(prompt, in: app, save: "scene-change-save", "a made scene's prompt")
+        shot(app, "kri1812-change-largest")
+        app.buttons["scene-change-save"].tap()
+        XCTAssertTrue(waitUntilGone(sheet), "Save closes the sheet once the change is sent")
+        XCTAssertTrue(version(app, "[v2] [sent 1]").waitForExistence(timeout: 40), "Save made one new version")
     }
 
     // MARK: Pictures inside scenes (KRI-1738)
@@ -565,6 +625,8 @@ final class SceneChatUITests: XCTestCase {
 
         let field = textInput(app, "scene-change-field")
         XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "scene-change-editor").exists, "at the default text size the prompt is edited in the card")
+        XCTAssertFalse(element(app, "scene-change-sheet").exists, "with no sheet (KRI-1812)")
         XCTAssertEqual(field.value as? String, "Eleven dots move from a 4-4-2 to a 4-3-3.", "the editor opens on the scene's prompt")
         field.typeText(" Big title: The switch that won it.")
         app.buttons["scene-change-save"].tap()
