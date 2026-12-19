@@ -142,16 +142,18 @@ def _message(code: str) -> str:
             tr="Video henüz hazır değil. Önce videoyu tamamla, sonra yeniden dene.",
         ),
         "not_editable": lambda: say(
-            en="Clips do not work on this video. "
-            "Make a new Talk to camera or Voiceover video to use them.",
-            tr="Klipler bu videoda çalışmıyor. "
-            "Onları kullanmak için yeni bir Konuşmalı ya da Seslendirme videosu yap.",
+            en="Clips do not work on this video. Make a new Talk to camera video to use them.",
+            tr="Klipler bu videoda çalışmıyor. Onları kullanmak için yeni bir Konuşmalı video yap.",
         ),
         "words_unavailable": lambda: say(
             en="Kria does not have the words of this video. "
             "Make a new Voiceover video to add clips.",
             tr="Kria'da bu videonun sözleri yok. "
             "Klip eklemek için yeni bir Seslendirme videosu yap.",
+        ),
+        "talking_words_unavailable": lambda: say(
+            en="Kria does not have the words of this video, so clips do not work on it.",
+            tr="Kria'da bu videonun sözleri yok, bu yüzden klipler bu videoda çalışmıyor.",
         ),
         "quote_not_found": lambda: say(
             en="The video does not say these words. Pick words it says.",

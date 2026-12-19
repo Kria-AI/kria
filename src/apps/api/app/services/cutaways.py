@@ -188,7 +188,10 @@ def _why_no_edit(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> str:
 
 
 def _not_found(take: SceneTake) -> CutawayRefused:
-    return CutawayRefused("quote_not_found" if take.words else "words_unavailable")
+    if take.words:
+        return CutawayRefused("quote_not_found")
+    talking = take.host == "talking"
+    return CutawayRefused("talking_words_unavailable" if talking else "words_unavailable")
 
 
 def _takes(

@@ -2411,7 +2411,8 @@
     "These words are too close to the end. Pick earlier words.": "Diese Worte sind zu nah am Ende. Wähl frühere Worte.",
     "This project is archived, so you cannot add or change clips. Create a new project to make clips.": "Dieses Projekt ist archiviert, deshalb kannst du keine Clips hinzufügen oder ändern. Erstelle ein neues Projekt, um Clips zu machen.",
     "The video is not ready yet. Finish making it, then try again.": "Das Video ist noch nicht fertig. Stell es fertig und versuch es dann noch einmal.",
-    "Clips do not work on this video. Make a new Talk to camera or Voiceover video to use them.": "Clips funktionieren in diesem Video nicht. Erstelle ein neues Talking- oder Voiceover-Video, um sie zu verwenden.",
+    "Clips do not work on this video. Make a new Talk to camera video to use them.": "Clips funktionieren in diesem Video nicht. Erstelle ein neues Talking-Video, um sie zu verwenden.",
+    "Kria does not have the words of this video, so clips do not work on it.": "Kria hat die Worte dieses Videos nicht, deshalb funktionieren Clips darin nicht.",
     "Kria does not have the words of this video. Make a new Voiceover video to add clips.": "Kria hat die Worte dieses Videos nicht. Erstelle ein neues Voiceover-Video, um Clips hinzuzufügen.",
     "The clip does not fit here. Check the cards around it, then try again.": "Der Clip passt hier nicht hin. Sieh dir die Karten daneben an und versuch es noch einmal."
   }

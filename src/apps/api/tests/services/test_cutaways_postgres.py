@@ -1018,6 +1018,14 @@ def _becomes_a_montage_with_her_voice(world):
         db.commit()
 
 
+def _is_a_voiceover_with_closed_lanes(world):
+    world.set_variant(resolved_archetype="narrated")
+
+
+def _was_not_rendered_on_the_phone(world):
+    world.set_variant(render_destination="cloud")
+
+
 def _is_being_made_again(world):
     with sync_session() as db:
         job = db.get(Job, world.edit.job_id, with_for_update=True)
@@ -1035,9 +1043,7 @@ ARCHIVED = (
     "This project is archived, so you cannot add or change clips. "
     "Create a new project to make clips."
 )
-NO_CLIPS_HERE = (
-    "Clips do not work on this video. Make a new Talk to camera or Voiceover video to use them."
-)
+NO_CLIPS_HERE = "Clips do not work on this video. Make a new Talk to camera video to use them."
 NO_VIDEO = "The video is not ready yet. Finish making it, then try again."
 
 
@@ -1047,10 +1053,20 @@ NO_VIDEO = "The video is not ready yet. Finish making it, then try again."
         (_archive, "project_archived", ARCHIVED),
         (_becomes_a_montage, "not_editable", NO_CLIPS_HERE),
         (_becomes_a_montage_with_her_voice, "not_editable", NO_CLIPS_HERE),
+        (_is_a_voiceover_with_closed_lanes, "not_editable", NO_CLIPS_HERE),
+        (_was_not_rendered_on_the_phone, "not_editable", NO_CLIPS_HERE),
         (_is_being_made_again, "no_video", NO_VIDEO),
         (_has_no_video, "no_video", NO_VIDEO),
     ],
-    ids=["archived", "montage", "voiced montage", "being made", "no video"],
+    ids=[
+        "archived",
+        "montage",
+        "voiced montage",
+        "closed voiceover",
+        "cloud",
+        "being made",
+        "no video",
+    ],
 )
 def test_c47_c48_c49_every_step_says_why_the_edit_takes_no_clip(world, happens, code, sentence):
     card = world.make()
@@ -1126,6 +1142,14 @@ def test_c50_a_ready_take_is_told_the_words_are_missing(world, monkeypatch):
     assert (take["state"], take["code"]) == ("ready", "words_unavailable")
     choose = f"/{card['cutaway_id']}/takes/{take['take_id']}/choose"
     assert world.refused(choose) == "words_unavailable"
+
+
+def test_c54_a_talking_edit_without_stored_words_is_offered_no_empty_promise(world):
+    world.set_variant(overlay_transcript=None)
+    assert world.call("/quote", {"quote": QUOTE}).json()["detail"] == {
+        "code": "talking_words_unavailable",
+        "message": "Kria does not have the words of this video, so clips do not work on it.",
+    }
 
 
 def _raw(world, path, body):

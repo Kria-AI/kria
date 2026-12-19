@@ -4418,8 +4418,13 @@
   ],
   [
    "app/routes/cutaways.py",
-   "Clips do not work on this video. Make a new Talk to camera or Voiceover video to use them.",
-   "Klipler bu videoda çalışmıyor. Onları kullanmak için yeni bir Konuşmalı ya da Seslendirme videosu yap."
+   "Clips do not work on this video. Make a new Talk to camera video to use them.",
+   "Klipler bu videoda çalışmıyor. Onları kullanmak için yeni bir Konuşmalı video yap."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria does not have the words of this video, so clips do not work on it.",
+   "Kria'da bu videonun sözleri yok, bu yüzden klipler bu videoda çalışmıyor."
   ],
   [
    "app/routes/cutaways.py",
