@@ -450,12 +450,14 @@ import XCTest
         let readout = app.staticTexts["slidepost-tilt-readout"]
         XCTAssertEqual(readout.label, "Upright")
         app.buttons["slidepost-tilt-bg-blur"].tap()
+        let dragged = Date()
         dial.adjust(toNormalizedSliderPosition: 0.75)
         // A drag lands near 90 degrees, not exactly on it, and how near depends on simulator load: assert what the readout says.
         XCTAssertTrue(eventually { readout.label.hasSuffix("\u{00B0} right") && readout.label != "Upright" }, "readout \(readout.label)")
         let turned = Int(readout.label.prefix { $0.isNumber }) ?? 0
         XCTAssertTrue((60...120).contains(turned), "the dial turned to \(turned)")
         XCTAssertTrue(eventually { previewValue().contains("|tilt:\(turned)") }, "preview \(previewValue())")
+        assertExactPreviewSettles(since: dragged, previewValue)
         attach(app, "Slide tilted with a blurred background")
 
         app.buttons["slidepost-tilt-minus"].tap()
@@ -505,12 +507,14 @@ import XCTest
         let zoom = app.sliders["slidepost-tilt-zoom"]
         XCTAssertTrue(zoom.waitForExistence(timeout: 5))
         XCTAssertEqual(zoom.value as? String, "1.0x")
+        let dragged = Date()
         zoom.adjust(toNormalizedSliderPosition: 0.75)
         // The drag lands near 2.4x, not exactly on it: assert what the slider reports.
         func zoomed() -> Double? { (zoom.value as? String).flatMap { Double($0.dropLast()) } }
         XCTAssertTrue(eventually { (zoomed() ?? 1) > 1.5 }, "zoom \(zoom.value as? String ?? "nil")")
         let landed = Int(((zoomed() ?? 1) * 100).rounded())
         XCTAssertTrue(eventually { previewValue().contains("|zoom:") }, "preview \(previewValue())")
+        assertExactPreviewSettles(since: dragged, previewValue)
         attach(app, "Slide zoomed in")
         app.buttons["slidepost-done"].tap()
 
@@ -526,6 +530,15 @@ import XCTest
         app.buttons["slidepost-tilt-reset"].tap()
         XCTAssertTrue(eventually { !previewValue().contains("|zoom:") }, "reset leaves no zoom behind: \(previewValue())")
         XCTAssertEqual(app.sliders["slidepost-tilt-zoom"].value as? String, "1.0x")
+    }
+
+    /// A slider drag must leave one exact preview pass behind, not one per step: on CI the backlog kept the app busy
+    /// for 55 to 117 s after a Zoom drag and pushed the test past its 180 s allowance. `|look:` is reported once the
+    /// exact picture for the current tilt is on screen.
+    private func assertExactPreviewSettles(since dragged: Date, _ previewValue: () -> String) {
+        XCTAssertTrue(eventually(timeout: 20) { previewValue().contains("|look:") }, "the exact picture landed: \(previewValue())")
+        let settled = Date().timeIntervalSince(dragged)
+        XCTAssertLessThan(settled, 30, "the drag and its exact picture took \(Int(settled)) s")
     }
 
     /// True once the preview element is square (polls; `frame` is not predicate-addressable).
