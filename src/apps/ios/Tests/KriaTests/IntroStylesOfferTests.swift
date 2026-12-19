@@ -424,24 +424,27 @@ final class IntroStylesOfferTests: XCTestCase {
                                               sources: [0: source], deviceCaptions: true).recipe.textLayers
             return live.map { squeezed($0.runs.map(\.text).joined()) }.sorted()
         }
-        var sawDotlessCapital = false
+        var sawTurkishCapital = false
         for option in offer.options {
             XCTAssertTrue(session.applyIntroStyle(option), option.key)
             let drawn = try drawnText()
             let served = try XCTUnwrap(option.preview).layers.map { squeezed($0.runs.map(\.text).joined()) }.sorted()
             XCTAssertEqual(drawn, served, "\(option.key): the live preview draws the server's preview text")
-            sawDotlessCapital = sawDotlessCapital || drawn.contains { $0.contains("YILIN") }
+            sawTurkishCapital = sawTurkishCapital || drawn.contains { $0.contains("TRENDİ") }
         }
-        XCTAssertTrue(sawDotlessCapital, "'yılın' in a caps pair is 'YILIN' (dotless ı), as the server draws it")
+        XCTAssertTrue(sawTurkishCapital, "'trendi' in a caps line is 'TRENDİ' (dotted İ), as the server draws it")
 
-        // The fixture's title has no dotted i in a caps line, so the rule is checked on her own edit of a caps look:
-        // 'trendi' is 'TRENDİ', not 'TRENDI'.
+        // Which of her words land in a caps line is the picker's choice (KRI-1848 only offers lines that fit), so
+        // both Turkish rules are also checked on her own edit of a caps line: 'yılın' is 'YILIN' (dotless I) and
+        // 'trendi' is 'TRENDİ' (dotted İ), never 'TRENDI'.
         let caps = try XCTUnwrap(offer.options.first { option in
-            option.rows.first?.objectValue?["text_case"] == .string("upper")
+            option.rows.contains { $0.objectValue?["text_case"] == .string("upper") }
         })
         XCTAssertTrue(session.applyIntroStyle(caps))
-        let first = try XCTUnwrap(session.introStyleTitleRows.first)
-        session.updateTextContent(id: first.id, content: "trendi")
+        let line = try XCTUnwrap(session.introStyleTitleRows.first { $0.raw["text_case"] == .string("upper") })
+        session.updateTextContent(id: line.id, content: "yılın")
+        XCTAssertTrue(try drawnText().contains { $0.contains("YILIN") }, "a Turkish caps line draws the dotless capital")
+        session.updateTextContent(id: line.id, content: "trendi")
         XCTAssertTrue(try drawnText().contains { $0.contains("TRENDİ") }, "a Turkish caps line draws the dotted capital")
     }
 
