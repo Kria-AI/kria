@@ -59,6 +59,8 @@ def _flags(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "kria_choice_questions_enabled", True)
     monkeypatch.setattr(settings, "kria_clip_selection_questions_enabled", True)
     monkeypatch.setattr(settings, "kria_research_preview_enabled", True)
+    # Held off for the same reason as the global-text journey (recorded answers, KRI-1879).
+    monkeypatch.setattr(settings, "informative_text_designs_enabled", False)
     memory = journey._MemoryRedis()
     monkeypatch.setattr(research_preview, "_redis", lambda: memory)
 

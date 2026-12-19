@@ -74,6 +74,7 @@ from app.services.creator_render_contract import build_render_contract
 from app.tasks import kria_runtime
 from app.tasks.kria_runtime import run_kria_turn
 from tests._prod_profile import apply_prod_profile
+from tests.kria._photo_card_asked import mark_photo_card_asked
 from tests.kria.test_kri775_merope_m2_replay import FIXTURE as MEROPE
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
 from tests.research_grounding import evidence_from_response
@@ -103,6 +104,11 @@ def _flags(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "kria_choice_questions_enabled", True)
     monkeypatch.setattr(settings, "kria_clip_selection_questions_enabled", True)
     monkeypatch.setattr(settings, "kria_research_preview_enabled", True)
+    # Held off: these turns replay recorded model answers, and with INFORMATIVE_TEXT_DESIGNS
+    # (on in prod since 2026-11-23, recorded by KRI-1879) and phone text styling the research
+    # writer gets a designed-text prompt no recording answers; re-recording is a paid run. The
+    # designed research copy is tested in tests/pipeline/test_kri1580_kyoto_research_copy.py.
+    monkeypatch.setattr(settings, "informative_text_designs_enabled", False)
     memory = _MemoryRedis()
     monkeypatch.setattr(research_preview, "_redis", lambda: memory)
 
@@ -357,6 +363,8 @@ def _seed(*, speaking: bool = False) -> tuple[uuid.UUID, uuid.UUID]:
                 )
             )
         db.commit()
+    # A montage with photos and videos: production showed the photo card before any of this.
+    mark_photo_card_asked(thread_id)
     return user_id, thread_id
 
 
