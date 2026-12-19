@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.3.0] - 2026-12-19
+
+### Fixed
+- fix(kria): researched text never strands the creator, and says why it failed (KRI-1876) (#2799) <!-- release-pr: 2799 -->
+
 ## [0.92.2.0] - 2026-12-19
 
 ### Fixed
