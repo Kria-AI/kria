@@ -1607,25 +1607,23 @@ def _pin_glossary_asks(
     thread_events: Sequence[Any],
 ) -> dict[str, Any]:
     """Pin the creator's burst and transition asks onto the strategy before approval."""
-    from app.pipeline.transitions import creator_asked_transition
 
-    parts = [creator_text or ""]
-    for event in thread_events:
-        role = getattr(event, "role", None)
-        payload = getattr(event, "payload", None)
-        if role is None and isinstance(event, tuple) and len(event) == 2:
-            role, payload = event
-        if role != "user" or not isinstance(payload, dict):
-            continue
-        text = payload.get("text") or payload.get("message") or payload.get("content")
-        if isinstance(text, str):
-            parts.append(text)
-    blob = " ".join(parts).casefold()
+    from app.pipeline.transitions import creator_turn_text, glossary_pins_from_turns
+
+    turns = [text for event in thread_events if (text := creator_turn_text(event))]
+    if creator_text:
+        turns.append(creator_text)
+    asked, burst = glossary_pins_from_turns(turns)
     pinned = dict(strategy)
-    if "build in bursts" in blob or "fast bursts" in blob:
+    # A re-plan that does not restate the ask keeps the pin already on the strategy.
+    if burst is True or (burst is None and strategy.get("pacing_curve") == "clustered_burst"):
         pinned["pacing_curve"] = "clustered_burst"
-    if creator_asked_transition(blob):
+    elif burst is False:
+        pinned.pop("pacing_curve", None)
+    if asked is True or (asked is None and strategy.get("transition_creator_asked") is True):
         pinned["transition_creator_asked"] = True
+    elif asked is False:
+        pinned.pop("transition_creator_asked", None)
     return pinned
 
 

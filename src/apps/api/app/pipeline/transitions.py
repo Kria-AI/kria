@@ -7,6 +7,7 @@ template audio is mixed separately via _mix_template_audio().
 CRITICAL: Never use shell=True. Always pass args as a list.
 """
 
+import re
 import subprocess
 
 import structlog
@@ -87,30 +88,142 @@ _HARD_CUT_TOKENS = frozenset(
 )
 
 
+# Whole-word transition names. Plurals count ("dissolves"); a longer word does
+# not ("swipe" is not "wipe").
+_TRANSITION_ASK = re.compile(
+    r"\b(?:"
+    r"cross[\s-]?fades?|dissolves?|whip[\s-]?pans?|wipes?|flash(?:es)?|"
+    r"fade to black|dip to black|light[\s-]?leaks?|zoom[\s-]?ins?"
+    r")\b"
+)
+_HARD_CUT_ASK = re.compile(r"\bhard[\s-]?cuts?\b")
+_NEGATION = re.compile(r"\b(?:no|not|never|without|avoid|skip|don't|do not|dont)\b")
+_BURST_ASK = re.compile(r"\b(?:build in bursts|fast bursts)\b")
+_BURST_CLEAR = re.compile(r"\b(?:no|not|without|don't|do not)\b.{0,24}\bbursts?\b")
+
+
+def _negated_before(blob: str, start: int) -> bool:
+    window = blob[max(0, start - 32) : start]
+    return _NEGATION.search(window) is not None
+
+
 def creator_asked_transition(text: str | None) -> bool:
     """True when the creator named a transition other than a hard cut.
 
-    The planner pins this before approval. The template renderer reads the pin.
+    A negated mention ("no dissolves", "don't use whip-pan", "without
+    crossfade") is not an ask. The planner pins this before approval. The
+    template renderer reads the pin.
     """
+    return transition_ask_in_turn(text) is True
+
+
+def transition_ask_in_turn(text: str | None) -> bool | None:
+    """``True`` for a positive ask, ``False`` for a clear, ``None`` if unmentioned."""
     blob = (text or "").casefold()
-    return any(
-        phrase in blob
-        for phrase in (
-            "crossfade",
-            "cross fade",
-            "dissolve",
-            "whip-pan",
-            "whip pan",
-            "wipe",
-            "flash",
-            "fade to black",
-            "dip to black",
-            "light leak",
-            "light-leak",
-            "zoom-in",
-            "zoom in",
-        )
-    )
+    if not blob:
+        return None
+    verdict: bool | None = None
+    for match in _TRANSITION_ASK.finditer(blob):
+        verdict = False if _negated_before(blob, match.start()) else True
+    if verdict is None and _HARD_CUT_ASK.search(blob):
+        return False
+    return verdict
+
+
+def burst_ask_in_turn(text: str | None) -> bool | None:
+    """``True`` for a burst ask, ``False`` for a withdrawal, ``None`` if unmentioned."""
+    blob = (text or "").casefold()
+    if not blob:
+        return None
+    if _BURST_CLEAR.search(blob):
+        return False
+    if _BURST_ASK.search(blob):
+        return True
+    return None
+
+
+def glossary_pins_from_turns(turns: list[str]) -> tuple[bool | None, bool | None]:
+    """Latest transition ask and burst ask across creator turns, in order.
+
+    A later turn overrides an earlier one. A turn that mentions neither leaves
+    the previous verdict in place.
+    """
+    asked: bool | None = None
+    burst: bool | None = None
+    for turn in turns:
+        transition = transition_ask_in_turn(turn)
+        if transition is not None:
+            asked = transition
+        burst_turn = burst_ask_in_turn(turn)
+        if burst_turn is not None:
+            burst = burst_turn
+    return asked, burst
+
+
+def creator_turn_text(event: object) -> str | None:
+    """Creator text from a thread event, including tagged ``_content``."""
+    role = getattr(event, "role", None)
+    payload = getattr(event, "payload", None)
+    content = getattr(event, "content", None)
+    if role is None and isinstance(event, tuple) and len(event) >= 2:
+        role, payload = event[0], event[1]
+        if len(event) >= 4:
+            content = event[3]
+    if role != "user":
+        return None
+    if isinstance(payload, dict):
+        for key in ("_content", "content", "text", "message"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+    if isinstance(content, str) and content.strip():
+        return content
+    return None
+
+
+def stamp_template_job_pins(
+    candidates: dict,
+    *,
+    strategy: dict | None = None,
+    inherited: dict | None = None,
+) -> dict:
+    """Put the creator's transition ask on the job ``template_orchestrate`` renders.
+
+    Template jobs are created with clips and inputs. The pin is copied from the
+    approved strategy, a rerolled job, or creator text already on the job.
+    """
+    stamped = dict(candidates)
+    source = inherited if isinstance(inherited, dict) else {}
+    prior_strategy = source.get("creator_strategy")
+    incoming = strategy if isinstance(strategy, dict) else None
+    if incoming is None and isinstance(prior_strategy, dict):
+        incoming = prior_strategy
+    texts: list[str] = []
+    inputs = stamped.get("inputs")
+    if isinstance(inputs, dict):
+        texts.extend(value for value in inputs.values() if isinstance(value, str))
+    request = stamped.get("creator_request") or source.get("creator_request")
+    if isinstance(request, str) and request.strip():
+        texts.append(request)
+    asked, burst = glossary_pins_from_turns(texts)
+    if incoming and incoming.get("transition_creator_asked") is True and asked is not False:
+        asked = True
+    if source.get("transition_creator_asked") is True and asked is not False:
+        asked = True
+    if incoming and incoming.get("pacing_curve") == "clustered_burst" and burst is not False:
+        burst = True
+    if asked is True:
+        stamped["transition_creator_asked"] = True
+    if burst is True:
+        stamped["pacing_curve"] = "clustered_burst"
+    if incoming:
+        pinned_strategy = dict(incoming)
+        if asked is True:
+            pinned_strategy["transition_creator_asked"] = True
+        if burst is True:
+            pinned_strategy["pacing_curve"] = "clustered_burst"
+        stamped["creator_strategy"] = pinned_strategy
+    return stamped
 
 
 def coerce_recipe_transition(raw: str, *, creator_asked: bool = False) -> str:

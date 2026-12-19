@@ -1713,6 +1713,21 @@ def today_utc() -> str:
     return datetime.now(UTC).date().isoformat()
 
 
+def _glossary_pins_for_parse(turns: list[str]) -> dict[str, Any]:
+    """Recompute glossary pins from creator turns. Unmentioned asks stay unset here.
+
+    The planner re-applies a pin the conversation window dropped. A newer turn
+    that clears the ask returns the pin to unset so the model cannot keep it.
+    """
+    from app.pipeline.transitions import glossary_pins_from_turns  # noqa: PLC0415
+
+    asked, burst = glossary_pins_from_turns(turns)
+    return {
+        "pacing_curve": "clustered_burst" if burst is True else None,
+        "transition_creator_asked": True if asked is True else None,
+    }
+
+
 class MainCreatorOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -2215,9 +2230,10 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
                             "confirmed_order_replacement": None,
                             # KRI-578: the caption pin is the planner's call, never the model's.
                             "song_captions": None,
-                            # Glossary pins are written later from the creator's words.
-                            "pacing_curve": None,
-                            "transition_creator_asked": None,
+                            # Glossary pins come from the creator's words, including
+                            # an earlier turn. A re-plan keeps them unless a newer
+                            # turn clears the ask. The model never authors them.
+                            **_glossary_pins_for_parse([*user_messages, input.user_message]),
                             # KRI-476: server-owned conflict answers, never model-authored.
                             "choice_answers": None,
                             **reads,

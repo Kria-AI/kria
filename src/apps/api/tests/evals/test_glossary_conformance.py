@@ -444,12 +444,18 @@ def test_disclosure_stays_flat_when_the_curve_was_skipped():
         {"approved_windows": True},
         {"spoken_order": {"roles": {"c0": "opening"}}},
         {"clip_count": 4},
+        {"freezes": True, "clip_count": 8},
+        {"clip_speed": True, "clip_count": 8},
+        {"clip_count": 4, "pacing_curve": "clustered_burst"},
     )
     for strategy in skipped:
         pacing, direction = disclosure_pair(strategy)
         assert "fast" in pacing[0]
         assert "open long" not in pacing[0]
         assert "fast montage" in direction[0]
+    song, _ = disclosure_pair({"audio_strategy": "user_song", "clip_count": 4})
+    assert "short phrases" in song[0]
+    assert "fast" not in song[0]
 
 
 def test_planner_pins_survive_strategy_validation():
@@ -459,6 +465,10 @@ def test_planner_pins_survive_strategy_validation():
 
     assert creator_asked_transition("please dissolve into the next shot")
     assert not creator_asked_transition("keep the hard cuts")
+    assert not creator_asked_transition("swipe to the next shot")
+    assert not creator_asked_transition("no dissolves")
+    assert not creator_asked_transition("don't use whip-pan")
+    assert not creator_asked_transition("without crossfade")
     pinned = _pin_glossary_asks(
         {"pacing": "balanced"},
         "build in bursts and dissolve between shots",
@@ -474,6 +484,70 @@ def test_planner_pins_survive_strategy_validation():
     )
     assert "pacing_curve" not in plain
     assert "transition_creator_asked" not in plain
+
+
+def test_creator_text_reaches_the_template_transition():
+    """An earlier chat ask survives a re-plan and keeps the recipe transition."""
+    from app.kria.planner import _pin_glossary_asks
+    from app.pipeline.transitions import coerce_recipe_transition, stamp_template_job_pins
+    from app.services.choice_questions import tag_event
+    from app.tasks.template_orchestrate import _build_single_pass_spec
+
+    earlier = tag_event("user", {"turn_id": "t1"}, "user_message", "dissolve between shots")
+    replan = tag_event("user", {"turn_id": "t2"}, "user_message", "make the middle a bit tighter")
+    pinned = _pin_glossary_asks(
+        {"pacing": "balanced"}, "make the middle a bit tighter", [earlier, replan]
+    )
+    assert pinned["transition_creator_asked"] is True
+
+    candidates = stamp_template_job_pins(
+        {"clip_paths": ["a.mp4", "b.mp4"], "inputs": {"location": "Tokyo"}},
+        strategy=pinned,
+    )
+    assert candidates["transition_creator_asked"] is True
+    rerolled = stamp_template_job_pins(
+        {"clip_paths": ["a.mp4", "b.mp4"], "inputs": {"location": "Tokyo"}},
+        inherited=candidates,
+    )
+    assert rerolled["transition_creator_asked"] is True
+
+    asked = coerce_recipe_transition(
+        "dissolve",
+        creator_asked=bool(rerolled.get("transition_creator_asked")),
+    )
+    assert asked == "dissolve"
+
+    from unittest.mock import MagicMock
+
+    def step(position: int, transition_in: str = "none"):
+        item = MagicMock()
+        item.clip_id = f"clip_{position}"
+        item.slot = {"position": position, "transition_in": transition_in}
+        if rerolled.get("transition_creator_asked"):
+            item.slot["transition_creator_asked"] = True
+        return item
+
+    from tests.pipeline.test_single_pass import TestBuildSinglePassSpec
+
+    spec = _build_single_pass_spec(
+        plans=[
+            TestBuildSinglePassSpec._plan(slot_idx=0),
+            TestBuildSinglePassSpec._plan(slot_idx=1),
+        ],
+        interstitial_map={},
+        steps=[step(1), step(2, "dissolve")],
+    )
+    assert spec.transitions == ["crossfade"]
+
+    negated = tag_event("user", {}, "user_message", "no dissolves")
+    cleared = _pin_glossary_asks(pinned, "no dissolves", [earlier, negated])
+    assert "transition_creator_asked" not in cleared
+    plain_job = stamp_template_job_pins(
+        {"clip_paths": ["a.mp4"], "inputs": {"location": "no dissolves"}},
+        strategy=cleared,
+    )
+    assert plain_job.get("transition_creator_asked") is not True
+    assert coerce_recipe_transition("dissolve", creator_asked=False) == "hard-cut"
 
 
 def test_lipsync_and_talk_to_camera_keep_takes_whole():

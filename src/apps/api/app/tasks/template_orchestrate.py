@@ -3819,8 +3819,58 @@ def _job_transition_creator_asked(job_id: str | None) -> bool:
     except Exception:
         log.warning("transition_ask_lookup_failed", job_id=raw_id)
         return False
+    if candidates.get("transition_creator_asked") is True:
+        return True
     strategy = candidates.get("creator_strategy")
-    return isinstance(strategy, dict) and bool(strategy.get("transition_creator_asked"))
+    if isinstance(strategy, dict) and strategy.get("transition_creator_asked") is True:
+        return True
+    from app.pipeline.transitions import creator_asked_transition, creator_turn_text
+
+    request = candidates.get("creator_request")
+    if isinstance(request, str) and creator_asked_transition(request):
+        return True
+    inputs = candidates.get("inputs")
+    if isinstance(inputs, dict) and any(
+        isinstance(value, str) and creator_asked_transition(value) for value in inputs.values()
+    ):
+        return True
+    # Chat jobs can reach this renderer without the pin copied onto the row.
+    # The owning thread still has the creator's words.
+    try:
+        from sqlalchemy import select
+
+        from app.models import CreationThread, CreationThreadEvent
+
+        with _sync_session() as db:
+            thread = db.execute(
+                select(CreationThread).where(CreationThread.active_job_id == job_uuid)
+            ).scalar_one_or_none()
+            if thread is None:
+                return False
+            rows = (
+                db.execute(
+                    select(CreationThreadEvent)
+                    .where(
+                        CreationThreadEvent.thread_id == thread.id,
+                        CreationThreadEvent.role == "user",
+                    )
+                    .order_by(CreationThreadEvent.sequence)
+                )
+                .scalars()
+                .all()
+            )
+    except Exception:
+        log.warning("transition_ask_thread_lookup_failed", job_id=raw_id)
+        return False
+    from app.pipeline.transitions import glossary_pins_from_turns
+
+    turns = [
+        text
+        for row in rows
+        if (text := creator_turn_text(("user", row.payload or {}, row.event_type, row.content)))
+    ]
+    asked, _burst = glossary_pins_from_turns(turns)
+    return asked is True
 
 
 def _stamp_transition_ask(steps: list, job_id: str | None) -> None:

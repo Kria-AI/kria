@@ -284,21 +284,25 @@ def disclosure_pair(
         or bool(data.get("shot_labels") or data.get("labels"))
         or bool(data.get("hold_requirements") or data.get("holds"))
         or bool(data.get("approved_windows"))
+        or bool(data.get("freezes") or data.get("clip_speed") or data.get("clip_speeds"))
         or bool(
             spoken.get("roles")
             or spoken.get("opening")
             or spoken.get("quiet_close")
             or data.get("spoken_seats")
         )
-        or (isinstance(clip_count, int) and clip_count < 6 and not data.get("pacing_curve"))
     )
-    if skipped:
-        return FAST_DISCLOSURE, FAST_DIRECTION
     on_song = (
         song
         or data.get("audio_strategy") in {"user_song", "song"}
         or bool(data.get("has_user_song"))
     )
+    # Songs keep steady-phrase cuts at any length. Silent curves, including a
+    # clustered-burst pin, need at least six cuts.
+    if not skipped and not on_song and isinstance(clip_count, int) and clip_count < 6:
+        skipped = True
+    if skipped:
+        return FAST_DISCLOSURE, FAST_DIRECTION
     if on_song:
         return PHRASE_DISCLOSURE, PHRASE_DISCLOSURE
     return HOURGLASS_DISCLOSURE, HOURGLASS_DISCLOSURE
@@ -316,6 +320,14 @@ def curve_disclosure_strategy(
     live = [req for req in requirements or () if getattr(req, "live", True)]
     if any(hold_seconds(req) is not None for req in live):
         data["holds"] = True
+    from app.kria.freeze_ask import live_freezes  # noqa: PLC0415
+    from app.kria.speed_ask import live_speeds  # noqa: PLC0415
+
+    typed = [req for req in live if hasattr(req, "kind") and hasattr(req, "facts")]
+    if typed and live_freezes(typed):
+        data["freezes"] = True
+    if typed and live_speeds(typed):
+        data["clip_speed"] = True
     if any(
         getattr(req, "kind", None) == "text" and getattr(req, "scope", None) == "per_clip"
         for req in live
