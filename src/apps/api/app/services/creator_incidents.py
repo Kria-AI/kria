@@ -537,7 +537,11 @@ async def refresh(db: AsyncSession, *, now: datetime | None = None) -> dict[str,
     now = now or await db.scalar(select(func.now()))
     cursor = await db.get(CreatorIncidentCursor, 1)
     if cursor is None:
-        cursor = CreatorIncidentCursor(id=1, started_at=now)
+        # The first run starts at the retention window: older rows would only be deleted again.
+        start = now - timedelta(days=RETENTION_DAYS)
+        cursor = CreatorIncidentCursor(
+            id=1, started_at=now, turns_after_updated_at=start, jobs_after_updated_at=start
+        )
         db.add(cursor)
         await db.flush()
     turn_after = (cursor.turns_after_updated_at, cursor.turns_after_id)

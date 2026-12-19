@@ -4,7 +4,7 @@
 from stored records, read-only. It finds people whose video failed, was refused or never got
 made, including those who never reported it, so each person can be matched to a blocker and
 the proof needed before they are invited back (project "Win back blocked creators").
-KRI-1807 (admin list) and KRI-1809 (automatic flags) will replace it.
+KRI-1807 (admin list) and KRI-1809 (automatic flags, [below](#repeat-failures-grouped-kri-1809)) replace it.
 
 ```
  users ─┬─ mobile sessions / identities ........ last seen
@@ -126,3 +126,73 @@ for a project that never had a chat):
 creator's own messages, so read it for the one project in question and copy nothing out. For a
 `render` row, `ref` is the Job id (`python scripts/admin.py --prod GET jobs/<ref>/debug`). Rows by code go in the Linear document
 on KRI-1800; the code to person key stays in the private sheet shared with Emir.
+
+## Repeat failures, grouped (KRI-1809)
+
+The report above is a one-off export. `creator_incidents` keeps the same signals up to date and
+groups them, so a failure that hits several creators shows up once, by stage and code.
+
+```
+ creator_agent_turns ─┐                                 creator_incidents (ids, kind, stage,
+ jobs (+ retry logs) ─┼─ refresh every 10 min ────────▶  code, project, times, evidence)
+ agent executions ────┘  maintenance queue, 240 s cap         │
+                         advisory lock, cursor                ▼  grouped when read
+                                                  GET /admin/creators/incidents
+                                                  GET /admin/creators/incidents/{stage}/{code}
+```
+
+- **Flag:** `CREATOR_INCIDENTS_REFRESH_ENABLED` (default `false`). Off, the task returns at once
+  and the table stays as it was; the routes still read it. Apply: fly secret + restart api and
+  worker. Kill switch is the same flag set to `false`.
+- **What it stores:** one row per failure occurrence. Kinds: `refusal`, `terminal_failure`,
+  `stalled` (and `contradiction`, PR 2). Stage is `chat`, `dispatch` or `render`; the code is the
+  stored system code, scrubbed like the report's (`other` when not code-shaped). Never chat text,
+  error messages, file names or payloads. A test plants a marker in every free-text field and
+  fails if it reaches the table, the cursor's summary or a response.
+- **Not stored, only counted** (`set_aside`): drafts waiting for approval, cancellations
+  (including the phone's Stop and pause), work still running, and a phone render that went quiet
+  (`missing_evidence`: the server cannot tell whether it failed). No row is made from an absence.
+- **One failure, one row.** Each source row has a stable occurrence key, so re-runs and retries
+  never count a failure twice: a turn's failure keys on its `completed_at` (its retry log entry
+  carries the same time); a Job's failure keys on its place in the retry log (the log is stamped
+  with the retry time, not the failure time); a refusal keys once per turn. When a chat turn
+  fails because its render failed, the pair is counted once: exact link through the agent
+  execution's target Job first, else by project and code (`weak_pairs` counts those).
+- **Recovered:** a finished video later in the same project marks the project's open incidents
+  recovered (`recovered_by = job:<id>`). They stay in the table and in `recovered` counts.
+- **Unresolved** (the default list) needs an incident that has not recovered. A refusal group is
+  listed only when it repeats (one creator twice within 7 days, or two creators); otherwise it
+  appears under `seen_once`.
+- **Staff** (an active internal grant) are left out unless `include_staff=true`; the synthetic
+  account is never read.
+- **Retention:** 180 days; account erasure deletes the account's rows (foreign key cascade).
+- **Evidence:** `partial` on incidents older than 30 days at the time they were read (tool
+  receipts and approvals are purged by then).
+
+### Read it
+
+```bash
+python scripts/admin.py --prod GET "creators/incidents?days=30"
+python scripts/admin.py --prod GET "creators/incidents/render/render_oom?kind=terminal_failure"
+```
+
+The list gives `freshness` first. `enabled: false`, a `last_run_at` older than 30 minutes or
+`caught_up: false` means the table is behind: say so before quoting any number. `truncated`
+means the window had more than 50,000 incidents; narrow `days` or `kind`. `related_ticket` comes
+from `app/services/creator_incident_tickets.py`; `unmapped_groups` counts groups with no ticket
+yet. The detail route lists creators by support code (the same `Kria support` code the app
+shows), never name or email; to reach a person, go through the support code in the app.
+
+### First run
+
+The first run starts 180 days back. Each run reads up to 500 turns and 500 Jobs, oldest change
+first, and the next run picks up where it stopped, so a backlog takes several runs (`caught_up`
+turns true when a run reads less than a full batch). Before turning it on in
+production: a dry run on a copy, then check the first groups against the KRI-1800 report's
+codes (owed, needs Yasin's go-ahead).
+
+### What it cannot see
+
+The same gaps as the report: errors shown only on the phone, failed uploads and anything a
+creator never sent. A Job keeps its last 20 retried failures; past that, later failures of that
+one Job are undercounted, never double counted.
