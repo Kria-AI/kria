@@ -19672,6 +19672,11 @@ def look_header() -> str:
     return say(en="Have a look at these in the video:", tr="Bunlara videoda bir göz at:")
 
 
+def planned_header() -> str:
+    """The heading over the asks the render carries out ("Will do at render:", KRI-1845)."""
+    return f"{_planned_label()}:"
+
+
 @dataclass(frozen=True)
 class ReplyParts:
     """A receipt reply and the pieces a collapsed reply shows apart (`kria.reply_details`).
@@ -19683,7 +19688,11 @@ class ReplyParts:
     the reply cannot be told as a lead over the receipt rows. ``row_ids``: the asks of the rows
     ``text`` lists as Done / Partly / Couldn't, one per sentence the creator wrote
     (`_one_row_per_ask`): a receipt outside it (a sentence said once under "Have a look", an ask
-    nothing judged) is not a row of this reply."""
+    nothing judged) is not a row of this reply.
+
+    ``planned`` are the "Will do at render" lines (KRI-1845), one per ask, whole. Their asks are
+    not in ``row_ids``: a client draws a partial receipt row as "Partly done", and a plan the
+    render carries out is not partly done."""
 
     text: str
     lead: str
@@ -19691,6 +19700,7 @@ class ReplyParts:
     kept_summary: str = ""
     has_outcomes: bool = False
     row_ids: tuple[str, ...] = ()
+    planned: tuple[str, ...] = ()
 
 
 def reply_and_lead_from_receipts(
@@ -19844,12 +19854,18 @@ def reply_parts_from_receipts(
     else:
         text = "\n".join(part for part in ((summary or "").strip(), body) if part)
         kept_summary = (summary or "").strip()
+    promised = [r for r in judged if _planned_at_render(r, planned_ids)]
     parts = functools.partial(
         ReplyParts,
         look=look,
         kept_summary=kept_summary,
         has_outcomes=has_outcomes,
-        row_ids=tuple(receipt.requirement_id for receipt in judged),
+        row_ids=tuple(r.requirement_id for r in judged if r not in promised),
+        planned=tuple(
+            ask_text(by_id[r.requirement_id])
+            + (f" ({_loc(r.reason).rstrip('.')})" if r.reason else "")
+            for r in promised
+        ),
     )
     if len(text) > MAX_REPLY_CHARS and body:
         from app.config import settings as _fit_settings  # noqa: PLC0415
@@ -20003,6 +20019,7 @@ __all__ = [
     "outcome_lead",
     "ReplyParts",
     "look_header",
+    "planned_header",
     "reply_and_lead_from_receipts",
     "reply_parts_from_receipts",
     "render_promise_ids",

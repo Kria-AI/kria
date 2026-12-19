@@ -3600,6 +3600,17 @@ def _complete_draft_turn(
                     if editor_turn and not compiled.diff.unavailable:
                         try:
                             unmet_items = [item.model_dump() for item in arguments.unmet_requests]
+                            # KRI-1845: an ask this turn amended is judged on what it added,
+                            # never on the parts an earlier turn asked and did.
+                            prior_asks = (
+                                {
+                                    req.id: req
+                                    for req in current_brief.live()
+                                    if req.source_turn_id != str(turn.id)
+                                }
+                                if current_brief is not None
+                                else {}
+                            )
                             ledger = None
                             if ask_ledger_enabled():
                                 # KRI-1563: every part ends done / declined / waiting, and
@@ -3610,6 +3621,7 @@ def _complete_draft_turn(
                                     compiled.diff,
                                     facts.text_styles or (),
                                     unmet=unmet_items,
+                                    prior=prior_asks,
                                 )
                                 bound_receipts = list(ledger.receipts)
                                 also_changed = list(ledger.extras)
@@ -3620,6 +3632,7 @@ def _complete_draft_turn(
                                     compiled.diff,
                                     facts.text_styles or (),
                                     unmet=unmet_items,
+                                    prior=prior_asks,
                                 )
                                 also_changed = describe_diff(
                                     unbound,
