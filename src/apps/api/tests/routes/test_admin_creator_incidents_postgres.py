@@ -147,4 +147,7 @@ async def test_token_rules(client, monkeypatch):
     assert (await client.get("/admin/creators/incidents")).status_code == 503
     monkeypatch.setattr(settings, "admin_api_key", TOKEN)
     assert (await client.get("/admin/creators/incidents?days=0")).status_code == 422
+    # Incidents are kept 30 days, so a longer window would read as complete when it is not.
+    assert (await client.get("/admin/creators/incidents?days=31")).status_code == 422
+    assert (await client.get("/admin/creators/incidents?days=30")).status_code == 200
     assert (await client.get("/admin/creators/incidents?kind=nonsense")).status_code == 422

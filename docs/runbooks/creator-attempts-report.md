@@ -171,7 +171,9 @@ groups them, so a failure that hits several creators shows up once, by stage and
   appears under `seen_once`.
 - **Staff** (an active internal grant) are left out unless `include_staff=true`; the synthetic
   account is never read.
-- **Retention:** 180 days; account erasure deletes the account's rows (foreign key cascade).
+- **Retention:** 30 days, like the other purged records: a failure older than that is forgotten
+  even if it was never fixed. `days` is capped at 30. Account erasure deletes the account's rows
+  (foreign key cascade).
 - **Evidence:** `partial` on incidents older than 30 days at the time they were read (tool
   receipts and approvals are purged by then).
 
@@ -191,7 +193,7 @@ shows), never name or email; to reach a person, go through the support code in t
 
 ### First run
 
-The first run starts 180 days back. Each run reads up to 500 turns and 500 Jobs, oldest change
+The first run starts 30 days back. Each run reads up to 500 turns and 500 Jobs, oldest change
 first, and the next run picks up where it stopped, so a backlog takes several runs (`caught_up`
 turns true when a run reads less than a full batch). Before turning it on in
 production: a dry run on a copy, then check the first groups against the KRI-1800 report's

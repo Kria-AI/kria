@@ -402,6 +402,58 @@ async def test_erasing_an_account_removes_its_incidents(fresh_cursor):
     assert await incidents(owner) == []
 
 
+# ── retention: 30 days, like the other purged records (U2, decided by Emir) ──
+
+
+async def test_an_incident_older_than_30_days_is_deleted_and_a_newer_one_kept(fresh_cursor):
+    owner = mine(fresh_cursor, account())
+    for _ in range(2):
+        thread_id, _ = project(owner)
+        turn(
+            thread_id,
+            "failed",
+            at=NOW - timedelta(minutes=5),
+            error={"code": "runtime_turn_failed"},
+        )
+    await run_until_caught_up()
+    old, recent = await incidents(owner)
+    async with AsyncSessionLocal() as db:
+        for row, age in ((old, timedelta(days=30, hours=1)), (recent, timedelta(days=29))):
+            await db.execute(
+                update(CreatorIncident)
+                .where(CreatorIncident.id == row.id)
+                .values(occurred_at=func.now() - age)
+            )
+        await db.commit()
+    summary = await run()
+    assert summary["retention_deleted"] >= 1
+    assert [i.id for i in await incidents(owner)] == [recent.id]
+
+
+async def test_the_first_run_never_reads_a_failure_older_than_30_days(fresh_cursor, monkeypatch):
+    owner = mine(fresh_cursor, account())
+    thread_id, _ = project(owner)
+    old = turn(
+        thread_id, "failed", at=NOW - timedelta(days=60), error={"code": "runtime_turn_failed"}
+    )
+    async with AsyncSessionLocal() as db:
+        await db.execute(
+            update(CreatorAgentTurn)
+            .where(CreatorAgentTurn.id == old)
+            .values(updated_at=func.now() - timedelta(days=60))
+        )
+        await db.execute(delete(CreatorIncidentCursor))
+        await db.commit()
+    # One row per run: the first row a fresh cursor reads is the oldest one it will ever read.
+    monkeypatch.setattr(ci, "BATCH_SIZE", 1)
+    await run()
+    async with AsyncSessionLocal() as db:
+        cursor = await db.get(CreatorIncidentCursor, 1)
+        floor = await db.scalar(select(func.now() - timedelta(days=30)))
+    assert cursor.turns_after_updated_at >= floor
+    assert await incidents(owner) == []
+
+
 # ── FM12: one bad row ────────────────────────────────────────────────────────
 
 
