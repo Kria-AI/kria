@@ -543,6 +543,8 @@ private struct CreationWorkspaceView: View {
     @State private var editorBlurRequest = 0
     @State private var editorComposerHasFocus = false
     /// The editor's chat sheet (KRI-1842): shown, its height, and a keyboard waiting for it to rise (`focusComposer`).
+    /// KRI-1849: the job a remake's Create replaced (`beginReplacingRender`).
+    @State private var replacedRenderJobID: UUID?
     @State private var editorConversationShown = false
     @State private var editorConversationDetent: PresentationDetent = .medium
     @State private var editorTypingWaitsForRoom = false
@@ -4144,7 +4146,21 @@ private struct CreationWorkspaceView: View {
     /// The device card's key. Nil once the server has no device render behind it
     /// (job or record gone, editor draft empty), so the job's own status shows instead.
     private var deviceRenderKey: DeviceRenderKey? {
-        serverDeviceRenderKey.flatMap { model.deviceRenders.isInactive($0) ? nil : $0 }
+        RenderingDeviceRender.key(serverDeviceRenderKey, feed: planFeed, replacedJobID: replacedRenderJobID)
+            .flatMap { model.deviceRenders.isInactive($0) ? nil : $0 }
+    }
+
+    /// KRI-1849: Create for a remake was tapped on this job. Its phone render is not the new video's, though the thread
+    /// still names it until the next read; cleared again if the Create did not go through.
+    private func beginReplacingRender() -> UUID? {
+        let replaced = serverDeviceRenderKey?.jobID
+        replacedRenderJobID = replaced
+        model.clearChatDeviceRenderFocus()
+        return replaced
+    }
+
+    private func createDidNotStart(replacing job: UUID?) {
+        if let job, replacedRenderJobID == job { replacedRenderJobID = nil }
     }
 
     /// Polled and shown beside the conversation until it settles or the creator sends a
@@ -4649,6 +4665,8 @@ private struct CreationWorkspaceView: View {
         Task {
             failure = nil
             defer { isActing = false }
+            // A retry re-runs the same job; any other approval makes a new one (KRI-1849).
+            let replaced = decision == "approve" && approval.retryOfExecutionID == nil ? beginReplacingRender() : nil
             do {
                 try await model.api.decideApproval(
                     threadID: project.id,
@@ -4666,6 +4684,7 @@ private struct CreationWorkspaceView: View {
                     automaticRepairAttempts: decision == "approve" ? approval.automaticRepairLimit ?? 0 : 0
                 )
             } catch let error as APIError where error == .conflict && speechCleanupConflictCodes.contains(error.conflictCode ?? "") {
+                createDidNotStart(replacing: replaced)
                 // The approval stays PENDING with the same id/fingerprint --
                 // this isn't a failure, just a stale or not-yet-ready cleanup
                 // offer. Refresh so `fullThread.speechCleanup` picks up the
@@ -4684,6 +4703,7 @@ private struct CreationWorkspaceView: View {
                 }
                 return
             } catch {
+                createDidNotStart(replacing: replaced)
                 await refreshNow()
                 // A video shape the server no longer offers (render_shape_unsupported /
                 // render_shape_not_applicable, 422): say what it said. The refresh above

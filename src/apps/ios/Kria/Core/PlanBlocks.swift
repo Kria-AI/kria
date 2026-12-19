@@ -382,6 +382,20 @@ enum PlanFeedVisibility {
     }
 }
 
+/// KRI-1849: the phone render the chat may show for the video being made. A device render is keyed by project, job and
+/// variant, with no attempt, and the chat reads it through the thread's job, which moves to a remake's new job only after
+/// a later read. Until then the replaced job's state ("Syncing…") would show as the new video's. That job is never the
+/// one being made: either Create was tapped on it (`replacedJobID`, known before the new job's id is), or the new job's
+/// plan names it as the job it replaces.
+enum RenderingDeviceRender {
+    static func key(_ key: DeviceRenderKey?, feed: PlanBlockFeedState, replacedJobID: UUID?) -> DeviceRenderKey? {
+        guard let key else { return nil }
+        if key.jobID == replacedJobID { return nil }
+        if let previous = feed.previousJobID.flatMap(UUID.init(uuidString:)), previous == key.jobID { return nil }
+        return key
+    }
+}
+
 extension APIError {
     var isConflict: Bool { if case .conflict = self { true } else { false } }
 }
