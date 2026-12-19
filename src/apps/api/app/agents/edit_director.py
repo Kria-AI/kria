@@ -27,7 +27,8 @@ from app.agents.edit_copilot import (
 from app.config import settings
 from app.pipeline.prompt_loader import load_prompt
 
-EDIT_DIRECTOR_PROMPT_VERSION = "2026-09-08-v7"
+# v8: the format's design-glossary skill is appended to the rendered prompt.
+EDIT_DIRECTOR_PROMPT_VERSION = "2026-12-18-v8"
 
 SuggestionCategory = Literal["hook_pacing", "text", "audio", "effect", "transition"]
 SuggestionApplyMode = Literal["instant", "omni_async", "server_async"]
@@ -182,7 +183,7 @@ class EditDirectorAgent(Agent[EditDirectorInput, EditDirectorOutput]):
             )
             or "(none)"
         )
-        return load_prompt(
+        prompt = load_prompt(
             "edit_director",
             snapshot=format_editor_snapshot(input.variant_snapshot),
             dismissed=dismissed,
@@ -191,6 +192,12 @@ class EditDirectorAgent(Agent[EditDirectorInput, EditDirectorOutput]):
             effect_catalog=editor_effect_catalog(),
             operation_contract=editor_operation_contract(input.variant_snapshot),
         )
+        from app.agents._skills import load_skill  # noqa: PLC0415
+        from app.pipeline.glossary import glossary_available, skill_for_context  # noqa: PLC0415
+
+        if glossary_available():
+            prompt += "\n\n" + load_skill(skill_for_context(input.variant_snapshot))
+        return prompt
 
     def parse(self, raw_text: str, input: EditDirectorInput) -> EditDirectorOutput:  # noqa: A002
         try:

@@ -970,7 +970,8 @@ class TestGatePoint:
             # internal transition name, not the raw Gemini vocabulary.
             call_args = mock_single.call_args
             spec = call_args.args[0] if call_args.args else call_args.kwargs["spec"]
-            assert spec.transitions == ["crossfade"]
+            # Phase 1: a recipe dissolve the creator did not ask for is a hard cut.
+            assert spec.transitions == ["none"]
 
     def test_unrelated_not_implemented_error_propagates(self, tmp_path):
         """Bare NotImplementedError from unrelated code MUST propagate.
@@ -1227,11 +1228,12 @@ class TestBuildSinglePassSpec:
                 self._step(position=2, transition_in="dissolve"),
             ],
         )
-        assert spec.transitions == ["crossfade"]
+        # Phase 1 coerces an unasked dissolve to a hard cut before translation.
+        assert spec.transitions == ["none"]
 
     def test_whip_pan_translates_to_wipe_left(self):
-        """Gemini ``whip-pan`` → internal ``wipe_left`` → xfade wipeleft.
-        Pins the translation chain so the wipe direction doesn't drift."""
+        """An unasked whip-pan is coerced to a hard cut. A recorded creator ask
+        still translates ``whip-pan`` → ``wipe_left``."""
         from app.tasks.template_orchestrate import _build_single_pass_spec
 
         spec = _build_single_pass_spec(
@@ -1242,7 +1244,16 @@ class TestBuildSinglePassSpec:
                 self._step(position=2, transition_in="whip-pan"),
             ],
         )
-        assert spec.transitions == ["wipe_left"]
+        assert spec.transitions == ["none"]
+
+        asked = self._step(position=2, transition_in="whip-pan")
+        asked.slot["transition_creator_asked"] = True
+        kept = _build_single_pass_spec(
+            plans=[self._plan(slot_idx=0), self._plan(slot_idx=1)],
+            interstitial_map={},
+            steps=[self._step(position=1), asked],
+        )
+        assert kept.transitions == ["wipe_left"]
 
     def test_hold_forces_none_transition_after_interstitial(self):
         """When a fade-black-hold interstitial sits between slot 0 and

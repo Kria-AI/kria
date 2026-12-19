@@ -44,6 +44,8 @@ SERVER_FIELDS = {
     "selection_author",
     "selected_music_section",
     "planner_declines",
+    "pacing_curve",
+    "transition_creator_asked",
 }
 MODEL_HIDDEN = {
     "clip_intents",

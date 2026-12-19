@@ -106,8 +106,13 @@ class SlidePostComposerAgent(Agent[SlidePostComposerInput, SlidePostComposerOutp
             platform_label=_PLATFORM_LABELS.get(input.platform_profile, "mixed-media post"),
             media_block=_format_media_block(input.media),
         )
+        from app.pipeline.glossary import glossary_available  # noqa: PLC0415
+
+        glossary = ""
+        if glossary_available():
+            glossary = load_skill("design-glossary-slider") + "\n\n"
         return with_prompt_language(
-            load_skill("edit-story") + "\n\n" + prompt,
+            glossary + load_skill("edit-story") + "\n\n" + prompt,
             agent_reply_language(input.reply_language, input.notes, input.theme, input.idea),
         )
 

@@ -1,0 +1,673 @@
+{
+  "version": "glossary-2026-12-18-p1",
+  "schema_version": 1,
+  "_doc": "Kria visual design glossary. Source: /home/box/kria-creative/glossary.md. core = Emir's references and wins; trend = Scout evidence; avoid = anti-pattern that hard-blocks defaults.",
+  "precedence": [
+    "avoid",
+    "core",
+    "trend"
+  ],
+  "formats": [
+    "montage",
+    "lipsync",
+    "voiceover",
+    "talk_to_camera",
+    "slider"
+  ],
+  "references": {
+    "dolomites": "https://www.tiktok.com/@bros_onthemove/video/7534635563115105558",
+    "noticing": "https://www.tiktok.com/@nathanleeallen/video/7335306374982667562",
+    "record": "https://www.tiktok.com/@perfectforfriends/video/7491326314541010218",
+    "surreal": "https://www.tiktok.com/@lukealexander_art/video/7292874932936019243",
+    "tokyo": "https://www.tiktok.com/@georgethedop/video/7560757488069676290"
+  },
+  "terms": [
+    {
+      "id": "hourglass_pacing",
+      "name": "Hourglass pacing",
+      "category": "pacing_rhythm",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "capability": "live",
+      "definition": "Long opening hold, tight middle burst, longer closing holds.",
+      "agent_rule": "Montage pacing follows a shape: hold the open, tighten the middle, settle at the end. Never an even cut rate.",
+      "avoid_note": "Don't flatten into an even cut rate.",
+      "params": {
+        "open_hold_s": [
+          5.0,
+          6.0
+        ],
+        "open_target_s": 5.5,
+        "middle_cut_s": [
+          1.0,
+          1.5
+        ],
+        "middle_target_s": 1.2,
+        "close_hold_s": [
+          2.0,
+          2.5
+        ],
+        "close_target_s": 2.2,
+        "still_cap_s": 3.0
+      },
+      "sources": [
+        "noticing"
+      ],
+      "trend_sources": [],
+      "primitive": "pacing_curve:hourglass"
+    },
+    {
+      "id": "clustered_burst",
+      "name": "Clustered burst",
+      "category": "pacing_rhythm",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "capability": "live",
+      "definition": "Fast cuts grouped into bursts, with slow holds between them.",
+      "agent_rule": "Group fast cuts into short bursts with long holds between them. Start and end on a hold. Do not scatter fast cuts evenly.",
+      "avoid_note": "Bursts follow phrases. Don't scatter fast cuts evenly.",
+      "params": {
+        "hold_s": [
+          3.0,
+          5.0
+        ],
+        "hold_target_s": 4.0,
+        "burst_cut_s": [
+          0.8,
+          1.2
+        ],
+        "burst_target_s": 1.0,
+        "burst_cuts": [
+          4,
+          6
+        ],
+        "still_cap_s": 3.0
+      },
+      "sources": [
+        "tokyo"
+      ],
+      "trend_sources": [],
+      "primitive": "pacing_curve:clustered_burst"
+    },
+    {
+      "id": "phrase_synced_cut",
+      "name": "Phrase-synced cut",
+      "category": "pacing_rhythm",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "capability": "planned",
+      "definition": "Cuts land on musical phrases rather than on every beat.",
+      "agent_rule": "Cut on a musical phrase, about once a second, not on every beat. Until phrase detection exists, stay inside a short phrase band.",
+      "avoid_note": "Cutting on every hit slides toward a bass-locked edit.",
+      "params": {
+        "cut_s": [
+          1.0,
+          1.4
+        ],
+        "cut_target_s": 1.2
+      },
+      "sources": [
+        "dolomites",
+        "tokyo",
+        "noticing"
+      ],
+      "trend_sources": [],
+      "primitive": "pacing_curve:steady_phrase"
+    },
+    {
+      "id": "conceptual_pacing",
+      "name": "Conceptual pacing",
+      "category": "pacing_rhythm",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "capability": "planned",
+      "definition": "The pacing acts out the idea, so a change of pace carries meaning.",
+      "agent_rule": "Map a stated intent such as notice or arrive onto a pacing shape. Do not add pacing as decoration.",
+      "avoid_note": "Only offer shapes tied to a real intent.",
+      "params": {},
+      "sources": [
+        "noticing"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "boil_over_smooth",
+      "name": "Boil over smooth",
+      "category": "motion_loops",
+      "status": "core",
+      "formats": [
+        "montage",
+        "slider"
+      ],
+      "capability": "planned",
+      "definition": "Hand-drawn texture redrawn slowly over motion that stays smooth.",
+      "agent_rule": "Boil only the drawn overlay. Keep the clip and the camera at full frame rate.",
+      "avoid_note": "Don't boil the whole frame or the camera move.",
+      "params": {},
+      "sources": [
+        "record",
+        "surreal"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "anticipation_snap_settle",
+      "name": "Anticipation-snap-settle",
+      "category": "motion_loops",
+      "status": "core",
+      "formats": [
+        "montage",
+        "slider"
+      ],
+      "capability": "planned",
+      "definition": "A short pause, a quick snap, and a long ease-out.",
+      "agent_rule": "Build a reveal as a short hold, a fast snap on the beat, then a long settle. Do not use a symmetric ease.",
+      "avoid_note": "Symmetric ease-in-out removes the snap.",
+      "params": {},
+      "sources": [
+        "surreal"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "a_b_a_alternating_loop",
+      "name": "A-B-A alternating loop",
+      "category": "motion_loops",
+      "status": "core",
+      "formats": [
+        "slider",
+        "montage"
+      ],
+      "capability": "planned",
+      "definition": "A loop alternates two states so the repeat feels twice as long.",
+      "agent_rule": "Alternate two visual states across a loop so it reads as two cycles. Keep both states in one palette.",
+      "avoid_note": "Keep both states in the same palette and composition.",
+      "params": {},
+      "sources": [
+        "surreal"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "seam_mask",
+      "name": "Seam mask",
+      "category": "motion_loops",
+      "status": "core",
+      "formats": [
+        "montage",
+        "slider"
+      ],
+      "capability": "planned",
+      "definition": "The loop point is hidden behind something in the shot.",
+      "agent_rule": "Hide a loop's jump behind an object or event already in the frame.",
+      "avoid_note": "Don't cut the loop on an empty frame.",
+      "params": {},
+      "sources": [
+        "record",
+        "surreal"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "stillness_to_motion_loop",
+      "name": "Stillness to motion",
+      "category": "motion_loops",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "capability": "planned",
+      "definition": "A held image gives way to motion.",
+      "agent_rule": "Open on a still or slow image that then moves. Do not start on motion with no contrast.",
+      "avoid_note": "Don't open on motion that has nothing to contrast with.",
+      "params": {},
+      "sources": [
+        "noticing"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "in_camera_foreground_wipe",
+      "name": "In-camera foreground wipe",
+      "category": "transitions",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "capability": "planned",
+      "definition": "A foreground object in the shot covers the cut.",
+      "agent_rule": "Prefer an object already crossing the lens. Until that is detected, hard-cut. Do not invent a wipe.",
+      "avoid_note": "A plugin wipe is not this.",
+      "params": {},
+      "sources": [
+        "dolomites"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "diegetic_split_wipe",
+      "name": "Diegetic split wipe",
+      "category": "transitions",
+      "status": "core",
+      "formats": [
+        "montage",
+        "slider"
+      ],
+      "capability": "planned",
+      "definition": "The reveal is an object in the shot opening or splitting.",
+      "agent_rule": "Reveal with a split that belongs to the shot, such as a lid or a door. Do not invent a graphic wipe.",
+      "avoid_note": "Don't add a graphic wipe the shot does not contain.",
+      "params": {},
+      "sources": [
+        "surreal"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "directional_motion_continuity",
+      "name": "Directional motion continuity",
+      "category": "transitions",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "capability": "planned",
+      "definition": "Movement carries through the cut.",
+      "agent_rule": "Order shots so motion continues across the cut. Do not reverse direction without a reason.",
+      "avoid_note": "Don't reverse direction for variety.",
+      "params": {},
+      "sources": [
+        "tokyo"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "location_bridge_whip_pan",
+      "name": "Location-bridge whip pan",
+      "category": "transitions",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "capability": "planned",
+      "definition": "A location change bridged by motion in the footage, never an automatic whip-pan.",
+      "agent_rule": "Bridge a location change with motion already in the shot. Do not auto-pick a whip-pan; it renders as a plugin wipe.",
+      "avoid_note": "Whip-pan renders as wipe_left. Do not auto-pick it.",
+      "params": {},
+      "sources": [
+        "dolomites"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "word_by_word_hard_cut_title",
+      "name": "Word-by-word hard-cut title",
+      "category": "type_hooks",
+      "status": "core",
+      "formats": [
+        "montage",
+        "slider"
+      ],
+      "capability": "planned",
+      "definition": "The title arrives word by word and leaves on the first cut.",
+      "agent_rule": "Build a title word by word and hard-cut it off on the first picture cut.",
+      "avoid_note": "Don't fade the title out over the next shot.",
+      "params": {},
+      "sources": [
+        "noticing"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "scene_tracked_occluded_title",
+      "name": "Scene-tracked occluded title",
+      "category": "type_hooks",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "capability": "planned",
+      "definition": "Type is occluded by a tracked subject.",
+      "agent_rule": "Let a title sit behind a tracked subject when the shot supports it. Do not float type over a face.",
+      "avoid_note": "Don't park a title on a face.",
+      "params": {},
+      "sources": [
+        "tokyo"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "single_emphasis_move",
+      "name": "Single emphasis",
+      "category": "type_hooks",
+      "status": "core",
+      "formats": [
+        "montage",
+        "slider"
+      ],
+      "capability": "planned",
+      "definition": "One word carries the emphasis.",
+      "agent_rule": "Emphasize one word with italic or weight. Do not style every word.",
+      "avoid_note": "Don't style the whole line.",
+      "params": {},
+      "sources": [
+        "noticing"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "drop_aligned_scenic_hook",
+      "name": "Drop-aligned scenic hook",
+      "category": "type_hooks",
+      "status": "trend",
+      "formats": [
+        "montage"
+      ],
+      "capability": "planned",
+      "definition": "The first scenic cut lands on the drop.",
+      "agent_rule": "Hold a designed title, then cut to the first scenic shot on the musical drop. Do not promise drop detection yet.",
+      "avoid_note": "Don't cut to scenery before the drop when a title is holding.",
+      "params": {},
+      "sources": [],
+      "trend_sources": [
+        "https://www.tiktok.com/@sophieraiin/video/7719247475474697485",
+        "https://www.tiktok.com/@zach.trekz/video/7717545902361152775",
+        "https://www.tiktok.com/@jakexplrs/video/7719557908815449358"
+      ]
+    },
+    {
+      "id": "restrained_world_single_accent",
+      "name": "Restrained world, single accent",
+      "category": "framing_sound",
+      "status": "core",
+      "formats": [
+        "montage",
+        "lipsync",
+        "voiceover",
+        "talk_to_camera",
+        "slider"
+      ],
+      "capability": "live",
+      "definition": "One deliberate accent, everything else quiet.",
+      "agent_rule": "Keep one accent in a quiet frame. Do not stack effects, graphics, and type.",
+      "avoid_note": "Don't stack treatments.",
+      "params": {},
+      "sources": [
+        "noticing",
+        "tokyo"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "analog_film_texture_halation",
+      "name": "Analog film texture",
+      "category": "color_texture",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "capability": "planned",
+      "definition": "Grain and halation used lightly.",
+      "agent_rule": "A film look is light grain and halation. Do not crush the image into a heavy preset.",
+      "avoid_note": "Don't crush contrast into a filter.",
+      "params": {},
+      "sources": [
+        "tokyo"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "scale_via_negative_space",
+      "name": "Scale via negative space",
+      "category": "framing_sound",
+      "status": "core",
+      "formats": [
+        "montage",
+        "slider"
+      ],
+      "capability": "live",
+      "definition": "Contrast comes from scale and empty space.",
+      "agent_rule": "Use negative space and scale for contrast. Do not fill the frame with type.",
+      "avoid_note": "Don't cover the frame with type.",
+      "params": {},
+      "sources": [
+        "noticing",
+        "dolomites"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "foreground_depth_layer",
+      "name": "Foreground depth",
+      "category": "framing_sound",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "capability": "planned",
+      "definition": "Something close to the lens gives the frame depth.",
+      "agent_rule": "Prefer a shot with a foreground layer. Do not default to a flat wide.",
+      "avoid_note": "Don't default every shot to a flat wide.",
+      "params": {},
+      "sources": [
+        "dolomites"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "natural_riser",
+      "name": "Natural riser",
+      "category": "framing_sound",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "capability": "planned",
+      "definition": "The rise is sound already in the clip.",
+      "agent_rule": "Rise with room tone or clip ambience. Do not add a synthetic riser.",
+      "avoid_note": "No synthetic riser.",
+      "params": {},
+      "sources": [
+        "dolomites"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "diegetic_open_room_tone_fade",
+      "name": "Diegetic open and room-tone fade",
+      "category": "framing_sound",
+      "status": "core",
+      "formats": [
+        "montage"
+      ],
+      "capability": "planned",
+      "definition": "The piece opens and leaves on the room.",
+      "agent_rule": "Open on the room's own sound and fade out on room tone. Do not bookend with library stings.",
+      "avoid_note": "Don't add a library sting at either end.",
+      "params": {},
+      "sources": [
+        "noticing"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "texture_sync",
+      "name": "Texture sync",
+      "category": "color_texture",
+      "status": "core",
+      "formats": [
+        "montage",
+        "slider"
+      ],
+      "capability": "planned",
+      "definition": "Drawn texture belongs to the shot's own surface.",
+      "agent_rule": "Match illustrated texture to a surface already in the shot. Do not paste an unrelated texture.",
+      "avoid_note": "Don't paste a texture the shot does not have.",
+      "params": {},
+      "sources": [
+        "record",
+        "surreal"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "uncut_single_take",
+      "name": "Uncut single take",
+      "category": "framing_sound",
+      "status": "trend",
+      "formats": [
+        "lipsync",
+        "talk_to_camera"
+      ],
+      "capability": "live",
+      "definition": "The take plays whole. No automatic jump cuts.",
+      "agent_rule": "Keep a lip-sync or talk-to-camera take whole. Do not add jump cuts unless the creator asks. Captions stay on for subtitled talk-to-camera and off for lip-sync unless asked.",
+      "avoid_note": "Don't cut a talking take for style.",
+      "params": {},
+      "sources": [],
+      "trend_sources": [
+        "https://www.tiktok.com/@bearbeabears/video/7717235841587825940",
+        "https://www.tiktok.com/@cassdamm/video/7718301134732971277",
+        "https://www.tiktok.com/@rockimara/video/7718845320385400078",
+        "https://www.tiktok.com/@undermybungalow/video/7717783680403426590"
+      ],
+      "primitive": "uncut_single_take"
+    },
+    {
+      "id": "default_drop_shadow_serif",
+      "name": "Default drop-shadow serif",
+      "category": "avoid",
+      "status": "avoid",
+      "formats": [
+        "montage",
+        "lipsync",
+        "voiceover",
+        "talk_to_camera",
+        "slider"
+      ],
+      "capability": "live",
+      "definition": "A white serif with a drop shadow is the default look to stop using.",
+      "agent_rule": "Do not default to a white serif with a drop shadow. Use Inter, no shadow, unless the creator asks.",
+      "avoid_note": "Never the default. A creator ask still wins.",
+      "params": {},
+      "sources": [
+        "noticing"
+      ],
+      "trend_sources": [],
+      "primitive": "default_text_style"
+    },
+    {
+      "id": "plugin_transitions_synthetic_whooshes",
+      "name": "Plugin transitions and synthetic whooshes",
+      "category": "avoid",
+      "status": "avoid",
+      "formats": [
+        "montage",
+        "lipsync",
+        "voiceover",
+        "talk_to_camera",
+        "slider"
+      ],
+      "capability": "live",
+      "definition": "Plugin transitions and synthetic whooshes are not the default.",
+      "agent_rule": "Hard-cut by default. Do not add wipes, flashes, fades, light leaks, or synthetic whooshes unless the creator asks.",
+      "avoid_note": "Only when the creator asks.",
+      "params": {},
+      "sources": [
+        "dolomites",
+        "surreal",
+        "tokyo"
+      ],
+      "trend_sources": [],
+      "primitive": "transition_policy"
+    },
+    {
+      "id": "bass_locked_shake_flash_glitch",
+      "name": "Bass-locked shake, flash, glitch",
+      "category": "avoid",
+      "status": "avoid",
+      "formats": [
+        "montage"
+      ],
+      "capability": "live",
+      "definition": "Shakes, flashes, and glitches locked to the bass.",
+      "agent_rule": "Do not shake, flash, or glitch on the bass. Those effects only when the creator asks.",
+      "avoid_note": "Never a default.",
+      "params": {},
+      "sources": [],
+      "trend_sources": [
+        "https://www.tiktok.com/@adi_kav31/video/7717725198711131414"
+      ],
+      "primitive": "transition_policy"
+    },
+    {
+      "id": "passive_set_dressing",
+      "name": "Passive set dressing",
+      "category": "avoid",
+      "status": "avoid",
+      "formats": [
+        "montage",
+        "slider"
+      ],
+      "capability": "live",
+      "definition": "Props or graphics added on top of a scene that does not contain them.",
+      "agent_rule": "Do not dress a shot with props or graphics the scene does not already contain.",
+      "avoid_note": "Don't decorate a shot the footage did not dress.",
+      "params": {},
+      "sources": [
+        "record"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "tone_breaking_interlude",
+      "name": "Tone-breaking interlude",
+      "category": "avoid",
+      "status": "avoid",
+      "formats": [
+        "montage",
+        "voiceover"
+      ],
+      "capability": "live",
+      "definition": "A beat that breaks the tone of the footage.",
+      "agent_rule": "Do not insert a joke, meme, or tone break the footage did not earn.",
+      "avoid_note": "Don't add a joke the footage did not set up.",
+      "params": {},
+      "sources": [
+        "tokyo",
+        "dolomites"
+      ],
+      "trend_sources": []
+    },
+    {
+      "id": "decorated_talking_head",
+      "name": "Decorated talking head",
+      "category": "avoid",
+      "status": "avoid",
+      "formats": [
+        "lipsync",
+        "talk_to_camera"
+      ],
+      "capability": "live",
+      "definition": "Graphics, stickers, or AR filters over someone talking.",
+      "agent_rule": "Do not add graphics, stickers, or AR filters over a talking head. At most one static title unless the creator asks.",
+      "avoid_note": "No auto graphics. One static title at most, unless asked.",
+      "params": {},
+      "sources": [],
+      "trend_sources": [
+        "https://www.tiktok.com/@tio.allen/video/7717231906495958294",
+        "https://www.tiktok.com/@baileyhomer/video/7718925798001986829",
+        "https://www.tiktok.com/@miss_kina/video/7717389567833279777"
+      ],
+      "primitive": "uncut_single_take"
+    }
+  ]
+}

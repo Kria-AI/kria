@@ -388,13 +388,51 @@ def _ass_explicit_pos_alignment(text_anchor: str | None) -> int:
     return 5
 
 
+# Cloud default when an overlay names no font and no style set. A named font keeps
+# the historical gaussian shadow unless the overlay sets shadow_enabled.
+DEFAULT_OVERLAY_FONT = "Inter"
+
+
+def cloud_overlay_font(font_family: str | None) -> str:
+    return font_family or DEFAULT_OVERLAY_FONT
+
+
+def _cloud_face_without_named_font(font_style: str | None, size: int):
+    """Inter when the overlay names no font and no non-display style."""
+    if font_style in (None, "", "display"):
+        return _resolve_font_family(DEFAULT_OVERLAY_FONT, size)
+    return None
+
+
+def cloud_overlay_shadow_enabled(overlay: dict | None, *, font_family: str | None = None) -> bool:
+    """Explicit shadow_enabled wins. A missing key follows the font.
+
+    No font and no key: shadow off (the Phase 1 default). A font with no key:
+    the historical shadow stays on, so creator fonts and the old Playfair set
+    do not change. TikTok's own look is a separate style and is not read here.
+    """
+    if isinstance(overlay, dict) and "shadow_enabled" in overlay:
+        return bool(overlay.get("shadow_enabled"))
+    # Designed rows name the shadow paint without the toggle. Skia already
+    # draws those; Pillow has to draw the same shadow or blur is a no-op.
+    if isinstance(overlay, dict) and any(
+        overlay.get(key) is not None
+        for key in ("shadow_color", "shadow_opacity", "shadow_blur", "shadow_offset_y")
+    ):
+        return True
+    family = font_family
+    if family is None and isinstance(overlay, dict):
+        family = overlay.get("font_family")
+    return bool(family)
+
+
 def _build_ass_header(
-    fontname: str = "Playfair Display",
+    fontname: str = DEFAULT_OVERLAY_FONT,
     *,
     style_name: str = "Overlay",
     bold: int = -1,
     outline: str = "0",
-    shadow: str = "2",
+    shadow: str = "0",
     outline_colour: str = "&H00000000",
     back_colour: str = "&H40000000",
 ) -> str:
@@ -413,11 +451,11 @@ Style: {style_name},{fontname},90,&H00FFFFFF,&H00FFFFFF,{outline_colour},{back_c
 
 
 # Keep static header for backwards compat (used when no font_family set)
-_ASS_OVERLAY_HEADER = _build_ass_header("Playfair Display")
+_ASS_OVERLAY_HEADER = _build_ass_header()
 
 # -- Font-cycle configuration -------------------------------------------------
 # Fonts with cycle_role="contrast" are used during rapid cycling.
-# The settle font (index 0) is either the overlay's font_family or Playfair Display Bold.
+# The settle font (index 0) is either the overlay's font_family or Inter.
 
 FONT_CYCLE_INTERVAL_S = 0.15
 FONT_CYCLE_FAST_INTERVAL_S = 0.07
@@ -558,7 +596,7 @@ def generate_text_overlay_png(
                 text_anchor=overlay.get("text_anchor", "center"),
                 vertical_anchor=overlay.get("vertical_anchor"),
                 stroke_width=int(overlay.get("outline_px") or overlay.get("stroke_width") or 0),
-                shadow_enabled=overlay.get("shadow_enabled") is not False,
+                shadow_enabled=cloud_overlay_shadow_enabled(overlay),
                 emoji_prefix=overlay.get("emoji_prefix", ""),
                 text_gradient=overlay.get("text_gradient"),
                 **_authored_pillow_paint(overlay),
@@ -728,7 +766,7 @@ def generate_animated_overlay_ass(
                 text_size_px=overlay.get("text_size_px"),
                 letter_spacing=overlay.get("letter_spacing"),
                 rotation_deg=overlay.get("rotation_deg"),
-                shadow_enabled=overlay.get("shadow_enabled") is not False,
+                shadow_enabled=cloud_overlay_shadow_enabled(overlay),
             )
             if _validate_ass_file(ass_path):
                 ass_paths.append(ass_path)
@@ -970,7 +1008,7 @@ def _render_static_overlay_layer(
         text_anchor=overlay.get("text_anchor", "center"),
         vertical_anchor=overlay.get("vertical_anchor"),
         stroke_width=int(overlay.get("outline_px") or overlay.get("stroke_width") or 0),
-        shadow_enabled=overlay.get("shadow_enabled") is not False,
+        shadow_enabled=cloud_overlay_shadow_enabled(overlay),
         emoji_prefix=overlay.get("emoji_prefix", ""),
         text_gradient=overlay.get("text_gradient"),
         **_authored_pillow_paint(overlay),
@@ -1068,7 +1106,7 @@ def _pre_wrap_for_scale_animation(
         return text
     from PIL import Image, ImageDraw  # noqa: PLC0415
 
-    family = font_family or "Playfair Display"
+    family = cloud_overlay_font(font_family)
     font = _resolve_font_family(family, OVERLAY_FONT_SIZE)
     if font is None:
         return text
@@ -1101,7 +1139,7 @@ def _wrap_and_shrink_for_lyric_line(
         return text, base_size_px
     from PIL import Image, ImageDraw  # noqa: PLC0415
 
-    family = font_family or "Playfair Display"
+    family = cloud_overlay_font(font_family)
     max_width = int(CANVAS_W * _TEXT_MAX_LINE_W)
     dummy = Image.new("RGBA", (CANVAS_W, CANVAS_H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(dummy)
@@ -1132,7 +1170,7 @@ def _wrap_karaoke_timed_words_for_ass(
 
     from PIL import Image, ImageDraw  # noqa: PLC0415
 
-    family = font_family or "Playfair Display"
+    family = cloud_overlay_font(font_family)
     font = _resolve_font_family(family, base_size_px)
     if font is None:
         return [timed_words]
@@ -1309,7 +1347,7 @@ def _handwriting_ass_dialogue_events(
 
     duration_s = max(0.0, end_s - start_s)
     font_size = max(1, int(text_size_px or OVERLAY_FONT_SIZE))
-    font = _resolve_font_family(font_family or "Playfair Display", font_size)
+    font = _resolve_font_family(cloud_overlay_font(font_family), font_size)
     if font is None:
         font = _load_styled_font("display", "medium", text_size_px=font_size)
     draw = ImageDraw.Draw(Image.new("L", (1, 1), 0))
@@ -1479,7 +1517,7 @@ def _fit_authored_ass_text(
 
     from app.pipeline.text_fit import authored_safe_width  # noqa: PLC0415
 
-    family = font_family or "Playfair Display"
+    family = cloud_overlay_font(font_family)
     safe_family = glyph_safe_family(family, text) or family
     base = int(text_size_px) if text_size_px else OVERLAY_FONT_SIZE
     draw = ImageDraw.Draw(Image.new("RGBA", (8, 8), (0, 0, 0, 0)))
@@ -1697,7 +1735,7 @@ def _write_animated_ass(
             # No per-word data — fall back to a simple no-animation render so
             # the line at least appears on screen. The caller already logs
             # this as a degraded path.
-            font = _resolve_font_family(font_family or "Playfair Display", base_size)
+            font = _resolve_font_family(cloud_overlay_font(font_family), base_size)
             if font is not None:
                 from PIL import Image, ImageDraw  # noqa: PLC0415
 
@@ -1829,11 +1867,11 @@ def _write_animated_ass(
             header = _build_ass_header(ass_name)
     elif effect == "lyric-line":
         header = _build_ass_header(
-            "Playfair Display",
+            DEFAULT_OVERLAY_FONT,
             style_name=style_name,
             bold=0,
             outline="1.5",
-            shadow="2",
+            shadow="0",
             outline_colour="&H00000000",
             back_colour="&H99000000",
         )
@@ -1919,7 +1957,7 @@ def _draw_frame(
             text_anchor=overlay.get("text_anchor", "center"),
             vertical_anchor=overlay.get("vertical_anchor"),
             stroke_width=int(overlay.get("outline_px") or overlay.get("stroke_width") or 0),
-            shadow_enabled=overlay.get("shadow_enabled") is not False,
+            shadow_enabled=cloud_overlay_shadow_enabled(overlay),
             emoji_prefix=overlay.get("emoji_prefix", ""),
             text_gradient=overlay.get("text_gradient"),
             **_authored_pillow_paint(overlay),
@@ -2212,7 +2250,7 @@ def _render_font_cycle(
     "settles" on the primary font.
 
     When ``font_family`` is set on the overlay, that font becomes the settle
-    font (index 0). Otherwise, falls back to Playfair Display Bold.
+    font (index 0). Otherwise, falls back to Inter.
 
     Supports acceleration: if ``font_cycle_accel_at_s`` is set in the overlay
     dict, the cycling interval drops to FONT_CYCLE_FAST_INTERVAL_S after that
@@ -2513,6 +2551,8 @@ def measure_text_width(
         if font_family:
             # KRI-785: measure the glyph-safe face the renderer draws.
             font = _resolve_font_family(glyph_safe_family(font_family, text) or font_family, size)
+        if font is None:
+            font = _cloud_face_without_named_font(font_style, size)
         if font is None:
             font = _load_styled_font(font_style, text_size, text_size_px=text_size_px)
     if font is None:
@@ -2979,6 +3019,8 @@ def _draw_text_png(
             # KRI-785: whole-run glyph-safe face (same rule as Skia).
             font = _resolve_font_family(glyph_safe_family(font_family, text) or font_family, size)
         if font is None:
+            font = _cloud_face_without_named_font(font_style, size)
+        if font is None:
             font = _load_styled_font(font_style, text_size, text_size_px=text_size_px)
     else:
         size = getattr(font, "size", text_size_px or _FONT_SIZE_MAP.get(text_size, 72))
@@ -3002,6 +3044,9 @@ def _draw_text_png(
                 )
                 if found is not None:
                     return found
+            found = _cloud_face_without_named_font(font_style, px)
+            if found is not None:
+                return found
             return _load_styled_font(font_style, text_size, text_size_px=px)
 
         fitted, size, lines = _authored_rows_pillow(
@@ -3466,7 +3511,10 @@ def _draw_spans_png(
                         overlay.get("font_style", "display"), "small"
                     )
                 else:
-                    font = _load_styled_font(overlay.get("font_style", "display"), "small")
+                    style = overlay.get("font_style", "display")
+                    font = _cloud_face_without_named_font(style, new_size) or _load_styled_font(
+                        style, "small"
+                    )
             bbox = _measure_draw.textbbox((0, 0), text, font=font)
             w = bbox[2] - bbox[0]
             ascender = -bbox[1]
@@ -3551,7 +3599,7 @@ def _draw_spans_png(
             draw_y = cur_y + baseline_offset
 
             # Shadow
-            if overlay.get("shadow_enabled") is not False:
+            if cloud_overlay_shadow_enabled(overlay):
                 shadow_draw.text(
                     (x, draw_y + _finite_float(overlay.get("shadow_offset_y"), 6.0)),
                     sd["paint_text"],
@@ -3611,7 +3659,7 @@ def _resolve_cycle_fonts(
     same substitution the Skia cycle applies per frame.
 
     The settle font (index 0) is determined by settle_font_name:
-    - "_default" -> Playfair Display Bold (classic behavior)
+    - "_default" -> Inter (Phase 1 cloud default)
     - Any other value -> looked up in the registry by font_family name
 
     If `custom_fonts` is provided, the cycle uses ONLY those font names
@@ -3649,8 +3697,10 @@ def _resolve_cycle_fonts(
         if settle:
             fonts.append(settle)
     if not fonts:
-        # Default settle: Playfair Display Bold
-        settle = _load_font(OVERLAY_FONT_PATH, size)
+        # Default settle: Inter. Playfair remains the file behind OVERLAY_FONT_PATH.
+        settle = _resolve_font_family(DEFAULT_OVERLAY_FONT, size) or _load_font(
+            OVERLAY_FONT_PATH, size
+        )
         fonts.append(settle)
 
     # Cycle bodies: either the curated per-overlay list or the global

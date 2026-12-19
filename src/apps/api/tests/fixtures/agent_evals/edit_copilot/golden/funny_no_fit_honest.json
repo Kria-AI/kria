@@ -103,5 +103,5 @@
     "source": "hand_authored_golden",
     "case": "funny ask with a UI-only catalog → honest no-fit reply with the closest fit offered; zero mismatched ops placed"
   },
-  "prompt_sha": "unpinned"
+  "prompt_sha": "c55421f9b2bbb148"
 }

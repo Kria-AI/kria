@@ -33,7 +33,7 @@ _BAND_BOTTOM_FRAC = 0.30
 
 # Titles the cloud preset already keeps in the band, per orientation.
 _FITTING = {
-    "portrait": ["Cacio e pepe in 10 minutes", "Pastéis de nata at sunrise in Belém"],
+    "portrait": ["Cacio e pepe in 10 minutes"],
     "landscape": ["Cacio e pepe in 10 minutes"],
 }
 _LONG = [
@@ -45,6 +45,9 @@ _LONG = [
     "Wait until you see what this tiny Kyoto café does with matcha, sesame and yuzu!!",
     # Glyphs Playfair lacks: the phone lays this out shaped, the cloud unshaped.
     "Best ramen in Tokyo 🍜🔥 you have to try this one before you leave",
+    # Inter's ink is taller than Playfair's, so this portrait title no longer
+    # stays inside the preset band. The band checks below cover the fitted look.
+    "Pastéis de nata at sunrise in Belém",
 ]
 
 
@@ -114,6 +117,7 @@ def test_a_title_the_preset_keeps_in_the_band_keeps_the_preset(orientation, text
         "size_class": "large",
         "size_px": TITLE_SIZE_PX,
         "font_family": TITLE_FONT_FAMILY,
+        "shadow_enabled": False,
     }
 
 
@@ -164,7 +168,7 @@ def test_a_long_title_is_the_largest_that_fits(text):
     assert lines > 3 or height > (_BAND_BOTTOM_FRAC - _SAFE_TOP_FRAC) * canvas.height
 
 
-@pytest.mark.parametrize("text", _LONG[:4])
+@pytest.mark.parametrize("text", _LONG)
 def test_the_cloud_burn_draws_a_long_title_inside_the_band(text):
     """Through the real Skia frame draw: the white fill (shadow aside) clears
     the top margin and ends above the band bottom. The preset ran off the top."""

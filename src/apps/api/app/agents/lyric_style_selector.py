@@ -24,7 +24,7 @@ from app.agents._schemas.music_labels import MusicLabels
 from app.pipeline.prompt_loader import load_prompt
 from app.pipeline.style_sets import list_style_sets
 
-_DEFAULT_SET_ID = "default"
+_DEFAULT_SET_ID = "kria_clean"
 
 
 class StyleSetCandidate(BaseModel):

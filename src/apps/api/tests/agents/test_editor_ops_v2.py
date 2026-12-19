@@ -68,6 +68,8 @@ def test_prompt_preserves_legacy_contract_and_uses_server_bound_with_marker(monk
         )
 
     baseline = render(plain)
+    from app.agents._skills import load_skill
+
     expected = (
         load_prompt(
             "edit_copilot",
@@ -77,6 +79,8 @@ def test_prompt_preserves_legacy_contract_and_uses_server_bound_with_marker(monk
             custom_effect_catalog=edit_copilot._custom_effect_catalog(),
             min_clip_s=f"{EDITOR_MIN_CLIP_S:g}",
         ).rstrip("\n")
+        + "\n\n\n"
+        + load_skill("design-glossary-montage")
         + "\n\n"
         + load_prompt(
             "edit_copilot_turn",

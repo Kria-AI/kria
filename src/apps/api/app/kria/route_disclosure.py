@@ -184,6 +184,10 @@ def strategy_notices(
         return []
     verdict_of = getattr(table, "story_verdict", None)
     verdict = verdict_of(strategy, requirements, media) if verdict_of is not None else None
+    if route == UNIFIED_MONTAGE:
+        from app.pipeline.glossary_pacing import curve_disclosure_strategy  # noqa: PLC0415
+
+        strategy = curve_disclosure_strategy(dict(strategy), requirements, dict(media or {}))
     out: list[Disclosure] = []
     for field, handling in table.FIELD_HANDLING.items():
         if not isinstance(handling, NotApplied | RecordedOnly):

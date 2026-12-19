@@ -38,7 +38,7 @@ from app.pipeline.prompt_loader import load_prompt
 
 log = structlog.get_logger()
 
-_DEFAULT_SET_ID = "default"
+_DEFAULT_SET_ID = "kria_clean"
 
 # Valid position keys from text_overlay._POSITION_Y — kept in sync manually;
 # a stale key is dropped silently at parse time (non-fatal).
@@ -227,7 +227,8 @@ class StyleDerivationAgent(Agent[StyleDerivationInput, StyleDerivationOutput]):
         if not isinstance(data, dict):
             raise SchemaError("style_derivation: response is not a JSON object")
 
-        valid_set_ids = {s.id for s in input.available_sets} | {_DEFAULT_SET_ID}
+        # The old "default" set stays selectable when a stored style names it.
+        valid_set_ids = {s.id for s in input.available_sets} | {_DEFAULT_SET_ID, "default"}
         valid_font_names = {f.name for f in input.font_vibes}
 
         # Coerce style_set_id — unknown → default.
