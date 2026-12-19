@@ -2865,7 +2865,8 @@ private struct CreationWorkspaceView: View {
     private var genericChatWorkspace: some View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
+        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false },
+                                      isCovered: showsResult, rowCount: rows.history.count + rows.latest.count) {
             conversationLeading
         } content: {
             conversationHistory(rows.history, echoes: echoes)
@@ -2980,7 +2981,8 @@ private struct CreationWorkspaceView: View {
     private var editorConversation: some View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 }, pinsEndAfterResize: true) {
+        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 },
+                                      surface: .editorSheet, rowCount: rows.history.count + rows.latest.count) {
             conversationLeading
         } content: {
             conversationHistory(rows.history, echoes: echoes)
