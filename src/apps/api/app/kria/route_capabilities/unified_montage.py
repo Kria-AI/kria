@@ -14,6 +14,7 @@ from app.config import settings
 from app.kria.brief import BriefRequirement
 from app.kria.reply_language import say
 from app.kria.route_capabilities import _lines as lines
+from app.kria.route_capabilities._lines import direction_line, pacing_line
 from app.kria.route_capabilities._types import (
     KNOWN_GAP,
     Applied,

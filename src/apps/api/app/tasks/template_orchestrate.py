@@ -3673,6 +3673,7 @@ def _build_single_pass_spec(
     is the right failure mode here (matches multi-pass behavior).
     """
     from app.pipeline.transitions import (  # noqa: PLC0415
+        coerce_recipe_transition,
         translate_transition,
     )
 
@@ -3849,6 +3850,7 @@ def _assemble_clips(
     When EVAL_HARNESS_ENABLED, preserves per-slot .mp4 files in GCS for visual QA.
     """
     from app.pipeline.transitions import (  # noqa: PLC0415
+        coerce_recipe_transition,
         translate_transition,
     )
 
