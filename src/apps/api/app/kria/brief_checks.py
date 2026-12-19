@@ -19773,6 +19773,9 @@ def reply_parts_from_receipts(
         if r.verification == "unchecked" and by_id.get(r.requirement_id) is not None
     ]
     declined = sum(r.requirement_id in declined_on_card for r in unchecked)
+    # A long reply is shortened as it was with the declined ask still unchecked (KRI-849: each
+    # reason cut short would hide what the render does about an unclear word).
+    any_unchecked = bool(unchecked)
     unchecked = [r for r in unchecked if r.requirement_id not in declined_on_card]
     if declines_after_summary:
         declined = 0
@@ -19886,7 +19889,7 @@ def reply_parts_from_receipts(
             fitted = prefix + "\n".join(fit_reply_rows(rows, room)) + suffix
             if len(fitted) <= MAX_REPLY_CHARS:
                 return parts(fitted, lead)
-    if len(text) > MAX_REPLY_CHARS and judged and not (outcomes or guesses or unchecked):
+    if len(text) > MAX_REPLY_CHARS and judged and not (outcomes or guesses or any_unchecked):
         # Keep every requested action/status visible when its labels fit. A long
         # explanation must not consume the final action's display budget. Stored
         # receipt reasons remain complete; ellipses mark shortened display only.

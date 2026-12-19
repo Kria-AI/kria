@@ -266,7 +266,8 @@ def test_the_lead_counts_the_declined_length_as_not_done(
             brief, receipts, summary=fx["planner_summary"], declined_on_card=declined
         )
 
-    assert declined == {"r1"}
+    assert set(declined) == {"r1"}
+    assert declined["r1"].subject == "target_duration_s"
     assert card["reply"].startswith(text), (text, card["reply"])
     assert got == lead
 
