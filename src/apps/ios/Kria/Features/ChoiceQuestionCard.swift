@@ -46,8 +46,7 @@ struct ChoiceQuestionCard: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("choice-card")
         } else if question.usesStyleCarousel && heldKey == nil {
-            ChatStyleCarousel(question: question, projectID: projectID, isSending: isBusy, isLocked: isTyping,
-                              typeMyOwn: question.allowFreeText ? typeMyOwn : nil) { option, message in
+            ChatStyleCarousel(question: question, projectID: projectID, isSending: isBusy, isLocked: isTyping) { option, message in
                 submit(question.submission(for: option), message)
             }
             .padding(.top, 2)

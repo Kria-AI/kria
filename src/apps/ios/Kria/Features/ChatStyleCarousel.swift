@@ -12,6 +12,12 @@ enum ChatStyleCarouselLayout {
         let room = max(0, viewportWidth - horizontalInset)
         return (room + gap) / (cardWidth + gap)
     }
+
+    /// Fallback stills use the look's own name, or a generic title when the look has none.
+    static func fallbackSample(label: String) -> String {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? String(localized: "Your title") : trimmed
+    }
 }
 
 extension ChoiceQuestion {
@@ -22,23 +28,22 @@ extension ChoiceQuestion {
 }
 
 /// Horizontal visual preview of text looks: 96×128 cards, a Rec pill, and a 2pt sky selected border.
+/// A tap on a card is the answer; there is no confirm or "Type my own" row under the strip.
 struct ChatStyleCarousel: View {
     let question: ChoiceQuestion
     let projectID: UUID?
     let isSending: Bool
     var isLocked = false
-    var typeMyOwn: (() -> Void)?
     let submit: (ChoiceQuestion.Option, String) -> Void
 
     @State private var pick: DesignPick
 
     init(question: ChoiceQuestion, projectID: UUID?, isSending: Bool, isLocked: Bool = false,
-         typeMyOwn: (() -> Void)? = nil, submit: @escaping (ChoiceQuestion.Option, String) -> Void) {
+         submit: @escaping (ChoiceQuestion.Option, String) -> Void) {
         self.question = question
         self.projectID = projectID
         self.isSending = isSending
         self.isLocked = isLocked
-        self.typeMyOwn = typeMyOwn
         self.submit = submit
         _pick = State(initialValue: DesignPick(question))
     }
@@ -61,25 +66,13 @@ struct ChatStyleCarousel: View {
                             opacity: isLocked ? 0.4 : pick.opacity(of: option.key)
                         ) {
                             pick.select(option.key)
+                            if let key = pick.send() { send(key) }
                         }
                         .disabled(isSending || isLocked || pick.isSubmitting)
                     }
                 }
             }
             .accessibilityIdentifier("chat-style-carousel")
-            actions
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("design-preview-strip")
-        .onChange(of: isSending) { wasSending, nowSending in
-            guard wasSending, !nowSending, pick.isSubmitting else { return }
-            pick.sendEnded()
-            KriaAnnouncements.post(String(localized: "Couldn’t apply that style."), highPriority: true, repeatsAfter: 0)
-        }
-    }
-
-    @ViewBuilder private var actions: some View {
-        VStack(spacing: 8) {
             if pick.failed != nil {
                 KriaInlineFailure(text: String(localized: "Couldn’t apply that style."), announces: false)
                     .accessibilityIdentifier("answer-send-failed")
@@ -87,18 +80,14 @@ struct ChatStyleCarousel: View {
                     .buttonStyle(KriaButtonStyle(role: .ink, fullWidth: true))
                     .disabled(isSending || isLocked)
                     .accessibilityIdentifier("answer-try-again")
-            } else {
-                Button(pick.primaryTitle(in: question)) { if let key = pick.send() { send(key) } }
-                    .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: pick.isSubmitting))
-                    .disabled(isSending || isLocked)
-                    .accessibilityIdentifier("choice-use-style")
             }
-            if let typeMyOwn {
-                Button("Type my own", action: typeMyOwn)
-                    .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium, fullWidth: true))
-                    .disabled(isSending || isLocked)
-                    .accessibilityIdentifier("answer-type-my-own")
-            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("design-preview-strip")
+        .onChange(of: isSending) { wasSending, nowSending in
+            guard wasSending, !nowSending, pick.isSubmitting else { return }
+            pick.sendEnded()
+            KriaAnnouncements.post(String(localized: "Couldn’t apply that style."), highPriority: true, repeatsAfter: 0)
         }
     }
 
@@ -197,7 +186,7 @@ private struct ChatStyleFallbackPreview: View {
         }
     }
 
-    private var sample: String { String(localized: "Away days") }
+    private var sample: String { ChatStyleCarouselLayout.fallbackSample(label: label) }
 
     private var sampleFont: Font {
         let lowered = label.lowercased()

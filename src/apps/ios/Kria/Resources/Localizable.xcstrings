@@ -56605,18 +56605,18 @@
         }
       }
     },
-    "Away days" : {
+    "Your title" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Auswärtstage"
+            "value" : "Dein Titel"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Deplasman günleri"
+            "value" : "Başlığın"
           }
         }
       }

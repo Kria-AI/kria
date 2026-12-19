@@ -24,7 +24,13 @@ extension CreationFormat {
     }
 }
 
-/// Compact format control under the chat title. The visible capsule stays ~26pt; the hit area is 44×44.
+enum FormatHeaderPillLayout {
+    static let visualHeight: CGFloat = 26
+    static let hitExtent: CGFloat = 44
+    static var hitOutset: CGFloat { (hitExtent - visualHeight) / 2 }
+}
+
+/// Compact format control under the chat title. Layout stays 26pt; the hit area extends to 44×44.
 struct FormatHeaderPill: View {
     let format: CreationFormat
     let change: () -> Void
@@ -38,12 +44,14 @@ struct FormatHeaderPill: View {
                     .foregroundStyle(KriaColor.ink)
             }
             .padding(.horizontal, 10)
-            .frame(height: 26)
+            .frame(height: FormatHeaderPillLayout.visualHeight)
             .background(KriaColor.fill, in: Capsule())
-            .frame(minWidth: 44, minHeight: 44)
+            .frame(minWidth: FormatHeaderPillLayout.hitExtent)
+            .padding(.vertical, FormatHeaderPillLayout.hitOutset)
             .contentShape(Rectangle())
         }
         .buttonStyle(KriaControlPressStyle())
+        .padding(.vertical, -FormatHeaderPillLayout.hitOutset)
         .accessibilityLabel(String(localized: "Change video type"))
         .accessibilityValue(format.title)
         .accessibilityIdentifier("change-video-type")

@@ -50,15 +50,63 @@ final class ChatFiveItemUpgradeTests: XCTestCase {
         ]))
         XCTAssertTrue(question.usesStyleCarousel)
         XCTAssertFalse(question.tileAnswers)
+        XCTAssertEqual(ChatStyleCarouselLayout.fallbackSample(label: "Editorial serif"), "Editorial serif")
+        XCTAssertEqual(ChatStyleCarouselLayout.fallbackSample(label: "  "), "Your title")
     }
 
-    func testHeaderFormatPillKeepsAFortyFourPointHitArea() {
-        let host = UIHostingController(rootView: FormatHeaderPill(format: .montage, change: {}))
-        host.view.bounds = CGRect(x: 0, y: 0, width: 120, height: 60)
-        host.view.layoutIfNeeded()
-        let size = host.sizeThatFits(in: CGSize(width: 120, height: 60))
+    func testStyleCarouselHasNoConfirmOrTypeMyOwnButtons() throws {
+        let restore = try enableAccessibilityAutomation()
+        defer { restore() }
+
+        let question = try XCTUnwrap(ChoiceQuestion.parse(payload: [
+            "choice_question": .object([
+                "version": .number(1),
+                "question_id": .string("design-q"),
+                "kind": .string("text_design"),
+                "allow_free_text": .bool(true),
+                "options": .array([
+                    .object(["key": .string("A1"), "label": .string("Editorial serif"), "recommended": .bool(true)]),
+                    .object(["key": .string("A2"), "label": .string("Bold labels")]),
+                ]),
+            ]),
+        ]))
+        let labels = accessibilityLabels(rendering: ChatStyleCarousel(
+            question: question, projectID: nil, isSending: false, submit: { _, _ in }
+        ))
+        XCTAssertFalse(labels.contains { $0.localizedCaseInsensitiveContains("Use ") }, labels.joined(separator: " | "))
+        XCTAssertFalse(labels.contains { $0.localizedCaseInsensitiveContains("Type my own") }, labels.joined(separator: " | "))
+        XCTAssertFalse(labels.contains { $0.localizedCaseInsensitiveContains("Away days") }, labels.joined(separator: " | "))
+        XCTAssertTrue(labels.contains { $0.localizedCaseInsensitiveContains("Editorial serif") }, labels.joined(separator: " | "))
+    }
+
+    func testHeaderFormatPillKeepsCompactLayoutAndAFortyFourPointHitArea() {
+        XCTAssertEqual(FormatHeaderPillLayout.visualHeight, 26)
+        XCTAssertEqual(FormatHeaderPillLayout.hitExtent, 44)
+
+        let measure = UIHostingController(rootView: FormatHeaderPill(format: .montage, change: {}))
+        measure.view.bounds = CGRect(x: 0, y: 0, width: 160, height: 60)
+        measure.view.layoutIfNeeded()
+        let size = measure.sizeThatFits(in: CGSize(width: 160, height: 60))
         XCTAssertGreaterThanOrEqual(size.width, 44)
-        XCTAssertGreaterThanOrEqual(size.height, 44)
+        XCTAssertEqual(size.height, FormatHeaderPillLayout.visualHeight, accuracy: 1)
+        XCTAssertLessThan(size.height, 44, "the pill's layout height stays compact")
+
+        let host = UIHostingController(rootView:
+            VStack(spacing: 0) {
+                Color.clear.frame(height: FormatHeaderPillLayout.hitOutset)
+                FormatHeaderPill(format: .montage, change: {})
+                Color.clear.frame(height: FormatHeaderPillLayout.hitOutset)
+            }
+            .frame(width: 120, height: FormatHeaderPillLayout.hitExtent)
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 120, height: 44))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertNotNil(host.view.hitTest(CGPoint(x: 60, y: 2), with: nil), "hit area extends above the 26pt capsule")
+        XCTAssertNotNil(host.view.hitTest(CGPoint(x: 60, y: 42), with: nil), "hit area extends below the 26pt capsule")
     }
 
     func testCreatorAndAnsweredBubblesUseSelectionSoft() {
