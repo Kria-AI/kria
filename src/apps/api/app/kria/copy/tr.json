@@ -349,6 +349,7 @@
     "Freezes the frame for {seconds}s {where}; you didn't say how long, so I held it for one second": "Kare {seconds} sn donuyor, {where_tr}; süre söylemediğin için bir saniye tuttum",
     "Freezes the frame for {seconds}s {where}; you didn't say how long, so I made it longer than {previous:g}s": "Kare {seconds} sn donuyor, {where_tr}; süre söylemediğin için {previous:g} sn'den {v2} tuttum",
     "Freezes the frame for {seconds}s {where}; you didn't say how long, so I made it shorter than {previous:g}s": "Kare {seconds} sn donuyor, {where_tr}; süre söylemediğin için {previous:g} sn'den {v2} tuttum",
+    "From your message": "Mesajından",
     "Full screen isn't available for this edit yet, so \"{name}\" shows as a small card in the corner instead.": "Bu düzenlemede tam ekran henüz yok; \"{name}\" köşede küçük bir kart olarak çıkacak.",
     "Full-screen Visuals aren't available for this edit.": "Tam ekran Visuals bu düzenleme için yok.",
     "Full-screen overlays on an iPhone edit that's already made need a fresh edit. They can't be switched on in place.": "Hazır bir iPhone düzenlemesinde görselleri tam ekran yapmak için yeni bir düzenleme gerekiyor. Mevcut düzenlemede açılamıyor.",
