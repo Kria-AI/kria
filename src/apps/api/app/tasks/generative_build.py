@@ -7721,7 +7721,7 @@ def unified_visual(row: Any) -> Any:
     """
     from app.pipeline.unified_montage import UnifiedClip  # noqa: PLC0415
     from app.services.clip_facts import visual_capture_time  # noqa: PLC0415
-    from app.services.story_parts import visual_place  # noqa: PLC0415
+    from app.services.story_parts import camera_number, visual_place  # noqa: PLC0415
 
     kind = "image" if row.kind == "image" else "video"
     if kind == "video" and not (row.duration_s and row.duration_s > 0):
@@ -7741,6 +7741,7 @@ def unified_visual(row: Any) -> Any:
         source_filename=row.source_filename or "",
         user_context=row.user_context or "",
         content_hash=row.content_hash,
+        camera_number=camera_number(row.source_filename),
     )
 
 
@@ -8361,7 +8362,7 @@ def _unified_montage_clips(
         capture_time_from_facts,
         facts_for_prompt,
     )
-    from app.services.story_parts import place_of  # noqa: PLC0415
+    from app.services.story_parts import camera_number, place_of  # noqa: PLC0415
 
     clips: list[UnifiedClip] = []
     for path, entry in zip(clip_paths, entries, strict=True):
@@ -8381,6 +8382,7 @@ def _unified_montage_clips(
                 facts=tuple(facts),
                 capture_time=capture_time_from_facts(facts),
                 place=place_of(facts),
+                camera_number=camera_number((entry or {}).get("source_filename")),
             )
         )
     return clips

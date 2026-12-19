@@ -1188,6 +1188,9 @@ class PlannedKriaTurn:
     prepared_research: dict | None = None
     # The basis inputs research read that the persisted draft does not hold.
     prepared_research_terms: dict | None = None
+    # The background research a "checking sources" reply waits on
+    # (`research_preview.ResearchInputs`), started only once the turn is really continued.
+    research_enqueue: Any = field(default=None, compare=False, repr=False)
     # KRI-1068: what the turn just withdrew ("skip that" about the clip the last reply was
     # stuck on), said by the draft or by whatever reply holds it back.
     pin_notices: tuple[str, ...] = ()
