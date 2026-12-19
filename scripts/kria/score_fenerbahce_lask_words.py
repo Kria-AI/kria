@@ -753,7 +753,14 @@ def _never_covers_check(monkeypatch: Any, fixture: dict, plan: Any) -> dict:
     from app.services.researched_text import creator_windows, with_creator_words
 
     snapshot = _tagged(fixture, plan, plan.footage_parts)
-    [linz] = creator_windows(snapshot, text_design="A2", hook=None)[-1:]
+    found = [
+        row
+        for row in creator_windows(snapshot, text_design="A2", hook=None)
+        if row["text"] == HER_LINZ
+    ]
+    if not found:
+        return _check("never_covers_text_or_speech", "no window of hers over the Linz streets")
+    [linz] = found
     bar = {"id": "her-title", "text": "Linz!", "start_s": linz["start_s"], "end_s": linz["end_s"]}
 
     def placed(**changes: Any) -> list[dict]:
