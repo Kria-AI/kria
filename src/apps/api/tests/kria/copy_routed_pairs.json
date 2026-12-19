@@ -1162,6 +1162,16 @@
    "kesimler hızlı tempoda"
   ],
   [
+   "app/kria/route_capabilities/unified_montage.py",
+   "the cuts open long, tighten in the middle, and settle at the end",
+   "kesimler uzun açılıyor, ortada sıkılaşıyor ve sonda yerleşiyor"
+  ],
+  [
+   "app/kria/route_capabilities/unified_montage.py",
+   "the cuts follow the song in short phrases",
+   "kesimler şarkıyı kısa cümlelerle izliyor"
+  ],
+  [
    "app/kria/route_capabilities/voiceover_montage.py",
    "it is cut as a montage under your voiceover",
    "seslendirmenin altında bir montaj olarak kesiliyor"

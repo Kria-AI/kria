@@ -40,9 +40,24 @@ def _pace_applied(value: Any, strategy: Mapping[str, Any]) -> bool:
     return effective_pace(strategy) is not None
 
 
+def _catalog_pacing_copy() -> None:
+    """Name every disclosure sentence so the copy catalog can harvest it."""
+    say(en="the cuts follow a fast pace", tr="kesimler hızlı tempoda")
+    say(en="it is cut as a fast montage", tr="hızlı bir montaj olarak kesiliyor")
+    say(
+        en="the cuts open long, tighten in the middle, and settle at the end",
+        tr="kesimler uzun açılıyor, ortada sıkılaşıyor ve sonda yerleşiyor",
+    )
+    say(
+        en="the cuts follow the song in short phrases",
+        tr="kesimler şarkıyı kısa cümlelerle izliyor",
+    )
+
+
 def _pacing_notice(value: Any, strategy: Mapping[str, Any]) -> str | None:
     from app.pipeline.glossary_pacing import disclosure_pair  # noqa: PLC0415
 
+    _catalog_pacing_copy()
     pacing, _direction = disclosure_pair(strategy)
     return pacing_line(_pace_applied, pacing[0], pacing[1])(value, strategy)
 
