@@ -3197,6 +3197,10 @@ private struct CreationWorkspaceView: View {
                         retryLabel: String(localized: "Retry preparing clips"),
                         retry: fullThread?.preparationRetryable == true ? { Task { await send(message: "Retry preparing my clips.") } } : nil
                     ).id("failed-preparation")
+                } else if fullThread?.isStoppedByCreator == true {
+                    // KRI-1843: a Stop is the creator's own choice. The job's failure line is the server's (English
+                    // on older servers), so it never shows here.
+                    StoppedStage(replyInChat: { focusComposer() }).id("stopped")
                 } else {
                     FailedStage(
                         title: fullThread?.lastAssistantErrorTitle ?? String(localized: "Your video wasn’t made"),
@@ -5310,7 +5314,8 @@ extension ProjectSummary {
         case .draft: String(localized: "Shaping direction")
         case .rendering: String(localized: "Rendering")
         case .ready: awaitsConfirmation ? String(localized: "Shaping direction") : String(localized: "Ready")
-        case .failed: awaitsConfirmation ? String(localized: "Shaping direction") : String(localized: "Needs attention")
+        case .failed where awaitsConfirmation: String(localized: "Shaping direction")
+        case .failed: stoppedByCreator == true ? String(localized: "Stopped") : String(localized: "Needs attention")
         }
     }
 }
