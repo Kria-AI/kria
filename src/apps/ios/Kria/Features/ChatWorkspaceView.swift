@@ -715,6 +715,7 @@ private struct CreationWorkspaceView: View {
     @StateObject private var overlaySets = OverlaySetCoordinator()
     @State private var reviewOverlaySet: GeneratedOverlaySet?
     @StateObject private var sceneSets = SceneSetCoordinator()
+    @StateObject private var cutaways = CutawayCoordinator()
     /// The creator's own re-record steps; the rest of the flow is read from uploads and the thread (`rerecordPhase`).
     @State private var rerecordLocal: RerecordPhase.Local = .none
     /// The camera for a re-record. Open independently of `rerecordLocal` so it is not torn down by the flow moving on.
@@ -889,6 +890,11 @@ private struct CreationWorkspaceView: View {
 
     private var showsSceneSets: Bool { capabilities?.sceneSetsEnabled == true }
 
+    /// The edit whose generated clips this chat shows; nil when the account or this build has none.
+    private var cutawayItemID: String? { capabilities?.cutawaysEnabled == true ? fullThread?.activePlanItemID : nil }
+    /// A new video moves clips too, so the list is read again after one.
+    private var clipsToRead: [String?] { [cutawayItemID, newestVideoEventID] }
+
     private var sceneSetEntries: [SceneSetEntry] {
         timeline.compactMap { entry in if case .sceneSet(let set) = entry.content { set } else { nil } }
     }
@@ -920,6 +926,7 @@ private struct CreationWorkspaceView: View {
         hasher.combine(waitingClientEventID)
         hasher.combine(showsOverlaySets)
         hasher.combine(showsSceneSets)
+        hasher.combine(cutawayItemID)
         hasher.combine(hidesWaiting)
         for upload in uploads { hasher.combine(upload.id); hasher.combine(upload.afterSequence); hasher.combine(upload.localOrder) }
         for photo in photos { hasher.combine(photo.rowID); hasher.combine(photo.assetID); hasher.combine(photo.afterSequence); hasher.combine(photo.localOrder) }
@@ -940,7 +947,7 @@ private struct CreationWorkspaceView: View {
         let built = ChatTimeline.build(
             events: events, pending: pendingMessages.filter { $0.clientEventID != waitingClientEventID }, sent: sentMessages,
             stage: stage, hidesWaitingMessages: hidesWaiting, uploads: uploads, photos: photos, thoughtSummaries: completedThoughtSummaries,
-            showsOverlaySets: showsOverlaySets, showsSceneSets: showsSceneSets
+            showsOverlaySets: showsOverlaySets, showsSceneSets: showsSceneSets, cutawayItemID: cutawayItemID
         )
         derived.timelineKey = cacheable ? key : nil
         derived.timeline = built
@@ -1822,6 +1829,11 @@ private struct CreationWorkspaceView: View {
             overlaySetRow(set).id(entry.id)
         case .sceneSet(let set):
             sceneSetRow(set).id(entry.id)
+        case .cutaway(let offer):
+            CutawayRow(offer: offer, clips: cutaways, open: { card in
+                editorSession.clipToOpen = card
+                openEditor()
+            }).id(entry.id)
         case .message, .media:
             EmptyView() // Drawn directly by the transcript.
         }
@@ -2610,6 +2622,7 @@ private struct CreationWorkspaceView: View {
                 )
             case .genericChat:
                 genericChatWorkspace
+                    .task(id: clipsToRead) { await loadCutaways() }
             }
         }
         .background(WorkspaceSurface())
@@ -2849,6 +2862,7 @@ private struct CreationWorkspaceView: View {
                     conversationDetent: $editorConversationDetent,
                     conversation: { AnyView(editorConversation) },
                     sceneSets: showsSceneSets ? sceneSets : nil,
+                    cutaways: cutaways,
                     onBack: close
                 )
                 .environmentObject(model)
@@ -3398,7 +3412,7 @@ private struct CreationWorkspaceView: View {
                         .disabled(!editorSession.hasUnsavedChanges || editorSession.isSaving)
                 }.padding(.horizontal)
                 NativeVisualPanel(session: editorSession, uploads: model.uploads, projectID: project.id,
-                    panelDrafts: editorSession.visualPanelDrafts, sceneSets: showsSceneSets ? sceneSets : nil,
+                    panelDrafts: editorSession.visualPanelDrafts, sceneSets: showsSceneSets ? sceneSets : nil, cutaways: cutaways,
                     chatRequest: chatPictureRequest, composePicture: chatPictureComposer, onPlaced: {
                         showsChatVisuals = false
                         openEditor()
@@ -3519,6 +3533,13 @@ private struct CreationWorkspaceView: View {
         sceneSets.configure(client: model.api, threadID: project.id, refresh: { await refreshNow() },
                             draftChanged: { await editorSession.synchronizePromptRevision() })
         sceneSets.reconcile(sceneSetEntries.map(\.set))
+    }
+
+    private func loadCutaways() async {
+        guard let cutawayItemID else { return }
+        cutaways.configure(client: model.api, itemID: cutawayItemID, consent: { await auth.generatedMediaConsent.answer() },
+                           draftChanged: { await editorSession.synchronizePromptRevision() })
+        await cutaways.load()
     }
 
     @ViewBuilder private func sceneSetRow(_ entry: SceneSetEntry) -> some View {
