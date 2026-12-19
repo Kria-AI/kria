@@ -212,7 +212,26 @@ celery_app.conf.update(
         # render time-limit guard source-scans worker.py so a reviewer cannot
         # move the broker timeout below a task's hard limit unnoticed.
         "visibility_timeout": 1900,
+        # KRI-1650 T7: a half-open socket (Upstash idle drop, network blip) must
+        # raise and reconnect instead of blocking a worker or the embedded Beat
+        # forever (kombu's default socket_timeout is None). 30 s stays above the
+        # BRPOP wait (polling_interval 10) so an idle poll is never cut. The
+        # health check is kombu's default, pinned. Measured locally (idle light
+        # worker, 120 s): 85 commands against 83 without these options, about
+        # one extra PING a minute per idle worker.
+        "socket_timeout": 30,
+        "socket_connect_timeout": 10,
+        "socket_keepalive": True,
+        "retry_on_timeout": True,
+        "health_check_interval": 25,
     },
+    # Result backend sockets (KRI-1650 T7): Celery's default has no connect
+    # timeout and no keepalive, so a dead backend connection could hang the
+    # task that stores a result. redis_socket_timeout keeps Celery's 120 s.
+    redis_socket_timeout=120,
+    redis_socket_connect_timeout=10,
+    redis_socket_keepalive=True,
+    redis_retry_on_timeout=True,
     # Redis result keys must live in the same namespace as broker keys.  Keep
     # this option absent in production for byte/config compatibility.
     **(
