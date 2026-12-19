@@ -2793,6 +2793,7 @@ def with_creator_words(
             break
         language = copy_language([window["text"]], request) if text_design else None
         replaced: set[int] = set()
+        held = len(taken)
         try:
             op = _place_research_text(
                 snapshot,
@@ -2818,9 +2819,10 @@ def with_creator_words(
                 ignore_removed=text_design is not None,
             )
         except ResearchUnavailable:
+            del taken[held:]
             continue
         if replaced:
-            taken.pop()
+            del taken[held:]
             continue
         added.append(op)
     return [*ops, *added]

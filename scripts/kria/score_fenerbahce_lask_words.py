@@ -56,8 +56,7 @@ F15 Privacy: anything but her typed words in her rows (a geocode, a part theme, 
     (only_her_typed_words).
 F16 Approval breaks: her rows become selectable facts, vanish on a kept selection, or the render
     refuses to replay a row with no source (approval_keeps_her_words).
-F17 Her words replace text or cover speech (with_creator_words never removes: covered by the
-    placement rule; approval_keeps_her_words replays through the same rule).
+F17 Her words replace text or cover speech (never_covers_text_or_speech).
 
 Checks (VERIFIED / NOT VERIFIED):
 
@@ -80,8 +79,10 @@ Checks (VERIFIED / NOT VERIFIED):
 8.  hook_is_not_match_text: nothing sourced is over Salzburg, and the writer was asked no hook.
 9.  unnamed_footage_stays_bare: the airport, the stadium fence and the rest of Salzburg carry no
     row; without her Linz clause the Linz streets carry none either.
-10. approval_keeps_her_words: her rows are no fact to select, ride with a kept selection, go with
-    a waiver, and replay at render on the approved plan.
+10. approval_keeps_her_words: her rows are no fact to select, ride with a kept selection and go
+    with a waiver. They are listed in the reply ("From your message"), never on the sources card
+    (a row without a source turns the iPhone's fact pick off). The render's text replay puts
+    them on the timeline where they were approved.
 11. misread_signs_refused: the rule refuses "işlrımıelırvıeş", "LANDFRASSLER" and "116", keeps
     "EUROPE", "FENERBAHÇE LONDON", "LANDSTRASSLER" and "DomQuartier Salzburg"; prod's answer on
     prod's slots is refused naming the flag's misread.
@@ -93,7 +94,10 @@ Checks (VERIFIED / NOT VERIFIED):
 15. tr_words_follow_the_place: a Turkish message maps by place and stays Turkish.
 16. only_the_stadium_named: words about the stadium alone make no row; the facts stay.
 17. too_long_is_never_cut: a clause too long for the hook is not cut; the writer hooks.
-18. one_part_changes_nothing: one part, no parts row, no words of hers.
+18. one_part_changes_nothing: one part, or a video no longer than its hook: no part rows and
+    no row of hers after the hook.
+19. never_covers_text_or_speech: her Linz row is placed over a clear window, and skipped over
+    a text bar already there (generated or hers) and over spoken words.
 """
 
 from __future__ import annotations
@@ -577,7 +581,7 @@ def _quote_checks(monkeypatch: Any, fixture: dict) -> list[dict]:
 
 
 def _variant_checks(monkeypatch: Any, fixture: dict) -> list[dict]:
-    """Checks 13 to 18: what her words may and may not become."""
+    """Checks 13 to 19: what her words may and may not become."""
     checks = []
     plan = _plan(fixture)
 
@@ -655,16 +659,20 @@ def _variant_checks(monkeypatch: Any, fixture: dict) -> list[dict]:
     checks.append(_check("too_long_is_never_cut", why, {"hers": hers}))
 
     checks.append(_one_part_check(monkeypatch, fixture, plan))
+    checks.append(_never_covers_check(monkeypatch, fixture, plan))
     return checks
 
 
 def _approval_check(monkeypatch: Any, fixture: dict, plan: Any, prepared: Any) -> dict:
-    """Check 10: her rows through the creator's fact selection and the render's replay."""
+    """Check 10: her rows through the creator's fact selection, the card, the reply and the
+    render's replay of the approved rows (the steps `compose_creation_text` runs for them)."""
     from app.kria import research_preview
     from app.pipeline.guided_story import compile_proposal_execution_plan
+    from app.schemas.text_composition import TextCompositionProgram
     from app.services.creation_text_composition import (
+        _digest,
         _lanes,
-        creation_model_snapshot,
+        replay_text_composition,
         snapshot_copy_constraints,
     )
     from app.services.researched_text import pinned_research_operations
@@ -675,20 +683,20 @@ def _approval_check(monkeypatch: Any, fixture: dict, plan: Any, prepared: Any) -
     waived = research_preview.keep(prepared, [])
     execution = compile_proposal_execution_plan(plan.snapshot)
     texts, slots = _lanes(execution)
-    snapshot = creation_model_snapshot(
-        plan.snapshot,
-        texts=texts,
-        slots=slots,
-        constraints=snapshot_copy_constraints(plan.snapshot, execution),
-        text_requirements=[],
-        beat_windows=execution["beat_windows"],
+    constraints = snapshot_copy_constraints(plan.snapshot, execution)
+    ops = pinned_research_operations(
+        kept, {"slots": slots, "text_bars": texts, "copy_constraints": constraints}
     )
-    replayed = [
-        op
-        for op in pinned_research_operations(prepared, snapshot)
-        if op["op"] == "add_text" and op["research"].get("origin") == "creator"
+    lane = replay_text_composition(
+        execution, TextCompositionProgram(base_digest=_digest(texts, slots), operations=ops)
+    )["text_elements"]
+    rendered = [
+        (row["text"], row["start_s"], row["end_s"])
+        for row in lane
+        if ((row.get("source_params") or {}).get("research") or {}).get("origin") == "creator"
     ]
     payload = research_preview.preview_payload(prepared, with_ids=True)
+    reply = research_preview.preview_lines(prepared)
     why = None
     if not hers:
         why = "no row of hers to approve"
@@ -698,33 +706,87 @@ def _approval_check(monkeypatch: Any, fixture: dict, plan: Any, prepared: Any) -
         why = "a kept selection loses her rows"
     elif not waived.waived or waived.texts:
         why = "keeping no fact does not waive the research"
-    elif [(op["text"], op["start_s"], op["end_s"]) for op in replayed] != [
-        (t.text, t.start_s, t.end_s) for t in hers
-    ]:
+    elif rendered != [(t.text, t.start_s, t.end_s) for t in hers]:
         why = "the render does not replay her rows where they were approved"
-    elif any("fact_id" in row for row in payload["explanations"] if row.get("origin")):
-        why = "the card offers her rows as facts"
+    elif any(not row["sources"] for row in payload["explanations"]):
+        # A row without a source turns the iPhone's fact pick off (ResearchSelection.swift).
+        why = "the sources card carries a row without a source"
+    elif any(f"“{t.text}” · From your message" not in reply for t in hers):
+        why = "the reply does not list her rows before she approves"
     return _check(
         "approval_keeps_her_words",
         why,
-        {"facts": len(ids), "hers": [t.text for t in hers], "replayed": len(replayed)},
+        {"facts": len(ids), "hers": [t.text for t in hers], "rendered": rendered},
     )
 
 
-def _one_part_check(monkeypatch: Any, fixture: dict, plan: Any) -> dict:
-    """Check 18: one part is the whole video and names nothing."""
+def _tagged(fixture: dict, plan: Any, parts: list) -> dict:
+    """The model snapshot `prepare` builds, tagged with ``parts`` and her typed words."""
     from app.kria.story_context_ask import with_creator_words
-    from app.services.researched_text import creator_hook, with_story_parts
+    from app.services.researched_text import with_story_parts
 
     snapshot = _TRIP._model_snapshot(fixture, plan)
-    parts = with_creator_words(plan.footage_parts[:1], fixture["typed_messages"])
-    tagged = with_story_parts(copy.deepcopy(snapshot), parts, fixture["recorded"]["research_topic"])
-    hook = {"start_s": 0.0, "end_s": 3.4, "max_characters": 51, "media_ids": []}
+    named = with_creator_words(parts, fixture["typed_messages"])
+    return with_story_parts(snapshot, named, fixture["recorded"]["research_topic"])
+
+
+def _one_part_check(monkeypatch: Any, fixture: dict, plan: Any) -> dict:
+    """Check 18: one part, or a video no longer than its hook, names nothing."""
+    from app.services.researched_text import creator_hook, creator_windows, design_opening
+
+    one = _tagged(fixture, plan, plan.footage_parts[:1])
+    hook_only = _tagged(fixture, plan, plan.footage_parts)
+    hook_only["slots"] = [
+        slot for slot in hook_only["slots"] if name(slot["media_id"]) in SALZBURG_OPENING
+    ]
+    hook = {**design_opening(hook_only)[0], "part": None}
+    why = None
+    if "story_parts" in one or creator_hook(one, hook) is not None:
+        why = "one part still tags the footage"
+    elif creator_windows(hook_only, text_design="A2", hook=None):
+        why = "a video no longer than its hook gets a row of hers after it"
+    return _check("one_part_changes_nothing", why)
+
+
+def _never_covers_check(monkeypatch: Any, fixture: dict, plan: Any) -> dict:
+    """Check 19: her words never replace text, never cover protected text or speech."""
+    from app.services.researched_text import creator_windows, with_creator_words
+
+    snapshot = _tagged(fixture, plan, plan.footage_parts)
+    [linz] = creator_windows(snapshot, text_design="A2", hook=None)[-1:]
+    bar = {"id": "her-title", "text": "Linz!", "start_s": linz["start_s"], "end_s": linz["end_s"]}
+
+    def placed(**changes: Any) -> list[dict]:
+        covered = {**copy.deepcopy(snapshot), **changes}
+        return with_creator_words(
+            [],
+            covered,
+            hook=None,
+            windows=[linz],
+            text_design="A2",
+            request=fixture["creator_request"],
+        )
+
+    plain = placed()
+    generated = placed(text_bars=[bar])
+    protected = placed(text_bars=[bar], copy_constraints={"her-title": "Linz!"})
+    spoken = placed(
+        spoken_edit=True,
+        captions={
+            "cues": [{"text": "we made it", "start_s": linz["start_s"], "end_s": linz["end_s"]}]
+        },
+    )
+    why = None
+    if [op["text"] for op in plain] != [HER_LINZ]:
+        why = "her Linz words are not placed over a clear window"
+    elif generated or protected:
+        why = "her words replace or cover text already over the Linz streets"
+    elif spoken:
+        why = "her words cover spoken words"
     return _check(
-        "one_part_changes_nothing",
-        "one part still tags the footage"
-        if "story_parts" in tagged or creator_hook(tagged, hook) is not None
-        else None,
+        "never_covers_text_or_speech",
+        why,
+        {"placed": len(plain), "over_text": len(generated), "over_speech": len(spoken)},
     )
 
 
