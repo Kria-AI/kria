@@ -56,6 +56,7 @@ _JOB_STORAGE_DELETION_LEASE = timedelta(minutes=10)
 _JOB_STORAGE_DELETION_RETRY_BASE_S = 60
 _JOB_STORAGE_DELETION_RETRY_MAX_S = 3600
 _JOB_STORAGE_DELETION_RETENTION = timedelta(days=30)
+_TAKE_FOLDER_RECHECK = timedelta(days=1)
 # Cleanup service: 2 receipts/job × at most 3 GCS calls × 3s × 2 jobs =
 # 36s worst-case storage time, leaving headroom inside this task's 60s soft limit.
 _VIDEO_POSTER_CLEANUP_SWEEP_LIMIT = 2
@@ -130,6 +131,22 @@ def _library_storage_owner(path: str) -> uuid.UUID | None:
     except (TypeError, ValueError):
         return None
     return owner if candidate == str(owner) else None
+
+
+def _take_folder_waits(prefix: str, outbox_job_id: uuid.UUID, protected_paths: set[str]) -> bool:
+    """Whether a deleted take's folder stays queued because an edit still shows a file in it.
+
+    Migration 0147 queues `users/{owner}/plan/{post}/pool/{take}/` under the take's own id. Its
+    cleanup ends only once the last edit lets go of the file (KRI-1866). Every other deletion
+    still leaves its protected files for good.
+    """
+    parts = prefix.split("/")
+    is_take_folder = (
+        len(parts) == 7
+        and (parts[0], parts[2], parts[4], parts[6]) == ("users", "plan", "pool", "")
+        and parts[5] == str(outbox_job_id)
+    )
+    return is_take_folder and any(path.startswith(prefix) for path in protected_paths)
 
 
 def _filter_referenced_project_storage(
@@ -518,6 +535,7 @@ def purge_job_storage(outbox_id: str) -> dict:
     prefixes_verified = 0
     prefixes_pending = 0
     retry_not_before: datetime | None = None
+    waiting: list[str] = []
     project_payload = (
         isinstance(payload, dict)
         and isinstance(payload.get("_creation_project_exact_paths"), list)
@@ -537,22 +555,31 @@ def purge_job_storage(outbox_id: str) -> dict:
                     guarded_prefixes, protected_paths=protected_paths
                 )
                 deleted += prefix_deleted
+                waiting = [
+                    prefix
+                    for prefix in guarded_prefixes
+                    if prefix not in failed_prefixes
+                    and _take_folder_waits(prefix, job_id, protected_paths)
+                ]
         except SoftTimeLimitExceeded:
             raise
         except Exception as exc:  # noqa: BLE001 — lease recovery handles outages
             deleted = 0
             failed = object_paths
             failed_prefixes = object_prefixes
+            waiting = []
             error = f"{type(exc).__name__}: {exc}"
         remaining_payload = {
             "_creation_project_exact_paths": failed,
-            "_creation_project_prefixes": failed_prefixes,
+            "_creation_project_prefixes": [*failed_prefixes, *waiting],
         }
         failed_count = len(failed) + len(failed_prefixes)
-        completed = not failed_count
+        completed = not failed_count and not waiting
         if failed_count and error is None:
             target_label = "storage targets" if failed_prefixes else "storage objects"
             error = f"{failed_count} {target_label} could not be deleted"
+        elif waiting and not failed_count:
+            retry_not_before = datetime.now(UTC) + _TAKE_FOLDER_RECHECK
     elif isinstance(payload, list):
         try:
             with _guard_project_storage_targets(payload, []) as (guarded_paths, _, _):
@@ -641,6 +668,14 @@ def purge_job_storage(outbox_id: str) -> dict:
                 prefixes_pending=prefixes_pending,
             )
         return result
+    if waiting and not failed_count:
+        log.info(
+            "purge_job_storage_waiting_for_edits",
+            outbox_id=outbox_id,
+            deleted=deleted,
+            folders_in_use=len(waiting),
+        )
+        return {"status": "pending", "deleted": deleted, "failed": 0}
     if not completed:
         log.warning(
             "purge_job_storage_pending_retry",
