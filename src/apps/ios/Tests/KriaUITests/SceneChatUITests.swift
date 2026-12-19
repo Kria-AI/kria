@@ -36,6 +36,14 @@ import XCTest
 /// the second picked scene not made while the phone keeps asking about the first; a scene that waits for the video drawn
 /// as being made (a spinner, "Making your scenes"); the phone asking about a waiting scene for as long as the approval
 /// waits; a fallback scene saying nothing; the waiting scenes not placed once the video is made.
+///
+/// KRI-1812, a scene prompt typed at the largest text size (the 2026-12 report: Turkish, Accessibility XXXL). Failure
+/// modes written before the fix: the line being typed sinking under the composer, the "View question" capsule or the
+/// header, because a field up to eight lines tall (about 407 pt) cannot fit the strip the keyboard leaves the chat (about
+/// 164 pt) and the chat follows the card's end, not the caret; the count appearing at 400 characters pinning the card's
+/// end again so the field leaves the screen at 500; Save or Cancel out of reach with the keyboard up; the 500 limit or the
+/// count from 400 drifting between two editors of one prompt; Cancel changing the idea; Save not writing the prompt back
+/// to the card; the default text size losing its inline editor; a made scene's Edit prompt keeping the inline field.
 @MainActor
 final class SceneChatUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
@@ -365,6 +373,73 @@ final class SceneChatUITests: XCTestCase {
         shot(app, "kri1711-turkish-editor")
         field(app).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the prompt takes typing")
+    }
+
+    // MARK: A prompt typed at the largest text size (KRI-1812)
+
+    /// Where a typed line can be read: above the keyboard, and under a sheet's bar when the prompt has a sheet, else under
+    /// the chat's header and above its composer. The chat's parts count only while their buttons are hittable.
+    private func readableStrip(_ app: XCUIApplication, save: String) -> ClosedRange<CGFloat> {
+        let window = app.windows.firstMatch.frame
+        var top = window.minY, bottom = window.maxY
+        let bar = app.navigationBars.containing(.button, identifier: save).firstMatch
+        if bar.exists {
+            top = max(top, bar.frame.maxY)
+        } else {
+            if element(app, "workspace-menu-toggle").isHittable { top = max(top, app.otherElements["workspace-header"].frame.maxY) }
+            for id in ["chat-answering", "chat-attach"] where element(app, id).isHittable {
+                bottom = min(bottom, element(app, id).frame.minY)
+            }
+        }
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists { bottom = min(bottom, keyboard.frame.minY) }
+        return top...max(top, bottom)
+    }
+
+    /// The line being typed, then the whole field, lies in the readable strip. Typing at the end lands on the field's last
+    /// line (a field past its lines scrolls inside itself to keep the caret there), about 50 pt tall at this size.
+    private func assertReadable(_ field: XCUIElement, in app: XCUIApplication, save: String, _ moment: String,
+                                file: StaticString = #filePath, line: UInt = #line) {
+        let strip = readableStrip(app, save: save), frame = field.frame, height = min(50, frame.height)
+        let caretLine = CGRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height)
+        XCTAssertLessThanOrEqual(caretLine.maxY, strip.upperBound + 1, "\(moment): the line being typed is under the keyboard or "
+                                 + "the composer: caret line \(caretLine), readable \(strip)", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(caretLine.minY, strip.lowerBound - 1, "\(moment): the line being typed is under the header "
+                                    + "or bar: caret line \(caretLine), readable \(strip)", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(frame.minY, strip.lowerBound - 1, "\(moment): the field runs under the header or bar: field "
+                                    + "\(frame), readable \(strip)", file: file, line: line)
+    }
+
+    /// The keyboard, from the sheet's own focus or from a tap on the field's end.
+    private func startTyping(_ field: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 2) {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.95)).tap()
+        }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the prompt takes typing")
+    }
+
+    func testAtTheLargestTextTheLineBeingTypedStaysVisible() {
+        let app = launch(["KRIA_CHAT_SCENE_IDEAS": "long"], language: "tr", largestText: true)
+        openIdeas(app, language: "tr")
+        let describe = app.buttons["scene-describe-own"]
+        reveal(describe, in: app)
+        settle(describe)
+        describe.tap()
+        let prompt = field(app)
+        startTyping(prompt, in: app)
+        prompt.typeText(String(repeating: "Gol. Taraftar ayakta. ", count: 14))
+        settle(prompt)
+        assertReadable(prompt, in: app, save: "scene-editor-save", "after 308 characters")
+        let save = app.buttons["scene-editor-save"]
+        XCTAssertTrue(save.isHittable, "Save stays in reach with the keyboard up")
+        shot(app, "kri1812-typing-largest")
+        save.tap()
+        let own = app.buttons["scene-own-0"]
+        XCTAssertTrue(own.waitForExistence(timeout: 5), "Save writes the prompt back to the card")
+        XCTAssertTrue(own.isSelected, "a saved own prompt is picked")
+        XCTAssertTrue(own.label.contains("Taraftar ayakta."), "the card shows the typed prompt: \(own.label)")
+        shot(app, "kri1812-saved-largest")
     }
 
     // MARK: Pictures inside scenes (KRI-1738)
