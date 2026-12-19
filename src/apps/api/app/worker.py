@@ -95,6 +95,7 @@ celery_app = Celery(
         # an explicit `queue=settings.poster_repair_queue` instead.
         "app.tasks.poster_repair",
         "app.tasks.scene_render",
+        "app.tasks.fal_video_jobs",
     ],
 )
 
@@ -119,6 +120,7 @@ MAINTENANCE_TASK_NAMES: tuple[str, ...] = (
     "tasks.sweep_notifications",
     "tasks.deliver_notification",
     "tasks.reconcile_generated_media",
+    "tasks.poll_fal_video_job",
     "tasks.reconcile_export_verifications",
     "app.tasks.request_following.collect",
     "tasks.sweep_stale_jobs",

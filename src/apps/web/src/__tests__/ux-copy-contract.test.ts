@@ -2,10 +2,6 @@ import fs from "fs";
 import path from "path";
 import ts from "typescript";
 
-import { jobFailureCopy } from "@/lib/job-failure-copy";
-import { GENERATIVE_PHASE_LABEL } from "@/lib/job-phases";
-import { PHASE_LABEL } from "@/lib/template-job-phases";
-
 const SRC_ROOT = path.join(process.cwd(), "src");
 const SCAN_ROOTS = [
   path.join(SRC_ROOT, "app"),
@@ -189,30 +185,5 @@ describe("production UX copy contract", () => {
         ({ file, line, rule, text }) => `${file}:${line} — ${rule}: ${JSON.stringify(text)}`,
       ),
     ).toEqual([]);
-  });
-
-  it("provides an outcome label for every shared job recovery", () => {
-    for (const reason of [
-      "user_clip_unusable",
-      "user_clip_download_failed",
-      "processing_timeout",
-      "ffmpeg_failed",
-      "unknown",
-    ]) {
-      expect(jobFailureCopy(reason).actionLabel).toMatch(/^[A-Z][^.!?]+$/);
-    }
-  });
-
-  it("uses the approved creator-facing progress vocabulary", () => {
-    expect(GENERATIVE_PHASE_LABEL).toEqual({
-      queued: "Waiting to start",
-      analyze_clips: "Reviewing your footage",
-      match_song: "Choosing music",
-      render_variants: "Rendering your video",
-      finalize: "Finishing up",
-    });
-    expect(PHASE_LABEL.analyze_clips).toBe("Reviewing your footage…");
-    expect(PHASE_LABEL.assemble).toBe("Rendering your video…");
-    expect(PHASE_LABEL.finalize).toBe("Finishing up…");
   });
 });

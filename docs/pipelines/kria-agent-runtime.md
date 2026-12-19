@@ -1534,6 +1534,13 @@ render carries none; the newest card in the thread is what the creator last saw)
   story order: after a render the order the plan laid out, before one the story sequencer's
   (`KRIA_STORY_SEQUENCER_ENABLED`; the card then also has `story: true`). `spoken_roles` is not
   produced (no such ledger actor).
+- `kind` / `part` on the iPhone (KRI-1852): a photo is `kind: "image"` with an `asset-<uuid>` id, a plan item
+  Visual and not chat media, and the card carries no picture URL (events keep signed URLs). The phone reads
+  the plan item's Visuals once per set of `asset-` ids (`ClipPoolPreviews`, shared with the clip picker) and
+  draws the smallest rendition (`preview_url`, then `display_url`); a failed read says so with a retry, and
+  signed URLs are read again before the hour ends. `part` is drawn as a name above the clips of each part
+  (strip) and above the row that starts it (sheet), only when two parts exist, and follows the clip when the
+  creator drags. `group` is not drawn: it equals the clip's own words when the creator gave any.
 - `moved`: moved since the previous card in the thread (the minimal set: moving one clip past three marks
   that clip). The first card has none.
 - `shown`: the strip is in the chat. True only with 2+ clips and at least one position whose source is not a
@@ -1772,6 +1779,45 @@ id (`asset-` for a Visual); a photo placed on top is a card over the video, not 
 everything, 14 over the draft's selection, same order as the montage), nothing pinned, the switch
 off reproducing the recorded prod plan, and the creator's order winning.
 
+### The card is the order that renders (prod thread 88edb12f)
+
+The same trip reused from the library had no capture times. The card listed 12 of the 15 items
+that played (it filtered by the model's `selected_media_ids`, while `turn_visuals` keeps every
+photo no creator signal rules out), and both the card and the montage spread the photos over the
+upload order although the planner had listed its pick as the story it described.
+
+- **One played set.** `story_parts.played_inputs(assignments, pool, strategy=, brief=)` is what a
+  draft plays: the clips dispatch hands the worker (`_creator_selected_clip_paths` without a
+  proposal, `_collapse_duplicate_uploads`) and, for a montage without a recorded voiceover, the
+  Visuals `turn_visuals` keeps minus photos placed on top. `ledger_base`/`load_ledger_base[_sync]`
+  take the draft's `strategy` and `brief` and build the base over it, so scatter slots and part
+  boundaries match the montage. Readers: the turn card (`clip_order_card.card_for`), the planner
+  (`draft_ledger_base`, the newest draft's), the drag turn, the approve-time close and rebind.
+  `card_ids` lists the whole base for such a montage; `story_context_ask` still reads the whole day.
+- **The planner's story when nothing is dated.** `story_parts.planner_ids(strategy)` is the model's
+  ordered pick when it may stand: `selection_author` model, `media_scope` selected, a guided story
+  or explainer direction with a `story_structure`, no ordering choice, order row or editorial
+  plan, and no order in the brief. With fewer than two dated items, `default_order` and the
+  montage's story branch play it (`planner_order`; basis `planner_order` in the plan record, card
+  source `ai_story`). An item it did not list plays after the listed item whose theme shares the
+  most words, else before the next listed item it was uploaded beside. Dated parts still win.
+- **The shown order is pinned.** After the gate and the story sequencer, `planner._with_shown_order`
+  stamps `clip_order_shown` (`clip_order_ledger.with_shown`) on the approval-bound snapshot with
+  the order the card shows (`clip_order_card.shown_pin`, spoken welcome/sign-off seats applied),
+  and the card shows exactly that. The montage plays it last (`plan_unified_montage(shown_order=)`,
+  read through `snapshot_shown`). It is not `clip_order_ids`: the contract, readiness, receipts and
+  `story_default_for` ignore it, story parts still label the plan, and `media_identity` never
+  reads it. A creator's or the sequencer's order (`with_order`) drops it. Not pinned: a stated
+  order, a creator position, an order basis in the brief, a rendered draft.
+- **Editorial plans show no card** (`card_applies`): the beats own the order and a drag never
+  moved them.
+
+Replay: `make kria-replay FIXTURE=fenerbahce-lask-undated`
+(`tests/kria/test_fenerbahce_lask_undated_replay.py`): card set and order equal the worker plan
+(`preflight_montage_plan`) for the incident, a clip subset, a creator pick, a fast montage, a
+videos-only ask, a photo on top, dated and mixed media, a welcome clip and a creator drag; the
+switch off replays production.
+
 ### Researched text follows the parts (`STORY_PARTS_TEXT_ENABLED`, KRI-1816 PR 2)
 
 The same thread's researched match facts were laid evenly over the whole video, goal lines over
@@ -1801,9 +1847,61 @@ from the render's `compose(candidate)` (unapproved research only; approved rows 
 `pinned_research_operations`, untouched). Follow-up chat research has no parts.
 
 **Known gaps.** Parts exist only where the plan ordered by them: a dragged order, a contract pin
-or an editorial plan leaves none, so text there is spread as before. The other parts are left
-bare, not captioned: a sourced row needs cited facts, and the place label is in the phone's
-locale. No live writer run has been measured on a tagged snapshot.
+or an editorial plan leaves none, so text there is spread as before. The parts off the topic get
+sourced text only through their own search (below); without one they stay bare. No live writer
+run has been measured on a tagged snapshot.
+
+### Sourced text for the other parts (`STORY_PART_RESEARCH_ENABLED`, KRI-1857)
+
+With the parts, the morning market and the city walk of b44103a6 stayed bare ("there's still
+nothing about how I went to the Christmas market before the game"). Off by default until a live
+run. On a split snapshot, `with_story_parts` gives the biggest parts off the topic (at most
+`MAX_PART_SEARCHES` = 2, by clips played, one per distinct topic) a `search`: `part_search_topic(part)`, her story answer for the part
+(`creator_label`) else the phone's place, with the month it was filmed ("Altstadt, Salzburgo,
+Áustria, December 2026"). Never the theme or what a model saw: on-screen text comes only from
+cited pages and her own words. Her words for the part therefore reach the web search provider
+as she wrote them. A label that is not a valid research topic (an @, an address) falls back to
+the place; a part with neither stays bare. Two parts with one topic are searched once (the
+same prompt is one ledger key).
+
+`run_researched_revision` runs those searches beside the topic's (`_grounded`, a thread each,
+context copied, so the wait is one search). Each is the same `GroundedResearchAgent` (prompt
+unchanged, own ledger reservation, `max_tool_cost_usd` per call). A part's facts keep their first
+`MAX_PART_FACTS` = 8, lose any line with a score (a part's search can find the result), are
+re-numbered `p1-fact-0` and carry `ResearchFact.part_id`; they follow the topic's facts in one
+`ResearchEvidence`. A part search that fails, finds nothing or is refused by the cost guard
+returns nothing and its part stays bare; it never fails the topic's search.
+
+A part with facts is marked `researched` and its windows are offered too. A window never joins
+clips written from different facts (`_slot_source`: the topic's, a part's, or none). Over the
+captions a design holds (B1's rows, an A design's `max_captions`) a part's runs are joined, then
+dropped, before any run over the topic changes, so the windows over the topic are exactly those
+of the switch-off run. When no window over a searched part is left, or none over the topic, the
+part facts are not used and the run is the switch-off run (`_with_part_facts`).
+The writer is told that a window whose `part.topic_relevant` is false takes only facts with its
+`part_id`, every other window only facts without one (`_PART_RESEARCH_GUIDANCE`); placement
+enforces it (`_misbound`): sent back once with the reason, dropped on the last round. The hook may
+cite any fact. The reviewer is told a part's facts over its part are context, and a last-round
+rejection with part lines present re-reviews the topic's lines alone, so a part line never costs
+her today's text. `uncovered_design_windows` reads the searched parts from the ops' facts.
+
+`research_preview.analysis_basis` adds `part_topics` when a part can be searched, so naming a
+part makes a cached result stale; turning the switch on makes every cached result for a draft
+with two parts and a place stale once. Each prepared row keeps its own sources, so the card and
+the iPhone's sources sheet need no change (the mobile contract gains an optional
+`ResearchFact.part_id` and 46 facts). Cost: up to two more searches per research draft with
+parts (prod measured $0.070 for one search, thread 88edb12f), paid by Kria. Switch off, or no part
+with facts: the topic's search only, byte-identical prompts and output.
+
+**Worst case with facts found** (why it is off by default): the writer gets up to two more
+windows and 16 more facts, unmeasured live (prod measured the writer at 48.1s of its 60s on
+thread 88edb12f), and the fence can spend the correction round. A writer that fails then takes
+the topic's text with it, as any writer failure does today.
+
+**Replay.** `fenerbahce-lask-trip` checks 25 to 35 answer the part searches with hand-written
+stand-ins from public pages (`part_searches`). The stub writer's Salzburg line cites the
+salzburg.info fact and the match lines stay on the stadium, in B1, A2 and legacy. A stub writer
+proves the fence and plumbing, not what a model writes; no live search has been run for a part.
 
 ### What happened in each part (`story_context` question, KRI-1816)
 
@@ -1833,6 +1931,7 @@ p1_media: "id id"}`), so a re-plan keeps it and the binding carries it to the wo
 never a brief request (`answers_intro_look_card`). Her words reach the Main Creator as `creator`
 facts on each part's media, and the montage plan as `StoryPart.creator_label`
 (`story_parts.label_parts`, matched by media id because the played selection is re-segmented).
+With `STORY_PART_RESEARCH_ENABLED` a part's label is also its web search topic (below).
 They are never put on the clips' facts, so a place label stays the place. Her answer message is
 never read as a request either. Every model-facing reader of her lines (`model_text`: the Main
 Creator's message and history, the clip-intent planner's raw request, the gate's request, the

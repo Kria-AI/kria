@@ -370,6 +370,22 @@
         }
       }
     },
+    "Some previews didn’t load." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Einige Vorschauen wurden nicht geladen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bazı önizlemeler yüklenemedi."
+          }
+        }
+      }
+    },
     "Start time" : {
       "localizations" : {
         "de" : {
@@ -12531,6 +12547,22 @@
         }
       }
     },
+    "Clip %lld, photo, open preview" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Clip %lld, Foto, Vorschau öffnen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Klip %lld, fotoğraf, önizlemeyi aç"
+          }
+        }
+      }
+    },
     "Clip %lld, position %lld of %lld. %@" : {
       "localizations" : {
         "de" : {
@@ -15858,6 +15890,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Kendi sahneni anlat"
+          }
+        }
+      }
+    },
+    "Describe your video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beschreibe dein Video"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Videonuzu tarif edin"
           }
         }
       }
@@ -25819,6 +25867,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Diğer oluşturma seçenekleri"
+          }
+        }
+      }
+    },
+    "More ideas" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weitere Ideen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Başka fikirler"
           }
         }
       }

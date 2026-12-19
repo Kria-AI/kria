@@ -1,0 +1,27 @@
+"""Poll a paid fal video job and keep its result (KRI-1818). Rules: services/fal_video_jobs.py."""
+
+from __future__ import annotations
+
+import uuid
+
+from app.services import fal_video_jobs as jobs
+from app.tasks.scene_render import SCENE_RENDER_QUEUE
+from app.worker import celery_app
+
+
+# On `light` (MAINTENANCE_TASK_NAMES): a countdown message does not keep the render worker awake, so
+# each poll would wait for that machine to restart.
+@celery_app.task(name="tasks.poll_fal_video_job", soft_time_limit=150, time_limit=180)
+def poll_fal_video_job(operation_id: str, attempt: int = 0) -> str:
+    return jobs.poll_video_job(uuid.UUID(operation_id), attempt=attempt)
+
+
+# The encode needs the render worker.
+@celery_app.task(
+    name="tasks.admit_fal_video_job",
+    queue=SCENE_RENDER_QUEUE,
+    soft_time_limit=240,
+    time_limit=270,
+)
+def admit_fal_video_job(operation_id: str) -> str:
+    return jobs.admit_video_job(uuid.UUID(operation_id))

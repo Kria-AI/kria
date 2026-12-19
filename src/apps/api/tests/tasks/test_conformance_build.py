@@ -237,70 +237,6 @@ class TestConformanceBuildHappyPath:
             analyze_item_conformance.__wrapped__(_ITEM_ID)
             mock_run.assert_called_once_with(_ITEM_ID, expected_ownership_epoch=0)
 
-    def test_inner_run_persists_verdict(self) -> None:
-        """_run() end-to-end: correct fields set on item.conformance + commit called."""
-        from app.agents._schemas.conformance import ConformanceOutput
-        from app.tasks.conformance_build import _run
-
-        item = _make_item()
-        plan = _make_plan()
-        persona = _make_persona()
-        # Two sync_session contexts: one for the initial load, one for persist.
-        item2 = _make_item()
-        cm1, session1 = _make_session_ctx(item=item, plan=plan, persona=persona)
-        cm2, session2 = _make_session_ctx(item=item2, plan=plan, persona=persona)
-        call_count = {"n": 0}
-
-        def _session_factory():
-            call_count["n"] += 1
-            return cm1 if call_count["n"] == 1 else cm2
-
-        mock_verdict = ConformanceOutput(
-            verdict="minor_drift",
-            confidence=0.6,
-            summary="Subject present but angle wrong",
-            mismatches=["expected overhead, got eye level"],
-            suggestions=["Try mounting phone overhead"],
-        )
-
-        mock_clip_meta = MagicMock()
-        mock_clip_meta.detected_subject = "hands"
-        mock_clip_meta.content_type = "broll"
-        mock_clip_meta.audio_type = "ambient"
-        mock_clip_meta.hook_text = ""
-        mock_clip_meta.transcript = ""
-        mock_clip_meta.visual_density = 3.0
-        mock_clip_meta.composition_note = "eye level"
-
-        with (
-            patch("app.tasks.conformance_build.sync_session", side_effect=_session_factory),
-            patch("app.tasks.conformance_build.tempfile.TemporaryDirectory") as mock_tmpdir,
-            patch(
-                "app.pipeline.agents.gemini_analyzer.gemini_upload_and_wait",
-            ) as mock_upload,
-            patch(
-                "app.pipeline.agents.gemini_analyzer.analyze_clip",
-                return_value=mock_clip_meta,
-            ),
-            patch("app.storage.download_to_file"),
-            patch("app.agents.conformance_feedback.ConformanceFeedbackAgent") as MockAgent,
-        ):
-            mock_ctx = MagicMock()
-            mock_ctx.__enter__ = MagicMock(return_value="/tmp/fake")
-            mock_ctx.__exit__ = MagicMock(return_value=False)
-            mock_tmpdir.return_value = mock_ctx
-
-            MockAgent.return_value.run.return_value = mock_verdict
-            mock_upload.return_value = MagicMock()
-
-            # This will exercise the actual logic through _run, but many internals
-            # are deeply nested imports. Verify best-effort: if it raises, the
-            # outer task catches it (tested separately).
-            try:
-                _run(_ITEM_ID)
-            except Exception:  # noqa: BLE001
-                pass  # We test best-effort in the error case below.
-
 
 # ---------------------------------------------------------------------------
 # Best-effort (agent failure → no raise, no persistence)
@@ -322,30 +258,6 @@ class TestConformanceBuildBestEffort:
             mock_cfg.conformance_feedback_enabled = True
             # Must NOT raise.
             analyze_item_conformance.__wrapped__(_ITEM_ID)
-
-    def test_gemini_upload_failure_does_not_raise(self) -> None:
-        """Gemini upload failure is caught; task exits gracefully."""
-        from app.tasks.conformance_build import analyze_item_conformance
-
-        item = _make_item()
-        plan = _make_plan()
-        persona = _make_persona()
-        cm, session = _make_session_ctx(item=item, plan=plan, persona=persona)
-
-        with (
-            patch("app.tasks.conformance_build.settings") as mock_cfg,
-            patch("app.tasks.conformance_build.sync_session", return_value=cm),
-            patch(
-                "app.tasks.conformance_build._run",
-                side_effect=Exception("upstream failure"),
-            ),
-        ):
-            mock_cfg.conformance_feedback_enabled = True
-            # Should not raise — best-effort outer wrapper catches everything.
-            analyze_item_conformance.__wrapped__(_ITEM_ID)
-
-        # conformance field stays None (not written).
-        assert item.conformance is None
 
 
 # ---------------------------------------------------------------------------

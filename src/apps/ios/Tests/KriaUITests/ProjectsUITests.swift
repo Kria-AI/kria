@@ -31,7 +31,8 @@ final class ProjectsUITests: XCTestCase {
         createFreshChat(in: app)
         let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Project actions for'")).firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 20))
-        let originalTitle = app.staticTexts["workspace-project-title"].label
+        let title = app.staticTexts["workspace-project-title"]
+        XCTAssertFalse(title.exists, "A fresh chat is untitled, so the header shows no name")
         menu.tap()
         app.buttons["Rename project"].tap()
         let renamePanel = app.alerts["Rename project"]
@@ -40,7 +41,7 @@ final class ProjectsUITests: XCTestCase {
         XCTAssertLessThan(renamePanel.frame.height, app.frame.height * 0.5,
                           "Rename should stay a compact native alert")
         app.buttons["Cancel"].tap()
-        XCTAssertEqual(app.staticTexts["workspace-project-title"].label, originalTitle)
+        XCTAssertFalse(title.exists, "Cancelling rename leaves the untitled header blank")
         menu.tap()
         let delete = app.buttons["Delete project"]
         XCTAssertTrue(delete.waitForExistence(timeout: 3))
@@ -49,8 +50,7 @@ final class ProjectsUITests: XCTestCase {
         let confirmation = app.alerts["Delete this project?"]
         XCTAssertTrue(confirmation.waitForExistence(timeout: 3))
         confirmation.buttons["Cancel"].tap()
-        XCTAssertTrue(app.staticTexts["workspace-project-title"].waitForExistence(timeout: 3))
-        XCTAssertEqual(app.staticTexts["workspace-project-title"].label, originalTitle)
+        XCTAssertFalse(title.waitForExistence(timeout: 3), "Cancelling delete does not invent a title")
     }
 
     func testRenameValidatesNameAndRetainsInputAfterFailedSaveAndRetry() {
@@ -58,7 +58,8 @@ final class ProjectsUITests: XCTestCase {
         app.launchArguments = ["-ui-testing-chat"]
         app.launch()
         createFreshChat(in: app)
-        let originalTitle = app.staticTexts["workspace-project-title"].label
+        let title = app.staticTexts["workspace-project-title"]
+        XCTAssertFalse(title.exists)
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Project actions for'")).firstMatch.tap()
         app.buttons["Rename project"].tap()
         let renamePanel = app.alerts["Rename project"]
@@ -90,7 +91,7 @@ final class ProjectsUITests: XCTestCase {
             XCTAssertEqual(field.value as? String, proposed, "A failed save must retain the exact user's input")
         }
         app.buttons["Cancel"].tap()
-        XCTAssertEqual(app.staticTexts["workspace-project-title"].label, originalTitle)
+        XCTAssertFalse(title.exists, "A failed rename that is cancelled leaves the header untitled")
     }
 
     func testPartialDrawerDragsAlwaysSettleAtTheNearestEndpoint() {

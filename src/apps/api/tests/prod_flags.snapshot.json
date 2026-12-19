@@ -433,6 +433,10 @@
       "source": "default",
       "value": true
     },
+    "fal_fake_transport": {
+      "source": "default",
+      "value": false
+    },
     "freehand_drawing_enabled": {
       "source": "default",
       "value": true
@@ -1770,6 +1774,10 @@
     "story_idea_forms_enabled": {
       "source": "default",
       "value": true
+    },
+    "story_part_research_enabled": {
+      "source": "default",
+      "value": false
     },
     "story_parts_order_enabled": {
       "source": "default",

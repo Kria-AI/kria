@@ -1,6 +1,7 @@
 import SwiftUI
 
-// KRI-1273: the look of an AI suggestion chip, so a suggestion reads differently from a gray answer.
+// Reserved for a moment when Kria is actively thinking or loading. Resting suggestion chips do not use it:
+// one Butter primary and quiet outlined chips carry the next step, and a spinning edge on every chip does not.
 //
 // - Glass fill (`KriaGlassBackground`: Reduce Transparency -> solid, iOS 26 -> Liquid Glass, else material) with a
 //   faint cool tint, a soft turning multi-hue light on its edge, and a faint sheen crossing the glass.

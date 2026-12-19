@@ -28,6 +28,7 @@ from app.routes import (
     admin_creator_memory,
     admin_creator_style,
     admin_edit_feedback,
+    admin_generated_media,
     admin_generative,
     admin_jobs,
     admin_kria,
@@ -412,6 +413,9 @@ app.include_router(
     admin_sound_effects.router, prefix="/admin/sound-effects", tags=["admin-sound-effects"]
 )
 app.include_router(admin_generative.router, prefix="/admin/generative", tags=["admin-generative"])
+app.include_router(
+    admin_generated_media.router, prefix="/admin/generated-media", tags=["admin-generated-media"]
+)
 app.include_router(
     admin_creator_memory.router,
     prefix="/admin/creator-memory",

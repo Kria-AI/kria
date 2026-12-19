@@ -646,7 +646,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertEqual(toggle.label, "Open projects", "Format-card swipes must not open the drawer")
         let closedMenuX = toggle.frame.minX
         let viewport = app.windows.firstMatch.frame
-        XCTAssertEqual(app.staticTexts["workspace-project-title"].frame.midX, viewport.midX, accuracy: 2)
+        XCTAssertFalse(app.staticTexts["workspace-project-title"].exists, "An untitled chat shows no title in the header")
         XCTAssertFalse(app.buttons["header-new-chat"].exists)
         toggle.tap()
         XCTAssertTrue(app.staticTexts["Recent chats"].waitForExistence(timeout: 2))
@@ -1388,7 +1388,7 @@ final class CreationUITests: XCTestCase {
         // Dismiss the keyboard before scrolling again: it shrinks the conversation's visible band enough
         // that the next guess can sit entirely underneath it, out of any swipe's reach. The header's tap
         // gesture only clears focus, so the draft (and its appended correction) survives.
-        app.staticTexts["workspace-project-title"].tap()
+        app.otherElements["workspace-header"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
         scrollIntoView(plain, in: app)
         plain.tap()
@@ -1675,7 +1675,7 @@ final class CreationUITests: XCTestCase {
         // The reply is intentionally outside LazyVStack's visible region.
         // The persistent composer changes when the proposal projection arrives.
         let proposalArrived = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", "Tell Kria what you want…"),
+            predicate: NSPredicate(format: "value == %@", "Add instructions (optional)"),
             object: app.textFields["Message Kria"]
         )
         XCTAssertEqual(XCTWaiter.wait(for: [proposalArrived], timeout: 12), .completed)
@@ -2224,7 +2224,7 @@ final class CreationUITests: XCTestCase {
         attachScreenshot(app, "reply-option-other-composer-focused")
 
         // A chip sends exactly its label, as plain text.
-        app.staticTexts["workspace-project-title"].tap()
+        app.otherElements["workspace-header"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
         scrollIntoView(second, in: app)
         second.tap()
@@ -4010,7 +4010,7 @@ final class CreationUITests: XCTestCase {
         app.buttons["chat-send-message"].tap()
         assertSubmissionStatusVisible(in: app, composer: composer)
         attach(app, "Pending message keyboard open")
-        app.staticTexts["workspace-project-title"].tap()
+        app.otherElements["workspace-header"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(eventually(timeout: 5) { !app.keyboards.firstMatch.exists })
         assertSubmissionStatusVisible(in: app, composer: composer)
         let bubble = app.staticTexts["You: Keep this pending message visible"]
@@ -4153,7 +4153,7 @@ final class CreationUITests: XCTestCase {
     private func replaceSubmissionText(_ message: String, in composer: XCUIElement, app: XCUIApplication) {
         composer.tap()
         if let existing = composer.value as? String,
-           !["", "Tell Kria what you want…", "Add instructions (optional)"].contains(existing) {
+           !["", "Tell Kria what you want…", "Describe your video", "Add instructions (optional)", "Type your answer"].contains(existing) {
             composer.press(forDuration: 1.2)
             let selectAll = app.menuItems["Select All"]
             XCTAssertTrue(selectAll.waitForExistence(timeout: 5))
@@ -4202,7 +4202,7 @@ final class CreationUITests: XCTestCase {
             XCTAssertNotEqual(composer.value as? String, "Keep my first clip")
             assertSubmissionStatusVisible(in: app, composer: composer)
             attach(app, "Unconfirmed message keyboard open")
-            app.staticTexts["workspace-project-title"].tap()
+            app.otherElements["workspace-header"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             XCTAssertTrue(eventually(timeout: 5) { !app.keyboards.firstMatch.exists })
             assertSubmissionStatusVisible(in: app, composer: composer)
             attach(app, "Unconfirmed message keyboard closed")

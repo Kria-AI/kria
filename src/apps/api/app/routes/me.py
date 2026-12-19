@@ -52,6 +52,7 @@ from app.models import (
     CreatorMemoryItem,
     CreatorMemoryOperation,
     CreatorMemoryOutbox,
+    GeneratedMediaOperation,
     Job,
     JobClip,
     JobStorageDeletion,
@@ -3467,8 +3468,10 @@ async def confirm_account_deletion(
                 },
             ) from exc
 
-    # Follow the repository mutation order before taking any Job lock. Plan
-    # editors acquire ContentPlan -> Persona -> PlanItem -> Job.
+    # Follow the repository mutation order before taking any Job lock: the user first
+    # (`app.db_locks`; ``key_share`` lets foreign-key checks through). Plan editors acquire
+    # ContentPlan -> Persona -> PlanItem -> Job.
+    await db.get(User, user.id, with_for_update={"key_share": True})
     locked_plan_ids = (
         (
             await db.execute(
@@ -3507,6 +3510,14 @@ async def confirm_account_deletion(
         (await db.execute(select(Job).where(Job.user_id == user.id).with_for_update()))
         .scalars()
         .all()
+    )
+    # Video jobs lock their operation and then its cost reservation. The users cascade reaches
+    # the reservation first, so without this the two deadlock.
+    await db.execute(
+        select(GeneratedMediaOperation.id)
+        .where(GeneratedMediaOperation.user_id == user.id)
+        .order_by(GeneratedMediaOperation.id)
+        .with_for_update()
     )
     job_ids = [str(j.id) for j in jobs]
     raw_paths = [j.raw_storage_path for j in jobs if j.raw_storage_path]

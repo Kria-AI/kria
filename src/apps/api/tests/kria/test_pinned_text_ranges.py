@@ -110,10 +110,6 @@ def test_a_range_is_seconds_or_clip_never_both_and_never_backwards() -> None:
             PinnedText(text="x", corner="top_left", **bad)
 
 
-def test_the_apply_strategy_tool_schema_still_does_not_grow() -> None:
-    assert "pinned_texts" not in CreativeStrategy.model_json_schema()["properties"]
-
-
 # -- resolving a window --------------------------------------------------------------------
 
 

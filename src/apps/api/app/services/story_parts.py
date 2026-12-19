@@ -9,8 +9,10 @@ every item and went unused.
 into parts where more than ``SPLIT_GAP`` passes between two of them or the place changes; an
 undated item joins the part it looks most like. ``default_order`` is the order nobody chose
 (``STORY_PARTS_ORDER_ENABLED``): the parts in time order, Visuals without a capture time spread
-between them, exactly as the unified montage plays it. The clip-order card, the ledger the card
-projects and the montage planner all read it from here, so the card shows the order that plays.
+between them, exactly as the unified montage plays it; with nothing dated, the planner's own
+story order where it may stand (``planner_ids``, prod thread 88edb12f). The clip-order card, the
+ledger the card projects and the montage planner all read it from here, over what the draft plays
+(``played_inputs``), so the card shows the order that plays.
 
 No model call. The one query, the item's Visuals (``_pool_query``), runs only in the loaders.
 """
@@ -235,25 +237,111 @@ def story_order(
     return parts if parts and parts[0].basis != "attachment" else None
 
 
+_STORY_DIRECTIONS = frozenset({"guided_story", "text_explainer"})
+
+
+def planner_ids(strategy: Mapping[str, Any] | None) -> tuple[str, ...]:
+    """The planner's own ordered pick, when it may stand as the story order nobody stated.
+
+    Prod thread 88edb12f: library-reused media carry no capture time, so no story parts form, and
+    the planner had listed its pick as the story it described (daytime market, night walk,
+    stadium). That list is inferred, not asked for (`main_creator.txt` never asks for an order),
+    so it counts only for a story the model both picked and described: ``selection_author``
+    "model" over a ``selected`` scope, a guided story or explainer direction with a
+    ``story_structure``, and nothing else ordering it (an ordering choice, an order row, an
+    editorial plan). Empty otherwise."""
+    if not isinstance(strategy, Mapping):
+        return ()
+    intents = strategy.get("resolved_clip_intents")
+    if (
+        strategy.get("selection_author") != "model"
+        or strategy.get("media_scope") != "selected"
+        or strategy.get("direction") not in _STORY_DIRECTIONS
+        or not strategy.get("story_structure")
+        or strategy.get("ordering_choice") is not None
+        or strategy.get("editorial_plan") is not None
+        or any(
+            isinstance(intent, Mapping) and intent.get("op") == "order"
+            for intent in (intents if isinstance(intents, list) else ())
+        )
+    ):
+        return ()
+    return tuple(dict.fromkeys(str(m) for m in strategy.get("selected_media_ids") or () if m))
+
+
+def planner_order(items: Sequence[MediaRecord], listed: Sequence[str]) -> list[str] | None:
+    """``items`` in the order the planner listed them (``planner_ids``), or None when it lists
+    fewer than two of them.
+
+    An item it did not list (a photo ``turn_visuals`` keeps that the pick left out) plays after
+    the listed item whose theme shares the most words with its own, the earlier one on a tie, as
+    ``segment_story_parts`` joins an undated item to the part it looks like. One that shares no
+    word plays before the next listed item it was uploaded beside (a camera roll is added in the
+    order it was shot), else after the previous one, else last."""
+    ids = [record.media_id for record in items]
+    known = set(ids)
+    rank = {
+        media_id: i for i, media_id in enumerate(m for m in dict.fromkeys(listed) if m in known)
+    }
+    if len(rank) < 2:
+        return None
+    words = {record.media_id: content_words(record.theme) for record in items}
+    before: dict[str, list[str]] = {}
+    after: dict[str, list[str]] = {}
+    last: list[str] = []
+    for index, media_id in enumerate(ids):
+        if media_id in rank:
+            continue
+        shared, _earlier, anchor = max(
+            (len(words[media_id] & words[other]), -rank[other], other) for other in rank
+        )
+        if shared:
+            after.setdefault(anchor, []).append(media_id)
+            continue
+        nxt = next((m for m in ids[index + 1 :] if m in rank), None)
+        prev = next((m for m in reversed(ids[:index]) if m in rank), None)
+        if nxt is not None:
+            before.setdefault(nxt, []).append(media_id)
+        elif prev is not None:
+            after.setdefault(prev, []).append(media_id)
+        else:
+            last.append(media_id)
+    order: list[str] = []
+    for media_id in sorted(rank, key=rank.__getitem__):
+        order.extend([*before.get(media_id, ()), media_id, *after.get(media_id, ())])
+    return [*order, *last]
+
+
+DefaultBasis = Literal["attachment", "story_parts", "planner_order"]
+
+
 def default_order(
-    clips: Sequence[MediaRecord], visuals: Sequence[MediaRecord], *, enabled: bool
-) -> tuple[list[str], list[StoryPart]]:
-    """The order nobody chose: ``(media ids, parts)``.
+    clips: Sequence[MediaRecord],
+    visuals: Sequence[MediaRecord],
+    *,
+    enabled: bool,
+    planner: Sequence[str] = (),
+) -> tuple[list[str], list[StoryPart], DefaultBasis]:
+    """The order nobody chose: ``(media ids, parts, basis)``.
 
     ``enabled`` (``story_parts_order_on``): the story parts in time order with undated Visuals
-    spread between them, or, with fewer than two dated items, the clips in upload order with
+    spread between them; with fewer than two dated items the planner's story order
+    (``planner_order`` over ``planner``, ``planner_ids``), else the clips in upload order with
     every Visual spread between them (the unified montage's own default, KRI-217). Off: the clips
     in upload order only, the order the clip-order card listed before story parts.
     """
     clip_ids = [record.media_id for record in clips]
     if not enabled:
-        return clip_ids, []
+        return clip_ids, [], "attachment"
     parts = story_order(clips, visuals)
     if parts is None:
-        return scatter(clip_ids, [record.media_id for record in visuals]), []
+        listed = planner_order([*clips, *visuals], planner) if planner else None
+        if listed is not None:
+            return listed, [], "planner_order"
+        return scatter(clip_ids, [record.media_id for record in visuals]), [], "attachment"
     in_parts = [media_id for part in parts for media_id in part.media_ids]
     undated = [record.media_id for record in visuals if record.capture_time is None]
-    return scatter(in_parts, undated), parts
+    return scatter(in_parts, undated), parts, "story_parts"
 
 
 def label_parts(parts: Sequence[StoryPart], labels: Mapping[str, str]) -> list[StoryPart]:
@@ -385,6 +473,7 @@ class LedgerBase:
     ids: tuple[str, ...]
     parts: tuple[StoryPart, ...] = ()
     rows: tuple[Mapping[str, Any], ...] = ()
+    basis: DefaultBasis = "attachment"
 
     @property
     def labels(self) -> dict[str, str]:
@@ -392,8 +481,67 @@ class LedgerBase:
 
     @property
     def story(self) -> bool:
-        """The order nobody moved follows filming time, not the upload order."""
-        return bool(self.parts)
+        """The order nobody moved is the AI's (filming time, or the planner's story), not the
+        upload order."""
+        return self.basis != "attachment"
+
+
+def played_inputs(
+    assignments: Sequence[Mapping[str, Any]],
+    pool: Sequence[object],
+    *,
+    strategy: Mapping[str, Any] | None,
+    brief: Any,
+) -> tuple[list[Mapping[str, Any]], list[object]]:
+    """The clips and Visuals a draft's montage plays: the one played set the card, its ledger
+    base and the approval pin are built from (prod thread 88edb12f: the card filtered by the
+    model's pick and hid three photos the montage played).
+
+    The clips dispatch hands the worker (``_creator_selected_clip_paths`` without a proposal,
+    then ``_collapse_duplicate_uploads``), in the order they were added. The Visuals only for a
+    montage without a recorded voiceover (``planner._held_visual_pool``): the ones
+    ``turn_visuals`` keeps (every photo no creator signal rules out, never the model's pick
+    alone), minus a photo placed on top of the video. No strategy: everything, as before."""
+    rows = [row for row in assignments if isinstance(row, Mapping)]
+    if not isinstance(strategy, Mapping):
+        return rows, list(pool)
+    clips = _played_clip_rows(rows, strategy, brief)
+    if strategy.get("edit_format") != "montage" or strategy.get("audio_strategy") == "voiceover":
+        return clips, []
+    from app.kria.photo_placement import overlay_photo_ids, resolve_photo_uses  # noqa: PLC0415
+    from app.kria.turn_visuals import turn_visuals  # noqa: PLC0415
+
+    kinds = [(pool_media_id(row), _get(row, "kind") or "") for row in pool]
+    kept = turn_visuals(kinds, strategy=strategy, brief=brief)
+    photos = [media_id for media_id, kind in kinds if kind == "image"]
+    on_top = set(overlay_photo_ids(resolve_photo_uses(brief, photos)))
+    return clips, [row for row in pool if pool_media_id(row) in kept - on_top]
+
+
+def _played_clip_rows(
+    rows: list[Mapping[str, Any]], strategy: Mapping[str, Any], brief: Any
+) -> list[Mapping[str, Any]]:
+    paths = [str(row.get("gcs_path") or "") for row in rows]
+    if not all(paths):
+        return rows
+    from app.tasks.content_plan_build import (  # noqa: PLC0415
+        _collapse_duplicate_uploads,
+        _creator_selected_clip_paths,
+    )
+
+    owner = SimpleNamespace(id=None, clip_assignments=[dict(row) for row in rows])
+    try:
+        kept = _creator_selected_clip_paths(owner, paths, dict(strategy), without_proposal=True)
+        kept, _aliases = _collapse_duplicate_uploads(
+            owner,
+            kept,
+            dict(strategy),
+            brief_binding={"brief": brief.model_dump(mode="json")} if brief is not None else None,
+        )
+    except ValueError:  # a partial strategy dispatch would refuse: the card lists every clip
+        return rows
+    played = set(kept)
+    return [row for row in rows if row.get("gcs_path") in played]
 
 
 def ledger_base(
@@ -402,13 +550,16 @@ def ledger_base(
     *,
     facts_on: bool,
     enabled: bool,
+    strategy: Mapping[str, Any] | None = None,
+    brief: Any = None,
 ) -> LedgerBase:
     """What the card and the ledger start from before anybody moves anything.
 
     Off: the clips in the order they were added, named by their own rows (byte-identical to the
-    ledger before story parts). On: ``default_order`` over the clips and the item's Visuals, so
-    the card lists the photos where the montage plays them. A format that places no Visual leaves
-    them off the strip (``clip_order_card.card_ids``)."""
+    ledger before story parts). On: ``default_order`` over what the draft plays
+    (``played_inputs``; the whole item without a ``strategy``), so the card lists the photos
+    where the montage plays them, in the planner's story order when nothing is dated and the
+    brief states no order (the unified montage's own rule)."""
     rows = [row for row in assignments if isinstance(row, Mapping)]
     clip_ids = tuple(
         dict.fromkeys(
@@ -417,13 +568,30 @@ def ledger_base(
     )
     if not enabled:
         return LedgerBase(clip_ids, (), tuple(rows))
-    clips = [r for r in (assignment_record(row, facts_on=facts_on) for row in rows) if r]
+    played_rows, played_pool = played_inputs(rows, pool, strategy=strategy, brief=brief)
+    clips = [r for r in (assignment_record(row, facts_on=facts_on) for row in played_rows) if r]
     seen: set[str] = set()
     clip_records = [r for r in clips if not (r.media_id in seen or seen.add(r.media_id))]
-    visuals = [pool_record(row) for row in pool]
+    visuals = [pool_record(row) for row in played_pool]
     visuals = [v for v in visuals if v.media_id not in seen and not seen.add(v.media_id)]
-    ids, parts = default_order(clip_records, visuals, enabled=True)
-    return LedgerBase(tuple(ids), tuple(parts), (*rows, *(card_row(row) for row in pool)))
+    ids, parts, basis = default_order(
+        clip_records,
+        visuals,
+        enabled=True,
+        planner=() if _order_stated(brief) else planner_ids(strategy),
+    )
+    return LedgerBase(
+        tuple(ids), tuple(parts), (*rows, *(card_row(row) for row in pool)), basis=basis
+    )
+
+
+def _order_stated(brief: Any) -> bool:
+    """The brief states an order (the unified montage then never plays its own story order)."""
+    if brief is None:
+        return False
+    from app.pipeline.unified_montage import brief_view  # noqa: PLC0415
+
+    return brief_view(brief).order_said
 
 
 def _pool_query(item: Any) -> Any:
@@ -450,7 +618,9 @@ def _pool_query(item: Any) -> Any:
     return rows, owner
 
 
-def _from_loaded(item: Any, pool: Iterable[Any], owner_id: object) -> LedgerBase:
+def _from_loaded(
+    item: Any, pool: Iterable[Any], owner_id: object, strategy: Any, brief: Any
+) -> LedgerBase:
     from app.config import settings  # noqa: PLC0415
     from app.services.visual_talking_takes import without_adopted  # noqa: PLC0415
 
@@ -460,14 +630,19 @@ def _from_loaded(item: Any, pool: Iterable[Any], owner_id: object) -> LedgerBase
         list(without_adopted(pool, item.clip_assignments)),
         facts_on=settings.clip_facts_for(owner_id),
         enabled=True,
+        strategy=strategy if isinstance(strategy, Mapping) else None,
+        brief=brief,
     )
 
 
-async def load_ledger_base(db: Any, item: Any) -> LedgerBase:
+async def load_ledger_base(
+    db: Any, item: Any, *, strategy: Mapping[str, Any] | None = None, brief: Any = None
+) -> LedgerBase:
     """``ledger_base`` for a plan item (async session). Off: no query, the clips alone.
 
-    The card describes the order, it never breaks a turn: Visuals that cannot be read leave the
-    clips alone in the base (logged)."""
+    ``strategy`` and ``brief`` are the draft's (``played_inputs``). The card describes the order,
+    it never breaks a turn: Visuals that cannot be read leave the clips alone in the base
+    (logged)."""
     if not story_parts_order_on():
         return ledger_base(item.clip_assignments or [], (), facts_on=False, enabled=False)
     try:
@@ -477,10 +652,12 @@ async def load_ledger_base(db: Any, item: Any) -> LedgerBase:
     except Exception:  # noqa: BLE001
         log.warning("story_parts_pool_unread", exc_info=True)
         pool, owner_id = [], None
-    return _from_loaded(item, pool, owner_id)
+    return _from_loaded(item, pool, owner_id, strategy, brief)
 
 
-def load_ledger_base_sync(db: Any, item: Any) -> LedgerBase:
+def load_ledger_base_sync(
+    db: Any, item: Any, *, strategy: Mapping[str, Any] | None = None, brief: Any = None
+) -> LedgerBase:
     """``load_ledger_base`` for a sync session (the turn worker)."""
     if not story_parts_order_on():
         return ledger_base(item.clip_assignments or [], (), facts_on=False, enabled=False)
@@ -491,7 +668,7 @@ def load_ledger_base_sync(db: Any, item: Any) -> LedgerBase:
     except Exception:  # noqa: BLE001
         log.warning("story_parts_pool_unread", exc_info=True)
         pool, owner_id = [], None
-    return _from_loaded(item, pool, owner_id)
+    return _from_loaded(item, pool, owner_id, strategy, brief)
 
 
 def base_id(media_id: object, known: Collection[str]) -> str | None:

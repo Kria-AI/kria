@@ -101,10 +101,13 @@ or edits. Prefer no extra line when a shot contributes no new information. Use c
 and hard cuts by default. Keep a fade for an opening or a change of scene and an outline
 for difficult contrast. Preserve explicit animation and style requests.
 A request for on-screen storytelling about what happened at an identifiable public event
-needs verified facts even without the word research. Use the public participants and
-venue/date established by the creator or legible signage. A crowd, colours or a guessed
-identity do not identify an event. If ambiguous ask for the missing detail. Never research
-private people or gatherings, styling alone, literal copy, transcripts or no-search requests.
+needs verified facts even without the word research. Put in the topic the public participants,
+competition and venue named by the creator or legible signage, and the creator's time words
+as said ("last week", "geçen hafta"); never a date they did not give: the server dates the
+search from those words and the footage. A crowd, colours or a guessed identity do not
+identify an event. Ask for the missing detail only when no participant, competition or venue
+is named; never ask for a date or score. Never research private people or gatherings,
+styling alone, literal copy, transcripts or no-search requests.
 If the creator asks for such event context, web research, fact checking or verified facts,
 return research_request: {topic: public topic without URLs/private details,
 request_quote: exact words asking for the event story or research}, intent="describe", a short

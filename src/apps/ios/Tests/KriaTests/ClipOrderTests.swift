@@ -28,6 +28,22 @@ import XCTest
 /// 19. Twelve clips and the largest text scroll, a tap opens the right clip and close puts the strip
 ///     back where it was; each clip reads "Clip N, open preview".                                   ClipOrderUITests
 /// 20. "was 3rd" reads in the creator's language and never as an identifier.                         testWasReadsAsAnOrdinal
+///
+/// KRI-1852, photos and parts (the card carries no picture URL; a photo is an `asset-<uuid>` pool id):
+/// 21. A photo's `kind` and a clip's `part` parse; a blank, missing or non-string part is no part.   testPartsAndPhotosParse
+/// 22. A part name is drawn where the part changes between neighbours, once per run, and only when
+///     two parts exist; no parts, one part, a part at every clip, a clip without one, a drag that
+///     puts two parts' clips side by side, and a 200-character name never change order or identity. testPartHeadings*
+/// 23. The picture of a pool clip comes from the Visuals read, smallest rendition first, matched
+///     case-insensitively; an id the read lacks, a video without a poster, a HEIC original and a
+///     chat clip with the same suffix get no URL and keep their kind.                                testPoolPicture*, ClipPoolPreviewsTests
+/// 24. The Visuals read happens once per set of pool ids (not per drag, redraw or card), is never
+///     repeated for an id the read does not list, says so when it fails, retries on request, refreshes
+///     when its URLs may have ended, and re-reads once (not in a loop) for a picture that failed.    ClipPoolPreviewsTests
+/// 25. A preview opened before the picture arrives still shows it (media is read when it draws).     testPreviewSeedReadsTheLivePicture
+/// 26. In the simulator: a photo tile, a sheet row and the large preview show the picture (pixels,
+///     not the placeholder); the part names show; an empty or failed read leaves an honest
+///     placeholder and a retry; Dynamic Type XXXL keeps the strip usable.                            ClipOrderUITests (photos*)
 final class ClipOrderTests: XCTestCase {
     // MARK: fixtures
 
@@ -106,7 +122,7 @@ final class ClipOrderTests: XCTestCase {
 
     func testLabelsNeverShowAnIdentifier() throws {
         func item(_ label: String?, id: String = "m-1", position: Int = 3) -> ClipOrderCard.Item {
-            ClipOrderCard.Item(mediaID: id, position: position, label: label, isPhoto: false, group: nil, source: .serverDefault, moved: false)
+            ClipOrderCard.Item(mediaID: id, position: position, label: label, isPhoto: false, group: nil, part: nil, source: .serverDefault, moved: false)
         }
         XCTAssertEqual(ClipOrderLabel.text(item("the map video")), "the map video")
         XCTAssertEqual(ClipOrderLabel.text(item(nil)), "Clip 3", "no label: a neutral name by position")
@@ -117,7 +133,7 @@ final class ClipOrderTests: XCTestCase {
             XCTAssertEqual(shown, "Clip 3", "\(label) must not reach the screen")
         }
         // The thread's own media names (`<UUID>-<original>`) are never consulted: the label is the server's words or "Clip N".
-        let withID = ClipOrderCard.Item(mediaID: "F7B6D371-1487-4E2A-9B0C-3D1E2F4A5B6C-T2_01.mp4", position: 1, label: "the beach", isPhoto: false, group: nil, source: .serverDefault, moved: false)
+        let withID = ClipOrderCard.Item(mediaID: "F7B6D371-1487-4E2A-9B0C-3D1E2F4A5B6C-T2_01.mp4", position: 1, label: "the beach", isPhoto: false, group: nil, part: nil, source: .serverDefault, moved: false)
         XCTAssertEqual(ClipOrderLabel.text(withID), "the beach")
         XCTAssertFalse(ClipOrderLabel.text(item(nil, id: "F7B6D371-1487-4E2A-9B0C-3D1E2F4A5B6C")).contains("F7B6"))
     }
@@ -410,6 +426,86 @@ final class ClipOrderTests: XCTestCase {
         XCTAssertEqual(wire.requests.count, 2, "one failed send and exactly one retry")
         XCTAssertEqual(try wire.body(0)["client_event_id"] as? String, try wire.body(1)["client_event_id"] as? String)
         XCTAssertEqual(coordinator.status, .idle)
+    }
+
+    // MARK: 21-25: photos and parts
+
+    private func photoCard(_ entries: [(id: String, kind: String, part: String?)]) throws -> ClipOrderCard {
+        let cards = entries.enumerated().map { index, entry in
+            let part = entry.part.map { #","part":"\#($0)""# } ?? ""
+            return #"{"media_id":"\#(entry.id)","position":\#(index + 1),"label":"words \#(index + 1)","kind":"\#(entry.kind)","group":null,"source":"server_default","moved":false\#(part)}"#
+        }.joined(separator: ",")
+        let payload = json(#"{"clip_order_card":{"proposal_id":"p","shown":true,"cards":[\#(cards)]}}"#)
+        return try XCTUnwrap(ClipOrderCard.parse(payload: payload, eventID: "e", sequence: 1))
+    }
+
+    func testPartsAndPhotosParse() throws {
+        let card = try photoCard([("asset-1", "image", "Christmas market"), ("a", "video", "  The match  "), ("b", "video", "   "), ("c", "video", nil)])
+        XCTAssertEqual(card.items.map(\.isPhoto), [true, false, false, false])
+        XCTAssertEqual(card.items.map(\.part), ["Christmas market", "The match", nil, nil], "trimmed; blank or missing is no part")
+        let odd = json(#"{"clip_order_card":{"proposal_id":"p","cards":[{"media_id":"a","part":7},{"media_id":"b","part":null}]}}"#)
+        XCTAssertEqual(ClipOrderCard.parse(payload: odd, eventID: "e", sequence: 1)?.items.map(\.part), [nil, nil])
+        XCTAssertTrue(card.namesPoolMedia)
+        XCTAssertFalse(try photoCard([("a", "video", nil)]).namesPoolMedia)
+    }
+
+    func testPartHeadingsDrawWhereThePartChanges() throws {
+        let card = try photoCard([("a", "video", "Market"), ("asset-b", "image", "Market"), ("c", "video", "Match"), ("d", "video", "Match")])
+        XCTAssertEqual(ClipOrderParts.headings(order: card.orderedMediaIDs, card: card), ["Market", nil, "Match", nil])
+        // The parts follow the clips, not the slots: a drag puts a Match clip between two Market clips.
+        XCTAssertEqual(ClipOrderParts.headings(order: ["a", "c", "asset-b", "d"], card: card), ["Market", "Match", "Market", "Match"])
+        XCTAssertEqual(card.orderedMediaIDs, ["a", "asset-b", "c", "d"], "headings never reorder anything")
+    }
+
+    func testPartHeadingsStayQuietWithoutTwoParts() throws {
+        let none = try photoCard([("a", "video", nil), ("b", "video", nil)])
+        XCTAssertEqual(ClipOrderParts.headings(order: none.orderedMediaIDs, card: none), [nil, nil], "no parts: today's strip")
+        let one = try photoCard([("a", "video", "Market"), ("b", "video", "Market")])
+        XCTAssertEqual(ClipOrderParts.headings(order: one.orderedMediaIDs, card: one), [nil, nil], "one name over everything says nothing")
+        XCTAssertEqual(ClipOrderParts.headings(order: [], card: one), [])
+    }
+
+    func testPartHeadingsWithEveryClipItsOwnPartAGapAndALongName() throws {
+        let long = String(repeating: "Çarşı ve Noel pazarı ", count: 10).trimmingCharacters(in: .whitespaces)
+        let each = try photoCard([("a", "video", "One"), ("b", "image", "Two"), ("c", "video", long)])
+        XCTAssertEqual(ClipOrderParts.headings(order: each.orderedMediaIDs, card: each), ["One", "Two", long])
+        let gap = try photoCard([("a", "video", "One"), ("b", "video", nil), ("c", "video", "One"), ("d", "video", "Two")])
+        XCTAssertEqual(ClipOrderParts.headings(order: gap.orderedMediaIDs, card: gap), ["One", nil, "One", "Two"],
+                       "a clip with no part breaks the run, so the part is named again after it")
+        let forty = try photoCard((1...40).map { ("c\($0)", $0.isMultiple(of: 3) ? "image" : "video", $0 <= 20 ? "First half" : "Second half") })
+        XCTAssertEqual(ClipOrderParts.headings(order: forty.orderedMediaIDs, card: forty).compactMap { $0 }, ["First half", "Second half"])
+    }
+
+    private func visual(_ id: String, kind: String = "image", display: String? = nil, preview: String? = nil, source: String? = nil) -> CreationVisual {
+        var visual = CreationVisual(id: id, kind: kind, status: "ready", sourceFilename: "f.jpg", displayURL: display.flatMap(URL.init(string:)),
+                                    previewURL: preview.flatMap(URL.init(string:)), retryable: false)
+        visual.sourceURL = source.flatMap(URL.init(string:))
+        return visual
+    }
+
+    func testPoolPictureTakesTheSmallestRenditionAndMatchesCaseInsensitively() {
+        let pool = [visual("D9627A79-B228-4DB0-9CBB-201F6F921BB2", display: "https://x.test/original.heic", preview: "https://x.test/small.jpg", source: "https://x.test/src.heic"),
+                    visual("5b1e0c3a-7d44-4f0e-9a21-3c6d8e2f9b77", display: "https://x.test/display.jpg", source: "https://x.test/src.heic"),
+                    visual("aaaaaaaa-0000-4000-8000-000000000001", display: nil, source: "https://x.test/only-source.jpg"),
+                    visual("bbbbbbbb-0000-4000-8000-000000000002", kind: "video", display: "https://x.test/raw.mp4"),
+                    visual("cccccccc-0000-4000-8000-000000000003", kind: "video", display: "https://x.test/raw.mp4", preview: "https://x.test/poster.jpg")]
+        let ids = ["fixture-clip", "asset-d9627a79-b228-4db0-9cbb-201f6f921bb2", "asset-5B1E0C3A-7D44-4F0E-9A21-3C6D8E2F9B77", "asset-aaaaaaaa-0000-4000-8000-000000000001",
+                   "asset-bbbbbbbb-0000-4000-8000-000000000002", "asset-cccccccc-0000-4000-8000-000000000003", "asset-99999999-0000-4000-8000-000000000009"]
+        let media = ClipPoolMedia.media(ids: ids, pool: pool)
+        XCTAssertEqual(media.map(\.id), Array(ids.dropFirst().dropLast()), "chat clips are never looked up; an id the read lacks is left out, order kept")
+        XCTAssertEqual(media.map { $0.previewURL?.absoluteString }, ["https://x.test/small.jpg", "https://x.test/display.jpg", "https://x.test/only-source.jpg", nil, "https://x.test/poster.jpg"],
+                       "a photo takes preview, then display, then source; a video only its poster, never the raw file")
+        XCTAssertEqual(media.map(\.kind), ["image", "image", "image", "video", "video"])
+    }
+
+    func testPreviewSeedReadsTheLivePicture() throws {
+        let card = try photoCard([("asset-1", "image", "Market")])
+        let seed = ClipOrderPreviewSeed(item: card.items[0], number: 1, total: 1, was: nil)
+        let before = seed.media(in: [])
+        XCTAssertEqual(before.kind, "image", "a photo with no picture yet is still a photo")
+        XCTAssertNil(before.previewURL)
+        let arrived = CreationAttachedMedia(id: "asset-1", filename: "f", kind: "image", previewURL: URL(string: "https://x.test/p.jpg"))
+        XCTAssertEqual(seed.media(in: [arrived]).previewURL?.absoluteString, "https://x.test/p.jpg", "a tap before the read finished still gets the picture")
     }
 
     func testWasReadsAsAnOrdinal() {
