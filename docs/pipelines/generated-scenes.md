@@ -1263,7 +1263,9 @@ cannot read, or for another edit than the project's current one. It draws one ca
 offer, not a question: it never holds back the next ask, because she may ignore it.
 
 Failure list, written before the code. Tests: `CutawayTests.swift` (the app's side of the contract),
-`CutawayUITests.swift` (the screens).
+`CutawayUITests.swift` (the screens). D12 has no automated test, because the offline editor
+fixture does not read the draft again. Check it on a simulator against a real API: trim, make another version, choose the
+first, save and reopen.
 
 | # | What goes wrong | What must happen |
 | --- | --- | --- |
