@@ -2846,6 +2846,12 @@ class Settings(BaseSettings):
     # the parent keeps the prewarmed CLIP singleton via copy-on-write, so the
     # replacement is cheap). 0 disables. Measured in KB (Celery convention).
     worker_max_memory_per_child_kb: int = 3_145_728  # 3GB
+    # The same recycle for the `light` worker (KRI-1650 T6): 3GB never fires on
+    # its 2GB machine (Beat + two pool children). 700MB per child keeps both
+    # children plus the parent and Beat under 2GB; 14 days of Fly metrics show
+    # light at about 1GB used. Applied by worker.py's celeryd_init hook to a
+    # worker that consumes `maintenance`. 0 = keep worker_max_memory_per_child_kb.
+    light_worker_max_memory_per_child_kb: int = 716_800  # 700MB
 
     # Deploy dead time (KRI-294): end Celery's 240s soft-shutdown wait as soon
     # as the tasks in flight at SIGTERM finish, and skip it when idle
@@ -3154,6 +3160,17 @@ class Settings(BaseSettings):
         "prerequisite for the render worker ever restarting on a missed "
         "wake-hook call. 5x the fastest Beat interval (2 min, the render- "
         "worker lifecycle poll) so one or two missed ticks don't false-alarm.",
+    )
+
+    BEAT_WATCHDOG_ENABLED: bool = Field(
+        default=True,
+        description="KRI-1650 kill switch. On: the `light` worker (the one "
+        "consuming `maintenance` with Beat embedded via -B) exits with code 70 "
+        "when its Beat child is dead, or when Beat has written no "
+        "beat:last_publish_at stamp for 5 minutes, so Fly's on-failure "
+        "policy restarts the machine. Never exits in the first 3 minutes or "
+        "when Redis is unreadable. Off: no watchdog thread starts. Apply: "
+        "fly secret + restart light. See docs/runbooks/stalled-scheduler-recovery.md.",
     )
 
     lyrics_optional_enabled: bool = Field(
