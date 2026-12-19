@@ -153,10 +153,25 @@ def load_recorded_refusal_ids_sync(
     return recorded_refusal_ids(requirements, events)
 
 
+def pinned_refusal_ids_sync(
+    db: Any, *, thread_id: object, requirements: Iterable[BriefRequirement]
+) -> list[str]:
+    """The ids a new approval-readiness draft pins on its binding: the thread's refusals while
+    `KRIA_PINNED_REFUSALS_WRITE_ENABLED` is on, none while it is off (a release without the
+    binding field rejects pinned ids mid-deploy). Readers never call this: a saved draft is
+    re-checked on the ids its own binding holds, whatever the switch says."""
+    from app.config import settings  # noqa: PLC0415
+
+    if not settings.kria_pinned_refusals_write_enabled:
+        return []
+    return load_recorded_refusal_ids_sync(db, thread_id=thread_id, requirements=requirements)
+
+
 __all__ = [
     "SAID_CANT_BEFORE",
     "VerdictEvent",
     "load_recorded_refusal_ids_sync",
+    "pinned_refusal_ids_sync",
     "recorded_refusal_ids",
     "with_recorded_refusals",
     "with_said_cant_before",

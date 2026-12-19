@@ -52,6 +52,15 @@ D under approval readiness (on in production: every account), written before its
 13. A binding with no refusals changes its digest or wire shape (every stored binding must still
     verify, `test_kri881_reader_tolerance.py`), or a rebuilt binding (dragged clip order, research
     narrowed) drops the pinned ids (`test_kri1843_readiness_refusals.py`).
+
+Pinning behind `KRIA_PINNED_REFUSALS_WRITE_ENABLED` (off by default: an api or worker still on the
+old release rejects a binding with pinned ids while Fly rolls machines), written before it:
+14. With the switch off the redo still saves pinned ids, or declines the refused ask without them
+    (its saved report then disagrees with every re-check and her tap fails).
+15. With the switch off the restate prediction (`commit_readiness`) still reads the thread's
+    refusals, so it predicts a report the draft turn never writes.
+16. The switch flips between the redo and her tap (rollback, or turning it on): the approval's
+    re-check follows the switch instead of the saved binding, and her tap fails.
 """
 
 from __future__ import annotations
@@ -74,7 +83,7 @@ from app.database import sync_session
 from app.kria import planner
 from app.kria.brief import BriefUpdate, load_latest_brief_sync
 from app.kria.brief_binding import BriefBinding
-from app.kria.recorded_refusals import SAID_CANT_BEFORE
+from app.kria.recorded_refusals import SAID_CANT_BEFORE, pinned_refusal_ids_sync
 from app.models import (
     CreationThread,
     CreativeBriefVersion,
@@ -88,6 +97,7 @@ from tests.kria.test_kri1736_first_render_title_ask_e2e_postgres import (
     _approve_and_dispatch,
     _drawn,
 )
+from tests.kria.test_kri1843_readiness_refusals import old_reader_accepts
 
 TITLE = "Camp lantern"
 LOGO = "Add a 3D logo that flies and spins on screen"
@@ -409,9 +419,25 @@ def _saved_readiness(turn_id) -> dict:  # noqa: ANN001
         return draft.snapshot_json["brief_coverage"]["approval_readiness"]
 
 
-@pytest.mark.asyncio
-async def test_redo_under_approval_readiness_says_couldnt_and_approves(monkeypatch):
+def _saved_binding(turn_id) -> dict:  # noqa: ANN001
+    with sync_session() as db:
+        approval = db.execute(
+            select(CreatorAgentApproval).where(CreatorAgentApproval.turn_id == turn_id)
+        ).scalar_one()
+        return dict(db.get(CreatorEditDraft, approval.draft_id).snapshot_json["brief_binding"])
+
+
+def _pinned_now(thread_id) -> list[str]:  # noqa: ANN001
+    """What the next readiness draft of this thread would pin (and the restate chip predicts)."""
+    with sync_session() as db:
+        brief = load_latest_brief_sync(db, thread_id)
+        return pinned_refusal_ids_sync(db, thread_id=thread_id, requirements=brief.live())
+
+
+async def _readiness_redo(monkeypatch, *, pin_writes: bool) -> SimpleNamespace:
+    """Production's chat under approval readiness (on for every account), pin writes as given."""
     monkeypatch.setattr(settings, "kria_approval_readiness_enabled", True)
+    monkeypatch.setattr(settings, "kria_pinned_refusals_write_enabled", pin_writes)
     saved = _scripted(monkeypatch)
     with sync_session() as db:
         # Her first request, read with nothing to pin (production's thread had a brief before the
@@ -430,7 +456,13 @@ async def test_redo_under_approval_readiness_says_couldnt_and_approves(monkeypat
         return read
 
     monkeypatch.setattr(planner, "_call_brief_extractor", reads_her_message)
-    run = await _chat_to_redo(saved)
+    return await _chat_to_redo(saved)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tap_pin_writes", [True, False], ids=["tap_switch_on", "tap_rolled_back"])
+async def test_redo_under_approval_readiness_says_couldnt_and_approves(monkeypatch, tap_pin_writes):
+    run = await _readiness_redo(monkeypatch, pin_writes=True)
 
     # The redo is offered, not held behind "I can't confirm this draft does it yet".
     assert run.redone.event_type == "draft_applied", run.redone.content
@@ -440,6 +472,7 @@ async def test_redo_under_approval_readiness_says_couldnt_and_approves(monkeypat
     assert row["disposition"] == "declined", row
     # Decided once: every re-check reads the refusal the draft was judged on, not the thread.
     assert _approval_binding(run.chat.turn_ids[-1]).recorded_refusal_ids == [run.logo_id]
+    assert _pinned_now(run.chat.thread_id) == [run.logo_id]
     # Its card says the refusal again, never "have a look", in the words readiness approved.
     receipts = {r["requirement_id"]: r for r in run.redone.payload["requirement_receipts"]}
     logo = receipts[run.logo_id]
@@ -448,6 +481,30 @@ async def test_redo_under_approval_readiness_says_couldnt_and_approves(monkeypat
     assert LOGO not in _look_section(run.redone), run.redone.content
     assert LOGO in run.redone.content
     assert SAID_CANT_BEFORE in run.redone.content
-    # Her tap re-runs readiness on what the draft pinned, and it still agrees.
+    # Her tap re-runs readiness on what the draft pinned, and it still agrees, even when the
+    # switch was rolled back in between: the saved binding decides, never the switch.
+    monkeypatch.setattr(settings, "kria_pinned_refusals_write_enabled", tap_pin_writes)
+    job = await _approve_and_dispatch(run.chat)
+    assert job.all_candidates["creator_strategy"]["opening_title"] == TITLE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tap_pin_writes", [False, True], ids=["tap_switch_off", "tap_turned_on"])
+async def test_redo_with_pin_writes_off_saves_todays_format(monkeypatch, tap_pin_writes):
+    run = await _readiness_redo(monkeypatch, pin_writes=False)
+
+    assert run.redone.event_type == "draft_applied", run.redone.content
+    # Saved in the format an api or worker still on the old release reads.
+    stored = _saved_binding(run.chat.turn_ids[-1])
+    assert "recorded_refusal_ids" not in stored, stored
+    assert old_reader_accepts(stored)
+    # Readiness judged the refused ask as before KRI-1843 D, so every re-check agrees with it.
+    readiness = _saved_readiness(run.chat.turn_ids[-1])
+    assert readiness["ready"], readiness
+    row = {r["requirement_id"]: r for r in readiness["requirements"]}[run.logo_id]
+    assert row["disposition"] == "unverified", row
+    assert _pinned_now(run.chat.thread_id) == []
+    # Turning the switch on before her tap changes nothing for this saved draft.
+    monkeypatch.setattr(settings, "kria_pinned_refusals_write_enabled", tap_pin_writes)
     job = await _approve_and_dispatch(run.chat)
     assert job.all_candidates["creator_strategy"]["opening_title"] == TITLE

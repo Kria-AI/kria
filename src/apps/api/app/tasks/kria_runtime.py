@@ -3580,13 +3580,14 @@ def _complete_draft_turn(
                         )
                     if not editor_turn and readiness_required:
                         # KRI-1843 D: a re-plan has no checker for an ask the chat refused.
-                        # Readiness approves the same ids (`assess_readiness`), pinned below.
+                        # Readiness approves the same ids (`assess_readiness`), pinned below;
+                        # none while `KRIA_PINNED_REFUSALS_WRITE_ENABLED` is off.
                         from app.kria.recorded_refusals import (  # noqa: PLC0415
-                            load_recorded_refusal_ids_sync,
+                            pinned_refusal_ids_sync,
                             with_said_cant_before,
                         )
 
-                        recorded_refusals = load_recorded_refusal_ids_sync(
+                        recorded_refusals = pinned_refusal_ids_sync(
                             db, thread_id=thread.id, requirements=brief.live()
                         )
                         receipts = with_said_cant_before(receipts, brief.live(), recorded_refusals)
@@ -3792,13 +3793,11 @@ def _complete_draft_turn(
             if recorded_refusals is None:
                 # KRI-1843 D: a draft with no receipts above still has its brief's refusals.
                 from app.kria.recorded_refusals import (  # noqa: PLC0415
-                    load_recorded_refusal_ids_sync,
+                    pinned_refusal_ids_sync,
                 )
 
                 recorded_refusals = (
-                    load_recorded_refusal_ids_sync(
-                        db, thread_id=thread.id, requirements=brief.live()
-                    )
+                    pinned_refusal_ids_sync(db, thread_id=thread.id, requirements=brief.live())
                     if brief is not None and document.editor_payload is None
                     else []
                 )
@@ -4562,7 +4561,8 @@ def _complete_draft_turn(
                             if draft_research is not None and draft_research.ready
                             else None
                         ),
-                        # KRI-1843 D: the refusals readiness judged this draft on.
+                        # KRI-1843 D: the refusals readiness judged this draft on (none, and
+                        # so today's format, while `KRIA_PINNED_REFUSALS_WRITE_ENABLED` is off).
                         recorded_refusal_ids=recorded_refusals if readiness_required else None,
                     ),
                     "brief_coverage": coverage,

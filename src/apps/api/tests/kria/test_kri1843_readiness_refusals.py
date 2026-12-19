@@ -17,12 +17,28 @@ Ways it can go wrong (written before the code):
 4. A binding rebuilt with a new media snapshot or research (`BriefBinding.rebound`: a dragged clip
    order, narrowed research) drops the pinned ids or fails its digest check; a binding with none
    gains the field.
+
+Pinning behind `KRIA_PINNED_REFUSALS_WRITE_ENABLED` (Tadic, 2026-12-18: Fly deploys machines in a
+rolling update, and a worker without `recorded_refusal_ids` rejects a binding that has it, since
+the model forbids unknown fields), written before the switch:
+
+5. With the switch off a draft is saved in the new format, so an old api or worker still running
+   mid-deploy rejects it.
+6. A reader follows the switch instead of the saved binding: after a rollback (switch off) a draft
+   saved with pinned ids is re-checked without them, so its report no longer matches and her tap
+   fails; or with the switch on a draft saved without ids is re-checked with the thread's.
+7. A binding saved without ids gains the field when rebuilt (dragged clip order, narrowed
+   research) with the switch on or off.
+(The journeys with the switch off, on, and flipped before her tap are in
+`test_kri1843_remake_after_chat_edits_postgres.py`.)
 """
 
 from __future__ import annotations
 
 import pytest
+from pydantic import ConfigDict, ValidationError, create_model
 
+from app.config import settings
 from app.kria.approval_readiness import APPROVABLE, assess_readiness
 from app.kria.brief import BriefRequirement, CreativeBrief
 from app.kria.brief_binding import BriefBinding
@@ -132,3 +148,59 @@ def test_a_rebuilt_binding_keeps_the_pinned_refusals():
     ):
         stored = BriefBinding.model_validate(rebuilt.model_dump(mode="json"))
         assert stored.recorded_refusal_ids == ["r6"]
+
+
+# -- 5-7: the saved format and the pin-writes switch --------------------------------------------
+
+# The binding as a reader from before KRI-1843 D parses it: the same fields without
+# `recorded_refusal_ids`, unknown fields rejected (`extra="forbid"`).
+_OldReaderBinding = create_model(
+    "_OldReaderBinding",
+    __config__=ConfigDict(extra="forbid", frozen=True),
+    **{
+        name: (field.annotation, field)
+        for name, field in BriefBinding.model_fields.items()
+        if name != "recorded_refusal_ids"
+    },
+)
+
+
+def old_reader_accepts(stored: dict) -> bool:
+    """Whether an api or worker from before KRI-1843 D can still read this saved binding."""
+    try:
+        _OldReaderBinding.model_validate(stored)
+    except ValidationError:
+        return False
+    return True
+
+
+def test_an_old_reader_takes_only_a_binding_without_pinned_ids():
+    brief = CreativeBrief(version=1, requirements=[LOGO])
+    assert old_reader_accepts(BriefBinding.create("thread", brief).model_dump(mode="json"))
+    pinned = BriefBinding.create("thread", brief, recorded_refusal_ids=["r6"])
+    assert not old_reader_accepts(pinned.model_dump(mode="json"))
+
+
+@pytest.mark.usefixtures("q1_prod")
+@pytest.mark.parametrize("pin_writes", [False, True], ids=["pin_writes_off", "pin_writes_on"])
+def test_both_saved_formats_read_the_same_whatever_the_switch(monkeypatch, pin_writes):
+    monkeypatch.setattr(settings, "kria_pinned_refusals_write_enabled", pin_writes)
+    brief = CreativeBrief(version=1, requirements=[LOGO])
+    saved = {
+        "old": BriefBinding.create("thread", brief).model_dump(mode="json"),
+        "new": BriefBinding.create("thread", brief, recorded_refusal_ids=["r6"]).model_dump(
+            mode="json"
+        ),
+    }
+    expected = {"old": ([], "unverified"), "new": (["r6"], "declined")}
+    for shape, stored in saved.items():
+        binding = BriefBinding.model_validate(stored)
+        _report, rows = _assess(LOGO, refused=tuple(binding.recorded_refusal_ids))
+        assert (binding.recorded_refusal_ids, rows["r6"]["disposition"]) == expected[shape], shape
+        for rebuilt in (
+            binding.rebound(media_snapshot={"clip_paths": [TAKE]}),
+            binding.rebound(prepared_research={"status": "ready"}),
+        ):
+            again = rebuilt.model_dump(mode="json")
+            assert BriefBinding.model_validate(again).recorded_refusal_ids == expected[shape][0]
+            assert old_reader_accepts(again) == (shape == "old"), shape

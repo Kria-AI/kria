@@ -254,7 +254,8 @@ def assess_readiness_sync(
     payload, the request it pins, the collection story and the prepared research; the serve's
     strategy draft has none of them. ``protected_regions`` / ``plan_blockers`` /
     ``recorded_refusals`` left ``None`` are loaded here (the whole thread; the plan's own blockers;
-    the asks the chat already refused, KRI-1843 D); a caller that has read them at its own event
+    the asks the chat already refused, KRI-1843 D, none while
+    `KRIA_PINNED_REFUSALS_WRITE_ENABLED` is off); a caller that has read them at its own event
     cutoff passes them."""
     from app.kria.approval_readiness import assess_readiness  # noqa: PLC0415
     from app.kria.order_replacement_receipts import compiled_order_preflight_sync  # noqa: PLC0415
@@ -275,10 +276,10 @@ def assess_readiness_sync(
             client_protocol=client_protocol,
         )
     if recorded_refusals is None:
-        from app.kria.recorded_refusals import load_recorded_refusal_ids_sync  # noqa: PLC0415
+        from app.kria.recorded_refusals import pinned_refusal_ids_sync  # noqa: PLC0415
 
         recorded_refusals = (
-            load_recorded_refusal_ids_sync(session, thread_id=thread_id, requirements=brief.live())
+            pinned_refusal_ids_sync(session, thread_id=thread_id, requirements=brief.live())
             if brief is not None and editor_payload is None
             else []
         )

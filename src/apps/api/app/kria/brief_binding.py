@@ -90,6 +90,8 @@ class BriefBinding(BaseModel):
     # judged this draft (`recorded_refusals`). Every re-check of the draft reads these, never the
     # thread again, so its report matches the saved one. Server-owned like the fields above, in
     # the digest only when non-empty, so every stored binding keeps its digest and wire shape.
+    # Written only while `KRIA_PINNED_REFUSALS_WRITE_ENABLED` is on (an older release rejects
+    # it); read whatever the switch says.
     recorded_refusal_ids: SkipJsonSchema[list[str]] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
