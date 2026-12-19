@@ -294,7 +294,8 @@ def _incident(
         "recovered_at": None,
         "project_key": f"p-{creator}",
         "source_kind": "turn",
-        "same_event_of": None,
+        "source_id": uuid.uuid4(),
+        "linked_job_id": None,
         "evidence": "full",
     }
     row.update(over)
@@ -344,18 +345,25 @@ def test_a_single_failure_is_listed_and_a_recovered_one_is_counted_not_hidden():
 
 
 def test_a_failed_turn_and_its_failed_render_are_one_attempt():
-    a = uuid.uuid4()
-    job = _incident(a, kind="terminal_failure", stage="render", code="x_failed", source_kind="job")
-    linked = _incident(
-        a, kind="terminal_failure", code="x_failed", same_event_of=f"job:{uuid.uuid4()}"
+    a, job_id = uuid.uuid4(), uuid.uuid4()
+    render = dict(kind="terminal_failure", stage="render", code="x_failed", source_kind="job")
+    first = _incident(a, source_id=job_id, **render)
+    second = _incident(a, source_id=job_id, **render)
+    turn = dict(kind="terminal_failure", code="x_failed")
+    linked = _incident(a, linked_job_id=job_id, **turn)
+    by_reason = _incident(a, at=NOW - timedelta(minutes=1), **turn)
+    other_project = _incident(a, project_key="elsewhere", **turn)
+    left_over = _incident(a, **turn)
+    # A link to a Job with no failure in the list pairs with nothing.
+    dangling = _incident(a, project_key="p3", linked_job_id=uuid.uuid4(), **turn)
+    result = ci.group_incidents(
+        [first, second, linked, by_reason, other_project, left_over, dangling], status="all"
     )
-    by_reason = _incident(a, kind="terminal_failure", code="x_failed")
-    other_project = _incident(a, kind="terminal_failure", code="x_failed", project_key="elsewhere")
-    result = ci.group_incidents([job, linked, by_reason, other_project], status="all")
     attempts = {(g["stage"], g["code"]): g["attempts"] for g in result["groups"]}
-    # The linked turn is the render's; the unlinked one pairs by project + reason (weak);
-    # the one in another project stays its own attempt.
-    assert attempts == {("render", "x_failed"): 1, ("chat", "x_failed"): 1}
+    # The linked turn takes one of its Job's failures; the earliest unlinked one takes the
+    # other by project + code (weak); the one in another project, the one left over and the
+    # dangling link stay their own attempts. One render failure never pairs twice.
+    assert attempts == {("render", "x_failed"): 2, ("chat", "x_failed"): 3}
     assert result["weak_pairs"] == 1
 
 

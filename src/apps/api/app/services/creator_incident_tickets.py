@@ -15,8 +15,6 @@ TICKETS: tuple[tuple[str, str], ...] = (
     ("speech_cleanup_unavailable_on_phone", "KRI-1692"),
     # The editor's chat could not find the video it was asked to change.
     ("editor_target_*", "KRI-1776"),
-    # Research that found no usable source failed the approved video.
-    ("creation_text_research_unavailable", "KRI-1797"),
 )
 
 

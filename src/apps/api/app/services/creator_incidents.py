@@ -27,18 +27,34 @@ moves a failure from the row's current state into its retried-failure log:
 
 from __future__ import annotations
 
+import uuid
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import cast, delete, func, literal, or_, select, text, tuple_, update
+from sqlalchemy.dialects.postgresql import JSONPATH
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth import SYNTHETIC_USER_ID
+from app.config import settings
 from app.kria.turn_outcome import (
     ABANDONED_DRAFT_CODES,
     EDITOR_COPILOT_PREFIX,
     EDITOR_TARGET_PREFIX,
 )
-from app.services.cleared_failures import UNKNOWN_TURN_FAILURE
+from app.models import (
+    CreationThread,
+    CreatorAgentExecution,
+    CreatorAgentTurn,
+    CreatorIncident,
+    CreatorIncidentCursor,
+    Job,
+)
+from app.services.cleared_failures import CLEARED_FAILURES_FIELD, UNKNOWN_TURN_FAILURE
 
 # One definition of "failed" for the report, the creator list (KRI-1807) and these flags.
 from app.services.creation_health import (
@@ -52,7 +68,8 @@ from app.services.creation_health import (
     TURN_IN_PROGRESS,
     TURN_NOT_AN_ATTEMPT,
 )
-from app.services.creator_attempts import code_only, parse_at
+from app.services.creator_attempts import FULL_EVIDENCE_DAYS, code_only, parse_at
+from app.services.device_render import DEVICE_RENDER_FIELD, PAUSED_FIELD
 from app.services.job_status import JOB_REAPER_NON_TERMINAL_STATUSES, JobStatus
 
 KINDS = ("refusal", "terminal_failure", "stalled", "contradiction")
@@ -221,30 +238,45 @@ def group_code(code: str) -> str:
 
 
 def _pair_same_events(rows: list[Mapping[str, Any]]) -> tuple[set[Any], int]:
-    """Turn incidents that are their render's failure: linked ones, then project + code."""
-    paired = {r["id"] for r in rows if r.get("same_event_of")}
-    renders = Counter(
-        (r["project_key"], r["code"])
+    """Failed turn incidents that are their render's failure: by link first, then by reason.
+
+    A turn whose execution named a Job pairs with one of that Job's failures (exact). Others
+    pair like the report does, by project + code (weak: tool runs are purged after 30 days, so
+    older turns have no link). Each render failure pairs with at most one turn.
+    """
+    renders = [
+        r
         for r in rows
-        if r["source_kind"] == "job" and r["kind"] == "terminal_failure"
-    )
-    weak = 0
+        if r["source_kind"] == "job" and r["kind"] in ("terminal_failure", "stalled")
+    ]
+    by_job: dict[Any, list[Mapping[str, Any]]] = defaultdict(list)
+    by_reason: dict[tuple[str, str], list[Mapping[str, Any]]] = defaultdict(list)
+    for r in renders:
+        by_job[r["source_id"]].append(r)
+        by_reason[(r["project_key"], r["code"])].append(r)
     turns = sorted(
-        (
-            r
-            for r in rows
-            if r["source_kind"] == "turn"
-            and r["kind"] == "terminal_failure"
-            and r["id"] not in paired
-        ),
+        (r for r in rows if r["source_kind"] == "turn" and r["kind"] == "terminal_failure"),
         key=lambda r: r["occurred_at"],
     )
+    used: set[Any] = set()
+    paired: set[Any] = set()
+
+    def take(candidates: list[Mapping[str, Any]], turn: Mapping[str, Any]) -> bool:
+        match = next((c for c in candidates if c["id"] not in used), None)
+        if match is None:
+            return False
+        used.add(match["id"])
+        paired.add(turn["id"])
+        return True
+
     for r in turns:
-        key = (r["project_key"], r["code"])
-        if renders[key] > 0:
-            renders[key] -= 1
-            paired.add(r["id"])
-            weak += 1
+        if r.get("linked_job_id"):
+            take(by_job.get(r["linked_job_id"], []), r)
+    weak = sum(
+        take(by_reason.get((r["project_key"], r["code"]), []), r)
+        for r in turns
+        if r["id"] not in paired
+    )
     return paired, weak
 
 
@@ -302,3 +334,318 @@ def group_incidents(
         "seen_once": sorted(seen_once, key=order),
         "weak_pairs": weak,
     }
+
+
+# ── refresh (the timer-driven writer) ───────────────────────────────────────
+
+LOCK_ID = 202612191809
+BATCH_SIZE = 500
+# Rows whose transaction stamped updated_at before our read but committed after it are read on
+# the next run: the cursor steps back this far once caught up. The unique key absorbs re-reads.
+OVERLAP = timedelta(minutes=5)
+RETENTION_DAYS = 180
+RETENTION_BATCH = 5000
+STALL_SCAN_LIMIT = 200
+_ZERO = uuid.UUID(int=0)
+
+
+def _turn_query(after: tuple[datetime | None, uuid.UUID | None]):
+    diagnostics = CreatorAgentTurn.plan_json["diagnostics"]
+    query = select(
+        CreatorAgentTurn.id,
+        CreatorAgentTurn.thread_id,
+        CreationThread.creator_id,
+        CreationThread.active_plan_item_id,
+        CreationThread.active_job_id,
+        CreatorAgentTurn.status,
+        CreatorAgentTurn.created_at,
+        CreatorAgentTurn.completed_at,
+        CreatorAgentTurn.updated_at,
+        CreatorAgentTurn.error["code"].astext.label("error_code"),
+        CreatorAgentTurn.error["reason"].astext.label("error_reason"),
+        CreatorAgentTurn.error["outcome"].astext.label("error_outcome"),
+        diagnostics["outcome"]["kind"].astext.label("outcome_kind"),
+        diagnostics["outcome"]["code"].astext.label("outcome_code"),
+        diagnostics[CLEARED_FAILURES_FIELD].label("cleared"),
+    ).join(CreationThread, CreationThread.id == CreatorAgentTurn.thread_id)
+    if after[0] is not None:
+        query = query.where(
+            tuple_(CreatorAgentTurn.updated_at, CreatorAgentTurn.id)
+            > tuple_(after[0], after[1] or _ZERO)
+        )
+    return query.order_by(CreatorAgentTurn.updated_at, CreatorAgentTurn.id).limit(BATCH_SIZE)
+
+
+def _job_columns():
+    return select(
+        Job.id,
+        Job.user_id,
+        Job.status,
+        Job.failure_reason,
+        Job.content_plan_item_id,
+        Job.created_at,
+        Job.started_at,
+        Job.finished_at,
+        Job.updated_at,
+        Job.worker_heartbeat_at,
+        Job.assembly_plan[CLEARED_FAILURES_FIELD].label("cleared"),
+        Job.assembly_plan.has_key(DEVICE_RENDER_FIELD).label("on_phone"),
+        func.coalesce(
+            Job.assembly_plan.bool_op("@?")(
+                cast(literal(f'$."{DEVICE_RENDER_FIELD}".*."{PAUSED_FIELD}"'), JSONPATH)
+            ),
+            False,
+        ).label("paused"),
+    ).where(Job.user_id != SYNTHETIC_USER_ID)
+
+
+def _job_query(after: tuple[datetime | None, uuid.UUID | None]):
+    query = _job_columns()
+    if after[0] is not None:
+        query = query.where(tuple_(Job.updated_at, Job.id) > tuple_(after[0], after[1] or _ZERO))
+    return query.order_by(Job.updated_at, Job.id).limit(BATCH_SIZE)
+
+
+def _stalled_job_query(now: datetime):
+    """Running Jobs with no heartbeat: the cursor never sees them again once they go quiet."""
+    beat = func.coalesce(Job.worker_heartbeat_at, Job.started_at, Job.created_at)
+    return (
+        _job_columns()
+        .where(Job.status.in_(JOB_REAPER_NON_TERMINAL_STATUSES), beat < now - HEARTBEAT_STALL)
+        .order_by(beat)
+        .limit(STALL_SCAN_LIMIT)
+    )
+
+
+def _advance(rows, after, *, full: bool):
+    """Next cursor: the last row while catching up; once caught up, step back by OVERLAP."""
+    if not rows:
+        return after
+    last = rows[-1]
+    if full:
+        return last.updated_at, last.id
+    return last.updated_at - OVERLAP, _ZERO
+
+
+async def _job_projects(db: AsyncSession, jobs) -> dict[uuid.UUID, tuple[str, uuid.UUID | None]]:
+    """Job id → (project key, thread id), the way the report maps a Job to its project."""
+    items = {j.content_plan_item_id for j in jobs if j.content_plan_item_id}
+    ids = {j.id for j in jobs}
+    by_item: dict[uuid.UUID, uuid.UUID] = {}
+    by_job: dict[uuid.UUID, uuid.UUID] = {}
+    if jobs:
+        for thread_id, item, active in await db.execute(
+            select(
+                CreationThread.id,
+                CreationThread.active_plan_item_id,
+                CreationThread.active_job_id,
+            ).where(
+                or_(
+                    CreationThread.active_plan_item_id.in_(items),
+                    CreationThread.active_job_id.in_(ids),
+                )
+            )
+        ):
+            if item in items:
+                by_item[item] = thread_id
+            if active in ids:
+                by_job[active] = thread_id
+    out = {}
+    for j in jobs:
+        thread = by_item.get(j.content_plan_item_id) or by_job.get(j.id)
+        if thread is not None:
+            out[j.id] = (str(thread), thread)
+        elif j.content_plan_item_id:
+            out[j.id] = (f"item:{j.content_plan_item_id}", None)
+        else:
+            out[j.id] = (f"job:{j.id}", None)
+    return out
+
+
+async def _turn_links(db: AsyncSession, turn_ids) -> dict[uuid.UUID, uuid.UUID]:
+    """Turn id → the Job its execution targeted (executions are purged after 30 days)."""
+    if not turn_ids:
+        return {}
+    rows = await db.execute(
+        select(CreatorAgentExecution.turn_id, CreatorAgentExecution.target_job_id)
+        .where(
+            CreatorAgentExecution.turn_id.in_(turn_ids),
+            CreatorAgentExecution.target_job_id.is_not(None),
+        )
+        .order_by(CreatorAgentExecution.created_at)
+    )
+    return {turn_id: job_id for turn_id, job_id in rows}
+
+
+async def _latest_successes(
+    db: AsyncSession, links: dict[str, tuple[set, set]]
+) -> dict[str, tuple[datetime, uuid.UUID]]:
+    """Project key → its latest delivered video (time, Job id)."""
+    items = {i for item_ids, _ in links.values() for i in item_ids}
+    ids = {j for _, job_ids in links.values() for j in job_ids}
+    if not items and not ids:
+        return {}
+    settled = func.coalesce(Job.finished_at, Job.updated_at, Job.created_at)
+    rows = await db.execute(
+        select(Job.id, Job.content_plan_item_id, settled).where(
+            Job.status.in_(RENDER_SUCCESS),
+            or_(Job.content_plan_item_id.in_(items), Job.id.in_(ids)),
+        )
+    )
+    best: dict[str, tuple[datetime, uuid.UUID]] = {}
+    found = list(rows)
+    for project, (item_ids, job_ids) in links.items():
+        for job_id, item, at in found:
+            if (item in item_ids or job_id in job_ids) and (
+                project not in best or at > best[project][0]
+            ):
+                best[project] = (at, job_id)
+    return best
+
+
+async def _insert(db: AsyncSession, values: dict[str, Any]) -> bool:
+    statement = (
+        pg_insert(CreatorIncident)
+        .values(**values)
+        .on_conflict_do_nothing(constraint="uq_creator_incidents_occurrence")
+        .returning(CreatorIncident.id)
+    )
+    return (await db.execute(statement)).scalar_one_or_none() is not None
+
+
+async def refresh(db: AsyncSession, *, now: datetime | None = None) -> dict[str, Any]:
+    """One bounded refresh run: read changed turns and Jobs, store new incidents, mark recovery.
+
+    A single writer (advisory lock). Each source row is stored inside its own savepoint, so one
+    row that cannot be stored is counted in `errors` and the rest of the run is kept.
+    """
+    if not settings.creator_incidents_refresh_enabled:
+        return {"status": "disabled"}
+    if not await db.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": LOCK_ID}):
+        await db.rollback()
+        return {"status": "busy"}
+    now = now or await db.scalar(select(func.now()))
+    cursor = await db.get(CreatorIncidentCursor, 1)
+    if cursor is None:
+        cursor = CreatorIncidentCursor(id=1, started_at=now)
+        db.add(cursor)
+        await db.flush()
+    turn_after = (cursor.turns_after_updated_at, cursor.turns_after_id)
+    job_after = (cursor.jobs_after_updated_at, cursor.jobs_after_id)
+    turns = (await db.execute(_turn_query(turn_after))).all()
+    jobs = (await db.execute(_job_query(job_after))).all()
+    seen = {j.id for j in jobs}
+    stalled = [j for j in (await db.execute(_stalled_job_query(now))).all() if j.id not in seen]
+    projects = await _job_projects(db, [*jobs, *stalled])
+    links = await _turn_links(db, [t.id for t in turns if t.status == TURN_FAILED or t.cleared])
+
+    inserted: Counter = Counter()
+    set_aside: Counter = Counter()
+    errors = 0
+    # Project key → (plan item ids, Job ids) whose delivered videos count as its recovery.
+    touched: dict[str, tuple[set, set]] = defaultdict(lambda: (set(), set()))
+    full_since = now - timedelta(days=FULL_EVIDENCE_DAYS)
+
+    async def store(source_kind, row, detection, base) -> None:
+        nonlocal errors
+        if detection.set_aside:
+            set_aside[detection.set_aside] += 1
+        if not detection.occurrences:
+            return
+        try:
+            async with db.begin_nested():
+                for occ in detection.occurrences:
+                    values = {
+                        **base,
+                        "kind": occ.kind,
+                        "stage": occ.stage,
+                        "code": occ.code,
+                        "source_kind": source_kind,
+                        "source_id": row.id,
+                        "occurrence_key": occ.occurrence_key,
+                        "occurred_at": occ.occurred_at,
+                        "evidence": "full" if occ.occurred_at >= full_since else "partial",
+                    }
+                    if await _insert(db, values):
+                        inserted[occ.kind] += 1
+        except Exception:  # noqa: BLE001 - one bad row is counted, never logged with content
+            errors += 1
+
+    for t in turns:
+        project = str(t.thread_id)
+        detection = detect_turn(t._mapping)
+        await store(
+            "turn",
+            t,
+            detection,
+            {
+                "creator_id": t.creator_id,
+                "thread_id": t.thread_id,
+                "project_key": project,
+                "linked_job_id": links.get(t.id),
+            },
+        )
+        if detection.occurrences:
+            item_ids, job_ids = touched[project]
+            item_ids.update(i for i in (t.active_plan_item_id,) if i)
+            job_ids.update(j for j in (t.active_job_id,) if j)
+    for j in [*jobs, *stalled]:
+        project, thread_id = projects[j.id]
+        detection = detect_job(j._mapping, now)
+        await store(
+            "job",
+            j,
+            detection,
+            {"creator_id": j.user_id, "thread_id": thread_id, "project_key": project},
+        )
+        if detection.occurrences or job_success_at(j._mapping):
+            item_ids, job_ids = touched[project]
+            item_ids.update(i for i in (j.content_plan_item_id,) if i)
+            job_ids.add(j.id)
+
+    recovered = 0
+    for project, (at, job_id) in (await _latest_successes(db, touched)).items():
+        result = await db.execute(
+            update(CreatorIncident)
+            .where(
+                CreatorIncident.project_key == project,
+                CreatorIncident.recovered_at.is_(None),
+                CreatorIncident.occurred_at < at,
+            )
+            .values(recovered_at=at, recovered_by=f"job:{job_id}")
+        )
+        recovered += result.rowcount or 0
+
+    expired = (
+        select(CreatorIncident.id)
+        .where(CreatorIncident.occurred_at < now - timedelta(days=RETENTION_DAYS))
+        .limit(RETENTION_BATCH)
+    )
+    retention = (
+        await db.execute(delete(CreatorIncident).where(CreatorIncident.id.in_(expired)))
+    ).rowcount or 0
+
+    caught_up = len(turns) < BATCH_SIZE and len(jobs) < BATCH_SIZE
+    cursor.turns_after_updated_at, cursor.turns_after_id = _advance(
+        turns, turn_after, full=len(turns) == BATCH_SIZE
+    )
+    cursor.jobs_after_updated_at, cursor.jobs_after_id = _advance(
+        jobs, job_after, full=len(jobs) == BATCH_SIZE
+    )
+    behind = [t for t in (cursor.turns_after_updated_at, cursor.jobs_after_updated_at) if t]
+    summary = {
+        "status": "complete",
+        "caught_up": caught_up,
+        "lag_seconds": 0 if caught_up or not behind else int((now - min(behind)).total_seconds()),
+        "turns_read": len(turns),
+        "jobs_read": len(jobs) + len(stalled),
+        "inserted": dict(inserted),
+        "recovered": recovered,
+        "retention_deleted": retention,
+        "set_aside": dict(set_aside),
+        "errors": errors,
+    }
+    cursor.last_run_at = now
+    cursor.summary = summary
+    await db.commit()
+    return summary
