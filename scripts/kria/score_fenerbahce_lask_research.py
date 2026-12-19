@@ -612,11 +612,15 @@ def run() -> dict:
     replays: dict[str, dict] = {}
 
     def replay(key: str, **kwargs: Any) -> dict:
+        from app.kria.reply_language import reply_language_for
+
         with trip._prod_settings() as monkeypatch:
             got = Replay(monkeypatch, fixture, trip, trip_fixture).run(**kwargs)
-            got["reply"], got["failure"] = _failure_view(
-                got["prepared"], got["requirement"]
-            )
+            # The draft commit writes its reply in the chat's language (`_bind_thread_language`).
+            with reply_language_for(kwargs.get("language")):
+                got["reply"], got["failure"] = _failure_view(
+                    got["prepared"], got["requirement"]
+                )
             got["approvable"], got["approvable_detail"] = _approvable(got)
         replays[key] = got
         return got
@@ -719,8 +723,11 @@ def run() -> dict:
     why = reason_problem(
         turkish["reply"], turkish["failure"], turkish["evidence_facts"]
     )
-    if why is None and "Sources" in turkish["reply"]:
-        why = "the Turkish reply is English"
+    english = [
+        w for w in ("Sources", "source", "facts", "text") if w in turkish["reply"]
+    ]
+    if why is None and english:
+        why = f"the Turkish reply has English in it: {english}"
     checks.append(
         _check(
             "non_english_creator_reads_her_language", why, {"reply": turkish["reply"]}
@@ -759,22 +766,40 @@ def run() -> dict:
         started_at=_at(t93["created_at"]),
         planning_s=planning,
     )
-    why = wall_problem(stall["wall_s"], _STALL_BOUND_S) or (
-        None
-        if stall["outcome"] == "drafted" and stall["prepared"]
-        else f"ended {stall['outcome']}"
+    # The same stall when planning leaves too little of the first run to research inline.
+    stall_late = replay(
+        "stall_late",
+        turn="93e2b741",
+        rows=stall_rows,
+        footage_of="93e2b741",
+        started_at=_at(t93["created_at"]),
+        planning_s=[110.0],
     )
-    why = why or reason_problem(stall["reply"], stall["failure"], 0)
-    why = why or approvable_problem(stall["approvable"], stall["approvable_detail"])
+    why = None
+    for run_ in (stall, stall_late):
+        why = why or wall_problem(run_["wall_s"], _STALL_BOUND_S)
+        why = why or (
+            None
+            if run_["outcome"] == "drafted" and run_["prepared"]
+            else f"ended {run_['outcome']}"
+        )
+        why = why or reason_problem(run_["reply"], run_["failure"], 0)
+        why = why or approvable_problem(run_["approvable"], run_["approvable_detail"])
     checks.append(
         _check(
             "a_stalled_provider_is_bounded",
             why,
             {
-                "wall_s": stall["wall_s"],
-                "outcome": stall["outcome"],
-                "tasks": stall["tasks"],
-                "reply": stall["reply"],
+                key: {
+                    "wall_s": run_["wall_s"],
+                    "outcome": run_["outcome"],
+                    "tasks": run_["tasks"],
+                    "reply": run_["reply"],
+                }
+                for key, run_ in (
+                    ("inline_first", stall),
+                    ("planning_110s", stall_late),
+                )
             },
         )
     )
