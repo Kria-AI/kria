@@ -24,6 +24,40 @@ extension CreationFormat {
     }
 }
 
+enum FormatHeaderPillLayout {
+    static let visualHeight: CGFloat = 26
+    static let hitExtent: CGFloat = 44
+    static var hitOutset: CGFloat { (hitExtent - visualHeight) / 2 }
+}
+
+/// Compact format control under the chat title. Layout stays 26pt; the hit area extends to 44×44.
+struct FormatHeaderPill: View {
+    let format: CreationFormat
+    let change: () -> Void
+
+    var body: some View {
+        Button(action: change) {
+            HStack(spacing: 4) {
+                Text(format.title).kriaType(.label).foregroundStyle(KriaColor.ink)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(KriaColor.ink)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: FormatHeaderPillLayout.visualHeight)
+            .background(KriaColor.fill, in: Capsule())
+            .frame(minWidth: FormatHeaderPillLayout.hitExtent)
+            .padding(.vertical, FormatHeaderPillLayout.hitOutset)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KriaControlPressStyle())
+        .padding(.vertical, -FormatHeaderPillLayout.hitOutset)
+        .accessibilityLabel(String(localized: "Change video type"))
+        .accessibilityValue(format.title)
+        .accessibilityIdentifier("change-video-type")
+    }
+}
+
 /// The video type the chat is working on, first in the transcript so the timeline reads in order (Paper S3.02).
 struct VideoTypeRow: View {
     let format: CreationFormat

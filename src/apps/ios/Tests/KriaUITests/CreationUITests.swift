@@ -921,7 +921,7 @@ final class CreationUITests: XCTestCase {
             }
         }
         XCTAssertTrue(reveal(failure, timeout: 60), app.debugDescription)
-        XCTAssertEqual(ready.label, "3 clips ready")
+        XCTAssertEqual(ready.label, "3 clips · 3 videos")
         capture("Three ready and five failed")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "couldn’t be read")).firstMatch.exists)
 
@@ -939,7 +939,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertEqual(first.count, 3)
         XCTAssertTrue(reveal(failure, timeout: 15))
         app.buttons["Retry"].tap()
-        XCTAssertTrue(eventually(timeout: 90) { ready.exists && ready.label == "8 clips ready" }, app.debugDescription)
+        XCTAssertTrue(eventually(timeout: 90) { ready.exists && ready.label == "8 clips · 8 videos" }, app.debugDescription)
         XCTAssertFalse(failure.exists)
         _ = reveal(ready, timeout: 15)
         let all = collect(8)
@@ -1024,7 +1024,7 @@ final class CreationUITests: XCTestCase {
             collectReceipts()
         }
         XCTAssertTrue(readyCount.exists, "the footage card is reachable above the clips\n\(app.debugDescription)")
-        XCTAssertEqual(readyCount.label, "\(picks) clips ready")
+        XCTAssertEqual(readyCount.label, "\(picks) clips · \(picks) videos")
         XCTAssertEqual(receipts.count, picks, "one receipt per uploaded file: \(receipts.sorted())")
         // Back to the end, where the reader was: the newest clips sit above the composer again.
         let latest = app.buttons["chat-jump-to-latest"]

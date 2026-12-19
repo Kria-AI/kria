@@ -50,6 +50,8 @@ struct WorkspaceHeader: View {
     @Environment(\.projectsDrawerOpen) private var projectsDrawerOpen
     let project: ProjectSummary
     let showsEditorSwitch: Bool
+    var format: CreationFormat? = nil
+    var changeFormat: (() -> Void)? = nil
     let openProjects: () -> Void
     let openEditor: () -> Void
     let openAccount: () -> Void
@@ -57,19 +59,40 @@ struct WorkspaceHeader: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            WorkspaceTopRow(
-                title: project.hasNamedWorkspaceTitle ? project.workspaceTitle : "",
-                titleIdentifier: "workspace-project-title",
-                titleHidden: projectsDrawerOpen
-            ) {
+            HStack(spacing: 8) {
                 Button(action: openProjects) { KriaIcon(.menu).frame(width: 44, height: 44).kriaFloatingSurface(Circle()) }
                     .accessibilityLabel(projectsDrawerOpen ? String(localized: "Close projects") : String(localized: "Open projects"))
                     .accessibilityIdentifier("workspace-menu-toggle")
-            } trailing: {
+                VStack(spacing: 0) {
+                    let title = project.hasNamedWorkspaceTitle ? project.workspaceTitle : ""
+                    if title.isEmpty && format == nil {
+                        Color.clear.frame(height: 44).accessibilityHidden(true)
+                    } else {
+                        if !title.isEmpty {
+                            Text(title)
+                                .kriaType(.button)
+                                .foregroundStyle(KriaColor.ink)
+                                .lineLimit(1)
+                                .accessibilityIdentifier("workspace-project-title")
+                                .accessibilityHidden(projectsDrawerOpen)
+                        }
+                        if let format, let changeFormat {
+                            FormatHeaderPill(format: format, change: changeFormat)
+                                .accessibilityHidden(projectsDrawerOpen)
+                                .allowsHitTesting(!projectsDrawerOpen)
+                                .background(alignment: .center) {
+                                    Color.clear.accessibilityIdentifier("format-header-pill")
+                                }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
                 ProjectActionsMenu(project: project, floating: true)
                     .accessibilityHidden(projectsDrawerOpen)
                     .allowsHitTesting(!projectsDrawerOpen)
             }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
             if showsEditorSwitch {
                 WorkspaceModeSwitch(selected: .chat, onEditor: openEditor)
                     .accessibilityHidden(projectsDrawerOpen)
@@ -247,6 +270,10 @@ struct ChatMessageRow: View {
     /// With the script card shown, the reply text drops the script it ends with (the card holds it).
     private var shownContent: String {
         var content = message.displayedContent
+        if choiceAsk != nil, message.choiceQuestion?.usesStyleCarousel == true {
+            // The carousel carries the one-line "Pick a text look" prompt.
+            return ""
+        }
         if choiceAsk != nil, let question = message.choiceQuestion {
             let footer = question.options.map(\.label).joined(separator: " · ")
             // KRI-1816: a row card shows its rows itself.
@@ -273,7 +300,7 @@ struct ChatMessageRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background { Self.userBubbleShape.fill(KriaColor.fill) }
+                    .background { Self.userBubbleShape.fill(KriaColor.selectionSoft) }
                     .opacity(message.isPending ? 0.68 : 1)
                     .copyableMessage(message.content, previewShape: Self.userBubbleShape)
                     .accessibilityLabel(String(localized: "You: \(message.content)"))
@@ -293,13 +320,15 @@ struct ChatMessageRow: View {
                 }
                 // With receipts and a server `reply_lead`, the lead replaces the long prose: the receipt rows
                 // below carry each fact once. No lead (old server) = today's text, unchanged.
-                ChatResponseText(content: shownContent, startedAt: responseStartedAt)
-                    .kriaType(.body)
-                    .foregroundStyle(KriaColor.ink)
-                    .copyableMessage(shownContent, previewShape: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    // On the text, not the stack: a stack's label is applied to
-                    // every child, which read each option chip as the question.
-                    .accessibilityLabel(String(localized: "Kria: \(shownContent)"))
+                if !shownContent.isEmpty {
+                    ChatResponseText(content: shownContent, startedAt: responseStartedAt)
+                        .kriaType(.body)
+                        .foregroundStyle(KriaColor.ink)
+                        .copyableMessage(shownContent, previewShape: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        // On the text, not the stack: a stack's label is applied to
+                        // every child, which read each option chip as the question.
+                        .accessibilityLabel(String(localized: "Kria: \(shownContent)"))
+                }
                 if let clipOrder {
                     ClipOrderStripCard(clipOrder, projectID: projectID)
                 }
@@ -772,16 +801,11 @@ struct FootageStage: View {
         ].compactMap { $0 }
     }
 
-    private var readyHeading: String { String(localized: "\(readiness.attachedCount) clips ready") }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if hasMedia, readiness.pendingCount == 0 {
-                // The count is the heading. The separate "Add your footage" line and the + helper are gone.
-                Text(readyHeading)
-                    .kriaType(.heading).foregroundStyle(KriaColor.ink)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("footage-ready-count")
+                // The chat strip carries the exact count; this stage no longer repeats a "N clips ready" heading.
+                EmptyView()
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(format.usesVisualPool ? String(localized: "Add photos & videos") : String(localized: "Add your footage")).kriaType(.heading).foregroundStyle(KriaColor.ink)
