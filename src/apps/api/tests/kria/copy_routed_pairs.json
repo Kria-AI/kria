@@ -4395,6 +4395,11 @@
    "app/kria/brief_checks.py",
    "I still can't do this, as I said earlier",
    "Bunu hâlâ yapamıyorum, daha önce söylediğim gibi"
+  ],
+  [
+   "app/kria/research_preview.py",
+   "From your message",
+   "Mesajından"
   ]
  ],
  "retired": [
