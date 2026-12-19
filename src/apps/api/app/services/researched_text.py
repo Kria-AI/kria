@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import re
+from collections import Counter
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -51,7 +52,7 @@ from app.schemas.research import (
 )
 from app.services.editor_limits import MAX_EDITOR_OPS
 from app.services.event_window import EventWindow, resolve_relative_window
-from app.text_fold import loose_text
+from app.text_fold import loose_text, loose_words
 
 # The writer, layers and review prompts are written in this file. The grounded-search
 # agent is not derived: its version is part of the cached story-idea digest
@@ -1365,11 +1366,15 @@ def with_story_parts(snapshot: dict, parts: Sequence[Any], topic: str) -> dict:
                 "topic_relevant": bool(words & content_words(footage)),
             }
         )
+    if settings.creator_words_text_enabled:
+        rows += _loose_rows(snapshot, part_of, words)
     if len({row["topic_relevant"] for row in rows}) < 2:
         return snapshot
     if settings.story_part_research_enabled:
         topics = {part.part_id: part_search_topic(part) for part in parts}
-        off_topic = [row for row in rows if not row["topic_relevant"] and topics[row["part_id"]]]
+        off_topic = [
+            row for row in rows if not row["topic_relevant"] and topics.get(row["part_id"])
+        ]
         searched: set[str] = set()
         for row in sorted(off_topic, key=lambda row: -len(row["media_ids"])):
             # Two parts in one place and month would be one search paid twice (same ledger key).
@@ -1378,6 +1383,30 @@ def with_story_parts(snapshot: dict, parts: Sequence[Any], topic: str) -> dict:
                 row["search"] = topic
                 searched.add(topic)
     return {**snapshot, "story_parts": rows}
+
+
+def _loose_rows(snapshot: dict, part_of: dict[str, Any], words: frozenset[str]) -> list[dict]:
+    """One row for each played slot in no story part (a photo with no capture time), judged by
+    what it shows alone (prod thread b165db1a: the fans in the stands carry the match, the
+    airport does not). Never searched, never named: it has no place and no words of hers."""
+    from app.services.story_parts import base_id, content_words  # noqa: PLC0415
+
+    rows = []
+    for slot in _snapshot_slots(snapshot):
+        if slot.get("removed") or base_id(slot.get("media_id"), part_of) in part_of:
+            continue
+        footage = f"{(slot.get('seen') or {}).get('text') or ''} {slot.get('visible_text') or ''}"
+        rows.append(
+            {
+                "part_id": f"u{len(rows) + 1}",
+                "media_ids": [str(slot["media_id"])],
+                "place": None,
+                "theme": "",
+                "creator_label": None,
+                "topic_relevant": bool(words & content_words(footage)),
+            }
+        )
+    return rows
 
 
 _MONTHS = (
@@ -2334,6 +2363,52 @@ def _check_part_facts(caption: Any, windows: dict[str, dict], facts: dict[str, R
         )
 
 
+def _misread_quote(
+    quote: str, window: dict, request: str, cited: Sequence[ResearchFact], snapshot: dict
+) -> bool:
+    """A visual quote taken only from what was read off the frame that is not words the frame is
+    known to hold (prod thread b165db1a: "LANDFRASSLER" for the LANDSTRASSLER banner,
+    "işlrımıelırvıeş" off a flag). At least one of its words, and half, must be in what its clips
+    were described as, her request or the facts it cites, or read off another clip too ("EUROPE"
+    on two banners). A quote of the description is the writer's own check and is not judged here.
+    """
+    if not settings.creator_words_text_enabled:
+        return False
+    seen = [str((row or {}).get("text") or "") for row in window.get("seen") or []]
+    if quote not in "\n".join(seen):
+        # Not in what was seen at all: the caller's own check refuses it, as before.
+        return False
+    read = [str(text or "") for text in window.get("visible_text") or []]
+    described = [_described(text, sign) for text, sign in zip(seen, read, strict=False)]
+    if quote in "\n".join(described):
+        return False
+    words = [word for word in loose_words(quote) if len(word) > 2 and not word.isdigit()]
+    if not words:
+        return True
+    told = set(loose_words(" ".join([*described, request, *(fact.text for fact in cited)])))
+    signs = Counter(
+        word
+        for slot in _snapshot_slots(snapshot)
+        for word in set(loose_words(str(slot.get("visible_text") or "")))
+    )
+    known = sum(word in told or signs[word] > 1 for word in words)
+    return known == 0 or 2 * known < len(words)
+
+
+def _described(seen: str, read: str) -> str:
+    """A clip's seen text without what was read off it (``creation_model_snapshot`` appends the
+    on-screen text last)."""
+    return seen[: -len(read)].rstrip() if read and seen.endswith(read) else seen
+
+
+def _check_quote(quote: str, window: dict, request: str, cited: Sequence, snapshot: dict) -> None:
+    if _misread_quote(quote, window, request, cited, snapshot):
+        raise ResearchUnavailable(
+            f"“{quote}” is a sign the camera misread, not proof of what is pictured: quote what "
+            "the picture is described as, or a sign whose words you can confirm"
+        )
+
+
 def _check_identity(caption: Any, request: str, visible_text: list[str]) -> None:
     if caption.scope != "object":
         return
@@ -2377,11 +2452,13 @@ def designed_operations(
     request: str,
     text_design: str,
     look: dict | None = None,
+    hook_is_hers: bool = False,
 ) -> tuple[list[dict], list[str]]:
     """The hook, then each fact in the design's shape, as ``add_text`` ops (KRI-1580).
 
     Every row is checked against its own cited facts. Returns the ops and, for a running guide
     (B1), the windows left without a line; the caller asks the writer once to fill them.
+    ``hook_is_hers``: her own words open the video (``creator_hook``), so no hook is written.
     """
     from app.pipeline.text_designs import TEXT_DESIGNS  # noqa: PLC0415
 
@@ -2443,7 +2520,7 @@ def designed_operations(
         )
 
     edge_tolerance_s = _design_edge_tolerance(snapshot)
-    if hook_window is not None:
+    if hook_window is not None and not hook_is_hers:
         if written.hook is None:
             raise ResearchUnavailable("The informative edit needs a hook title over its opening")
         hook_facts = cited(written.hook.evidence_ids, "The hook title")
@@ -2477,6 +2554,7 @@ def designed_operations(
             raise ResearchUnavailable("The pictured subject could not be confirmed")
         _check_identity(caption, request, window["visible_text"])
         rows = cited(caption.evidence_ids, f"“{caption.text}”")
+        _check_quote(caption.visual_quote, window, request, rows, snapshot)
         if guide and caption.heading:
             raise ResearchUnavailable(
                 f"Design {design.id} lines have no heading; fold “{caption.heading}” into the line"
@@ -2498,7 +2576,7 @@ def designed_operations(
             additions.append(place(caption.text, window, rows, "detail", pair, shared=True))
         else:
             additions.append(place(caption.text, window, rows, "line" if guide else "detail"))
-    if len(additions) == (hook_window is not None):
+    if len(additions) == (hook_window is not None and not hook_is_hers):
         raise ResearchUnavailable("No researched explanation could be matched to the footage")
     missing = [key for key in available if key not in covered] if guide else []
     ops = _with_removals(additions, remove_indexes)
@@ -2542,6 +2620,14 @@ def research_operations(
         seen = "\n".join(str(row.get("text", "")) for row in seen_rows)
         if caption.visual_quote not in seen:
             raise ResearchUnavailable("The pictured subject could not be confirmed")
+        read = [str(slots[i].get("visible_text") or "") for i in indexes]
+        _check_quote(
+            caption.visual_quote,
+            chosen or {"seen": seen_rows, "visible_text": read},
+            request,
+            [facts[key] for key in caption.evidence_ids if key in facts],
+            snapshot,
+        )
         if caption.scope == "object":
             # Only explicit creator identity or OCR/label evidence can name an artifact.
             identity_context = (
@@ -2610,6 +2696,136 @@ def _with_removals(additions: list[dict], remove_indexes: set[int]) -> list[dict
     ] + additions
 
 
+# Her own words over the parts the facts are not about (prod thread b165db1a): a part's
+# ``creator_label`` (what she typed about it, or her answer to the story question), shown once
+# over that part, as she wrote it. Never searched and never reviewed: they are hers, and the
+# rows say so (``origin``). The facts' rows are written first; hers take only the rows left.
+CREATOR_ORIGIN = "creator"
+
+
+def _bare_row(snapshot: dict, part: dict | None) -> dict | None:
+    """The story-part row ``part`` tags when the facts are not about it and she named it."""
+    if part is None:
+        return None
+    row = next(
+        (row for row in snapshot.get("story_parts") or [] if row["part_id"] == part["part_id"]),
+        None,
+    )
+    if row is None or row["topic_relevant"] or row.get("researched"):
+        return None
+    return row if row.get("creator_label") else None
+
+
+def creator_hook(snapshot: dict, hook_window: dict | None) -> dict | None:
+    """``hook_window`` with her words for the part the opening plays over, when the facts are
+    not about that part and her words fit the hook; None otherwise (the writer hooks)."""
+    if not settings.creator_words_text_enabled or hook_window is None:
+        return None
+    row = _bare_row(snapshot, hook_window.get("part"))
+    if row is None or len(row["creator_label"]) > hook_window["max_characters"]:
+        return None
+    return {**hook_window, "text": row["creator_label"], "part_id": row["part_id"]}
+
+
+def creator_windows(snapshot: dict, *, text_design: str | None, hook: dict | None) -> list[dict]:
+    """One window over each other part the facts are not about that she named: its first run of
+    clips after the opening long enough to read her words (15 characters a second, the placement
+    rule). A part with no such run, or the hook's own part, stays bare."""
+    if not settings.creator_words_text_enabled:
+        return []
+    named = [
+        row
+        for row in (_bare_row(snapshot, part) for part in snapshot.get("story_parts") or [])
+        if row is not None and (hook is None or hook["part_id"] != row["part_id"])
+    ]
+    if not named:
+        return []
+    slots = [slot for slot in _snapshot_slots(snapshot) if not slot.get("removed")]
+    after = design_opening(snapshot)[1] if text_design else _opening_end(snapshot, slots)
+    by_slot = _parts_by_slot(snapshot)
+    windows = []
+    for row in named:
+        need = max(_GUIDE_MIN_WINDOW_S, len(row["creator_label"]) / 15)
+        run: list[dict] = []
+        for slot in slots:
+            start, end = _window(slot)
+            if start < after - 0.001 or by_slot.get(str(slot["media_id"])) is not row:
+                run = []
+                continue
+            run.append(slot)
+            begin = _window(run[0])[0]
+            if end - begin >= need:
+                windows.append(
+                    {
+                        "start_s": round(begin, 3),
+                        "end_s": round(end, 3),
+                        "media_ids": [str(item["media_id"]) for item in run],
+                        "text": row["creator_label"],
+                        "part_id": row["part_id"],
+                    }
+                )
+                break
+    return windows
+
+
+def with_creator_words(
+    ops: list[dict],
+    snapshot: dict,
+    *,
+    hook: dict | None,
+    windows: Sequence[dict],
+    text_design: str | None,
+    request: str,
+    look: dict | None = None,
+) -> list[dict]:
+    """``ops`` with her words (``creator_hook``, ``creator_windows``) added after the facts' rows,
+    while rows are left (``MAX_PREPARED_TEXTS``). A line that would cover her own text, spoken
+    words or a fact's row is left out: her words never replace anything."""
+    from app.pipeline.text_designs import TEXT_DESIGNS  # noqa: PLC0415
+
+    taken = [(float(op["start_s"]), float(op["end_s"])) for op in ops if op["op"] == "add_text"]
+    room = min(MAX_PREPARED_TEXTS - len(taken), MAX_EDITOR_OPS - len(ops))
+    guide = text_design is not None and TEXT_DESIGNS[text_design].mode == "running_guide"
+    level = "line" if guide else "detail"
+    added = []
+    for window, tag in [*([(hook, "hook")] if hook else []), *((w, level) for w in windows)]:
+        if len(added) >= room:
+            break
+        language = copy_language([window["text"]], request) if text_design else None
+        replaced: set[int] = set()
+        try:
+            op = _place_research_text(
+                snapshot,
+                text=window["text"],
+                media_ids=window["media_ids"],
+                start=window["start_s"],
+                end=window["end_s"],
+                windows=taken,
+                remove_indexes=replaced,
+                metadata={
+                    "origin": CREATOR_ORIGIN,
+                    "sources": [],
+                    "facts": [],
+                    **(
+                        {"design": ResearchDesignTag(id=text_design, level=tag).model_dump()}
+                        if text_design
+                        else {}
+                    ),
+                    **({"text_language": language} if language else {}),
+                },
+                look=look,
+                min_window_s=_GUIDE_MIN_WINDOW_S,
+                ignore_removed=text_design is not None,
+            )
+        except ResearchUnavailable:
+            continue
+        if replaced:
+            taken.pop()
+            continue
+        added.append(op)
+    return [*ops, *added]
+
+
 def run_researched_revision(
     request: ResearchRequest,
     *,
@@ -2660,6 +2876,7 @@ def run_researched_revision(
     bound["research_windows"] = windows
     if event_report:
         bound["event_context"] = True
+    hers = None
     if text_design is not None:
         bound["hook_window"] = _hook_part(snapshot, design_opening(snapshot)[0])
         from app.pipeline.text_designs import TEXT_DESIGNS  # noqa: PLC0415
@@ -2668,6 +2885,18 @@ def run_researched_revision(
         bound["max_captions"] = min(
             len(windows), design_row_budget(bound["hook_window"]) // rows_per_caption
         )
+        if hers := creator_hook(snapshot, bound["hook_window"]):
+            # Her words open the video over a part the facts are not about: no hook is asked.
+            bound["hook_window"] = None
+    her_windows = creator_windows(snapshot, text_design=text_design, hook=hers)
+    if hers or her_windows:
+        handled_elsewhere = (
+            *handled_elsewhere,
+            *(
+                f"“{row['text']}” (her own words, shown over that part)"
+                for row in [*([hers] if hers else []), *her_windows]
+            ),
+        )[:8]
     by_window = {row["id"]: row for row in windows}
     by_fact = {fact.id: fact for fact in evidence.facts}
     part_windows = {key for key in by_window if not _over_the_topic([by_window[key]])}
@@ -2692,15 +2921,27 @@ def run_researched_revision(
                 )
                 return ops, [], ResearchReviewInput(context=copy_input, proposed=written)
             ops, bare = designed_operations(
-                written, evidence, snapshot, utterance, text_design, look=look
+                written,
+                evidence,
+                snapshot,
+                utterance,
+                text_design,
+                look=look,
+                hook_is_hers=bool(hers),
             )
             return ops, bare, ResearchReviewInput(context=copy_input, designed=written)
 
         try:
             if final:
                 # KRI-1857: a line on another part's facts is dropped, never placed, and never
-                # costs her the other lines.
-                result = _captions_kept(result, lambda c: not _misbound(c, by_window, by_fact))
+                # costs her the other lines; so is one whose only proof is a misread sign.
+                result = _captions_kept(
+                    result,
+                    lambda c: (
+                        not _misbound(c, by_window, by_fact)
+                        and not _misread_caption(c, by_window, by_fact, utterance, snapshot)
+                    ),
+                )
             ops, uncovered, review_input = placed(result)
             if uncovered and not final:
                 raise ResearchUnavailable(
@@ -2733,6 +2974,16 @@ def run_researched_revision(
             correction = str(exc)[:500]
             continue
         break
+    if hers or her_windows:
+        ops = with_creator_words(
+            ops,
+            snapshot,
+            hook=hers,
+            windows=her_windows,
+            text_design=text_design,
+            request=utterance,
+            look=look,
+        )
     limitations = result.limitations
     if uncovered:
         # The second answer still left clips bare: the lines it did write render, and the note
@@ -2760,6 +3011,20 @@ def run_researched_revision(
             {"request": "research", "reason": reason} for reason in result.unmet_requests
         ],
     )
+
+
+def _misread_caption(
+    caption: Any,
+    windows: dict[str, dict],
+    facts: dict[str, ResearchFact],
+    request: str,
+    snapshot: dict,
+) -> bool:
+    window = windows.get(caption.window_id)
+    if window is None:
+        return False
+    cited = [facts[key] for key in caption.evidence_ids if key in facts]
+    return _misread_quote(caption.visual_quote, window, request, cited, snapshot)
 
 
 def _captions_kept(written: Any, keep: Any) -> Any:
@@ -2822,6 +3087,7 @@ def prepared_research_texts(ops: list[dict]) -> list[PreparedResearchText]:
                 facts=research["facts"],
                 design=research.get("design"),
                 text_language=research.get("text_language"),
+                origin=research.get("origin"),
             )
         )
     return texts
@@ -2905,9 +3171,10 @@ def pinned_research_operations(prepared: PreparedResearch, snapshot: dict) -> li
                         "search_entry_html": prepared.search_entry_html,
                         **({"design": design.model_dump()} if design is not None else {}),
                         **({"text_language": row.text_language} if row.text_language else {}),
+                        **({"origin": row.origin} if row.origin else {}),
                     },
                     min_window_s=_GUIDE_MIN_WINDOW_S
-                    if design is not None and design.id == "B1"
+                    if (design is not None and design.id == "B1") or row.origin
                     else _MIN_WINDOW_S,
                     shared_window=heading is not None
                     and (heading.start_s, heading.end_s) == (row.start_s, row.end_s),

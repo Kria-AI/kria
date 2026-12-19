@@ -1847,9 +1847,11 @@ from the render's `compose(candidate)` (unapproved research only; approved rows 
 `pinned_research_operations`, untouched). Follow-up chat research has no parts.
 
 **Known gaps.** Parts exist only where the plan ordered by them: a dragged order, a contract pin
-or an editorial plan leaves none, so text there is spread as before. The parts off the topic get
-sourced text only through their own search (below); without one they stay bare. No live writer
-run has been measured on a tagged snapshot.
+or an editorial plan leaves none, so text there is spread as before (with
+`CREATOR_WORDS_TEXT_ENABLED`, the footage's parts reach research under an order she carried; see
+below). The parts off the topic get
+sourced text only through their own search (below); without one they stay bare unless she named
+them. No live writer run has been measured on a tagged snapshot.
 
 ### Sourced text for the other parts (`STORY_PART_RESEARCH_ENABLED`, KRI-1857)
 
@@ -1902,6 +1904,69 @@ the topic's text with it, as any writer failure does today.
 stand-ins from public pages (`part_searches`). The stub writer's Salzburg line cites the
 salzburg.info fact and the match lines stay on the stadium, in B1, A2 and legacy. A stub writer
 proves the fence and plumbing, not what a model writes; no live search has been run for a part.
+
+### Her own words over the other parts (`CREATOR_WORDS_TEXT_ENABLED`, default on)
+
+Prod thread b165db1a (2026-12-19) showed what went wrong:
+- the hook "Champions League in Linz" sat over Salzburg;
+- goal lines sat over the airport and the Linz streets;
+- two lines quoted a misread sign ("LANDFRASSLER") as proof.
+
+Her message ("I first landed in Salzburg and took some of these pictures before going to Linz for
+the game") had written a clip-order ledger entry. The order therefore carried, the plan had no
+parts, and nothing above engaged. With the switch on, four things change.
+
+**Parts under her order.** The plan also keeps the footage's own parts (`footage_parts`, by
+capture time and place), labelled with her story answers. Research reads `plan.text_parts`, which
+is the footage parts, else the order's parts. A played slot in no part (an undated photo) becomes
+its own row `u<n>`. It is on the topic when what it shows has a content word of the topic.
+
+**Her typed words as labels.** `story_context_ask.words_labels` splits her typed messages into
+clauses (`creator_words_sync`: plain messages only, no taps, removed or duplicate answers). A
+clause becomes the `creator_label` of every part whose place it names, and the latest clause
+wins. A clause is used only if it:
+- comes from a first-person sentence;
+- is at most 80 characters;
+- does not start with an ask verb ("add", "put", "make", "ekle");
+- does not mention the edit itself (photos, clips, video, text);
+- states no result (won, lost, goal, a scoreline).
+
+A story answer wins over a typed clause. The clause is shown as she wrote it, with only its first
+letter capitalised, and it is never translated.
+
+**Shown over that part only.**
+- `with_creator_words` adds the label as an `add_text` row with `research.origin: "creator"` and
+  no sources. It goes over the first run of the part's slots after the opening, and only over a
+  part that is off the topic, not searched, and labelled.
+- When the opening's part qualifies and the label fits the hook's characters, her words are the
+  hook (`creator_hook`). The writer is then asked for no hook, and its caption budget is unchanged.
+- Everywhere else the writer behaves as before: an unlabelled part off the topic stays bare, and
+  an unlabelled opening still names the occasion.
+- A row that would replace a bar, or that does not fit, is skipped, never cut.
+- On the approval card her rows read "From your message". They are not facts to select: they
+  stay with a kept selection, go with a waiver, and replay at render through
+  `pinned_research_operations`.
+- iOS drops rows without sources from the citations and the sources sheet.
+
+This reverses two earlier rules for bare parts: "name the occasion" and "her answers never become
+screen text". She now sees her own words where she named the place.
+
+**A misread sign is no proof.** A `visual_quote` found in a window's description (subject,
+summary, setting, activity) passes as before. A quote found only in its on-screen text needs most
+of its words confirmed, in one of these places:
+- the description;
+- her request;
+- a cited fact;
+- the on-screen text of a second slot.
+
+"EUROPE" (two banners), "FENERBAHÇE LONDON" and "DomQuartier Salzburg" pass. "LANDFRASSLER" and
+"işlrımıelırvıeş" are sent back once with the reason, then dropped from the last round
+(`_misread_quote`). A quote of the description itself is still accepted, so footage without
+legible text can still be quoted.
+
+**Switch off:** no footage parts, no loose rows, no rows of hers and no quote check. Prompts and
+output are byte-identical. **Replay:** `fenerbahce-lask-words` (18 checks; checks 1 to 3 are the
+red controls that reproduce the draft prod showed her).
 
 ### What happened in each part (`story_context` question, KRI-1816)
 

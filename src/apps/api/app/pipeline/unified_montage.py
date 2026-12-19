@@ -169,6 +169,7 @@ from app.services.story_parts import (
     planner_order,
     scatter,
     story_order,
+    story_parts_order_on,
     theme_of,
 )
 from app.text_fold import loose_words
@@ -701,6 +702,9 @@ class UnifiedMontagePlan:
     visual_ids: list[str] = field(default_factory=list)
     # The parts the order followed (``ordering_basis == "story_parts"``), else empty.
     story_parts: list[StoryPart] = field(default_factory=list)
+    # The parts the played footage was filmed in, whoever set the order: what the text over
+    # each part is written from (``CREATOR_WORDS_TEXT_ENABLED``; off = ``story_parts``).
+    footage_parts: list[StoryPart] = field(default_factory=list)
     # Explicit photo placement is recorded separately from ``visual_ids`` because overlay
     # images never become primary-track cuts. Pins are private worker inputs that bind the
     # exact bytes after the real recipe clock exists.
@@ -813,6 +817,11 @@ class UnifiedMontagePlan:
         """The planned cuts (clip, source window, length) in play order, whatever layout the
         snapshot has: a story plan keeps the fast plan's cuts it was built from."""
         return list((self.story_fallback or self).snapshot.fast_cuts or [])
+
+    @property
+    def text_parts(self) -> list[StoryPart]:
+        """The parts research writes over: the order's, else the footage's (switch on)."""
+        return self.story_parts or self.footage_parts
 
     def record(self) -> dict[str, Any]:
         """The small, JSON-safe receipt persisted beside the guided snapshot."""
@@ -2002,6 +2011,15 @@ def _story_record(clip: UnifiedClip) -> MediaRecord:
     )
 
 
+def _footage_parts(
+    clips: Sequence[UnifiedClip], dated: Sequence[UnifiedClip], strategy: Mapping[str, Any]
+) -> list[StoryPart]:
+    parts = story_order([_story_record(clip) for clip in clips], [_story_record(v) for v in dated])
+    # Her words for each part (KRI-1816) name it; they never become a clip's label (that
+    # stays the place or landmark it would be: context is not a command).
+    return label_parts(parts or [], creator_labels(strategy.get("choice_answers")))
+
+
 def _carried_visuals(
     ordered: Sequence[UnifiedClip], visuals: Sequence[UnifiedClip], carried: Sequence[str]
 ) -> tuple[list[UnifiedClip], list[UnifiedClip]]:
@@ -2297,13 +2315,15 @@ def plan_unified_montage(
         ordered, basis, fallback_ids = _order(clips, view, creator_order)
     choice = _ordering_choice(strategy, clip_intents_enabled)
     story_parts: list[StoryPart] = []
-    if story_default and basis == "attachment" and not view.order_said and choice is None:
-        dated = [visual for visual in visuals if visual.capture_time is not None]
-        records = [_story_record(clip) for clip in clips]
-        story_parts = story_order(records, [_story_record(visual) for visual in dated]) or []
-        # Her words for each part (KRI-1816) name it; they never become a clip's label (that
-        # stays the place or landmark it would be: context is not a command).
-        story_parts = label_parts(story_parts, creator_labels(strategy.get("choice_answers")))
+    dated = [visual for visual in visuals if visual.capture_time is not None]
+    unstated = story_default and basis == "attachment" and not view.order_said and choice is None
+    footage_parts = (
+        _footage_parts(clips, dated, strategy)
+        if unstated or (settings.creator_words_text_enabled and story_parts_order_on())
+        else []
+    )
+    if unstated:
+        story_parts = footage_parts
         if story_parts:
             by_ref = {item.ref_id: item for item in (*clips, *dated)}
             ordered = [by_ref[media_id] for part in story_parts for media_id in part.media_ids]
@@ -3257,6 +3277,7 @@ def plan_unified_montage(
         ordering_basis=basis,
         ordering_fallback_clip_ids=fallback_ids,
         story_parts=story_parts,
+        footage_parts=footage_parts if settings.creator_words_text_enabled else [],
         duration_s=total_s,
         brief_version=view.version,
         wants_per_clip_text=labels_requested,
