@@ -586,8 +586,8 @@
       "value": true
     },
     "kria_approval_readiness_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:readiness-2026-12-19",
+      "value": true
     },
     "kria_approval_readiness_user_ids": {
       "source": "default",
@@ -2003,6 +2003,7 @@
   "sources": {
     "decisions-md:2026-11-02": "agents/DECISIONS.md [2026-11-02] records the applied sequence IOS_DEVICE_ONLY_MODE=true then CLOUD_RENDER_EXECUTION_ENABLED=false. Production jobs carry assembly_plan.native_device_only=true, which agrees. A repo statement, no secret read.",
     "default": "Code default. Production may override it through a Fly secret that was not read; treat the value as unconfirmed.",
+    "fly-digest:readiness-2026-12-19": "fly secrets list -a nova-video (2026-12-19): KRIA_APPROVAL_READINESS_ENABLED (set 2026-10-30, status Deployed) has the same digest as PHONE_RENDERING_ENABLED, which live:phone-render-config reads as true, and a different digest from CLOUD_RENDER_EXECUTION_ENABLED (false). Digests were compared, no value was read. No KRIA_APPROVAL_READINESS_USER_IDS secret is set, so that allowlist stays at the code default.",
     "job-data:creator_brief_binding-2026-11-14": "Every sampled production creation job from 2026-11-04 to 2026-11-13 (6 of 6, two accounts) carries assembly_plan.creator_brief_binding, which only the writer cohort produces. Whether production uses the global flag or an allowlist is not known; the replay user is synthetic, so the global flag is the approximation. Read with admin GET /admin/jobs/<id>/debug.",
     "job-data:main-creator-sol-2026-11-14": "Production's nova.creator.main agent runs for plan item 266ce01c (GET /admin/plan-items/<id>/proposal-trace, 2026-11-14 06:59-07:04 UTC) all record model gpt-6.1-sol; items sampled up to 2026-11-13 ran gemini-3.1-pro-preview. Agent runs do not record the effort: medium is inferred from the KRI-1390 rollout command (docs/reviews/kri-1384/sol-main-creator.md sets MAIN_CREATOR_MODEL and MAIN_CREATOR_THINKING_LEVEL=medium together) and matches those runs' profile (195-590 output tokens, 11.6-22.8 s; Sol medium measured p50 13.3 s, p95 22.0 s, high about twice as slow).",
     "job-data:native-device-only-2026-11-15": "All 24 production job debugs read for KRI-1375 (created 2026-10-15 to 2026-11-14) carry assembly_plan.native_device_only=true. Dispatch copies it from the thread's native-only intent, which thread creation and with_device_intent stamp only under IOS_NATIVE_DEVICE_ONLY_ENABLED (creation_threads.py, phone_destination.py). No secret read.",
