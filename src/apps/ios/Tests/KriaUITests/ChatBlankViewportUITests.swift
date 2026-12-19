@@ -159,7 +159,7 @@ final class ChatBlankViewportUITests: XCTestCase {
 
     /// Samples the visible chat (below the header, above the composer and the Latest pill) for ink, the way the creator
     /// would see it. Two blank samples in a row (about 0.7 s) are a blank stretch; one alone is kept for the log.
-    private struct DrawnWatch {
+    @MainActor private struct DrawnWatch {
         private(set) var samples = 0
         private(set) var blankStretches: [String] = []
         private(set) var singles = 0
