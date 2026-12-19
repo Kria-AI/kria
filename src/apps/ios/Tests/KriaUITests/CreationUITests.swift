@@ -4115,15 +4115,19 @@ final class CreationUITests: XCTestCase {
         let second = "Another chat still sends \(Int.random(in: 100000...999999))"
         replaceSubmissionText(second, in: composer, app: app)
         XCTAssertTrue(app.buttons["chat-send-message"].isEnabled, "another chat's Send stays on")
+        // Back online: the waiting message goes on its own, once.
         XCUIDevice.shared.press(.home)
         app.activate()
-        app.buttons["chat-send-message"].tap()
-        XCTAssertTrue(app.staticTexts["You: \(second)"].waitForExistence(timeout: 20))
         openSubmissionChat("Chat 1", in: app)
         let firstSent = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: \(first)"))
         XCTAssertTrue(firstSent.firstMatch.waitForExistence(timeout: 30), "the waiting message went once the connection was back")
         XCTAssertEqual(firstSent.count, 1)
         XCTAssertTrue(app.buttons["chat-retry-message"].waitForNonExistence(timeout: 10))
+        // And the other chat sends.
+        openSubmissionChat("Chat 2", in: app)
+        replaceSubmissionText(second, in: composer, app: app)
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.staticTexts["You: \(second)"].waitForExistence(timeout: 20))
         app.terminate()
     }
 
