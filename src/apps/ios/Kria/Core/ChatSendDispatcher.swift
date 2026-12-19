@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import os
 import UIKit
 
 /// What can happen to a chat's one outgoing message (`ChatSendReceipt`).
@@ -91,7 +92,7 @@ struct ChatSendClock {
     var now: @MainActor () -> Date
     var wait: @MainActor (TimeInterval) async -> Void
 
-    static let live = ChatSendClock(now: { Date() }, wait: { try? await Task.sleep(for: .seconds($0)) })
+    static var live: ChatSendClock { ChatSendClock(now: { Date() }, wait: { try? await Task.sleep(for: .seconds($0)) }) }
 }
 
 /// What starts a re-send of an unconfirmed message. A tap or Reconnect goes at once; the rest respect the back-off.
@@ -200,6 +201,7 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
     private var posting: Set<UUID> = []
     private var work: [Task<Void, Never>] = []
     private var subscription: AnyCancellable?
+    private var resendSubscriptions: Set<AnyCancellable> = []
 
     private let connectivity: ChatSendConnectivity
     private let clock: ChatSendClock
@@ -215,6 +217,8 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
         // `@Published` fires before the value changes; the next main-queue turn reads the new state.
         subscription = uploads.heldSendChanges.receive(on: DispatchQueue.main).sink { [weak self] in self?.reconcile() }
         reconcile()
+        observeResendTriggers()
+        sweep(.launch)
     }
 
     func attach(_ context: Context, projectID: UUID) {
@@ -230,9 +234,23 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
 
     func detach(projectID: UUID) { contexts[projectID] = nil }
 
-    func sweep(_ trigger: ChatSendResendTrigger, projectID: UUID? = nil) {}
+    /// Re-sends every unconfirmed message (or `projectID`'s) that `trigger` may start now (KRI-1841).
+    func sweep(_ trigger: ChatSendResendTrigger, projectID: UUID? = nil) {
+        for id in projectID.map({ [$0] }) ?? drafts.submissionThreadIDs() where resendRefusal(id, trigger: trigger) == nil {
+            work.append(Task { _ = await self.resend(projectID: id, trigger: trigger) })
+        }
+    }
 
-    func resend(projectID: UUID, trigger: ChatSendResendTrigger) async -> ChatSendResendOutcome { .nothingToSend }
+    /// Posts `projectID`'s unconfirmed message again: the frozen request, same id, so the server answers with the
+    /// turn it already has or takes it once. 202 accepts it; a refusal gives the text back; no answer backs off and,
+    /// after five failures while online or ten minutes online, gives up (the server is checked first).
+    func resend(projectID: UUID, trigger: ChatSendResendTrigger) async -> ChatSendResendOutcome {
+        let outcome = await attemptResend(projectID: projectID, trigger: trigger)
+        if trigger.isManual || ![.waitingForConnection, .backingOff, .alreadySending, .nothingToSend].contains(outcome) {
+            Self.log.notice("chat-resend \(trigger.rawValue, privacy: .public) \(String(describing: outcome), privacy: .public) thread=\(projectID.uuidString, privacy: .public)")
+        }
+        return outcome
+    }
 
     func takeProblem(projectID: UUID) -> String? { problems.removeValue(forKey: projectID) }
 
@@ -296,6 +314,157 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
             for task in running { await task.value }
             for _ in 0..<3 { await Task.yield() }
         }
+    }
+
+    // MARK: Re-sending an unconfirmed message (KRI-1841)
+
+    static let backoff: [TimeInterval] = [2, 5, 15, 30, 60]
+    static let attemptsBeforeGivingUp = 5
+    static let onlineWaitBeforeGivingUp: TimeInterval = 600
+    private static let log = Logger(subsystem: "com.kria.app", category: "creation-action")
+
+    /// Attempts that failed with no answer while the phone said it was online. Kept for this launch only.
+    private struct ResendState {
+        var failures = 0
+        var failingSince: Date?
+        var nextAttempt: Date?
+    }
+    private var resendStates: [UUID: ResendState] = [:]
+    private var resendTimers: [UUID: Task<Void, Never>] = [:]
+
+    private func observeResendTriggers() {
+        resendSubscriptions.insert(connectivity.onlineChanges.receive(on: DispatchQueue.main).sink { [weak self] online in
+            guard let self else { return }
+            if online { sweep(.online) } else {
+                // Ten minutes are counted online only.
+                for id in resendStates.keys { resendStates[id]?.failingSince = nil }
+            }
+        })
+        resendSubscriptions.insert(connectivity.foreground.receive(on: DispatchQueue.main).sink { [weak self] in
+            self?.sweep(.foreground)
+        })
+    }
+
+    /// Why `trigger` may not start a re-send of `projectID` now; nil when it may.
+    private func resendRefusal(_ projectID: UUID, trigger: ChatSendResendTrigger) -> ChatSendResendOutcome? {
+        guard drafts.submission(for: projectID)?.phase == .unconfirmed else { return .nothingToSend }
+        if posting.contains(projectID) || drafts.isSubmitting(for: projectID) { return .alreadySending }
+        if trigger.isManual { return nil }
+        guard connectivity.isOnline() else { return .waitingForConnection }
+        if trigger != .backoff, let next = resendStates[projectID]?.nextAttempt, clock.now() < next { return .backingOff }
+        return nil
+    }
+
+    private func attemptResend(projectID: UUID, trigger: ChatSendResendTrigger) async -> ChatSendResendOutcome {
+        if let refusal = resendRefusal(projectID, trigger: trigger) { return refusal }
+        guard let receipt = drafts.submission(for: projectID),
+              // The one claim: the chat's own Send and every other trigger wait while this attempt runs.
+              (try? drafts.beginSubmission(receipt, for: projectID)) == true else { return .alreadySending }
+        posting.insert(projectID)
+        defer {
+            posting.remove(projectID)
+            drafts.endSubmission(clientEventID: receipt.clientEventID, for: projectID)
+        }
+        do {
+            let turnID = try await repost(receipt, projectID: projectID)
+            resendTimers.removeValue(forKey: projectID)?.cancel()
+            resendStates[projectID] = nil
+            // A poll may have acknowledged it while the POST was returning.
+            guard drafts.submission(for: projectID)?.clientEventID == receipt.clientEventID,
+                  case .to(let phase)? = ChatSendMachine.step(from: .unconfirmed, on: .accepted) else { return .acknowledged }
+            var accepted = receipt
+            accepted.phase = phase
+            accepted.turnID = turnID
+            try? drafts.setSubmission(accepted, for: projectID)
+            uploads.turnAccepted(projectID: projectID)
+            return .accepted
+        } catch {
+            return await resendFailed(receipt, projectID: projectID, error: error)
+        }
+    }
+
+    private func repost(_ receipt: ChatSendReceipt, projectID: UUID) async throws -> String? {
+        if receipt.runtimeVersion != 2 {
+            _ = try await api.sendCreationMessage(threadID: projectID, message: receipt.message,
+                                                  expectedRevision: receipt.expectedRevision, clientEventID: receipt.clientEventID)
+            return nil
+        }
+        var request = SubmitTurnRequest(message: receipt.message, clientEventID: receipt.clientEventID,
+                                        expectedThreadRevision: receipt.expectedRevision)
+        request.frozenBody = receipt.requestBody
+        return try await api.submitTurn(threadID: projectID, request: request).turnID
+    }
+
+    private func resendFailed(_ receipt: ChatSendReceipt, projectID: UUID, error: Error) async -> ChatSendResendOutcome {
+        guard drafts.submission(for: projectID)?.clientEventID == receipt.clientEventID else { return .acknowledged }
+        if error is CancellationError { return .willRetry }
+        let conflict = (error as? APIError).map { $0 == .conflict } == true
+        if conflict || ChatSendReceipt.isRejected(error) {
+            resendTimers.removeValue(forKey: projectID)?.cancel()
+            resendStates[projectID] = nil
+            if giveBack(receipt, projectID: projectID) {
+                problems[projectID] = conflict
+                    ? String(localized: "This conversation changed. Your message is still here; review the latest direction and send again.")
+                    : String(localized: "Your message was not sent. Your draft is ready to edit.")
+            }
+            return .refused
+        }
+        // Offline the failure says nothing about the server: it is not counted, and the connection coming back retries.
+        guard connectivity.isOnline() else {
+            resendStates[projectID]?.nextAttempt = nil
+            return .willRetry
+        }
+        var state = resendStates[projectID] ?? ResendState()
+        let now = clock.now()
+        state.failures += 1
+        let since = state.failingSince ?? now
+        state.failingSince = since
+        if state.failures >= Self.attemptsBeforeGivingUp || now.timeIntervalSince(since) >= Self.onlineWaitBeforeGivingUp {
+            resendTimers.removeValue(forKey: projectID)?.cancel()
+            resendStates[projectID] = nil
+            return await giveUp(receipt, projectID: projectID)
+        }
+        let delay = Self.backoff[min(state.failures, Self.backoff.count) - 1]
+        state.nextAttempt = now.addingTimeInterval(delay)
+        resendStates[projectID] = state
+        resendTimers[projectID]?.cancel()
+        let timer = Task { [weak self, clock] in
+            await clock.wait(delay)
+            guard !Task.isCancelled, let self else { return }
+            resendTimers[projectID] = nil
+            _ = await resend(projectID: projectID, trigger: .backoff)
+        }
+        resendTimers[projectID] = timer
+        work.append(timer)
+        return .willRetry
+    }
+
+    /// D6: a lock with no way out is the bug, so the text goes back to the box. The first POST may still have
+    /// arrived with every answer lost: a message the server already holds is acknowledged, never handed back (FM6).
+    private func giveUp(_ receipt: ChatSendReceipt, projectID: UUID) async -> ChatSendResendOutcome {
+        if let thread = try? await api.project(threadID: projectID) {
+            let pending = ChatPendingMessage(content: receipt.message, clientEventID: receipt.clientEventID,
+                                             afterSequence: receipt.afterSequence, localOrder: 0)
+            if !ChatPendingReconciliation.acknowledged([pending], events: thread.events).isEmpty {
+                drafts.acknowledgeSubmission(clientEventID: receipt.clientEventID, for: projectID)
+                return .acknowledged
+            }
+        }
+        guard drafts.submission(for: projectID)?.clientEventID == receipt.clientEventID else { return .acknowledged }
+        if giveBack(receipt, projectID: projectID) {
+            problems[projectID] = String(localized: "Kria couldn’t send this. Your text is back in the box.")
+        }
+        return .gaveUp
+    }
+
+    /// Clears the receipt. Composer text goes back to the box; a song-range or moments answer is the card's (the chat
+    /// shows the newest card when it refreshes), as Send does. True when text went back.
+    private func giveBack(_ receipt: ChatSendReceipt, projectID: UUID) -> Bool {
+        if receipt.responseContext?.songRangeQuestionID != nil || receipt.responseContext?.momentOrderQuestionID != nil {
+            drafts.discardSubmission(clientEventID: receipt.clientEventID, for: projectID)
+            return false
+        }
+        return drafts.recoverSubmission(clientEventID: receipt.clientEventID, for: projectID) != nil
     }
 
     // MARK: Holding

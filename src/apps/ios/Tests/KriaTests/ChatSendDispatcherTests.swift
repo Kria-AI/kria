@@ -335,7 +335,7 @@ import XCTest
         net.goOnline()
         net.foreground.send()
         dispatcher.sweep(.poll, projectID: Self.chat)
-        await Task.yield()
+        for _ in 0..<5 { await Task.yield() }
         let tap = await dispatcher.resend(projectID: Self.chat, trigger: .retryTap)
         XCTAssertEqual(tap, .alreadySending)
         api.resumePosts()

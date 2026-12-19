@@ -351,6 +351,9 @@ final class CreationChatFixture: @unchecked Sendable {
     private var generateConflicts: [String: Int] = [:]
     private var failedGenerates: Set<String> = []
     private var sendRefused = false
+    /// `KRIA_CHAT_OFFLINE` (KRI-1841): after the first lost send the phone reads offline and every message POST is
+    /// dropped: for the rest of the launch ("launch") or until the app next comes to the front ("until-foreground").
+    private var connectionDown = false
     private var slideDrafts: [String: [String: Any]] = [:]
     private var slideRendered: Set<String> = []
     private var slideAIReceipts: [String: [String: Any]] = [:]
@@ -634,6 +637,22 @@ final class CreationChatFixture: @unchecked Sendable {
                                     chip(4, "sfx", "Add sound effects", "Add sound effects")])
     }
     /// Returns nil when the request should fail without any HTTP response.
+    /// Called under `lock`.
+    private func dropConnection() {
+        guard let mode = ProcessInfo.processInfo.environment["KRIA_CHAT_OFFLINE"] else { return }
+        connectionDown = true
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { NetworkReachability.shared.setOnlineForUITests(false) }
+            guard mode == "until-foreground" else { return }
+            // Called once a launch (`sendRefused`), so one observer.
+            NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
+                                                   object: nil, queue: .main) { [weak self] _ in
+                self?.lock.withLock { self?.connectionDown = false }
+                MainActor.assumeIsolated { NetworkReachability.shared.setOnlineForUITests(true) }
+            }
+        }
+    }
+
     func respond(_ request: URLRequest) -> (Int, Data)? {
         lock.lock(); defer { lock.unlock() }
         loadGeneratedFixture()
@@ -1528,10 +1547,11 @@ final class CreationChatFixture: @unchecked Sendable {
                 thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
                 return response(["turn_id": turnID, "thread_revision": revision, "status": "completed"])
             }
+            if connectionDown { return nil }
             if let mode = ProcessInfo.processInfo.environment["KRIA_CHAT_SEND_FAILURE"], mode != "lost-response", !sendRefused,
                mode != "offline-structured" || body["song_range"] != nil {
                 sendRefused = true
-                if mode == "offline" || mode == "offline-structured" { return nil }
+                if mode == "offline" || mode == "offline-structured" { dropConnection(); return nil }
                 return response(["detail": "Fixture rejected this prompt"], status: 422)
             }
             if events.contains(where: { $0["client_event_id"] as? String == turnID && $0["event_type"] as? String == "user_message" }) {

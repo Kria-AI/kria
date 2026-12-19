@@ -1630,12 +1630,14 @@ private struct CreationWorkspaceView: View {
 
     @ViewBuilder private var submissionStatus: some View {
         // A message held for its footage has its own note (`heldSendNote`); Retry here would post it before the footage.
-        if let receipt = sendReceipt, receipt.phase != .accepted, !receipt.phase.waitsForFootage {
+        if let phase = sendReceipt?.phase, phase != .accepted, !phase.waitsForFootage {
             HStack {
-                Text(isSending ? String(localized: "Sending your message…") : String(localized: "Message not confirmed"))
+                Text(isSending ? String(localized: "Sending your message…")
+                     : reachability.isOnline ? String(localized: "Message not confirmed. Retrying…")
+                     : String(localized: "Message not confirmed. Retrying when you’re back online."))
                     .accessibilityIdentifier("chat-submission-status")
                 if !isSending {
-                    Button { Task { await send(retrying: receipt) } } label: {
+                    Button { Task { await retryUnconfirmedMessage() } } label: {
                         Text("Retry message").frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1743,7 +1745,14 @@ private struct CreationWorkspaceView: View {
         }
         if let approvalNotice { Text(approvalNotice).font(KriaFont.body(13)) }
         if let failure {
-            RecoveryCard(failure: failure) { Task { await refreshCapabilities(); await refreshNow() } }
+            RecoveryCard(failure: failure) {
+                Task {
+                    // KRI-1841 D3: Reconnect also re-sends a message that never got its answer.
+                    _ = await model.sendDispatcher.resend(projectID: project.id, trigger: .reconnect)
+                    await refreshCapabilities()
+                    await refreshNow()
+                }
+            }
                 .id("recovery")
         }
     }
@@ -3601,41 +3610,31 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    private func send(message submittedMessage: String? = nil, clipSelection: ClipSelectionSubmission? = nil, songOrder: SongOrderSubmission? = nil, choiceSelection: ChoiceSelectionSubmission? = nil, songRange: SongRangeAnswer? = nil, suggestion: SuggestionTap? = nil, protectedRegion: ProtectedRegionAnswer? = nil, markQuestionID: String? = nil, momentOrder: MomentOrderAnswer? = nil, keepsDraft: Bool = false, retrying: ChatSendReceipt? = nil, suggestionOutcome: ((SuggestionTapOutcome) -> Void)? = nil) async {
+    private func send(message submittedMessage: String? = nil, clipSelection: ClipSelectionSubmission? = nil, songOrder: SongOrderSubmission? = nil, choiceSelection: ChoiceSelectionSubmission? = nil, songRange: SongRangeAnswer? = nil, suggestion: SuggestionTap? = nil, protectedRegion: ProtectedRegionAnswer? = nil, markQuestionID: String? = nil, momentOrder: MomentOrderAnswer? = nil, keepsDraft: Bool = false, suggestionOutcome: ((SuggestionTapOutcome) -> Void)? = nil) async {
         // Steer now: a typed message may go while Kria works; it waits as "Up next". Card answers and chips still wait.
         let composerSend = submittedMessage == nil && clipSelection == nil && songOrder == nil && choiceSelection == nil
-            && songRange == nil && suggestion == nil && protectedRegion == nil && momentOrder == nil && retrying == nil
+            && songRange == nil && suggestion == nil && protectedRegion == nil && momentOrder == nil
         guard selectedFormat != .slides, !isSending, !isActing, !isThinking || (steerNowEnabled && composerSend) else { return }
         if steerNowEnabled, composerSend, upNext != nil {
             // The server keeps one message waiting. A third stays in the composer with a plain note, never an error card.
             steerNote = steerStrings.oneAlreadyWaiting
             return
         }
-        if let retrying {
-            guard let current = chatDrafts.submission(for: project.id),
-                  current.clientEventID == retrying.clientEventID, current.phase == .unconfirmed else {
-                synchronizeSubmissionStorage()
-                return
-            }
-        }
-        guard sendReceipt == nil || retrying?.clientEventID == sendReceipt?.clientEventID else { return }
+        // An unconfirmed message is re-sent by `ChatSendDispatcher` (KRI-1841), never from here.
+        guard sendReceipt == nil else { return }
         // Only a composer message is held for footage; chips, card answers and retries keep waiting for it.
         let gate = sendGate(holding: composerSend)
-        guard let message = retrying?.message ?? gate.message(text: submittedMessage ?? prompt),
+        guard let message = gate.message(text: submittedMessage ?? prompt),
               !ChatSubmission.isBareCorrectionStub(message) else { return }
-        let draftToRestore = retrying?.draft ?? (keepsDraft ? "" : (submittedMessage == nil ? prompt : message))
-        var submission = retrying.map {
-            ChatTurnSubmissionIdentity(message: $0.message, clientEventID: $0.clientEventID, expectedRevision: $0.expectedRevision)
-        } ?? ChatTurnSubmissionIdentity(message: message, clientEventID: UUID().uuidString, expectedRevision: threadRevision)
-        var receipt = retrying ?? ChatSendReceipt(message: message, clientEventID: submission.clientEventID,
+        let draftToRestore = keepsDraft ? "" : (submittedMessage == nil ? prompt : message)
+        var submission = ChatTurnSubmissionIdentity(message: message, clientEventID: UUID().uuidString, expectedRevision: threadRevision)
+        var receipt = ChatSendReceipt(message: message, clientEventID: submission.clientEventID,
             expectedRevision: submission.expectedRevision, afterSequence: afterSequence,
             draft: draftToRestore, runtimeVersion: currentProject.runtimeVersion ?? 1)
-        if retrying == nil {
-            if let songRange { receipt.responseContext = .songRange(songRange.questionID) }
-            else if let momentOrder { receipt.responseContext = .momentOrder(momentOrder.questionID) }
-            else if protectedRegion != nil { receipt.responseContext = .protectedRegion(markQuestionID) }
-        }
-        if retrying == nil, gate.holds {
+        if let songRange { receipt.responseContext = .songRange(songRange.questionID) }
+        else if let momentOrder { receipt.responseContext = .momentOrder(momentOrder.questionID) }
+        else if protectedRegion != nil { receipt.responseContext = .protectedRegion(markQuestionID) }
+        if gate.holds {
             holdForFootage(receipt)
             return
         }
@@ -3682,34 +3681,32 @@ private struct CreationWorkspaceView: View {
         if !pendingMessages.contains(where: { $0.id == optimistic.id }) {
             pendingMessages.append(optimistic)
         }
-        if !keepsDraft && retrying == nil { prompt = "" }
-        if retrying == nil { answeringQuestion = nil }
+        if !keepsDraft { prompt = "" }
+        answeringQuestion = nil
         scrollRequest += 1
         // Edits staged from a chat draft already live in the server's draft head;
         // committing them here would render on every send. Only real local edits flush.
         // Runtime-v2 + server `editor_state_turns`: the copilot continues on top of the editor's
         // CURRENT unsaved state, so nothing is saved or rendered here.
         var editorState: EditorStateRequest?
-        if retrying?.requestBody == nil && retrying?.phase != .unconfirmed {
-            if currentProject.runtimeVersion == 2 {
-                if Date().timeIntervalSince(capabilitiesReadAt ?? .distantPast) > 30 {
-                    await refreshEditorStateCapability()
-                }
-                if capabilities?.editorStateTurnsEnabled == true {
-                    // KRI-529: stage the previous chat edit first; the server ignores its own head
-                    // draft when it receives this state, so an unstaged edit would be dropped.
-                    editorState = await editorSession.exportEditorStateSyncingDraft(maxBytes: capabilities?.editorStateMaxBytes)
-                }
+        if currentProject.runtimeVersion == 2 {
+            if Date().timeIntervalSince(capabilitiesReadAt ?? .distantPast) > 30 {
+                await refreshEditorStateCapability()
             }
-            if editorState == nil, editorSession.hasUnsavedChanges, !editorSession.hasOnlyChatStagedChanges {
-                await editorSession.save()
-                guard !editorSession.hasUnsavedChanges else {
-                    rejectSubmission(optimistic)
-                    failure = ChatFailure(String(localized: "Your message is still here. Save or resolve your editor changes before sending it."))
-                    return
-                }
-                await refreshNow()
+            if capabilities?.editorStateTurnsEnabled == true {
+                // KRI-529: stage the previous chat edit first; the server ignores its own head
+                // draft when it receives this state, so an unstaged edit would be dropped.
+                editorState = await editorSession.exportEditorStateSyncingDraft(maxBytes: capabilities?.editorStateMaxBytes)
             }
+        }
+        if editorState == nil, editorSession.hasUnsavedChanges, !editorSession.hasOnlyChatStagedChanges {
+            await editorSession.save()
+            guard !editorSession.hasUnsavedChanges else {
+                rejectSubmission(optimistic)
+                failure = ChatFailure(String(localized: "Your message is still here. Save or resolve your editor changes before sending it."))
+                return
+            }
+            await refreshNow()
         }
         if receipt.phase == .preparing {
             submission = ChatTurnSubmissionIdentity(message: message, clientEventID: receipt.clientEventID,
@@ -3782,7 +3779,6 @@ private struct CreationWorkspaceView: View {
                     choice: choiceSelection
                 )
             }
-            if let frozen = retrying?.requestBody { request.frozenBody = frozen }
             receipt.requestBody = try JSONEncoder().encode(request)
             receipt.phase = .unconfirmed
             try model.chatDrafts.setSubmission(receipt, for: project.id)
@@ -4317,7 +4313,7 @@ private struct CreationWorkspaceView: View {
             apply(thread, requestSequence: requestSequence)
             reconcilePendingMessages()
             let changed = threadRevision != previousRevision || events.map(\.id) != previousEventIDs
-            clearChatRefreshRecoveryMessage(&failure)
+            chatRefreshSucceeded()
             return changed
         }
         let delta: ThreadDelta
@@ -4386,7 +4382,7 @@ private struct CreationWorkspaceView: View {
         // after `synchronizeApproval()`, whose own failure would otherwise
         // re-arm the recovery card underneath messages that just landed
         // successfully.
-        clearChatRefreshRecoveryMessage(&failure)
+        chatRefreshSucceeded()
         try await synchronizeApproval()
         // A background mutation, such as assigning the first-prompt title,
         // advances the thread revision but may intentionally be a system event
@@ -4475,6 +4471,20 @@ private struct CreationWorkspaceView: View {
                 settleThinking()
             }
         }
+    }
+
+    /// A good poll: stale recovery lines go, and a message that never got its answer is re-sent (KRI-1841).
+    private func chatRefreshSucceeded() {
+        clearChatRefreshRecoveryMessage(&failure, keepingUnconfirmedSend: sendReceipt?.phase == .unconfirmed)
+        model.sendDispatcher.sweep(.poll, projectID: project.id)
+    }
+
+    /// Retry hands the stored message to the dispatcher, which posts it again with its own id; a tap that cannot
+    /// settle it now says why (KRI-1841 D5).
+    private func retryUnconfirmedMessage() async {
+        guard !isActing else { failure = ChatFailure(ChatSendResendOutcome.retryNoteWhileBusy); return }
+        let outcome = await model.sendDispatcher.resend(projectID: project.id, trigger: .retryTap)
+        if let note = outcome.retryNote { failure = ChatFailure(note) }
     }
 
     private func clearSubmissionReceipt() {
@@ -5231,17 +5241,24 @@ func acceptedMutationRefreshError(
 
 /// A completed full or delta response is authoritative even when it contains
 /// no new events, so it clears a stale refresh-recovery banner.
-func clearChatRefreshRecoveryMessage(_ failure: inout ChatFailure?) {
+/// `keepingUnconfirmedSend`: a message still waits for its answer, so its Retry sentence stays (KRI-1841 D4).
+func clearChatRefreshRecoveryMessage(_ failure: inout ChatFailure?, keepingUnconfirmedSend: Bool = false) {
     guard let current = failure?.message else { return }
-    let recoveryPrefixes = [
+    let unconfirmedSend = [
+        String(localized: "Kria couldn’t confirm that message."),
+        String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice."),
+        ChatSendResendOutcome.alreadySending.retryNote ?? "",
+        ChatSendResendOutcome.willRetry.retryNote ?? "",
+        ChatSendResendOutcome.retryNoteWhileBusy
+    ]
+    if keepingUnconfirmedSend, unconfirmedSend.contains(where: current.hasPrefix) { return }
+    let recoveryPrefixes = unconfirmedSend + [
         String(localized: "Kria lost the live connection."),
         String(localized: "Kria lost the live connection. Your conversation is safe."),
         String(localized: "Kria couldn’t refresh this conversation."),
         String(localized: "Your message was sent, but the conversation couldn’t refresh."),
         String(localized: "Saved, but the conversation couldn’t refresh."),
-        String(localized: "Kria recorded that decision, but the conversation couldn’t refresh."),
-        String(localized: "Kria couldn’t confirm that message."),
-        String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice.")
+        String(localized: "Kria recorded that decision, but the conversation couldn’t refresh.")
     ]
     if recoveryPrefixes.contains(where: current.hasPrefix) {
         failure = nil
