@@ -141,4 +141,15 @@ final class ChatBlankViewportTests: XCTestCase {
         budget.refill()
         XCTAssertEqual(budget.left, HeightFollowBudget.limit)
     }
+
+    /// FM7: re-measuring alone runs the budget out (KRI-1239: no endless re-measure loop), and new content gives it back,
+    /// so a chat that grows after a long re-measure still follows its end.
+    func testTheHeightFollowBudgetRunsOutAndNewContentRefillsIt() {
+        let budget = HeightFollowBudget()
+        for _ in 0 ..< HeightFollowBudget.limit { XCTAssertTrue(budget.take()) }
+        XCTAssertFalse(budget.take(), "a spent budget stops following height changes")
+        XCTAssertEqual(budget.left, 0)
+        budget.refill()
+        XCTAssertTrue(budget.take(), "new content refills the budget")
+    }
 }
