@@ -83,8 +83,30 @@ up to more than 264.
 | 12 KRI-945 journeys (claims, global text) | `PHONE_TIMED_CARDS_ENABLED`, then `INFORMATIVE_TEXT_DESIGNS_ENABLED` + `PHONE_TEXT_STYLING_ENABLED` | First the photo card (as below). Past it, the research writer gets the designed-text prompt, which the journeys' recorded model answers do not cover. | Photo card seeded as below. `INFORMATIVE_TEXT_DESIGNS_ENABLED` held off with the reason: re-recording is a paid run; designed research copy is tested in `test_kri1580_kyoto_research_copy.py` (T1). |
 | 3 pending-visual journeys | `PHONE_TIMED_CARDS_ENABLED` | Production first asks "Which photos go on top of a video?" in a montage with photos. | The chat is seeded with that card already shown (`tests/kria/_photo_card_asked.py`, the real card shape); the card has its own tests (T1). |
 
+### Outside the prod-profile file list
+
+The file list (`grep -rlE "_prod_profile|prod_profile|talking_thread"`) misses tests that borrow
+a helper from such a file. The `make verify-kria` set found 8 more failures in 4 files, all
+passing on `main`'s snapshot:
+
+| Tests | Switch | Cause | Done (rule) |
+| --- | --- | --- | --- |
+| 2 insert-clip prompt tests (KRI-1151) | `PHONE_CLIP_SOUND_WINDOWS_ENABLED` + `PHONE_TALKING_CUTAWAY_SOUND_ENABLED`; `BRIEF_LONG_REQUEST_ENABLED` | The tests rebuilt the insert section with the full-screen clip lane closed and the brief section by hand; production opens that lane on this manifest and adds the long-request cap. | Both rebuilt with the planner's own gates and builder, and still asserted to be in the real prompt (T4). The "closed is open minus the section" byte check runs with the full-screen lane closed, because while it is open its own section changes with the insert lane (pinned by L2-L4/M4) (T1). |
+| 1 background-focus capability test (Qendresa 18) | `SPEAKER_FULL_OPENING_ENABLED` | "Focus off at build 41" was compared with no build at all; the full opening is also gated at build 41. | Compared with the same build, focus off (T5). |
+| 1 route-lines golden (KRI-1097) | `KRIA_HONEST_REPLY_LINES_ENABLED` | With it on, the unified montage card drops "I can't add sound effects on this video yet": that route's writer plays licensed effects (KRI-1561, `sfx_unless`). | Re-recorded with `score_route.py --write-golden-lines`, the file's own path; the diff is that one line in English and Turkish, and the "every not-applied line says not" guard passes (T5). |
+| 4 Tahini Voiceover hold tests | `KRIA_UNSTATED_ORDER_DEFAULT_ENABLED` | The run was 2026-11-17; the switch went on 2026-11-22. With it, the unordered opening group plays in added order, so r4 is promised instead of asked. | Held off only in the tests that compare with the run's rows or are about the unordered group, with the reason (T1). |
+
 After these updates, the same 146 files on the same private database (`-n 6`, macOS):
 **4274 passed, 39 skipped, 0 failed**. 39 skips is also the count on `main`'s snapshot (the first run here, and PR #2803's).
+
+### The whole API suite
+
+Because of that gap, the whole `tests/` tree was also run once on this branch (`-n 8`, macOS):
+56523 passed and 1457 failed or errored, almost all from the run itself (the disk filled up,
+"too many clients" on Postgres, FFmpeg/Tesseract and Linux-only gates). The 90 files with any
+failure were run again with `-n 3` on this branch and on `main` (same commit, `main`'s
+snapshot). Three failed only on this branch; run alone, two pass and the third
+(`test_creator_attempts_report_cli.py`) fails the same way on `main`. Nothing else differs.
 
 ## Scorecards, old vs new snapshot
 
@@ -113,5 +135,9 @@ afterwards.
   approves a paid re-recording of their model answers with it on.
 - No release-profile row covers a supported two-clip Talking edit end to end through the
   worker (`test_ios_device_release_profile.py` now checks only that 11 clips are refused).
-- `make verify-kria`: the 8 render-review admission tests need Linux
+- No test pins the Voiceover r4 promise ("I'll put the clips you named first or last as you
+  asked") for an opening group played in added order under `KRIA_UNSTATED_ORDER_DEFAULT_ENABLED`;
+  `test_unstated_order_default.py` covers the default on montage drafts.
+- `make verify-kria` after the updates: contracts check passes; 15858 passed, 14 skipped, 8
+  failed. The 8 are the render-review admission tests that need Linux
   (`_resource_limits_supported()`), as on `main`.
