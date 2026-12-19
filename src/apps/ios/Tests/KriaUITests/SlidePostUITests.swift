@@ -94,9 +94,11 @@ import XCTest
         expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: carousel); waitForExpectations(timeout: 20)
         carousel.swipeLeft()
         let slides = app.buttons["format-slides"]
+        let montage = app.buttons["format-montage"]
         XCTAssertTrue(slides.waitForExistence(timeout: 5))
-        XCTAssertEqual(slides.frame.height, 228, accuracy: 0.5, "same 156x228 picture as the other format tiles")
-        XCTAssertEqual(slides.frame.width, 156, accuracy: 0.5)
+        XCTAssertEqual(slides.frame.height, montage.frame.height, accuracy: 0.5, "the Slider picture matches the other format tiles")
+        XCTAssertEqual(slides.frame.width, montage.frame.width, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(montage.frame.width * 3 + 16, carousel.frame.width + 1, "three format cards fit the row")
         // Let it swipe once so the screenshot shows a settled frame, not half of two.
         _ = eventually(timeout: 3.6) { false }
         attach(app, "Slider format tile after one swipe")

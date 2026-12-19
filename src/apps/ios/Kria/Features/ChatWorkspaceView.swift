@@ -1050,6 +1050,15 @@ private struct CreationWorkspaceView: View {
         askFold.answeredBy(message.id, askID).flatMap { id in timelineMessages.first { $0.id == id } }
     }
 
+    /// Empty chat asks what the video is. A chat that already has a format or a turn asks for instructions.
+    private var composerPlaceholder: String {
+        if composerAnswering != nil { return String(localized: "Type your answer") }
+        if selectedFormat == nil, timelineMessages.isEmpty, pendingMessages.isEmpty {
+            return String(localized: "Describe your video")
+        }
+        return String(localized: "Add instructions (optional)")
+    }
+
     /// "Type your answer" over the composer while an ask is open, until the creator closes it.
     private var composerAnswering: String? {
         if let answeringQuestion { return answeringQuestion }
@@ -2892,7 +2901,7 @@ private struct CreationWorkspaceView: View {
                     canAttach: canAttachMedia,
                     canSendWithoutText: sendGate().canSendWithoutText,
                     blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || sendGate().blocksForFootage,
-                    placeholder: composerAnswering != nil ? String(localized: "Type your answer") : (readyMediaCount > 0 ? String(localized: "Add instructions (optional)") : String(localized: "Tell Kria what you want…")),
+                    placeholder: composerPlaceholder,
                     answering: composerAnswering,
                     showAnsweringQuestion: jumpToQuestion,
                     cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
@@ -2985,7 +2994,7 @@ private struct CreationWorkspaceView: View {
                     ChatComposer(
                         text: promptBinding, isSending: isSending || isActing,
                         canAttach: editorSession.canAuthorVisuals, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || sendGate().blocksForFootage,
-                        placeholder: composerAnswering != nil ? String(localized: "Type your answer") : String(localized: "Tell Kria what you want…"),
+                        placeholder: composerAnswering != nil ? String(localized: "Type your answer") : String(localized: "Add instructions (optional)"),
                         answering: composerAnswering, showAnsweringQuestion: jumpToQuestion,
                         cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
                         isFocused: focus, dictation: dictationForComposer, dictationTerms: dictationContextTerms, attach: { showChatLibrary() }, send: { Task { await sendComposerDraft() } },
@@ -5282,8 +5291,15 @@ func formatClipCapacityError(
 
 extension ProjectSummary {
     var workspaceTitle: String {
+        isPlaceholderTitle ? String(localized: "Untitled video") : title.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The header shows a title only after the project has a real name. The placeholder title stays in the drawer.
+    var hasNamedWorkspaceTitle: Bool { !isPlaceholderTitle }
+
+    private var isPlaceholderTitle: Bool {
         let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty || cleaned.lowercased() == "untitled project" ? String(localized: "Untitled video") : cleaned
+        return cleaned.isEmpty || cleaned.lowercased() == "untitled project"
     }
 
     var workspaceStatusLabel: String {

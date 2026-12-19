@@ -6,7 +6,7 @@ import XCTest
     func testMontageWithClipsOffersUploadButNoCameraInTray() {
         let app = launch(format: "format-montage")
         XCTAssertTrue(app.descendants(matching: .any)["footage-ready-count"].waitForExistence(timeout: 10), "a clip is attached")
-        XCTAssertTrue(app.staticTexts["footage-add-more-hint"].exists, "the stage points to the + instead of repeating it")
+        XCTAssertFalse(app.staticTexts["footage-add-more-hint"].exists, "the ready heading is the count, with no + helper under it")
         XCTAssertFalse(app.buttons["record-footage"].exists, "no Record beside the clips")
         XCTAssertFalse(app.buttons["choose-videos"].exists, "no Upload beside the clips")
         XCTAssertFalse(app.staticTexts["Add more"].exists)
