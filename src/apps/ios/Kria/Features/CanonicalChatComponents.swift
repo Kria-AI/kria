@@ -910,7 +910,8 @@ struct DirectionStage: View {
     var replyLanguage: ClipAnswerLanguage = .english
     let isBusy: Bool
     /// KRI-1862: "Use this order" is on its way. The confirm may bring this card back, so a deny sent now would race it:
-    /// "Change direction" waits until the order is saved ("Create this video" stays, the server takes the order into it).
+    /// The deny button ("I don’t want this plan") waits until the order is saved ("Create this video" stays: the
+    /// server takes the order into it).
     var holdsChangeDirection = false
     /// Approve waits for every clip: attaching during a render is refused by the server. Said here, not after a tap.
     var waitsForFootage = false
@@ -970,9 +971,10 @@ struct DirectionStage: View {
                     .accessibilityIdentifier("direction-waits-for-footage")
             }
 
-            Button(approval.retryOfExecutionID == nil ? String(localized: "Change direction") : String(localized: "Cancel retry")) { decide("deny", nil, nil) }
+            Button(approval.retryOfExecutionID == nil ? String(localized: "I don’t want this plan") : String(localized: "Cancel retry")) { decide("deny", nil, nil) }
                 .buttonStyle(CanonicalSecondaryButtonStyle())
                 .disabled(isBusy || holdsChangeDirection)
+                .accessibilityIdentifier("direction-deny")
         }
         .accessibilityIdentifier("direction-stage")
     }

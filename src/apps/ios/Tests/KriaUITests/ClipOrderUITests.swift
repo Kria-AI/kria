@@ -8,7 +8,7 @@ import XCTest
 /// (that read lists nothing) and "photos-fail-once" (its first read fails), "locked" (a video exists: read-only), "many7" / "many12" (a strip that scrolls), "unknown" (a newer server: unknown source, missing and extra keys), "two"
 /// (an older draft carries a card too), "rebase" (the first drag is not applied as sent), "error" (the confirm closes
 /// the approval with an `assistant_error` that carries the card), "lost" (the first confirm never gets an answer),
-/// "reissue" ("Change direction" writes `approval_denied`; "Use this order" after it brings the create card back, KRI-1862),
+/// "reissue" ("I don’t want this plan" writes `approval_denied`; "Use this order" after it brings the create card back, KRI-1862),
 /// "caps-off" (the switch is off). KRIA_CHAT_CLIP_ORDER_ECHO=1 makes the server say what a turn carried, as other
 /// fixtures do, so a test can pin the wire; without it the transcript must not change at all.
 ///
@@ -497,20 +497,22 @@ final class ClipOrderUITests: XCTestCase {
         XCTAssertFalse(element(app, "clip-order-failed").exists, "no error text on the card")
     }
 
-    // MARK: after "Change direction" (KRI-1862)
+    // MARK: after "I don’t want this plan" (KRI-1862)
 
-    /// Prod thread d4b205f9: "Change direction" closed the create card, then "Use this order" answered with a strip and
-    /// nothing else, no way left to make the video. Now the confirm brings the same card back.
+    /// Prod thread d4b205f9: "Change direction" (now "I don’t want this plan") closed the create card, then "Use this
+    /// order" answered with a strip and nothing else, no way left to make the video. Now the confirm brings the same card
+    /// back.
     func testUseThisOrderAfterChangeDirectionBringsTheCreateCardBack() {
         let app = launch(mode: "reissue")
         waitForStrip(app, count: 4)
         let stage = element(app, "direction-stage")
         XCTAssertTrue(stage.waitForExistence(timeout: 20))
-        let change = app.buttons["Change direction"].firstMatch
+        let change = app.buttons["direction-deny"].firstMatch
+        XCTAssertEqual(change.label, "I don’t want this plan", "the deny button says what it does (U1)")
         bringIntoView(change, in: app)
         change.tap()
-        XCTAssertTrue(wait("exists == false", on: stage, timeout: 10), "\"Change direction\" closes the create card")
-        attach(app, "After Change direction")
+        XCTAssertTrue(wait("exists == false", on: stage, timeout: 10), "\"I don’t want this plan\" closes the create card")
+        attach(app, "After I don’t want this plan")
         tap("clip-order-use", in: app)
         XCTAssertTrue(wait("label == 'Order confirmed'", on: element(app, "clip-order-receipt"), timeout: 10))
         XCTAssertTrue(stage.waitForExistence(timeout: 20), "\"Use this order\" brings the create card back")
@@ -518,14 +520,14 @@ final class ClipOrderUITests: XCTestCase {
         attach(app, "The create card is back")
     }
 
-    /// The two buttons never race: while "Use this order" is on its way "Change direction" waits, and while a decision
+    /// The two buttons never race: while "Use this order" is on its way "I don’t want this plan" waits, and while a decision
     /// on the create card is on its way the strip's buttons wait.
     func testChangeDirectionAndTheOrderButtonsWaitForEachOther() {
         let app = launch(mode: "reissue", extra: ["KRIA_CHAT_SEND_DELAY": "4", "KRIA_CHAT_DECIDE_DELAY": "4"])
         waitForStrip(app, count: 4)
         let stage = element(app, "direction-stage")
         XCTAssertTrue(stage.waitForExistence(timeout: 20))
-        let change = app.buttons["Change direction"].firstMatch
+        let change = app.buttons["direction-deny"].firstMatch
         XCTAssertTrue(change.isEnabled)
         tap("clip-order-use", in: app)
         XCTAssertTrue(wait("enabled == false", on: change, timeout: 3), "a deny waits while the order is on its way")

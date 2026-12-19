@@ -1533,7 +1533,7 @@ final class CreationChatFixture: @unchecked Sendable {
                     events.append(["id": UUID().uuidString, "sequence": events.count, "revision": revision, "role": "assistant", "event_type": "clip_order_card",
                                    "content": NSNull(), "payload": ["clip_order_card": card, "turn_id": turnID], "created_at": "2026-09-10T10:00:00Z"])
                 }
-                // `reissue` (KRI-1862): "Use this order" after "Change direction" brings the same create card back as a new
+                // `reissue` (KRI-1862): "Use this order" after "I don’t want this plan" brings the same create card back as a new
                 // pending approval, announced after the card event (`runtime._reissue_closed_approval`).
                 let lastDecision = events.last { ($0["event_type"] as? String ?? "").hasPrefix("approval_") }
                 if clipOrderMode == "reissue", clipOrderConfirmed, lastDecision?["event_type"] as? String == "approval_denied",
@@ -2144,7 +2144,7 @@ final class CreationChatFixture: @unchecked Sendable {
                     planTurnIDs[id] = approved?["turn_id"] as? String ?? id
                 }
             } else if parts.last == "deny", ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_ORDER"] == "reissue" {
-                // KRI-1862: "Change direction" closes the card; the real POST writes `approval_denied` and nothing else.
+                // KRI-1862: "I don’t want this plan" closes the card; the real POST writes `approval_denied` and nothing else.
                 let requested = events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any]
                 let denied = requested?["approval_id"] as? String ?? approvalID
                 let turn = requested?["turn_id"] as? String ?? id
