@@ -3553,14 +3553,16 @@ final class NativeEditorSessionTests: XCTestCase {
         return session.sourcePreviewState == .preparing && !showsPicture
     }
 
-    /// The canvas reported the live preview's first frame (the surface's own callback), as it does on screen.
+    /// The canvas reports the live preview's frame (the surface's own callback), as it does on screen: once the item
+    /// is ready and the preview has a ticket to show. A report the preview already took is simply not taken twice.
     private static func showLivePreviewFrame(_ session: NativeEditorSession) async throws {
         session.beginPreviewPresentation()
-        for _ in 0..<250 where session.player?.currentItem?.status != .readyToPlay {
+        for _ in 0..<250 where session.player?.currentItem?.status != .readyToPlay || session.admissiblePreviewDisplayTicket == nil {
             try await Task.sleep(for: .milliseconds(20))
         }
         let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket, "setup: the live preview is on screen")
-        XCTAssertTrue(session.previewFrameWasShown(player: try XCTUnwrap(session.player), ticket: ticket), "setup: frame admitted")
+        session.previewFrameWasShown(player: try XCTUnwrap(session.player), ticket: ticket)
+        XCTAssertFalse(session.isPreparingCurrentPreview, "setup: the frame on screen is the current preview's")
     }
 
     /// 1, 2, 3, 6: an edit made while the Save's video rendered keeps the saved video from standing in. The rebuild
@@ -3569,12 +3571,14 @@ final class NativeEditorSessionTests: XCTestCase {
         let (session, _, published) = try await Self.keepPreviewSession(keep: false)
         try await Self.showLivePreviewFrame(session)
         defer { session.endPreviewPresentation() }
-        let builds = session.sourcePreviewBuildCountForTesting
 
         await session.save()
         XCTAssertEqual(session.saveState, .previewPending, "setup: the Save committed and waits for its video")
         session.updateTextContent(id: Self.keepTextID, content: "LISBON TONIGHT")
         XCTAssertTrue(session.hasUnsavedChanges, "setup: a follow-up edit while the video renders")
+        // The edit reaches the canvas before the Save's video lands.
+        try await Self.showLivePreviewFrame(session)
+        let builds = session.sourcePreviewBuildCountForTesting
         var blanked = false
         XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
         blanked = blanked || Self.canvasIsBlank(session)
