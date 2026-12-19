@@ -54,3 +54,60 @@ def test_threshold_below_worker_vm_memory() -> None:
         f"({vm_kb}KB) — the recycle can never fire before the kernel OOM-killer "
         "does. Keep the threshold under the machine size with ffmpeg headroom."
     )
+
+
+# ── FM13 (KRI-1650 T6): `light` gets a recycle sized for its own machine ─────
+# The 3 GB threshold above is sized for the 4 GB render worker. On the 2 GB
+# `light` machine (Beat + two pool children) it can never fire before the
+# kernel OOM killer does, so a leaking light child is never replaced.
+
+
+def _fly() -> str:
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), *[os.pardir] * 5))
+    with open(os.path.join(repo_root, "fly.toml"), encoding="utf-8") as f:
+        return f.read()
+
+
+def _light_vm_memory_mb() -> int:
+    for block in _fly().split("[[vm]]")[1:]:
+        if re.search(r'processes\s*=\s*\[\s*"light"\s*\]', block):
+            m = re.search(r"memory_mb\s*=\s*(\d+)", block)
+            if m:
+                return int(m.group(1))
+    raise AssertionError("no light [[vm]] block with memory_mb found in fly.toml")
+
+
+def _light_concurrency() -> int:
+    m = re.search(r'^\s*light\s*=\s*"celery[^"]*--concurrency=(\d+)', _fly(), re.M)
+    assert m, "light process command with --concurrency not found in fly.toml"
+    return int(m.group(1))
+
+
+def _init(queues: str):
+    import types
+
+    from app import worker
+
+    conf = types.SimpleNamespace(worker_max_memory_per_child=settings.worker_max_memory_per_child_kb)
+    worker._size_memory_recycle_for_queues(sender="w@h", conf=conf, options={"queues": queues})
+    return conf.worker_max_memory_per_child
+
+
+def test_light_threshold_fits_every_light_child_on_its_machine() -> None:
+    light_kb = settings.light_worker_max_memory_per_child_kb
+    assert light_kb > 0
+    # Every pool child at the threshold, plus ~300 MB for the parent and Beat.
+    assert _light_concurrency() * light_kb + 300 * 1024 < _light_vm_memory_mb() * 1024
+
+
+def test_light_worker_gets_the_light_threshold() -> None:
+    assert _init("maintenance,agent-control") == settings.light_worker_max_memory_per_child_kb
+
+
+def test_render_worker_keeps_its_threshold() -> None:
+    assert _init("celery,plan-jobs,autoplace-jobs") == settings.worker_max_memory_per_child_kb
+
+
+def test_light_threshold_zero_keeps_the_default(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "light_worker_max_memory_per_child_kb", 0)
+    assert _init("maintenance,agent-control") == settings.worker_max_memory_per_child_kb
