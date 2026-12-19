@@ -26,6 +26,7 @@ Stdlib only, like scripts/admin.py. Exits 1 when the server cannot be read.
 from __future__ import annotations
 
 import argparse
+import http.client
 import importlib.util
 import json
 import os
@@ -34,6 +35,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
@@ -64,7 +66,11 @@ class TrackerError(RuntimeError):
 
 
 def read_all_events(
-    fetch: Fetch, thread_id: str, *, page_size: int = 100, after_sequence: int | None = None
+    fetch: Fetch,
+    thread_id: str,
+    *,
+    page_size: int = 100,
+    after_sequence: int | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """Every event after ``after_sequence`` (all when None), following next_cursor to the end."""
     path = f"/admin/creation-threads/{thread_id}/events"
@@ -205,7 +211,11 @@ def _detail(event: dict[str, Any]) -> str:
         bits.append(f"card {payload.get('approval_id')} expires {payload.get('expires_at')}")
     elif payload.get("approval_id") and kind in _CLOSING_KINDS:
         bits.append(f"card {payload.get('approval_id')}")
-    if payload.get("job_id") and kind in {"render_queued", "generation_ready", "render_cancelled"}:
+    if payload.get("job_id") and kind in {
+        "render_queued",
+        "generation_ready",
+        "render_cancelled",
+    }:
         bits.append(f"job {payload['job_id']}")
     if payload.get("draft_revision") is not None and kind == "draft_applied":
         bits.append(f"rev {payload['draft_revision']}")
@@ -302,15 +312,23 @@ def make_fetch(*, prod: bool, timeout: float = 30.0) -> Fetch:
     def fetch(path: str, query: dict[str, str]) -> dict[str, Any]:
         url = base + admin_cli.resolve_path(path) + "?" + urllib.parse.urlencode(query)
         request = urllib.request.Request(
-            url, headers={"X-Admin-Token": token, "Accept": "application/json"}, method="GET"
+            url,
+            headers={"X-Admin-Token": token, "Accept": "application/json"},
+            method="GET",
         )
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             raise TrackerError(f"GET {path} returned {exc.code}") from exc
-        except (urllib.error.URLError, TimeoutError) as exc:
-            raise TrackerError(f"GET {path} failed: {exc}") from exc
+        except (
+            urllib.error.URLError,
+            OSError,
+            http.client.HTTPException,
+            ValueError,
+        ) as exc:
+            # A dropped connection mid-body or a non-JSON reply must not end a --follow run.
+            raise TrackerError(f"GET {path} failed: {exc!r}") from exc
 
     return fetch
 
@@ -349,7 +367,10 @@ def _follow(
                     known_builds.add(b.build)
                     print(f"Installed build now {b.build}", flush=True)
         card = approval_state(events, now=datetime.now(UTC))
-        if (card.state, card.approval_id) != (previous_card.state, previous_card.approval_id):
+        if (card.state, card.approval_id) != (
+            previous_card.state,
+            previous_card.approval_id,
+        ):
             print(card_line(card, local_tz), flush=True)
             previous_card = card
 
@@ -364,6 +385,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="print the events as JSON and exit")
     args = parser.parse_args(argv)
 
+    try:
+        args.thread_id = str(uuid.UUID(args.thread_id))
+    except ValueError:
+        print(f"error: not a thread id (uuid): {args.thread_id!r}", file=sys.stderr)
+        return 2
     local_tz = datetime.now().astimezone().tzinfo
     try:
         fetch = make_fetch(prod=not args.local)
