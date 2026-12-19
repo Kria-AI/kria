@@ -1,0 +1,696 @@
+{
+ "source": {
+  "thread": "b165db1a",
+  "plan_item": "c91f28ce",
+  "date": "2026-12-19",
+  "client": "TestFlight 2241 (protocol 77)",
+  "server": "7fff57920 / d59b657e1"
+ },
+ "creator_request": "Last week I went to fenerbahce away against lask in champions league. Add details from the match and create a vlog. Fast switch between images I first landed in Salzburg and took some of these pictures before going to Linz for the game",
+ "clip_assignments": [
+  {
+   "media_id": "analysis-proxy-7E33F5C4-3847-48E1-9E28-719394C316AE",
+   "kind": "video",
+   "duration_s": 9.666667,
+   "source_filename": "00000000-0000-4000-8000-000000000001-IMG_7344.MOV",
+   "capture": {
+    "capture_time": "2026-12-09T16:56:47Z",
+    "place": {
+     "sub_locality": "Innere Stadt",
+     "locality": "Linz",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "crowd holding phones under red smoke",
+    "description": "A crowd of people holding up phones with red flares or smoke filling the street at night.",
+    "understanding": {
+     "setting": "street at night"
+    }
+   }
+  },
+  {
+   "media_id": "analysis-proxy-F0E3BAE1-22DC-472E-A3CF-2F81B12C1C63",
+   "kind": "video",
+   "duration_s": 4.8,
+   "source_filename": "00000000-0000-4000-8000-000000000002-IMG_7345.MOV",
+   "capture": {
+    "capture_time": "2026-12-09T17:31:34Z",
+    "place": {
+     "sub_locality": "Innere Stadt",
+     "locality": "Linz",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "street celebration with fireworks",
+    "description": "People gather in a decorated street at night while fireworks explode overhead and red flares smoke on the ground.",
+    "understanding": {
+     "setting": "city street at night"
+    }
+   }
+  },
+  {
+   "media_id": "analysis-proxy-6019C841-68C3-4573-A676-95282AD38DEE",
+   "kind": "video",
+   "duration_s": 3.0667,
+   "source_filename": "00000000-0000-4000-8000-000000000003-IMG_7356.MOV",
+   "capture": {
+    "capture_time": "2026-12-09T19:59:15Z",
+    "place": {
+     "sub_locality": "Froschberg",
+     "locality": "Linz",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "fans cheering in a stadium",
+    "description": "Two enthusiastic fans chant and cheer in a stadium, holding up scarves.",
+    "understanding": {
+     "setting": "stadium stands at night"
+    }
+   }
+  },
+  {
+   "media_id": "analysis-proxy-999AAB05-615F-42D7-B708-AA15378CD38E",
+   "kind": "video",
+   "duration_s": 3.4667,
+   "source_filename": "00000000-0000-4000-8000-000000000004-IMG_7351.MOV",
+   "capture": {
+    "capture_time": "2026-12-09T19:58:36Z",
+    "place": {
+     "sub_locality": "Froschberg",
+     "locality": "Linz",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "stadium crowd",
+    "description": "A large crowd of football fans cheering and holding up flags and banners in a stadium under floodlights.",
+    "understanding": {
+     "setting": "stadium stands at night"
+    }
+   }
+  }
+ ],
+ "visuals": [
+  {
+   "media_id": "asset-baabdc96-47aa-4518-9bf9-60df957a1233",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000005-00000000-0000-4000-8000-000000000105.jpg",
+   "capture": {
+    "capture_time": "2026-12-09T11:24:16Z"
+   },
+   "analysis": {
+    "subject": "Konditorei Fürst storefront in Salzburg",
+    "description": "A street-level photo of the Konditorei Fürst storefront in Salzburg, showcasing a display window with historical photos, chocolate packaging, a TV screen showing chocolate treats, and the Fürst logo."
+   }
+  },
+  {
+   "media_id": "asset-40374e8e-0b0d-490c-bf35-4b10788e6479",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000006-00000000-0000-4000-8000-000000000106.jpg",
+   "capture": {
+    "capture_time": "2026-12-09T19:30:22Z"
+   },
+   "analysis": {
+    "subject": "night football stadium in snow",
+    "description": "A wide angle shot of a large lit football stadium at night during a heavy snowfall, with players scattered on the green pitch and a banner reading LANDSTRASSLER in the stands."
+   }
+  },
+  {
+   "media_id": "asset-12a7713d-b18b-457a-8299-5768b4fd22ab",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000007-IMG_7349.HEIC",
+   "capture": null,
+   "analysis": {
+    "subject": "Fenerbahce football fans in stadium",
+    "description": "A crowd of Fenerbahce football fans holding yellow and blue flags and banners with smoke filling the stadium."
+   }
+  },
+  {
+   "media_id": "asset-7718d4f1-23ca-4a12-8c87-5501b19b4959",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000008-IMG_7350.HEIC",
+   "capture": null,
+   "analysis": {
+    "subject": "Fenerbahçe football fans holding flags and banner",
+    "description": "A dense crowd of Fenerbahçe supporters in a stadium hold up blue and yellow flags and a large banner amid smoke and flares."
+   }
+  },
+  {
+   "media_id": "asset-2102e122-f457-446e-902c-cf001a4ce990",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000009-00000000-0000-4000-8000-000000000109.jpg",
+   "capture": null,
+   "analysis": {
+    "subject": "Fenerbahce SK football fans cheering",
+    "description": "A crowd of Fenerbahce SK football supporters holding up yellow and blue flags and banners in a stadium during a snowy night."
+   }
+  },
+  {
+   "media_id": "asset-6d9827d4-40fb-47df-95c7-e135daaa3434",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000010-IMG_7355.HEIC",
+   "capture": {
+    "capture_time": "2026-12-09T19:59:13Z",
+    "place": {
+     "sub_locality": "Froschberg",
+     "locality": "Linz",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "Two soccer fans smiling at stadium",
+    "description": "Two ecstatic male fans wearing yellow and blue Fenerbahçe scarves and beanies pose together in the stands of a stadium during a match."
+   }
+  },
+  {
+   "media_id": "asset-5289c63b-93ee-474d-88a5-143e717bde03",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000011-00000000-0000-4000-8000-000000000111.jpg",
+   "capture": null,
+   "analysis": {
+    "subject": "Football fan cheering in stadium",
+    "description": "A football fan wearing a Fenerbahçe beanie and scarf cheering in the stands with a Turkish flag banner hanging on the fence behind him."
+   }
+  },
+  {
+   "media_id": "asset-2a49424a-380f-4924-9edb-78f58db222ea",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000012-IMG_7357.HEIC",
+   "capture": null,
+   "analysis": {
+    "subject": "Football stadium with Turkish flag",
+    "description": "A wide photograph of a soccer stadium at night, viewed through a security fence with a large Turkish flag bearing the portrait of Mustafa Kemal Atatürk hanging on it."
+   }
+  },
+  {
+   "media_id": "asset-a3f081f3-a920-4072-9d0c-55bd88ad8f8c",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000013-IMG_7334.HEIC",
+   "capture": {
+    "capture_time": "2026-12-09T10:39:13Z",
+    "place": {
+     "sub_locality": "Altstadt",
+     "locality": "Salzburgo",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "Spar store storefront with people",
+    "description": "An eye-level photo of a Spar store entrance with people standing outside and walking through the open doorway under a yellow building facade."
+   }
+  },
+  {
+   "media_id": "asset-cc4fee11-895f-4c84-9d25-86be991f7d1f",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000014-IMG_7333.HEIC",
+   "capture": {
+    "capture_time": "2026-12-09T10:39:02Z",
+    "place": {
+     "sub_locality": "Altstadt",
+     "locality": "Salzburgo",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "narrow European pedestrian shopping street",
+    "description": "A narrow cobblestone shopping street lined with historic multi-story buildings, festive overhead lighting strings, and pedestrians walking in daylight."
+   }
+  },
+  {
+   "media_id": "asset-75c0d852-0c58-4184-8331-197498420d8c",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000015-IMG_7337.HEIC",
+   "capture": {
+    "capture_time": "2026-12-09T10:48:34Z",
+    "place": {
+     "sub_locality": "Altstadt",
+     "locality": "Salzburgo",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "Christmas market in Salzburg",
+    "description": "A bustling public square in Salzburg during the winter, featuring a historic tower, festive market stalls, and people walking around."
+   }
+  },
+  {
+   "media_id": "asset-d76f1a73-2621-42a6-8fe4-a5faf66cbdf1",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000016-IMG_7335.HEIC",
+   "capture": {
+    "capture_time": "2026-12-09T10:40:34Z",
+    "place": {
+     "sub_locality": "Altstadt",
+     "locality": "Salzburgo",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "Christmas market in a courtyard",
+    "description": "A festive outdoor Christmas market in a cobblestone courtyard featuring red and white striped umbrellas, stalls with ornaments, and hanging star decorations."
+   }
+  },
+  {
+   "media_id": "asset-e071c4f0-4898-45d5-a54b-becd2d5de956",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000017-IMG_7336.HEIC",
+   "capture": {
+    "capture_time": "2026-12-09T10:48:32Z",
+    "place": {
+     "sub_locality": "Altstadt",
+     "locality": "Salzburgo",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "Christmas market in European city square",
+    "description": "A crowded outdoor Christmas market in a cobblestone square surrounded by historic buildings and mountains in the background, with security guards patrolling the area."
+   }
+  },
+  {
+   "media_id": "asset-7b7ac30f-4ee5-481a-98a9-da67a641f2b5",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000018-IMG_7332.HEIC",
+   "capture": null,
+   "analysis": {
+    "subject": "snowy outdoor parking lot and terminal building",
+    "description": "An outdoor view of a snowy parking lot and passenger terminal entrance under a cloudy grey sky."
+   }
+  },
+  {
+   "media_id": "asset-30993567-e3c5-4733-bb47-caba9a434340",
+   "kind": "image",
+   "source_filename": "00000000-0000-4000-8000-000000000019-IMG_7338.HEIC",
+   "capture": {
+    "capture_time": "2026-12-09T10:53:33Z",
+    "place": {
+     "sub_locality": "Altstadt",
+     "locality": "Salzburgo",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "Christmas market railway display",
+    "description": "A group of people gather around a miniature model railway display at an outdoor Christmas market beneath pine tree branches."
+   }
+  }
+ ],
+ "creator_strategy": {
+  "pacing": "fast",
+  "archetype": "day_vlog",
+  "direction": "guided_story",
+  "voice_mode": "per_clip",
+  "edit_format": "montage",
+  "caption_style": "none",
+  "montage_audio": {
+   "source_media_ids": [],
+   "preview_source_beds": false,
+   "preserve_source_audio": true
+  },
+  "audio_strategy": "original_audio",
+  "render_program": "guided",
+  "story_structure": [
+   "Open with the snowy terminal photo to introduce the arrival.",
+   "Move through Salzburg’s streets, Christmas markets and Fürst storefront with quick full-screen photo cuts.",
+   "Shift to Linz with the red-smoke crowd and street fireworks.",
+   "Bring in the stadium views and supporter photos.",
+   "Finish with the crowd chanting, the two-fan photo and the fans cheering together."
+  ],
+  "target_duration_s": 32,
+  "selected_media_ids": [],
+  "video_reuse_policy": "once",
+  "optional_treatments": [],
+  "resolved_clip_intents": [
+   {
+    "op": "order",
+    "intent_id": "i2",
+    "attribute": "Salzburg pictures",
+    "position": "first",
+    "status": "resolved",
+    "ordered_members": false,
+    "source_quote": "I first landed in Salzburg and took some of these pictures before going to Linz",
+    "assignments": [
+     {
+      "media_id": "asset-baabdc96-47aa-4518-9bf9-60df957a1233",
+      "evidence": "Konditorei Fürst storefront in Salzburg",
+      "confidence": 0.8
+     },
+     {
+      "media_id": "asset-a3f081f3-a920-4072-9d0c-55bd88ad8f8c",
+      "evidence": "Spar store storefront with people",
+      "confidence": 0.8
+     },
+     {
+      "media_id": "asset-cc4fee11-895f-4c84-9d25-86be991f7d1f",
+      "evidence": "narrow European pedestrian shopping street",
+      "confidence": 0.8
+     },
+     {
+      "media_id": "asset-75c0d852-0c58-4184-8331-197498420d8c",
+      "evidence": "Christmas market in Salzburg",
+      "confidence": 0.8
+     },
+     {
+      "media_id": "asset-d76f1a73-2621-42a6-8fe4-a5faf66cbdf1",
+      "evidence": "Christmas market in a courtyard",
+      "confidence": 0.8
+     },
+     {
+      "media_id": "asset-e071c4f0-4898-45d5-a54b-becd2d5de956",
+      "evidence": "Christmas market in European city square",
+      "confidence": 0.8
+     },
+     {
+      "media_id": "asset-7b7ac30f-4ee5-481a-98a9-da67a641f2b5",
+      "evidence": "snowy outdoor parking lot and terminal building",
+      "confidence": 0.8
+     },
+     {
+      "media_id": "asset-30993567-e3c5-4733-bb47-caba9a434340",
+      "evidence": "Christmas market railway display",
+      "confidence": 0.8
+     }
+    ]
+   }
+  ]
+ },
+ "brief": {
+  "version": 3,
+  "requirements": [
+   {
+    "id": "r1",
+    "kind": "style",
+    "facts": {},
+    "scope": "global",
+    "status": "open",
+    "literal": null,
+    "description": "create a vlog",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r2",
+    "kind": "style",
+    "facts": {},
+    "scope": "global",
+    "status": "open",
+    "literal": null,
+    "description": "Fast switch between images",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r5",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-baabdc96-47aa-4518-9bf9-60df957a1233",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r6",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-40374e8e-0b0d-490c-bf35-4b10788e6479",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r7",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-12a7713d-b18b-457a-8299-5768b4fd22ab",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r8",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-7718d4f1-23ca-4a12-8c87-5501b19b4959",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r9",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-2102e122-f457-446e-902c-cf001a4ce990",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r10",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-6d9827d4-40fb-47df-95c7-e135daaa3434",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r11",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-5289c63b-93ee-474d-88a5-143e717bde03",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r12",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-2a49424a-380f-4924-9edb-78f58db222ea",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r13",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-a3f081f3-a920-4072-9d0c-55bd88ad8f8c",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r14",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-cc4fee11-895f-4c84-9d25-86be991f7d1f",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r15",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-75c0d852-0c58-4184-8331-197498420d8c",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r16",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-d76f1a73-2621-42a6-8fe4-a5faf66cbdf1",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r17",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-e071c4f0-4898-45d5-a54b-becd2d5de956",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r18",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-7b7ac30f-4ee5-481a-98a9-da67a641f2b5",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   },
+   {
+    "id": "r19",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-30993567-e3c5-4733-bb47-caba9a434340",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "00000000-0000-4000-8000-00000000b165"
+   }
+  ]
+ },
+ "recorded": {
+  "base": [
+   "asset-cc4fee11-895f-4c84-9d25-86be991f7d1f",
+   "asset-a3f081f3-a920-4072-9d0c-55bd88ad8f8c",
+   "asset-12a7713d-b18b-457a-8299-5768b4fd22ab",
+   "asset-d76f1a73-2621-42a6-8fe4-a5faf66cbdf1",
+   "asset-e071c4f0-4898-45d5-a54b-becd2d5de956",
+   "asset-7718d4f1-23ca-4a12-8c87-5501b19b4959",
+   "asset-75c0d852-0c58-4184-8331-197498420d8c",
+   "asset-30993567-e3c5-4733-bb47-caba9a434340",
+   "asset-2102e122-f457-446e-902c-cf001a4ce990",
+   "asset-baabdc96-47aa-4518-9bf9-60df957a1233",
+   "asset-5289c63b-93ee-474d-88a5-143e717bde03",
+   "analysis-proxy-7E33F5C4-3847-48E1-9E28-719394C316AE",
+   "analysis-proxy-F0E3BAE1-22DC-472E-A3CF-2F81B12C1C63",
+   "asset-2a49424a-380f-4924-9edb-78f58db222ea",
+   "asset-40374e8e-0b0d-490c-bf35-4b10788e6479",
+   "analysis-proxy-999AAB05-615F-42D7-B708-AA15378CD38E",
+   "asset-7b7ac30f-4ee5-481a-98a9-da67a641f2b5",
+   "asset-6d9827d4-40fb-47df-95c7-e135daaa3434",
+   "analysis-proxy-6019C841-68C3-4573-A676-95282AD38DEE"
+  ],
+  "seated_row": [
+   "first|salzburg pictures"
+  ],
+  "seated": [
+   "asset-cc4fee11-895f-4c84-9d25-86be991f7d1f",
+   "asset-a3f081f3-a920-4072-9d0c-55bd88ad8f8c",
+   "asset-d76f1a73-2621-42a6-8fe4-a5faf66cbdf1",
+   "asset-e071c4f0-4898-45d5-a54b-becd2d5de956",
+   "asset-75c0d852-0c58-4184-8331-197498420d8c",
+   "asset-30993567-e3c5-4733-bb47-caba9a434340",
+   "asset-baabdc96-47aa-4518-9bf9-60df957a1233",
+   "asset-7b7ac30f-4ee5-481a-98a9-da67a641f2b5",
+   "asset-12a7713d-b18b-457a-8299-5768b4fd22ab",
+   "asset-7718d4f1-23ca-4a12-8c87-5501b19b4959",
+   "asset-2102e122-f457-446e-902c-cf001a4ce990",
+   "asset-5289c63b-93ee-474d-88a5-143e717bde03",
+   "analysis-proxy-7E33F5C4-3847-48E1-9E28-719394C316AE",
+   "analysis-proxy-F0E3BAE1-22DC-472E-A3CF-2F81B12C1C63",
+   "asset-2a49424a-380f-4924-9edb-78f58db222ea",
+   "asset-40374e8e-0b0d-490c-bf35-4b10788e6479",
+   "analysis-proxy-999AAB05-615F-42D7-B708-AA15378CD38E",
+   "asset-6d9827d4-40fb-47df-95c7-e135daaa3434",
+   "analysis-proxy-6019C841-68C3-4573-A676-95282AD38DEE"
+  ],
+  "card": [
+   "asset-cc4fee11-895f-4c84-9d25-86be991f7d1f",
+   "asset-a3f081f3-a920-4072-9d0c-55bd88ad8f8c",
+   "asset-d76f1a73-2621-42a6-8fe4-a5faf66cbdf1",
+   "asset-e071c4f0-4898-45d5-a54b-becd2d5de956",
+   "asset-75c0d852-0c58-4184-8331-197498420d8c",
+   "asset-30993567-e3c5-4733-bb47-caba9a434340",
+   "asset-baabdc96-47aa-4518-9bf9-60df957a1233",
+   "asset-7b7ac30f-4ee5-481a-98a9-da67a641f2b5",
+   "asset-12a7713d-b18b-457a-8299-5768b4fd22ab",
+   "asset-7718d4f1-23ca-4a12-8c87-5501b19b4959",
+   "asset-2102e122-f457-446e-902c-cf001a4ce990",
+   "asset-5289c63b-93ee-474d-88a5-143e717bde03",
+   "analysis-proxy-7E33F5C4-3847-48E1-9E28-719394C316AE",
+   "analysis-proxy-F0E3BAE1-22DC-472E-A3CF-2F81B12C1C63",
+   "asset-2a49424a-380f-4924-9edb-78f58db222ea",
+   "asset-40374e8e-0b0d-490c-bf35-4b10788e6479",
+   "analysis-proxy-999AAB05-615F-42D7-B708-AA15378CD38E",
+   "asset-6d9827d4-40fb-47df-95c7-e135daaa3434",
+   "analysis-proxy-6019C841-68C3-4573-A676-95282AD38DEE"
+  ],
+  "card_sources": [
+   "ai_story",
+   "ai_story",
+   "ai_story",
+   "ai_story",
+   "ai_story",
+   "ai_story",
+   "creator_text",
+   "creator_text",
+   "creator_text",
+   "creator_text",
+   "ai_story",
+   "ai_story",
+   "ai_story",
+   "ai_story",
+   "ai_story",
+   "ai_story",
+   "ai_story",
+   "ai_story",
+   "ai_story"
+  ],
+  "card_parts": [
+   "Altstadt, Salzburgo",
+   "Altstadt, Salzburgo",
+   "Altstadt, Salzburgo",
+   "Altstadt, Salzburgo",
+   "Altstadt, Salzburgo",
+   "Altstadt, Salzburgo",
+   "Altstadt, Salzburgo",
+   null,
+   null,
+   null,
+   null,
+   null,
+   "Innere Stadt, Linz",
+   "Innere Stadt, Linz",
+   null,
+   "Froschberg, Linz",
+   "Froschberg, Linz",
+   "Froschberg, Linz",
+   "Froschberg, Linz"
+  ],
+  "card_confirmed": true
+ }
+}

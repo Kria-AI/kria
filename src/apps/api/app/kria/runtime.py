@@ -1060,8 +1060,7 @@ async def _submit_clip_order_turn(
                     confirm=None if rendered else ops.confirm,
                     editable=not rendered,
                     rebased=rebased,
-                    parts=base.labels,
-                    story=base.story,
+                    **base.card_fields(),
                 )
             },
         )
@@ -2798,8 +2797,7 @@ async def _close_approval_over_dragged_order(
                 brief_version=brief.version if brief else 0,
                 # Story parts put the Visuals in the ledger: only the montage lists them.
                 only=card_mod.card_ids(strategy, state.order) if story_parts_order_on() else None,
-                parts=base.labels,
-                story=base.story,
+                **base.card_fields(),
             )
         }
     await _cancel_pending_approval(
