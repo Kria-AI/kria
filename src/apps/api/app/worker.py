@@ -12,6 +12,7 @@ from celery.signals import (
     task_prerun,
     task_success,
     worker_ready,
+    worker_shutting_down,
 )
 
 from app.config import settings
@@ -539,6 +540,18 @@ def _start_beat_watchdog(sender, **kwargs):  # pragma: no cover (signal wiring)
         start_beat_watchdog(sender)
     except Exception as exc:  # noqa: BLE001
         print(f"[worker_ready] beat watchdog not started (non-fatal): {exc!r}")
+
+
+@worker_shutting_down.connect
+def _stop_beat_watchdog(**kwargs):  # pragma: no cover (signal wiring)
+    """A stopping worker stops Beat first; the watchdog must not read that as
+    a dead Beat and send a second SIGQUIT (it would cut the soft shutdown)."""
+    try:
+        from app.services.beat_watchdog import stop_beat_watchdog  # noqa: PLC0415
+
+        stop_beat_watchdog()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[worker_shutting_down] beat watchdog stop failed (non-fatal): {exc!r}")
 
 
 @worker_ready.connect

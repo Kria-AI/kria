@@ -117,6 +117,15 @@ wait_until() {
   until "$@"; do [ "$SECONDS" -ge "$deadline" ] && return 1; sleep "$interval"; done
 }
 healthy() { [[ "$(health)" == *"HTTP 200" ]]; }
+# beat_sent_since <t0>: 200, and the new Beat has sent a task since second t0 of
+# this run. "200" alone can be the old Beat's stamp, still inside the stale window.
+beat_sent_since() {
+  local h age
+  h=$(health)
+  [[ "$h" == *"HTTP 200" ]] || return 1
+  age=$(field "${h% HTTP *}" publish_age_seconds)
+  python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) < float(sys.argv[2]) + 1 else 1)' "$age" "$((SECONDS - $1))" 2>/dev/null
+}
 published() { [ "$(field "$(state "$1")" phase)" = "published" ]; }
 
 CHECKS=()
@@ -211,8 +220,8 @@ fi
 start_light
 event "RESTART light worker (new parent $(pid_of light))"
 t0=$SECONDS
-wait_until 180 3 healthy && ok=true || ok=false
-check beat_healthy_after_restart "$ok" "after $((SECONDS - t0)) s: $(health)"
+wait_until 180 3 beat_sent_since "$t0" && ok=true || ok=false
+check beat_sending_again_after_restart "$ok" "after $((SECONDS - t0)) s: $(health)"
 t0=$SECONDS
 wait_until 360 5 published stalled && ok=true || ok=false
 check waiting_export_published_after_restart "$ok" "after $((SECONDS - t0)) s from restart: $(state stalled)"
@@ -230,8 +239,8 @@ if [ "$WATCHDOG" = on ]; then
   start_light
   event "RESTART light worker (new parent $(pid_of light))"
   t0=$SECONDS
-  wait_until 180 3 healthy && ok=true || ok=false
-  check beat_healthy_after_second_restart "$ok" "after $((SECONDS - t0)) s: $(health)"
+  wait_until 180 3 beat_sent_since "$t0" && ok=true || ok=false
+  check beat_sending_again_after_second_restart "$ok" "after $((SECONDS - t0)) s: $(health)"
 fi
 
 # One more finalizer tick (2 min): nothing is published or announced twice.

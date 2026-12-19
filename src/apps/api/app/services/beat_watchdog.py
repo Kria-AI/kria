@@ -21,7 +21,10 @@ path has not finished SOFT_SHUTDOWN + BACKSTOP_MARGIN_S later.
 Guards, because a watchdog that kills a healthy machine is worse than the bug:
 never exits in the first GRACE_S after start (log only), never when Redis is
 unreadable while the Beat child is alive, never on a worker without `maintenance`
-or without embedded Beat, and not at all with BEAT_WATCHDOG_ENABLED=false.
+or without embedded Beat, never once the worker is already shutting down
+(a deploy stop stops Beat first; a second SIGQUIT would turn the soft shutdown
+into a cold one and cut running tasks), and not at all with
+BEAT_WATCHDOG_ENABLED=false.
 It does not act on a stuck pool (Beat sending, nothing finishing): killing a
 busy worker loses running chat turns; /health/beat's `stalled_side` reports it.
 """
@@ -258,6 +261,11 @@ class BeatWatchdog:
         self.started_at = clock()
         self._last_action: Action | None = None
         self._trip_verdict: Verdict | None = None
+        self.stopped = False
+
+    def stop(self) -> None:
+        """worker_shutting_down: the worker is already stopping, so never trip."""
+        self.stopped = True
 
     def _beat_alive(self) -> bool | None:
         try:
@@ -274,6 +282,8 @@ class BeatWatchdog:
     def check_once(self) -> Verdict:
         if self._trip_verdict is not None:
             return self._trip_verdict
+        if self.stopped:
+            return Verdict("ok")
         now = self._clock()
         readable, publish_at, success_at = self._stamps()
         verdict = evaluate(
@@ -329,12 +339,23 @@ class BeatWatchdog:
         self._kill(os.getpid(), signal.SIGQUIT)
 
     def run(self) -> None:
-        while self._trip_verdict is None:
+        while self._trip_verdict is None and not self.stopped:
             self._sleep(self._interval_s)
+            if self.stopped:
+                return
             try:
                 self.check_once()
             except Exception as exc:  # noqa: BLE001
                 self._emit(_record("beat_watchdog_check_failed", {"error": repr(exc)}))
+
+
+_active: BeatWatchdog | None = None
+
+
+def stop_beat_watchdog() -> None:
+    """worker_shutting_down hook (app/worker.py). Never raises."""
+    if _active is not None:
+        _active.stop()
 
 
 def start_beat_watchdog(consumer: Any) -> BeatWatchdog | None:
@@ -359,6 +380,8 @@ def start_beat_watchdog(consumer: Any) -> BeatWatchdog | None:
         soft_shutdown_timeout_s=soft_shutdown,
         read_stamps=_RedisStampReader().read,
     )
+    global _active
+    _active = watchdog
     threading.Thread(target=watchdog.run, daemon=True, name="beat-watchdog").start()
     _emit(
         _record(
