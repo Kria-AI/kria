@@ -129,8 +129,9 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             }
         }
         .onScrollPhaseChange { _, phase in
-            userIsScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
-            watchBlank { $0.userIsScrolling = userIsScrolling }
+            let scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+            userIsScrolling = scrolling
+            watchBlank { $0.userIsScrolling = scrolling }
             if phase == .idle {
                 followsLatest = nearBottom
                 heightFollows.refill()
