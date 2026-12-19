@@ -4458,8 +4458,10 @@ private struct CreationWorkspaceView: View {
         }
         if sendReceipt == nil, stored != nil { restoreSubmission() }
         else if let stored {
-            if sendReceipt?.phase.waitsForFootage == true, !stored.phase.waitsForFootage {
-                // The dispatcher released the held message: follow its thoughts as for a send made here.
+            if sendReceipt?.phase.waitsForFootage == true && !stored.phase.waitsForFootage
+                || sendReceipt?.phase == .unconfirmed && stored.phase == .accepted && thoughtRequestID != stored.clientEventID {
+                // The dispatcher released a held message or re-sent an unconfirmed one (KRI-1841): follow its
+                // thoughts as for a send made here.
                 thoughtRequestID = stored.clientEventID
                 liveThoughtSummaries = []
             }

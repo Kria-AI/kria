@@ -398,6 +398,9 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
     private func resendFailed(_ receipt: ChatSendReceipt, projectID: UUID, error: Error) async -> ChatSendResendOutcome {
         guard drafts.submission(for: projectID)?.clientEventID == receipt.clientEventID else { return .acknowledged }
         if error is CancellationError { return .willRetry }
+        // Signed out for now (a launch before the session is restored): the next good poll tries again; the text
+        // stays sent-looking rather than coming back as refused.
+        if (error as? APIError) == .sessionExpired { return .willRetry }
         let conflict = (error as? APIError).map { $0 == .conflict } == true
         if conflict || ChatSendReceipt.isRejected(error) {
             resendTimers.removeValue(forKey: projectID)?.cancel()
@@ -420,9 +423,14 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
         let since = state.failingSince ?? now
         state.failingSince = since
         if state.failures >= Self.attemptsBeforeGivingUp || now.timeIntervalSince(since) >= Self.onlineWaitBeforeGivingUp {
-            resendTimers.removeValue(forKey: projectID)?.cancel()
-            resendStates[projectID] = nil
-            return await giveUp(receipt, projectID: projectID)
+            if let settled = await giveUp(receipt, projectID: projectID) {
+                resendTimers.removeValue(forKey: projectID)?.cancel()
+                resendStates[projectID] = nil
+                return settled
+            }
+            // The server could not be read either: the message may be there, so it keeps waiting and the next
+            // failure checks again.
+            state.failures = Self.attemptsBeforeGivingUp - 1
         }
         let delay = Self.backoff[min(state.failures, Self.backoff.count) - 1]
         state.nextAttempt = now.addingTimeInterval(delay)
@@ -441,14 +449,15 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
 
     /// D6: a lock with no way out is the bug, so the text goes back to the box. The first POST may still have
     /// arrived with every answer lost: a message the server already holds is acknowledged, never handed back (FM6).
-    private func giveUp(_ receipt: ChatSendReceipt, projectID: UUID) async -> ChatSendResendOutcome {
-        if let thread = try? await api.project(threadID: projectID) {
-            let pending = ChatPendingMessage(content: receipt.message, clientEventID: receipt.clientEventID,
-                                             afterSequence: receipt.afterSequence, localOrder: 0)
-            if !ChatPendingReconciliation.acknowledged([pending], events: thread.events).isEmpty {
-                drafts.acknowledgeSubmission(clientEventID: receipt.clientEventID, for: projectID)
-                return .acknowledged
-            }
+    /// Nil when the server could not be read: giving the text back then could send it twice.
+    private func giveUp(_ receipt: ChatSendReceipt, projectID: UUID) async -> ChatSendResendOutcome? {
+        guard let thread = try? await api.project(threadID: projectID) else { return nil }
+        let pending = ChatPendingMessage(content: receipt.message, clientEventID: receipt.clientEventID,
+                                         afterSequence: receipt.afterSequence, localOrder: 0)
+        guard drafts.submission(for: projectID)?.clientEventID == receipt.clientEventID else { return .acknowledged }
+        if !ChatPendingReconciliation.acknowledged([pending], events: thread.events).isEmpty {
+            drafts.acknowledgeSubmission(clientEventID: receipt.clientEventID, for: projectID)
+            return .acknowledged
         }
         guard drafts.submission(for: projectID)?.clientEventID == receipt.clientEventID else { return .acknowledged }
         if giveBack(receipt, projectID: projectID) {

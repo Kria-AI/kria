@@ -285,15 +285,15 @@ import XCTest
     /// FM2: the launch sweep covers every stored unconfirmed message and nothing else.
     func testLaunchResendsEveryStoredUnconfirmedMessageAndNothingElse() async throws {
         let other = UUID(), heldChat = UUID(), acceptedChat = UUID()
+        // Blocked: only the creator releases it, so the launch never posts it.
         var held = Self.receipt(id: "held")
-        held.phase = .held
+        held.phase = .blocked
         held.awaitedUploadIDs = [UUID()]
         var accepted = Self.unconfirmed(id: "accepted")
         accepted.phase = .accepted
-        let (dispatcher, _, uploads, api) = Self.make(stored: [
+        let (dispatcher, _, _, api) = Self.make(stored: [
             Self.chat: Self.unconfirmed(id: "first"), other: Self.unconfirmed(id: "second"),
             heldChat: held, acceptedChat: accepted])
-        uploads.pending = held.awaitedUploadIDs.map(Set.init) ?? []
         await dispatcher.settle()
         XCTAssertEqual(Set(api.posts.map(\.clientEventID)), ["first", "second"])
         XCTAssertEqual(api.posts.count, 2)
@@ -398,6 +398,33 @@ import XCTest
         XCTAssertEqual(receipt.clientEventID, "arrived")
         XCTAssertEqual(drafts.draft(for: Self.chat), "", "no draft: the message is already sent")
         XCTAssertNil(dispatcher.takeProblem(projectID: Self.chat))
+    }
+
+    /// Give-up never hands back text it could not check: the server read fails too, so the message keeps waiting.
+    func testGiveUpWaitsWhenTheServerCannotBeRead() async throws {
+        let api = FakeTurnAPI()
+        api.errors = Array(repeating: URLError(.timedOut), count: 5)
+        api.projectFails = true
+        let (dispatcher, drafts, _, _) = Self.make(api: api, clock: FakeClock(), stored: [Self.chat: Self.unconfirmed(id: "unknown")])
+        await dispatcher.settle()
+        XCTAssertEqual(api.projectReads, 1)
+        XCTAssertEqual(api.posts.count, 6, "after the failed check it keeps trying; the sixth is accepted")
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .accepted, "never handed back unchecked")
+        XCTAssertEqual(drafts.draft(for: Self.chat), "")
+        XCTAssertNil(dispatcher.takeProblem(projectID: Self.chat))
+    }
+
+    /// Signed out at launch: the message waits for the session instead of coming back as refused.
+    func testSessionExpiredKeepsTheMessageWaiting() async throws {
+        let api = FakeTurnAPI()
+        api.errors = [APIError.sessionExpired]
+        let (dispatcher, drafts, _, _) = Self.make(api: api, stored: [Self.chat: Self.unconfirmed(id: "signed-out")])
+        await dispatcher.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .unconfirmed)
+        XCTAssertNil(dispatcher.takeProblem(projectID: Self.chat))
+        dispatcher.sweep(.poll, projectID: Self.chat)
+        await dispatcher.settle()
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .accepted)
     }
 
     /// FM13: offline for hours: nothing is attempted on its own, nothing counts, nothing gives up.
@@ -554,6 +581,7 @@ final class FakeTurnAPI: KriaAPIClient, @unchecked Sendable {
     /// User messages the server already holds (by client event id), for the give-up check.
     var userMessageIDs: [String] = []
     var suspendPosts = false
+    var projectFails = false
     private var suspended: [CheckedContinuation<Void, Never>] = []
 
     @MainActor func resumePosts() {
@@ -579,6 +607,7 @@ final class FakeTurnAPI: KriaAPIClient, @unchecked Sendable {
     }
     func project(threadID: UUID) async throws -> CreationThread {
         projectReads += 1
+        if projectFails { throw URLError(.timedOut) }
         let events = userMessageIDs.enumerated().map { index, id in
             #"{"id":"e\#(index)","sequence":\#(10 + index),"revision":7,"role":"user","event_type":"user_message","content":"Make it punchy","payload":{},"created_at":"2026-09-10T10:00:00Z","client_event_id":"\#(id)"}"#
         }.joined(separator: ",")
