@@ -107,6 +107,8 @@ def creator_asked_transition(text: str | None) -> bool:
             "dip to black",
             "light leak",
             "light-leak",
+            "zoom-in",
+            "zoom in",
         )
     )
 

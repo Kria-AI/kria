@@ -755,6 +755,8 @@ class CreativeStrategy(_CreatorModel):
             "song_captions",
             "voice_mode",
             "pinned_texts",
+            "pacing_curve",
+            "transition_creator_asked",
         ):
             if data.get(key) is None:
                 data.pop(key, None)
@@ -839,6 +841,15 @@ class CreativeStrategy(_CreatorModel):
         exclude_if=lambda value: value is None,
     )
     rationale: str = Field(default="", max_length=2000)
+    # Server-owned glossary pins. The planner writes them from the creator's own
+    # words before approval. SkipJsonSchema keeps them out of every model schema,
+    # and an unset pin is omitted so stored strategies stay byte-identical.
+    pacing_curve: SkipJsonSchema[Literal["clustered_burst"] | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    transition_creator_asked: SkipJsonSchema[bool | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # KRI-1097 wave 2: what the parse boundary could not keep, named on the card
     # (`route_disclosure`). SERVER-owned like `song_captions`: out of every model schema and
     # omitted from the dump when unset. Declared last, so a model output that writes it is

@@ -58,14 +58,14 @@ def _pacing_notice(value: Any, strategy: Mapping[str, Any]) -> str | None:
     from app.pipeline.glossary_pacing import disclosure_pair  # noqa: PLC0415
 
     _catalog_pacing_copy()
-    pacing, _direction = disclosure_pair(strategy)
+    pacing, _direction = disclosure_pair(dict(strategy))
     return pacing_line(_pace_applied, pacing[0], pacing[1])(value, strategy)
 
 
 def _direction_notice(value: Any, strategy: Mapping[str, Any]) -> str | None:
     from app.pipeline.glossary_pacing import disclosure_pair  # noqa: PLC0415
 
-    _pacing, direction = disclosure_pair(strategy)
+    _pacing, direction = disclosure_pair(dict(strategy))
     return direction_line(ROUTE_DIRECTION, direction[0], direction[1])(value, strategy)
 
 

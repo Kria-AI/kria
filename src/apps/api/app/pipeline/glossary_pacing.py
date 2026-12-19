@@ -274,14 +274,22 @@ def disclosure_pair(
 
     data = strategy or {}
     clip_count = data.get("clip_count")
+    spoken = data.get("spoken_order") if isinstance(data.get("spoken_order"), dict) else {}
     skipped = (
         not settings.glossary_pacing_curves_enabled
         or effective_pace(data) is not None
-        or bool(data.get("target_duration_requested") or data.get("target_duration_s"))
+        or bool(data.get("target_duration_requested") or data.get("creator_duration_s"))
         or story_direction(data) is not None
         or bool(data.get("montage_cadence") or data.get("mixed_media_timing"))
-        or bool(data.get("shot_labels"))
+        or bool(data.get("shot_labels") or data.get("labels"))
         or bool(data.get("hold_requirements") or data.get("holds"))
+        or bool(data.get("approved_windows"))
+        or bool(
+            spoken.get("roles")
+            or spoken.get("opening")
+            or spoken.get("quiet_close")
+            or data.get("spoken_seats")
+        )
         or (isinstance(clip_count, int) and clip_count < 6 and not data.get("pacing_curve"))
     )
     if skipped:
@@ -294,3 +302,36 @@ def disclosure_pair(
     if on_song:
         return PHRASE_DISCLOSURE, PHRASE_DISCLOSURE
     return HOURGLASS_DISCLOSURE, HOURGLASS_DISCLOSURE
+
+
+def curve_disclosure_strategy(
+    strategy: dict | None,
+    requirements: Sequence[Any] | None = None,
+    media: dict | None = None,
+) -> dict:
+    """Copy the strategy and mark the skips the montage planner would take."""
+    from app.kria.asset_holds import hold_seconds  # noqa: PLC0415
+
+    data = dict(strategy or {})
+    live = [req for req in requirements or () if getattr(req, "live", True)]
+    if any(hold_seconds(req) is not None for req in live):
+        data["holds"] = True
+    if any(
+        getattr(req, "kind", None) == "text" and getattr(req, "scope", None) == "per_clip"
+        for req in live
+    ):
+        data["labels"] = True
+    snapshot = media or {}
+    plan = snapshot.get("length_plan") if isinstance(snapshot.get("length_plan"), dict) else {}
+    windows = plan.get("windows") if isinstance(plan, dict) else None
+    if isinstance(windows, list) and windows:
+        data["approved_windows"] = True
+    spoken = plan.get("spoken_order") if isinstance(plan, dict) else None
+    if isinstance(spoken, dict):
+        data["spoken_order"] = spoken
+    rows = snapshot.get("clip_assignments")
+    if isinstance(rows, list) and rows:
+        data["clip_count"] = len(rows)
+    elif data.get("media_scope") == "selected" and isinstance(data.get("selected_media_ids"), list):
+        data["clip_count"] = len(data["selected_media_ids"])
+    return data

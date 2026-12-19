@@ -2215,6 +2215,9 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
                             "confirmed_order_replacement": None,
                             # KRI-578: the caption pin is the planner's call, never the model's.
                             "song_captions": None,
+                            # Glossary pins are written later from the creator's words.
+                            "pacing_curve": None,
+                            "transition_creator_asked": None,
                             # KRI-476: server-owned conflict answers, never model-authored.
                             "choice_answers": None,
                             **reads,

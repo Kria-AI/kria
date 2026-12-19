@@ -437,6 +437,45 @@ def test_route_disclosure_names_the_curve_not_fast():
     assert "fast" in fast[0]
 
 
+def test_disclosure_stays_flat_when_the_curve_was_skipped():
+    skipped = (
+        {"shot_labels": ["door"]},
+        {"holds": True},
+        {"approved_windows": True},
+        {"spoken_order": {"roles": {"c0": "opening"}}},
+        {"clip_count": 4},
+    )
+    for strategy in skipped:
+        pacing, direction = disclosure_pair(strategy)
+        assert "fast" in pacing[0]
+        assert "open long" not in pacing[0]
+        assert "fast montage" in direction[0]
+
+
+def test_planner_pins_survive_strategy_validation():
+    from app.agents._schemas.creator_agent import CreativeStrategy
+    from app.kria.planner import _pin_glossary_asks
+    from app.pipeline.transitions import creator_asked_transition
+
+    assert creator_asked_transition("please dissolve into the next shot")
+    assert not creator_asked_transition("keep the hard cuts")
+    pinned = _pin_glossary_asks(
+        {"pacing": "balanced"},
+        "build in bursts and dissolve between shots",
+        [],
+    )
+    assert pinned["pacing_curve"] == "clustered_burst"
+    assert pinned["transition_creator_asked"] is True
+    stored = CreativeStrategy.model_validate(pinned).model_dump(mode="json", exclude_none=True)
+    assert stored["pacing_curve"] == "clustered_burst"
+    assert stored["transition_creator_asked"] is True
+    plain = CreativeStrategy.model_validate({"pacing": "balanced"}).model_dump(
+        mode="json", exclude_none=True
+    )
+    assert "pacing_curve" not in plain
+    assert "transition_creator_asked" not in plain
+
+
 def test_lipsync_and_talk_to_camera_keep_takes_whole():
     lipsync = plan_lipsync_montage(
         [take("A"), take("B")],
