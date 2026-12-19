@@ -27,7 +27,8 @@ and every creator is asked again.
 
 Service: `app/services/fal_video_jobs.py`. Tasks: `app/tasks/fal_video_jobs.py`. Media checks and the
 phone copy: `app/pipeline/generated_clip.py`. Admin view: `GET /admin/generated-media/{id}` (no
-media links). No creator route starts a job yet; the next PR of the program adds it.
+media links). Creator routes: `app/routes/cutaways.py` ("Generated cutaways" in
+`docs/pipelines/generated-scenes.md`).
 
 **One take, one charge.** The caller passes a `take_key`, unique per creator, and the
 `approved_digest` the creator saw in the quote. The same `take_key` always returns the same row and
