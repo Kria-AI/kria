@@ -1770,6 +1770,8 @@ class CreatorAgentTurn(Base):
         UniqueConstraint("thread_id", "client_event_id", name="uq_creator_agent_turns_client_id"),
         UniqueConstraint("source_event_id", name="uq_creator_agent_turns_source_event"),
         Index("idx_creator_agent_turns_thread_created", "thread_id", "created_at", "id"),
+        # KRI-1809's incident refresh reads turns changed since its cursor.
+        Index("idx_creator_agent_turns_updated_cursor", "updated_at", "id"),
         Index(
             "uq_creator_agent_turns_active",
             "thread_id",
@@ -5054,3 +5056,82 @@ class SlidePostAIRequest(Base):
         Index("ix_slide_ai_delivery", "status", "next_delivery_at"),
         CheckConstraint("delivery_attempts >= 0", name="ck_slide_ai_delivery_attempts"),
     )
+
+
+class CreatorIncident(Base):
+    """One failure occurrence a creator hit, flagged by the KRI-1809 refresh.
+
+    Ids, kinds, stages, codes and times only: never chat text, error messages or payloads.
+    ``(source_kind, source_id, occurrence_key)`` is unique, so a refresh that reads a row
+    again (or reads a retried failure from its log) never counts it twice. Recovery sets
+    ``recovered_at`` and keeps the row. Account erasure cascades; rows older than 180 days
+    are deleted by the refresh.
+    """
+
+    __tablename__ = "creator_incidents"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    creator_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    # Plain ids, no FK: a deleted project keeps its (content-free) incident until retention.
+    thread_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    project_key: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    stage: Mapped[str] = mapped_column(Text, nullable=False)
+    code: Mapped[str] = mapped_column(Text, nullable=False)
+    source_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    source_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    occurrence_key: Mapped[str] = mapped_column(Text, nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(TIMESTAMPTZ, nullable=False)
+    recovered_at: Mapped[datetime | None] = mapped_column(TIMESTAMPTZ, nullable=True)
+    recovered_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The render Job a failed chat turn's execution targeted. When that Job has a failure in
+    # the list, the two are one event: listed once, never counted twice.
+    linked_job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    evidence: Mapped[str] = mapped_column(Text, nullable=False, server_default="full")
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMPTZ, nullable=False, server_default=func.now()
+    )
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('refusal', 'terminal_failure', 'stalled', 'contradiction')",
+            name="ck_creator_incidents_kind",
+        ),
+        CheckConstraint(
+            "source_kind IN ('turn', 'job', 'event')", name="ck_creator_incidents_source_kind"
+        ),
+        CheckConstraint(
+            "evidence IN ('full', 'partial', 'weak')", name="ck_creator_incidents_evidence"
+        ),
+        CheckConstraint(
+            "length(code) <= 80 AND length(stage) <= 40 AND length(occurrence_key) <= 120",
+            name="ck_creator_incidents_code_shaped",
+        ),
+        UniqueConstraint(
+            "source_kind", "source_id", "occurrence_key", name="uq_creator_incidents_occurrence"
+        ),
+        Index("idx_creator_incidents_group", "kind", "stage", "code", "occurred_at"),
+        Index("idx_creator_incidents_creator", "creator_id", "occurred_at"),
+        Index("idx_creator_incidents_occurred", "occurred_at"),
+        Index(
+            "idx_creator_incidents_open_project",
+            "project_key",
+            "occurred_at",
+            postgresql_where=text("recovered_at IS NULL"),
+        ),
+    )
+
+
+class CreatorIncidentCursor(Base):
+    """The KRI-1809 refresh's single cursor row; counts and times only."""
+
+    __tablename__ = "creator_incident_cursor"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    turns_after_updated_at: Mapped[datetime | None] = mapped_column(TIMESTAMPTZ)
+    turns_after_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    jobs_after_updated_at: Mapped[datetime | None] = mapped_column(TIMESTAMPTZ)
+    jobs_after_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    started_at: Mapped[datetime | None] = mapped_column(TIMESTAMPTZ)
+    last_run_at: Mapped[datetime | None] = mapped_column(TIMESTAMPTZ)
+    summary: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    __table_args__ = (CheckConstraint("id = 1", name="ck_creator_incident_cursor_singleton"),)

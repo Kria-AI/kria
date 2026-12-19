@@ -4,7 +4,7 @@
 from stored records, read-only. It finds people whose video failed, was refused or never got
 made, including those who never reported it, so each person can be matched to a blocker and
 the proof needed before they are invited back (project "Win back blocked creators").
-KRI-1807 (admin list) and KRI-1809 (automatic flags) will replace it.
+KRI-1807 (admin list) and KRI-1809 (automatic flags, [below](#repeat-failures-grouped-kri-1809)) replace it.
 
 ```
  users ─┬─ mobile sessions / identities ........ last seen
@@ -16,15 +16,15 @@ KRI-1807 (admin list) and KRI-1809 (automatic flags) will replace it.
         └─ creation_thread_deletions
                  │  one REPEATABLE READ, READ ONLY transaction, 60 s statement timeout
                  v
-   creators.csv   attempts.csv   key.csv (private)   summary.json      (mode 600)
+   creators.csv   attempts.csv   summary.json   [key.csv, only with --with-key]   (mode 600)
 ```
 
 ## What it never reads
 
 Chat text and payloads, thread titles, prompts, plan ideas, error messages and details,
 feedback notes, model inputs or outputs, storage paths and media. Only statuses, codes,
-counts and times. `key.csv` is the only file with account ids, emails and names; it never
-goes to Linear, Slack or git. A test (`tests/integration/test_creator_attempts_report_cli.py`)
+counts and times. `key.csv` is the only file with account ids, emails and names; it is written
+only when the run asks for it with `--with-key`, and it never goes to Linear, Slack or git. A test (`tests/integration/test_creator_attempts_report_cli.py`)
 plants a marker sentence in the free-text fields (chat events, titles, ideas, error messages
 and details, feedback notes, file names, model reply text on the turn) and fails if it reaches
 any output.
@@ -50,6 +50,12 @@ Production needs an explicit go-ahead from Yasin for each run:
 2. From the repo root, with `DATABASE_URL` pointing at `localhost:15432`:
    `src/apps/api/.venv/bin/python scripts/kria/creator-attempts-report.py --out-dir ~/kria-private/kri-1800 --allow-prod`
 
+The key is opt-in. Run without `--with-key` first: the rows, codes and summary are enough to
+count and sort creators. Add `--with-key` only for the run that matches rows to people, in the
+same `--out-dir` (same `.salt`, so the codes are the same), and delete `key.csv` once the
+matching is done. A run without the flag never writes or changes `key.csv`; if one is still in
+the folder from an earlier run, it says so on stderr.
+
 Guards: a database that is not `localhost:5432` is refused without `--allow-prod` (the prod
 proxy is localhost on another port, and a host or port given in the URL's query string counts
 as non-local); a folder inside a git checkout is refused; an unreachable database or a settings
@@ -62,7 +68,7 @@ proxy still accepts connections and then drops them. Run `fly auth login` and st
 Keep the `.salt` file in the output folder. Codes (`K-…`, `P-…`) are a salted hash of the
 account or project id, so a re-run with the same salt gives the same codes and rows already
 in Linear keep pointing at the same person. Losing the salt changes every code; `key.csv`
-still maps codes to accounts, so old rows can be re-coded by hand.
+still maps codes to accounts (if one was written), so old rows can be re-coded by hand.
 
 ## Buckets (first match wins)
 
@@ -93,7 +99,7 @@ attempts" and "creators with 2+ failures" skip those rows. The pairing is by pro
 reason, so a turn that failed with a different code than its Job still counts as a second
 failure. Staff are accounts with an active internal grant that has already started; own
 accounts without a grant (personal test accounts, the App Store reviewer) are listed as
-creators and must be marked by hand from `key.csv`.
+creators and must be marked by hand from `key.csv` (a `--with-key` run).
 
 `no_video_projects` counts projects that have an attempt, no finished video and nothing
 running, including projects whose render failed. `last_seen_day` is the latest record change
@@ -110,7 +116,8 @@ running, including projects whose render failed. `last_seen_day` is the latest r
 
 ## Matching people to rows
 
-Match each person from the WhatsApp groups by sign-up email, then by name plus sign-up day,
+Matching needs `key.csv`, so this is the one step that runs with `--with-key`. Match each
+person from the WhatsApp groups by sign-up email, then by name plus sign-up day,
 else mark them "not found". Confirm the blocker type (failed generation, AI misunderstanding,
 hidden feature, would not post) from what they said; the bucket only suggests it. To read one
 unclear project, open just that one, using the row's `thread_ref` from `attempts.csv` (blank
@@ -119,3 +126,81 @@ for a project that never had a chat):
 creator's own messages, so read it for the one project in question and copy nothing out. For a
 `render` row, `ref` is the Job id (`python scripts/admin.py --prod GET jobs/<ref>/debug`). Rows by code go in the Linear document
 on KRI-1800; the code to person key stays in the private sheet shared with Emir.
+
+## Repeat failures, grouped (KRI-1809)
+
+The report above is a one-off export. `creator_incidents` keeps the same signals up to date and
+groups them, so a failure that hits several creators shows up once, by stage and code.
+
+```
+ creator_agent_turns ─┐                                 creator_incidents (ids, kind, stage,
+ jobs (+ retry logs) ─┼─ refresh every 10 min ────────▶  code, project, times, evidence)
+ agent executions ────┘  maintenance queue, 240 s cap         │
+                         advisory lock, cursor                ▼  grouped when read
+                                                  GET /admin/creators/incidents
+                                                  GET /admin/creators/incidents/{stage}/{code}
+```
+
+- **Flag:** `CREATOR_INCIDENTS_REFRESH_ENABLED` (default `false`). Off, the task returns at once
+  and the table stays as it was; the routes still read it. Apply: fly secret + restart api and
+  worker. Kill switch is the same flag set to `false`.
+- **What it stores:** one row per failure occurrence. Kinds: `refusal`, `terminal_failure`,
+  `stalled` and `contradiction`. Stage is `chat`, `dispatch` or `render`; the code is the
+  stored system code, scrubbed like the report's (`other` when not code-shaped). Never chat text,
+  error messages, file names or payloads. A test plants a marker in every free-text field and
+  fails if it reaches the table, the cursor's summary or a response.
+- **Not stored, only counted** (`set_aside`): drafts waiting for approval, cancellations
+  (including the phone's Stop and pause), work still running, and a phone render that went quiet
+  (`missing_evidence`: the server cannot tell whether it failed). No row is made from an absence.
+- **One failure, one row.** Each source row has a stable occurrence key, so re-runs and retries
+  never count a failure twice: a turn's failure keys on its `completed_at` (its retry log entry
+  carries the same time); a Job's failure keys on its place in the retry log (the log is stamped
+  with the retry time, not the failure time); a refusal keys once per turn. When a chat turn
+  fails because its render failed, the pair is counted once: exact link through the agent
+  execution's target Job first, else by project and code (`weak_pairs` counts those).
+- **Contradictions:** the stored `draft_applied` reply of each chat turn the refresh reads is
+  checked with `reply_consistency.contradictions` (against the brief version its receipts were
+  bound to): `draft_self:<capability>`, `wrong_capability:<capability>`. One more shape,
+  `couldnt_over_change` (KRI-1783): every ask "couldn't", the lead is the server's own
+  "I couldn't do that." (any reply language), and the same draft listed other changes. Only the
+  code is stored; the reply, reasons and heads-up text are read and dropped.
+- **Recovered:** a finished video later in the same project marks the project's open incidents
+  recovered (`recovered_by = job:<id>`). They stay in the table and in `recovered` counts.
+- **Unresolved** (the default list) needs an incident that has not recovered. A refusal group is
+  listed only when it repeats (one creator twice within 7 days, or two creators); otherwise it
+  appears under `seen_once`.
+- **Staff** (an active internal grant) are left out unless `include_staff=true`; the synthetic
+  account is never read.
+- **Retention:** 30 days, like the other purged records: a failure older than that is forgotten
+  even if it was never fixed. `days` is capped at 30. Account erasure deletes the account's rows
+  (foreign key cascade).
+- **Evidence:** `partial` on incidents older than 30 days at the time they were read (tool
+  receipts and approvals are purged by then).
+
+### Read it
+
+```bash
+python scripts/admin.py --prod GET "creators/incidents?days=30"
+python scripts/admin.py --prod GET "creators/incidents/render/render_oom?kind=terminal_failure"
+```
+
+The list gives `freshness` first. `enabled: false`, a `last_run_at` older than 30 minutes or
+`caught_up: false` means the table is behind: say so before quoting any number. `truncated`
+means the window had more than 50,000 incidents; narrow `days` or `kind`. `related_ticket` comes
+from `app/services/creator_incident_tickets.py`; `unmapped_groups` counts groups with no ticket
+yet. The detail route lists creators by support code (the same `Kria support` code the app
+shows), never name or email; to reach a person, go through the support code in the app.
+
+### First run
+
+The first run starts 30 days back. Each run reads up to 500 turns and 500 Jobs, oldest change
+first, and the next run picks up where it stopped, so a backlog takes several runs (`caught_up`
+turns true when a run reads less than a full batch). Before turning it on in
+production: a dry run on a copy, then check the first groups against the KRI-1800 report's
+codes (owed, needs Yasin's go-ahead).
+
+### What it cannot see
+
+The same gaps as the report: errors shown only on the phone, failed uploads and anything a
+creator never sent. A Job keeps its last 20 retried failures; past that, later failures of that
+one Job are undercounted, never double counted.
