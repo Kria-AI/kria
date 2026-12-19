@@ -217,6 +217,22 @@ final class ChatWorkspaceTests: XCTestCase {
         XCTAssertNil(failure)
     }
 
+    /// KRI-1841 D4: a good poll does not hide the Retry sentence while the message is still unconfirmed; once the
+    /// message is settled the next good poll clears it.
+    func testSuccessfulPollKeepsRetrySentenceWhileTheMessageIsUnconfirmed() {
+        for text in ["Kria couldn’t confirm that message. Your draft is saved here; retry to check it safely.",
+                     "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice."] {
+            var failure: ChatFailure? = ChatFailure(text)
+            clearChatRefreshRecoveryMessage(&failure, keepingUnconfirmedSend: true)
+            XCTAssertEqual(failure?.message, text)
+            clearChatRefreshRecoveryMessage(&failure)
+            XCTAssertNil(failure)
+        }
+        var lostConnection: ChatFailure? = ChatFailure("Kria lost the live connection.")
+        clearChatRefreshRecoveryMessage(&lostConnection, keepingUnconfirmedSend: true)
+        XCTAssertNil(lostConnection, "other recovery lines still clear")
+    }
+
     func testAssistantQuestionExposesTappableOptionsAndRecommendation() throws {
         let event = ThreadEvent(
             id: "capacity-question",
