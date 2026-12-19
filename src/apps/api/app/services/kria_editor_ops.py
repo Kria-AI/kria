@@ -273,6 +273,9 @@ class CompiledEditorDraft:
     before: dict[str, Any] = field(default_factory=dict)
     canonical_duration_s: float | None = None
     timeline_rebase: dict[str, tuple[Any, Any]] = field(default_factory=dict)
+    # KRI-1844: plain-words lines an op adds to the reply (a caption move that stopped short of
+    # her face). Already in the creator's language.
+    notices: list[str] = field(default_factory=list)
 
 
 def is_caption_text_bar(row: dict[str, Any]) -> bool:
@@ -3560,6 +3563,10 @@ class _DraftState:
     changed: set[str] = field(default_factory=set)
     changes: list[str] = field(default_factory=list)
     caption_patch: dict[str, Any] = field(default_factory=dict)
+    # KRI-1844: this turn's brief names a caption spot ("in the middle"): it wins over the face
+    # guard (KRI-1177), and `notices` carries what an op wants the reply to say.
+    caption_spot_named: bool = False
+    notices: list[str] = field(default_factory=list)
     mix_level: float | None = None
     original_level: float | None = None
     music_gain_db: float | None = None
@@ -4349,6 +4356,12 @@ def _op_set_caption_meta(state: _DraftState, op: dict[str, Any]) -> None:
             for row in rows:
                 if row.pop("animation_phases", None) is not None:
                     state.changed.add(lane)
+    y = patch.get("y_frac")
+    if isinstance(y, (int, float)) and not isinstance(y, bool):
+        # KRI-1844: the lane-wide height moves every caption, so the face guard holds it too.
+        from app.agents.editor_ops_v2.caption_lines import guard_caption_move  # noqa: PLC0415
+
+        patch["y_frac"] = guard_caption_move(state, asked=float(y))
     state.caption_patch.update(patch)
     state.changed.add("caption_meta")
 
@@ -4515,6 +4528,7 @@ def compile_editor_ops(
     *,
     preserve_text: bool = False,
     pool_assets: Mapping[str, PoolAsset] | None = None,
+    caption_spot_named: bool = False,
 ) -> CompiledEditorDraft:
     """Compile one all-or-nothing portable operation bundle.
 
@@ -4618,6 +4632,7 @@ def compile_editor_ops(
         ),
     )
     state.pool_assets = dict(pool_assets or {})
+    state.caption_spot_named = caption_spot_named
     state.split_screen_sections = _variant_split_sections(variant)
     state.initial_split_screen_sections = copy.deepcopy(state.split_screen_sections)
     if state.split_screen_sections:
@@ -4972,6 +4987,7 @@ def compile_editor_ops(
         diff = EditorDiff(unavailable=True)
     return CompiledEditorDraft(
         payload=request,
+        notices=list(dict.fromkeys(state.notices)),
         changes=list(dict.fromkeys(state.changes))[:3],
         text_diff=text_diff,
         diff=diff,

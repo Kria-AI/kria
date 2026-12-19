@@ -2990,6 +2990,7 @@ def _complete_draft_turn(
                 arguments.operations,
                 preserve_text=preserve_text,
                 pool_assets=pool_assets,
+                caption_spot_named=_names_caption_spot(planned.brief_updates),
             )
             verify_intent_repair(
                 planned.intent_repair, before=compiled.before, payload=compiled.payload
@@ -3630,12 +3631,12 @@ def _complete_draft_turn(
                                 checked,
                                 bound_receipts,
                                 unbound=also_changed,
-                                notices=planned.policy_notices,
+                                notices=_editor_reply_notices(planned, compiled),
                                 notes=arguments.notes,
                             )
                             reply_lead = receipt_lead(
                                 bound_receipts,
-                                notices=planned.policy_notices,
+                                notices=_editor_reply_notices(planned, compiled),
                                 notes=arguments.notes,
                                 also_changed=also_changed,
                             )
@@ -3661,7 +3662,11 @@ def _complete_draft_turn(
                         # KRI-1346: an ask the plan changed is one Partly line, not "have a
                         # look" plus a notice that says it won't happen (switch-gated no-op).
                         receipts, draft_notices = reconcile_notices(
-                            answered, receipts, planned.policy_notices
+                            answered,
+                            receipts,
+                            _editor_reply_notices(planned, compiled)
+                            if editor_turn
+                            else planned.policy_notices,
                         )
                         receipt_parts = reply_parts_from_receipts(
                             CreativeBrief(version=brief.version, requirements=answered),
@@ -3690,8 +3695,14 @@ def _complete_draft_turn(
                     )
                     if phrases:
                         reply_text = reply_from_diff(
-                            phrases, notices=planned.policy_notices, notes=arguments.notes
+                            phrases,
+                            notices=_editor_reply_notices(planned, compiled),
+                            notes=arguments.notes,
                         )
+                    elif notices := getattr(compiled, "notices", None):
+                        # KRI-1844: no change to list, but a caption move that stopped short of
+                        # the face still says so.
+                        reply_text = " ".join([reply_text, *notices]).strip()
         if undo_turn:
             # KRI-1384: the receipt names what the undo put back, never the model's guess.
             reply_text = kria_editor_undo.undo_reply(compiled)
@@ -5283,6 +5294,22 @@ async def _plan_pinned_turn(
     finally:
         unbind_sending_build(sender)
         await engine.dispose()
+
+
+def _names_caption_spot(updates) -> bool:
+    """KRI-1844: this turn's brief names where the captions go ("in the middle"), so that spot
+    wins over the chat face guard (KRI-1177). A nudge ("a little up") names none."""
+    from app.kria.caption_look_ask import caption_look_ask  # noqa: PLC0415
+
+    return any(
+        (ask := caption_look_ask(update)) is not None and ask.position is not None
+        for update in updates or ()
+    )
+
+
+def _editor_reply_notices(planned, compiled) -> list[str]:
+    """The plan's notices, then what an op said the reply must carry (KRI-1844)."""
+    return [*planned.policy_notices, *getattr(compiled, "notices", ())]
 
 
 def _with_editor_order_entry(
