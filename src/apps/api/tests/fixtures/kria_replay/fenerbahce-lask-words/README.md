@@ -10,7 +10,7 @@ some of these pictures before going to Linz for the game". Twice after the draft
 
 The scorecard is `scripts/kria/score_fenerbahce_lask_words.py`, and
 `tests/kria/test_fenerbahce_lask_words_replay.py` runs it in CI. The failure modes, the answer key
-and the 18 checks are in the scorecard's docstring. There is no model call and no network.
+and the 19 checks are in the scorecard's docstring. There is no model call and no network.
 
 ## What went wrong
 
@@ -61,9 +61,13 @@ lines, in order, over the windows it is offered.
 - **Parts under her order.** The footage's parts reach research even when her order carried:
   Salzburg, the Linz streets, and the stadium. Undated items that are in no part are judged one by one.
 - **Her words.** "I first landed in Salzburg" becomes the hook over Salzburg, and "Going to Linz
-  for the game" sits over the Linz streets. Both are her typed clauses, marked `origin: creator`,
-  and both show on the approval card as "From your message".
-- **The facts** sit only over the stadium and the fans in the stands.
+  for the game" sits over the Linz streets. Both are her typed clauses, marked `origin: creator`.
+  Before she approves they are listed in the draft reply as "From your message", not on the
+  sources card.
+- **The facts** sit only over the stadium and the fans in the stands. The four undated fan photos
+  are described as Fenerbahçe supporters with flags in a stadium on a snowy night, so they count
+  as match footage. The airport photo and the Linz streets do not. The photo of the stadium
+  through its fence names neither team, so it is judged off the topic and stays bare.
 - **Misread signs.** A sign the camera misread is refused as proof of what the photo shows.
 
 With the switch off, the replay is the draft prod showed her (checks 1 to 3).

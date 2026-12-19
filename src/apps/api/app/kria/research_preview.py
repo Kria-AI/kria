@@ -831,7 +831,9 @@ def preview_lines(prepared: PreparedResearch) -> str:
 
 def preview_payload(prepared: PreparedResearch, *, with_ids: bool = False) -> dict[str, Any]:
     """Structured preview for clients that draw a sources card. ``with_ids`` (CA-5) names each
-    fact and the card showing them, for a client that sends ``research_selection``."""
+    fact and the card showing them, for a client that sends ``research_selection``. Her own
+    words are not on it: a row without a source would switch the iPhone's fact pick off
+    (``ResearchSelection.swift``); they are listed in the reply (``preview_lines``)."""
     return {
         "version": 1,
         "retrieved_at": prepared.retrieved_at,
@@ -846,16 +848,6 @@ def preview_payload(prepared: PreparedResearch, *, with_ids: bool = False) -> di
                     "sources": [source.model_dump(mode="json") for source in fact.row.sources],
                 }
                 for fact in _shown_texts(prepared)
-            ),
-            *(
-                {
-                    "text": prepared.texts[index].text,
-                    "start_s": prepared.texts[index].start_s,
-                    "end_s": prepared.texts[index].end_s,
-                    "sources": [],
-                    "origin": prepared.texts[index].origin,
-                }
-                for index in _hers(prepared)
             ),
             *(
                 {

@@ -35,6 +35,7 @@ CHECKS = (
     "only_the_stadium_named",
     "too_long_is_never_cut",
     "one_part_changes_nothing",
+    "never_covers_text_or_speech",
 )
 
 

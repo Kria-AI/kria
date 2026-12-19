@@ -1918,7 +1918,7 @@ parts, and nothing above engaged. With the switch on, four things change.
 
 **Parts under her order.** The plan also keeps the footage's own parts (`footage_parts`, by
 capture time and place), labelled with her story answers. Research reads `plan.text_parts`, which
-is the footage parts, else the order's parts. A played slot in no part (an undated photo) becomes
+is the order's parts, else the footage parts (the same parts when the order followed them). A played slot in no part (an undated photo) becomes
 its own row `u<n>`. It is on the topic when what it shows has a content word of the topic.
 
 **Her typed words as labels.** `story_context_ask.words_labels` splits her typed messages into
@@ -1943,10 +1943,12 @@ letter capitalised, and it is never translated.
 - Everywhere else the writer behaves as before: an unlabelled part off the topic stays bare, and
   an unlabelled opening still names the occasion.
 - A row that would replace a bar, or that does not fit, is skipped, never cut.
-- On the approval card her rows read "From your message". They are not facts to select: they
-  stay with a kept selection, go with a waiver, and replay at render through
-  `pinned_research_operations`.
-- iOS drops rows without sources from the citations and the sources sheet.
+- Before she approves, her rows are listed in the draft reply's sourced section (behind
+  Details on the iPhone) as "From your message". They are not on the sources card
+  (`preview_payload`): a row without a source would switch the iPhone's fact pick off
+  (`ResearchSelection.swift`). They are not facts to select: they stay with a kept selection,
+  go with a waiver, and replay at render through `pinned_research_operations`. The iPhone's
+  citations skip them (no source).
 
 This reverses two earlier rules for bare parts: "name the occasion" and "her answers never become
 screen text". She now sees her own words where she named the place.
@@ -1965,7 +1967,7 @@ of its words confirmed, in one of these places:
 legible text can still be quoted.
 
 **Switch off:** no footage parts, no loose rows, no rows of hers and no quote check. Prompts and
-output are byte-identical. **Replay:** `fenerbahce-lask-words` (18 checks; checks 1 to 3 are the
+output are byte-identical. **Replay:** `fenerbahce-lask-words` (19 checks; checks 1 to 3 are the
 red controls that reproduce the draft prod showed her).
 
 ### What happened in each part (`story_context` question, KRI-1816)
