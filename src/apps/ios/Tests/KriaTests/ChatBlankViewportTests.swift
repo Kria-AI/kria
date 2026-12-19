@@ -13,6 +13,8 @@ import XCTest
 /// 7. A timer armed for an earlier blank stretch reports a later one, or one that already ended.
 /// 8. It reports while the chat is hidden under the editor (nobody can see it).
 /// 9. The log fields carry anything but numbers and names (no chat text).
+/// 10. Its timer redraws the transcript it watches (it lives in the watch, not in SwiftUI state), or fires for a stretch
+///     a row already ended.
 final class ChatBlankViewportTests: XCTestCase {
     private let past = ChatBlankViewportWatch.threshold
     private let glance = Duration.milliseconds(120)
@@ -131,6 +133,29 @@ final class ChatBlankViewportTests: XCTestCase {
         for (key, value) in fields {
             XCTAssertTrue(value.unicodeScalars.allSatisfy(allowed.contains), "\(key)=\(value) is not a number or a name")
         }
+    }
+
+    /// The timer itself (10: started without a SwiftUI redraw): a stretch that lasts is reported once; a stretch a row
+    /// ends first is never reported, however late its timer runs.
+    @MainActor
+    func testTheTimerReportsALastingStretchOnceAndNotOneARowEnds() async throws {
+        final class Reports { var count = 0 }
+        let reports = Reports()
+        let (watch, arm) = blankWatch()
+        watch.startTimer(arm: arm) { reports.count += 1 }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while reports.count == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(reports.count, 1, "a blank stretch that lasts the threshold is reported")
+        XCTAssertNil(watch.update { $0.visibleRows = 2 })
+        guard let next = watch.update({ $0.visibleRows = 0 }) else {
+            XCTFail("a new blank stretch arms a new timer")
+            return
+        }
+        watch.startTimer(arm: next) { reports.count += 1 }
+        XCTAssertNil(watch.update { $0.visibleRows = 1 })
+        try await Task.sleep(for: ChatBlankViewportWatch.threshold * 3)
+        XCTAssertEqual(reports.count, 1, "a stretch a row ended before the threshold is not reported")
+        watch.stop()
     }
 
     func testTheHeightFollowBudgetSaysWhatIsLeft() {

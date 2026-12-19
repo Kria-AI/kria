@@ -77,7 +77,6 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     @State private var resizesToPin = 0
     /// KRI-1846: whether the transcript shows no row, and the timer that reports it.
     @State private var blankWatch = ChatBlankViewportWatch()
-    @State private var blankArm = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -216,13 +215,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             if old, !new { blankWatch.trigger = .editorReturn }
             watchBlank { $0.isCovered = new }
         }
-        .task(id: blankArm) {
-            guard blankArm > 0 else { return }
-            let start = ContinuousClock.now
-            try? await Task.sleep(for: ChatBlankViewportWatch.threshold)
-            guard !Task.isCancelled, blankWatch.shouldReport(arm: blankArm, elapsed: ContinuousClock.now - start) else { return }
-            reportBlankViewport()
-        }
+        .onDisappear { blankWatch.stop() }
         .kriaScrollEdgeFade(length: 56, aboveBottomInset: true)
         .overlay(alignment: .bottomTrailing) {
             ZStack {
@@ -280,9 +273,11 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         let request: Int
     }
 
+    /// Watching never changes SwiftUI state: a redraw started by the watch, at the moment the transcript shows no row,
+    /// would run another layout of the very transcript it watches.
     private func watchBlank(_ change: (inout ChatBlankViewportWatch.State) -> Void) {
         guard drawsLatest, let arm = blankWatch.update(change) else { return }
-        blankArm = arm
+        blankWatch.startTimer(arm: arm) { reportBlankViewport() }
     }
 
     /// The chat shows no row: count it for UI tests and the bench, and leave one line a phone's diagnostics carry.
@@ -417,6 +412,8 @@ final class ChatBlankViewportWatch {
     private(set) var state = State()
     /// Bumped each time the transcript starts to look blank; a timer only reports for the arm it was started with.
     private(set) var arm = 0
+    /// The running timer, held here rather than in SwiftUI state so starting it redraws nothing.
+    private var timer: Task<Void, Never>?
     private var reportedThisStretch = false
     var layout = Layout()
     var trigger = ChatLayoutTrigger.none
@@ -434,6 +431,22 @@ final class ChatBlankViewportWatch {
         guard looksBlank, !wasBlank else { return nil }
         arm &+= 1
         return arm
+    }
+
+    /// Starts the timer for `arm` (replacing any earlier one); `report` runs if the stretch lasts the threshold.
+    @MainActor func startTimer(arm: Int, report: @escaping @MainActor () -> Void) {
+        timer?.cancel()
+        timer = Task { @MainActor [weak self] in
+            let start = ContinuousClock.now
+            try? await Task.sleep(for: Self.threshold)
+            guard let self, !Task.isCancelled, self.shouldReport(arm: arm, elapsed: ContinuousClock.now - start) else { return }
+            report()
+        }
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
     }
 
     /// The timer started with `arm` ran for `elapsed`. True once per blank stretch, when it is still blank.
