@@ -2452,13 +2452,14 @@ def designed_operations(
     request: str,
     text_design: str,
     look: dict | None = None,
-    hook_is_hers: bool = False,
+    no_hook: bool = False,
 ) -> tuple[list[dict], list[str]]:
     """The hook, then each fact in the design's shape, as ``add_text`` ops (KRI-1580).
 
     Every row is checked against its own cited facts. Returns the ops and, for a running guide
     (B1), the windows left without a line; the caller asks the writer once to fill them.
-    ``hook_is_hers``: her own words open the video (``creator_hook``), so no hook is written.
+    ``no_hook``: the opening plays over a part the facts are not about (``off_topic_opening``),
+    so no hook is written: her own words open the video there, or nothing does.
     """
     from app.pipeline.text_designs import TEXT_DESIGNS  # noqa: PLC0415
 
@@ -2520,7 +2521,7 @@ def designed_operations(
         )
 
     edge_tolerance_s = _design_edge_tolerance(snapshot)
-    if hook_window is not None and not hook_is_hers:
+    if hook_window is not None and not no_hook:
         if written.hook is None:
             raise ResearchUnavailable("The informative edit needs a hook title over its opening")
         hook_facts = cited(written.hook.evidence_ids, "The hook title")
@@ -2576,7 +2577,7 @@ def designed_operations(
             additions.append(place(caption.text, window, rows, "detail", pair, shared=True))
         else:
             additions.append(place(caption.text, window, rows, "line" if guide else "detail"))
-    if len(additions) == (hook_window is not None and not hook_is_hers):
+    if len(additions) == (hook_window is not None and not no_hook):
         raise ResearchUnavailable("No researched explanation could be matched to the footage")
     missing = [key for key in available if key not in covered] if guide else []
     ops = _with_removals(additions, remove_indexes)
@@ -2697,14 +2698,14 @@ def _with_removals(additions: list[dict], remove_indexes: set[int]) -> list[dict
 
 
 # Her own words over the parts the facts are not about (prod thread b165db1a): a part's
-# ``creator_label`` (what she typed about it, or her answer to the story question), shown once
+# ``creator_label`` (her answer to the story question, KRI-1816), shown once
 # over that part, as she wrote it. Never searched and never reviewed: they are hers, and the
 # rows say so (``origin``). The facts' rows are written first; hers take only the rows left.
 CREATOR_ORIGIN = "creator"
 
 
-def _bare_row(snapshot: dict, part: dict | None) -> dict | None:
-    """The story-part row ``part`` tags when the facts are not about it and she named it."""
+def _off_topic_row(snapshot: dict, part: dict | None) -> dict | None:
+    """The story-part row ``part`` tags when the facts are not about it."""
     if part is None:
         return None
     row = next(
@@ -2713,7 +2714,30 @@ def _bare_row(snapshot: dict, part: dict | None) -> dict | None:
     )
     if row is None or row["topic_relevant"] or row.get("researched"):
         return None
-    return row if row.get("creator_label") else None
+    return row
+
+
+def _bare_row(snapshot: dict, part: dict | None) -> dict | None:
+    """The story-part row ``part`` tags when the facts are not about it and she named it."""
+    row = _off_topic_row(snapshot, part)
+    if row is None:
+        return None
+    from app.kria.story_context_ask import LABEL_CHARS  # noqa: PLC0415
+
+    # ``clean_label`` cuts an answer at LABEL_CHARS: one that long may end mid-word.
+    words = row.get("creator_label") or ""
+    return row if words and len(words) < LABEL_CHARS else None
+
+
+def off_topic_opening(snapshot: dict, hook_window: dict | None) -> bool:
+    """Whether the opening plays over a part the facts are not about (prod thread b165db1a: a
+    match hook over the Salzburg arrival). No text from the facts describes it, so the writer is
+    asked no hook there."""
+    return (
+        settings.creator_words_text_enabled
+        and hook_window is not None
+        and _off_topic_row(snapshot, hook_window.get("part")) is not None
+    )
 
 
 def creator_hook(snapshot: dict, hook_window: dict | None) -> dict | None:
@@ -2879,6 +2903,7 @@ def run_researched_revision(
     if event_report:
         bound["event_context"] = True
     hers = None
+    no_hook = False
     if text_design is not None:
         bound["hook_window"] = _hook_part(snapshot, design_opening(snapshot)[0])
         from app.pipeline.text_designs import TEXT_DESIGNS  # noqa: PLC0415
@@ -2887,8 +2912,10 @@ def run_researched_revision(
         bound["max_captions"] = min(
             len(windows), design_row_budget(bound["hook_window"]) // rows_per_caption
         )
-        if hers := creator_hook(snapshot, bound["hook_window"]):
-            # Her words open the video over a part the facts are not about: no hook is asked.
+        hers = creator_hook(snapshot, bound["hook_window"])
+        if off_topic_opening(snapshot, bound["hook_window"]):
+            # Her words open the video there, or nothing does.
+            no_hook = True
             bound["hook_window"] = None
     her_windows = creator_windows(snapshot, text_design=text_design, hook=hers)
     if hers or her_windows:
@@ -2929,7 +2956,7 @@ def run_researched_revision(
                 utterance,
                 text_design,
                 look=look,
-                hook_is_hers=bool(hers),
+                no_hook=no_hook,
             )
             return ops, bare, ResearchReviewInput(context=copy_input, designed=written)
 

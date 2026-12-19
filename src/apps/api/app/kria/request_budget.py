@@ -17,7 +17,7 @@ from sqlalchemy import select
 
 from app.kria.brief import BriefUpdate, CreativeBrief, apply_updates
 from app.kria.brief_binding import MAX_REQUEST_CHARS, bound_request
-from app.kria.duplicate_send import is_duplicate_answer, is_plain_message
+from app.kria.duplicate_send import is_duplicate_answer
 from app.kria.removed_messages import is_removed, removed_turn_ids_sync
 from app.models import CreationThreadEvent
 from app.services.song_order import model_text
@@ -46,32 +46,6 @@ def creator_request_text_sync(
         and not is_removed(payload, removed)
     ]
     return "\n".join(messages)
-
-
-def creator_words_sync(
-    db: Any, *, thread_id: uuid.UUID, through_sequence: int | None
-) -> tuple[str, ...]:
-    """The messages the creator typed up to ``through_sequence``, as she typed them: the only
-    words of hers that may become on-screen text (``story_context_ask.words_labels``). A tap's
-    answer is an option's label or Kria's stand-in sentence, never her words."""
-    query = select(CreationThreadEvent.content, CreationThreadEvent.payload).where(
-        CreationThreadEvent.thread_id == thread_id,
-        CreationThreadEvent.role == "user",
-        CreationThreadEvent.content.is_not(None),
-    )
-    if through_sequence is not None:
-        query = query.where(CreationThreadEvent.sequence <= through_sequence)
-    rows = db.execute(query.order_by(CreationThreadEvent.sequence)).all()
-    removed = removed_turn_ids_sync(db, thread_id, (payload for _content, payload in rows))
-    return tuple(
-        str(content).strip()
-        for content, payload in rows
-        if str(content).strip()
-        and is_plain_message(payload)
-        and not payload.get("moment_order")
-        and not is_duplicate_answer(payload)
-        and not is_removed(payload, removed)
-    )
 
 
 def request_over_budget(

@@ -12,12 +12,9 @@ Context is not a command (``docs/pipelines/kria-agent-runtime.md``): an answer s
 was, never an order, a length or a selection. It reaches the Main Creator as ``creator`` facts on
 the part's media (``with_creator_facts``) and the montage plan as ``StoryPart.creator_label``
 (``story_parts.label_parts``), and changes nothing in the brief. It is recorded from the thread's
-own events every turn (``story_context_answer``), so a re-plan keeps it.
-
-Her typed story is read the same way (``words_labels``, prod thread b165db1a): a first-person
-clause that names a part's place labels that part where no answer did. With
-``CREATOR_WORDS_TEXT_ENABLED`` a label is also the text shown over its part when research has no
-facts for that part (``researched_text.with_creator_words``), word for word.
+own events every turn (``story_context_answer``), so a re-plan keeps it. With
+``CREATOR_WORDS_TEXT_ENABLED`` an answer is also the text shown over its part, word for word,
+when research has no facts for that part (``researched_text.with_creator_words``).
 
 Card only: a build that names ``STORY_CONTEXT_FEATURE`` at ``story_context_min_client_protocol``
 (999 switches the question off). No model call.
@@ -25,7 +22,6 @@ Card only: a build that names ``STORY_CONTEXT_FEATURE`` at ``story_context_min_c
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -44,7 +40,7 @@ from app.services.choice_questions import (
     _option_keys,
 )
 from app.services.client_protocol import STORY_CONTEXT_FEATURE
-from app.services.story_parts import StoryPart, label_parts, ledger_base, story_parts_order_on
+from app.services.story_parts import StoryPart, ledger_base, story_parts_order_on
 from app.text_fold import loose_text, loose_words
 
 MAX_ROWS = 3
@@ -363,93 +359,6 @@ def creator_labels(answers: Iterable[Any]) -> dict[str, str]:
             for media_id in media.split():
                 labels[media_id] = clean_label(words)
     return {media_id: words for media_id, words in labels.items() if words}
-
-
-# Her typed words for a part (prod thread b165db1a: "I first landed in Salzburg and took some of
-# these pictures before going to Linz for the game"). A clause is one moment: cut at sentence
-# ends, commas, the joining words, and before an English "I" that starts a new one.
-_CLAUSE_BREAK = re.compile(
-    r"[.!?;:\n]+|,|\s(?:and|then|before|after|ve|sonra|önce|ardından)\s|(?-i:\s(?=I\s))",
-    re.IGNORECASE,
-)
-# A sentence of her story is in the first person ("I landed", "Salzburg'a indim"); an instruction
-# to Kria is not ("Add details from the match"). Word lists are folded as ``loose_words`` folds.
-_FIRST_PERSON = frozenset(loose_words("we me us my our ben biz beni bizi benim bizim"))
-_TR_FIRST_PERSON = tuple(loose_words("dım dum düm tım tum tüm dık duk dük tık tuk tük"))
-# A clause that starts by asking for something, talks about the footage or the edit, or states a
-# result says what to do or what the sourced facts say, never what happened in a part.
-_ASK_VERBS = frozenset(
-    loose_words(
-        "add put use make create show start end begin include keep cut remove change move switch "
-        "write give let place order mention edit update fix ekle koy kullan yap oluştur göster "
-        "başla bitir çıkar değiştir taşı yaz güncelle"
-    )
-)
-_ABOUT_THE_EDIT = frozenset(
-    loose_words(
-        "photo photos picture pictures pic pics image images clip clips video videos vlog footage "
-        "edit montage text caption captions fotoğraf fotoğraflar fotoğrafları fotoğrafı resim "
-        "resimler resimleri videolar videoları klip klipler klipleri kurgu yazı"
-    )
-)
-_RESULTS = frozenset(
-    loose_words(
-        "won lost drew beat beaten win lose draw victory defeat score scored goal goals kazandık "
-        "kazandı kaybettik kaybetti berabere yendik yendi yenildik galibiyet mağlubiyet skor gol "
-        "golü"
-    )
-)
-_SCORELINE = re.compile(r"\d\s*[-–:]\s*\d")
-
-
-def words_labels(parts: Sequence[StoryPart], messages: Iterable[str]) -> dict[str, str]:
-    """media id -> her own clause for its part, from the messages she typed, in order: the
-    latest clause naming a part wins. A clause names a part by its label (``_named``), comes
-    from a first-person sentence, and is no instruction, no talk about the footage and no
-    result. Lightly tightened (joining words dropped, the first letter capitalised), never cut:
-    longer than ``LABEL_CHARS`` and it names nothing. No model call."""
-    labels: dict[str, str] = {}
-    for message in messages:
-        for sentence in re.split(r"(?<=[.!?\n])\s*", str(message or "")):
-            if not _first_person(sentence):
-                continue
-            for raw in _CLAUSE_BREAK.split(sentence):
-                clause = " ".join(raw.split()).strip(" -–")
-                words = loose_words(clause)
-                if (
-                    not words
-                    or len(clause) > LABEL_CHARS
-                    or words[0] in _ASK_VERBS
-                    or _ABOUT_THE_EDIT.intersection(words)
-                    or _RESULTS.intersection(words)
-                    or _SCORELINE.search(clause)
-                ):
-                    continue
-                tightened = clause[:1].upper() + clause[1:]
-                for part in parts:
-                    if _named(part, set(words)):
-                        labels.update(dict.fromkeys(part.media_ids, tightened))
-    return labels
-
-
-def _first_person(sentence: str) -> bool:
-    words = loose_words(sentence)
-    return bool(
-        re.search(r"\bI\b", sentence)
-        or _FIRST_PERSON.intersection(words)
-        or any(len(word) > 4 and word.endswith(_TR_FIRST_PERSON) for word in words)
-    )
-
-
-def with_creator_words(parts: Sequence[StoryPart], messages: Iterable[str]) -> list[StoryPart]:
-    """``parts`` with her typed words (``words_labels``) as ``creator_label`` where she gave no
-    answer for the part: an answer to the story question is about that part alone, and wins."""
-    unanswered = [part for part in parts if not part.creator_label]
-    named = {
-        part.part_id: part
-        for part in label_parts(unanswered, words_labels(unanswered, list(messages)))
-    }
-    return [named.get(part.part_id, part) for part in parts]
 
 
 def with_creator_facts(

@@ -254,9 +254,6 @@ class ResearchInputs:
     # The UTC day of the creator message this turn answers (ISO): the day "last week" is read
     # from. A persisted timestamp, not the clock, so every recomputed basis agrees.
     asked_on: str | None = None
-    # The messages she typed (``request_budget.creator_words_sync``): her words for the story
-    # parts the facts are not about. Not in the basis: each is in ``creator_request`` already.
-    creator_words: tuple[str, ...] = ()
 
     @property
     def found(self) -> tuple[BriefRequirement, ResearchRequest]:
@@ -316,7 +313,6 @@ class ResearchInputs:
             "client_protocol": self.client_protocol,
             "analysis": self.analysis,
             "asked_on": self.asked_on,
-            **({"creator_words": list(self.creator_words)} if self.creator_words else {}),
         }
 
     @classmethod
@@ -334,7 +330,6 @@ class ResearchInputs:
             client_protocol=raw.get("client_protocol"),
             analysis=raw.get("analysis"),
             asked_on=raw.get("asked_on"),
-            creator_words=tuple(str(words) for words in raw.get("creator_words") or ()),
         )
 
 
@@ -388,7 +383,6 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
     returns ``None``. Raises ``ResearchNotFinished`` when the turn ran out of time.
     """
     from app.agents._runtime import AgentError  # noqa: PLC0415
-    from app.kria.story_context_ask import with_creator_words  # noqa: PLC0415
     from app.pipeline.guided_story import compile_proposal_execution_plan  # noqa: PLC0415
     from app.pipeline.phone_guided_plan import UnsupportedPhonePlan  # noqa: PLC0415
     from app.services.creation_text_composition import (  # noqa: PLC0415
@@ -460,11 +454,8 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         beat_windows=execution["beat_windows"],
     )
     # KRI-1816: facts go only over the story parts the topic is about; the other parts may show
-    # her own words for them.
-    parts = plan.text_parts
-    if settings.creator_words_text_enabled and inputs.creator_words:
-        parts = with_creator_words(parts, inputs.creator_words)
-    model_snapshot = with_story_parts(model_snapshot, parts, request.topic)
+    # her answer for them.
+    model_snapshot = with_story_parts(model_snapshot, plan.text_parts, request.topic)
     # The search reads "last week" from the day she asked and narrows it by when she filmed.
     asked_on = date.fromisoformat(inputs.asked_on) if inputs.asked_on else None
     filmed = [
@@ -1038,7 +1029,6 @@ def load_inputs_sync(planned: Any, snapshot: Mapping[str, Any], *, turn_id: uuid
     from app.kria.brief_binding import snapshot_media  # noqa: PLC0415
     from app.kria.registry import KRIA_TOOLS  # noqa: PLC0415
     from app.kria.reply_language import current_reply_language  # noqa: PLC0415
-    from app.kria.request_budget import creator_words_sync  # noqa: PLC0415
     from app.models import CreationThreadEvent, CreatorAgentTurn, PlanItem  # noqa: PLC0415
     from app.services.choice_questions import answered_brief  # noqa: PLC0415
     from app.services.phone_montage_preflight import _ready_visuals  # noqa: PLC0415
@@ -1074,11 +1064,6 @@ def load_inputs_sync(planned: Any, snapshot: Mapping[str, Any], *, turn_id: uuid
         request = _full_creator_request_sync(
             db, thread_id=thread_id, through_sequence=int(source.sequence)
         )
-        words = (
-            creator_words_sync(db, thread_id=thread_id, through_sequence=int(source.sequence))
-            if settings.creator_words_text_enabled
-            else ()
-        )
         media = (
             dict(planned.media_snapshot)
             if planned.media_snapshot is not None
@@ -1099,7 +1084,6 @@ def load_inputs_sync(planned: Any, snapshot: Mapping[str, Any], *, turn_id: uuid
             language=current_reply_language(),
             client_protocol=stamped_client_protocol(snapshot.get("client_protocol")),
             asked_on=asked_on_day(source),
-            creator_words=words,
         ).with_visuals(visuals)
     return inputs, visuals
 

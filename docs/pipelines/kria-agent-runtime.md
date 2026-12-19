@@ -1850,8 +1850,8 @@ from the render's `compose(candidate)` (unapproved research only; approved rows 
 or an editorial plan leaves none, so text there is spread as before (with
 `CREATOR_WORDS_TEXT_ENABLED`, the footage's parts reach research under an order she carried; see
 below). The parts off the topic get
-sourced text only through their own search (below); without one they stay bare unless she named
-them. No live writer run has been measured on a tagged snapshot.
+sourced text only through their own search (below); without one they stay bare unless she
+answered the story question for them. No live writer run has been measured on a tagged snapshot.
 
 ### Sourced text for the other parts (`STORY_PART_RESEARCH_ENABLED`, KRI-1857)
 
@@ -1905,7 +1905,7 @@ stand-ins from public pages (`part_searches`). The stub writer's Salzburg line c
 salzburg.info fact and the match lines stay on the stadium, in B1, A2 and legacy. A stub writer
 proves the fence and plumbing, not what a model writes; no live search has been run for a part.
 
-### Her own words over the other parts (`CREATOR_WORDS_TEXT_ENABLED`, default on)
+### Text that matches the footage (`CREATOR_WORDS_TEXT_ENABLED`, default on)
 
 Prod thread b165db1a (2026-12-19) showed what went wrong:
 - the hook "Champions League in Linz" sat over Salzburg;
@@ -1918,31 +1918,28 @@ parts, and nothing above engaged. With the switch on, four things change.
 
 **Parts under her order.** The plan also keeps the footage's own parts (`footage_parts`, by
 capture time and place), labelled with her story answers. Research reads `plan.text_parts`, which
-is the order's parts, else the footage parts (the same parts when the order followed them). A played slot in no part (an undated photo) becomes
-its own row `u<n>`. It is on the topic when what it shows has a content word of the topic.
+is the order's parts, else the footage parts (the same parts when the order followed them). A
+played slot in no part (an undated photo) becomes its own row `u<n>`. It is on the topic when
+what it shows has a content word of the topic.
 
-**Her typed words as labels.** `story_context_ask.words_labels` splits her typed messages into
-clauses (`creator_words_sync`: plain messages only, no taps, removed or duplicate answers). A
-clause becomes the `creator_label` of every part whose place it names, and the latest clause
-wins. A clause is used only if it:
-- comes from a first-person sentence;
-- is at most 80 characters;
-- does not start with an ask verb ("add", "put", "make", "ekle");
-- does not mention the edit itself (photos, clips, video, text);
-- states no result (won, lost, goal, a scoreline).
+**No writer hook over a part the facts are not about** (`off_topic_opening`). When the opening
+plays over such a part, the writer is asked no hook and its caption budget is unchanged. Her
+story answer for that part opens the video when it fits the hook's characters (`creator_hook`);
+otherwise the opening stays bare. This reverses "name the occasion" over such an opening: an
+occasion line over the arrival does not describe the footage it sits over, and the facts hold
+nothing about that part (`STORY_PART_RESEARCH_ENABLED` stays off).
 
-A story answer wins over a typed clause. The clause is shown as she wrote it, with only its first
-letter capitalised, and it is never translated.
-
-**Shown over that part only.**
-- `with_creator_words` adds the label as an `add_text` row with `research.origin: "creator"` and
-  no sources. It goes over the first run of the part's slots after the opening, and only over a
-  part that is off the topic, not searched, and labelled.
-- When the opening's part qualifies and the label fits the hook's characters, her words are the
-  hook (`creator_hook`). The writer is then asked for no hook, and its caption budget is unchanged.
-- Everywhere else the writer behaves as before: an unlabelled part off the topic stays bare, and
-  an unlabelled opening still names the occasion.
-- A row that would replace a bar, or that does not fit, is skipped, never cut.
+**Her story answer as screen text.** Her answer to the story question for a part off the topic
+(`creator_label`) is shown there word for word.
+- `with_creator_words` adds it as an `add_text` row with `research.origin: "creator"` and no
+  sources, over the first run of the part's slots after the opening. Only a part that is off the
+  topic, not searched and answered qualifies.
+- Her typed messages are never parsed for it. Guessing which clause of a message is about which
+  part from its words is what the language policy rules out (agents/DECISIONS.md 2026-10-21,
+  `test_kri667_no_new_intent_regexes`). A message that already names the parts is not asked the
+  story question, so that thread gets no row of hers.
+- An answer `clean_label` may have cut (80 characters) is never shown. A row that would replace a
+  bar, cover speech or not fit is skipped, never cut.
 - Before she approves, her rows are listed in the draft reply's sourced section (behind
   Details on the iPhone) as "From your message". They are not on the sources card
   (`preview_payload`): a row without a source would switch the iPhone's fact pick off
@@ -1950,8 +1947,7 @@ letter capitalised, and it is never translated.
   go with a waiver, and replay at render through `pinned_research_operations`. The iPhone's
   citations skip them (no source).
 
-This reverses two earlier rules for bare parts: "name the occasion" and "her answers never become
-screen text". She now sees her own words where she named the place.
+This reverses "her answers never become screen text" for parts the facts are not about.
 
 **A misread sign is no proof.** A `visual_quote` found in a window's description (subject,
 summary, setting, activity) passes as before. A quote found only in its on-screen text needs most
@@ -1966,9 +1962,9 @@ of its words confirmed, in one of these places:
 (`_misread_quote`). A quote of the description itself is still accepted, so footage without
 legible text can still be quoted.
 
-**Switch off:** no footage parts, no loose rows, no rows of hers and no quote check. Prompts and
-output are byte-identical. **Replay:** `fenerbahce-lask-words` (19 checks; checks 1 to 3 are the
-red controls that reproduce the draft prod showed her).
+**Switch off:** no footage parts, no loose rows, no hook rule, no rows of hers and no quote check.
+Prompts and output are byte-identical. **Replay:** `fenerbahce-lask-words` (18 checks; checks 1 to
+3 are the red controls that reproduce the draft prod showed her).
 
 ### What happened in each part (`story_context` question, KRI-1816)
 

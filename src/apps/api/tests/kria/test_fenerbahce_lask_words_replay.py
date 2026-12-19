@@ -1,5 +1,5 @@
-"""Prod thread b165db1a: her own words over the parts the facts are not about, and no misread sign
-as proof of what a photo shows.
+"""Prod thread b165db1a: no match text over the parts the facts are not about (her story answer
+there, or nothing), and no misread sign as proof of what a photo shows.
 
 Thin wrapper over the scorecard (`scripts/kria/score_fenerbahce_lask_words.py`,
 `make kria-replay FIXTURE=fenerbahce-lask-words`), which replays the recorded, scrubbed draft
@@ -21,17 +21,16 @@ CHECKS = (
     "main_writer_input_matches_prod",
     "main_rows_match_prod",
     "parts_reach_the_text",
-    "salzburg_shows_her_words",
-    "linz_city_shows_her_words",
     "match_facts_stay_on_match_footage",
     "hook_is_not_match_text",
     "unnamed_footage_stays_bare",
+    "salzburg_shows_her_words",
+    "linz_city_shows_her_words",
     "approval_keeps_her_words",
     "misread_signs_refused",
     "a_repeated_misread_loses_only_its_line",
-    "only_her_typed_words",
-    "instructions_and_results_never_shown",
-    "tr_words_follow_the_place",
+    "only_her_answer",
+    "tr_answer_stays_turkish",
     "only_the_stadium_named",
     "too_long_is_never_cut",
     "one_part_changes_nothing",

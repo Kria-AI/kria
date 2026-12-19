@@ -10,7 +10,7 @@ some of these pictures before going to Linz for the game". Twice after the draft
 
 The scorecard is `scripts/kria/score_fenerbahce_lask_words.py`, and
 `tests/kria/test_fenerbahce_lask_words_replay.py` runs it in CI. The failure modes, the answer key
-and the 19 checks are in the scorecard's docstring. There is no model call and no network.
+and the 18 checks are in the scorecard's docstring. There is no model call and no network.
 
 ## What went wrong
 
@@ -60,10 +60,16 @@ lines, in order, over the windows it is offered.
 
 - **Parts under her order.** The footage's parts reach research even when her order carried:
   Salzburg, the Linz streets, and the stadium. Undated items that are in no part are judged one by one.
-- **Her words.** "I first landed in Salzburg" becomes the hook over Salzburg, and "Going to Linz
-  for the game" sits over the Linz streets. Both are her typed clauses, marked `origin: creator`.
-  Before she approves they are listed in the draft reply as "From your message", not on the
-  sources card.
+- **No match text over Salzburg.** The opening plays over Salzburg, a part the facts are not
+  about, so the writer is asked no hook there. Her thread as recorded opens bare; Salzburg and the
+  Linz streets stay bare too.
+- **Her story answer.** Where she answers the story question (KRI-1816) for a part the facts are
+  not about, her answer is shown there word for word, marked `origin: creator`: "I first landed in
+  Salzburg" as the hook over Salzburg, "Going to Linz for the game" over the Linz streets (the
+  answered checks replay such an answer). Before she approves they are listed in the draft reply
+  as "From your message", not on the sources card. Her typed message is never parsed for them
+  (the language policy, `test_kri667_no_new_intent_regexes`), and in this thread the question was
+  not asked, because her message already named the parts.
 - **The facts** sit only over the stadium and the fans in the stands. The four undated fan photos
   are described as Fenerbahçe supporters with flags in a stadium on a snowy night, so they count
   as match footage. The airport photo and the Linz streets do not. The photo of the stadium
