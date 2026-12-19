@@ -5,6 +5,11 @@
 evidence was the Fly digest comparison of 2026-10-08, so switches turned on since then still
 read `false` with `source: default`, and those tests ran with them off.
 
+This branch also includes PR #2803 (`KRIA_APPROVAL_READINESS_ENABLED`), merged in rather than
+stacked, so the snapshot here differs from `main` in 110 settings: the 109 below and #2803's
+one. The merge took #2803's entry and source through `prod_flag_snapshot.py set`. Once #2803
+merges, `main` is merged in here (no rebase).
+
 ## Failure modes of `refresh --fly-digests` (written before the code)
 
 The new command repeats the digest comparison so the snapshot cannot fall behind again. Ways
@@ -124,11 +129,43 @@ whole-request read `INFORMATIVE_TEXT_DESIGNS_ENABLED` adds (the same gap as the 
 fake). The stub now answers it with the creator's message; the summary is identical to `main`'s
 afterwards.
 
+## Before and after, with no network (PR #2803's head vs this branch)
+
+"Before" is PR #2803's head (`dddb86bc2`: `main` plus readiness on); "after" is this branch with
+#2803 merged in. Both ran on macOS on private test databases with no provider key a run could
+spend: the Claude keys were removed from the environment, OpenAI/Gemini/fal got fake values,
+and a scratch `sitecustomize`/pytest plugin refused every connection that was not to
+localhost or a Unix socket and logged the test that tried.
+
+| Set | Before (#2803's head) | After (this branch) |
+| --- | --- | --- |
+| 146 prod-profile files | 4269 passed, 39 skipped, 0 failed | 4274 passed, 39 skipped, 0 failed |
+| `make verify-kria` set | 15857 passed, 8 failed | 15858 passed, 14 skipped, 8 failed |
+| 23 `score_route.py` fixtures + 17 `score_*.py` scripts | exit codes | same exit codes |
+
+The extra passes are the tests this PR adds. The 8 failures are the Linux-only render-review
+admission tests in both columns.
+
+Outside connections the guard refused:
+- Google's metadata address (`169.254.169.254`), the storage client looking for default
+  credentials. Free, and about the same count before and after.
+- Gemini, from the opening-title writer (`nova.compose.opening_title`): 8 attempts in the
+  prod-profile files (the KRI-945 claims and global-text journeys) and 11 in the verify-kria set
+  (the same plus `test_plan_snapshot_postgres.py`). The same tests try it on #2803's head, so no
+  switch recorded here causes it; it is filed as KRI-1882. The tests pass because the call fails.
+- No scorecard made any outside connection.
+
+Scorecard differences, before vs after (grades and exit codes are the same):
+- `score_29_ekim` check 3 (failing on both): the one-word title op now carries a per-word
+  `weight`, so its shortest piece is 0.043 s instead of 0.081 s (floor 0.25 s).
+- `score_route.py --fixture narrated`: 166 route-code calls instead of 170.
+- The rest differ only in random ids, database names and line numbers.
+
 ## Left as they are
 
-- `KRIA_APPROVAL_READINESS_ENABLED` also reads true in this comparison; PR #2803 records it, so
-  it is not repeated here. After either merges, the other has a one-line conflict in the
-  `sources` block.
+- Tests that set `KRIA_APPROVAL_READINESS_ENABLED` on by hand after `apply_prod_profile` (26
+  places in 16 files) now repeat the profile. They still pass and some may be deliberate, so
+  they are not removed here.
 - `EDIT_PROPOSAL_SEMANTIC_ENABLED` has the "true" digest but stays `false`: 2026-11-14 job data
   shows the route never runs it. `refresh --fly-digests` reports it every time.
 - The KRI-945 journeys run with `INFORMATIVE_TEXT_DESIGNS_ENABLED` held off until someone
