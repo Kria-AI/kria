@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.0.0] - 2026-12-19
+
+### Added
+- feat(cutaways): place a generated clip over spoken words (KRI-1817) (#2795) <!-- release-pr: 2795 -->
+
 ## [0.91.246.0] - 2026-12-19
 
 ### Changed
