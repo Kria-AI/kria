@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import re
+import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -93,6 +94,14 @@ class ClipTimingMissing(ResearchUnavailable):
             f"Clip {number} has no usable length, so its place in the video is unknown"
         )
         self.reply = say(en=_CLIP_TIMING_MISSING, tr=_CLIP_TIMING_MISSING_TR, number=number)
+
+
+class ReviewRejected(ResearchUnavailable):
+    """The claim reviewer did not approve the written text; ``str()`` is its English reason."""
+
+
+class UnsourcedNumber(ResearchUnavailable):
+    """A written line states a number its cited facts do not (`ungrounded_numbers`)."""
 
 
 class NoUsableSources(ResearchUnavailable):
@@ -307,7 +316,7 @@ class GroundedResearchAgent(Agent[ResearchRequest, ResearchEvidence]):
             if _cited_nothing(raw_text):
                 # `research_facts` reads this cause to tell "the topic has no source" from a
                 # malformed answer, which stays the plain SchemaError below.
-                unavailable = ResearchUnavailable(
+                unavailable = NoUsableSources(
                     "Search returned no usable source-backed facts. The edit is unchanged."
                 )
                 unavailable.__cause__ = exc
@@ -404,6 +413,9 @@ class DesignedCopyOutput(BaseModel):
 
 # A rejected writer answer is corrected once, with the reason, before research gives up.
 _CORRECTION_ROUNDS = 1
+# A correction is a writer call (60 s at most) and a review: started with less of the shared
+# deadline left, it dies mid-call and the whole search starts over (prod b165db1a, 05:26:16).
+_CORRECTION_MIN_S = 70.0
 
 # "Torokko Saga İstasyonu: 7.3 km ..." is the encyclopedia template the designs replace, and
 # so are "25 dakika: …", "Saat 10:30 treni: …" and a heading "Güzergah:". A clock time
@@ -680,8 +692,10 @@ _EVENT_GUIDANCE = (
     "final score when sourced, who scored and what made the result matter. Prefer these "
     "to attendance, a coach's name or league standings. Match the specific event. "
     "Use short club names, everyday verbs and a fan's voice. Skip formal match-report "
-    "phrases. Keep the competition and every qualifier that makes a record true. "
-    "A first away win in a competition is not a first away win in all games. "
+    "phrases. When the facts name the competition, name the competition once, in the hook "
+    "or the first line. A record or milestone keeps every qualifier that makes it true "
+    "(competition, stage, away): a first away win in a competition is not a first away win "
+    "in all games. "
     "Give scores in team order, or say we won with the winning number first. "
     + _EARLY_FOOTAGE_SETTING
     + "Save the decisive play and "
@@ -694,7 +708,9 @@ _EVENT_GUIDANCE = (
     "voice of a supporter telling a friend. Use short names from the facts, drop club "
     "suffixes and official titles. Lead with what was unusual about this night. "
     "Spend at most one line after the hook on setup. Give the play room: how the "
-    "chance came, who finished it, the score, then the strongest verified consequence. "
+    "chance came, who finished it, then the strongest verified consequence. A running score "
+    "(1-0, 2-1) is a number like any other: write one only when a cited fact states it, "
+    "otherwise say who opened the scoring, equalised or restored the lead. "
     "A precise milestone beats a vague claim of progress. Skip calendar dates, generic "
     "standings and administrative trivia. Never guess which team the creator supports. "
 )
@@ -946,12 +962,17 @@ class ResearchReviewAgent(Agent[ResearchReviewInput, ResearchReviewOutput]):
             (
                 "Reject copy in a language other than the requested one or, by default, the "
                 "language of the request. For a match recap check that the teams and sourced "
-                "result are clear and in the right order. Reject a record that drops a "
-                "qualifier like the competition, stage or away status. A score following "
+                "result are clear and in the right order. A record, first or milestone (a "
+                "100th goal, a first away win) must keep the qualifiers that make it true, "
+                "like the competition, stage or away status: reject one that drops them. A "
+                "recap of the match itself (teams, scorers, result) is not a record and needs "
+                "no competition or stage on every line. A score following "
                 "a winning team's name must not suggest it lost. Reject wrong events, unsupported "
                 "reactions, camera commentary, generic advice "
                 "and claims that a crowd shot shows a particular play. Allow a sourced event "
                 "recap over spectators at that event as context, without implying exact sync. "
+                "Each visual_quote is checked by the server against what its window shows: "
+                "never reject for one. "
                 if input.designed is not None or input.context.snapshot.get("event_context")
                 else ""
             )
@@ -2036,7 +2057,7 @@ def validate_research_layers(
             cited = "\n".join(facts[key].text for key in layer.evidence_ids)
             unstated = sorted(set(_NUMBER.findall(layer.text)) - set(_NUMBER.findall(cited)))
             if unstated:
-                raise ResearchUnavailable(
+                raise UnsourcedNumber(
                     f"{label} states numbers its facts do not: {', '.join(unstated)}"
                 )
         else:
@@ -2293,9 +2314,13 @@ def write_research_layers(
                 ctx=research_ctx,
             )
             if not review.approved:
-                raise ResearchUnavailable("Research needs correction: " + review.reason)
+                raise ReviewRejected("Research needs correction: " + review.reason)
         except ResearchUnavailable as exc:
-            if attempt >= _CORRECTION_ROUNDS or not settings.research_correction_round_enabled:
+            if (
+                attempt >= _CORRECTION_ROUNDS
+                or not settings.research_correction_round_enabled
+                or not _time_for_correction(research_ctx)
+            ):
                 raise
             correction = str(exc)[:500]
             continue
@@ -2311,7 +2336,7 @@ def _check_designed_copy(label: str, text: str, cited: list[ResearchFact]) -> No
         )
     missing = ungrounded_numbers(text, cited)
     if missing:
-        raise ResearchUnavailable(
+        raise UnsourcedNumber(
             f"{label} states numbers its cited facts do not: {', '.join(missing)}"
         )
 
@@ -2723,12 +2748,12 @@ def run_researched_revision(
                 uncovered = [key for key in uncovered if key not in part_windows]
                 review = ResearchReviewAgent(default_client()).run(review_input, ctx=research_ctx)
             if not review.approved:
-                raise ResearchUnavailable("Research needs correction: " + review.reason)
+                raise ReviewRejected("Research needs correction: " + review.reason)
         except ResearchUnavailable as exc:
             # The writer answered, but its answer was rejected (overlap, timing, evidence, the
             # reviewer): tell it why and ask once more before giving up (live Assos runs,
             # 2026-11-01, ended on the first miss).
-            if final:
+            if final or not _time_for_correction(research_ctx):
                 raise
             correction = str(exc)[:500]
             continue
@@ -2760,6 +2785,11 @@ def run_researched_revision(
             {"request": "research", "reason": reason} for reason in result.unmet_requests
         ],
     )
+
+
+def _time_for_correction(ctx: RunContext | None) -> bool:
+    deadline = getattr(ctx, "deadline_monotonic", None)
+    return deadline is None or deadline - time.monotonic() >= _CORRECTION_MIN_S
 
 
 def _captions_kept(written: Any, keep: Any) -> Any:

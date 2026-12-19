@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.3.0] - 2026-12-19
+
+### Fixed
+- fix(kria): researched text never strands the creator, and says why it failed (KRI-1876) (#2799) <!-- release-pr: 2799 -->
+
+## [0.92.2.0] - 2026-12-19
+
+### Fixed
+- fix(kria): do not ask which photos go on top when the photos are the cuts (KRI-1868) (#2796) <!-- release-pr: 2796 -->
+
+## [0.92.1.0] - 2026-12-19
+
+### Changed
+- fix(kria): undated photos play beside their filming neighbours, not spread (KRI-1871) (#2800) <!-- release-pr: 2800 -->
+
 ## [0.92.0.0] - 2026-12-19
 
 ### Added
