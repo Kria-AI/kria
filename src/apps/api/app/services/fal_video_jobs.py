@@ -755,8 +755,8 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
             or _admission(operation).get("started_at") != claim
         ):
             return False
-        prompt = operation.request_metadata["payload"]["prompt"]
-        add_scene_visual(db, operation, video, metadata, prompt=prompt, title="", cutaway=True)
+        quote = (operation.request_metadata.get("cutaway") or {}).get("quote", "")
+        add_scene_visual(db, operation, video, metadata, prompt="", title=quote, cutaway=True)
         operation.original_path = original_path
         operation.pending_content = None
         transition(operation, "ready")

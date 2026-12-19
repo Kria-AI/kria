@@ -97,7 +97,7 @@ from __future__ import annotations
 import math
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -163,6 +163,8 @@ class SceneTake:
     look: Any = None
     # KRI-1773: the edit's `scene_placement.Clock` after the first video (not on a Montage).
     clock: Any = None
+    # The edit these were read from, after the first video (not on a Montage).
+    edit: dict[str, Any] | None = field(default=None, repr=False)
 
 
 def _in_flight(db, item_id: uuid.UUID) -> int:  # noqa: ANN001
@@ -298,6 +300,7 @@ def load_take(
         host=ed.host,
         look=edit_look(edit, (base.prior_payload or {}).get("caption_meta")),
         clock=on_speech,
+        edit=edit,
     )
 
 

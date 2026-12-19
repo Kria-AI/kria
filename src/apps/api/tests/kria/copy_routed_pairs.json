@@ -4398,18 +4398,23 @@
   ],
   [
    "app/routes/cutaways.py",
-   "This clip is gone.",
-   "Bu klip artık yok."
+   "Kria cannot make clips right now. Try again later.",
+   "Kria şu anda klip hazırlayamıyor. Daha sonra yeniden dene."
   ],
   [
    "app/routes/cutaways.py",
-   "Make the video first, then add a clip.",
-   "Önce videoyu yap, sonra klip ekle."
+   "This clip is gone. Pick the words again.",
+   "Bu klip artık yok. Sözleri yeniden seç."
   ],
   [
    "app/routes/cutaways.py",
-   "The video does not say these words.",
-   "Videoda bu sözler geçmiyor."
+   "A clip covers words you say. Make a video with your voice first.",
+   "Klip, söylediğin sözlerin üstüne gelir. Önce sesinin olduğu bir video yap."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The video does not say these words. Pick words it says.",
+   "Videoda bu sözler geçmiyor. Videoda geçen sözleri seç."
   ],
   [
    "app/routes/cutaways.py",
@@ -4418,13 +4423,23 @@
   ],
   [
    "app/routes/cutaways.py",
+   "These words are too close to the end. Pick earlier words.",
+   "Bu sözler sona çok yakın. Daha önce geçen sözleri seç."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This clip is too short on the video. Make it longer, then try again.",
+   "Bu klip videoda çok kısa kalıyor. Onu uzatıp yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
    "The edit has changed. Check the words and try again.",
    "Video değişti. Sözleri kontrol edip yeniden dene."
   ],
   [
    "app/routes/cutaways.py",
-   "A clip for these words is already being made.",
-   "Bu sözler için zaten bir klip hazırlanıyor."
+   "A clip is already being made here. Try again when it is ready.",
+   "Burada zaten bir klip hazırlanıyor. Hazır olunca yeniden dene."
   ],
   [
    "app/routes/cutaways.py",
@@ -4433,13 +4448,13 @@
   ],
   [
    "app/routes/cutaways.py",
-   "This take cannot be used.",
-   "Bu çekim kullanılamıyor."
+   "This version cannot be used. Pick or make another one.",
+   "Bu sürüm kullanılamıyor. Başka bir sürüm seç ya da yenisini yap."
   ],
   [
    "app/routes/cutaways.py",
-   "The clip has changed since then.",
-   "Klip o zamandan beri değişti."
+   "The clip has changed since then. Open it again, then undo.",
+   "Klip o zamandan beri değişti. Yeniden açıp geri al."
   ],
   [
    "app/routes/cutaways.py",
@@ -4448,8 +4463,8 @@
   ],
   [
    "app/routes/cutaways.py",
-   "The clip does not fit in this edit.",
-   "Klip bu videoya yerleşmiyor."
+   "The clip does not fit here. Check the cards around it, then try again.",
+   "Klip buraya sığmıyor. Çevresindeki kartlara bakıp yeniden dene."
   ],
   [
    "app/routes/cutaways.py",
@@ -4458,33 +4473,33 @@
   ],
   [
    "app/routes/cutaways.py",
-   "Kria cannot make clips right now. Try again later.",
-   "Kria şu anda klip hazırlayamıyor. Daha sonra yeniden dene."
-  ],
-  [
-   "app/routes/cutaways.py",
    "Allow generated media to make clips.",
    "Klip hazırlamak için oluşturulan medyaya izin ver."
   ],
   [
    "app/routes/cutaways.py",
-   "The clip could not be made. Try another take.",
-   "Klip hazırlanamadı. Yeni bir çekim dene."
+   "The clip could not be made. Try another version.",
+   "Klip hazırlanamadı. Başka bir sürüm dene."
   ],
   [
    "app/routes/cutaways.py",
-   "You removed this take from Visuals.",
-   "Bu çekimi Görseller'den sildin."
+   "You removed this version from Visuals. Pick or make another one.",
+   "Bu sürümü Görseller'den sildin. Başka bir sürüm seç ya da yenisini yap."
   ],
   [
    "app/routes/cutaways.py",
-   "This take is late. It may still arrive, or you can try another.",
-   "Bu çekim gecikti. Yine de gelebilir ya da yenisini deneyebilirsin."
+   "This version is late. It may still arrive, or you can make another one.",
+   "Bu sürüm gecikti. Yine de gelebilir. İstersen yenisini yap."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This version did not go through. Make another one.",
+   "Bu sürüm hazırlanamadı. Yenisini yap."
   ],
   [
    "app/kria/scene_change.py",
-   "This is a generated clip. Try another take instead.",
-   "Bu, oluşturulmuş bir klip. Bunun yerine yeni bir çekim dene."
+   "This is a generated clip. Make another version of it instead.",
+   "Bu, oluşturulmuş bir klip. Bunun yerine klibin yeni bir sürümünü yap."
   ],
   [
    "app/services/scene_placement.py",

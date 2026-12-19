@@ -6,7 +6,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Literal, TypeVar
+from typing import Annotated, Any, Literal, TypeVar
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.auth import CurrentUser, KriaClientProtocol, NativeClient
-from app.config import settings
 from app.database import sync_session
 from app.kria.reply_language import reply_language_for, say, thread_reply_language
 from app.models import CreationThread
@@ -23,7 +22,6 @@ from app.routes.generated_media import _native
 from app.services import cutaways
 from app.services.cutaways import CutawayRefused
 from app.services.generated_media_consent import CONSENT_REQUIRED_CODE
-from app.services.generated_scenes import generated_scenes_available
 
 router = APIRouter()
 _T = TypeVar("_T")
@@ -33,14 +31,20 @@ class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+SaidAt = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
 class QuoteBody(_Body):
     quote: str | None = Field(default=None, min_length=1, max_length=300)
+    said_at_s: SaidAt | None = None
     cutaway_id: uuid.UUID | None = None
 
     @model_validator(mode="after")
     def _one(self) -> QuoteBody:
         if (self.quote is None) == (self.cutaway_id is None):
             raise ValueError("Send the words or the cutaway")
+        if self.said_at_s is not None and self.quote is None:
+            raise ValueError("A cutaway has its place already")
         return self
 
 
@@ -50,11 +54,13 @@ class TakeBody(_Body):
 
 class MakeBody(TakeBody):
     quote: str = Field(min_length=1, max_length=300)
+    said_at_s: SaidAt | None = None
 
 
 class QuoteOut(BaseModel):
     cutaway_id: uuid.UUID
     quote: str
+    said_at_s: float
     digest: str
     start_s: float
     length_s: float
@@ -90,41 +96,61 @@ class CutawaysOut(BaseModel):
 
 def _message(code: str) -> str:
     return {
-        "not_found": lambda: say(en="This clip is gone.", tr="Bu klip artık yok."),
+        "unavailable": lambda: say(
+            en="Kria cannot make clips right now. Try again later.",
+            tr="Kria şu anda klip hazırlayamıyor. Daha sonra yeniden dene.",
+        ),
+        "not_found": lambda: say(
+            en="This clip is gone. Pick the words again.",
+            tr="Bu klip artık yok. Sözleri yeniden seç.",
+        ),
         "not_editable": lambda: say(
-            en="Make the video first, then add a clip.", tr="Önce videoyu yap, sonra klip ekle."
+            en="A clip covers words you say. Make a video with your voice first.",
+            tr="Klip, söylediğin sözlerin üstüne gelir. Önce sesinin olduğu bir video yap.",
         ),
         "quote_not_found": lambda: say(
-            en="The video does not say these words.", tr="Videoda bu sözler geçmiyor."
+            en="The video does not say these words. Pick words it says.",
+            tr="Videoda bu sözler geçmiyor. Videoda geçen sözleri seç.",
         ),
         "no_room": lambda: say(
             en="Another card is too close. Move it, then try again.",
             tr="Başka bir kart çok yakın. Onu taşıyıp yeniden dene.",
+        ),
+        "video_ends": lambda: say(
+            en="These words are too close to the end. Pick earlier words.",
+            tr="Bu sözler sona çok yakın. Daha önce geçen sözleri seç.",
+        ),
+        "card_too_short": lambda: say(
+            en="This clip is too short on the video. Make it longer, then try again.",
+            tr="Bu klip videoda çok kısa kalıyor. Onu uzatıp yeniden dene.",
         ),
         "quote_changed": lambda: say(
             en="The edit has changed. Check the words and try again.",
             tr="Video değişti. Sözleri kontrol edip yeniden dene.",
         ),
         "take_in_progress": lambda: say(
-            en="A clip for these words is already being made.",
-            tr="Bu sözler için zaten bir klip hazırlanıyor.",
+            en="A clip is already being made here. Try again when it is ready.",
+            tr="Burada zaten bir klip hazırlanıyor. Hazır olunca yeniden dene.",
         ),
         "visuals_full": lambda: say(
             en="Your Visuals are full. Remove one, then try again.",
             tr="Görsellerin dolu. Birini silip yeniden dene.",
         ),
         "take_unavailable": lambda: say(
-            en="This take cannot be used.", tr="Bu çekim kullanılamıyor."
+            en="This version cannot be used. Pick or make another one.",
+            tr="Bu sürüm kullanılamıyor. Başka bir sürüm seç ya da yenisini yap.",
         ),
         "change_not_current": lambda: say(
-            en="The clip has changed since then.", tr="Klip o zamandan beri değişti."
+            en="The clip has changed since then. Open it again, then undo.",
+            tr="Klip o zamandan beri değişti. Yeniden açıp geri al.",
         ),
         "busy": lambda: say(
             en="Kria is working on this edit. Try again in a moment.",
             tr="Kria bu video üzerinde çalışıyor. Birazdan yeniden dene.",
         ),
         "placement_refused": lambda: say(
-            en="The clip does not fit in this edit.", tr="Klip bu videoya yerleşmiyor."
+            en="The clip does not fit here. Check the cards around it, then try again.",
+            tr="Klip buraya sığmıyor. Çevresindeki kartlara bakıp yeniden dene.",
         ),
         "storage_failed": lambda: say(
             en="The clip is made but could not be saved. Try again.",
@@ -139,15 +165,20 @@ def _message(code: str) -> str:
             tr="Klip hazırlamak için oluşturulan medyaya izin ver.",
         ),
         "clip_failed": lambda: say(
-            en="The clip could not be made. Try another take.",
-            tr="Klip hazırlanamadı. Yeni bir çekim dene.",
+            en="The clip could not be made. Try another version.",
+            tr="Klip hazırlanamadı. Başka bir sürüm dene.",
         ),
         "take_removed": lambda: say(
-            en="You removed this take from Visuals.", tr="Bu çekimi Görseller'den sildin."
+            en="You removed this version from Visuals. Pick or make another one.",
+            tr="Bu sürümü Görseller'den sildin. Başka bir sürüm seç ya da yenisini yap.",
         ),
         "outcome_unknown": lambda: say(
-            en="This take is late. It may still arrive, or you can try another.",
-            tr="Bu çekim gecikti. Yine de gelebilir ya da yenisini deneyebilirsin.",
+            en="This version is late. It may still arrive, or you can make another one.",
+            tr="Bu sürüm gecikti. Yine de gelebilir. İstersen yenisini yap.",
+        ),
+        "clip_lost": lambda: say(
+            en="This version did not go through. Make another one.",
+            tr="Bu sürüm hazırlanamadı. Yenisini yap.",
         ),
     }[code]()
 
@@ -179,13 +210,13 @@ async def _run(
     action: Callable[[Session], _T],
 ) -> _T:
     _native(native_client, client_protocol)
-    if not (settings.generated_cutaways_for(user.id) and generated_scenes_available(user.id)):
-        raise HTTPException(404, "Generated clips are unavailable")
 
     def run() -> _T:
         with sync_session() as db:
             refused, consent = None, None
             try:
+                if not cutaways.available(user.id):
+                    raise CutawayRefused("unavailable")
                 answer = action(db)
             except CutawayRefused as exc:
                 refused = exc.code
@@ -203,7 +234,7 @@ async def _run(
                     detail = {**consent.detail, "message": _message(refused)}
                     raise HTTPException(consent.status_code, detail)
                 if refused is not None:
-                    status = 404 if refused == "not_found" else 409
+                    status = 404 if refused in ("not_found", "unavailable") else 409
                     raise HTTPException(status, {"code": refused, "message": _message(refused)})
                 if isinstance(answer, dict):
                     _told(answer)
@@ -245,7 +276,12 @@ async def quote_cutaway(
         native_client,
         client_protocol,
         lambda db: cutaways.quote_cutaway(
-            db, user.id, item_id, quote=body.quote, cutaway_id=body.cutaway_id
+            db,
+            user.id,
+            item_id,
+            quote=body.quote,
+            said_at_s=body.said_at_s,
+            cutaway_id=body.cutaway_id,
         ),
     )
     return QuoteOut.model_validate(offer, from_attributes=True)
@@ -265,7 +301,12 @@ async def make_cutaway(
         native_client,
         client_protocol,
         lambda db: cutaways.approve_take(
-            db, user.id, item_id, digest=body.digest, quote=body.quote
+            db,
+            user.id,
+            item_id,
+            digest=body.digest,
+            quote=body.quote,
+            said_at_s=body.said_at_s,
         ),
     )
 

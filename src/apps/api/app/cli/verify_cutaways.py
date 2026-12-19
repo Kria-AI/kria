@@ -884,8 +884,25 @@ def scene_regress(run: Run, _args: argparse.Namespace) -> None:
     clear_request_context()
 
 
+def _check_captions_and_voice(run: Run, before: Any, after: Any) -> None:
+    """A Save rounds caption times to the millisecond."""
+
+    def captions(recipe: Any) -> list[dict[str, Any]]:
+        return [
+            {**c.model_dump(), "start": round(c.start, 3), "end": round(c.end, 3)}
+            for c in recipe.text_layers
+        ]
+
+    same = bool(after.text_layers) and captions(after) == captions(before)
+    run.check("the captions are unchanged", same, len(after.text_layers))
+    others = [[t for t in r.tracks if t.id != "subtitled-fullscreen"] for r in (before, after)]
+    run.check("every other track is unchanged", others[0] == others[1])
+    run.check("her voice sounds as before", before.audio == after.audio)
+
+
 def talking_en(run: Run, _args: argparse.Namespace) -> None:
     with _cutaway_edit(run) as world:
+        before = world.saved_recipe()
         offer = world.quote()
         run.evidence["quote"] = offer
         card = world.tap(offer)
@@ -906,6 +923,7 @@ def talking_en(run: Run, _args: argparse.Namespace) -> None:
         recipe = world.saved_recipe()
         windows = world.full_screen(recipe)
         run.check("a Save plays it", [card["start_s"], card["end_s"]] in windows, windows)
+        _check_captions_and_voice(run, before, recipe)
         _finish(run, world, "English Talking edit, one second cut at 6.1 s")
 
 
@@ -918,16 +936,19 @@ def voiceover_tr(run: Run, _args: argparse.Namespace) -> None:
         before = world.saved_recipe()
         card = world.make(cutaway_chain.TURKISH_QUOTE)
         run.evidence["cutaway"] = card
+        said = _edit_state(world.edit)["words"]
+        quoted = cutaway_chain.TURKISH_QUOTE.split()
+        runs = [said[at : at + len(quoted)] for at in range(len(said))]
+        words = next(r for r in runs if [w.strip(".") for w, _, _ in r] == quoted)
+        run.evidence["quoted_words"] = words
+        start, end = words[0][1], words[-1][2]
+        wanted = [start, round(start + min(max(end - start, 2.0), 3.0), 3)]
+        window = [card["start_s"], card["end_s"]]
+        run.check("the card covers the quoted words, up to 3 s", window == wanted, window)
         after = world.saved_recipe()
         windows = world.full_screen(after)
         run.check("a Save plays it", [card["start_s"], card["end_s"]] in windows, windows)
-        run.check(
-            "the captions are unchanged",
-            bool(after.text_layers) and after.text_layers == before.text_layers,
-            len(after.text_layers),
-        )
-        voice = [[t for t in r.tracks if t.id != "subtitled-fullscreen"] for r in (before, after)]
-        run.check("every other track is unchanged", voice[0] == voice[1])
+        _check_captions_and_voice(run, before, after)
         refusal = world.call("/quote", {"quote": "böyle bir söz yok"}).json()["detail"]
         run.check("a refusal is in Turkish", "geçmiyor" in refusal["message"], refusal)
         _finish(run, world, "Turkish Voiceover edit")
@@ -1008,12 +1029,17 @@ def needs_review(run: Run, _args: argparse.Namespace) -> None:
 
 def no_room(run: Run, _args: argparse.Namespace) -> None:
     with _cutaway_edit(run) as world:
-        before = _edit_state(world.edit)
+        before, plays = _edit_state(world.edit), world.saved_recipe()
         answer = world.call("/quote", {"quote": "See you next week"})
         run.evidence["refusal"] = answer.json()["detail"]
-        run.check("it is refused", answer.status_code == 409, run.evidence["refusal"])
+        refusal = run.evidence["refusal"]
+        run.check("it is refused", (answer.status_code, refusal["code"]) == (409, "no_room"))
+        told = "Another card is too close. Move it, then try again."
+        run.check("the sentence says what to do", refusal["message"] == told, refusal["message"])
         run.check("the edit is unchanged", _edit_state(world.edit) == before)
-        run.check("the edit still plays", [17.0, 18.5] in world.full_screen(world.saved_recipe()))
+        after = world.saved_recipe()
+        windows = world.full_screen(after)
+        run.check("the edit still plays as before", after == plays and [17.0, 18.5] in windows)
         run.check("fal was never contacted", not world.fake.requests)
         _finish(run, world, '"See you next week" is under a full-screen card')
 

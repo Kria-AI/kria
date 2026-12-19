@@ -301,8 +301,8 @@ async def editable_card_record(db, thread, sets, card_id):
                 "not_a_scene",
                 say_in(
                     thread_reply_language(thread),
-                    en="This is a generated clip. Try another take instead.",
-                    tr="Bu, oluşturulmuş bir klip. Bunun yerine yeni bir çekim dene.",
+                    en="This is a generated clip. Make another version of it instead.",
+                    tr="Bu, oluşturulmuş bir klip. Bunun yerine klibin yeni bir sürümünü yap.",
                 ),
             )
         raise HTTPException(404, "Scene not found")

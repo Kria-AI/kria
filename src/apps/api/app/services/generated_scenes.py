@@ -532,8 +532,8 @@ def scene_analysis(
 ) -> dict[str, Any]:
     """The pool row's analysis. A scene never goes through pool analysis: what it shows is
     what its document says, so it is ready the moment it is stored. ``cutaway`` marks a video a
-    model made, which has no document."""
-    description = _one_line(title, 120) or _one_line(prompt, 120)
+    model made. It has no document, and its prompt is ours: it is named by its ``title`` only."""
+    description = _one_line(title, 120) or ("" if cutaway else _one_line(prompt, 120))
     return {
         "source": GENERATED_SCENE_SOURCE,
         **({"cutaway": True} if cutaway else {}),
@@ -548,7 +548,7 @@ def scene_analysis(
         "pix_fmt": video.pix_fmt,
         "subject": description,
         "description": description,
-        "generation_prompt": _one_line(prompt, 500),
+        **({} if cutaway else {"generation_prompt": _one_line(prompt, 500)}),
     }
 
 

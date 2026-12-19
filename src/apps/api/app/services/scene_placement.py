@@ -575,12 +575,14 @@ def replace(
     undo: bool = False,
     clip: bool = False,
     from_path: str | None = None,
+    trim_start_s: float | None = None,
     on_write: OnWrite | None = None,
 ) -> str | Literal["busy"]:
     """The card ``card_id`` shows ``to_asset_id`` instead of ``from_asset_id`` in its own window
     (KRI-1713). A card that already shows it is the replacement, so a repeated poll writes
     nothing; a card gone or showing anything else is refused (``scene_gone``). ``from_path`` names
-    the file instead, for a clip whose Visual may be deleted."""
+    the file instead, for a clip whose Visual may be deleted. ``trim_start_s`` is where in its
+    video the card starts, the beginning when not given."""
     from app.kria.runtime import _thread_say  # noqa: PLC0415
     from app.services import generated_overlay_pool  # noqa: PLC0415
     from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
@@ -610,6 +612,8 @@ def replace(
         db.rollback()
         return BUSY
     ops = [{"op": "replace_overlay_media", "overlay_index": index, "asset_id": str(to_asset_id)}]
+    if trim_start_s:
+        ops[0]["trim_start_s"] = trim_start_s
     if length_s is not None:
         start = float(base.projected["media_overlays"][index]["start_s"])
         ops.append(
