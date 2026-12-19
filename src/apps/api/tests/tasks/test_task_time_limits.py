@@ -276,3 +276,12 @@ def test_scene_render_ends_inside_its_claim_lease_and_after_the_renderer() -> No
     )
     assert renderer and lease
     assert int(renderer.group(1)) < soft < hard == int(lease.group(1)) < visibility_timeout
+
+
+def test_creator_incident_refresh_is_bounded_on_the_two_slot_light_machine() -> None:
+    """KRI-1809 FM9: the refresh shares `light` with Beat and chat turns; it must end."""
+    decorator = _extract_celery_task_decorator(
+        _read_source("app/tasks/creator_incidents.py"), "app.tasks.creator_incidents.refresh"
+    )
+    assert _extract_limit_kwarg(decorator, "soft_time_limit") == 240
+    assert _extract_limit_kwarg(decorator, "time_limit") == 300
