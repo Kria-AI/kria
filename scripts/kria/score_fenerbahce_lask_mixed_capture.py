@@ -29,11 +29,16 @@ Failure modes, written before the fix (each is a check below):
       of the part it looks like.
  FM5  card, approval pin and render disagree (19 items, every one listed and played).
  FM6  the story sentence, seated as an order row, still moves items away from filming order.
+      (It is still a ``creator_text`` entry, so that draft carries its order as the creator's:
+      the plan records ``attachment``, not the parts. The order is the same; see KRI-1872.)
  FM7  an explicit creator order or a drag after confirm no longer wins over the filming order.
  FM8  edge captures break the order: a timezone-naive time, a gap of exactly two hours, two items
-      filmed in the same second, everything dated, nothing dated, one item dated.
+      filmed in the same second, everything dated, nothing dated, one item dated, the first
+      upload undated.
  FM9  nothing records why an order was chosen (the card's basis, each undated item's placement).
  FM10 with ``STORY_PARTS_ORDER_ENABLED`` off anything changes.
+ FM11 under an explicit filming-order ask the card leaves the montage's own capture order (which
+      the render contract pins and which still spreads undated photos).
 
 Answer key (hand-written, never from the server's order): the iPhone numbers its files in the
 order it takes them, so the IMG-named items play IMG_7332, IMG_7333 ... IMG_7357; the dated
@@ -527,6 +532,48 @@ def run() -> dict:
             )
         )
 
+        # FM11: "in the order I filmed it" plays the montage's capture order; the card shows it.
+        filmed_row = {
+            "op": "order",
+            "intent_id": "order_capture_time_all",
+            "attribute": "everything",
+            "order_by": "capture_time",
+            "status": "resolved",
+            "assignments": [
+                {"media_id": row["media_id"], "evidence": "filming order", "confidence": 1.0}
+                for row in _rows(fixture)
+            ],
+        }
+        filmed_ask = {
+            "id": "r40",
+            "kind": "order",
+            "facts": {"key": "capture_time"},
+            "scope": "global",
+            "status": "open",
+            "literal": None,
+            "description": "Put everything in the order I filmed it",
+            "source_turn_id": "00000000-0000-4000-8000-00000000b165",
+        }
+        filmed = Case(
+            fixture,
+            strategy=_strategy(fixture, resolved_clip_intents=[filmed_row]),
+            brief=_brief(fixture, filmed_ask),
+        )
+        checks.append(
+            _check(
+                "capture_ask_card_is_render",
+                _joined(
+                    [
+                        _same("capture ask", filmed.card_ids, filmed.played()),
+                        None
+                        if filmed.card.get("ordering_basis") == "capture_time"
+                        and not filmed.card_field("placed")
+                        else f"card basis {filmed.card.get('ordering_basis')}",
+                    ]
+                ),
+            )
+        )
+
         # FM3: numbers that do not follow the dated items' times are never used.
         swapped = variant(fixture, {}, names={"7333": "7355", "7355": "7333"})
         untrusted = Case(swapped)
@@ -562,6 +609,7 @@ def run() -> dict:
         )
         none_dated = variant(fixture, dict.fromkeys(short.values()))
         one_dated = variant(fixture, {k: None for k in short.values() if k != "v7344"})
+        first_undated = variant(fixture, {"v7344": None})
         failures: list[str | None] = []
         for label, case_fixture, filmed in (
             ("naive", naive, True),
@@ -570,6 +618,7 @@ def run() -> dict:
             ("all dated", all_dated, True),
             ("none dated", none_dated, False),
             ("one dated", one_dated, False),
+            ("first upload undated", first_undated, True),
         ):
             case = Case(case_fixture, strategy=_strategy(fixture, resolved_clip_intents=None))
             failures.append(_same(label, case.card_ids, case.played()))

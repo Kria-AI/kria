@@ -26,6 +26,7 @@ CHECKS = (
     "story_sentence_moves_nothing",
     "why_is_recorded",
     "creator_order_wins",
+    "capture_ask_card_is_render",
     "untrusted_numbers_ignored",
     "edge_captures_agree",
     "switch_off_is_byte_identical",
