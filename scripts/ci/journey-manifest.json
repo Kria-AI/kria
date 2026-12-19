@@ -1267,10 +1267,11 @@
     {
       "id": "kri-1843-remake-after-chat-edits",
       "needs_native": false,
-      "api_tests": "tests/kria/test_kri1843_remake_after_chat_edits_postgres.py tests/kria/test_kri1843_recorded_refusals.py tests/kria/test_kri1843_title_after_skip.py",
+      "api_tests": "tests/kria/test_kri1843_remake_after_chat_edits_postgres.py tests/kria/test_kri1843_recorded_refusals.py tests/kria/test_kri1843_title_after_skip.py tests/kria/test_kri1843_readiness_refusals.py",
       "paths": [
         "src/apps/api/app/kria/recorded_refusals.py",
         "src/apps/api/tests/kria/test_kri1843_recorded_refusals.py",
+        "src/apps/api/tests/kria/test_kri1843_readiness_refusals.py",
         "src/apps/api/tests/kria/test_kri1843_title_after_skip.py",
         "src/apps/api/tests/kria/test_kri1843_remake_after_chat_edits_postgres.py"
       ]

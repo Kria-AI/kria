@@ -717,6 +717,10 @@
       "source": "default",
       "value": true
     },
+    "kria_pinned_refusals_write_enabled": {
+      "source": "default",
+      "value": false
+    },
     "kria_plan_authority_enabled": {
       "source": "default",
       "value": true
