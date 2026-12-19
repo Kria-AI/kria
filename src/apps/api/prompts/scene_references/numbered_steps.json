@@ -1,20 +1,381 @@
 {
-  "version": 1,
-  "duration_frames": 180,
-  "background": {"type": "gradient", "colors": ["#1B1B3A", "#3D1C5C"], "angle": 90},
-  "nodes": [
-    {
-      "id": "title", "type": "text", "text": "Film a hook in 3 steps", "size": 72, "width": 900,
-      "max_lines": 2, "x": 540, "y": 260,
-      "keyframes": {
-        "opacity": [{"frame": 0, "value": 0}, {"frame": 10, "value": 1, "easing": "ease-out-cubic"}],
-        "scale": [{"frame": 0, "value": 0.94}, {"frame": 14, "value": 1, "easing": "ease-out-cubic"}]
-      }
-    },
-    {
-      "id": "steps", "type": "list", "x": 540, "y": 720, "width": 920,
-      "items": ["Start mid-action", "Say the payoff first", "Cut every pause"],
-      "size": 64, "accent": "#FFD400", "start_frame": 14, "stagger_frames": 8
-    }
-  ]
+ "version": 1,
+ "duration_frames": 180,
+ "background": {
+  "type": "solid",
+  "color": "#F2EFE8"
+ },
+ "nodes": [
+  {
+   "id": "title",
+   "type": "text",
+   "text": "Film a hook in 3 steps",
+   "x": 540.0,
+   "y": 320,
+   "size": 140,
+   "font": "Big Shoulders Display",
+   "color": "#0B1F4B",
+   "width": 900,
+   "max_lines": 2,
+   "align": "left",
+   "line_height": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 0,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 8,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 0,
+      "value": 360,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 20,
+      "value": 320,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "r0",
+   "type": "line",
+   "x": 540.0,
+   "y": 520,
+   "points": [
+    [
+     -450.0,
+     0
+    ],
+    [
+     450.0,
+     0
+    ]
+   ],
+   "smooth": false,
+   "draw": 0,
+   "keyframes": {
+    "draw": [
+     {
+      "frame": 20,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 38,
+      "value": 1,
+      "easing": "ease-in-out-cubic"
+     }
+    ]
+   },
+   "color": "#101828",
+   "width": 3
+  },
+  {
+   "id": "m0",
+   "type": "rect",
+   "x": 97,
+   "y": 640,
+   "width": 14,
+   "height": 70,
+   "radius": 0,
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 30,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 38,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   },
+   "fill": "#C62828"
+  },
+  {
+   "id": "s0",
+   "type": "text",
+   "text": "Start mid-action",
+   "x": 570.0,
+   "y": 640,
+   "size": 56,
+   "font": "Host Grotesk",
+   "color": "#101828",
+   "width": 840,
+   "max_lines": 2,
+   "align": "left",
+   "line_height": 1.08,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 36,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 44,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 36,
+      "value": 660,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 56,
+      "value": 640,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "h0",
+   "type": "line",
+   "x": 540.0,
+   "y": 725,
+   "points": [
+    [
+     -450.0,
+     0
+    ],
+    [
+     450.0,
+     0
+    ]
+   ],
+   "smooth": false,
+   "draw": 0,
+   "keyframes": {
+    "draw": [
+     {
+      "frame": 44,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 62,
+      "value": 1,
+      "easing": "ease-in-out-cubic"
+     }
+    ]
+   },
+   "color": "#101828",
+   "width": 3
+  },
+  {
+   "id": "m1",
+   "type": "rect",
+   "x": 97,
+   "y": 810,
+   "width": 14,
+   "height": 70,
+   "radius": 0,
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 40,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 48,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   },
+   "fill": "#C62828"
+  },
+  {
+   "id": "s1",
+   "type": "text",
+   "text": "Say the payoff first",
+   "x": 570.0,
+   "y": 810,
+   "size": 56,
+   "font": "Host Grotesk",
+   "color": "#101828",
+   "width": 840,
+   "max_lines": 2,
+   "align": "left",
+   "line_height": 1.08,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 46,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 54,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 46,
+      "value": 830,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 66,
+      "value": 810,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "h1",
+   "type": "line",
+   "x": 540.0,
+   "y": 895,
+   "points": [
+    [
+     -450.0,
+     0
+    ],
+    [
+     450.0,
+     0
+    ]
+   ],
+   "smooth": false,
+   "draw": 0,
+   "keyframes": {
+    "draw": [
+     {
+      "frame": 54,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 72,
+      "value": 1,
+      "easing": "ease-in-out-cubic"
+     }
+    ]
+   },
+   "color": "#101828",
+   "width": 3
+  },
+  {
+   "id": "m2",
+   "type": "rect",
+   "x": 97,
+   "y": 980,
+   "width": 14,
+   "height": 70,
+   "radius": 0,
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 50,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 58,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   },
+   "fill": "#C62828"
+  },
+  {
+   "id": "s2",
+   "type": "text",
+   "text": "Cut every pause",
+   "x": 570.0,
+   "y": 980,
+   "size": 56,
+   "font": "Host Grotesk",
+   "color": "#101828",
+   "width": 840,
+   "max_lines": 2,
+   "align": "left",
+   "line_height": 1.08,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 56,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 64,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 56,
+      "value": 1000,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 76,
+      "value": 980,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "h2",
+   "type": "line",
+   "x": 540.0,
+   "y": 1065,
+   "points": [
+    [
+     -450.0,
+     0
+    ],
+    [
+     450.0,
+     0
+    ]
+   ],
+   "smooth": false,
+   "draw": 0,
+   "keyframes": {
+    "draw": [
+     {
+      "frame": 64,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 82,
+      "value": 1,
+      "easing": "ease-in-out-cubic"
+     }
+    ]
+   },
+   "color": "#101828",
+   "width": 3
+  }
+ ]
 }

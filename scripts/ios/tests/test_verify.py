@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -101,6 +102,12 @@ elif name == 'xcrun':
                 {'name': 'iPhone unavailable', 'isAvailable': False, 'udid': 'off', 'state': 'Shutdown'},
                 {'name': 'iPhone selected', 'isAvailable': True, 'udid': 'selected', 'state': state}]}
         print(json.dumps({'devices': devices}))
+    elif args[1] == 'spawn' and 'log' in args:
+        if mode == 'log_show_failure':
+            print('log: cannot open the simulator log store', file=sys.stderr)
+            sys.exit(31)
+        if mode == 'log_show_flood':
+            print('\n'.join(f'creation-action line {i}' for i in range(1000)))
     elif args[1] == 'bootstatus':
         if mode == 'boot_race' and '-b' in args:
             # simctl: SimError 405 "Unable to boot device in current state: Booted".
@@ -245,13 +252,45 @@ class VerifyShellTests(unittest.TestCase):
         self.assertEqual(
             call[call.index("-destination") + 1], "platform=iOS Simulator,id=selected"
         )
+        log_reads = [call for call in self.calls if self.is_creation_log_read(call)]
+        self.assertEqual(
+            len(log_reads),
+            1,
+            "the UI phase reads the app's creation-action log once, from the same simulator",
+        )
         self.assertFalse(
             any(
-                call[0] == "xcodegen" or call[:2] == ["xcrun", "simctl"]
+                call[0] == "xcodegen"
+                or (call[:2] == ["xcrun", "simctl"] and call not in log_reads)
                 for call in self.calls
             )
         )
         self.assertNotEqual(self.run_verify(suite="ui").returncode, 0)
+
+    CREATION_LOG_PREDICATE = (
+        'subsystem == "com.kria.app" AND category == "creation-action"'
+    )
+
+    def is_creation_log_read(self, call):
+        return (
+            call[:6] == ["xcrun", "simctl", "spawn", "selected", "log", "show"]
+            and call[6] == "--start"
+            and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", call[7])
+            and call[call.index("--predicate") + 1] == self.CREATION_LOG_PREDICATE
+        )
+
+    def test_creation_log_read_never_changes_the_ui_phase_result(self):
+        self.assertEqual(self.run_verify(suite="prepare-ui").returncode, 0)
+        failed = self.run_verify(suite="ui", mode="log_show_failure")
+        self.assertEqual(failed.returncode, 0, failed.stderr)
+        self.assertTrue(any(self.is_creation_log_read(call) for call in self.calls))
+        self.assertEqual(self.run_verify(suite="prepare-ui").returncode, 0)
+        flood = self.run_verify(suite="ui", mode="log_show_flood")
+        self.assertEqual(flood.returncode, 0, flood.stderr)
+        self.assertEqual(flood.stdout.count("creation-action line"), 300)
+        self.assertEqual(self.run_verify(suite="prepare-ui").returncode, 0)
+        red = self.run_verify(suite="ui", mode="test_failure")
+        self.assertNotEqual(red.returncode, 0)
 
     def test_focused_filters_are_exact_and_deduplicated(self):
         self.assertEqual(self.run_verify(suite="prepare-ui").returncode, 0)

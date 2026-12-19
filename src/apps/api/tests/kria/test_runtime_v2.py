@@ -1129,7 +1129,7 @@ def test_runtime_snapshot_uses_opaque_media_labels_only() -> None:
 
     snapshot = _snapshot(thread)
 
-    assert snapshot["media_labels"] == ["whisking.mov"]
+    assert snapshot["media_labels"] == ["whisking"]
     assert "secret/path" not in str(snapshot)
 
 

@@ -28,6 +28,7 @@ from app.routes import (
     admin_creator_memory,
     admin_creator_style,
     admin_edit_feedback,
+    admin_generated_media,
     admin_generative,
     admin_jobs,
     admin_kria,
@@ -49,6 +50,7 @@ from app.routes import (
     editor_sources,
     editorial_taste,
     generated_media,
+    generated_media_consent,
     generative_jobs,
     intro_styles,
     kria_runtime,
@@ -69,6 +71,7 @@ from app.routes import (
     scene_sets,
     slide_post_ai_requests,
     sound_effects,
+    support_output,
     template_jobs,
     templates,
     thought_summaries,
@@ -396,6 +399,7 @@ app.include_router(
     admin_request_following.report_router, prefix="/request-following-report", tags=["reports"]
 )
 app.include_router(admin_agents.router, prefix="/admin/agents", tags=["admin-agents"])
+app.include_router(support_output.router, prefix="/admin/jobs", tags=["admin-jobs"])
 app.include_router(admin_jobs.router, prefix="/admin/jobs", tags=["admin-jobs"])
 app.include_router(admin_kria.router, prefix="/admin/kria", tags=["admin-kria"])
 app.include_router(
@@ -409,6 +413,9 @@ app.include_router(
     admin_sound_effects.router, prefix="/admin/sound-effects", tags=["admin-sound-effects"]
 )
 app.include_router(admin_generative.router, prefix="/admin/generative", tags=["admin-generative"])
+app.include_router(
+    admin_generated_media.router, prefix="/admin/generated-media", tags=["admin-generated-media"]
+)
 app.include_router(
     admin_creator_memory.router,
     prefix="/admin/creator-memory",
@@ -462,6 +469,7 @@ app.include_router(device_render.router, prefix="/me", tags=["phone-rendering"])
 app.include_router(native_activity.router, prefix="/me", tags=["native-activity"])
 app.include_router(notification_installations.router, prefix="/me", tags=["native-notifications"])
 app.include_router(memory.router, prefix="/me", tags=["memory"])
+app.include_router(generated_media_consent.router, prefix="/me", tags=["generated-media"])
 app.include_router(memory.direction_router, tags=["direction-overrides"])
 app.include_router(presigned.router, prefix="/presigned-urls", tags=["presigned"])
 app.include_router(clips.router, prefix="/clips", tags=["clips"])

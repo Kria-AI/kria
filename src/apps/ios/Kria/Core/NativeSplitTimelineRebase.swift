@@ -73,6 +73,16 @@ enum NativeSplitTimelineRebase {
         remap(&next, speech: speech, point: point) { (point($0), point($1)) }
     }
 
+    /// The timeline gained `length` seconds at `time`. Points at or after `time` move later (an exact boundary is
+    /// right-biased); an interval that crosses it keeps its start and its end moves. The music bed is not a lane here, so
+    /// it keeps playing through. Same rule as `NativeEditorTimelineProjection.projectBaseInterval`.
+    static func insertTime(at time: Double, length: Double, into next: inout EditorDocument) {
+        guard length > 0, time >= 0 else { return }
+        func point(_ value: Double) -> Double { value < time ? value : value + length }
+        let speech = next.clips.contains { $0.id?.hasPrefix("native-phone-talking-source") == true }
+        remap(&next, speech: speech, point: point) { (point($0), point($1)) }
+    }
+
     private static func remap(_ next: inout EditorDocument, speech: Bool, point: (Double) -> Double,
                               interval: (Double, Double) -> (Double, Double)) {
         func owns(_ raw: [String: JSONValue]) -> Bool { !speech || NativeSpeechTimelineProjection.ownerID(raw) == nil }

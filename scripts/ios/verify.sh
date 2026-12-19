@@ -86,7 +86,8 @@ run_ui() {
     -maximum-test-execution-time-allowance 300
     -retry-tests-on-failure -test-iterations 3
   )
-  local xcodebuild_status=0
+  local xcodebuild_status=0 ui_started
+  ui_started="$(date '+%Y-%m-%d %H:%M:%S')"
   timed "UI execution ($label)" xcodebuild "${attempt[@]}" "${filters[@]}" \
     -resultBundlePath "$RESULT_DIR/ui.xcresult" test-without-building 2>&1 | tee "$RESULT_DIR/ui.log" \
     || xcodebuild_status=$?
@@ -113,6 +114,13 @@ run_ui() {
       rerun_status=1
     fi
   fi
+  # The app's own record of what Create this video and Stop did with each tap
+  # (KRI-1636). The simulator's log outlives the test run, so read it afterwards.
+  xcrun simctl spawn "$SIMULATOR_ID" log show --start "$ui_started" --style compact \
+    --predicate 'subsystem == "com.kria.app" AND category == "creation-action"' \
+    > "$RESULT_DIR/creation-action.log" 2>&1 || true
+  printf 'creation-action log (%s lines):\n' "$(wc -l < "$RESULT_DIR/creation-action.log" | tr -d ' ')"
+  head -n 300 "$RESULT_DIR/creation-action.log" || true
   # Always verify when a result bundle exists, even after a red xcodebuild, so
   # the coverage line and flaky report are produced on exactly the runs where
   # they matter. Without this, `set -e` would abort the function on the line

@@ -381,14 +381,14 @@ struct DesignYouChose: View {
                     }
                     .frame(width: stillWidth, height: DesignStripLayout.stillHeight(width: stillWidth, landscape: option.preview?.isLandscape == true))
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    Text(option.label).kriaType(.label).foregroundStyle(KriaColor.paper)
+                    Text(option.label).kriaType(.label).foregroundStyle(KriaColor.ink)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: stillWidth)
                         .padding(.bottom, 4)
                 }
                 .padding(8)
-                .background(KriaColor.ink, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityElement(children: .ignore)
@@ -440,6 +440,11 @@ private struct DesignPreviewTile: View {
                                 .padding(6)
                         }
                     }
+                    // The tile's label, value and selected trait already say what this shows. Left in the tile's
+                    // accessibility subtree, the finished preview replacing the placeholder makes SwiftUI swap the tile's
+                    // accessibility node for a new one, and hit tests keep finding the old node until the tile redraws:
+                    // Voice Control and XCUITest get no tap point (`isHittable` false) for up to seconds (KRI-1814).
+                    .accessibilityHidden(true)
                 Text(option.label).kriaType(.label, scale: labelScale).fontWeight(isSelected ? .semibold : .medium)
                     .foregroundStyle(KriaColor.ink)
                     .multilineTextAlignment(.leading)

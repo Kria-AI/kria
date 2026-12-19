@@ -1,32 +1,584 @@
 {
-  "version": 1,
-  "duration_frames": 180,
-  "background": {"type": "field", "pattern": "grid", "color": "#0E1A12", "ink": "#FFFFFF", "ink_opacity": 0.06, "speed": 0.5},
-  "nodes": [
-    {
-      "id": "title", "type": "text", "text": "Our 4-3-3", "size": 64, "width": 900, "max_lines": 1,
-      "x": 540, "y": 150,
-      "keyframes": {
-        "opacity": [{"frame": 0, "value": 0}, {"frame": 10, "value": 1, "easing": "ease-out-cubic"}],
-        "y": [{"frame": 0, "value": 172}, {"frame": 14, "value": 150, "easing": "ease-out-cubic"}]
-      }
-    },
-    {
-      "id": "pitch", "type": "pitch", "x": 540, "y": 670, "width": 620, "height": 940,
-      "formation": "4-3-3", "team_color": "#C62828", "start_frame": 4,
-      "players": [
-        {"number": 1, "name": "GK"},
-        {"number": 3, "name": "LB"}, {"number": 4, "name": "CB"}, {"number": 5, "name": "CB"}, {"number": 2, "name": "RB"},
-        {"number": 8, "name": "CM"}, {"number": 6, "name": "DM"}, {"number": 10, "name": "CM"},
-        {"number": 11, "name": "LW"}, {"number": 9, "name": "ST"}, {"number": 7, "name": "RW"}
-      ]
-    },
-    {
-      "id": "run", "type": "arrow", "x": 540, "y": 670, "color": "#FFD400", "width": 9, "head": 34, "smooth": true,
-      "points": [[-140, -236], [-110, -320], [-40, -380]],
-      "keyframes": {
-        "draw": [{"frame": 70, "value": 0}, {"frame": 104, "value": 1, "easing": "ease-in-out-cubic"}]
-      }
-    }
-  ]
+ "version": 1,
+ "duration_frames": 180,
+ "background": {
+  "type": "solid",
+  "color": "#0B1F4B"
+ },
+ "nodes": [
+  {
+   "id": "title",
+   "type": "text",
+   "text": "Our 4-3-3",
+   "x": 440.0,
+   "y": 235,
+   "size": 230,
+   "font": "Big Shoulders Display",
+   "color": "#FFFFFF",
+   "width": 700,
+   "max_lines": 1,
+   "align": "left",
+   "line_height": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 0,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 8,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 0,
+      "value": 265,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 20,
+      "value": 235,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "pitch",
+   "type": "rect",
+   "x": 540,
+   "y": 800,
+   "width": 900,
+   "height": 680,
+   "radius": 0,
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 6,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 14,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   },
+   "stroke": "#FFFFFF",
+   "stroke_width": 4
+  },
+  {
+   "id": "half",
+   "type": "line",
+   "x": 540,
+   "y": 800,
+   "points": [
+    [
+     -450,
+     0
+    ],
+    [
+     450,
+     0
+    ]
+   ],
+   "smooth": false,
+   "draw": 0,
+   "keyframes": {
+    "draw": [
+     {
+      "frame": 10,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 26,
+      "value": 1,
+      "easing": "ease-in-out-cubic"
+     }
+    ]
+   },
+   "color": "#FFFFFF",
+   "width": 4
+  },
+  {
+   "id": "cc",
+   "type": "circle",
+   "x": 540,
+   "y": 800,
+   "radius": 84,
+   "stroke": "#FFFFFF",
+   "stroke_width": 4,
+   "draw": 0,
+   "keyframes": {
+    "draw": [
+     {
+      "frame": 14,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 34,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "box",
+   "type": "rect",
+   "x": 540,
+   "y": 500,
+   "width": 420,
+   "height": 140,
+   "radius": 0,
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 20,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 28,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   },
+   "stroke": "#FFFFFF",
+   "stroke_width": 4
+  },
+  {
+   "id": "p0",
+   "type": "circle",
+   "x": 250,
+   "y": 580,
+   "radius": 30,
+   "fill": "#FFFFFF",
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 36,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 41,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "scale": [
+     {
+      "frame": 36,
+      "value": 0.4,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 48,
+      "value": 1,
+      "easing": "ease-out-back"
+     }
+    ]
+   }
+  },
+  {
+   "id": "p1",
+   "type": "circle",
+   "x": 540,
+   "y": 580,
+   "radius": 30,
+   "fill": "#FFFFFF",
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 39,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 44,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "scale": [
+     {
+      "frame": 39,
+      "value": 0.4,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 51,
+      "value": 1,
+      "easing": "ease-out-back"
+     }
+    ]
+   }
+  },
+  {
+   "id": "p2",
+   "type": "circle",
+   "x": 830,
+   "y": 580,
+   "radius": 30,
+   "fill": "#FFFFFF",
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 42,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 47,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "scale": [
+     {
+      "frame": 42,
+      "value": 0.4,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 54,
+      "value": 1,
+      "easing": "ease-out-back"
+     }
+    ]
+   }
+  },
+  {
+   "id": "p3",
+   "type": "circle",
+   "x": 300,
+   "y": 790,
+   "radius": 30,
+   "fill": "#FFFFFF",
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 45,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 50,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "scale": [
+     {
+      "frame": 45,
+      "value": 0.4,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 57,
+      "value": 1,
+      "easing": "ease-out-back"
+     }
+    ]
+   }
+  },
+  {
+   "id": "p4",
+   "type": "circle",
+   "x": 540,
+   "y": 790,
+   "radius": 30,
+   "fill": "#FFFFFF",
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 48,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 53,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "scale": [
+     {
+      "frame": 48,
+      "value": 0.4,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 60,
+      "value": 1,
+      "easing": "ease-out-back"
+     }
+    ]
+   }
+  },
+  {
+   "id": "p5",
+   "type": "circle",
+   "x": 780,
+   "y": 790,
+   "radius": 30,
+   "fill": "#FFFFFF",
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 51,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 56,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "scale": [
+     {
+      "frame": 51,
+      "value": 0.4,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 63,
+      "value": 1,
+      "easing": "ease-out-back"
+     }
+    ]
+   }
+  },
+  {
+   "id": "p6",
+   "type": "circle",
+   "x": 190,
+   "y": 990,
+   "radius": 30,
+   "fill": "#FFFFFF",
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 54,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 59,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "scale": [
+     {
+      "frame": 54,
+      "value": 0.4,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 66,
+      "value": 1,
+      "easing": "ease-out-back"
+     }
+    ]
+   }
+  },
+  {
+   "id": "p7",
+   "type": "circle",
+   "x": 400,
+   "y": 990,
+   "radius": 30,
+   "fill": "#FFFFFF",
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 57,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 62,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "scale": [
+     {
+      "frame": 57,
+      "value": 0.4,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 69,
+      "value": 1,
+      "easing": "ease-out-back"
+     }
+    ]
+   }
+  },
+  {
+   "id": "p8",
+   "type": "circle",
+   "x": 680,
+   "y": 990,
+   "radius": 30,
+   "fill": "#FFFFFF",
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 60,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 65,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "scale": [
+     {
+      "frame": 60,
+      "value": 0.4,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 72,
+      "value": 1,
+      "easing": "ease-out-back"
+     }
+    ]
+   }
+  },
+  {
+   "id": "p9",
+   "type": "circle",
+   "x": 890,
+   "y": 990,
+   "radius": 30,
+   "fill": "#FFFFFF",
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 63,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 68,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "scale": [
+     {
+      "frame": 63,
+      "value": 0.4,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 75,
+      "value": 1,
+      "easing": "ease-out-back"
+     }
+    ]
+   }
+  },
+  {
+   "id": "p10",
+   "type": "circle",
+   "x": 540,
+   "y": 1100,
+   "radius": 30,
+   "fill": "#FFFFFF",
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 66,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 71,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "scale": [
+     {
+      "frame": 66,
+      "value": 0.4,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 78,
+      "value": 1,
+      "easing": "ease-out-back"
+     }
+    ]
+   }
+  },
+  {
+   "id": "run",
+   "type": "arrow",
+   "x": 250,
+   "y": 560,
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     70,
+     -70
+    ],
+    [
+     180,
+     -100
+    ]
+   ],
+   "smooth": true,
+   "draw": 0,
+   "keyframes": {
+    "draw": [
+     {
+      "frame": 84,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 112,
+      "value": 1,
+      "easing": "ease-in-out-cubic"
+     }
+    ]
+   },
+   "color": "#FFD400",
+   "width": 10,
+   "head": 34
+  }
+ ]
 }

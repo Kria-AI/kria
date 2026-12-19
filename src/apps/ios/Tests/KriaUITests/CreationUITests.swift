@@ -646,7 +646,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertEqual(toggle.label, "Open projects", "Format-card swipes must not open the drawer")
         let closedMenuX = toggle.frame.minX
         let viewport = app.windows.firstMatch.frame
-        XCTAssertEqual(app.staticTexts["workspace-project-title"].frame.midX, viewport.midX, accuracy: 2)
+        XCTAssertFalse(app.staticTexts["workspace-project-title"].exists, "An untitled chat shows no title in the header")
         XCTAssertFalse(app.buttons["header-new-chat"].exists)
         toggle.tap()
         XCTAssertTrue(app.staticTexts["Recent chats"].waitForExistence(timeout: 2))
@@ -1388,7 +1388,7 @@ final class CreationUITests: XCTestCase {
         // Dismiss the keyboard before scrolling again: it shrinks the conversation's visible band enough
         // that the next guess can sit entirely underneath it, out of any swipe's reach. The header's tap
         // gesture only clears focus, so the draft (and its appended correction) survives.
-        app.staticTexts["workspace-project-title"].tap()
+        app.otherElements["workspace-header"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
         scrollIntoView(plain, in: app)
         plain.tap()
@@ -1588,6 +1588,34 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["You: Suggest an edit."].waitForExistence(timeout: 10))
     }
 
+    /// KRI-1840: a full iPhone is named with what to do about it and a Retry, never as a file that "couldn't be read".
+    func testAFullPhoneNamesTheStorageAndOffersRetry() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA"] = "1"
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "full"
+        app.launch()
+        createFreshChat(in: app)
+        app.chooseFormat("montage")
+
+        let banner = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "low on storage")).firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(banner.label.contains("This iPhone is low on storage"), banner.label)
+        XCTAssertTrue(banner.label.contains("Free up space, then try again."), banner.label)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "couldn’t be read")).firstMatch.exists)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Full iPhone notice with Retry"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        let retry = app.buttons["Retry"]
+        XCTAssertTrue(retry.exists)
+        retry.tap()
+
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 5), "the line goes once the file is being added again")
+    }
+
     func testIncomingResponseDoesNotPullReaderFromScrolledHistory() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat"]
@@ -1647,7 +1675,7 @@ final class CreationUITests: XCTestCase {
         // The reply is intentionally outside LazyVStack's visible region.
         // The persistent composer changes when the proposal projection arrives.
         let proposalArrived = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", "Tell Kria what you want…"),
+            predicate: NSPredicate(format: "value == %@", "Add instructions (optional)"),
             object: app.textFields["Message Kria"]
         )
         XCTAssertEqual(XCTWaiter.wait(for: [proposalArrived], timeout: 12), .completed)
@@ -2142,9 +2170,9 @@ final class CreationUITests: XCTestCase {
 
     // MARK: reply UX: answer chips + one receipt
 
-    private func launchReplyFixture(_ mode: String) -> XCUIApplication {
+    private func launchReplyFixture(_ mode: String, extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-chat"]
+        app.launchArguments = ["-ui-testing-chat"] + extraArguments
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v2"
         app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA"] = "1"
         app.launchEnvironment["KRIA_CHAT_REPLY_FIXTURE"] = mode
@@ -2196,7 +2224,7 @@ final class CreationUITests: XCTestCase {
         attachScreenshot(app, "reply-option-other-composer-focused")
 
         // A chip sends exactly its label, as plain text.
-        app.staticTexts["workspace-project-title"].tap()
+        app.otherElements["workspace-header"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
         scrollIntoView(second, in: app)
         second.tap()
@@ -2292,6 +2320,65 @@ final class CreationUITests: XCTestCase {
             )
         }
         attachScreenshot(app, "render-review-deduplicated")
+    }
+
+    /// A collapsed reply (`reply_lead` + `reply_details`): the lead and the Couldn't row are visible, the
+    /// Have-a-look asks, the Done row and the sourced lines sit behind "Details · N", collapsed until tapped.
+    func testCollapsedReplyShowsTheLeadAndKeepsTheRestBehindDetails() {
+        let app = launchReplyFixture("review-details")
+        XCTAssertTrue(app.staticTexts["Kria: I did 1 of your 4 asks."].waitForExistence(timeout: 20))
+        attachScreenshot(app, "collapsed-reply-collapsed")
+
+        let toggle = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-details-toggle-")).firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        scrollIntoView(toggle, in: app)
+        // 1 Done row + 2 look lines + 1 sourced line + 1 note line.
+        XCTAssertEqual(toggle.label, "Details · 5")
+        XCTAssertEqual(toggle.value as? String, "Collapsed")
+
+        func row(_ id: String) -> XCUIElement { app.descendants(matching: .any)["requirement-chip-\(id)"].firstMatch }
+        XCTAssertTrue(row("req-drone").waitForExistence(timeout: 10), "a Couldn't row never waits behind a tap")
+        XCTAssertTrue(app.descendants(matching: .any)["reply-detail-heads_up"].firstMatch.exists, "a heads-up is never behind a tap")
+        XCTAssertFalse(row("req-skyline").exists, "a Done row is behind Details")
+        XCTAssertFalse(row("req-hook").exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Must visit night out spot in London")).count, 0)
+        XCTAssertFalse(app.descendants(matching: .any)["reply-detail-sourced"].exists)
+
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "Expanded")
+        XCTAssertTrue(row("req-skyline").waitForExistence(timeout: 5))
+        for kind in ["look", "sourced", "note"] {
+            let section = app.descendants(matching: .any)["reply-detail-\(kind)"].firstMatch
+            // The transcript is lazy: a block below the fold is not built until it is scrolled near.
+            for _ in 0..<6 where !section.exists {
+                app.descendants(matching: .any)["Conversation history"].firstMatch.swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(section.waitForExistence(timeout: 5), "\(kind) block is inside Details")
+        }
+        // The unchecked receipt rows are the "look" block, never listed a second time, and a receipt the
+        // server folded into another row has no row of its own.
+        XCTAssertFalse(row("req-hook").exists)
+        XCTAssertFalse(row("req-hook-part").exists)
+        attachScreenshot(app, "collapsed-reply-expanded")
+
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "Collapsed")
+        XCTAssertFalse(row("req-skyline").exists)
+    }
+
+    /// At the largest accessibility text size the toggle keeps its label and 44 pt target, and the lead
+    /// and the Couldn't row still wrap instead of clipping.
+    func testCollapsedReplyAtAccessibilityTextSize() {
+        let app = launchReplyFixture("review-details", extraArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.staticTexts["Kria: I did 1 of your 4 asks."].waitForExistence(timeout: 20))
+        let toggle = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-details-toggle-")).firstMatch
+        for _ in 0..<6 where !toggle.exists { app.descendants(matching: .any)["Conversation history"].firstMatch.swipeUp(velocity: .slow) }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        scrollIntoView(toggle, in: app)
+        XCTAssertEqual(toggle.label, "Details · 5")
+        XCTAssertGreaterThanOrEqual(toggle.frame.height, 44)
+        XCTAssertLessThanOrEqual(toggle.frame.maxX, app.frame.maxX)
+        attachScreenshot(app, "collapsed-reply-accessibility-xxxl")
     }
 
     // MARK: one reply, two questions (KRI-802)
@@ -2414,6 +2501,61 @@ final class CreationUITests: XCTestCase {
         app.buttons["chat-send-message"].tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "typed[A midnight snack worth trying]")).firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["chat-answering-question"].exists)
+    }
+
+    /// KRI-1816: the story question is answered row by row. Failure modes: the rows are not drawn (the card falls back
+    /// to option blocks); the text above repeats the rows; Send goes out with nothing typed; the rows are lost on the
+    /// way (`choice_selection.rows`); an empty row is sent; the card stays open after the answer.
+    func testStoryQuestionSendsEachPartsWordsOnce() {
+        let app = launchChoiceQuestionFixture(capability: "story")
+        XCTAssertTrue(app.descendants(matching: .any)["choice-card"].waitForExistence(timeout: 15))
+        for key in ["p1", "p2", "p3"] {
+            XCTAssertTrue(app.descendants(matching: .any)["choice-row-\(key)"].exists, "row \(key) is a field")
+        }
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Part 1 · 7 photos")).count, 1,
+                       "the row line shows once, on the card")
+        XCTAssertFalse(app.buttons["choice-option-told"].exists, "no option blocks for a row card")
+        let send = app.buttons["choice-rows-send"]
+        XCTAssertTrue(send.exists)
+        XCTAssertFalse(send.isEnabled, "nothing typed yet")
+        attachScreenshot(app, "story-question-open")
+        typeIntoRow(app.descendants(matching: .any)["choice-row-p1"], "Christmas market with Deniz", in: app)
+        typeIntoRow(app.descendants(matching: .any)["choice-row-p3"], "The match", in: app)
+        attachScreenshot(app, "story-question-typed")
+        scrollIntoView(send, in: app)
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        let echo = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "choice[told] rows[p1=Christmas market with Deniz;p3=The match]")).firstMatch
+        XCTAssertTrue(echo.waitForExistence(timeout: 10), "the server received her words for the rows she filled")
+        let answered = app.descendants(matching: .any)["choice-card-answered"]
+        XCTAssertTrue(answered.waitForExistence(timeout: 5))
+        XCTAssertTrue(answered.label.contains("You answered"), "her words are her message, not a chosen option: \(answered.label)")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Part 1: Christmas market with Deniz")).firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["choice-row-p1"].exists)
+        attachScreenshot(app, "story-question-answered")
+    }
+
+    /// The conversation can still be moving under the keyboard when the tap lands, so the tap repeats until the row
+    /// has focus.
+    private func typeIntoRow(_ field: XCUIElement, _ text: String, in app: XCUIApplication) {
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        for _ in 0..<3 where !focused.evaluate(with: field) {
+            scrollIntoView(field, in: app)
+            field.tap()
+            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: focused, object: field)], timeout: 3)
+        }
+        XCTAssertTrue(focused.evaluate(with: field), "the row takes typing")
+        field.typeText(text)
+    }
+
+    func testStoryQuestionLetKriaDecideSendsTheRecommendedOption() {
+        let app = launchChoiceQuestionFixture(capability: "story")
+        let decide = app.buttons["answer-let-kria-decide"]
+        XCTAssertTrue(decide.waitForExistence(timeout: 15))
+        scrollIntoView(decide, in: app)
+        decide.tap()
+        let echo = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "choice[kria] rows[]")).firstMatch
+        XCTAssertTrue(echo.waitForExistence(timeout: 10))
     }
 
     func testCreativeCopyWithoutChoiceCapabilityKeepsTextOptions() {
@@ -3293,7 +3435,8 @@ final class CreationUITests: XCTestCase {
         reduceMotion: Bool, reduceTransparency: Bool = false, cancel: String? = nil, capability: Bool = true,
         device: Bool = false, followup: Bool = false, contractV2: Bool = false, review: Bool = false,
         syncFailure: Bool = false,
-        thoughts: String? = nil
+        thoughts: String? = nil,
+        environment: [String: String] = [:]
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat"]
@@ -3314,6 +3457,7 @@ final class CreationUITests: XCTestCase {
         if reduceMotion { app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1" }
         if reduceTransparency { app.launchEnvironment["UI_TEST_REDUCE_TRANSPARENCY"] = "1" }
         if let cancel { app.launchEnvironment["KRIA_CHAT_PLAN_BLOCKS_CANCEL"] = cancel }
+        app.launchEnvironment.merge(environment) { _, new in new }
         app.launch()
         createFreshChat(in: app)
         app.chooseFormat("montage")
@@ -3729,6 +3873,36 @@ final class CreationUITests: XCTestCase {
         attach(app, "review-undone")
     }
 
+    /// Append-only chat: the first video renders, then an update renders a second one. Every row the chat drew keeps
+    /// its place (`chat.rowMoved` counts any rebuild that moved a row or put a new one above it), and the update's
+    /// rows land at the bottom. The fake server stamps turns on approvals and renders as the real one does.
+    func testRenderingTwiceOnlyAddsRowsAtTheBottom() {
+        let app = launchLivePlanFeed(reduceMotion: true, review: true,
+                                     environment: ["KRIA_PERF_COUNTERS": "1", "KRIA_CHAT_TURN_STAMPS": "1"])
+        openReviewFromFeed(app)
+        updateCaptionsAndMusic(app, screenshots: false)
+        let done = element(app, "review-done")
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        done.tap()
+        XCTAssertTrue(eventually(timeout: 10) { !app.otherElements["review-section-title"].exists }, "the Review sheet closes")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        attach(app, "append-only-render-twice")
+        let counts = perfCounters(app)
+        XCTAssertNotNil(counts["timeline.build"], "the probe reads the chat's counters")
+        XCTAssertNil(counts["chat.rowMoved"], "no row moved or landed above one already drawn")
+    }
+
+    private func perfCounters(_ app: XCUIApplication) -> [String: Int] {
+        var result: [String: Int] = [:]
+        let probe = app.staticTexts["perf-counters"]
+        guard probe.waitForExistence(timeout: 5) else { XCTFail("the perf-counters probe is mounted"); return result }
+        for line in probe.label.split(separator: "\n") {
+            let parts = line.split(separator: "=", maxSplits: 1)
+            if parts.count == 2, let value = Int(parts[1]) { result[String(parts[0])] = value }
+        }
+        return result
+    }
+
     func testReviewPlanUndoAllPutsEverythingBack() {
         let app = launchLivePlanFeed(reduceMotion: true, review: true)
         openReviewFromFeed(app)
@@ -3836,7 +4010,7 @@ final class CreationUITests: XCTestCase {
         app.buttons["chat-send-message"].tap()
         assertSubmissionStatusVisible(in: app, composer: composer)
         attach(app, "Pending message keyboard open")
-        app.staticTexts["workspace-project-title"].tap()
+        app.otherElements["workspace-header"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(eventually(timeout: 5) { !app.keyboards.firstMatch.exists })
         assertSubmissionStatusVisible(in: app, composer: composer)
         let bubble = app.staticTexts["You: Keep this pending message visible"]
@@ -3979,7 +4153,7 @@ final class CreationUITests: XCTestCase {
     private func replaceSubmissionText(_ message: String, in composer: XCUIElement, app: XCUIApplication) {
         composer.tap()
         if let existing = composer.value as? String,
-           !["", "Tell Kria what you want…", "Add instructions (optional)"].contains(existing) {
+           !["", "Tell Kria what you want…", "Describe your video", "Add instructions (optional)", "Type your answer"].contains(existing) {
             composer.press(forDuration: 1.2)
             let selectAll = app.menuItems["Select All"]
             XCTAssertTrue(selectAll.waitForExistence(timeout: 5))
@@ -4028,7 +4202,7 @@ final class CreationUITests: XCTestCase {
             XCTAssertNotEqual(composer.value as? String, "Keep my first clip")
             assertSubmissionStatusVisible(in: app, composer: composer)
             attach(app, "Unconfirmed message keyboard open")
-            app.staticTexts["workspace-project-title"].tap()
+            app.otherElements["workspace-header"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             XCTAssertTrue(eventually(timeout: 5) { !app.keyboards.firstMatch.exists })
             assertSubmissionStatusVisible(in: app, composer: composer)
             attach(app, "Unconfirmed message keyboard closed")

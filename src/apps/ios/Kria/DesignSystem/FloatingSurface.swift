@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// A frosted, softly shadowed surface for chrome that floats above scrolling
-/// content (the chat header buttons and the composer), so the transcript can
-/// scroll and fade out underneath it instead of hitting an opaque bar.
+/// A frosted surface for chrome that floats above scrolling content (header
+/// circles, the Chat/Editor switch). The lift is light on purpose: the composer
+/// is the only control that carries the field shadow (`kriaFieldSurface`).
 ///
 /// Material-only on purpose: the editor island's iOS 26 glass path corrupts the
 /// accessibility frame of any ancestor that carries an identifier, and the
@@ -21,15 +21,41 @@ private struct KriaFloatingSurface<S: Shape>: ViewModifier {
                         shape.fill(.regularMaterial)
                     }
                 }
-                .shadow(color: KriaColor.ink.opacity(0.10), radius: 14, y: 5)
+                .shadow(color: KriaColor.ink.opacity(0.06), radius: 8, y: 4)
             }
-            .overlay(shape.stroke(KriaColor.line.opacity(0.55), lineWidth: 0.5))
+            .overlay(shape.stroke(KriaColor.ink.opacity(0.08), lineWidth: 0.5))
+    }
+}
+
+/// The composer's one shadow: a tight contact shadow, a soft lift, and a hairline.
+/// `emphasized` draws the Sky ring used while answering a question.
+private struct KriaFieldSurface<S: Shape>: ViewModifier {
+    let shape: S
+    var emphasized = false
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                shape.fill(KriaColor.paper)
+                    .shadow(color: KriaColor.ink.opacity(0.04), radius: 3, y: 3)
+                    .shadow(color: KriaColor.ink.opacity(0.05), radius: 20, y: 4)
+            }
+            .overlay {
+                shape.stroke(
+                    emphasized ? KriaColor.sky : KriaColor.ink.opacity(0.18),
+                    lineWidth: emphasized ? 1.5 : 0.5
+                )
+            }
     }
 }
 
 extension View {
     func kriaFloatingSurface<S: Shape>(_ shape: S) -> some View {
         modifier(KriaFloatingSurface(shape: shape))
+    }
+
+    func kriaFieldSurface<S: Shape>(_ shape: S, emphasized: Bool = false) -> some View {
+        modifier(KriaFieldSurface(shape: shape, emphasized: emphasized))
     }
 }
 
@@ -60,7 +86,8 @@ struct WorkspaceModeSwitch: View {
     private func segment(_ title: String, label labelText: String, isSelected: Bool, action: @escaping () -> Void, identifier: String?) -> some View {
         // 36pt segments in a 44pt capsule; the hit area extends back out to 44pt.
         let label = Text(labelText)
-            .font(KriaFont.body(13).weight(isSelected ? .semibold : .medium))
+            .kriaType(.label)
+            .fontWeight(isSelected ? .semibold : .medium)
             .frame(maxWidth: .infinity, minHeight: 36)
         if isSelected {
             label
@@ -90,12 +117,18 @@ struct WorkspaceTopRow<Leading: View, Trailing: View>: View {
     var body: some View {
         HStack(spacing: 8) {
             leading
-            Text(title)
-                .font(KriaFont.body(15).weight(.semibold))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
-                .accessibilityIdentifier(titleIdentifier ?? "workspace-title")
-                .accessibilityHidden(titleHidden)
+            if title.isEmpty {
+                // Untitled chats keep the slot so the circles stay at the edges, and show no title.
+                Color.clear.frame(height: 44).accessibilityHidden(true)
+            } else {
+                Text(title)
+                    .kriaType(.button)
+                    .foregroundStyle(KriaColor.ink)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier(titleIdentifier ?? "workspace-title")
+                    .accessibilityHidden(titleHidden)
+            }
             trailing
         }
         .padding(.horizontal, 16).frame(minHeight: 44)

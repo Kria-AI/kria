@@ -67,6 +67,22 @@ enum SteerNowPolicy {
         return hidden
     }
 
+    /// Where each message that waited joins the chat: the sequence of the event that ended its wait (its own turn
+    /// speaking, a Steer handing over to it, or a newer message waiting behind it, which the one queue slot allows only
+    /// once Kria picked this one up). It is drawn just above that event, below everything Kria said while it waited,
+    /// which is also where a relaunch draws it.
+    static func joinSequences(in events: [ThreadEvent]) -> [String: Int] {
+        var joins: [String: Int] = [:]
+        for queued in events where isQueuedMessage(queued) {
+            guard let turn = turnID(queued), let start = events.first(where: {
+                $0.sequence > queued.sequence && (same(turnID($0), turn) || same(turnID($0, "steered_to_turn_id"), turn)
+                    || isQueuedMessage($0))
+            }) else { continue }
+            joins[queued.id] = start.sequence
+        }
+        return joins
+    }
+
     /// What the trash / Edit does after a stale-revision answer and a refresh. Kria may have picked the message up in
     /// between (its own turn spoke, a Steer handed over to it, or a newer message now waits), or it may already be
     /// gone. Only a message that still waits is tried again, and the server re-checks that (`only_if_queued`).

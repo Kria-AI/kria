@@ -2711,40 +2711,57 @@ def _refuse_sfx_on_speech_writer(candidates: dict) -> None:
 
 
 def _speech_writer_photos(
-    job_id: str, candidates: Mapping[str, Any], *, brief: Any = None, load_brief: bool = False
+    job_id: str,
+    candidates: Mapping[str, Any],
+    *,
+    brief: Any = None,
+    load_brief: bool = False,
+    timed_cards_compiled: bool = False,
 ) -> list:
     """The photos of this edit a speech-driven phone writer must seat itself, or a refusal.
 
     The voiceover montage, the spoken-excerpt montage and voice-behind-footage cut around one
     voice. A photo there takes over picture time as a full-screen still and adds none
-    (`speech_photo_seats`), except one a timed card of the approved strategy already seats. When
-    the phone cannot draw that still (`phone_photo_cutaways_supported`) the photo would vanish from
-    the finished video, so refuse with the Visuals copy instead (the dispatch gate refuses the same
-    shape up front; this is the worker's backstop).
+    (`speech_photo_seats`), except one a timed card of the approved strategy already seats, on
+    the one writer that compiles them (``timed_cards_compiled``: the voiceover montage). What the
+    phone cannot seat (a video, or a photo where it cannot draw the still) would vanish from the
+    finished video, so refuse with the Visuals copy instead (`unseated_on_speech_route`, which
+    the dispatch gate asks too; this is the worker's backstop).
     """
+    from app.kria.turn_visuals import (  # noqa: PLC0415
+        SPEECH_ROUTE_SEAT_KINDS,
+        card_seated_visuals,
+        unseated_on_speech_route,
+    )
+    from app.services.phone_rollout import phone_photo_cutaways_supported  # noqa: PLC0415
+
     strategy = candidates.get("creator_strategy")
     strategy = strategy if isinstance(strategy, dict) else None
     if load_brief:
         _owner, _assignments, brief = _load_unified_montage_inputs(job_id)
-    seated = {
-        str(card.get("visual_id"))
-        for card in (strategy or {}).get("timed_cards") or []
-        if isinstance(card, dict)
-    }
-    unseated = [
+    seated = card_seated_visuals(strategy) if timed_cards_compiled else frozenset()
+    visuals = _load_unified_montage_visuals(job_id, strategy=strategy, brief=brief)
+    refused = unseated_on_speech_route(
+        ((visual.ref_id, visual.kind) for visual in visuals),
+        strategy=strategy,
+        seated=seated,
+        stills_drawable=phone_photo_cutaways_supported(),
+    )
+    if refused:
+        from app.pipeline.phone_guided_plan import PhotosHaveNoSeat  # noqa: PLC0415
+        from app.pipeline.speech_photo_seats import (  # noqa: PLC0415
+            NO_CAPABILITY,
+            NO_VIDEO_SEAT,
+        )
+
+        if any(kind not in SPEECH_ROUTE_SEAT_KINDS for _media_id, kind in refused):
+            raise PhotosHaveNoSeat(NO_VIDEO_SEAT, capability="visualVideos")
+        raise PhotosHaveNoSeat(NO_CAPABILITY, capability="stillImages")
+    return [
         visual
-        for visual in _load_unified_montage_visuals(job_id, strategy=strategy, brief=brief)
-        if visual.kind == "image" and visual.ref_id not in seated
+        for visual in visuals
+        if visual.kind in SPEECH_ROUTE_SEAT_KINDS and visual.ref_id not in seated
     ]
-    if unseated:
-        from app.pipeline.speech_photo_seats import NO_CAPABILITY  # noqa: PLC0415
-        from app.services.phone_rollout import phone_photo_cutaways_supported  # noqa: PLC0415
-
-        if not phone_photo_cutaways_supported():
-            from app.pipeline.phone_guided_plan import PhotosHaveNoSeat  # noqa: PLC0415
-
-            raise PhotosHaveNoSeat(NO_CAPABILITY, capability="stillImages")
-    return unseated
 
 
 def _seat_speech_writer_photos(
@@ -3029,7 +3046,9 @@ def _run_generative_job_impl(
                         # mix, trim-to-voice and the intro hook are not in the
                         # unified planner yet). See agents/DECISIONS.md "Two montage
                         # writers by design".
-                        _speech_writer_photos(job_id, candidates, load_brief=True)
+                        _speech_writer_photos(
+                            job_id, candidates, load_brief=True, timed_cards_compiled=True
+                        )
                         _shadow_route(
                             job_id,
                             phone_snapshot,
@@ -7090,7 +7109,9 @@ def _run_phone_voiceover_montage_job(
     # editor's rows) and the seated photos (the recipe carries those).
     lane_cards: tuple = tuple(timed_cards)
     _owner, _assignments, seat_brief = _load_unified_montage_inputs(job_id)
-    speech_photos = _speech_writer_photos(job_id, raw_creator_strategy, brief=seat_brief)
+    speech_photos = _speech_writer_photos(
+        job_id, raw_creator_strategy, brief=seat_brief, timed_cards_compiled=True
+    )
     if speech_photos:
         recipe, photo_seat_receipt, photo_cards, photo_bindings = _seat_speech_writer_photos(
             job_id,
@@ -7700,6 +7721,7 @@ def unified_visual(row: Any) -> Any:
     """
     from app.pipeline.unified_montage import UnifiedClip  # noqa: PLC0415
     from app.services.clip_facts import visual_capture_time  # noqa: PLC0415
+    from app.services.story_parts import visual_place  # noqa: PLC0415
 
     kind = "image" if row.kind == "image" else "video"
     if kind == "video" and not (row.duration_s and row.duration_s > 0):
@@ -7711,6 +7733,7 @@ def unified_visual(row: Any) -> Any:
         duration_s=float(row.duration_s or 0.0),
         analysis=dict(row.analysis or {}),
         capture_time=visual_capture_time(getattr(row, "capture", None)),
+        place=visual_place(getattr(row, "capture", None)),
         lane="asset",
         kind=kind,
         manifest_id=f"asset-{row.id}",
@@ -7769,6 +7792,8 @@ def _plan_phone_user_song_montage(
     plan_authority: bool = False,
     freeze_frames: bool = False,
     requirements: Sequence[Any] | None = None,
+    story_default: bool = False,
+    carried_order: Sequence[str] = (),
 ) -> Any:
     """Plan the creator-song montage, with the song's lyrics as captions when asked (KRI-569).
 
@@ -7794,6 +7819,8 @@ def _plan_phone_user_song_montage(
         output_orientation_reason=output_orientation_reason,
         freeze_frames=freeze_frames,
         requirements=requirements,
+        story_default=story_default,
+        carried_order=carried_order,
     )
     if not settings.song_captions_enabled:
         return plan
@@ -7963,6 +7990,8 @@ def _plan_phone_user_song_core(
     output_orientation_reason: str | None = None,
     freeze_frames: bool = False,
     requirements: Sequence[Any] | None = None,
+    story_default: bool = False,
+    carried_order: Sequence[str] = (),
 ) -> tuple[Any, Any]:
     """Plan a phone montage around the creator's own song (KRI-374).
 
@@ -8024,6 +8053,8 @@ def _plan_phone_user_song_core(
             song_generation=generation,
             output_orientation=output_orientation,
             output_orientation_reason=output_orientation_reason,
+            story_default=story_default,
+            carried_order=carried_order,
         )
 
     if sync == "background":
@@ -8330,6 +8361,7 @@ def _unified_montage_clips(
         capture_time_from_facts,
         facts_for_prompt,
     )
+    from app.services.story_parts import place_of  # noqa: PLC0415
 
     clips: list[UnifiedClip] = []
     for path, entry in zip(clip_paths, entries, strict=True):
@@ -8348,6 +8380,7 @@ def _unified_montage_clips(
                 analysis=entry.get("analysis") or {},
                 facts=tuple(facts),
                 capture_time=capture_time_from_facts(facts),
+                place=place_of(facts),
             )
         )
     return clips
@@ -8364,11 +8397,15 @@ def _plan_phone_unified_montage(
     approved_length_plan: Mapping[str, Any] | None,
     contract: Any,
     assignments: Sequence[Mapping[str, Any]] = (),
+    carried_order: Sequence[str] = (),
+    shown_order: Sequence[str] = (),
 ) -> Any:
     """The phone montage plan of a job with no creator song (KRI-190).
 
     ``assignments`` are the item's clip rows in the app's order: "clip 2" in the creator's
-    words is the second (Leverkusen M2 run 3).
+    words is the second (Leverkusen M2 run 3). ``carried_order`` is the order the approved
+    snapshot's clip-order ledger carries (``clips`` already arrive in it); ``shown_order`` the
+    order its clip-order card showed where nobody chose one (``snapshot_shown``).
 
     Deterministic: no model call, no storage, no write. The pre-approval check (KRI-775)
     runs this same plan on the brief, strategy and media snapshot approval pins, so a draft
@@ -8419,6 +8456,23 @@ def _plan_phone_unified_montage(
         # the freeze); otherwise the text stays straight and the receipt says so.
         text_bend=text_bend_planned_for(client_protocol),
         clip_numbers=app_clip_numbers(assignments),
+        story_default=story_default_for(contract, carried_order),
+        carried_order=carried_order,
+        shown_order=shown_order,
+    )
+
+
+def story_default_for(contract: Any, carried_order: Sequence[str]) -> bool:
+    """May the montage order what nobody ordered by story parts? Only with the switch on and
+    nothing outside the plan fixing the order: no order the ledger carries (the creator's drag,
+    message or edit, or the AI's story order) and none the render contract pins and the phone
+    verifier would hold the render to (KRI-503)."""
+    from app.services.story_parts import story_parts_order_on  # noqa: PLC0415
+
+    return bool(
+        story_parts_order_on()
+        and not carried_order
+        and not (contract is not None and getattr(contract, "order_required", False))
     )
 
 
@@ -8641,6 +8695,12 @@ def _run_phone_unified_montage_job(
                 capability="stillImages" if visual.kind == "image" else "visualVideos",
             )
 
+    from app.services.clip_order_ledger import snapshot_order, snapshot_shown  # noqa: PLC0415
+
+    binding = snapshot.get("creator_brief_binding")
+    approved_media = binding.get("media_snapshot") if isinstance(binding, Mapping) else None
+    carried_order = snapshot_order(approved_media)
+    shown_order = snapshot_shown(approved_media)
     with pipeline_trace_for(job_id):
         entries = [dict(by_assignment_path.get(path) or {}) for path in clip_paths]
         if facts_on and view.wants_per_clip_text:
@@ -8697,6 +8757,8 @@ def _run_phone_unified_montage_job(
                     )
                 ),
                 requirements=brief.live() if brief is not None else None,
+                story_default=story_default_for(contract, carried_order),
+                carried_order=carried_order,
             )
         else:
             if plan_authority:
@@ -8713,6 +8775,8 @@ def _run_phone_unified_montage_job(
                 approved_length_plan=approved_length_plan,
                 contract=contract,
                 assignments=assignments,
+                carried_order=carried_order,
+                shown_order=shown_order,
             )
     # Complete the initial text lane before the canonical generation is pinned.
     # This uses the request already bound to this job, never a newer thread message.
@@ -8750,6 +8814,7 @@ def _run_phone_unified_montage_job(
                 # KRI-881: sourced wording the creator approved, replayed without a new search.
                 prepared_research=_approved_research(snapshot),
                 drops=text_drops,
+                story_parts=getattr(candidate, "story_parts", ()),
             )
         except CreationTextClarification as asked:
             # KRI-1456: the composer asked the creator something. When the plan already draws

@@ -745,6 +745,16 @@ class Settings(BaseSettings):
     # OpenAI (Whisper fallback)
     openai_api_key: str = ""
     anthropic_api_key: str = ""
+    # fal.ai (KRI-1837). SecretStr keeps the key out of repr() and logs.
+    fal_key: SecretStr = SecretStr("")
+    fal_output_expiry_seconds: int = Field(default=3600, ge=60, le=86400)
+    # KRI-1818: sends fal calls to services/fal_fake.py, for iPhone lanes on a dev stack.
+    fal_fake_transport: bool = False
+    # USD per month for all of fal and for video, and the most one request may cost. The environment
+    # cap applies as well. 0 refuses everything.
+    ai_fal_monthly_budget_usd: float = Field(default=100, ge=0, le=1000)
+    ai_fal_video_budget_usd: float = Field(default=100, ge=0, le=1000)
+    ai_fal_max_request_usd: float = Field(default=1.0, ge=0, le=10)
     creator_comparison_capture_enabled: bool = False
     creator_comparison_capture_dir: str = ""
     creator_comparison_holdout_capture_dir: str = ""
@@ -804,6 +814,11 @@ class Settings(BaseSettings):
     # feature `generated_scene_picture`. Off = new scene sets offer no pictures and a make
     # designs without them. Apply: fly secret + restart api and worker.
     generated_scene_pictures_enabled: bool = False
+    # Real Wikimedia photos of a named person or place inside generated scenes. Free (no ledger):
+    # the proposer may name a subject, the server keeps the idea's photo only when exactly one
+    # Wikidata entity matches, and the designer is offered the stored photo. Off = no idea carries
+    # a photo and no scene draws one. Apply: fly secret + restart api and worker.
+    scene_photos_enabled: bool = False
     generated_media_billing_organization: str = ""
     generated_media_max_request_usd: float = Field(default=0, ge=0, le=2.0)
     ai_openai_monthly_budget_usd: float = Field(default=0, ge=0, le=1000)
@@ -1515,6 +1530,12 @@ class Settings(BaseSettings):
     # build that sends it gets 426. Kill switch: `fly secrets set
     # RESEARCH_SELECTION_MIN_CLIENT_PROTOCOL=999` (api + worker) + restart.
     research_selection_min_client_protocol: int = 60
+    # Collapsed replies: a build declaring `X-Kria-Client-Protocol` >= this draws a
+    # reply as its one-line lead with the rest behind "Details" (`reply_lead` + `reply_details` on a
+    # draft or finished-render reply). An older build would show the lead INSTEAD of the prose, so
+    # it keeps the complete `content` and gets neither key. Kill switch: `fly secrets set
+    # REPLY_DETAILS_MIN_CLIENT_PROTOCOL=999` (api + worker) + restart.
+    reply_details_min_client_protocol: int = 76
     # KRI-821: Sounds > Original audio on a phone Voiceover edit (narrated, or a montage
     # `voiceover`). The capability `original_audio` is advertised to app builds declaring
     # `X-Kria-Client-Protocol` >= this; older builds hydrate the row only for guided edits,
@@ -1657,6 +1678,11 @@ class Settings(BaseSettings):
     # turn. Kill switch: `fly secrets set KRIA_QUESTION_BATCH_MIN_CLIENT_PROTOCOL=999`
     # (api + worker) + restart; messages sent after it get one question per turn again.
     kria_question_batch_min_client_protocol: int = 14
+    # KRI-1816: the story question (`app/kria/story_context_ask.py`) is asked only of a build at or
+    # above this that also names `storyContext` in `X-Kria-Client-Features` (its card has a field
+    # per part). Kill switch: `fly secrets set STORY_CONTEXT_MIN_CLIENT_PROTOCOL=999` (api +
+    # worker) + restart; messages sent after it are not asked.
+    story_context_min_client_protocol: int = 77
     # KRI-901: an app build declaring `X-Kria-Client-Protocol` >= this shows the "Mark the
     # plate" card, so a phone Talking edit whose brief keeps text off an unmarked object asks
     # for the mark before approval. Lower builds and the web are never asked (approval as
@@ -3396,6 +3422,15 @@ class Settings(BaseSettings):
             raise ValueError("main creator auto iteration requires execution")
         return self
 
+    @model_validator(mode="after")
+    def _fake_fal_needs_a_fake_key(self) -> "Settings":
+        if self.fal_fake_transport and (
+            not self.fal_key.get_secret_value().startswith("fake-")
+            or self.ai_usage_environment == "production"
+        ):
+            raise ValueError("FAL_FAKE_TRANSPORT needs FAL_KEY=fake-fal-key outside production")
+        return self
+
     # Agent/session retention (days). Job- and creator-session-scoped agent
     # runs plus creator sessions/events/receipts older than this are deleted
     # by `tasks.cleanup_agent_runs`. Template- and track-scoped rows remain.
@@ -3614,6 +3649,25 @@ class Settings(BaseSettings):
     # false = no model call and no new entry (a story order already written stays the thread's
     # order). Apply: fly secret + restart api and worker.
     kria_story_sequencer_enabled: bool = False
+    # Story parts (prod thread b44103a6): where the creator said nothing about the order, the phone
+    # montage plays clips and dated Visuals part by part in filming time (`services.story_parts`),
+    # and the clip-order card lists that order with the Visuals in it. false = upload order with
+    # Visuals spread between the clips, and a card of clips only, byte-identical. Apply: fly
+    # secret + restart api and worker.
+    story_parts_order_enabled: bool = True
+    # Researched text follows the story part it sits over (KRI-1816 PR 2): where the montage
+    # played story parts, sourced facts are written only over the parts their topic is about
+    # (`researched_text.with_story_parts`), the rest stays bare. false = every window is offered,
+    # byte-identical. Needs the order switch (no parts without it). Apply: fly secret + restart
+    # api and worker.
+    story_parts_text_enabled: bool = True
+    # The story parts the research topic is not about get sourced text of their own (KRI-1857):
+    # at most two more searches, run beside the topic's, for her words about a part (the story
+    # question) else the place and month the phone recorded, and written only over that part.
+    # A part with neither, or whose search finds nothing, stays bare. false = those parts stay
+    # bare, byte-identical. Default false until a live run measures the writer with the parts'
+    # facts. Needs STORY_PARTS_TEXT_ENABLED. Apply: fly secret + restart api and worker.
+    story_part_research_enabled: bool = False
     # KRI-1358 (de1): approval readiness reads the same "the phone Voiceover compiler renders
     # this" fact the draft turn reads, so one clip's own sound under the voice is judged on the
     # phone draft instead of refused as "only works in a voiceover edit made on your iPhone".

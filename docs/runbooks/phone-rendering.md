@@ -2197,6 +2197,17 @@ app or a missed push notification otherwise leaves a job `awaiting_device` (or
   `unknown`), sets
   `job.failure_reason="device_render_stale"`, and stamps `reaped_at` on the
   record so it is never re-reaped.
+- **Uploaded but never confirmed** (KRI-1693,
+  `app/tasks/device_export_finalizer.py`, Beat every 2 min,
+  `tasks.finalize_uploaded_device_exports` on `maintenance`) — the phone PUT its
+  export, then was locked or left Kria before `complete`. The sweep finds the
+  settled object in storage and runs the phone's own `_complete_device_export`
+  once (`tasks.finalize_device_export` on the `celery` queue). Failure modes:
+  `docs/reviews/kri-1693-export-resume-failure-modes.md`.
+
+Both backstops run only while Celery Beat ticks on `light`. When `/health/beat`
+is stale, uploaded exports stay "Syncing…" until the creator reopens Kria: recover
+with [`stalled-scheduler-recovery.md`](stalled-scheduler-recovery.md).
 
 Record fields added by this work (inside `_device_render_v1[variant_id]`):
 `pinned_at` (ISO, set by `pin_device_request`), `last_polled_at` (ISO, set by

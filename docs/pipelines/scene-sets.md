@@ -301,13 +301,36 @@ parser). Replay: `make kria-replay FIXTURE=kri1730_scene_chat` (writes
   most one open and one change per card, derives every id from the turn, and writes one sentence
   per ask in the chat's language (the model's reply never describes them). A scene still changing,
   a `segment` scene and words that do not fit (`reword`, the phone's C4 check) are said, never
-  recorded. The plan carries the rest (`KriaTurnPlan.scene_actions`, server-only).
+  recorded. The plan carries the rest (`KriaTurnPlan.scene_actions` and the sentences in
+  `scene_reply`, server-only). Whatever else the turn ends as (a draft edit, a speech cut and its
+  render, a failed-render correction, a refusal or an unmet part), `SceneTurn.carry` puts both on
+  that plan, so an ask is started if and only if the reply names it. A respond plan ends with the
+  sentences; for an act plan the runtime adds `scene_reply` to the reply and to the receipts' lead
+  line, which stands in for the reply on the phone. A turn whose only other content is the
+  copilot's boilerplate is the scene sentences alone.
 - **After the commit.** The runtime enqueues `tasks.run_chat_scene_actions` with the turn's id
   once its completion commits: enqueue-only, never raises, no turn status, lease or promotion
   change, so the turn model (`formal/kria_turns`) does not cover it, like the KRI-1716 enqueue
   beside it. The task reads the asks from the plan the turn committed (`plan_json`), so her words
   never ride the broker and a draft turn that ended as another reply starts none. A turn that is
   thrown back to plan again starts nothing until the commit that carries its asks.
+  - **Retry and republish (KRI-1743).** The three scene tasks retry a database error (`_RETRY`:
+    3 retries, 5 to 30 s apart; a retry keeps the message's 600 s expiry, which the retry budget
+    stays inside, as it does the broker's visibility timeout). The enqueue itself can be lost: a
+    publish the broker refused, a message that expired in a backed-up queue, a worker that died
+    after the commit. The reply already named the ask, so `tasks.redrive_chat_scene_actions`
+    (beat, every 5 minutes, `maintenance` queue) republishes every turn committed 3 to 30 minutes
+    ago whose plan carries asks that `scene_chat.unstarted` finds without a mark (its set, or its
+    change, in the thread's scene sets), through a partial index on those turns
+    (`idx_creator_agent_turns_scene_actions`). A turn the creator followed with another scene ask
+    is left alone: her newest ask rules, and the old one made late would make the same scene
+    twice. An ask that records nothing (`off`, `not_offered`, a refusal) is republished each sweep
+    until the window ends and is a no-op each time (a refused change stays refused). The window is
+    the limit of how late a named scene may still land on the edit she asked about, and bounds the
+    mark's life (`scene_set.trim` keeps 8 sets, a row keeps 8 changes). A turn that committed its
+    asks cannot be cancelled (`cancel_turn` takes back only a turn that has not committed work).
+    The server and planned opens retry the same way and have no sweep: they are offers, not
+    answers to a named ask.
   - `open`: one proposer call (text only) on her words, with origin `chat` and her words as
     `request`. The ideas the proposer marks `asked` (the scene she named) are made at once, without
     a pick (decided by Emir, 2026-12-03): KRI-1716's split (`scene_set.asked_records`) writes them

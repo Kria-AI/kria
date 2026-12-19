@@ -91,6 +91,10 @@ SECTION_OPS: dict[str, frozenset[str]] = {
             "set_transition",
             "label_each_clip",
             "apply_speech_cut_candidate",
+            # A photo on top is its cut taken out of the main track plus a card over a video:
+            # one move, owned by clips so the cut and its card are never split by scope.
+            "set_photo_placement",
+            "convert_sequential_photos_to_overlays",
         }
     ),
     "captions": frozenset(
@@ -188,9 +192,6 @@ NEVER_IN_SCOPE = frozenset(
         # KRI-1394: orientation / landscape_fit are unowned Save lanes (`_UNOWNED_LANES`),
         # stripped from every scoped commit.
         "set_video_shape",
-        # This explicit conversion changes both the primary timeline and the photo lane.
-        "set_photo_placement",
-        "convert_sequential_photos_to_overlays",
         # KRI-1730: a scene ask starts work outside the draft, never a section edit.
         "request_scenes",
         "change_scene",
@@ -210,7 +211,7 @@ SECTION_FAMILIES: dict[str, frozenset[str]] = {
     # restyle half of set_caption_meta; `carousel`: set_carousel_moment. Layer 2 still drops
     # every op of these families that does not belong to a flagged section.
     "title": frozenset({"title", "text", "render"}),
-    "clips": frozenset({"clip", "transition", "text"}),
+    "clips": frozenset({"clip", "transition", "text", "timed_overlay"}),
     "captions": frozenset({"caption", "text"}),
     "music": frozenset({"music", "user_song"}),
     "sfx": frozenset({"sfx"}),
@@ -250,7 +251,9 @@ FIELD_SECTIONS: dict[str, tuple[str, ...]] = {
     "mix": ("music",),
     "sound_effects": ("sfx",),
     "media_overlays": ("overlays",),
-    "phone_timed_cards": ("overlays",),
+    # A photo's card is the other half of its removed cut (`set_photo_placement`), so the card
+    # lane travels with the timeline: a scope that keeps one must keep the other.
+    "phone_timed_cards": ("clips",),
     "visual_blocks": ("overlays",),
     "motion_scenes": ("overlays",),
     "camera_effects": ("look",),
@@ -266,7 +269,7 @@ FIELD_SECTIONS: dict[str, tuple[str, ...]] = {
 # Documentation of the contract table (4.3, last column); the code above is its inverse.
 SECTION_COMMIT_FIELDS: dict[str, tuple[str, ...]] = {
     "title": ("title", "text_elements"),
-    "clips": ("timeline_slots", "split_screen_sections", "text_elements"),
+    "clips": ("timeline_slots", "split_screen_sections", "phone_timed_cards", "text_elements"),
     "captions": ("caption_cues", "caption_meta.enabled", "text_elements", "lyrics"),
     "music": (
         "music_track_id",
@@ -279,7 +282,6 @@ SECTION_COMMIT_FIELDS: dict[str, tuple[str, ...]] = {
     "sfx": ("sound_effects",),
     "overlays": (
         "media_overlays",
-        "phone_timed_cards",
         "visual_blocks",
         "motion_scenes",
         "drawings",

@@ -26,7 +26,10 @@
         "freeze_frames",
         "clip_speed",
         "text_bend",
-        "clip_numbers"
+        "clip_numbers",
+        "story_default",
+        "carried_order",
+        "shown_order"
       ],
       "recipe": {
         "title_animation": "snapshot.title_animation",

@@ -72,7 +72,9 @@ FIXTURE = Path(__file__).parent / "fixtures" / "clip_text_look_flag_off_rows.jso
 # Re-pinned for KRI-1384 (the base prompt says a limit is not a reason to ask); before:
 # cde47331ebba583f….
 # Removing the new story and event guidance reproduces the previous prompt digest(s).
-PROMPT_GOLDEN_SHA256 = "1e0b7c7c50b588f0e8d0adaeefbf9bb09e8ebe6517e5874ffed377aca4d94659"
+# Story parts (prod thread b44103a6): photos are editorial-plan beats; before: 1e0b7c7c50b588f0….
+# KRI-1855: restoring the old event paragraph and ask sentence reproduces 42f0da8efc672bcc….
+PROMPT_GOLDEN_SHA256 = "e2d02ad60925bd00d9b6e5b940fdb932f6a39a6f6ab88fae0187d5524aad9884"
 FACE_V2 = (0.12, 0.29, 0.79, 0.67)
 
 

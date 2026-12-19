@@ -724,6 +724,21 @@ async def run_done_when(world: World) -> dict[str, Any]:
         and drafts(world) == before,
         {"outcome": outcome, "rows": [(r["title"], r["state"], r["placement_id"]) for r in rows]},
     )
+    lengths = {
+        r["title"]: (
+            round(r["length_s"], 3),
+            round(
+                (by_asset[assets[r["prompt"]]][1] - by_asset[assets[r["prompt"]]][0]),
+                3,
+            ),
+        )
+        for r in made
+    }
+    check(
+        "a row is as long as its scene plays in the video, not the sliver before its own card",
+        len(made) == 2 and all(abs(row - video) < 0.05 for row, video in lengths.values()),
+        lengths,
+    )
     check(
         "no second set is offered for the first video",
         len(sets) == 2,

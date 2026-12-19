@@ -437,7 +437,7 @@ def preflight_montage_plan(
         owner, paths, strategy, brief_binding={"brief": brief.model_dump(mode="json")}
     )
     planned_strategy = collapse_strategy(strategy, aliases) if aliases else strategy
-    from app.services.clip_order_ledger import snapshot_order  # noqa: PLC0415
+    from app.services.clip_order_ledger import snapshot_order, snapshot_shown  # noqa: PLC0415
 
     ledger_order = snapshot_order(media)
     if ledger_order:
@@ -502,6 +502,8 @@ def preflight_montage_plan(
             approved_length_plan=envelope,
             contract=contract,
             assignments=rows,
+            carried_order=ledger_order,
+            shown_order=snapshot_shown(media),
         )
     return plan, aliases
 

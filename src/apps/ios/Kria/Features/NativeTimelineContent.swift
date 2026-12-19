@@ -256,13 +256,14 @@ private struct TimelineTile: View {
 
     /// A picture decoded before draws on the tile's first frame. While a new sample of the same file loads (a zoom),
     /// the tile keeps its previous picture instead of going blank; with none, it shows the file's decoded picture
-    /// nearest in time until its own arrives (KRI-1788).
+    /// nearest in time, and before any is decoded the file's poster, until its own arrives (KRI-1788).
     private var image: UIImage? {
         if let loaded, loaded.sample == request { return loaded.image }
         let store = KriaSourceFilmstripLoader.shared.store
         return store.image(for: request)
             ?? loaded.flatMap { $0.sample.url == request.url ? $0.image : nil }
             ?? store.nearest(to: request)
+            ?? store.posters.poster(for: request.url)
     }
 
     var body: some View {

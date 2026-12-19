@@ -110,6 +110,8 @@ struct ChatAttachMenu {
     var offersSaved = false
     /// Slide posts take photos as well as videos.
     var takesPhotos = false
+    /// A montage on this iPhone picks photos with its videos in the next sheet.
+    var takesMontagePhotos = false
     var room: AttachRoom = .open
     var record: (() -> Void)?
     var upload: (FootageSourceKind) -> Void
@@ -121,8 +123,11 @@ struct ChatAttachMenu {
     /// Opens Add media on its clip list. Offered with the limit notice, where a clip can be removed.
     var manageClips: (() -> Void)?
 
-    fileprivate var existingDetail: String { takesPhotos ? String(localized: "Use existing photos and videos") : String(localized: "Use existing video") }
-    fileprivate var sourcesNoun: String { takesPhotos ? String(localized: "photos and videos") : String(localized: "videos") }
+    fileprivate var existingDetail: String {
+        takesMontagePhotos ? String(localized: "Add photos or videos")
+            : takesPhotos ? String(localized: "Use existing photos and videos") : String(localized: "Use existing video")
+    }
+    fileprivate var sourcesNoun: String { takesPhotos || takesMontagePhotos ? String(localized: "photos and videos") : String(localized: "videos") }
 }
 
 /// The floating tray over the composer (Paper S3.05): Record, Upload, then optional script and voiceover. Upload

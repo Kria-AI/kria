@@ -41,11 +41,13 @@ from app.pipeline import font_coverage
 from app.pipeline.scene_doc import (
     DEFAULT_FONT,
     MIN_TEXT_PX,
+    ArrowNode,
     AssetId,
     BigNumberPart,
     ComparisonPart,
     Counter,
     GroupNode,
+    LineNode,
     ListPart,
     PictureBackground,
     PictureNode,
@@ -61,7 +63,14 @@ from app.text_fold import loose_words
 
 # Faces with a passing scene render in the prod image (`make verify-scenes`, KRI-1705). A face
 # joins only with a render behind it; the checker's glyph fallback may still pick a script face.
-SCENE_FONTS: tuple[str, ...] = (DEFAULT_FONT, "Noto Sans Arabic Bold")
+STYLE_FONTS: tuple[str, ...] = (
+    "Anybody",
+    "Big Shoulders Display",
+    "Archivo Black",
+    "Bricolage Grotesque",
+    "Host Grotesk",
+)
+SCENE_FONTS: tuple[str, ...] = (DEFAULT_FONT, "Noto Sans Arabic Bold", *STYLE_FONTS)
 # Each picture is a paid image (KRI-1714): two per scene is the cap, not the default.
 MAX_SCENE_PICTURES = 2
 
@@ -171,10 +180,73 @@ def _drawn(doc: SceneDoc) -> list[tuple[str, str]]:
     return drawn
 
 
+def _text_on_picture(doc: SceneDoc) -> list[SceneIssue]:
+    if not isinstance(doc.background, PictureBackground):
+        return []
+    unbacked = {
+        _owner_path(primitive.path): None
+        for primitive in compile_primitives(doc)
+        if isinstance(primitive.node, TextNode)
+        and primitive.node.backing is None
+        and primitive.node.on is None
+    }
+    return [
+        SceneIssue(
+            "text_on_picture",
+            path,
+            "text on a picture background needs a `backing` or must sit `on` a filled node",
+        )
+        for path in unbacked
+    ]
+
+
+# A photo card is the scene's picture, not a thumbnail: at least this big (px on the 1080 canvas).
+MIN_PHOTO_W = 480.0
+MIN_PHOTO_H = 600.0
+
+
+def photo_issues(doc: SceneDoc, photo: str | None, name: str = "") -> list[SceneIssue]:
+    """The idea is the photo of someone: a scene that never draws the offered photo is the wrong
+    scene (a list of her words, with no face), so it goes back once."""
+    if photo is None:
+        return []
+    drawn = [(asset, path) for asset, path in _drawn(doc) if asset == photo]
+    if drawn:
+        small = [
+            node
+            for node, _path in _walk(doc.nodes, "nodes")
+            if isinstance(node, PictureNode)
+            and node.asset_id == photo
+            and (node.width < MIN_PHOTO_W or node.height < MIN_PHOTO_H)
+        ]
+        return [
+            SceneIssue(
+                "photo_too_small",
+                node.id,
+                f"the photo is the scene: draw it at least {MIN_PHOTO_W:g} by {MIN_PHOTO_H:g}",
+            )
+            for node in small
+        ]
+    return [
+        SceneIssue(
+            "photo_not_drawn",
+            "background",
+            f"this scene is the photo of {name or 'the subject'}: draw it with "
+            f'`asset_id: "{photo}"`, in a photo-wash or photo-card style',
+        )
+    ]
+
+
 def picture_issues(
-    doc: SceneDoc, asks: list[PictureAsk], offered: int, sources: Sources
+    doc: SceneDoc,
+    asks: list[PictureAsk],
+    offered: int,
+    sources: Sources,
+    photo: str | None = None,
 ) -> PictureCheck:
-    drawn = _drawn(doc)
+    """``photo`` is the id of a stored real photo the designer was offered (``scene_photos``): the
+    scene may draw it without asking for it, and it never counts against ``offered``."""
+    drawn = [(asset, path) for asset, path in _drawn(doc) if asset != photo]
     if not offered:
         issues = [
             SceneIssue("picture_not_offered", path, "no pictures are offered; use a colour")
@@ -182,7 +254,7 @@ def picture_issues(
         ]
         if asks:
             issues.append(SceneIssue("picture_not_offered", "pictures", "ask for no pictures"))
-        return PictureCheck(issues, [], [])
+        return PictureCheck(issues + _text_on_picture(doc), [], [])
     issues: list[SceneIssue] = []
     repairs: list[SceneIssue] = []
     seen: set[str] = set()
@@ -221,22 +293,7 @@ def picture_issues(
             )
         elif ask.id not in {k.id for k in kept}:
             kept.append(ask)
-    if isinstance(doc.background, PictureBackground):
-        unbacked = {
-            _owner_path(primitive.path): None
-            for primitive in compile_primitives(doc)
-            if isinstance(primitive.node, TextNode)
-            and primitive.node.backing is None
-            and primitive.node.on is None
-        }
-        issues += [
-            SceneIssue(
-                "text_on_picture",
-                path,
-                "text on a picture background needs a `backing` or must sit `on` a filled node",
-            )
-            for path in unbacked
-        ]
+    issues += _text_on_picture(doc)
     return PictureCheck(issues, kept, repairs)
 
 
@@ -458,6 +515,82 @@ def fit_issues(doc: SceneDoc) -> list[SceneIssue]:
     return issues
 
 
+MIN_LINE_TEXT_CONTRAST = 3.0  # the drawn-text check's own floor (scene_render)
+PLAIN_CAPTION_SIZE_RATIO = 1.5
+MIN_PLAIN_CAPTION_TEXTS = 3  # a title and one line is a layout; three or more lines is captions
+
+
+def _luminance(hex_color: str) -> float:
+    channels = [int(hex_color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def _contrast(a: str, b: str) -> float:
+    hi, lo = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def line_over_text_issues(doc: SceneDoc) -> list[SceneIssue]:
+    """A line or arrow drawn across text in a colour that cannot be read against the text.
+
+    The render refuses it as ``contrast N:1 under 3.0:1`` after the paid call and the scene fails
+    for good; named here, the repair turn fixes it. The text box is its own: centred on ``y``,
+    ``width`` wide, ``size * line_height`` tall for each line it may use. Nodes inside a group
+    are not placed on the scene's own axes, so only top-level nodes are checked, and a text with
+    a backing or sitting ``on`` a fill is read against that, not against the line.
+    """
+    texts = [n for n in doc.nodes if isinstance(n, TextNode) and n.backing is None and n.on is None]
+    issues: list[SceneIssue] = []
+    for line in doc.nodes:
+        if not isinstance(line, LineNode | ArrowNode):
+            continue
+        xs = [line.x + p[0] for p in line.points]
+        ys = [line.y + p[1] for p in line.points]
+        for text in texts:
+            half_h = text.size * text.line_height * text.max_lines / 2
+            half_w = text.width / 2
+            across = (
+                min(ys) - line.width / 2 <= text.y + half_h
+                and max(ys) + line.width / 2 >= text.y - half_h
+                and min(xs) <= text.x + half_w
+                and max(xs) >= text.x - half_w
+            )
+            if across and _contrast(line.color, text.color) < MIN_LINE_TEXT_CONTRAST:
+                issues.append(
+                    SceneIssue(
+                        "line_over_text",
+                        f"nodes.{line.id}",
+                        f"{line.id} crosses {text.id} and its colour reads under "
+                        f"{MIN_LINE_TEXT_CONTRAST:.0f}:1 against the text; move it clear of the "
+                        "text or pick a colour that contrasts with it",
+                    )
+                )
+    return issues
+
+
+def plain_caption_issues(doc: SceneDoc) -> list[SceneIssue]:
+    """Only text, in one face at nearly one size: the spoken words again, which the captions
+    already show. A scene earns its place with a figure, a picture, a drawn shape, or a real
+    jump in scale."""
+    nodes = [node for node, _ in _walk(doc.nodes, "nodes")]
+    texts = [n for n in nodes if isinstance(n, TextNode)]
+    if len(texts) < MIN_PLAIN_CAPTION_TEXTS or len(texts) != len(nodes):
+        return []
+    sizes = [n.size for n in texts]
+    if len({n.font for n in texts}) == 1 and max(sizes) / min(sizes) <= PLAIN_CAPTION_SIZE_RATIO:
+        return [
+            SceneIssue(
+                "plain_captions",
+                "nodes",
+                "this is her words typeset in one face at one size, which her captions already "
+                "show. Make one thing the scene: a large figure or word, a drawn line or shape, "
+                "or a picture, with a second face or a clear jump in scale",
+            )
+        ]
+    return []
+
+
 def _owner_path(path: str) -> str:
     """A part's generated text is fixed through the part: report the part's own path."""
     return ".".join(path.split(".")[:2])
@@ -474,6 +607,7 @@ def _walk(nodes: list[Any], prefix: str) -> Iterator[tuple[Any, str]]:
 __all__ = [
     "MAX_SCENE_PICTURES",
     "SCENE_FONTS",
+    "STYLE_FONTS",
     "Citation",
     "PictureAsk",
     "PictureCheck",
@@ -481,9 +615,12 @@ __all__ = [
     "Sources",
     "fit_issues",
     "grounding_issues",
+    "line_over_text_issues",
+    "plain_caption_issues",
     "menu_font",
     "number_groups",
     "picture_issues",
+    "photo_issues",
     "quote_found",
     "restrict_fonts",
 ]

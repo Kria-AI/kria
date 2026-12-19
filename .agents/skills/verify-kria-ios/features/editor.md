@@ -82,3 +82,15 @@ Run these through the editor CI selection or a separately allocated bounded
 native batch after launch/doctor, retaining results and captures. The default
 `drive editor` still runs only the caption journey named above. Playing generation
 handoff, device interruption and encoded-export fidelity require separate proof.
+
+## Creator photo: full screen or overlay
+
+A creator photo in a montage can switch between a full-screen cut and an overlay in one undo
+step. Select a full-screen photo and tap Show as overlay; select the overlay and tap Make full
+screen. The photo, its length and its place in the video stay; the cuts after it move.
+`NativeEditorInspectorUITests/testCreatorPhotoSwitchesBetweenFullScreenAndOverlayWithUndoAndSave`
+(fixture flags `-ui-testing-editor-photo-hold -ui-testing-editor-photo-placement`) runs both
+directions, Undo, Redo and Save, and keeps a screenshot per step. The document math
+(`NativePhotoPlacementTests`) lists its own failure modes. The buttons are absent on Talking
+edits, split-screen edits, the only clip, and a photo that is the last cut. A fixture cannot prove
+the render of the converted edit: check an exported video for the overlay and the full-screen cut.

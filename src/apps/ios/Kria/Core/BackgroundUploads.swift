@@ -253,6 +253,9 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     var knownRevision: @MainActor (UUID) -> Int? = { _ in nil }
     /// Device-local display order. The server still owns the two source pools and montage planning.
     @Published private(set) var montageFootageOrder: [String: [String]] = [:]
+    /// Where a montage photo sits in the chat, by project then pool asset id. Kept with the order above so a relaunch
+    /// draws the photo where it was chosen instead of at the end of the thread.
+    @Published private(set) var montagePhotoAnchors: [String: [String: MontagePhotoAnchor]] = [:]
     /// Hands a thread the server just returned for a project-level change (the song's filming range, KRI-580) to
     /// the chat, exactly as an attach does: the workspace applies it through its stale-revision guard.
     func publishUpdatedThread(_ thread: CreationThread, projectID: UUID) {
@@ -332,6 +335,10 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// (nothing for `retryUpload(recordID:)` to find). Keyed by the failure's id; only honored while
     /// that failure is still listed.
     private var intakeRetries: [UUID: @MainActor () async -> Void] = [:]
+    /// KRI-1840: free space on the phone, read when a file fails to be added and gives no reason of its own.
+    var freeStorageBytes: @MainActor () -> Int64? = { UploadIntakeFailure.freeBytes() }
+    /// Puts the prepared file where the background upload reads it. A property so a test can fail it as a full disk does.
+    var linkIntoRecovery: @MainActor (URL) throws -> URL = { try BackgroundUploadCoordinator.linkIntoRecoveryDirectory($0) }
     private var cancellingRecords: Set<UUID> = []
     private var attachmentTasks: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
     /// KRI-1752: held visuals being polled, and how long they are waited for (about ten minutes of foreground time).
@@ -362,6 +369,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         pendingEditorPlacements = Self.restoreEditorPlacements(key: defaultsKey)
         photoSelections = Self.restorePhotoSelections(key: defaultsKey)
         montageFootageOrder = UserDefaults.standard.object(forKey: defaultsKey + ".montage-footage-order") as? [String: [String]] ?? [:]
+        montagePhotoAnchors = UserDefaults.standard.data(forKey: defaultsKey + ".montage-photo-anchors")
+            .flatMap { try? JSONDecoder().decode([String: [String: MontagePhotoAnchor]].self, from: $0) } ?? [:]
         pruneOrphanedClaims()
         let configuration = sessionConfiguration ?? URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         configuration.isDiscretionary = false
@@ -471,7 +480,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// clip's `enqueue` would erase an earlier clip's failure before anyone saw it. Callers that
     /// want a clean slate call `clearLastError()` once per batch.
     @discardableResult
-    func enqueue(fileURL: URL, projectID: UUID, source: UploadSource, consentGiven: Bool, purpose: UploadPurpose, role: CreationMediaRole = .clip, itemID: String? = nil, limit: CreationMediaLimit? = nil, editorSourceTarget: EditorSourceRegistrationTarget? = nil, recordID: UUID = UUID(), failureKey: String? = nil, replacesMediaID: String? = nil, settlesAt: ContinuousClock.Instant? = nil, drawnPreview: (@Sendable () async -> Data?)? = nil) async -> Bool {
+    func enqueue(fileURL: URL, projectID: UUID, source: UploadSource, consentGiven: Bool, purpose: UploadPurpose, role: CreationMediaRole = .clip, itemID: String? = nil, limit: CreationMediaLimit? = nil, editorSourceTarget: EditorSourceRegistrationTarget? = nil, recordID: UUID = UUID(), failureKey: String? = nil, replacesMediaID: String? = nil, settlesAt: ContinuousClock.Instant? = nil, drawnPreview: (@Sendable () async -> Data?)? = nil, rerun: (@MainActor () async -> Void)? = nil) async -> Bool {
         var recoveryCopy: URL?
         var accepted = false
         var staged = false
@@ -557,7 +566,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             if editorSourceTarget != nil && !containsEditorPlacement(recordID) { throw CancellationError() }
             try Self.validateProjectUploadPurpose(purpose, contract: prepared.2)
             let preparedURL = prepared.0
-            let localURL = try Self.linkIntoRecoveryDirectory(preparedURL)
+            let localURL = try linkIntoRecovery(preparedURL)
             recoveryCopy = localURL
             let values = try localURL.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
             guard let size = values.fileSize, size > 0 else { throw APIError.invalidResponse }
@@ -590,6 +599,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             preparedToDiscard = nil   // the upload owns these files from here on
             if let original = prepared.1 {
                 try SourceAssetStore(project: Self.projectDirectory(projectID)).bind(mediaID: reservation.mediaID, original: original)
+                Self.prepareTimelinePoster(projectID: projectID, original: original)
+                Self.prepareScrubCopy(projectID: projectID, original: original)
             }
             // The staging entry (if any) is superseded by the real task record
             // `startTask` persists below under the same `recordID` — clear it and
@@ -617,18 +628,32 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             // An un-chosen clip is not a failure: surfacing "Swift.CancellationError error 1" would
             // tell the user something broke when they did exactly what they meant to.
             if error is CancellationError || Task.isCancelled { return false }
-            // A swap that is refused names its own reason and says the current take is untouched.
-            let message = replacesMediaID != nil ? RerecordFailure(error).message : CreationUploadError.message(for: error, role: role)
-            lastError = message
             // The server stayed busy past every retry: the file is fine, so this is a retryable upload
             // failure, not an unreadable file.
             let busy = TransientRetryPolicy.isServerBusy(error)
-            recordFailure(id: recordID, projectID: projectID, role: role, filename: Self.displayFilename(fileURL.lastPathComponent), message: message, selectionKey: failureKey, cause: busy ? .uploadFailed : .unreadable, replacesMediaID: replacesMediaID)
-            // No record exists yet, so Retry must re-run the intake. Files are re-run from the same
-            // URL while it still exists; a Photos pick registers its own re-run in `select`.
-            if busy, failureKey == nil, FileManager.default.fileExists(atPath: fileURL.path) {
-                intakeRetries[recordID] = { [weak self] in
-                    await self?.enqueue(fileURL: fileURL, projectID: projectID, source: source, consentGiven: consentGiven, purpose: purpose, role: role, itemID: itemID, limit: limit, editorSourceTarget: editorSourceTarget, recordID: recordID, replacesMediaID: replacesMediaID)
+            // KRI-1840: so is a file the phone had no room for. Named as that, never as "couldn't be read".
+            let full = !busy && UploadIntakeFailure.isOutOfSpace(error, freeBytes: freeStorageBytes())
+            // A swap that is refused names its own reason and says the current take is untouched.
+            let message = if full {
+                replacesMediaID != nil ? "\(UploadIntakeFailure.outOfSpaceMessage) \(RerecordFailure.unchanged)" : UploadIntakeFailure.outOfSpaceMessage
+            } else {
+                replacesMediaID != nil ? RerecordFailure(error).message : CreationUploadError.message(for: error, role: role)
+            }
+            lastError = message
+            // No record exists yet, so Retry must re-run the intake. Files are re-run from the same URL while it
+            // still exists (a Photos export was renamed into staging and is gone with it); a pick re-runs itself,
+            // in `select` for a keyed one and through `rerun` otherwise.
+            let sourceRemains = FileManager.default.fileExists(atPath: fileURL.path)
+            // Retry is only offered for a full phone when something can re-run: the line still names the space.
+            let cause: UploadFailure.Cause = busy ? .uploadFailed : (full && (failureKey != nil || rerun != nil || sourceRemains)) ? .outOfSpace : .unreadable
+            recordFailure(id: recordID, projectID: projectID, role: role, filename: Self.displayFilename(fileURL.lastPathComponent), message: message, selectionKey: failureKey, cause: cause, replacesMediaID: replacesMediaID)
+            if cause.isRetryable, failureKey == nil {
+                if sourceRemains {
+                    intakeRetries[recordID] = { [weak self] in
+                        await self?.enqueue(fileURL: fileURL, projectID: projectID, source: source, consentGiven: consentGiven, purpose: purpose, role: role, itemID: itemID, limit: limit, editorSourceTarget: editorSourceTarget, recordID: recordID, replacesMediaID: replacesMediaID, rerun: rerun)
+                    }
+                } else if let rerun {
+                    intakeRetries[recordID] = rerun
                 }
             }
             return false
@@ -837,7 +862,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Returns the work it started (through enqueue, or the failure it records), or nil when the choice
     /// started nothing. The picker ignores it; a test awaits it instead of polling for its effects.
     @discardableResult
-    func select(_ request: PhotoSelectionRequest, montageFootage: Bool = false, settlesAt: ContinuousClock.Instant = ContinuousClock.now + BackgroundUploadCoordinator.pickSettleDelay, loadFile: @escaping @MainActor () async throws -> URL) -> Task<Void, Never>? {
+    func select(_ request: PhotoSelectionRequest, montageFootage: Bool = false, orderSlot: UUID? = nil, settlesAt: ContinuousClock.Instant = ContinuousClock.now + BackgroundUploadCoordinator.pickSettleDelay, loadFile: @escaping @MainActor () async throws -> URL) -> Task<Void, Never>? {
         let key = Self.selectionKey(request.projectID, request.role, request.itemID, request.assetIdentifier)
         guard selectionTasks[key] == nil else { return nil }
         // Already failed and still shown as failed: a picker re-diff must not redo the whole export,
@@ -848,7 +873,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             return nil
         }
         let recordID = UUID()
-        if montageFootage { rememberMontageFootage([recordID.uuidString], projectID: request.projectID) }
+        if montageFootage { rememberMontageFootage([recordID.uuidString], projectID: request.projectID, replacing: orderSlot?.uuidString) }
         claim(request, recordID: recordID)
         startPickPreview(assetIdentifier: request.assetIdentifier, recordID: recordID)
         let work = Task { @MainActor [weak self] in
@@ -873,11 +898,11 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 loaded = nil   // `enqueue` owns the file from here (it renames or links it)
                 if !accepted {
                     self.releaseSelection(recordID: recordID, projectID: request.projectID)
-                    // Failed only because the server stayed busy: Retry re-picks the same asset (the
-                    // exported file is gone, and a re-pick is also what a failed key allows again).
-                    if self.failures.contains(where: { $0.id == recordID && $0.cause == .uploadFailed }) {
+                    // Failed only because the server stayed busy or the phone was full: Retry re-picks the same
+                    // asset (the exported file is gone, and a re-pick is also what a failed key allows again).
+                    if self.failures.contains(where: { $0.id == recordID && $0.cause.isRetryable }) {
                         self.intakeRetries[recordID] = { [weak self] in
-                            _ = self?.select(request, montageFootage: montageFootage, settlesAt: settlesAt, loadFile: loadFile)
+                            _ = self?.select(request, montageFootage: montageFootage, orderSlot: recordID, settlesAt: settlesAt, loadFile: loadFile)
                         }
                     }
                 }
@@ -886,12 +911,44 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 self.discardEarlyPreview(recordID: recordID)
                 self.releaseSelection(recordID: recordID, projectID: request.projectID)
                 if !(error is CancellationError) {
-                    self.recordFailure(id: recordID, projectID: request.projectID, role: request.role, filename: String(localized: "Selected item"), message: String(localized: "This file couldn’t be read. Try Files or choose it again."), selectionKey: key)
+                    self.recordHandOverFailure(id: recordID, projectID: request.projectID, role: request.role, error: error, selectionKey: key) { [weak self] in
+                        _ = self?.select(request, montageFootage: montageFootage, orderSlot: recordID, settlesAt: settlesAt, loadFile: loadFile)
+                    }
                 }
             }
         }
         selectionTasks[key] = work
         return work
+    }
+
+    /// The picker gave no file. KRI-1840: a full phone is named as that and can be retried (`rerun` fetches the file
+    /// again); anything else stays "couldn't be read", which choosing it again is the way out of.
+    private func recordHandOverFailure(id: UUID, projectID: UUID, role: CreationMediaRole, error: Error?, selectionKey: String? = nil, rerun: @escaping @MainActor () async -> Void) {
+        let full = UploadIntakeFailure.isOutOfSpace(error, freeBytes: freeStorageBytes())
+        recordFailure(id: id, projectID: projectID, role: role, filename: String(localized: "Selected item"),
+                      message: full ? UploadIntakeFailure.outOfSpaceMessage : UploadIntakeFailure.unreadableMessage,
+                      selectionKey: selectionKey, cause: full ? .outOfSpace : .unreadable)
+        if full { intakeRetries[id] = rerun }
+    }
+
+    /// Adds a pick that Photos can't be asked for by id (no library access): `load` is the picker item handing its file
+    /// over. The caller has already counted `recordID` against the limit (`markInFlight`). KRI-1840: a failed
+    /// hand-over keeps its error, so a full phone is told apart from an unreadable file, and Retry loads it again.
+    func enqueuePicked(recordID: UUID, projectID: UUID, role: CreationMediaRole, purpose: UploadPurpose, itemID: String?, limit: CreationMediaLimit?, load: @escaping @MainActor () async throws -> URL?) async {
+        // A retry takes its place against the limit again while the file is fetched.
+        if inFlight[recordID] == nil { markInFlight(recordID, projectID: projectID, role: role) }
+        let rerun: @MainActor () async -> Void = { [weak self] in
+            await self?.enqueuePicked(recordID: recordID, projectID: projectID, role: role, purpose: purpose, itemID: itemID, limit: limit, load: load)
+        }
+        var failure: Error?
+        var loaded: URL?
+        do { loaded = try await load() } catch { failure = error }
+        guard let url = loaded else {
+            clearInFlight(recordID)
+            recordHandOverFailure(id: recordID, projectID: projectID, role: role, error: failure, rerun: rerun)
+            return
+        }
+        _ = await enqueue(fileURL: url, projectID: projectID, source: .photos, consentGiven: true, purpose: purpose, role: role, itemID: itemID, limit: limit, recordID: recordID, rerun: rerun)
     }
 
     /// The user un-chose an asset. What that means depends on how far it got:
@@ -1105,12 +1162,27 @@ struct PreparingUpload: Codable, Sendable, Equatable {
 
     func clearInFlight(_ recordID: UUID) { inFlight[recordID] = nil }
 
-    func rememberMontageFootage(_ keys: [String], projectID: UUID) {
+    /// `replacing` is a retried pick's old key: the new attempt keeps its place instead of moving to the end.
+    func rememberMontageFootage(_ keys: [String], projectID: UUID, replacing: String? = nil) {
         let project = projectID.uuidString
         var order = montageFootageOrder[project] ?? []
-        for key in keys where !order.contains(key) { order.append(key) }
+        if let replacing, keys.count == 1, let slot = order.firstIndex(of: replacing), !order.contains(keys[0]) {
+            order[slot] = keys[0]
+        } else {
+            for key in keys where !order.contains(key) { order.append(key) }
+        }
         montageFootageOrder[project] = order
         UserDefaults.standard.set(montageFootageOrder, forKey: defaultsKey + ".montage-footage-order")
+    }
+
+    /// First write wins: a photo keeps the place it was chosen at.
+    func rememberMontagePhotoAnchor(_ anchor: MontagePhotoAnchor, assetID: String, projectID: UUID) {
+        let project = projectID.uuidString
+        guard montagePhotoAnchors[project]?[assetID] == nil else { return }
+        montagePhotoAnchors[project, default: [:]][assetID] = anchor
+        if let data = try? JSONEncoder().encode(montagePhotoAnchors) {
+            UserDefaults.standard.set(data, forKey: defaultsKey + ".montage-photo-anchors")
+        }
     }
 
     private func bindMontageFootageOrder(record: UploadRecoveryRecord, to mediaID: String) {
@@ -1155,6 +1227,14 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         records.append(record)
         recordFailure(id: record.id, projectID: projectID, role: .clip, filename: record.filename,
                       message: String(localized: "The network connection was lost."), cause: .uploadFailed)
+    }
+
+    /// UI-test fixture (KRI-1840): a file the phone had no room for, with an intake Retry can re-run.
+    func seedOutOfSpaceFailureForTesting(projectID: UUID) {
+        let id = UUID()
+        recordFailure(id: id, projectID: projectID, role: .clip, filename: String(localized: "Selected item"),
+                      message: UploadIntakeFailure.outOfSpaceMessage, cause: .outOfSpace)
+        intakeRetries[id] = {}
     }
     #endif
 
@@ -1414,6 +1494,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             preparedToDiscard = nil   // the upload owns these files from here on
             if let original = prepared.1 {
                 try SourceAssetStore(project: Self.projectDirectory(entry.projectID)).bind(mediaID: reservation.mediaID, original: original)
+                Self.prepareTimelinePoster(projectID: entry.projectID, original: original)
+                Self.prepareScrubCopy(projectID: entry.projectID, original: original)
             }
             Self.clearPreparingUpload(id: recordID, key: defaultsKey, deleteLocalFile: true)
             try startTask(
@@ -1577,6 +1659,30 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// waits for it. Persisted, so a relaunch keeps waiting.
     func holdUntilReady(recordID: UUID) { setReadyHold(recordID, true) }
 
+    /// A registered montage photo whose record stays only so Send waits for the server's analysis. Its row is the pool
+    /// asset's now. A held record that is not registered (still uploading) or failed keeps its own row and Retry.
+    func isAwaitingReady(_ record: UploadRecoveryRecord) -> Bool {
+        guard readyHolds.contains(record.id.uuidString), record.uploadFailed != true,
+              let assetID = record.visualReservationID else { return false }
+        return montageFootageOrder[record.projectID.uuidString]?.contains(assetID) == true
+    }
+
+    /// The creator took a montage photo out: its place in the order and in the chat goes with it.
+    func forgetMontagePhoto(assetID: String, projectID: UUID) {
+        let project = projectID.uuidString
+        if var order = montageFootageOrder[project], order.contains(assetID) {
+            order.removeAll { $0 == assetID }
+            montageFootageOrder[project] = order
+            UserDefaults.standard.set(montageFootageOrder, forKey: defaultsKey + ".montage-footage-order")
+        }
+        if montagePhotoAnchors[project]?[assetID] != nil {
+            montagePhotoAnchors[project]?[assetID] = nil
+            if let data = try? JSONEncoder().encode(montagePhotoAnchors) {
+                UserDefaults.standard.set(data, forKey: defaultsKey + ".montage-photo-anchors")
+            }
+        }
+    }
+
     private var readyHoldKey: String { "\(defaultsKey).ready-hold" }
     private var readyHolds: Set<String> { Set(UserDefaults.standard.stringArray(forKey: readyHoldKey) ?? []) }
 
@@ -1603,6 +1709,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             guard let self else { return }
             self.readyWaits.remove(record.id)
             self.setReadyHold(record.id, false)
+            CreationMediaPreview.discard(recordID: record.id)
             guard self.records.contains(where: { $0.id == record.id }) else { return }
             self.remove(record.id, deleteLocalFile: true)
         }
@@ -1807,12 +1914,17 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     // it; no creation-thread attachment is part of this path.
                     return
                 }
+                // A montage photo is footage the render needs: Send waits for it like for a video, so the render
+                // never starts while the server is still analysing it.
+                if montageFootageOrder[record.projectID.uuidString]?.contains(record.id.uuidString) == true { setReadyHold(record.id, true) }
                 bindMontageFootageOrder(record: record, to: visual.id)
                 attachedThreads[record.projectID] = try await api.project(threadID: record.projectID)
                 bindSelection(recordID: record.id, projectID: record.projectID, mediaID: reservationID)
-                CreationMediaPreview.discard(recordID: record.id)   // visuals show the server's own preview
+                let holding = readyHolds.contains(record.id.uuidString) && visual.status != "ready" && visual.status != "failed"
+                // While held, the chat keeps drawing the local preview; the server's own takes over once it exists.
+                if !holding { CreationMediaPreview.discard(recordID: record.id) }
                 ClipCaptureStore.shared.remove(record.id)
-                if readyHolds.contains(record.id.uuidString), visual.status != "ready", visual.status != "failed" {
+                if holding {
                     awaitReadyVisual(record, itemID: itemID, visualID: visual.id)
                 } else {
                     setReadyHold(record.id, false)
@@ -2077,6 +2189,20 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         return ProjectDirectory(root: root)
     }
 
+    /// KRI-1788: the timeline poster of a clip whose original was just kept, so the editor's first open of it shows a
+    /// picture before any thumbnail decodes. Off the upload path; a failure only means no poster.
+    private static func prepareTimelinePoster(projectID: UUID, original: MediaAsset) {
+        let url = projectDirectory(projectID).root.appending(path: original.relativePath)
+        Task.detached(priority: .utility) { await TimelinePosterCache.shared.prepare(for: url) }
+    }
+
+    /// KRI-1788: the scrub copy of a clip whose original was just kept, so a drag in the editor reads it from the first
+    /// open. Queued behind other copies at utility priority, off the upload path; a failure only means none.
+    private static func prepareScrubCopy(projectID: UUID, original: MediaAsset) {
+        let url = projectDirectory(projectID).root.appending(path: original.relativePath)
+        Task.detached(priority: .utility) { await TimelineScrubCopies.shared.prepare(for: url) }
+    }
+
     private func prepare(fileURL: URL, prewarmedFrom origin: URL? = nil, projectID: UUID, purpose: UploadPurpose, recordID: UUID) async throws -> (URL, MediaAsset?, ProjectMediaUploadContract?) {
         let project = Self.projectDirectory(projectID)
         // A recorded take was hashed and transcoded while the creator reviewed it. This finds that work by the file's
@@ -2164,6 +2290,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     private func remove(_ id: UUID, deleteLocalFile: Bool) {
         guard let record = records.first(where: { $0.id == id }) else { return }
         records.removeAll { $0.id == id }
+        setReadyHold(id, false)
         progress[id] = nil
         drawnPreviewIDs.remove(id)
         // An attach/PUT failure keyed to this record's own id (KRI-194) must not outlive the
@@ -2470,4 +2597,12 @@ enum CreationUploadError: LocalizedError {
         }
         return nil
     }
+}
+
+struct MontagePhotoAnchor: Codable, Equatable, Sendable {
+    /// The chat row's identity from the first moment the pick showed ("upload-<record id>"), kept as it registers and
+    /// becomes ready so the row is never rebuilt.
+    var rowID: String
+    var afterSequence: Int
+    var localOrder: Int
 }

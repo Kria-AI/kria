@@ -13,7 +13,7 @@ Share of creator requirements the finished edit actually met (strict: `partial` 
 | Conversation threads | 31 | 77 | 52 | 7 | 18 | 68% | 13 |
 | Per-action set | 45 | 45 | 39 | 0 | 6 | 87% | 1 |
 
-Threads measured from recordings: 76. Threads awaiting recordings (not in the KPI): 8.
+Threads measured from recordings: 76. Threads awaiting recordings (not in the KPI): 9.
 
 ## Provenance
 
@@ -76,6 +76,7 @@ Threads measured from recordings: 76. Threads awaiting recordings (not in the KP
 | action_media_overlays | Make the photo on top bigger. | reaches | ['patch_overlay'] | met | parser accepted ['patch_overlay'] |
 | action_music | Lower the music volume. | reaches | ['set_mix'] | met | parser accepted ['set_mix'] |
 | action_music_swap | Swap the music for something calmer. | reaches | no op | unrecorded |  |
+| action_photo_placement | Put the photo on top of the video instead of its own full-screen cut. | reaches | no op | unrecorded |  |
 | action_sound_effects | Add a whoosh at 2 seconds. | reaches | ['add_sfx'] | met | parser accepted ['add_sfx'] |
 | action_speaker_background | Put the beach photo behind me. | reaches | ['set_background'] | met | parser accepted ['set_background'] |
 | action_speaker_frame_by_hand | Move me to the small bottom left corner. | reaches | ['set_speaker_frame'] | met | parser accepted ['set_speaker_frame'] |

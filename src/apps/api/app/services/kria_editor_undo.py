@@ -399,6 +399,7 @@ def _state(job: Any, projected: dict[str, Any]) -> _DraftState:  # noqa: ANN401
         slots=_variant_slots(projected, job),
         base_generation=variant_render_baseline(projected),
         media_overlays=rows("media_overlays"),
+        phone_timed_cards=rows("phone_timed_cards"),
         split_screen_sections=_variant_split_sections(projected),
     )
 

@@ -433,6 +433,10 @@
       "source": "default",
       "value": true
     },
+    "fal_fake_transport": {
+      "source": "default",
+      "value": false
+    },
     "freehand_drawing_enabled": {
       "source": "default",
       "value": true
@@ -1423,6 +1427,10 @@
       "source": "default",
       "value": true
     },
+    "reply_details_min_client_protocol": {
+      "source": "default",
+      "value": 76
+    },
     "request_following_all_users": {
       "source": "default",
       "value": false
@@ -1462,6 +1470,10 @@
     "scene_clips_min_client_protocol": {
       "source": "default",
       "value": 999
+    },
+    "scene_photos_enabled": {
+      "source": "default",
+      "value": false
     },
     "scene_segments_min_client_protocol": {
       "source": "default",
@@ -1751,11 +1763,27 @@
       "source": "default",
       "value": false
     },
+    "story_context_min_client_protocol": {
+      "source": "default",
+      "value": 77
+    },
     "story_directions_on_montage_enabled": {
       "source": "default",
       "value": true
     },
     "story_idea_forms_enabled": {
+      "source": "default",
+      "value": true
+    },
+    "story_part_research_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "story_parts_order_enabled": {
+      "source": "default",
+      "value": true
+    },
+    "story_parts_text_enabled": {
       "source": "default",
       "value": true
     },

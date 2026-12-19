@@ -69,6 +69,7 @@ struct AskFold: Equatable {
     private var standings: [Key: Standing] = [:]
     private var answeredByMessage: [Key: String] = [:]
     private var heldMessages: Set<String> = []
+    private var releasers: [String: String] = [:]
     private(set) var openMessageID: String?
 
     func standing(_ messageID: String, _ askID: String) -> Standing? { standings[Key(messageID: messageID, askID: askID)] }
@@ -77,12 +78,28 @@ struct AskFold: Equatable {
 
     func holdsRow(_ messageID: String) -> Bool { heldMessages.contains(messageID) }
 
+    /// The entry whose arrival let a held message show (the answer to the ask in front of it, or a newer ask that
+    /// replaced its own). The chat draws the message after that entry; nil for a message that was never held.
+    func releasedBy(_ messageID: String) -> String? { releasers[messageID] }
+
     /// `closed` holds question ids the server said are no longer open; an unanswered one leaves the queue.
     static func fold(_ entries: [Entry], closed: Set<String> = []) -> AskFold {
         var fold = AskFold()
         var queue: [(key: Key, ask: Ask)] = []
         var askKeys: [String: [Key]] = [:]
+        var held = Set<String>()
         for entry in entries {
+            defer {
+                let head = queue.first?.key.messageID
+                let queued = Set(queue.map(\.key))
+                for message in held where message == head || askKeys[message, default: []].contains(where: { !queued.contains($0) }) {
+                    held.remove(message)
+                    fold.releasers[message] = entry.messageID
+                }
+                if !entry.isUser, let keys = askKeys[entry.messageID], head != entry.messageID, keys.allSatisfy(queued.contains) {
+                    held.insert(entry.messageID)
+                }
+            }
             if entry.isUser {
                 let head = queue.first?.key.messageID
                 let isReply = entry.answers.isEmpty

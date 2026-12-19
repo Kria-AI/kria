@@ -378,6 +378,10 @@ def _starts_fresh() -> None:
 def test_fm5_fm6_a_restarted_request_with_no_order_plays_the_upload_order_everywhere(
     monkeypatch: pytest.MonkeyPatch, note: Any
 ):
+    # The harness's planner item carries no capture times and the worker's snapshot does, so
+    # story parts would give the two different defaults; a restart resets to whichever default
+    # is on (story parts on both sides: `test_fenerbahce_lask_trip_replay.py`).
+    monkeypatch.setattr(settings, "story_parts_order_enabled", False)
     events = [_draft("d1", 1, "t1", _seated("t1").to_payload())]
     brief = _no_order_brief()
     planned, turn = _restart_turn(monkeypatch, events, note=note, brief=brief)
@@ -610,6 +614,9 @@ def test_fm15_the_turn_order_names_clips_by_group_words_like_the_card(
         return None
 
     monkeypatch.setattr(planner_module, "_load_editor_target", no_render)
+    # The base is what the newest draft plays (88edb12f), read with its brief; this fake session
+    # serves events and the active plan only, and no brief changes what these clips play.
+    monkeypatch.setattr(planner_module, "load_latest_brief", no_render)
     item = SimpleNamespace(clip_assignments=[{"media_id": m, "kind": "video"} for m in ATTACHMENT])
     turn = asyncio.run(
         planner_module._turn_clip_order(Db(), thread_id="t", item=item, editor_state=None)

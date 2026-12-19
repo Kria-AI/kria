@@ -1,23 +1,286 @@
 {
-  "version": 1,
-  "duration_frames": 240,
-  "background": {"type": "solid", "color": "#0D2B45"},
-  "nodes": [
-    {
-      "id": "trip", "type": "route", "x": 540, "y": 650, "width": 900, "height": 1000,
-      "land": [
-        [0.30, 0.05], [0.62, 0.04], [0.70, 0.18], [0.66, 0.35], [0.74, 0.52], [0.70, 0.70],
-        [0.76, 0.86], [0.62, 0.96], [0.36, 0.95], [0.30, 0.80], [0.24, 0.62], [0.28, 0.45],
-        [0.22, 0.28], [0.26, 0.14]
-      ],
-      "route": [[0.33, 0.30], [0.40, 0.45], [0.36, 0.58], [0.30, 0.72]],
-      "land_color": "#2F5D50", "route_color": "#FFD400",
-      "start_label": "Porto", "end_label": "Lisbon", "start_frame": 6, "draw_frames": 60
-    },
-    {
-      "id": "distance", "type": "text", "text": "313 km by train", "size": 56, "width": 700,
-      "max_lines": 1, "x": 540, "y": 170, "backing": {"color": "#111111", "padding": 14, "radius": 16},
-      "keyframes": {"opacity": [{"frame": 80, "value": 0}, {"frame": 92, "value": 1, "easing": "ease-out-cubic"}]}
-    }
-  ]
+ "version": 1,
+ "duration_frames": 240,
+ "background": {
+  "type": "solid",
+  "color": "#C8102E"
+ },
+ "nodes": [
+  {
+   "id": "big",
+   "type": "text",
+   "text": "313 km",
+   "x": 540.0,
+   "y": 290,
+   "size": 280,
+   "font": "Big Shoulders Display",
+   "color": "#FFFFFF",
+   "width": 900,
+   "max_lines": 1,
+   "align": "left",
+   "line_height": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 0,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 8,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 0,
+      "value": 330,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 20,
+      "value": 290,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "by",
+   "type": "text",
+   "text": "by train",
+   "x": 540.0,
+   "y": 450,
+   "size": 60,
+   "font": "Host Grotesk",
+   "color": "#FFFFFF",
+   "width": 900,
+   "max_lines": 1,
+   "align": "left",
+   "line_height": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 18,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 26,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 18,
+      "value": 480,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 38,
+      "value": 450,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "path",
+   "type": "path",
+   "x": 540,
+   "y": 850,
+   "points": [
+    [
+     -340,
+     -200
+    ],
+    [
+     -120,
+     -180
+    ],
+    [
+     0,
+     -30
+    ],
+    [
+     180,
+     70
+    ],
+    [
+     340,
+     200
+    ]
+   ],
+   "smooth": true,
+   "draw": 0,
+   "keyframes": {
+    "draw": [
+     {
+      "frame": 24,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 84,
+      "value": 1,
+      "easing": "ease-in-out-cubic"
+     }
+    ]
+   },
+   "stroke": "#FFFFFF",
+   "stroke_width": 10
+  },
+  {
+   "id": "d0",
+   "type": "circle",
+   "x": 200,
+   "y": 650,
+   "radius": 22,
+   "fill": "#FFD400",
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 24,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 29,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "scale": [
+     {
+      "frame": 24,
+      "value": 0.4,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 36,
+      "value": 1,
+      "easing": "ease-out-back"
+     }
+    ]
+   }
+  },
+  {
+   "id": "d1",
+   "type": "circle",
+   "x": 880,
+   "y": 1050,
+   "radius": 22,
+   "fill": "#FFD400",
+   "opacity": 0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 84,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 89,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "scale": [
+     {
+      "frame": 84,
+      "value": 0.4,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 96,
+      "value": 1,
+      "easing": "ease-out-back"
+     }
+    ]
+   }
+  },
+  {
+   "id": "a",
+   "type": "text",
+   "text": "Porto",
+   "x": 240.0,
+   "y": 590,
+   "size": 56,
+   "font": "Host Grotesk",
+   "color": "#FFFFFF",
+   "width": 300,
+   "max_lines": 1,
+   "align": "left",
+   "line_height": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 26,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 34,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 26,
+      "value": 606,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 46,
+      "value": 590,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  },
+  {
+   "id": "b",
+   "type": "text",
+   "text": "Lisbon",
+   "x": 690.0,
+   "y": 1050,
+   "size": 56,
+   "font": "Host Grotesk",
+   "color": "#FFFFFF",
+   "width": 300,
+   "max_lines": 1,
+   "align": "right",
+   "line_height": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 86,
+      "value": 0,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 94,
+      "value": 1,
+      "easing": "ease-out-cubic"
+     }
+    ],
+    "y": [
+     {
+      "frame": 86,
+      "value": 1066,
+      "easing": "ease-out-cubic"
+     },
+     {
+      "frame": 106,
+      "value": 1050,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   }
+  }
+ ]
 }

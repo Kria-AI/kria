@@ -11454,6 +11454,26 @@ async def delete_pool_asset(
                         "stage": "remove_preview",
                     },
                 )
+        from app.models import GeneratedMediaOperation  # noqa: PLC0415
+
+        original_path = await db.scalar(
+            select(GeneratedMediaOperation.original_path).where(
+                GeneratedMediaOperation.asset_id == locked_asset.id,
+                GeneratedMediaOperation.original_path.is_not(None),
+            )
+        )
+        if original_path and not await asyncio.to_thread(
+            storage.delete_object_best_effort, original_path
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "message": "Kria couldn't remove this file right now. Retry in a moment.",
+                    "code": "asset_cleanup_temporarily_unavailable",
+                    "retryable": True,
+                    "stage": "remove_original",
+                },
+            )
         asset = locked_asset
     from app.services.edit_proposals import mark_edit_proposal_stale  # noqa: PLC0415
 

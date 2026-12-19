@@ -1,0 +1,911 @@
+{
+ "source": {
+  "thread": "b44103a6",
+  "job": "afabf0b5",
+  "date": "2026-12-15",
+  "note": "Scrubbed from the read-only admin GET responses of the failing prod job: user id, storage prefixes, library ids, coordinates and file names removed; capture times, geocoded places and clip/photo descriptions kept (the order is decided from them)."
+ },
+ "creator_request": "Full creator request (chronological):\nLast eeek went to fenerbahce away against lask in champions league. Add details from the match and create a vlog. Fast switch between images\nDecember 9 2026\nRunning guide\nI skipped your clip question, so pick those clips for me.\n\nCreative brief v4 (everything the creator has asked for, still in force):\n- [r1] [text/global] Add details from the match, identified by the creator as December 9 2026. facts={research: {\"request_quote\":\"Add details from the match and create a vlog.\",\"topic\":\"The creator’s LASK–Fenerbahçe away match in Linz on December 9, 2026; verify the fixture, competition and match details\"}}\n- [r2] [style/global] Create a vlog of the away trip.\n- [r3] [timing/per_clip] Fast switch between images\n- [r4] [style/global] Running guide facts={text_style: running_guide}\n- [r5] [select/global] Pick those clips for me.\n- [r6] [style/clip:asset-c249115f-b30f-41c3-8f4a-e2df73769112] Photos full screen facts={photo_placement: sequence}\n- [r7] [style/clip:asset-5d09e9f9-d527-4807-b707-f0757db00cf6] Photos full screen facts={photo_placement: sequence}\n- [r8] [style/clip:asset-cfeb1931-4552-4645-a255-6eb564154abd] Photos full screen facts={photo_placement: sequence}\n- [r9] [style/clip:asset-b56dbc19-f921-4193-804b-1aeb9fe59fda] Photos full screen facts={photo_placement: sequence}\n- [r10] [style/clip:asset-6e35cb57-b7fc-4af4-b27c-ce10c7cac767] Photos full screen facts={photo_placement: sequence}\n- [r11] [style/clip:asset-f18e5e8e-8c95-4613-863e-060c46b606d3] Photos full screen facts={photo_placement: sequence}\n- [r12] [style/clip:asset-ed19e9e6-988f-46d4-afdc-9b27de899084] Photos full screen facts={photo_placement: sequence}\n- [r13] [style/clip:asset-ee60dcf5-d83f-46da-9280-2a2f3ed916c9] Photos full screen facts={photo_placement: sequence}\n- [r14] [style/clip:asset-93c66898-a62a-4c15-9b46-4bdca206f706] Photos full screen facts={photo_placement: sequence}\n- [r15] [style/clip:asset-71070337-8eff-4c0d-8bca-7d20d7bbf402] Photos full screen facts={photo_placement: sequence}\nLatest message: I skipped your clip question, so pick those clips for me.",
+ "clip_paths": [
+  "users/u/threads/t/analysis-proxy-ios-9A38CCBB-A1CA-45C9-AF59-BAF74A3BB6F0.mp4",
+  "users/u/threads/t/analysis-proxy-ios-4227F2B6-A776-4471-81AE-6BBE67F3EF5C.mp4",
+  "users/u/threads/t/analysis-proxy-ios-2D513540-2F44-4D3F-A700-415922110F68.mp4",
+  "users/u/threads/t/analysis-proxy-ios-463E703E-92AF-4720-9D4D-411F66174A33.mp4",
+  "users/u/threads/t/analysis-proxy-ios-D6F664EF-4CA4-49D1-B168-0AC6E9A8FC8B.mp4",
+  "users/u/threads/t/analysis-proxy-ios-7D83E3FF-1430-4A18-BF5E-8D54767481F5.mp4"
+ ],
+ "clip_assignments": [
+  {
+   "media_id": "analysis-proxy-ios-9A38CCBB-A1CA-45C9-AF59-BAF74A3BB6F0.mp4",
+   "kind": "video",
+   "gcs_path": "users/u/threads/t/analysis-proxy-ios-9A38CCBB-A1CA-45C9-AF59-BAF74A3BB6F0.mp4",
+   "duration_s": 1.1,
+   "has_audio": true,
+   "source_filename": "IMG_7352.MOV",
+   "capture": {
+    "capture_time": "2026-12-09T19:58:51Z",
+    "place": {
+     "sub_locality": "Froschberg",
+     "locality": "Linz",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "fan celebrating at a football stadium",
+    "description": "waving flag in crowd",
+    "understanding": {
+     "setting": "outdoor football stadium at night in the rain"
+    }
+   },
+   "original": {
+    "width": 1920,
+    "height": 1080,
+    "duration_s": 1.1,
+    "orientation_degrees": 90
+   }
+  },
+  {
+   "media_id": "analysis-proxy-ios-4227F2B6-A776-4471-81AE-6BBE67F3EF5C.mp4",
+   "kind": "video",
+   "gcs_path": "users/u/threads/t/analysis-proxy-ios-4227F2B6-A776-4471-81AE-6BBE67F3EF5C.mp4",
+   "duration_s": 3.4667,
+   "has_audio": true,
+   "source_filename": "IMG_7351.MOV",
+   "capture": {
+    "capture_time": "2026-12-09T19:58:36Z",
+    "place": {
+     "sub_locality": "Froschberg",
+     "locality": "Linz",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "stadium crowd",
+    "description": "crowd chanting and waving flags",
+    "understanding": {
+     "setting": "stadium stands at night"
+    }
+   },
+   "original": {
+    "width": 1920,
+    "height": 1080,
+    "duration_s": 3.466666666666667,
+    "orientation_degrees": 90
+   }
+  },
+  {
+   "media_id": "analysis-proxy-ios-2D513540-2F44-4D3F-A700-415922110F68.mp4",
+   "kind": "video",
+   "gcs_path": "users/u/threads/t/analysis-proxy-ios-2D513540-2F44-4D3F-A700-415922110F68.mp4",
+   "duration_s": 3.0667,
+   "has_audio": true,
+   "source_filename": "IMG_7356.MOV",
+   "capture": {
+    "capture_time": "2026-12-09T19:59:15Z",
+    "place": {
+     "sub_locality": "Froschberg",
+     "locality": "Linz",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "fans cheering in a stadium",
+    "description": "fans chant and cheer into camera",
+    "understanding": {
+     "setting": "stadium stands at night"
+    }
+   },
+   "original": {
+    "width": 1920,
+    "height": 1080,
+    "duration_s": 3.066666666666667,
+    "orientation_degrees": 90
+   }
+  },
+  {
+   "media_id": "analysis-proxy-ios-463E703E-92AF-4720-9D4D-411F66174A33.mp4",
+   "kind": "video",
+   "gcs_path": "users/u/threads/t/analysis-proxy-ios-463E703E-92AF-4720-9D4D-411F66174A33.mp4",
+   "duration_s": 4.8,
+   "has_audio": true,
+   "source_filename": "IMG_7345.MOV",
+   "capture": {
+    "capture_time": "2026-12-09T17:31:34Z",
+    "place": {
+     "sub_locality": "Innere Stadt",
+     "locality": "Linz",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "street celebration with fireworks",
+    "description": "fireworks explode overhead",
+    "understanding": {
+     "setting": "city street at night"
+    }
+   },
+   "original": {
+    "width": 1920,
+    "height": 1080,
+    "duration_s": 4.8,
+    "orientation_degrees": 90
+   }
+  },
+  {
+   "media_id": "analysis-proxy-ios-D6F664EF-4CA4-49D1-B168-0AC6E9A8FC8B.mp4",
+   "kind": "video",
+   "gcs_path": "users/u/threads/t/analysis-proxy-ios-D6F664EF-4CA4-49D1-B168-0AC6E9A8FC8B.mp4",
+   "duration_s": 9.666667,
+   "has_audio": true,
+   "source_filename": "IMG_7344.MOV",
+   "capture": {
+    "capture_time": "2026-12-09T16:56:47Z",
+    "place": {
+     "sub_locality": "Innere Stadt",
+     "locality": "Linz",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "crowd holding phones under red smoke",
+    "description": "crowd filming red smoke red smoke billowing up building facade",
+    "understanding": {
+     "setting": "street at night"
+    }
+   },
+   "original": {
+    "width": 1920,
+    "height": 1080,
+    "duration_s": 9.635,
+    "orientation_degrees": 90
+   }
+  },
+  {
+   "media_id": "analysis-proxy-ios-7D83E3FF-1430-4A18-BF5E-8D54767481F5.mp4",
+   "kind": "video",
+   "gcs_path": "users/u/threads/t/analysis-proxy-ios-7D83E3FF-1430-4A18-BF5E-8D54767481F5.mp4",
+   "duration_s": 18.4,
+   "has_audio": true,
+   "source_filename": "IMG_7346.MOV",
+   "capture": {
+    "capture_time": "2026-12-09T17:52:06Z",
+    "place": {
+     "sub_locality": "Innere Stadt",
+     "locality": "Linz",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "group of people walking outdoors at night",
+    "description": "walking with beer crates walking past building entrance",
+    "understanding": {
+     "setting": "street at night"
+    }
+   },
+   "original": {
+    "width": 1920,
+    "height": 1080,
+    "duration_s": 18.375,
+    "orientation_degrees": 90
+   }
+  }
+ ],
+ "visuals": [
+  {
+   "media_id": "asset-c249115f-b30f-41c3-8f4a-e2df73769112",
+   "kind": "image",
+   "source_filename": "photo-c249115f.jpg",
+   "capture": {
+    "capture_time": "2026-12-10T22:14:24Z"
+   },
+   "analysis": {
+    "subject": "Fenerbahce fan at soccer stadium",
+    "description": "A Fenerbahce supporter points forward in the stands during a soccer match, with an Ataturk banner hanging on the fence."
+   }
+  },
+  {
+   "media_id": "asset-5d09e9f9-d527-4807-b707-f0757db00cf6",
+   "kind": "image",
+   "source_filename": "photo-5d09e9f9.jpg",
+   "capture": {
+    "capture_time": "2026-12-09T19:59:13Z",
+    "place": {
+     "sub_locality": "Froschberg",
+     "locality": "Linz",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "Two soccer fans smiling at stadium",
+    "description": "Two ecstatic male fans wearing yellow and blue Fenerbahçe scarves and beanies pose together in the stands of a stadium during a match."
+   }
+  },
+  {
+   "media_id": "asset-cfeb1931-4552-4645-a255-6eb564154abd",
+   "kind": "image",
+   "source_filename": "photo-cfeb1931.jpg",
+   "capture": {
+    "capture_time": "2026-12-09T19:30:22Z"
+   },
+   "analysis": {
+    "subject": "night football stadium in snow",
+    "description": "A wide angle shot of a large lit football stadium at night during a heavy snowfall, with players scattered on the green pitch and a banner reading LANDSTRASSLER in the stands."
+   }
+  },
+  {
+   "media_id": "asset-b56dbc19-f921-4193-804b-1aeb9fe59fda",
+   "kind": "image",
+   "source_filename": "photo-b56dbc19.jpg",
+   "capture": {
+    "capture_time": "2026-12-09T10:39:02Z",
+    "place": {
+     "sub_locality": "Altstadt",
+     "locality": "Salzburgo",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "narrow European pedestrian shopping street",
+    "description": "A narrow cobblestone shopping street lined with historic multi-story buildings, festive overhead lighting strings, and pedestrians walking in daylight."
+   }
+  },
+  {
+   "media_id": "asset-6e35cb57-b7fc-4af4-b27c-ce10c7cac767",
+   "kind": "image",
+   "source_filename": "photo-6e35cb57.jpg",
+   "capture": {
+    "capture_time": "2026-12-09T10:40:34Z",
+    "place": {
+     "sub_locality": "Altstadt",
+     "locality": "Salzburgo",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "Christmas market in a courtyard",
+    "description": "A festive outdoor Christmas market in a cobblestone courtyard featuring red and white striped umbrellas, stalls with ornaments, and hanging star decorations."
+   }
+  },
+  {
+   "media_id": "asset-f18e5e8e-8c95-4613-863e-060c46b606d3",
+   "kind": "image",
+   "source_filename": "photo-f18e5e8e.jpg",
+   "capture": {
+    "capture_time": "2026-12-09T10:48:32Z",
+    "place": {
+     "sub_locality": "Altstadt",
+     "locality": "Salzburgo",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "Christmas market in European city square",
+    "description": "A crowded outdoor Christmas market in a cobblestone square surrounded by historic buildings and mountains in the background, with security guards patrolling the area."
+   }
+  },
+  {
+   "media_id": "asset-ed19e9e6-988f-46d4-afdc-9b27de899084",
+   "kind": "image",
+   "source_filename": "photo-ed19e9e6.jpg",
+   "capture": {
+    "capture_time": "2026-12-09T11:24:16Z"
+   },
+   "analysis": {}
+  },
+  {
+   "media_id": "asset-ee60dcf5-d83f-46da-9280-2a2f3ed916c9",
+   "kind": "image",
+   "source_filename": "photo-ee60dcf5.jpg",
+   "capture": {
+    "capture_time": "2026-12-09T10:39:13Z",
+    "place": {
+     "sub_locality": "Altstadt",
+     "locality": "Salzburgo",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {}
+  },
+  {
+   "media_id": "asset-93c66898-a62a-4c15-9b46-4bdca206f706",
+   "kind": "image",
+   "source_filename": "photo-93c66898.jpg",
+   "capture": {
+    "capture_time": "2026-12-09T10:48:34Z",
+    "place": {
+     "sub_locality": "Altstadt",
+     "locality": "Salzburgo",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "Christmas market in Salzburg",
+    "description": "A bustling public square in Salzburg during the winter, featuring a historic tower, festive market stalls, and people walking around."
+   }
+  },
+  {
+   "media_id": "asset-71070337-8eff-4c0d-8bca-7d20d7bbf402",
+   "kind": "image",
+   "source_filename": "photo-71070337.jpg",
+   "capture": {
+    "capture_time": "2026-12-09T10:53:33Z",
+    "place": {
+     "sub_locality": "Altstadt",
+     "locality": "Salzburgo",
+     "country": "Áustria"
+    }
+   },
+   "analysis": {
+    "subject": "Christmas market railway display",
+    "description": "A group of people gather around a miniature model railway display at an outdoor Christmas market beneath pine tree branches."
+   }
+  }
+ ],
+ "creator_strategy": {
+  "pacing": "fast",
+  "archetype": "day_vlog",
+  "direction": "guided_story",
+  "rationale": "32 seconds will leave room for the smoke and fireworks to register and the chant to finish, while the photos switch quickly. Crowd sound will carry the atmosphere, with clean captions for the chant. Match text will need verification: the supplied date is still in the future, so results cannot be assumed.",
+  "intro_hook": "Contrast the quiet daylight streets with the later smoke, fireworks and stadium celebrations.",
+  "voice_mode": "per_clip",
+  "edit_format": "montage",
+  "media_scope": "selected",
+  "caption_style": "clean",
+  "montage_audio": {
+   "source_media_ids": [],
+   "preview_source_beds": false,
+   "preserve_source_audio": true
+  },
+  "audio_strategy": "original_audio",
+  "choice_answers": [
+   {
+    "kind": "text_design",
+    "option": "B1",
+    "source": "creator",
+    "conflict": "text_design",
+    "input_digest": "14f000f7d279bb6a91c77978",
+    "requirement_ids": []
+   }
+  ],
+  "render_program": "guided",
+  "story_structure": [
+   "Orient the trip with quick cuts through the daylight street and Christmas market photos.",
+   "Move into the evening with the red-smoke crowd, followed by the fireworks.",
+   "Use the walk carrying beer crates as a short connector before entering the stadium.",
+   "Establish the stadium with the wide photo, then move into the crowd and flag celebration.",
+   "Finish with the supporters’ photos and the two fans chanting."
+  ],
+  "target_duration_s": 32,
+  "selected_media_ids": [
+   "asset-b56dbc19-f921-4193-804b-1aeb9fe59fda",
+   "asset-6e35cb57-b7fc-4af4-b27c-ce10c7cac767",
+   "asset-f18e5e8e-8c95-4613-863e-060c46b606d3",
+   "asset-93c66898-a62a-4c15-9b46-4bdca206f706",
+   "asset-71070337-8eff-4c0d-8bca-7d20d7bbf402",
+   "analysis-proxy-ios-D6F664EF-4CA4-49D1-B168-0AC6E9A8FC8B.mp4",
+   "analysis-proxy-ios-463E703E-92AF-4720-9D4D-411F66174A33.mp4",
+   "analysis-proxy-ios-7D83E3FF-1430-4A18-BF5E-8D54767481F5.mp4",
+   "asset-cfeb1931-4552-4645-a255-6eb564154abd",
+   "analysis-proxy-ios-4227F2B6-A776-4471-81AE-6BBE67F3EF5C.mp4",
+   "analysis-proxy-ios-9A38CCBB-A1CA-45C9-AF59-BAF74A3BB6F0.mp4",
+   "asset-c249115f-b30f-41c3-8f4a-e2df73769112",
+   "asset-5d09e9f9-d527-4807-b707-f0757db00cf6",
+   "analysis-proxy-ios-2D513540-2F44-4D3F-A700-415922110F68.mp4"
+  ],
+  "video_reuse_policy": "once",
+  "optional_treatments": [],
+  "selected_music_section": null
+ },
+ "brief": {
+  "version": 4,
+  "requirements": [
+   {
+    "id": "r1",
+    "kind": "text",
+    "facts": {
+     "research": {
+      "topic": "The creator’s LASK–Fenerbahçe away match in Linz on December 9, 2026; verify the fixture, competition and match details",
+      "request_quote": "Add details from the match and create a vlog."
+     }
+    },
+    "scope": "global",
+    "status": "open",
+    "literal": null,
+    "description": "Add details from the match, identified by the creator as December 9 2026.",
+    "source_turn_id": "5ac08355-bf3b-4fc0-b6b4-7fa7e89b88cb"
+   },
+   {
+    "id": "r2",
+    "kind": "style",
+    "facts": {},
+    "scope": "global",
+    "status": "open",
+    "literal": null,
+    "description": "Create a vlog of the away trip.",
+    "source_turn_id": "8fd20cd5-4001-4c08-ae81-ae5d303a5809"
+   },
+   {
+    "id": "r3",
+    "kind": "timing",
+    "facts": {},
+    "scope": "per_clip",
+    "status": "open",
+    "literal": null,
+    "description": "Fast switch between images",
+    "source_turn_id": "8fd20cd5-4001-4c08-ae81-ae5d303a5809"
+   },
+   {
+    "id": "r4",
+    "kind": "style",
+    "facts": {
+     "text_style": "running_guide"
+    },
+    "scope": "global",
+    "status": "open",
+    "literal": null,
+    "description": "Running guide",
+    "source_turn_id": "2fbfeb05-b380-460e-891b-7f5d1ba46105"
+   },
+   {
+    "id": "r5",
+    "kind": "select",
+    "facts": {},
+    "scope": "global",
+    "status": "open",
+    "literal": null,
+    "description": "Pick those clips for me.",
+    "source_turn_id": "7b3950ca-a50b-4a1e-b071-09c612a7dc4c"
+   },
+   {
+    "id": "r6",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-c249115f-b30f-41c3-8f4a-e2df73769112",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "7b3950ca-a50b-4a1e-b071-09c612a7dc4c"
+   },
+   {
+    "id": "r7",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-5d09e9f9-d527-4807-b707-f0757db00cf6",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "7b3950ca-a50b-4a1e-b071-09c612a7dc4c"
+   },
+   {
+    "id": "r8",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-cfeb1931-4552-4645-a255-6eb564154abd",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "7b3950ca-a50b-4a1e-b071-09c612a7dc4c"
+   },
+   {
+    "id": "r9",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-b56dbc19-f921-4193-804b-1aeb9fe59fda",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "7b3950ca-a50b-4a1e-b071-09c612a7dc4c"
+   },
+   {
+    "id": "r10",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-6e35cb57-b7fc-4af4-b27c-ce10c7cac767",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "7b3950ca-a50b-4a1e-b071-09c612a7dc4c"
+   },
+   {
+    "id": "r11",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-f18e5e8e-8c95-4613-863e-060c46b606d3",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "7b3950ca-a50b-4a1e-b071-09c612a7dc4c"
+   },
+   {
+    "id": "r12",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-ed19e9e6-988f-46d4-afdc-9b27de899084",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "7b3950ca-a50b-4a1e-b071-09c612a7dc4c"
+   },
+   {
+    "id": "r13",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-ee60dcf5-d83f-46da-9280-2a2f3ed916c9",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "7b3950ca-a50b-4a1e-b071-09c612a7dc4c"
+   },
+   {
+    "id": "r14",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-93c66898-a62a-4c15-9b46-4bdca206f706",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "7b3950ca-a50b-4a1e-b071-09c612a7dc4c"
+   },
+   {
+    "id": "r15",
+    "kind": "style",
+    "facts": {
+     "photo_placement": "sequence"
+    },
+    "scope": "clip:asset-71070337-8eff-4c0d-8bca-7d20d7bbf402",
+    "status": "open",
+    "literal": null,
+    "description": "Photos full screen",
+    "source_turn_id": "7b3950ca-a50b-4a1e-b071-09c612a7dc4c"
+   }
+  ]
+ },
+ "recorded": {
+  "ordering_basis": "attachment",
+  "clip_ids": [
+   "analysis-proxy-ios-9A38CCBB-A1CA-45C9-AF59-BAF74A3BB6F0.mp4",
+   "c249115f-b30f-41c3-8f4a-e2df73769112",
+   "5d09e9f9-d527-4807-b707-f0757db00cf6",
+   "analysis-proxy-ios-4227F2B6-A776-4471-81AE-6BBE67F3EF5C.mp4",
+   "cfeb1931-4552-4645-a255-6eb564154abd",
+   "analysis-proxy-ios-2D513540-2F44-4D3F-A700-415922110F68.mp4",
+   "b56dbc19-f921-4193-804b-1aeb9fe59fda",
+   "6e35cb57-b7fc-4af4-b27c-ce10c7cac767",
+   "analysis-proxy-ios-463E703E-92AF-4720-9D4D-411F66174A33.mp4",
+   "f18e5e8e-8c95-4613-863e-060c46b606d3",
+   "analysis-proxy-ios-D6F664EF-4CA4-49D1-B168-0AC6E9A8FC8B.mp4",
+   "93c66898-a62a-4c15-9b46-4bdca206f706",
+   "71070337-8eff-4c0d-8bca-7d20d7bbf402",
+   "analysis-proxy-ios-7D83E3FF-1430-4A18-BF5E-8D54767481F5.mp4"
+  ],
+  "research": {
+   "note": "The sourced text the creator approved (prepared before approval, design B1, replayed at render): the 10 facts the search returned, and the 8 rows written over the whole video.",
+   "retrieved_at": "2026-12-15T12:31:11.703697+00:00",
+   "evidence_facts": [
+    {
+     "id": "fact-0",
+     "text": "LASK–Fenerbahçe on December 9, 2026 was a 2026/27 UEFA Champions League league-phase matchday-six fixture, not a friendly.",
+     "sources": [
+      {
+       "url": "https://www.lask.at/de/m/news/grosse-buehne-grosser-gegner-lask-empfaengt-fenerbahce",
+       "title": "Grosse Bühne, grosser Gegner: LASK empfängt Fenerbahçe"
+      }
+     ]
+    },
+    {
+     "id": "fact-1",
+     "text": "LASK–Fenerbahçe was hosted by LASK at Linz’s Oberösterreich Arena, also known as Raiffeisen Arena, with kickoff scheduled for 21:00 local time.",
+     "sources": [
+      {
+       "url": "https://www.lask.at/de/m/news/grosse-buehne-grosser-gegner-lask-empfaengt-fenerbahce",
+       "title": "Grosse Bühne, grosser Gegner: LASK empfängt Fenerbahçe"
+      }
+     ]
+    },
+    {
+     "id": "fact-2",
+     "text": "LASK–Fenerbahçe was the clubs’ first competitive meeting, according to LASK’s official preview.",
+     "sources": [
+      {
+       "url": "https://www.lask.at/de/m/news/grosse-buehne-grosser-gegner-lask-empfaengt-fenerbahce",
+       "title": "Grosse Bühne, grosser Gegner: LASK empfängt Fenerbahçe"
+      }
+     ]
+    },
+    {
+     "id": "fact-3",
+     "text": "Before LASK–Fenerbahçe, Fenerbahçe had eight points and LASK six after five league-phase matches.",
+     "sources": [
+      {
+       "url": "https://www.lask.at/de/m/news/grosse-buehne-grosser-gegner-lask-empfaengt-fenerbahce",
+       "title": "Grosse Bühne, grosser Gegner: LASK empfängt Fenerbahçe"
+      }
+     ]
+    },
+    {
+     "id": "fact-4",
+     "text": "In LASK–Fenerbahçe, Mattéo Guendouzi opened the scoring in the 26th minute with a deflected shot following a defensive clearance.",
+     "sources": [
+      {
+       "url": "https://www.haberturk.com/spor/lask-linz-fenerbahce-mac-sonucu-iste-lask-fb-maci-ozeti-ve-golleri-sampiyonlar-ligi-3933477",
+       "title": "LASK Linz Fenerbahçe MAÇ SONUCU - İşte LASK FB maçı özeti ve golleri (Şampiyonlar Ligi) - Son Dakika Fenerbahçe Haberleri - Habertürk"
+      }
+     ]
+    },
+    {
+     "id": "fact-5",
+     "text": "In LASK–Fenerbahçe, Samuel Adeniran equalised in the 58th minute after Fenerbahçe failed to clear a left-sided attack.",
+     "sources": [
+      {
+       "url": "https://www.haberturk.com/spor/lask-linz-fenerbahce-mac-sonucu-iste-lask-fb-maci-ozeti-ve-golleri-sampiyonlar-ligi-3933477",
+       "title": "LASK Linz Fenerbahçe MAÇ SONUCU - İşte LASK FB maçı özeti ve golleri (Şampiyonlar Ligi) - Son Dakika Fenerbahçe Haberleri - Habertürk"
+      }
+     ]
+    },
+    {
+     "id": "fact-6",
+     "text": "In LASK–Fenerbahçe, Mason Greenwood restored the visitors’ lead in the 76th minute, finishing Archie Brown’s low cross after Oğuz Aydın’s pass down the left.",
+     "sources": [
+      {
+       "url": "https://www.haberturk.com/spor/lask-linz-fenerbahce-mac-sonucu-iste-lask-fb-maci-ozeti-ve-golleri-sampiyonlar-ligi-3933477",
+       "title": "LASK Linz Fenerbahçe MAÇ SONUCU - İşte LASK FB maçı özeti ve golleri (Şampiyonlar Ligi) - Son Dakika Fenerbahçe Haberleri - Habertürk"
+      }
+     ]
+    },
+    {
+     "id": "fact-7",
+     "text": "In LASK–Fenerbahçe, Christoph Lang scored the decisive equaliser in the 83rd minute, converting his own rebound after Saša Kalajdžić knocked down a left-wing cross.",
+     "sources": [
+      {
+       "url": "https://www.haberturk.com/spor/lask-linz-fenerbahce-mac-sonucu-iste-lask-fb-maci-ozeti-ve-golleri-sampiyonlar-ligi-3933477",
+       "title": "LASK Linz Fenerbahçe MAÇ SONUCU - İşte LASK FB maçı özeti ve golleri (Şampiyonlar Ligi) - Son Dakika Fenerbahçe Haberleri - Habertürk"
+      }
+     ]
+    },
+    {
+     "id": "fact-8",
+     "text": "LASK–Fenerbahçe finished 2–2, as confirmed by UEFA’s full-time statistics document.",
+     "sources": [
+      {
+       "url": "https://www.uefa.com/newsfiles/UCL/2027/2049659_TS.pdf#page=1",
+       "title": "# Team Statistics Full Time"
+      }
+     ]
+    },
+    {
+     "id": "fact-9",
+     "text": "LASK–Fenerbahçe left the clubs on seven and nine league-phase points respectively; Habertürk’s report inconsistently gives Fenerbahçe eight points in its introduction but nine in its main text.",
+     "sources": [
+      {
+       "url": "https://www.lask.at/de/m/news/grosse-buehne-grosser-gegner-lask-empfaengt-fenerbahce",
+       "title": "Grosse Bühne, grosser Gegner: LASK empfängt Fenerbahçe"
+      }
+     ]
+    }
+   ],
+   "texts": [
+    {
+     "text": "Fenerbahçe away at LASK.",
+     "level": "hook",
+     "start_s": 0.0,
+     "end_s": 3.4,
+     "media_ids": [
+      "analysis-proxy-ios-9A38CCBB-A1CA-45C9-AF59-BAF74A3BB6F0.mp4",
+      "c249115f-b30f-41c3-8f4a-e2df73769112",
+      "5d09e9f9-d527-4807-b707-f0757db00cf6"
+     ],
+     "fact_ids": [
+      "fact-0",
+      "fact-1"
+     ]
+    },
+    {
+     "text": "We played in Linz.",
+     "level": "line",
+     "start_s": 4.0,
+     "end_s": 6.2,
+     "media_ids": [
+      "analysis-proxy-ios-4227F2B6-A776-4471-81AE-6BBE67F3EF5C.mp4",
+      "cfeb1931-4552-4645-a255-6eb564154abd"
+     ],
+     "fact_ids": [
+      "fact-1"
+     ]
+    },
+    {
+     "text": "Our first meeting.",
+     "level": "line",
+     "start_s": 6.2,
+     "end_s": 7.7,
+     "media_ids": [
+      "analysis-proxy-ios-2D513540-2F44-4D3F-A700-415922110F68.mp4"
+     ],
+     "fact_ids": [
+      "fact-2"
+     ]
+    },
+    {
+     "text": "Mattéo Guendouzi scored first.",
+     "level": "line",
+     "start_s": 7.7,
+     "end_s": 10.1,
+     "media_ids": [
+      "b56dbc19-f921-4193-804b-1aeb9fe59fda",
+      "6e35cb57-b7fc-4af4-b27c-ce10c7cac767"
+     ],
+     "fact_ids": [
+      "fact-4"
+     ]
+    },
+    {
+     "text": "Adeniran equalised.",
+     "level": "line",
+     "start_s": 10.1,
+     "end_s": 11.6,
+     "media_ids": [
+      "analysis-proxy-ios-463E703E-92AF-4720-9D4D-411F66174A33.mp4"
+     ],
+     "fact_ids": [
+      "fact-5"
+     ]
+    },
+    {
+     "text": "Mason Greenwood restored our lead.",
+     "level": "line",
+     "start_s": 11.6,
+     "end_s": 14.3,
+     "media_ids": [
+      "f18e5e8e-8c95-4613-863e-060c46b606d3",
+      "analysis-proxy-ios-D6F664EF-4CA4-49D1-B168-0AC6E9A8FC8B.mp4"
+     ],
+     "fact_ids": [
+      "fact-6"
+     ]
+    },
+    {
+     "text": "Christoph Lang equalised.",
+     "level": "line",
+     "start_s": 14.3,
+     "end_s": 16.7,
+     "media_ids": [
+      "93c66898-a62a-4c15-9b46-4bdca206f706",
+      "71070337-8eff-4c0d-8bca-7d20d7bbf402"
+     ],
+     "fact_ids": [
+      "fact-7"
+     ]
+    },
+    {
+     "text": "The match ended 2–2.",
+     "level": "line",
+     "start_s": 16.7,
+     "end_s": 18.2,
+     "media_ids": [
+      "analysis-proxy-ios-7D83E3FF-1430-4A18-BF5E-8D54767481F5.mp4"
+     ],
+     "fact_ids": [
+      "fact-8"
+     ]
+    }
+   ]
+  }
+ },
+ "part_searches": {
+  "note": "KRI-1839. Hand-written stand-ins for what a story part's own search returns, one claim per line from the public page each cites (read 2026-12-18). Not a recorded provider answer: no live search was run for this fixture. The Linz answer also carries the match result, which a part's search can find and must never place.",
+  "retrieved_at": "2026-12-18T09:00:00Z",
+  "answers": {
+   "Salzburg": [
+    {
+     "id": "fact-0",
+     "text": "The Salzburg Christkindlmarkt, as it is known today around the world, has existed since 1974.",
+     "sources": [
+      {
+       "title": "Salzburg Christkindlmarkt on Dom- and Residenzplatz Square",
+       "url": "https://www.salzburg.info/en/travel-info/infos/salzburg-christkindlmarkt-on-dom-and-residenzplatz-square_az_239582"
+      }
+     ]
+    },
+    {
+     "id": "fact-1",
+     "text": "The historic Salzburg Christmas market on Domplatz and Residenzplatz celebrated its 50th anniversary in 2024.",
+     "sources": [
+      {
+       "title": "Salzburg Christkindlmarkt on Dom- and Residenzplatz Square",
+       "url": "https://www.salzburg.info/en/travel-info/infos/salzburg-christkindlmarkt-on-dom-and-residenzplatz-square_az_239582"
+      }
+     ]
+    },
+    {
+     "id": "fact-2",
+     "text": "The Salzburg Christkindlmarkt has around 100 market stands.",
+     "sources": [
+      {
+       "title": "Salzburg Christkindlmarkt on Dom- and Residenzplatz Square",
+       "url": "https://www.salzburg.info/en/travel-info/infos/salzburg-christkindlmarkt-on-dom-and-residenzplatz-square_az_239582"
+      }
+     ]
+    },
+    {
+     "id": "fact-3",
+     "text": "The Salzburg Christkindlmarkt goes back to the late 15th century, when the Tandlmarkt was held on Cathedral Square.",
+     "sources": [
+      {
+       "title": "Salzburg Christkindlmarkt on Dom- and Residenzplatz Square",
+       "url": "https://www.salzburg.info/en/travel-info/infos/salzburg-christkindlmarkt-on-dom-and-residenzplatz-square_az_239582"
+      }
+     ]
+    }
+   ],
+   "Linz": [
+    {
+     "id": "fact-0",
+     "text": "The Christkindlmarkt on Linz's Hauptplatz has long been the market of artists and craftspeople.",
+     "sources": [
+      {
+       "title": "Christkindlmarkt am Hauptplatz",
+       "url": "https://www.oberoesterreich.at/oesterreich-veranstaltung/detail/430191887/christkindlmarkt-am-hauptplatz.html"
+      }
+     ]
+    },
+    {
+     "id": "fact-1",
+     "text": "On Linz's Hauptplatz the Christkindlmarkt stalls surround a large Christmas tree among Baroque townhouses.",
+     "sources": [
+      {
+       "title": "Christkindlmarkt am Hauptplatz",
+       "url": "https://www.oberoesterreich.at/oesterreich-veranstaltung/detail/430191887/christkindlmarkt-am-hauptplatz.html"
+      }
+     ]
+    },
+    {
+     "id": "fact-2",
+     "text": "The 20 m high Baroque Trinity Column stands in the middle of Linz's Hauptplatz.",
+     "sources": [
+      {
+       "title": "Trinity Column",
+       "url": "https://www.upperaustria.com/en/oesterreich-poi/detail/401927/trinity-column.html"
+      }
+     ]
+    },
+    {
+     "id": "fact-3",
+     "text": "Linz's Trinity Column was completed in 1723.",
+     "sources": [
+      {
+       "title": "Trinity Column",
+       "url": "https://www.upperaustria.com/en/oesterreich-poi/detail/401927/trinity-column.html"
+      }
+     ]
+    },
+    {
+     "id": "fact-4",
+     "text": "LASK and Fenerbahçe drew 2–2 at the Raiffeisen Arena in Linz.",
+     "sources": [
+      {
+       "url": "https://www.uefa.com/newsfiles/UCL/2027/2049659_TS.pdf#page=1",
+       "title": "# Team Statistics Full Time"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

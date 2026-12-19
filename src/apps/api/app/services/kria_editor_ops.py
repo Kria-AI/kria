@@ -1956,10 +1956,11 @@ def _background_snapshot(
         from app.agents.editor_ops_v2.background import (  # noqa: PLC0415
             MIN_LAYOUT_S,
             is_bars_shaped,
+            shown_lane,
         )
 
         duration = background_duration_s(variant)
-        if duration >= MIN_LAYOUT_S and is_bars_shaped(current, duration):
+        if duration >= MIN_LAYOUT_S and is_bars_shaped(shown_lane(job, current), duration):
             # KRI-1658: a lane made of bars (KRI-1656). Nothing shows `current`: it is a
             # placeholder under the windows and her own take, so the model must not call it
             # the background. Absent on every other lane, so their snapshots keep their shape.
@@ -3071,6 +3072,10 @@ def project_editor_draft(
         derived = derived_phone_overlays(job, projected)
         if derived is not None:
             projected["media_overlays"] = derived
+    if isinstance(payload.get("phone_timed_cards"), list):
+        # The cards a photo placement turn wrote (an empty list is "no cards"), so the next turn
+        # and an undo read the draft's cards, not the saved edit's.
+        projected["phone_timed_cards"] = copy.deepcopy(payload["phone_timed_cards"])
     for key in ("orientation", "landscape_fit"):
         if isinstance(payload.get(key), str):
             projected[key] = payload[key]
@@ -4635,6 +4640,7 @@ def compile_editor_ops(
     before_camera = copy.deepcopy(state.camera_effects)
     before_sfx = copy.deepcopy(state.sound_effects)
     before_overlays = copy.deepcopy(state.media_overlays)
+    before_cards = copy.deepcopy(state.phone_timed_cards)
 
     canvas_initial = {
         lane: copy.deepcopy(getattr(state, lane))
@@ -4985,6 +4991,7 @@ def compile_editor_ops(
             camera_effects=before_camera,
             sound_effects=before_sfx,
             media_overlays=before_overlays,
+            phone_timed_cards=before_cards,
         ),
     )
 
@@ -4998,6 +5005,7 @@ def _before_lanes(
     camera_effects: list[dict[str, Any]],
     sound_effects: list[dict[str, Any]],
     media_overlays: list[dict[str, Any]] | None = None,
+    phone_timed_cards: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Pre-op lane values for the lanes this bundle changed (commit shape)."""
     changed = state.changed
@@ -5036,6 +5044,8 @@ def _before_lanes(
         before["sound_effects"] = sound_effects
     if "media_overlays" in changed:
         before["media_overlays"] = media_overlays or []
+    if "phone_timed_cards" in changed:
+        before["phone_timed_cards"] = phone_timed_cards or []
     if "drawings" in changed:
         before["drawings"] = copy.deepcopy(variant.get("drawings") or [])
     if "speaker_background" in changed:

@@ -472,3 +472,19 @@ def test_photos_the_phone_cannot_draw_refuse_the_job_not_the_photo(monkeypatch):
         _run(world)
 
     assert world.db.commits == 0 and "variants" not in world.job.assembly_plan
+
+
+def test_a_visuals_video_refuses_the_job_not_the_video(monkeypatch):
+    from app.pipeline.phone_guided_plan import PhotosHaveNoSeat
+    from tests._speech_photos import pool_video
+
+    world = _world(monkeypatch)
+    _with_photos(monkeypatch, world, count=0)
+    monkeypatch.setattr(
+        gb, "_load_unified_montage_visuals", lambda *_a, **_k: [pool_video(world.job.user_id)]
+    )
+
+    with pytest.raises(PhotosHaveNoSeat, match="video"):
+        _run(world)
+
+    assert world.db.commits == 0 and "variants" not in world.job.assembly_plan

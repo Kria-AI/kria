@@ -52,6 +52,32 @@ Failure list (written before the code; each row names the test that runs it):
   S18 a proposer that fails: chat still writes one ask with no ideas, so she can describe her
       own (the phone's open route now does the same, ``tests/routes/test_scene_thread_events.py``
       F15); nothing is made.
+  S19 a database error after the proposer answered and before anything is recorded: the task
+      retries and the sets are recorded once (the proposer is asked again, at most once per
+      retry).
+  S20 a database error recording a change: retried, one change, the scene designed once.
+  S21 the enqueue is lost (the broker refuses the publish, the message expired in a backed-up
+      queue, or the worker died after the commit): the turn still completes with its reply, the
+      sweep republishes it once the first delivery's time limit has passed, the sets appear once,
+      the sweep then finds them and publishes nothing, and a late delivery of the first message
+      starts nothing twice.
+  S22 the sweep leaves alone a turn still inside the first delivery's time, a turn past its
+      window (the edit may have moved on) and a turn that does not carry scene asks.
+  S23 a turn that committed its asks cannot be cancelled (``cancel_turn`` takes back only a turn
+      that has not committed work), so a cancel racing the delivery or a retry starts nothing
+      less and nothing more: the asks still start once.
+  S24 she asks again when the scene did not show: the sweep leaves the older turn alone, so the
+      scene she named is made once.
+  S25 one turn carrying a scene ask and a change, the change failing on the database after the
+      ask was recorded: the retry finds the ask (``exists``), starts the change, asks the
+      proposer once for the turn.
+  S26 an ask that records nothing (a change refused as S13) is republished by the sweep and is a
+      no-op again: no proposer call, no change.
+  S27 the sibling tasks (the server and planned opens) retry the same errors and find what the
+      first run wrote (``tests/kria/test_scene_planned_postgres.py`` P22,
+      ``tests/kria/test_scene_set_render_ready_postgres.py`` O5); the retry budget of every scene
+      task ends inside the message's life and the broker's visibility timeout
+      (``tests/tasks/test_scene_task_retry.py``).
 """
 
 from __future__ import annotations
@@ -61,11 +87,19 @@ import uuid
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
 from app.database import sync_session
-from app.kria import scene_backend
-from app.models import CreatorAgentTurn, CreatorEditDraft, Job
+from app.kria import scene_backend, scene_change, scene_set
+from app.models import (
+    CreationThread,
+    CreationThreadEvent,
+    CreatorAgentTurn,
+    CreatorEditDraft,
+    Job,
+)
 from app.services.client_protocol import clear_request_context
+from app.tasks import scene_sets as scene_set_tasks
 from tests.kria import scene_change_chain as cc
 from tests.kria import scene_chat_chain as sc
 from tests.kria import scene_set_chain as chain
@@ -577,6 +611,163 @@ async def test_a_draft_edit_and_a_scene_ask_in_one_message(world, rig):
     assert await sc.run_enqueued(rig) == [["opened"]]
 
 
+SCENE_LINE = {
+    "en": "Working on scenes for that. They'll show up here.",
+    "tr": "Bunun için sahneler hazırlıyorum. Burada görünecekler.",
+}
+_FIRST_CAPTION = {
+    "message": "make the first caption say Hello team and add a scene about the formation",
+    "copilot": {
+        "intent": "edit",
+        "confidence": 0.9,
+        "reply": "Changed the first caption.",
+        "claimed_ops": ["edit_caption"],
+        "ops": [
+            {"op": "edit_caption", "cue_index": 0, "text": "Hello team"},
+            {"op": "request_scenes", "request": "a scene about the formation"},
+        ],
+    },
+}
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+async def test_m1_a_receipt_reply_still_names_the_scene_ask(world, rig, monkeypatch, language):
+    await sc.placed(world)
+    _brief_on(monkeypatch, "make the first caption say Hello team")
+    turn = await sc.chat(world, rig, {**_FIRST_CAPTION, "language": language})
+    assert turn["status"] == "completed" and turn["enqueued"] == 1, turn
+    assert SCENE_LINE[language] in turn["reply"], turn["reply"]
+    with sync_session() as db:
+        event = db.scalars(
+            select(CreationThreadEvent).where(
+                CreationThreadEvent.thread_id == world.thread_id,
+                CreationThreadEvent.event_type == "draft_applied",
+            )
+        ).one()
+    assert SCENE_LINE[language] in event.payload["reply_lead"], event.payload
+    assert await sc.run_enqueued(rig) == [["opened"]]
+
+
+async def test_m2_a_scene_ask_beside_an_unsupported_ask_is_started_and_the_refusal_is_kept(
+    world, rig
+):
+    await sc.placed(world)
+    spec = {
+        "message": "turn the video into a cartoon and add a scene about the formation",
+        "copilot": {
+            "intent": "edit",
+            "confidence": 0.9,
+            "reply": "I can't turn the whole video into a cartoon.",
+            "claimed_ops": [],
+            "ops": [{"op": "request_scenes", "request": "a scene about the formation"}],
+            "unmet_requests": [
+                {
+                    "request": "turn the video into a cartoon",
+                    "reason": "I can't turn the whole video into a cartoon.",
+                }
+            ],
+        },
+    }
+    turn = await sc.chat(world, rig, spec)
+    assert turn["status"] == "completed" and turn["enqueued"] == 1, turn
+    assert "I can't turn the whole video into a cartoon." in turn["reply"], turn["reply"]
+    assert SCENE_LINE["en"] in turn["reply"], turn["reply"]
+    assert await sc.run_enqueued(rig) == [["opened"]]
+
+
+_OPEN = [{"op": "request_scenes", "request": "a scene about the formation"}]
+_CUT = [{"op": "apply_speech_cut_candidate", "candidate_id": "cut_1"}]
+
+
+def _copilot_says(**fields):  # noqa: ANN003, ANN202
+    from app.routes._copilot import CopilotTurnResponse
+
+    return CopilotTurnResponse(
+        **{"intent": "edit", "confidence": 0.9, "reply": "Done.", "scene_actions": _OPEN, **fields}
+    )
+
+
+async def _planned(world, monkeypatch, response, *, language, failed_render=False):  # noqa: ANN001, ANN202
+    """What the planner makes of one copilot answer that carries a scene ask beside it."""
+    from dataclasses import replace
+
+    from app.kria import planner
+    from app.kria.reply_language import reply_language_for
+    from app.models import PlanItem
+    from app.services.kria_editor_ops import EditorDraftBasis
+    from app.services.turn_checkpoint import turn_run_id
+
+    async def copilot(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        return response
+
+    monkeypatch.setattr(planner, "run_copilot_turn", copilot)
+    if failed_render:
+        load = planner._load_editor_target
+
+        async def failed(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+            target = await load(*args, **kwargs)
+            return replace(target, recovery_basis=EditorDraftBasis("draft", "hash"))
+
+        monkeypatch.setattr(planner, "_load_editor_target", failed)
+    await sc.placed(world)
+    token = turn_run_id.set(str(uuid.uuid4()))
+    try:
+        with reply_language_for(language):
+            async with sc.AsyncSessionLocal() as db:
+                return await planner._plan_editor_revision(
+                    db,
+                    thread_id=world.thread_id,
+                    item=await db.get(PlanItem, world.item_id),
+                    user_message="cut my silences and add a scene about the formation",
+                    requirements=[],
+                )
+    finally:
+        turn_run_id.reset(token)
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize(
+    "case",
+    ["speech_cut", "failed_render_correction", "too_many_ops", "unsupported"],
+)
+async def test_m3_every_plan_a_mixed_turn_ends_as_starts_and_names_its_scene_ask(
+    world, rig, monkeypatch, case, language
+):
+    fields = {
+        "speech_cut": {"ops": _CUT, "outcome": "proposed"},
+        "failed_render_correction": {"ops": _CUT, "outcome": "proposed"},
+        "too_many_ops": {
+            "ops": [{"op": "edit_caption", "cue_index": i, "text": f"t{i}"} for i in range(80)],
+            "outcome": "proposed",
+        },
+        "unsupported": {
+            "outcome": "unsupported",
+            "reply": "That kind of edit isn't available for this draft yet.",
+            "rejection_reasons": [{"reason": "unsupported_style", "detail": "Not a cartoon."}],
+        },
+    }[case]
+    plan = await _planned(
+        world,
+        monkeypatch,
+        _copilot_says(**fields),
+        language=language,
+        failed_render=case == "failed_render_correction",
+    )
+    assert plan is not None
+    assert [a["kind"] for a in plan.scene_actions] == ["open"], plan
+    assert plan.scene_reply == SCENE_LINE[language]
+    if plan.mode == "respond":
+        assert plan.response.endswith(SCENE_LINE[language]), plan.response
+    else:
+        assert [i.tool_name for i in plan.intents][0] == "draft.apply_editor_ops"
+
+
+async def test_m4_a_scene_ask_alone_is_exactly_its_line(world, rig, monkeypatch):
+    plan = await _planned(world, monkeypatch, _copilot_says(outcome="no_effect"), language="en")
+    assert plan.response == SCENE_LINE["en"] and plan.scene_reply is None
+    assert [a["kind"] for a in plan.scene_actions] == ["open"]
+
+
 async def test_a_chat_change_the_backend_cannot_place_fails_before_any_design(world, rig):
     first, _second = await sc.placed(world)
     card = first.placement_id
@@ -599,6 +790,205 @@ async def test_s18_a_proposer_that_fails_still_opens_her_set_with_no_ideas(world
     assert await sc.run_enqueued(rig) == [["opened"]]
     (opened,) = sc.chat_sets(world)
     assert opened["scenes"] == [] and opened["request"] == "a scene about the formation"
+
+
+def _database_hiccup() -> OperationalError:
+    return OperationalError("update creation_threads", {}, Exception("connection lost"))
+
+
+async def test_s19_a_database_error_before_the_sets_are_recorded_is_retried(
+    world, rig, monkeypatch
+):
+    await sc.placed(world)
+    await sc.chat(world, rig, TURNS["open_en"])
+    real = scene_set.record_sets
+    calls = []
+
+    async def lost_once(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        calls.append(1)
+        if len(calls) == 1:
+            raise _database_hiccup()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(scene_set, "record_sets", lost_once)
+    assert await sc.deliver_with_retries(rig) == [["opened"]]
+    assert len(calls) == 2
+    assert len(sc.chat_sets(world)) == 2
+    (named,), (ask,) = sc.offers(world)
+    assert (_scenes(named), _scenes(ask)) == (
+        [("Our 4-3-3", "making")],
+        [("Training days", "idea")],
+    )
+    assert len(world.replay.proposer_prompts) <= 3, "one proposal per run, the first was lost"
+
+
+async def test_s20_a_database_error_recording_a_change_is_retried(world, rig, monkeypatch):
+    _first, second = await sc.placed(world)
+    card = second.placement_id
+    spec = TURNS["prompt"]
+    world.replay.designs[spec["copilot"]["ops"][0]["prompt"]] = cc.answer(spec["answer"])
+    await sc.chat(world, rig, spec, card=card)
+    designed = len(world.replay.designed_prompts())
+    real = scene_change.record_change
+    calls = []
+
+    async def lost_once(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        calls.append(1)
+        if len(calls) == 1:
+            raise _database_hiccup()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(scene_change, "record_change", lost_once)
+    assert await sc.deliver_with_retries(rig) == [["started"]]
+    assert len(calls) == 2 and len(sc.changes(world, card)) == 1
+    (change,) = sc.changes(world, card)
+    await sc.resume(world, card, change["id"])
+    chain.render_pending(world)
+    await sc.resume(world, card, change["id"])
+    assert [c["state"] for c in sc.changes(world, card)] == ["ready"]
+    assert len(world.replay.designed_prompts()) == designed + 1
+
+
+async def test_s21_a_lost_enqueue_is_republished_once_and_starts_nothing_twice(
+    world, rig, monkeypatch
+):
+    await sc.placed(world)
+
+    def broker_refuses(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        raise ConnectionError("broker down")
+
+    monkeypatch.setattr(
+        scene_set_tasks.run_chat_scene_actions, "apply_async", broker_refuses, raising=False
+    )
+    turn = await sc.chat(world, rig, TURNS["open_en"])
+    assert turn["status"] == "completed" and turn["reply"].startswith("Working on scenes"), turn
+    assert turn["scene_actions"] and rig.enqueued == []
+    monkeypatch.setattr(
+        scene_set_tasks.run_chat_scene_actions,
+        "apply_async",
+        lambda *a, **k: rig.enqueued.append(k["kwargs"]),
+        raising=False,
+    )
+    assert sc.redrive() == 0, "the first delivery's time is not over"
+    sc.age_turn(turn["turn_id"], seconds=scene_set_tasks.CHAT_REDRIVE_GRACE_S + 5)
+    assert sc.redrive() == 1
+    first_message = list(rig.enqueued)
+    assert await sc.run_enqueued(rig) == [["opened"]]
+    assert sc.redrive() == 0, "it left its mark, so nothing more is published"
+    rig.enqueued.extend(first_message)
+    assert await sc.run_enqueued(rig) == [["exists"]]
+    assert len(sc.chat_sets(world)) == 2 and len(sc.offers(world)[0]) == 1
+
+
+async def test_s22_the_sweep_leaves_alone_what_is_not_stalled(world, rig, monkeypatch):
+    await sc.placed(world)
+    window = scene_set_tasks.CHAT_REDRIVE_WINDOW_S
+    grace = scene_set_tasks.CHAT_REDRIVE_GRACE_S
+    first = await sc.chat(world, rig, TURNS["open_en"])
+    rig.enqueued.clear()
+    assert sc.redrive() == 0, "inside the first delivery's time"
+    sc.age_turn(first["turn_id"], seconds=window + 60)
+    assert sc.redrive() == 0, "past the window"
+    sc.age_turn(first["turn_id"], seconds=grace + 5)
+    plain = await sc.chat(world, rig, TURNS["unknown_card"])
+    assert not plain["scene_actions"]
+    sc.age_turn(plain["turn_id"], seconds=grace + 5)
+    assert sc.redrive() == 1 and len(rig.enqueued) == 1
+    assert rig.enqueued[0]["turn_id"] == first["turn_id"]
+
+
+async def test_s23_a_turn_that_committed_its_asks_cannot_be_cancelled(world, rig):
+    from app.database import AsyncSessionLocal
+    from app.kria.runtime import RuntimeFailure, cancel_turn
+
+    await sc.placed(world)
+    turn = await sc.chat(world, rig, TURNS["open_en"])
+    with sync_session() as db:
+        revision = int(db.get(CreationThread, world.thread_id).revision)
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(RuntimeFailure) as refused:
+            await cancel_turn(
+                db,
+                thread_id=world.thread_id,
+                turn_id=uuid.UUID(turn["turn_id"]),
+                creator_id=world.user_id,
+                expected_thread_revision=revision,
+            )
+    assert refused.value.code == "turn_not_cancellable"
+    assert await sc.deliver_with_retries(rig) == [["opened"]]
+
+
+async def test_s24_asking_again_leaves_the_older_lost_ask_alone(world, rig, monkeypatch):
+    await sc.placed(world)
+
+    def broker_refuses(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        raise ConnectionError("broker down")
+
+    real = scene_set_tasks.run_chat_scene_actions.apply_async
+    monkeypatch.setattr(
+        scene_set_tasks.run_chat_scene_actions, "apply_async", broker_refuses, raising=False
+    )
+    lost = await sc.chat(world, rig, TURNS["open_en"])
+    monkeypatch.setattr(scene_set_tasks.run_chat_scene_actions, "apply_async", real, raising=False)
+    sc.age_turn(lost["turn_id"], seconds=scene_set_tasks.CHAT_REDRIVE_GRACE_S + 10)
+    again = await sc.chat(world, rig, TURNS["open_en"])
+    assert await sc.run_enqueued(rig) == [["opened"]]
+    sc.age_turn(again["turn_id"], seconds=scene_set_tasks.CHAT_REDRIVE_GRACE_S + 5)
+    assert sc.redrive() == 0
+    assert len(sc.offers(world)[0]) == 1
+
+
+async def test_s25_a_retry_after_the_ask_was_recorded_starts_the_change_once(
+    world, rig, monkeypatch
+):
+    _first, second = await sc.placed(world)
+    card = second.placement_id
+    prompt = TURNS["prompt"]
+    world.replay.designs[prompt["copilot"]["ops"][0]["prompt"]] = cc.answer(prompt["answer"])
+    both = {
+        "message": "add a scene about the formation and make the scene show the 4-4-2 instead",
+        "asked": TURNS["open_en"]["asked"],
+        "copilot": {
+            **prompt["copilot"],
+            "ops": [*TURNS["open_en"]["copilot"]["ops"], *prompt["copilot"]["ops"]],
+        },
+    }
+    await sc.chat(world, rig, both, card=card)
+    real = scene_change.record_change
+    calls = []
+
+    async def lost_once(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        calls.append(1)
+        if len(calls) == 1:
+            raise _database_hiccup()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(scene_change, "record_change", lost_once)
+    proposer_calls = len(world.replay.proposer_prompts)
+    assert await sc.deliver_with_retries(rig) == [["exists", "started"]]
+    assert len(world.replay.proposer_prompts) == proposer_calls + 1
+    assert len(sc.chat_sets(world)) == 2 and len(sc.changes(world, card)) == 1
+
+
+async def test_s26_a_refused_ask_is_a_no_op_when_the_sweep_republishes_it(world, rig):
+    _first, second = await sc.placed(world)
+    card = second.placement_id
+    turn = await sc.chat(world, rig, TURNS["prompt"], card=card)
+    jobs = list(rig.enqueued)
+    rig.enqueued.clear()
+    phone = uuid.uuid4()
+    await cc.change(world, card, phone, kind="again", operation_id=second.operation_id)
+    chain.render_pending(world)
+    await sc.resume(world, card, str(phone))
+    changes = sc.changes(world, card)
+    proposer_calls = len(world.replay.proposer_prompts)
+    rig.enqueued.extend(jobs)
+    assert await sc.run_enqueued(rig) == [["refused_409"]]
+    sc.age_turn(turn["turn_id"], seconds=scene_set_tasks.CHAT_REDRIVE_GRACE_S + 5)
+    assert sc.redrive() == 1
+    assert await sc.run_enqueued(rig) == [["refused_409"]]
+    assert sc.changes(world, card) == changes
+    assert len(world.replay.proposer_prompts) == proposer_calls
 
 
 async def test_a_card_gate_closed_after_the_turn_starts_nothing(world, rig, monkeypatch):

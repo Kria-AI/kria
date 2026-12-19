@@ -134,6 +134,8 @@ import UserNotifications
         UNUserNotificationCenter.current().delegate = self
         // Exports that finished uploading while Kria was not running report here.
         DeviceExportBackgroundUploads.shared.reconnect()
+        // KRI-1788: scrub copies of clips deleted since the last launch.
+        Task.detached(priority: .background) { await TimelineScrubCopies.shared.sweepAll(under: TimelineScrubCopies.sweepRoots) }
         return true
     }
 
@@ -220,6 +222,7 @@ struct RootView: View {
             else if ProcessInfo.processInfo.arguments.contains("-ui-testing-saved-uploads") { SavedUploadsUITestHost() }
             else if ProcessInfo.processInfo.arguments.contains("-device-effects") { DeviceEffectsView() }
             else if ProcessInfo.processInfo.arguments.contains("-ui-testing-brand") { BrandPreviewHost() }
+            else if ProcessInfo.processInfo.arguments.contains("-ui-testing-generated-consent") { GeneratedMediaConsentUITestHost() }
             else if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-playback-admission") {
                 NativeEditorPlaybackAdmissionFixture()
             }

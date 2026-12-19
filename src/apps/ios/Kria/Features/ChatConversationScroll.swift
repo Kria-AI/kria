@@ -3,6 +3,9 @@ import SwiftUI
 /// The identity of the newest rows' block in the transcript.
 private let newestRowsID = "chat-newest-rows"
 
+/// Less room than this (pt, between the insets) cannot show one row of the transcript.
+private let squeezedViewport: CGFloat = 120
+
 /// Incoming replies follow the bottom only while the creator is reading there.
 /// Text reveal changes opacity, not geometry, and never drives this scroll view.
 ///
@@ -26,6 +29,12 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     let scrollRequest: Int
     var questionJump: ChatQuestionJump? = nil
     var dismissKeyboard: () -> Void = {}
+    /// KRI-1842: pin the end after a resize on the next main-actor turn, once the layout that resized it is over, not
+    /// inside it. The editor's chat sheet, raised to full height by the app, lays the transcript out at two heights in
+    /// turn while the keyboard comes up (274 and 366 pt on the iPhone 15 simulator). Pinned again inside each of those
+    /// layouts, the scroll view and the lazy stack ended on different content heights (2,353 and 1,960 pt) and no row
+    /// was drawn above the keyboard. The main chat keeps pinning inside the layout, so its end follows the keyboard.
+    var pinsEndAfterResize = false
     let drawsLatest: Bool
     /// Drawn above the history, as the lazy stack's first row (the video type row).
     @ViewBuilder let leading: () -> Leading
@@ -33,7 +42,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     @ViewBuilder let latest: () -> Latest
 
     init(isLoaded: Bool, updateToken: String, scrollRequest: Int, questionJump: ChatQuestionJump? = nil,
-         dismissKeyboard: @escaping () -> Void = {},
+         dismissKeyboard: @escaping () -> Void = {}, pinsEndAfterResize: Bool = false,
          @ViewBuilder leading: @escaping () -> Leading, @ViewBuilder content: @escaping () -> Content,
          @ViewBuilder latest: @escaping () -> Latest) {
         self.isLoaded = isLoaded
@@ -41,6 +50,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         self.scrollRequest = scrollRequest
         self.questionJump = questionJump
         self.dismissKeyboard = dismissKeyboard
+        self.pinsEndAfterResize = pinsEndAfterResize
         self.drawsLatest = true
         self.leading = leading
         self.content = content
@@ -57,6 +67,8 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
     /// How many more content-height changes may scroll to the end before the transcript itself changes again.
     @State private var heightFollows = HeightFollowBudget()
+    /// Bumped by each resize that `pinsEndAfterResize` defers; the latest one pins the end.
+    @State private var resizesToPin = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -112,9 +124,22 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             // On a long transcript (12-receipt replies) that loop did not settle: after "Make it without these" it
             // rebuilt every row 90+ times in a few seconds, or forever, and iOS killed the app (0x8BADF00D). New
             // content refills the budget; re-measuring alone cannot keep scrolling.
+            // KRI-1842: laid out (insets known) with less room than a row, the lazy stack cannot settle: it guesses the
+            // rows it cannot see from the one it can, and the pinned end moves with every guess. Counted for UI tests.
+            if new.viewport < squeezedViewport, new.inset > 0 { Perf.event("chat.squeezedLayout") }
             guard followsLatest, !userIsScrolling else { return }
             let viewportChanged = old.inset != new.inset || old.viewport != new.viewport
             guard viewportChanged || (old.height != new.height && heightFollows.take()) else { return }
+            if viewportChanged && pinsEndAfterResize {
+                resizesToPin &+= 1
+                return
+            }
+            scrollToEnd()
+        }
+        .task(id: resizesToPin) {
+            guard resizesToPin > 0 else { return }
+            await Task.yield()
+            guard !Task.isCancelled, followsLatest, !userIsScrolling else { return }
             scrollToEnd()
         }
         .onChange(of: ConversationUpdate(token: updateToken, request: scrollRequest)) { old, new in
@@ -143,7 +168,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) { proxy.scrollTo(jump.messageID, anchor: .top) }
             }
         }
-        .kriaScrollEdgeFade()
+        .kriaScrollEdgeFade(length: 56, aboveBottomInset: true)
         .overlay(alignment: .bottomTrailing) {
             ZStack {
                 if !followsLatest {

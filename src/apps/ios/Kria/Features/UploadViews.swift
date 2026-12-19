@@ -171,7 +171,7 @@ struct FootagePickerView: View {
     }
     private var montagePhotoRemaining: Int? {
         montagePhotos.map {
-            let pending = uploads.records.filter { $0.projectID == projectID && $0.role == .visual }.count
+            let pending = uploads.records.filter { $0.projectID == projectID && $0.role == .visual && !uploads.isAwaitingReady($0) }.count
             return max(0, $0.maximum - $0.attached - pending - uploads.reservedCount(projectID: projectID, role: .visual))
         }
     }
@@ -250,6 +250,9 @@ struct FootagePickerView: View {
             // with uploads overlapping, a later clip's success would erase an earlier clip's failure.
             ForEach(separateFailures) { failure in
                 KriaNoticeCard(tone: .failure, title: "\(BackgroundUploadCoordinator.displayFilename(failure.filename)): \(failure.message)",
+                               // KRI-1840: a file the phone had no room for is added again from here, once space was freed.
+                               action: failure.cause == .outOfSpace
+                                   ? KriaNoticeAction(title: String(localized: "Retry")) { Task { await uploads.retryUpload(recordID: failure.id) } } : nil,
                                link: KriaNoticeAction(title: String(localized: "Dismiss")) { uploads.dismissFailure(id: failure.id) })
             }
             if let error = uploads.lastError, failures.isEmpty { Text(error).font(KriaFont.body(12)).foregroundStyle(KriaColor.zinc) }
@@ -257,7 +260,7 @@ struct FootagePickerView: View {
     }
 
     private var pendingRecords: [UploadRecoveryRecord] {
-        uploads.records.filter { $0.projectID == projectID && matchesRole($0.role) }
+        uploads.records.filter { $0.projectID == projectID && matchesRole($0.role) && !uploads.isAwaitingReady($0) }
     }
 
     private func clearMatchingLegacyError(for id: UUID) {
@@ -613,14 +616,9 @@ struct FootagePickerView: View {
                 uploads.markInFlight(id, projectID: projectID, role: target)
                 didStart = true
                 Task {
-                    guard let media = try? await item.loadTransferable(type: ImportedMedia.self) else {
-                        uploads.clearInFlight(id)
-                        uploads.reportFailure(id: id, projectID: projectID, role: target, filename: String(localized: "Selected item"),
-                                              message: String(localized: "This file couldn’t be read. Try Files or choose it again."))
-                        return
+                    await uploads.enqueuePicked(recordID: id, projectID: projectID, role: target, purpose: purpose, itemID: itemID, limit: targetLimit) {
+                        try await item.loadTransferable(type: ImportedMedia.self)?.url
                     }
-                    _ = await uploads.enqueue(fileURL: media.url, projectID: projectID, source: .photos, consentGiven: true,
-                                              purpose: purpose, role: target, itemID: itemID, limit: targetLimit, recordID: id)
                 }
             }
         }
@@ -699,12 +697,9 @@ struct FootagePickerView: View {
         for id in ids { uploads.markInFlight(id, projectID: projectID, role: role) }
         for (item, id) in zip(chosen, ids) {
             Task {
-                guard let media = try? await item.loadTransferable(type: ImportedMedia.self) else {
-                    uploads.clearInFlight(id)
-                    uploads.reportFailure(id: id, projectID: projectID, role: role, filename: String(localized: "Selected item"), message: String(localized: "This file couldn’t be read. Try Files or choose it again."))
-                    return
+                await uploads.enqueuePicked(recordID: id, projectID: projectID, role: role, purpose: purpose, itemID: itemID, limit: limit) {
+                    try await item.loadTransferable(type: ImportedMedia.self)?.url
                 }
-                _ = await uploads.enqueue(fileURL: media.url, projectID: projectID, source: .photos, consentGiven: true, purpose: purpose, role: role, itemID: itemID, limit: limit, recordID: id)
             }
         }
     }

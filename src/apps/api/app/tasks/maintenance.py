@@ -30,7 +30,7 @@ from sqlalchemy.orm import aliased
 
 from app.config import settings
 from app.database import sync_session
-from app.models import Job, PlanItem, PlanItemAsset
+from app.models import GeneratedMediaOperation, Job, PlanItem, PlanItemAsset
 from app.services import pool_analysis_deadline as pool_deadline
 from app.services.durable_attempt_cleanup import (
     job_render_not_quiescent,
@@ -355,6 +355,18 @@ def reconcile_stale_pool_assets(*, now: datetime | None = None) -> int:
                         )
                     if isinstance(destination_path, str) and destination_path:
                         cleanup_targets.append((destination_path, None))
+                # A delete the creator started may have stopped before the Visual's other files.
+                if preview := getattr(asset, "preview_gcs_path", None):
+                    cleanup_targets.append(
+                        (preview, getattr(asset, "preview_gcs_generation", None))
+                    )
+                originals = db.execute(
+                    select(GeneratedMediaOperation.original_path).where(
+                        GeneratedMediaOperation.asset_id == asset.id,
+                        GeneratedMediaOperation.original_path.is_not(None),
+                    )
+                ).scalars()
+                cleanup_targets.extend((path, None) for path in originals.all())
                 asset.status = "cleanup_pending"
                 expired_reservations.append(
                     (
@@ -1242,7 +1254,9 @@ def manage_render_worker_lifecycle(self) -> str:
 
 @celery_app.task(name="tasks.reconcile_generated_media")
 def reconcile_generated_media_task():
+    from app.services.fal_video_jobs import sweep_fal_request_deletions
     from app.services.generated_media import reconcile_generated_media
 
     with sync_session() as db:
-        return reconcile_generated_media(db)
+        result = reconcile_generated_media(db)
+    return {**result, "fal_payloads": sweep_fal_request_deletions()}

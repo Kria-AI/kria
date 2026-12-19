@@ -14,6 +14,9 @@ struct ScrollEdgeFadeMetrics: Equatable {
     /// header, plus the Chat/Editor row when shown), from the top content inset.
     /// The scroll view's frame runs beneath it.
     var insetTop: CGFloat = 0
+    /// Height of the block floating over the bottom (the composer, including the
+    /// home indicator). The chat fade sits above this. Other screens leave it unused.
+    var insetBottom: CGFloat = 0
     /// Hidden distance below this is float residue (KRI-128), not content.
     static let hiddenFloor: CGFloat = 0.5
     /// Strengths are rounded to this step so the geometry action fires on real
@@ -38,6 +41,7 @@ struct ScrollEdgeFadeMetrics: Equatable {
             )
         )
         insetTop = max(0, contentInsets.top)
+        insetBottom = max(0, contentInsets.bottom)
     }
 
     static func strength(hidden: CGFloat, length: CGFloat) -> CGFloat {
@@ -56,13 +60,16 @@ extension View {
     ///   the scroll view (its top content inset: status bar, header, and the
     ///   Chat/Editor row when it is shown) is blurred, so text passing under that
     ///   block is frosted. With no top inset it is a thin `length` band.
-    /// - Bottom: a thin `length` band at the screen edge.
+    /// - Bottom: a thin `length` band at the screen edge. Pass `aboveBottomInset`
+    ///   when a floating bar (the chat composer) covers that edge: the band then
+    ///   sits on top of the bottom content inset, so `length` of fade stays visible
+    ///   above the bar. Callers that omit it keep the band on the screen edge.
     ///
     /// A blurred edge appears only once content has scrolled past it; at rest,
     /// with nothing past an edge, nothing is drawn. Under Reduce Transparency the
     /// blur becomes a plain fade. Frames and hit testing are never changed.
-    func kriaScrollEdgeFade(length: CGFloat = 6) -> some View {
-        modifier(KriaScrollEdgeFade(length: length))
+    func kriaScrollEdgeFade(length: CGFloat = 6, aboveBottomInset: Bool = false) -> some View {
+        modifier(KriaScrollEdgeFade(length: length, aboveBottomInset: aboveBottomInset))
     }
 }
 
@@ -86,6 +93,9 @@ private struct KriaScrollEdgeFade: ViewModifier {
     /// Thickness of the band at an edge with no floating block (the bottom, or a
     /// top with no inset).
     let length: CGFloat
+    /// Lift the bottom band by the bottom content inset. Off by default so a
+    /// caller without a floating bar still fades the screen edge.
+    var aboveBottomInset = false
     @State private var metrics = ScrollEdgeFadeMetrics()
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -98,6 +108,9 @@ private struct KriaScrollEdgeFade: ViewModifier {
 
     private var reduced: Bool { KriaTransparency.isReduced(reduceTransparency) }
     private var topHeight: CGFloat { max(metrics.insetTop, length) }
+    /// Room the composer (or nothing) takes at the screen bottom. The fade is drawn
+    /// in a full-screen overlay, so this lifts the band clear of that bar.
+    private var bottomLift: CGFloat { aboveBottomInset ? metrics.insetBottom : 0 }
 
     func body(content: Content) -> some View {
         content
@@ -124,6 +137,9 @@ private struct KriaScrollEdgeFade: ViewModifier {
             fadeEdge(strength: metrics.top, height: topHeight, atTop: true)
             Rectangle().fill(.black)
             fadeEdge(strength: metrics.bottom, height: length, atTop: false)
+            // Covered by the composer. Left fully visible so the transcript is not
+            // punched out if the inset and the bar differ by a point.
+            if bottomLift > 0 { Rectangle().fill(.black).frame(height: bottomLift) }
         }
     }
 
@@ -150,6 +166,7 @@ private struct KriaScrollEdgeFade: ViewModifier {
                 if metrics.top > 0 { blurEdge(strength: metrics.top, height: topHeight, atTop: true) }
                 Spacer(minLength: 0)
                 if metrics.bottom > 0 { blurEdge(strength: metrics.bottom, height: length, atTop: false) }
+                if bottomLift > 0 { Color.clear.frame(height: bottomLift) }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)

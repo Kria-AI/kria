@@ -37,6 +37,15 @@ U13 The undo loses the creator's own unsaved song edit from before the turn and 
     saved song instead.
 U14 A hand edit to the song after the chat turn is overwritten (the F1 rule): refused, nothing
     written. Covered for volume, window and removal by the U7 test.
+
+Photo placement (``set_photo_placement``, KRI-1799):
+
+P1  The restore record holds the cuts but not the card lane, so the turn never seals and chat
+    refuses "undo that" after "put my photos on top" (or after "make the photo full screen").
+P2  A video with no cards before the turn keeps the chat's cards after the undo: the record must
+    hold an empty lane, which a commit writes (a commit's None means "leave it").
+P3  The undo puts the cards back with other ids, order or times than the creator had.
+P7  A hand edit to the card lane after the chat turn is overwritten (the F1 rule).
 """
 
 from __future__ import annotations
@@ -68,6 +77,7 @@ from tests.kria.test_chat_undo_postgres import (  # noqa: F401 - fixtures
     _say,
     copilot,
 )
+from tests.kria.test_chat_undo_seal_table import PHOTO_TURNS
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
 
 GEN = "generation-1"
@@ -85,6 +95,7 @@ class Case:
     lane: str
     view: str  # the snapshot section the copilot reads this lane in
     hand_edit: Any  # the lane value a creator's hand edit leaves after the chat turn
+    with_lanes: tuple[str, ...] = ()  # the turn's other lanes the phone stages beside ``lane``
 
 
 def _line_meta(meta: dict[str, Any]) -> dict[str, Any]:
@@ -171,6 +182,21 @@ CASES = {
         lambda song: {**song, "volume": 0.9},
     ),
 }
+HAND_CARD = {"id": "timed-by-hand", "media_id": "H1", "start_s": 1.0, "end_s": 2.0}
+CASES["photos on top"] = Case(
+    PHOTO_TURNS["overlay, no card lane before"],
+    "phone_timed_cards",
+    "timed_overlay_repair",
+    lambda cards: [{**card, "x_frac": 0.5} for card in cards],
+    with_lanes=("timeline_slots",),
+)
+CASES["photos back full screen"] = Case(
+    PHOTO_TURNS["full screen, cards on top before"],
+    "phone_timed_cards",
+    "timed_overlay_repair",
+    lambda _cards: [HAND_CARD],
+    with_lanes=("timeline_slots",),
+)
 SONGS = sorted(name for name, case in CASES.items() if case.lane == "user_song")
 
 
@@ -196,6 +222,8 @@ def _seed(user_id, session_id, probe: Scenario, monkeypatch) -> dict[str, Any]: 
         return out
 
     monkeypatch.setattr(kria_editor_ops, "_editor_capabilities", capabilities)
+    for name, replacement in probe.patches.items():
+        monkeypatch.setattr(kria_editor_ops, name, replacement)
     with sync_session() as db:
         session = db.get(CreatorAgentSession, session_id, with_for_update=True)
         item = db.get(PlanItem, session.plan_item_id, with_for_update=True)
@@ -226,14 +254,24 @@ def _clean(sid: str) -> dict[str, Any]:
     return {"base_generation": GEN, "client_state_id": sid, "lanes": {}}
 
 
-def _phone(head: dict[str, Any], lane: str, *, sid: str, value: Any = None) -> dict[str, Any]:  # noqa: ANN401
+def _phone(
+    head: dict[str, Any],
+    lane: str,
+    *,
+    sid: str,
+    value: Any = None,  # noqa: ANN401
+    with_lanes: tuple[str, ...] = (),
+) -> dict[str, Any]:
     """What a phone at protocol 50 sends after staging ``head``'s ``lane`` (or a hand edit)."""
     wrote = head["snap"]["editor_payload"][lane]
     return {
         "base_generation": GEN,
         "client_state_id": sid,
         "draft_revision": head["rev"],
-        "lanes": {lane: wrote if value is None else value},
+        "lanes": {
+            **{other: head["snap"]["editor_payload"][other] for other in with_lanes},
+            lane: wrote if value is None else value,
+        },
     }
 
 
@@ -246,7 +284,12 @@ async def _chat_then_undo(copilot, case: Case, user_id, thread_id) -> tuple[dict
     await _say(user_id, thread_id, "Do it", _clean("s0"))
     edited = _head(thread_id)
     assert _record(edited["id"])["chat_undo"], "the turn is sealed (undoable from chat)"
-    await _say(user_id, thread_id, "Undo that", _phone(edited, case.lane, sid="s1"))
+    await _say(
+        user_id,
+        thread_id,
+        "Undo that",
+        _phone(edited, case.lane, sid="s1", with_lanes=case.with_lanes),
+    )
     return edited, _head(thread_id)
 
 
@@ -264,7 +307,12 @@ async def test_undo_puts_back_exactly_what_the_creator_had(copilot, monkeypatch,
         assert undone["rev"] > edited["rev"] and undone["gen"] == edited["gen"]
         assert _reply(thread_id).content.startswith("I undid my last change"), name
 
-        await _say(user_id, thread_id, "Look now", _phone(undone, case.lane, sid="s2"))
+        await _say(
+            user_id,
+            thread_id,
+            "Look now",
+            _phone(undone, case.lane, sid="s2", with_lanes=case.with_lanes),
+        )
         assert copilot.snapshots["Look now"][case.view] == before, f"{name}: U1/U4/U5"
         assert _record(undone["id"]) is None, "an undo stores no record"
     finally:
@@ -287,7 +335,12 @@ async def test_a_hand_edit_after_the_chat_turn_takes_the_undo_away(
         edited = _head(thread_id)
         hand = case.hand_edit(json.loads(json.dumps(_lane(edited, case.lane))))
         assert hand != _lane(edited, case.lane)
-        await _say(user_id, thread_id, "Undo that", _phone(edited, case.lane, sid="s1", value=hand))
+        await _say(
+            user_id,
+            thread_id,
+            "Undo that",
+            _phone(edited, case.lane, sid="s1", value=hand, with_lanes=case.with_lanes),
+        )
         assert "history_state" not in copilot.snapshots["Undo that"], f"{name}: U2/U7"
         assert _head(thread_id)["id"] == edited["id"], "nothing was written"
     finally:

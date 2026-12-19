@@ -44,7 +44,7 @@ from app.models import (
 )
 from app.schemas.creation_formats import SONG_SYNC_DEFAULT_BY_FORMAT
 from app.schemas.edit_proposal import parse_edit_proposal
-from app.services.clip_facts import assignment_facts, facts_for_prompt
+from app.services.clip_facts import assignment_facts, facts_for_prompt, slide_asset_facts
 from app.services.clip_file_names import clip_display_name
 from app.services.clip_intent_resolution import IntentClip
 from app.services.clip_understanding import clip_record
@@ -645,6 +645,12 @@ async def resolve_item_creator_context(
             # Tell the planner the file exists but its evidence is still on
             # its way, instead of silently hiding the file from the direction.
             context_entry["analysis_status"] = "pending"
+        if facts_on:
+            # When and where a Visual was taken, like a clip's (prod thread b44103a6: the
+            # planner could not place trip photos in the day without them).
+            facts = facts_for_prompt(slide_asset_facts(asset)[:CHAT_EVIDENCE_MAX_FACTS])
+            if facts:
+                context_entry["facts"] = facts
         media_context.append(context_entry)
 
     # clip_gcs_paths is the legacy source of truth for older rows without

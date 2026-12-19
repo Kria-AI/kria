@@ -31,7 +31,7 @@ Dependency-light on purpose: ``creator_policy`` and the gates import this module
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from app.kria.select_asks import only_video_ask, worded_selection
@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from app.kria.brief import CreativeBrief
 
 PHOTO_KIND = "image"
+SPEECH_ROUTE_SEAT_KINDS = frozenset({PHOTO_KIND})
 
 
 def _assigned(intent: Mapping[str, Any], *, creator_only: bool = False) -> set[str]:
@@ -128,6 +129,53 @@ def turn_visuals(
             else (scope is None or media_id in scope)
         )
     )
+
+
+def card_seated_visuals(strategy: Mapping[str, Any] | None) -> frozenset[str]:
+    """The Visuals a timed card of the strategy places (the voiceover writer compiles them)."""
+    cards = strategy.get("timed_cards") if isinstance(strategy, Mapping) else None
+    return frozenset(
+        str(card.get("visual_id")) for card in cards or [] if isinstance(card, Mapping)
+    )
+
+
+def unseated_on_speech_route(
+    visuals: Iterable[tuple[str, str]],
+    *,
+    strategy: Mapping[str, Any] | None,
+    seated: Collection[str],
+    stills_drawable: bool,
+) -> list[tuple[str, str]]:
+    """The ``(manifest id, kind)`` of ``visuals`` a speech-driven phone writer cannot place.
+
+    The voiceover montage, the spoken-excerpt montage and voice-behind-footage cut around one
+    voice. Each seats a photo as a full-screen still (``speech_photo_seats``) where the phone
+    can draw one. A video has no seat there (it brings its own sound and source window), so it
+    is refused, as the plan-time policy refuses a picked Visuals video beside a voiceover.
+    ``seated`` are the Visuals the writer places by other means (``card_seated_visuals``, only
+    where the writer compiles timed cards). A native strategy plays exactly its pick, so a video
+    it did not pick is no part of the edit (``media_scope`` may still read ``all`` or nothing).
+
+    The dispatch gate and the worker both call this; the plan-time policy (``creator_policy``)
+    reads the same ``SPEECH_ROUTE_SEAT_KINDS``, so none of the three can disagree on a kind.
+    """
+    strategy = strategy if isinstance(strategy, Mapping) else {}
+    picked = strategy.get("selected_media_ids")
+    native_pick = (
+        frozenset(str(media_id) for media_id in picked)
+        if strategy.get("render_program") == "native" and isinstance(picked, list) and picked
+        else None
+    )
+    return [
+        (media_id, kind)
+        for media_id, kind in visuals
+        if media_id not in seated
+        and (
+            not stills_drawable
+            if kind in SPEECH_ROUTE_SEAT_KINDS
+            else native_pick is None or media_id in native_pick
+        )
+    ]
 
 
 def edit_pool_rows(

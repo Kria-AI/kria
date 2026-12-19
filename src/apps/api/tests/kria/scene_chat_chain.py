@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 import app.routes.scene_sets as routes
 from app.agents._runtime import ModelClient, ModelInvocation
@@ -168,6 +168,38 @@ async def run_enqueued(rig: SimpleNamespace) -> list[list[str]]:
         )
         for kwargs in jobs
     ]
+
+
+async def deliver_with_retries(rig: SimpleNamespace) -> list[list[str]]:
+    """The post-commit task as the worker runs it: the task's own retries, an error it retries
+    included (``apply`` runs the retry in place)."""
+    jobs, rig.enqueued[:] = list(rig.enqueued), []
+    return [
+        await asyncio.to_thread(
+            contextvars.Context().run,
+            lambda kwargs=kwargs: scene_set_tasks.run_chat_scene_actions.apply(kwargs=kwargs).get(),
+        )
+        for kwargs in jobs
+    ]
+
+
+def redrive() -> int:
+    """The beat sweep that republishes the asks whose enqueue was lost."""
+    return contextvars.Context().run(scene_set_tasks.redrive_chat_scene_actions.run)
+
+
+def age_turn(turn_id: str, *, seconds: int, status: str | None = None) -> None:
+    """The turn as it was ``seconds`` ago (the sweep reads the clock of the database)."""
+    with sync_session() as db:
+        db.execute(
+            text(
+                "update creator_agent_turns set created_at = now() - make_interval(secs => :s), "
+                "updated_at = now() - make_interval(secs => :s), "
+                "status = coalesce(:status, status) where id = :id"
+            ),
+            {"s": seconds, "status": status, "id": turn_id},
+        )
+        db.commit()
 
 
 async def chat(

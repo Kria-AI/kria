@@ -1778,15 +1778,20 @@ def _photos_without_a_seat_refusal(
     creator_strategy: dict | None,
     brief: Any,
 ) -> DispatchOutcome | None:
-    """A picked photo is never silently dropped by a phone writer that cannot seat it.
+    """A picked Visual is never silently dropped by a phone writer that cannot seat it.
 
     The voiceover montage, the spoken-excerpt montage and voice-behind-footage seat each photo as
     a full-screen still over the picture lane (`speech_photo_seats`), which takes picture time
-    and adds none. Where the phone cannot draw that still (`phone_photo_cutaways_supported`) a
-    photo of the edit that no timed card of the strategy seats would vanish from the finished
-    video, so refuse with the visible Visuals copy instead. The writer is the one the job will
-    use: the stamped route, else a recorded voiceover.
+    and adds none, and seat no video. A Visual of the edit that no timed card of the strategy
+    seats, and that the phone cannot place (`unseated_on_speech_route`: a video, or a photo where
+    the phone cannot draw the still) would vanish from the finished video, so refuse with the
+    visible Visuals copy instead. The writer is the one the job will use: the stamped route, else
+    a recorded voiceover.
     """
+    from app.kria.turn_visuals import (  # noqa: PLC0415
+        card_seated_visuals,
+        unseated_on_speech_route,
+    )
     from app.services.render_route import (  # noqa: PLC0415
         ROUTE_STAMP_FIELD,
         Route,
@@ -1807,30 +1812,28 @@ def _photos_without_a_seat_refusal(
             Route.VOICE_BEHIND_FOOTAGE.value,
             Route.VOICEOVER_MONTAGE.value,
         }
+        compiles_cards = route == Route.VOICEOVER_MONTAGE.value
     else:
-        seatless = voiceover
+        seatless = compiles_cards = voiceover
     if not seatless:
         return None
     from app.services.phone_rollout import phone_photo_cutaways_supported  # noqa: PLC0415
 
-    if phone_photo_cutaways_supported():
-        return None
-    seated = {
-        str(card.get("visual_id"))
-        for card in (creator_strategy or {}).get("timed_cards") or []
-        if isinstance(card, dict)
-    }
-    unseated = [
-        row
-        for row in _edit_asset_rows(
-            session,
-            item,
-            creator_strategy,
-            brief,
-            statuses=("ready", *_VISUALS_IN_FLIGHT_STATES),
-        )
-        if row.kind == "image" and f"asset-{row.id}" not in seated
-    ]
+    unseated = unseated_on_speech_route(
+        (
+            (f"asset-{row.id}", row.kind)
+            for row in _edit_asset_rows(
+                session,
+                item,
+                creator_strategy,
+                brief,
+                statuses=("ready", *_VISUALS_IN_FLIGHT_STATES),
+            )
+        ),
+        strategy=creator_strategy,
+        seated=card_seated_visuals(creator_strategy) if compiles_cards else frozenset(),
+        stills_drawable=phone_photo_cutaways_supported(),
+    )
     return "guided_edit_bypass_unsafe" if unseated else None
 
 
@@ -2317,7 +2320,9 @@ def _dispatch_item_render(
     if not creator_clip_order:
         # An explicit preserved-order revision fence wins; otherwise the resolved
         # `order` intents fix the sequence (the model's selected_media_ids order
-        # is not a statement of intent). A filming guide still wins below.
+        # is not a statement of intent here: where it may stand as an undated story's
+        # order, the montage planner reads it, `story_parts.planner_ids`). A filming
+        # guide still wins below.
         clip_paths, intent_order_placed = _creator_intent_clip_order(
             item, clip_paths, intent_strategy
         )

@@ -464,11 +464,16 @@ final class CreationChatFixture: @unchecked Sendable {
     private var clipOrderShown: [String] = []
     private var clipOrderConfirmed = false
     private var clipOrderTurns = 0
+    /// `photos-fail-once`: when the plan item's Visuals were first read (every read in the first 8 seconds fails).
+    private var clipOrderFirstAssetRead: Date?
     private var clipOrderSeen: [String: String] = [:]
     private var researchSelection = ResearchSelectionUITestFixture()
     private var clipOrderLostOnce = false
     private var clipOrderLostKey: String?
     private var clipOrderLostDigest: String?
+    /// `KRIA_CHAT_TURN_STAMPS=1`: approvals and finished renders carry their turn and job, as the server writes them
+    /// (`runtime.py` approvals, `tasks/kria_runtime.py` generation_ready), so each turn's card keeps its own row.
+    private var turnStamps: Bool { ProcessInfo.processInfo.environment["KRIA_CHAT_TURN_STAMPS"] == "1" }
     /// Live plan & review (`KRIA_CHAT_PLAN_REVIEW=1`): the contract-v2 server model (`GET /plan`, scoped turns, undo).
     private let review = ReviewPlanFixture()
     private var reviewEnabled: Bool { ProcessInfo.processInfo.environment["KRIA_CHAT_PLAN_REVIEW"] == "1" }
@@ -498,7 +503,7 @@ final class CreationChatFixture: @unchecked Sendable {
     /// `planning` (the first turn stays planning), `card` (its card is up), `rendering` (its approved video is being made),
     /// `stale` (the first Steer finds the revision moved), `refused` (the Steer lands after the video started),
     /// `trash_race` (like `card`; the first trash / Edit finds the revision moved and Kria picks the message up before the
-    /// retry).
+    /// retry), `late_reply` (the first turn plans until a message waits behind it, then its reply and card arrive).
     /// `KRIA_CHAT_STEER_NOW_CAP=0` is a server with the switch off.
     private var steerMode: String? { ProcessInfo.processInfo.environment["KRIA_CHAT_STEER_NOW"] }
     private var steerSwitchOn: Bool { steerMode != nil && ProcessInfo.processInfo.environment["KRIA_CHAT_STEER_NOW_CAP"] != "0" }
@@ -506,6 +511,8 @@ final class CreationChatFixture: @unchecked Sendable {
     private var steerWaiting: [String: String] = [:]
     private var steerAccepted: [String: String] = [:]
     private var steerPromotion: [String: Int] = [:]
+    /// `late_reply`: polls the first turn has planned since a message started waiting behind it.
+    private var steerLateReply: [String: Int] = [:]
     private var steerStaleServed = false
     private let steerApprovalID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
     static let steerFirstSummary = "Open on the laugh and keep the pacing quick."
@@ -762,7 +769,7 @@ final class CreationChatFixture: @unchecked Sendable {
             // KRIA_CHAT_CHOICE_QUESTION: "1" = server advertises choice_questions; "refuse-first" = the same, and the first
             // answer is refused; "legacy" = it still sends the
             // choice_question payload but does not advertise the capability (old-server text fallback).
-            if ["1", "refuse-first", "creative-copy"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) { capabilities["choice_questions"] = true }
+            if ["1", "refuse-first", "creative-copy", "story"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) { capabilities["choice_questions"] = true }
             if HeldDraftReplayFixture.isEnabled || DesignPickerUITestFixture.isEnabled { capabilities["choice_questions"] = true }
             if OverlaySetUITestFixture.isEnabled { capabilities["overlay_sets"] = true }
             // `KRIA_CHAT_SCENE_SETS_CAPABILITY=0`: the events arrive but the server does not offer the card.
@@ -929,6 +936,26 @@ final class CreationChatFixture: @unchecked Sendable {
                 return response(["overlays": [row], "unplaced": [:] as [String: String], "message": "",
                     "document_fingerprint": body["document_fingerprint"] ?? "", "base_generation": body["base_generation"] ?? ""])
             }
+        }
+        // `KRIA_CHAT_CLIP_ORDER=photos*`: the plan item's Visuals hold the pool photos the order card names. The card event
+        // carries no picture URL, so this read is the only way a photo tile gets its picture. `display_url` is the
+        // original (a file the phone could not show quickly); only `preview_url` is the small rendition.
+        if parts.first == "plan-items", parts.last == "assets", let mode = ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_ORDER"],
+           ClipOrderFixture.isPhotoMode(mode) {
+            if mode == "photos-empty" { return response(["assets": [] as [Any], "max_assets": 10]) }
+            // Other views (the chat's attachment row) read these Visuals too, in no fixed order against the order card's own
+            // read, so "fail once" would be raced away. Every read in the first 8 seconds fails instead; the test waits that
+            // out before it taps "Try again".
+            let firstRead = clipOrderFirstAssetRead ?? Date()
+            clipOrderFirstAssetRead = firstRead
+            if mode == "photos-fail-once", Date().timeIntervalSince(firstRead) < 8 { return response(["detail": "Fixture read failed"], status: 500) }
+            func photo(_ id: String, _ file: String, _ name: String) -> [String: Any] {
+                let thumbnail = Bundle.main.url(forResource: file, withExtension: "jpg")?.absoluteString ?? ""
+                return ["id": id, "kind": "image", "status": "ready", "media_status": "available", "source_filename": name,
+                        "display_url": "https://fixture.invalid/original-\(name).heic", "preview_url": thumbnail]
+            }
+            return response(["assets": [photo(ClipOrderFixture.photoAssetIDs[0], "trulli-street", "stall.jpg"),
+                                        photo(ClipOrderFixture.photoAssetIDs[1].uppercased(), "lisbon", "stadium.jpg")], "max_assets": 10])
         }
         // KRI-693 (`KRIA_CHAT_CLIP_QUESTION=photo`): the plan item's Visuals hold the pool photo the picker offers.
         if parts.first == "plan-items", parts.last == "assets", ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_QUESTION"] == "photo" {
@@ -1183,7 +1210,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 append("plan_block", role: "system", payload: done.blocksEvent)
                 append("plan_update_summary", role: "system", payload: done.summaryEvent)
                 thread["job"] = ["id": done.jobID, "status": "ready", "variants": [["variant_id": "original_text", "render_status": "ready", "output_url": "https://fixture.invalid/result.mp4"]]]
-                append("generation_ready")
+                append("generation_ready", payload: turnStamps ? ["turn_id": done.summaryEvent["turn_id"] ?? id, "job_id": done.jobID] : [:])
             }
             if parts.count == 6, parts[2] == "plan", parts[3] == "sections", parts[5] == "undo" {
                 let turn = UUID().uuidString
@@ -1624,7 +1651,9 @@ final class CreationChatFixture: @unchecked Sendable {
             append("user_message", role: "user", text: body["message"] as? String, payload: userPayload, clientEventID: turnID)
             if runtime == 2, let mode = steerMode, body["scope"] == nil {
                 // The first turn's card is up at once, except while it is held planning.
-                if steerAccepted[id] == "pending", !["planning", "stale"].contains(mode) {
+                if steerAccepted[id] == "pending", mode == "late_reply" {
+                    steerLateReply[id] = 0
+                } else if steerAccepted[id] == "pending", !["planning", "stale"].contains(mode) {
                     append("assistant_response", text: "Your draft is ready for review.", payload: ["turn_id": turnID])
                     append("draft_applied", payload: ["turn_id": turnID, "draft_id": id])
                     append("approval_requested", payload: ["approval_id": approvalID, "turn_id": turnID])
@@ -1697,6 +1726,33 @@ final class CreationChatFixture: @unchecked Sendable {
                            text: "- Done: Keep the London skyline shot (Checked in the video)\nHave a look at these in the video:\n- Must visit night out spot in London\n- Keep the crowd noise low",
                            payload: ["turn_id": turnID, "turn_value": "review",
                                      "requirement_receipts": reviewReceipts])
+                case "review-details":
+                    // The shape of prod thread b44103a6's review (event 27) once the server collapses it: a lead,
+                    // the folded "Have a look" asks, a sourced block and a heads-up as sections, a Done row, and
+                    // one Couldn't row that must stay visible. `content` is still the complete prose.
+                    let receipts: [[String: Any]] = [
+                        ["requirement_id": "req-hook", "status": "partial", "verification": "unchecked"],
+                        ["requirement_id": "req-crowd", "status": "partial", "verification": "unchecked"],
+                        ["requirement_id": "req-skyline", "status": "met", "verification": "checked", "reason": "Checked in the video."],
+                        ["requirement_id": "req-drone", "status": "not_possible", "reason": "None of your clips is aerial footage."],
+                        // Said once under "Have a look" by the server's one-row-per-sentence fold: no row of its own.
+                        ["requirement_id": "req-hook-part", "status": "met", "verification": "checked", "reason": "Checked in the video."],
+                    ]
+                    append("assistant_review",
+                           text: "Have a look at these in the video:\n- Must visit night out spot in London\n- Keep the crowd noise low",
+                           payload: ["turn_id": turnID, "turn_value": "review", "schema_version": 2,
+                                     "requirement_receipts": receipts,
+                                     "reply_lead": "I did 1 of your 4 asks.",
+                                     "reply_rows": ["req-skyline", "req-drone"],
+                                     "reply_details": [
+                                        ["kind": "heads_up", "title": "Heads-up for this video:", "visible": true,
+                                         "lines": ["I can't use the opening hook idea on this video yet, so it won't be shown as text"]],
+                                        ["kind": "look", "title": "Have a look at these in the video:",
+                                         "lines": ["Must visit night out spot in London", "Keep the crowd noise low"]],
+                                        ["kind": "sourced", "title": "Sourced on-screen explanations:",
+                                         "lines": ["0:00–0:03 · “Fenerbahçe away at LASK.” · Source: lask.at"]],
+                                        ["kind": "note", "lines": ["I used your own song under the clips."]],
+                                     ]])
                 default:
                     let single = replyFixture == "receipt-single"
                     // An older server (or a review turn): the same receipts with no `reply_lead` / `also_changed`.
@@ -1884,7 +1940,35 @@ final class CreationChatFixture: @unchecked Sendable {
                     ])
                 }
             } else if runtime == 2, ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"] != nil {
-                if ["creative-copy", "creative-copy-legacy"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) {
+                if ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"] == "story" {
+                    // KRI-1816: the story question as the server's gate builds it for prod thread b44103a6
+                    // (`scripts/kria/score_fenerbahce_lask_trip.py`); the answer echoes the rows it received.
+                    if let selection = body["choice_selection"] as? [String: Any] {
+                        let rows = (selection["rows"] as? [String: String] ?? [:]).sorted { $0.key < $1.key }
+                            .map { "\($0.key)=\($0.value)" }.joined(separator: ";")
+                        append("assistant_response", text: "Got it. choice[\(selection["option_key"] ?? "")] rows[\(rows)]")
+                    } else {
+                        append("assistant_response", text: "I split your photos and clips into parts by when and where you took them. What was happening in each?\nPart 1 · 7 photos · Altstadt, Salzburgo\nPart 2 · 3 videos · Innere Stadt, Linz\nPart 3 · 2 photos, 3 videos · Froschberg, Linz", payload: [
+                            "turn_id": turnID, "turn_value": "question",
+                            "choice_question": [
+                                "version": 1, "question_id": "story-q", "conflict": "story_context", "kind": "story_context",
+                                "allow_free_text": false, "input_digest": "story-digest",
+                                "options": [
+                                    ["key": "told", "label": "Use my answers", "recommended": false],
+                                    ["key": "kria", "label": "You decide", "recommended": true, "aliases": ["skip"]],
+                                ],
+                                "rows": [
+                                    ["key": "p1", "title": "Part 1", "detail": "7 photos · Altstadt, Salzburgo",
+                                     "placeholder": "Altstadt, Salzburgo", "media_ids": ["asset-1"]],
+                                    ["key": "p2", "title": "Part 2", "detail": "3 videos · Innere Stadt, Linz",
+                                     "placeholder": "Innere Stadt, Linz", "media_ids": ["clip-1"]],
+                                    ["key": "p3", "title": "Part 3", "detail": "2 photos, 3 videos · Froschberg, Linz",
+                                     "placeholder": "Froschberg, Linz", "media_ids": ["clip-2"]],
+                                ],
+                            ] as [String: Any],
+                        ])
+                    }
+                } else if ["creative-copy", "creative-copy-legacy"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) {
                     if let selection = body["choice_selection"] as? [String: Any] {
                         append("assistant_response", text: "Got it. choice[\(selection["option_key"] ?? "")]")
                     } else if (body["message"] as? String ?? "").hasPrefix("A midnight") {
@@ -2010,7 +2094,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 let approved = events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any]
                 let turn = approved?["turn_id"] as? String ?? id
                 if let started = review.approve(id: id, turnID: turn) {
-                    append("approval_approved")
+                    append("approval_approved", payload: turnStamps ? ["approval_id": approvalID, "turn_id": turn] : [:])
                     thread["active_job_id"] = started.jobID
                     thread["job"] = ["id": started.jobID, "status": "processing", "variants": []]
                     append("plan_block", role: "system", payload: started.event)
@@ -2025,7 +2109,7 @@ final class CreationChatFixture: @unchecked Sendable {
             } else if parts.last == "approve" {
                 if let mismatch = renderShapeMismatch(body) { return response(["detail": mismatch], status: 422) }
                 let approved = events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any]
-                append("approval_approved")
+                append("approval_approved", payload: turnStamps ? ["approval_id": approvalID, "turn_id": approved?["turn_id"] as? String ?? id] : [:])
                 thread["active_job_id"] = id
                 if DeviceRenderUITestFixture.scenario != nil {
                     // KRIA_CHAT_PLAN_BLOCKS_DEVICE: the server only plans; the variant is handed to this iPhone.
@@ -2079,7 +2163,7 @@ final class CreationChatFixture: @unchecked Sendable {
             if count >= 2, (planStages[id] ?? Self.planScript.count + 8) >= Self.planScript.count + 8 {
                 thread["job"] = ["id": id, "status": "ready", "variants": [["variant_id": "original_text", "render_status": "ready", "output_url": "https://fixture.invalid/result.mp4"]]]
                 renders[id] = nil
-                append("generation_ready")
+                append("generation_ready", payload: turnStamps ? ["turn_id": planTurnIDs[id] ?? id, "job_id": id] : [:])
                 if ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_BRIEF"] == "1" {
                     // What the server sends after a render: the reply plus one receipt per requirement.
                     append("assistant_review", text: "The cut is ready. I did most of what you asked; one thing needs your call.",
@@ -2122,6 +2206,14 @@ final class CreationChatFixture: @unchecked Sendable {
                 append("draft_applied", payload: ["turn_id": turnID, "draft_id": id])
                 editorTurnTicks[id] = nil
             } else { editorTurnTicks[id] = tick + 1 }
+        }
+        if parts.last == "delta", let tick = steerLateReply[id], let first = steerActive[id], steerWaiting[id] != nil {
+            if tick >= 3 {
+                append("assistant_response", text: "Your draft is ready for review.", payload: ["turn_id": first])
+                append("draft_applied", payload: ["turn_id": first, "draft_id": id])
+                append("approval_requested", payload: ["approval_id": approvalID, "turn_id": first])
+                steerLateReply[id] = nil
+            } else { steerLateReply[id] = tick + 1 }
         }
         if parts.last == "delta", let tick = steerPromotion[id], let promoted = steerActive[id] {
             // The promoted message plans for a few polls (the Thinking row), then its own card arrives.
@@ -2354,12 +2446,14 @@ final class CreationChatFixture: @unchecked Sendable {
     }
 
     private static func fixtureBrief(threadID: String) -> [String: Any] {
-        if ProcessInfo.processInfo.environment["KRIA_CHAT_REPLY_FIXTURE"] == "review-no-lead" {
+        if ["review-no-lead", "review-details"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_REPLY_FIXTURE"]) {
             return ["thread_id": threadID, "version": 1,
                     "requirements": [
                         ["id": "req-hook", "kind": "text", "description": "Must visit night out spot in London"],
                         ["id": "req-crowd", "kind": "audio", "description": "Keep the crowd noise low"],
                         ["id": "req-skyline", "kind": "select", "description": "Keep the London skyline shot"],
+                        ["id": "req-drone", "kind": "select", "description": "End on a drone shot"],
+                        ["id": "req-hook-part", "kind": "text", "description": "Must visit night out spot in London"],
                     ]]
         }
         return ["thread_id": threadID, "version": 1,
@@ -2895,14 +2989,28 @@ enum VoiceoverScriptUITestFixture {
 enum ClipOrderFixture {
     static let labels = ["the map video", "the beach", "the sunset", "the dinner"]
 
+    /// `photos`, `photos-empty` (the Visuals read lists nothing), `photos-fail-once` (every read in its first 8 seconds fails): a trip with two
+    /// pool photos (`asset-<uuid>`, the card never carries their pictures) between videos, in two story parts.
+    static func isPhotoMode(_ mode: String) -> Bool { mode.hasPrefix("photos") }
+    static let photoAssetIDs = ["d9627a79-b228-4db0-9cbb-201f6f921bb2", "5b1e0c3a-7d44-4f0e-9a21-3c6d8e2f9b77"]
+    static var photoIDs: [String] { photoAssetIDs.map { "asset-\($0)" } }
+    static let photoLabels = ["the lit stall", "the stadium"]
+    /// The story part each clip of a photo trip belongs to: the market first, then the match.
+    static func part(mode: String, _ id: String) -> String? {
+        guard isPhotoMode(mode) else { return nil }
+        return ["fixture-clip": "Christmas market", photoIDs[0]: "Christmas market", photoIDs[1]: "The match"][id] ?? "The match"
+    }
+
     static func ids(mode: String, media: [[String: Any]]) -> [String] {
         let count = ["many7": 7, "many12": 12, "many19": 19, "many40": 40][mode] ?? 0
         if count > 0 { return (1...count).map { "clip-\($0)" } }
         _ = media
+        if isPhotoMode(mode) { return ["fixture-clip", photoIDs[0], photoIDs[1], "fixture-clip-2", "fixture-clip-3"] }
         return ["fixture-clip", "fixture-clip-2", "fixture-clip-3", "fixture-clip-4"]
     }
 
     static func label(_ id: String, _ position: Int) -> String {
+        if let photo = photoIDs.firstIndex(of: id) { return photoLabels[photo] }
         if id.hasPrefix("clip-") { return "scene \(id.dropFirst(5))" }
         let n = id == "fixture-clip" ? 1 : Int(id.split(separator: "-").last ?? "") ?? position
         return labels[(n - 1) % labels.count]
@@ -2942,10 +3050,11 @@ enum ClipOrderFixture {
         let movedIDs = moved(previous: previous, ids: ids)
         let creator = !previous.isEmpty && ids != previous
         let cards = ids.enumerated().map { index, id -> [String: Any] in
-            var card: [String: Any] = ["media_id": id, "position": index + 1, "label": label(id, index + 1), "kind": "video",
+            var card: [String: Any] = ["media_id": id, "position": index + 1, "label": label(id, index + 1), "kind": photoIDs.contains(id) ? "image" : "video",
                                        "source": movedIDs.contains(id) ? "creator_drag" : (creator ? "creator_drag" : "server_default"),
                                        "moved": movedIDs.contains(id)]
             if mode == "hidden" || mode == "unknown" { card["group"] = NSNull() } else { card["group"] = label(id, index + 1) }
+            if let part = part(mode: mode, id) { card["part"] = part; card["group"] = part }
             if mode == "unknown" { card["source"] = index == 1 ? "future_source" : card["source"]; card["future_field"] = ["x": 1]; card.removeValue(forKey: "group") }
             return card
         }

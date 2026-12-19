@@ -55,6 +55,8 @@ READERS: dict[str, Skips | Accepts] = {
     "app/services/creator_sessions.py::load_intent_clips_for_item": Skips(MANIFEST),
     "app/services/creator_preparation.py::asset_query": Skips(MANIFEST),
     "app/kria/planner.py::_snapshot_visual_rows": Skips(MANIFEST),
+    # The clip-order card lists the Visuals the manifest lists (story parts).
+    "app/services/story_parts.py::_pool_query": Skips(MANIFEST),
     "app/services/phone_destination.py::_pool_kinds_query": Skips(MANIFEST),
     # ── unified montage: the worker, its preflight and its dispatch gates ──
     "app/tasks/generative_build.py::ready_visual_rows": Skips("unified montage pool"),
@@ -121,6 +123,9 @@ READERS: dict[str, Skips | Accepts] = {
         "by id; a ready row only gets its poster again, never paid analysis"
     ),
     "app/routes/plan_items.py::update_pool_asset_context": Accepts(BY_ID),
+    "app/services/scene_photos.py::_stored": Accepts(
+        "finds the photo this module stored under its own key, to reuse it"
+    ),
     "app/services/creation_editor_actions.py::execute_visual_removal": Accepts(BY_ID),
     "app/services/creation_editor_actions.py::execute_copilot_edit": Accepts(BY_ID),
     "app/services/edit_proposals.py::validate_approved_proposal_media_sync": Accepts(BY_ID),
@@ -159,6 +164,7 @@ READERS: dict[str, Skips | Accepts] = {
         "a scene takes a place of the cap"
     ),
     "app/services/media_library_projections.py::project_library_visual": Accepts(BOOKS),
+    "app/services/media_library_capture.py::_from_posts": Accepts(BY_ID),
     "app/services/pool_analysis_deadline.py::queue_backlog_stmt": Accepts(BOOKS),
     "app/services/slide_post_ai_authority.py::authority_snapshot": Accepts(
         "the lineage of every row"

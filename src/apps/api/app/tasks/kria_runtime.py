@@ -43,6 +43,7 @@ from app.kria.brief_binding import BriefBindingRequestTooLongError
 from app.kria.brief_binding import snapshot_media as _draft_media
 from app.kria.brief_checks import (
     NARRATED_ALIGNMENT_FIELD,
+    ReplyParts,
     _is_spoken_text_cue,
     _wants_bed_muted,
     _wants_source_sound_kept,
@@ -62,8 +63,8 @@ from app.kria.brief_checks import (
     plan_facts_from_rendered_montage,
     plan_facts_from_strategy,
     render_promise_ids,
-    reply_and_lead_from_receipts,
     reply_from_receipts,
+    reply_parts_from_receipts,
     requirements_to_check_at_draft,
     speech_cleanup_review_note,
     wants_light_change,
@@ -106,6 +107,17 @@ from app.kria.reply_consistency import (
     reconcile_notices,
     reconcile_review,
 )
+from app.kria.reply_details import (
+    HEADS_UP,
+    LEFT_OUT,
+    NOTE,
+    SOURCED,
+    ReplySection,
+    ReplyTail,
+    collapsed_reply_fields,
+    reply_details_gate,
+    section,
+)
 from app.kria.reply_language import (
     bind_reply_language,
     current_reply_language,
@@ -134,6 +146,7 @@ from app.kria.route_disclosure import (
     with_route_declines,
 )
 from app.kria.select_asks import exclusion_facts, only_video_ask
+from app.kria.story_context_ask import is_story_answer
 from app.kria.text_trim import trim_at_word
 from app.kria.turn_outcome import (
     APPROVAL_EXPIRED_CODE,
@@ -196,6 +209,7 @@ from app.services.client_protocol import (
     parse_client_features,
     unbind_sending_build,
 )
+from app.services.clip_file_names import creator_clip_label
 from app.services.creation_thread_titles import (
     conversation_revision_matches_sync,
     release_deferred_title,
@@ -380,6 +394,37 @@ def _full_creator_request_sync(db, *, thread_id: uuid.UUID, through_sequence: in
     return None if request_over_budget(request, tap_message="", brief=None) else request
 
 
+def _with_recorded_refusals_sync(  # noqa: ANN001
+    db, *, thread_id: uuid.UUID, receipts: list, requirements: list
+) -> list:
+    """KRI-1843 D: an unchecked receipt the chat already answered "I can't" reads "Couldn't"
+    (`recorded_refusals`), never "have a look". Reads only the turn ids and receipts it needs."""
+    if db is None or not any(receipt.verification == "unchecked" for receipt in receipts):
+        # A review built with no session (a unit caller) has no stored verdicts to read.
+        return receipts
+    from app.kria.recorded_refusals import with_recorded_refusals  # noqa: PLC0415
+
+    payload = CreationThreadEvent.payload
+    rows = db.execute(
+        select(
+            CreationThreadEvent.event_type,
+            payload["turn_id"].astext,
+            payload["turn_value"].astext,
+            payload["requirement_receipts"],
+        )
+        .where(CreationThreadEvent.thread_id == thread_id)
+        .order_by(CreationThreadEvent.sequence)
+    ).all()
+    events = [
+        (
+            event_type,
+            {"turn_id": turn_id, "turn_value": turn_value, "requirement_receipts": stored},
+        )
+        for event_type, turn_id, turn_value, stored in rows
+    ]
+    return with_recorded_refusals(receipts, requirements, events)
+
+
 def _marks_route_sync(  # noqa: ANN001
     db,
     *,
@@ -518,10 +563,11 @@ class _ApprovalDispatchClaim:
 def _snapshot(thread: CreationThread) -> dict[str, Any]:
     state = dict(thread.state or {})
     media = state.get("media") or []
+    # The name the app shows for each clip ("Clip N" when it has none): a staged upload name or a
+    # media id never reaches a creator-visible sentence (`creator_clip_label`).
     labels = [
-        str(item.get("filename") or item.get("media_id") or "footage")
-        for item in media
-        if isinstance(item, dict)
+        creator_clip_label(item.get("filename") or item.get("source_filename"), position)
+        for position, item in enumerate((m for m in media if isinstance(m, dict)), start=1)
     ]
     return {
         "thread_id": str(getattr(thread, "id", "")),
@@ -919,6 +965,7 @@ def _complete_response_turn(
                 else None,
                 clip_order_entries,
                 client_protocol=client_protocol,
+                strategy=_active_draft_strategy(db, thread),
                 editable=False,
             )
             if _retraction_rows(clip_order_entries) != tuple(clip_order_entries)
@@ -3128,6 +3175,10 @@ def _complete_draft_turn(
         # too. It rides the event only while the reply is still exactly that text; a later
         # notice or a replaced reply (readiness, a simpler version) carries words the lead lacks.
         receipt_reply: tuple[str, str] | None = None
+        # The same reply as parts, and what was appended to it since: a build that draws "Details"
+        # gets the lead over any reply that is still exactly `receipt_parts.text` + `tail`.
+        receipt_parts: ReplyParts | None = None
+        tail = ReplyTail()
         effective_brief_updates = planned.brief_updates
         readiness_required = render_intent is not None and settings.approval_readiness_for(
             thread.creator_id
@@ -3345,8 +3396,11 @@ def _complete_draft_turn(
                         # (`research_preview.basis_digest`), so that strategy stays as planned.
                         # A length the creator stated (message, brief, answer) is theirs.
                         _card_source = db.get(CreationThreadEvent, turn.source_event_id)
+                        # KRI-1816: her story answer describes the day; it states no length.
                         _stated = creator_duration(
-                            creator_texts=[_card_source.content or ""] if _card_source else [],
+                            creator_texts=[_card_source.content or ""]
+                            if _card_source and not is_story_answer(_card_source.payload)
+                            else [],
                             brief=brief,
                             authoritative_answers=(document.strategy or {}).get("choice_answers")
                             or (),
@@ -3535,6 +3589,13 @@ def _complete_draft_turn(
                         receipts = with_route_declines(
                             receipts, answered, document.strategy, route=route_name
                         )
+                    if not editor_turn and not readiness_required:
+                        # KRI-1843 D: a re-plan has no checker for an ask the chat refused.
+                        # Not under approval readiness: its six re-assessments would each need the
+                        # thread's verdicts to agree with the saved report (open, KRI-1843).
+                        receipts = _with_recorded_refusals_sync(
+                            db, thread_id=thread.id, receipts=receipts, requirements=brief.live()
+                        )
                     bound = False
                     if editor_turn and not compiled.diff.unavailable:
                         try:
@@ -3602,7 +3663,7 @@ def _complete_draft_turn(
                         receipts, draft_notices = reconcile_notices(
                             answered, receipts, planned.policy_notices
                         )
-                        reply_text, receipt_lead_line = reply_and_lead_from_receipts(
+                        receipt_parts = reply_parts_from_receipts(
                             CreativeBrief(version=brief.version, requirements=answered),
                             receipts,
                             summary=arguments.summary,
@@ -3617,7 +3678,8 @@ def _complete_draft_turn(
                             and not editor_turn
                             and decoupled_from_readiness(),
                         )
-                        receipt_reply = (reply_text, receipt_lead_line)
+                        reply_text = receipt_parts.text
+                        receipt_reply = (reply_text, receipt_parts.lead)
                     requirement_receipts = [r.model_dump(mode="json") for r in receipts]
                 elif editor_turn:
                     phrases = describe_diff(
@@ -3636,10 +3698,13 @@ def _complete_draft_turn(
             reply_lead, also_changed, receipt_reply = None, [], None
         if speed_notice:
             reply_text = f"{reply_text}\n{speed_notice}"
+            tail.add(speed_notice, section(NOTE, speed_notice))
         if draft_research is not None and draft_research.ready:
             from app.kria import research_preview  # noqa: PLC0415
 
-            reply_text = f"{reply_text}\n{research_preview.preview_lines(draft_research.prepared)}"
+            sourced = research_preview.preview_lines(draft_research.prepared)
+            reply_text = f"{reply_text}\n{sourced}"
+            tail.add(sourced, section(SOURCED, sourced, titled=True))
         if (
             route_name is not None
             and brief is not None
@@ -3663,6 +3728,7 @@ def _complete_draft_turn(
         route_notice = card_text(route_disclosures) if route_disclosures else None
         if route_notice:
             reply_text = f"{reply_text}\n{route_notice}"
+            tail.add(route_notice, section(HEADS_UP, route_notice, titled=True))
         if brief is not None:
             # A repeated offer can have no new updates to persist in the response
             # transaction. Its receipts still name the revision it checked.
@@ -4609,9 +4675,23 @@ def _complete_draft_turn(
                     tr="Taslağı önizleyebilir veya geri alabilirsin.",
                 )
             reply_text = f"{reply_text}\n{repair_note}"
+            tail.add(repair_note, section(NOTE, repair_note))
             draft_execution.result = {**(draft_execution.result or {}), **repair_receipt}
+        if plan.scene_reply:
+            # The phone shows the lead instead of the prose when receipts are bound.
+            reply_text = f"{reply_text}\n{plan.scene_reply}"
+            tail.add(plan.scene_reply)
+            if reply_lead:
+                reply_lead = f"{reply_lead} {plan.scene_reply}"
         if receipt_reply is not None and reply_lead is None and reply_text == receipt_reply[0]:
             reply_lead = receipt_reply[1] or None
+        collapsed_reply = tail.collapsed(
+            receipt_parts,
+            reply_text,
+            receipts=requirement_receipts,
+            client_protocol=client_protocol,
+            lead_suffix=plan.scene_reply or "",
+        )
         # KRI-1262: a chat that opened with the stock "Suggest an edit." is named from this plan.
         release_deferred_title(thread, arguments.summary)
 
@@ -4646,6 +4726,7 @@ def _complete_draft_turn(
                         else {}
                     ),
                     **_receipt_lead_fields(reply_lead, also_changed, requirement_receipts),
+                    **collapsed_reply,
                 },
             )
             turn.plan_json = plan.model_dump(mode="json")
@@ -4764,6 +4845,7 @@ def _complete_draft_turn(
             editable=(
                 document is not None and document.kind == "strategy" and item.current_job_id is None
             ),
+            media_snapshot=planned.media_snapshot,
         )
         draft_event = _append_sync_event(
             db,
@@ -4795,6 +4877,8 @@ def _complete_draft_turn(
                     else {}
                 ),
                 **_receipt_lead_fields(reply_lead, also_changed, requirement_receipts),
+                # The listing is order prose a build without the order card reads in `content`.
+                **(collapsed_reply if order_listing is None else {}),
                 **(
                     {
                         "research_preview": _research_preview_payload(
@@ -5284,6 +5368,28 @@ def _clip_order_payload(entries: Sequence[Mapping[str, Any]], turn_id: uuid.UUID
     return {LEDGER_KEY: [{**entry, "turn_id": str(turn_id)} for entry in entries]}
 
 
+def _active_draft_strategy(
+    db,  # noqa: ANN001 - SQLAlchemy sync Session
+    thread: CreationThread,
+) -> dict[str, Any] | None:
+    """The newest draft's strategy (the session's active plan), as the planner reads it for a
+    drag (`planner.draft_ledger_base`), so a card shown by a reply lists what that draft plays.
+    None with ``STORY_PARTS_ORDER_ENABLED`` off: that reply card read the whole item."""
+    from app.services.story_parts import story_parts_order_on  # noqa: PLC0415
+
+    if not story_parts_order_on():
+        return None
+    try:
+        session_id = thread.active_creator_agent_session_id
+        session = db.get(CreatorAgentSession, session_id) if session_id is not None else None
+    except Exception:  # noqa: BLE001 - the card must never break a turn
+        log.warning("kria_clip_order_draft_unread", thread_id=str(thread.id), exc_info=True)
+        return None
+    active = session.active_plan if session is not None else None
+    strategy = active.get("strategy") if isinstance(active, dict) else None
+    return strategy if isinstance(strategy, dict) else None
+
+
 def _clip_order_card_block(
     db,  # noqa: ANN001 - SQLAlchemy sync Session
     thread: CreationThread,
@@ -5293,6 +5399,7 @@ def _clip_order_card_block(
     client_protocol: int | None,
     strategy: Mapping[str, Any] | None = None,
     editable: bool = True,
+    media_snapshot: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     """The event fields and the reply text for the order the creator will see after this turn.
 
@@ -5314,33 +5421,26 @@ def _clip_order_card_block(
             .order_by(CreationThreadEvent.sequence)
         ).all()
         events = [(role, payload) for role, payload in rows]
-        assignments = [row for row in (item.clip_assignments or []) if isinstance(row, dict)]
-        attachment = list(
-            dict.fromkeys(
-                row["media_id"]
-                for row in assignments
-                if isinstance(row.get("media_id"), str) and row["media_id"]
-            )
-        )
+        from app.services.story_parts import load_ledger_base_sync  # noqa: PLC0415
+
+        brief = load_latest_brief_sync(db, thread.id)
+        # STORY_PARTS_ORDER_ENABLED: the card starts from the default order of what the draft
+        # plays, Visuals in it; a draft's own snapshot pins the order it shows (`shown_pin`).
+        base = load_ledger_base_sync(db, item, strategy=strategy, brief=brief)
         # This turn's rows fold with the thread's (a reset row takes the older entries back).
         state = ledger.current_clip_order(
-            attachment_ids=attachment,
+            attachment_ids=list(base.ids),
             entries=ledger.fold_clip_order(
                 [*events, ("assistant", {ledger.LEDGER_KEY: list(entries)})]
             ),
         )
-        brief = load_latest_brief_sync(db, thread.id)
-        card = card_mod.build_card(
+        card = card_mod.card_for(
             state,
-            assignments,
+            base,
             events=events,
             brief_version=brief.version if brief else 0,
-            applies=card_mod.card_applies(strategy) if strategy is not None else None,
-            groups=card_mod.known_group_words(
-                (), (strategy or {}).get("resolved_clip_intents") if strategy else None
-            ),
-            stated=card_mod.stated_ids(strategy),
-            only=card_mod.played_ids(strategy),
+            strategy=strategy,
+            media_snapshot=media_snapshot,
             editable=editable,
         )
     except Exception:  # noqa: BLE001 - the card must never break a turn
@@ -9511,6 +9611,40 @@ def _cleanup_note_retake_cut_possible(contract: object) -> bool:
     return bool(settings.retake_cut_enabled)
 
 
+@dataclass(frozen=True)
+class ReviewReply:
+    """A finished render's review: the complete prose, its receipts, and (for a receipt review)
+    the pieces a build that draws "Details" shows apart (`kria.reply_details`)."""
+
+    text: str
+    receipts: list[dict[str, Any]]
+    parts: ReplyParts | None = None
+    sections: tuple[ReplySection | None, ...] = ()
+
+    def with_note(self, note: str | None, *, kind: str = NOTE) -> ReviewReply:
+        if not note:
+            return self
+        return dataclasses.replace(
+            self, text=f"{self.text} {note}", sections=(*self.sections, section(kind, note))
+        )
+
+    def details_fields(self, job: Job, execution: CreatorAgentExecution) -> dict[str, Any]:
+        """``reply_lead`` + ``reply_details``, for a build that draws them; else nothing, so the
+        event is byte-identical (an older build shows a lead INSTEAD of the prose)."""
+        if self.parts is None or not self.receipts:
+            return {}
+        protocol = stamped_client_protocol(
+            (execution.result or {}).get(APPROVAL_CLIENT_PROTOCOL_FIELD)
+        )
+        if protocol is None:
+            protocol = stamped_client_protocol(
+                (job.all_candidates or {}).get("creator_client_protocol")
+            )
+        if not reply_details_gate(protocol):
+            return {}
+        return collapsed_reply_fields(self.parts, self.sections)
+
+
 def _approved_generation_review(
     db: Any,
     thread: CreationThread,
@@ -9519,6 +9653,19 @@ def _approved_generation_review(
     execution: CreatorAgentExecution,
     default_text: str,
 ) -> tuple[str, list[dict[str, Any]]]:
+    """`_approved_generation_reply` as its text and receipts."""
+    reply = _approved_generation_reply(db, thread, job, variant, execution, default_text)
+    return reply.text, reply.receipts
+
+
+def _approved_generation_reply(
+    db: Any,
+    thread: CreationThread,
+    job: Job,
+    variant: dict,
+    execution: CreatorAgentExecution,
+    default_text: str,
+) -> ReviewReply:
     """The finished render's reply, plus what its speech cleanup cut and left (KRI-551).
 
     The cleanup note is read from the variant's own cut record, so it survives a lost brief
@@ -9527,7 +9674,7 @@ def _approved_generation_review(
     only place the creator reads it. So does an intro look she picked that fit nowhere on her
     take (KRI-1660).
     """
-    text, receipts = _approved_generation_requirements_review(
+    reply = _approved_generation_requirements_reply(
         db, thread, job, variant, execution, default_text
     )
     from app.kria.intro_look_ask import unfitted_look_note  # noqa: PLC0415
@@ -9537,7 +9684,9 @@ def _approved_generation_review(
         job.assembly_plan or {}, _plan_record_generations(job, variant)
     )
     look_note = unfitted_look_note(job.assembly_plan or {}, variant)
-    text = _with_left_out(text, "\n".join([*text_notes, *([look_note] if look_note else [])]))
+    text_left_out = "\n".join([*text_notes, *([look_note] if look_note else [])])
+    text = _with_left_out(reply.text, text_left_out)
+    sections = (*reply.sections, section(LEFT_OUT, text_left_out))
     contract = (job.assembly_plan or {}).get("speech_cleanup_contract")
     note = speech_cleanup_review_note(
         variant,
@@ -9545,10 +9694,12 @@ def _approved_generation_review(
         retake_cut_possible=_cleanup_note_retake_cut_possible(contract),
     )
     if not note:
-        return text, receipts
+        return dataclasses.replace(reply, text=text, sections=sections)
     # A requirement list is multi-line: keep the note off its last bullet.
     separator = "\n\n" if "\n" in text else " "
-    return f"{text}{separator}{note}", receipts
+    return dataclasses.replace(
+        reply, text=f"{text}{separator}{note}", sections=(*sections, section(NOTE, note))
+    )
 
 
 def _with_clip_sound_toggles(job: Job, variant: dict, facts: Any, *, brief_binding: Any) -> Any:
@@ -9609,6 +9760,21 @@ def _approved_generation_requirements_review(
     execution: CreatorAgentExecution,
     default_text: str,
 ) -> tuple[str, list[dict[str, Any]]]:
+    """`_approved_generation_requirements_reply` as its text and receipts."""
+    reply = _approved_generation_requirements_reply(
+        db, thread, job, variant, execution, default_text
+    )
+    return reply.text, reply.receipts
+
+
+def _approved_generation_requirements_reply(
+    db: Any,
+    thread: CreationThread,
+    job: Job,
+    variant: dict,
+    execution: CreatorAgentExecution,
+    default_text: str,
+) -> ReviewReply:
     """Read the accepted request, never a newer chat brief, when describing output."""
     from app.kria.brief_binding import BriefBinding  # noqa: PLC0415
     from app.kria.contracts import RequirementReceipt  # noqa: PLC0415
@@ -9617,17 +9783,17 @@ def _approved_generation_requirements_review(
     if raw is None:
         raw = (job.assembly_plan or {}).get("creator_brief_binding")
     if raw is None:
-        return _unified_montage_review(db, thread, job, default_text)
+        return ReviewReply(*_unified_montage_review(db, thread, job, default_text))
     binding = BriefBinding.model_validate(raw)
     brief = binding.resolve(thread.id)
     if brief is None:
-        return default_text, []
+        return ReviewReply(default_text, [])
     # KRI-968: what the approved simpler version left out is said again on the finished
     # video, so the review never reads as if everything else was done.
     coverage = _approved_draft_coverage(db, execution)
     left_out = "\n".join(_left_out_lines(brief, coverage))
     if not brief.live():
-        return _with_left_out(default_text, left_out), []
+        return ReviewReply(_with_left_out(default_text, left_out), [])
     generation = str(variant.get("render_generation_id") or "") or None
     # An editor turn changed the cut those records describe: it keeps the exact id match.
     accepted = (
@@ -9763,6 +9929,10 @@ def _approved_generation_requirements_review(
     )
     order = {req_id: index for index, req_id in enumerate(live)}
     receipts.sort(key=lambda receipt: order.get(receipt.requirement_id, len(order)))
+    # KRI-1843 D: an ask the chat already refused is "Couldn't", never a look at the video.
+    receipts = _with_recorded_refusals_sync(
+        db, thread_id=thread.id, receipts=receipts, requirements=brief.live()
+    )
     # KRI-558: an ask no check could decide says what the finished video holds, never
     # "I can't verify this one automatically".
     receipts = [
@@ -9784,9 +9954,13 @@ def _approved_generation_requirements_review(
     ]
     # KRI-1347: a "Done" the render receipt contradicts is never shown (switch-gated no-op).
     receipts = reconcile_review(brief.live(), receipts, variant)
-    return _with_left_out(reply_from_receipts(brief, receipts, summary=default_text), left_out), [
-        receipt.model_dump(mode="json") for receipt in receipts
-    ]
+    parts = reply_parts_from_receipts(brief, receipts, summary=default_text)
+    return ReviewReply(
+        _with_left_out(parts.text, left_out),
+        [receipt.model_dump(mode="json") for receipt in receipts],
+        parts,
+        (section(LEFT_OUT, left_out),),
+    )
 
 
 # KRI-520: Turkish copy for the Job failure sentences a render-failed event shows. Both
@@ -9996,7 +10170,7 @@ def _recover_unknown_dispatch(
     ).scalar_one_or_none()
     if later_turn is not None:
         return "ignored", None
-    review_text, review_receipts = _approved_generation_review(
+    review = _approved_generation_reply(
         db, thread, job, variant, execution, _render_ready_review_copy(execution.target_variant_id)
     )
     now = datetime.now(UTC)
@@ -10041,12 +10215,12 @@ def _recover_unknown_dispatch(
         },
     )
     execution.observed_event_id = event.id
-    review = _append_sync_event(
+    review_event = _append_sync_event(
         db,
         thread,
         role="assistant",
         event_type="assistant_review",
-        content=review_text,
+        content=review.text,
         payload={
             "turn_id": str(turn.id),
             "turn_value": "review",
@@ -10057,10 +10231,11 @@ def _recover_unknown_dispatch(
             "receipt_ids": [str(execution.id)],
             "next_actions": ["review_cut", "request_revision"],
             "schema_version": 2,
-            **({"requirement_receipts": review_receipts} if review_receipts else {}),
+            **({"requirement_receipts": review.receipts} if review.receipts else {}),
+            **review.details_fields(job, execution),
         },
     )
-    turn.observed_event_id = review.id
+    turn.observed_event_id = review_event.id
     db.commit()
     return "completed", None
 
@@ -10255,26 +10430,24 @@ def _observe_dispatched_execution(execution_id: uuid.UUID) -> tuple[str, str | N
                     },
                 )
                 execution.observed_event_id = event.id
-                review_text, review_receipts = _approved_generation_review(
-                    db,
-                    thread,
-                    job,
-                    variant,
-                    execution,
-                    _render_ready_review_copy(variant_id),
+                review = (
+                    _approved_generation_reply(
+                        db,
+                        thread,
+                        job,
+                        variant,
+                        execution,
+                        _render_ready_review_copy(variant_id),
+                    )
+                    .with_note(_user_song_note(job))
+                    .with_note(_voice_behind_footage_note(job))
                 )
-                song_note = _user_song_note(job)
-                if song_note:
-                    review_text = f"{review_text} {song_note}"
-                voice_note = _voice_behind_footage_note(job)
-                if voice_note:
-                    review_text = f"{review_text} {voice_note}"
-                review = _append_sync_event(
+                review_event = _append_sync_event(
                     db,
                     thread,
                     role="assistant",
                     event_type="assistant_review",
-                    content=review_text,
+                    content=review.text,
                     payload={
                         "turn_id": str(turn.id),
                         "turn_value": "review",
@@ -10285,10 +10458,11 @@ def _observe_dispatched_execution(execution_id: uuid.UUID) -> tuple[str, str | N
                         "receipt_ids": [str(execution.id)],
                         "next_actions": ["review_cut", "request_revision"],
                         "schema_version": 2,
-                        **({"requirement_receipts": review_receipts} if review_receipts else {}),
+                        **({"requirement_receipts": review.receipts} if review.receipts else {}),
+                        **review.details_fields(job, execution),
                     },
                 )
-                turn.observed_event_id = review.id
+                turn.observed_event_id = review_event.id
                 review_outbox_id = None
                 if settings.kria_intent_review_enabled:
                     from app.services.render_review_admission import (

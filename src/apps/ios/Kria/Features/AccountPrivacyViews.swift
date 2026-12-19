@@ -49,7 +49,7 @@ struct KriaLegalLinks: View {
     }
 }
 
-private struct LegalLinkStyle: ButtonStyle {
+struct LegalLinkStyle: ButtonStyle {
     var inline: Bool = false
     func makeBody(configuration: Configuration) -> some View {
         Group {

@@ -65,6 +65,7 @@ from app.agents.main_creator import (
     MainCreatorInput,
     MainCreatorOutput,
     photo_placement_taught,
+    today_utc,
 )
 from app.agents.story_sequencer import (
     StorySequencerAgent,
@@ -164,6 +165,7 @@ from app.kria.reply_language import (
     say,
 )
 from app.kria.select_asks import ONLY_KIND_FACT, only_video_ask, selection_author
+from app.kria.story_context_ask import is_story_answer
 from app.kria.strategy_policy import (
     RefusedStrategy,
     check_strategy_for_runtime_v2,
@@ -259,6 +261,7 @@ from app.services.choice_questions import (
     tag_event,
     without_length_answer_echo,
 )
+from app.services.clip_file_names import readable_clip_name
 from app.services.clip_intent_answers import persist_clip_intent_vision_answers
 from app.services.clip_intent_planning import (
     KeptLabel,
@@ -294,7 +297,9 @@ from app.services.creative_copy_decisions import (
     normalize_copy,
     positional_labels_grounded,
     question_message,
+    title_asked_after_skip,
     title_offered,
+    titles_settled_by_skip,
     wording_question,
 )
 from app.services.creative_copy_gate import OPEN_COPY_STATES
@@ -2597,9 +2602,9 @@ async def _background_pool_rows(db: AsyncSession, item: PlanItem) -> list[dict]:
     pool: list[dict] = []
     for row in rows:
         entry: dict[str, Any] = {"id": str(row.id), "kind": row.kind}
-        label = " ".join(str(row.source_filename or "").split())[:60]
-        if label:
-            entry["label"] = label
+        # The name the app shows, without the iOS upload prefix or an id-only name.
+        if label := readable_clip_name(row.source_filename):
+            entry["label"] = label[:60]
         if row.kind == "video" and isinstance(row.duration_s, (int, float)):
             entry["duration_s"] = round(float(row.duration_s), 2)
         context_note = " ".join(str(getattr(row, "user_context", None) or "").split())[:80]
@@ -2686,21 +2691,33 @@ _GUARDED_MISSES = frozenset(
 _FAILED_JOB_STATUSES = frozenset(
     {"processing_failed", "variants_failed", "matching_failed", "no_labeled_tracks"}
 )
+# What `services.job_cancel.lock_and_cancel_job` leaves: the creator's Stop, or an admin cancel.
+_STOPPED_JOB_STATUS = "cancelled"
 
 
 def job_never_rendered(job: Any) -> bool:
-    """The item's current job FAILED and never produced (or started) a variant.
+    """The item's current job FAILED, or the creator stopped it, and it has no video.
 
     There is nothing to edit in place and nothing in flight, so a follow-up is a
     re-plan of the brief, not an "editor target unavailable" dead end. A job with any
     ready/in-flight variant (or one that is still queued/processing) is NOT this case.
+
+    KRI-1843: a stopped job (`cancel_render`, status `cancelled`) is terminal like a failed
+    one. Left out of this, her next chat edit found no ready variant on the stopped job and
+    never looked at the video she still had (`_last_ready_render`), so every edit was refused.
+    A row the stop left `rendering`/`pending` will never finish, so only `ready` counts there.
     """
-    if getattr(job, "status", None) not in _FAILED_JOB_STATUSES:
+    status = getattr(job, "status", None)
+    stopped = status == _STOPPED_JOB_STATUS
+    if not stopped and status not in _FAILED_JOB_STATUSES:
         return False
     variants = (getattr(job, "assembly_plan", None) or {}).get("variants") or []
     return not any(
         isinstance(row, dict)
-        and (row.get("render_status") == "ready" or row.get("render_status") in _IN_FLIGHT_STATUSES)
+        and (
+            row.get("render_status") == "ready"
+            or (not stopped and row.get("render_status") in _IN_FLIGHT_STATUSES)
+        )
         for row in variants
     )
 
@@ -3128,17 +3145,20 @@ async def _load_editor_target(
     # The editor snapshot reads only editable lanes (never rendered artifacts), so a
     # creator's CURRENT editor state may be answered while a render is in flight; a
     # state built on an older render is caught as stale just below.
+    # A stopped job is terminal: a row it left in flight will never be ready (KRI-1843).
+    stopped = getattr(job, "status", None) == _STOPPED_JOB_STATUS
+    in_flight_row = None if stopped else target_row
     if (
         variant is None
         and editor_state is not None
-        and target_row
-        and target_row.get("render_status") in _IN_FLIGHT_STATUSES
+        and in_flight_row
+        and in_flight_row.get("render_status") in _IN_FLIGHT_STATUSES
     ):
-        variant = target_row
+        variant = in_flight_row
     if (
         variant is None
-        and target_row
-        and target_row.get("render_status") in _IN_FLIGHT_STATUSES | {_PHONE_RENDER_IN_FLIGHT}
+        and in_flight_row
+        and in_flight_row.get("render_status") in _IN_FLIGHT_STATUSES | {_PHONE_RENDER_IN_FLIGHT}
     ):
         # The creator just saved the editor (or a render is queued, here or on the phone):
         # the target exists and will be ready again shortly. Not a missing/failed variant.
@@ -3391,6 +3411,16 @@ def _phone_editor_reply(reply: str) -> str:
 _NO_OP_LEDGER_MAX_CHARS = 1000
 
 
+def _answers_only_scenes(response: Any) -> bool:
+    """The copilot's answer holds nothing but the scene asks: no refusal, no unmet part, no question
+    (it was asked for no draft edit, so its reply never describes the scene)."""
+    return (
+        response.outcome == "no_effect"
+        and not response.unmet_requests
+        and not response.rejection_reasons
+    )
+
+
 async def _plan_editor_revision(
     db: AsyncSession,
     *,
@@ -3550,12 +3580,17 @@ async def _plan_editor_revision(
             creator_message=user_message if not ops and len(scene_asks) == 1 else "",
             snapshot=target.snapshot,
         )
-        if not ops and title_answer is None and scenes.sentences:
+        if not ops and title_answer is None and scenes.sentences and _answers_only_scenes(response):
             return (
                 scenes.plan().model_copy(update={"visual_request": visual_request})
                 if visual_request
                 else scenes.plan()
             )
+    carries_scenes = scenes is not None and bool(scenes.sentences)
+
+    def finish(plan: KriaTurnPlan) -> KriaTurnPlan:
+        return scenes.carry(plan) if carries_scenes else plan
+
     if title_answer is not None:
         ops = _with_settled_title(ops, title_answer.state, target.snapshot)
     if (
@@ -3566,34 +3601,40 @@ async def _plan_editor_revision(
     ):
         # Cutting silences renders from PERSISTED state, which would drop the creator's
         # unsaved edits: say so instead of crashing at compile time.
-        return KriaTurnPlan(
-            mode="respond",
-            turn_value="recovery",
-            response=localized_editor_state_reply(SPEECH_CUT_NEEDS_SAVE_REPLY),
-            diagnostics=outcome_diagnostics("recovery", SPEECH_CUT_NEEDS_SAVE),
+        return finish(
+            KriaTurnPlan(
+                mode="respond",
+                turn_value="recovery",
+                response=localized_editor_state_reply(SPEECH_CUT_NEEDS_SAVE_REPLY),
+                diagnostics=outcome_diagnostics("recovery", SPEECH_CUT_NEEDS_SAVE),
+            )
         )
     if not ops and not requirements and getattr(response, "advice", False):
         if len(response.reply) <= MAX_EDITOR_ADVICE_CHARS:
-            return KriaTurnPlan(
-                mode="respond",
-                turn_value="decision",
-                editor_advice=True,
-                response=response.reply,
+            return finish(
+                KriaTurnPlan(
+                    mode="respond",
+                    turn_value="decision",
+                    editor_advice=True,
+                    response=response.reply,
+                )
             )
         # Do not silently cut the last items off a list that was asked for in full.
-        return KriaTurnPlan(
-            mode="respond",
-            turn_value="question",
-            response=say(
-                en=(
-                    "The suggestions are too long for one reply. Nothing was changed. "
-                    "Which clips should I suggest text for first?"
+        return finish(
+            KriaTurnPlan(
+                mode="respond",
+                turn_value="question",
+                response=say(
+                    en=(
+                        "The suggestions are too long for one reply. Nothing was changed. "
+                        "Which clips should I suggest text for first?"
+                    ),
+                    tr=(
+                        "Öneriler tek bir yanıt için fazla uzun. Hiçbir şey değişmedi. "
+                        "Önce hangi klipler için yazı önereyim?"
+                    ),
                 ),
-                tr=(
-                    "Öneriler tek bir yanıt için fazla uzun. Hiçbir şey değişmedi. "
-                    "Önce hangi klipler için yazı önereyim?"
-                ),
-            ),
+            )
         )
     if target.recovery_basis is not None:
         draft_plan = (
@@ -3604,11 +3645,13 @@ async def _plan_editor_revision(
         # made for the other parts; the ledger declines that part on the receipt instead.
         keeps_ops = bool(ops) and ask_ledger_enabled()
         if (unmet and not keeps_ops) or (ops and not _is_fast_path_plan(draft_plan)):
-            return KriaTurnPlan(
-                mode="respond",
-                turn_value="recovery",
-                response=_failed_correction_alternative(),
-                diagnostics=outcome_diagnostics("recovery", FAILED_CORRECTION),
+            return finish(
+                KriaTurnPlan(
+                    mode="respond",
+                    turn_value="recovery",
+                    response=_failed_correction_alternative(),
+                    diagnostics=outcome_diagnostics("recovery", FAILED_CORRECTION),
+                )
             )
         if ops:
             plan = adapt_editor_action(
@@ -3617,22 +3660,26 @@ async def _plan_editor_revision(
                 unmet_requests=unmet if keeps_ops else (),
                 notes=getattr(response, "reply_notes", None) or None,
             )
-            return plan.model_copy(
-                update={
-                    "diagnostics": {
-                        **(plan.diagnostics or {}),
-                        "editor_recovery_basis": target.recovery_basis._asdict(),
+            return finish(
+                plan.model_copy(
+                    update={
+                        "diagnostics": {
+                            **(plan.diagnostics or {}),
+                            "editor_recovery_basis": target.recovery_basis._asdict(),
+                        }
                     }
-                }
+                )
             )
     if ops and title_answer is None and _writes_unasked_title(ops, user_message, target):
         # KRI-1560: the editor model wrote an opening title of its own on a draft that has
         # none (prod thread 1b8974a0, "Renk Kavgası"); she picks from her own words instead.
-        return await _title_question_plan(
-            db,
-            item=item,
-            request=user_message,
-            more_asks=any(_opening_words(op) is None for op in ops),
+        return finish(
+            await _title_question_plan(
+                db,
+                item=item,
+                request=user_message,
+                more_asks=any(_opening_words(op) is None for op in ops),
+            )
         )
     if ops:
         plan = adapt_editor_action(
@@ -3644,22 +3691,26 @@ async def _plan_editor_revision(
             unmet_requests=getattr(response, "unmet_requests", None) or (),
             notes=getattr(response, "reply_notes", None) or None,
         )
-        if scenes is not None and scenes.sentences and len(plan.intents) == 1:
-            plan = scenes.attach(plan)
         if visual_request:
             plan = plan.model_copy(update={"visual_request": visual_request})
         if target.last_ready is None:
-            return plan
-        return plan.model_copy(
-            update={
-                "diagnostics": {**(plan.diagnostics or {}), "editor_last_ready": target.last_ready}
-            }
+            return finish(plan)
+        return finish(
+            plan.model_copy(
+                update={
+                    "diagnostics": {
+                        **(plan.diagnostics or {}),
+                        "editor_last_ready": target.last_ready,
+                    }
+                }
+            )
         )
     if (
         not preview_only
         and response.outcome in {"unsupported", "no_effect"}
         and is_overlay_display_ask(user_message)
         and not placement_asks
+        and not carries_scenes
     ):
         # KRI-297: a display-mode change (full-screen overlays) is not an in-place
         # editor op. Decline the copilot refusal so the planner re-plans it as a
@@ -3694,27 +3745,31 @@ async def _plan_editor_revision(
             reply = f"{trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS - len(offer))}{offer}"
         else:
             reply = trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS)
-        return KriaTurnPlan(
-            mode="respond",
-            turn_value=("question" if response.outcome == "clarification" else "recovery"),
-            response=reply,
-            requirement_receipts=ledger_receipts,
-            diagnostics=(
-                None
-                if response.outcome == "clarification"
-                else outcome_diagnostics(
-                    "refused", f"{EDITOR_COPILOT_PREFIX}{reason_code_slug(response.outcome)}"
-                )
-            ),
-            # KRI-738: tappable lengths, only on a question and only those the reply states.
-            reply_options=(
-                [
-                    option["label"]
-                    for option in length_options(getattr(response, "length_options", None), reply)
-                ]
-                if response.outcome == "clarification"
-                else None
-            ),
+        return finish(
+            KriaTurnPlan(
+                mode="respond",
+                turn_value=("question" if response.outcome == "clarification" else "recovery"),
+                response=reply,
+                requirement_receipts=ledger_receipts,
+                diagnostics=(
+                    None
+                    if response.outcome == "clarification"
+                    else outcome_diagnostics(
+                        "refused", f"{EDITOR_COPILOT_PREFIX}{reason_code_slug(response.outcome)}"
+                    )
+                ),
+                # KRI-738: tappable lengths, only on a question and only those the reply states.
+                reply_options=(
+                    [
+                        option["label"]
+                        for option in length_options(
+                            getattr(response, "length_options", None), reply
+                        )
+                    ]
+                    if response.outcome == "clarification"
+                    else None
+                ),
+            )
         )
     return None
 
@@ -3780,6 +3835,7 @@ async def _unrecorded_creator_lines(
         if str(row.content).strip()
         and not is_duplicate_answer(getattr(row, "payload", None))
         and not is_removed(getattr(row, "payload", None), removed)
+        and not is_story_answer(getattr(row, "payload", None))
     ]
     # Same rule as `_full_creator_request`: the newest line is the current message.
     if rows and str(rows[-1].content).strip() == user_message.strip():
@@ -3830,7 +3886,12 @@ async def _steered_away_lines(db: AsyncSession, *, thread_id: uuid.UUID) -> list
             continue
         if sequence == through:
             current = turn_id
-        if turn_id and isinstance(content, str) and not is_duplicate_answer(payload):
+        if (
+            turn_id
+            and isinstance(content, str)
+            and not is_duplicate_answer(payload)
+            and not is_story_answer(payload)
+        ):
             messages[turn_id] = (sequence, content)
     if not current:
         return []
@@ -4005,6 +4066,16 @@ async def _load_creator_inputs(
         )
     else:
         manifest_for_model = manifest
+    from app.kria.story_context_ask import (  # noqa: PLC0415
+        creator_labels,
+        story_context_answer,
+        with_creator_facts,
+    )
+
+    # KRI-1816: her words for each part of the day ride on its media as `creator` facts.
+    story_answer = story_context_answer(thread_events)
+    if story_answer is not None:
+        media_context = with_creator_facts(media_context, creator_labels([story_answer]))
     agent_input = MainCreatorInput(
         user_message=user_message,
         creator_context=creator_summary,
@@ -4030,6 +4101,7 @@ async def _load_creator_inputs(
         voiceover_script_available=voiceover_script.available(
             manifest, voiceover_attached=bool(getattr(item, "voiceover_gcs_path", None))
         ),
+        today=today_utc(),
         **extra,
     )
     # KRI-1560: read before the rollback below expires ``item``.
@@ -7758,12 +7830,17 @@ async def _turn_clip_order(
     added, and after a render the editor timeline (which already holds every drag and manual
     edit). Never raises: a turn that cannot read the order plans without it."""
     try:
+        from app.services.story_parts import base_id  # noqa: PLC0415
+
+        # STORY_PARTS_ORDER_ENABLED: what nobody moved is the default order of what the newest
+        # draft plays, Visuals in it (the base its card was shown on).
+        base = await draft_ledger_base(db, thread_id=thread_id, item=item)
         assignments = [
             row
-            for row in (item.clip_assignments or [])
-            if isinstance(row, dict) and isinstance(row.get("media_id"), str) and row["media_id"]
+            for row in base.rows
+            if isinstance(row, Mapping) and isinstance(row.get("media_id"), str) and row["media_id"]
         ]
-        attachment = tuple(dict.fromkeys(row["media_id"] for row in assignments))
+        attachment = base.ids
         rows = (
             await db.execute(
                 select(CreationThreadEvent.role, CreationThreadEvent.payload)
@@ -7791,7 +7868,7 @@ async def _turn_clip_order(
             _editor_target_miss.reset(miss_token)
         if target is not None:
             shown = clip_order_ledger.first_appearance(
-                slot.get("media_id")
+                base_id(slot.get("media_id"), attachment)
                 for slot in target.snapshot.get("slots") or []
                 if isinstance(slot, dict) and not slot.get("removed")
             )
@@ -7823,10 +7900,11 @@ async def _turn_clip_order(
         )
         # KRI-1594: clips are named with the creator's group words everywhere the card names them.
         try:
-            intents = await _active_resolved_clip_intents(db, thread_id)
+            active = await _active_strategy(db, thread_id)
         except Exception:  # noqa: BLE001 - a missing name costs a name, never the order
             log.warning("kria_clip_order_groups_failed", thread_id=str(thread_id), exc_info=True)
-            intents = None
+            active = None
+        intents = (active or {}).get("resolved_clip_intents")
         groups = clip_order_card.known_group_words(events, intents)
         # "Use this order" on the newest card: every clip on it is where the creator wants it.
         card = clip_order_card.last_card(events)
@@ -7840,15 +7918,17 @@ async def _turn_clip_order(
             confirmed_ids=(
                 tuple(clip_order_card.card_order(card)) if card and card.get("confirmed") else ()
             ),
+            rows=tuple(assignments),
+            parts=base.labels,
         )
     except Exception:  # noqa: BLE001 - the ledger must never break a turn
         log.warning("kria_clip_order_state_failed", thread_id=str(thread_id), exc_info=True)
         return None
 
 
-async def _active_resolved_clip_intents(db: AsyncSession, thread_id: uuid.UUID) -> object:
-    """The resolved clip intents of the thread's newest strategy draft (the session's active
-    plan), for the creator's group words; None when there is none."""
+async def _active_strategy(db: AsyncSession, thread_id: uuid.UUID) -> dict | None:
+    """The thread's newest strategy draft (the session's active plan), None when there is none:
+    the creator's group words and what the draft plays are read from it."""
     active = (
         await db.execute(
             select(CreatorAgentSession.active_plan)
@@ -7860,7 +7940,23 @@ async def _active_resolved_clip_intents(db: AsyncSession, thread_id: uuid.UUID) 
         )
     ).scalar_one_or_none()
     strategy = active.get("strategy") if isinstance(active, dict) else None
-    return strategy.get("resolved_clip_intents") if isinstance(strategy, dict) else None
+    return strategy if isinstance(strategy, dict) else None
+
+
+async def draft_ledger_base(db: AsyncSession, *, thread_id: uuid.UUID, item: PlanItem) -> Any:
+    """The clip-order ledger base of the thread's newest draft (``story_parts.load_ledger_base``
+    over what it plays): the base its card was shown on, so a drag on that card replays over
+    the same items. Never raises: without the draft or its brief, the whole item."""
+    from app.services.story_parts import load_ledger_base  # noqa: PLC0415
+
+    strategy: dict | None = None
+    brief: CreativeBrief | None = None
+    try:
+        strategy = await _active_strategy(db, thread_id)
+        brief = await load_latest_brief(db, thread_id) if strategy is not None else None
+    except Exception:  # noqa: BLE001 - the whole item is the safe base
+        log.warning("kria_clip_order_draft_unread", thread_id=str(thread_id), exc_info=True)
+    return await load_ledger_base(db, item, strategy=strategy, brief=brief)
 
 
 _REORDER_OPS = frozenset({"reorder_clip", "reorder_clips_by"})
@@ -8354,7 +8450,86 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
             item_id=kwargs["item_id"],
             creator_text=kwargs.get("user_message"),
         )
+        planned = await _with_shown_order(
+            db,
+            planned,
+            turn_order,
+            thread_id=kwargs["thread_id"],
+            item=current,
+            creator_text=kwargs.get("user_message"),
+        )
     return planned
+
+
+async def _with_shown_order(
+    db: AsyncSession,
+    planned: PlannedKriaTurn,
+    turn: clip_order_ledger.TurnClipOrder,
+    *,
+    thread_id: uuid.UUID,
+    item: PlanItem | None,
+    creator_text: str | None,
+) -> PlannedKriaTurn:
+    """Prod thread 88edb12f: the order the draft's clip-order card shows is the order that renders.
+
+    Runs last on the FINAL draft (after the gate and the story sequencer), before any render,
+    for a build that is shown the card or its listing. The card is built after this turn from the
+    same base and entries (`clip_order_card.card_for`), and it shows the order this pins
+    (`clip_order_card.shown_pin`; nothing when someone else orders the clips). Never fails a turn.
+    """
+    from app.services import clip_order_card  # noqa: PLC0415
+    from app.services.story_parts import load_ledger_base  # noqa: PLC0415
+
+    plan = planned.plan
+    if (
+        item is None
+        or turn.rendered
+        or plan.mode != "act"
+        or not plan.intents
+        or plan.intents[0].tool_name != "draft.apply_strategy"
+        or not isinstance(planned.media_snapshot, dict)
+        or clip_order_card.card_gate(planned.client_protocol) == "none"
+    ):
+        return planned
+    strategy = plan.intents[0].arguments.get("strategy")
+    if not isinstance(strategy, dict) or not clip_order_card.card_applies(strategy):
+        return planned
+    try:
+        brief: CreativeBrief | None = await load_latest_brief(db, thread_id)
+        if planned.brief_updates and brief is not None:
+            with suppress(BriefUpdateBatchError):
+                brief = apply_updates(
+                    brief, planned.brief_updates, source_turn_id=None, creator_text=creator_text
+                )
+        base = await load_ledger_base(db, item, strategy=strategy, brief=brief)
+        rows = (
+            await db.execute(
+                select(CreationThreadEvent.role, CreationThreadEvent.payload)
+                .where(
+                    CreationThreadEvent.thread_id == thread_id,
+                    clip_order_ledger.ledger_events_clause(),
+                )
+                .order_by(CreationThreadEvent.sequence)
+            )
+        ).all()
+        events = [(role, payload) for role, payload in rows]
+        entries = list(planned.clip_order_entries or ())
+        state = clip_order_ledger.current_clip_order(
+            attachment_ids=list(base.ids),
+            entries=clip_order_ledger.fold_clip_order(
+                [*events, ("assistant", {clip_order_ledger.LEDGER_KEY: entries})]
+            ),
+        )
+        pin = clip_order_card.shown_pin(state, strategy, brief, planned.media_snapshot)
+    except Exception:  # noqa: BLE001 - an unpinned order is the order before this change
+        log.warning("kria_shown_order_failed", thread_id=str(thread_id), exc_info=True)
+        return planned
+    if pin is None:
+        return planned
+    log.info("kria_shown_order_pinned", thread_id=str(thread_id), basis=base.basis, count=len(pin))
+    return replace(
+        planned, media_snapshot=clip_order_ledger.with_shown(planned.media_snapshot, pin)
+    )
 
 
 def _creator_messages(events: Sequence[tuple[str, Any]]) -> str:
@@ -8363,8 +8538,82 @@ def _creator_messages(events: Sequence[tuple[str, Any]]) -> str:
     return "\n".join(
         str(payload[CONTENT_KEY])
         for role, payload in events
-        if role == "user" and isinstance(payload, dict) and payload.get(CONTENT_KEY)
+        if role == "user"
+        and isinstance(payload, dict)
+        and payload.get(CONTENT_KEY)
+        and not is_story_answer(payload)
     )
+
+
+# This turn's own brief updates are not stored yet, so they have no turn id of their own.
+_THIS_TURN = "kri1843:this-turn"
+
+
+async def _title_asked_after_skip(
+    db: AsyncSession,
+    planned: PlannedKriaTurn,
+    creative: dict[str, CreativeCopyState],
+    *,
+    events: list[tuple[str, Any]],
+    thread_id: uuid.UUID,
+    creator_id: uuid.UUID,
+    creator_text: str | None,
+) -> tuple[dict[str, CreativeCopyState], PlannedKriaTurn, tuple[str, ...]]:
+    """KRI-1843 C: a title she asked for after skipping one is not left out by the old skip.
+
+    An in-place edit adds her words to the video and records no decision, so the fold still
+    holds the skip and a full re-plan ("redo") left her later title out. Her own quoted words
+    become this turn's ``creator_supplied`` decision, written with the draft, so every reader of
+    the fold (the strategy below, the commit and approval gates, the brief this draft binds, the
+    renderer) agrees on them. A later ask without her quoted words reopens the title instead: the
+    gate asks about it, and never draws words she did not approve.
+
+    Also returns the title asks the skip settled (`titles_settled_by_skip`): with the title back,
+    on this redo and every one after it, they stay settled in the brief the draft binds.
+    """
+    state = creative.get("opening_title")
+    if state is None or state.skipped_at is None or not settings.creative_brief_for(creator_id):
+        return creative, planned, ()
+    brief = await load_latest_brief(db, thread_id)
+    if planned.brief_updates:
+        with suppress(BriefUpdateBatchError):
+            brief = apply_updates(
+                brief, planned.brief_updates, source_turn_id=_THIS_TURN, creator_text=creator_text
+            )
+    live = brief.live() if brief is not None else ()
+    settled = titles_settled_by_skip(events, creative, live, this_turn=_THIS_TURN)
+    ask = title_asked_after_skip(events, creative, live, this_turn=_THIS_TURN)
+    if ask is None:
+        return creative, planned, settled
+    digest = media_digest(planned.media_snapshot)
+    log.info(
+        "kria_title_asked_after_skip",
+        thread_id=str(thread_id),
+        requirement_id=ask.requirement_id,
+        quoted=ask.words is not None,
+    )
+    if ask.words is not None and planned.creative_copy_resolution is None:
+        resolution = {
+            "target": "opening_title",
+            "status": "creator_supplied",
+            "text": ask.words,
+            "dependency_digest": digest,
+        }
+        return (
+            fold_creative_copy(
+                [*events, ("assistant", {"creative_copy_resolution": resolution})],
+                dependency_digest=digest,
+            ),
+            replace(planned, creative_copy_resolution=resolution),
+            settled,
+        )
+    reopened = CreativeCopyState(
+        target="opening_title",
+        dependency_digest=digest,
+        status="revise" if ask.literal else "authorship",
+        candidate=ask.literal,
+    )
+    return {**creative, "opening_title": reopened}, planned, settled
 
 
 async def _gate_unresolved_choices(
@@ -8407,12 +8656,19 @@ async def _gate_unresolved_choices(
     # and current owned-media digest are all checked by ``fold_creative_copy``; a model
     # cannot manufacture an approval by emitting a field in its strategy.
     thread_events = await _load_thread_events(db, thread_id)
-    creative = fold_creative_copy(
-        [
-            *thread_events,
-            ("assistant", {"creative_copy_resolution": planned.creative_copy_resolution}),
-        ],
-        dependency_digest=media_digest(planned.media_snapshot),
+    folded = [
+        *thread_events,
+        ("assistant", {"creative_copy_resolution": planned.creative_copy_resolution}),
+    ]
+    creative = fold_creative_copy(folded, dependency_digest=media_digest(planned.media_snapshot))
+    creative, planned, skipped_title_asks = await _title_asked_after_skip(
+        db,
+        planned,
+        creative,
+        events=folded,
+        thread_id=thread_id,
+        creator_id=creator_id,
+        creator_text=creator_text,
     )
     for state in creative.values():
         if not state.approved and not state.cancelled:
@@ -8482,6 +8738,12 @@ async def _gate_unresolved_choices(
         strategy = {**strategy, "omitted_copy_targets": omitted}
     elif "omitted_copy_targets" in strategy:
         strategy = {key: value for key, value in strategy.items() if key != "omitted_copy_targets"}
+    # KRI-1843: a skipped title supersedes every title ask; one her later ask brought back keeps
+    # those the skip settled superseded (`answered_brief`), so they are never bound live again.
+    if skipped_title_asks and "opening_title" not in omitted:
+        strategy = {**strategy, "skipped_title_asks": list(skipped_title_asks)}
+    elif "skipped_title_asks" in strategy:
+        strategy = {key: value for key, value in strategy.items() if key != "skipped_title_asks"}
     if approved_copy or strategy != arguments.get("strategy"):
         strategy = {**strategy, **approved_copy}
         apply_intent = apply_intent.model_copy(
@@ -8768,6 +9030,8 @@ async def _gate_unresolved_choices(
         if settings.informative_text_designs_enabled
         else None
     ) or _creator_messages(events)
+    from app.kria import story_context_ask  # noqa: PLC0415
+
     capability = ChoiceCapability(
         max_duration_s=_edit_cap_s(strategy),
         creator_id=creator_id,
@@ -8776,6 +9040,10 @@ async def _gate_unresolved_choices(
         client_protocol=planned.client_protocol,
         creator_request=creator_request,
         thread_id=thread_id,
+        # KRI-1816: the story question is asked once per chat, before its first draft.
+        **story_context_ask.capability_fields(
+            events, enriched_snapshot, facts_on=settings.clip_facts_for(creator_id)
+        ),
     )
     resolution = resolve_choices(
         strategy,
@@ -8901,7 +9169,10 @@ async def _gate_unresolved_choices(
                 diagnostics=outcome_diagnostics("recovery", "length_inputs_waiting"),
             ),
         )
-    if not resolution.answers and not none_answers.answers:
+    # KRI-1816: her answer to the story question, read from the chat's events on every turn.
+    story_answer = story_context_ask.story_context_answer(events)
+    story_answers = (story_answer,) if story_answer is not None else ()
+    if not resolution.answers and not none_answers.answers and not story_answers:
         return _with_narration_note(
             planned,
             strategy,
@@ -8917,8 +9188,11 @@ async def _gate_unresolved_choices(
             answered_brief(typed_brief, resolution.strategy), strategy, events
         )
     chosen = resolution.strategy
-    if none_answers.answers:
-        chosen = {**chosen, "choice_answers": [*resolution.answers, *none_answers.answers]}
+    if none_answers.answers or story_answers:
+        chosen = {
+            **chosen,
+            "choice_answers": [*resolution.answers, *none_answers.answers, *story_answers],
+        }
     summary = _summary_with_notices(
         model_summary, [*plan_notices, *resolution.notices, *none_answers.notices]
     )

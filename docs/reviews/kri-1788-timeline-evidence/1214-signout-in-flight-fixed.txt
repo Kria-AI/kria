@@ -1,0 +1,11 @@
+# TimelinePosterTests with the sign-out fix, iPhone 17 Pro simulator, iOS 26.5
+ '-[KriaTests.TimelinePosterTests testAFileChangedOnDiskNeverShowsItsOldPoster]' passed (1.436 seconds).
+ '-[KriaTests.TimelinePosterTests testAFileWithoutAnImportPosterKeepsItsFirstDecodedTileForTheNextOpen]' passed (0.367 seconds).
+ '-[KriaTests.TimelinePosterTests testAMemoryWarningDropsPostersOnlyUntilTheNextLook]' passed (0.292 seconds).
+ '-[KriaTests.TimelinePosterTests testAMissingOrUnreadableFileGetsNoPosterAndNoLeftovers]' passed (0.005 seconds).
+ '-[KriaTests.TimelinePosterTests testAnImportPosterIsFoundAfterARelaunchAndShowsItsFile]' passed (0.314 seconds).
+ '-[KriaTests.TimelinePosterTests testAPosterSurvivesTheAppContainerMoving]' passed (0.286 seconds).
+ '-[KriaTests.TimelinePosterTests testPostersOnDiskStayBounded]' passed (0.195 seconds).
+ '-[KriaTests.TimelinePosterTests testSigningOutLeavesNoPosterOnThePhone]' passed (0.682 seconds).
+ '-[KriaTests.TimelinePosterTests testSigningOutWhileAnImportPosterIsDecodingKeepsNoneOfIt]' passed (0.875 seconds).
+ '-[KriaTests.TimelinePosterTests testSigningOutWhileATileIsDecodingKeepsNoneOfIt]' passed (2.572 seconds).

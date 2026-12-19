@@ -10,6 +10,14 @@
         "KriaUITests/NativeEditorInspectorUITests/testReorderSheetAppliesTheWholeOrderInOneUndoStep",
         "KriaUITests/NativeEditorInspectorUITests/testReorderToolbarFitsAllFiveToolsInNarrowEditor",
         "KriaUITests/NativeEditorInspectorUITests/testStandalonePhotoHoldDragSaveAndReopen",
+        "KriaUITests/NativeEditorInspectorUITests/testCreatorPhotoSwitchesBetweenFullScreenAndOverlayWithUndoAndSave",
+        "KriaTests/NativePhotoPlacementTests/testInsertedTimeMovesWhatStartsAtOrAfterTheBoundaryAndExtendsWhatCrosses",
+        "KriaTests/NativePhotoPlacementTests/testCutToOverlayKeepsTheWindowAndLaneAfterTheCutFollowsTheRipple",
+        "KriaTests/NativePhotoPlacementTests/testCutToOverlayIsRefusedWhenThereIsNothingToLieOver",
+        "KriaTests/NativePhotoPlacementTests/testOverlayToCutLandsOnACutWithoutCuttingAndRipplesLanesAfterIt",
+        "KriaTests/NativePhotoPlacementTests/testOverlayToCutSplitsTheClipItStartsInsideAndNothingIsLost",
+        "KriaTests/NativePhotoPlacementTests/testOverlayToCutSnapsToACutRatherThanMakeASliver",
+        "KriaTests/NativePhotoPlacementTests/testCutToOverlayAndBackKeepsCutsOrderAndLanes",
         "KriaTests/NativeSplitGapTests/testStandalonePhotoHoldExtendsFromEitherEdgeWithoutChangingItsSource",
         "KriaTests/NativeEditorSessionTests/testAdmittedTimelinePhotoAppendsThreeSecondPlacementAndUndoRedo",
         "KriaTests/RenderedOriginalClockTests/testExtendedPhotoHoldReopensAndExportsEveryFrameBeforeVideo",
@@ -27,6 +35,7 @@
         "src/apps/api/app/services/phone_editor.py",
         "src/apps/api/app/services/kria_editor_ops.py",
         "src/apps/api/prompts/edit_copilot.txt",
+        "src/apps/api/tests/fixtures/request_following/threads/action_photo_placement.json",
         "src/apps/api/tests/routes/test_phone_guided_photo_order_commit.py",
         "src/apps/api/tests/services/test_photo_timeline_duration.py",
         "src/apps/ios/Kria/Core/NativeSplitTimelineRebase.swift",
@@ -139,7 +148,7 @@
     {
       "id": "kri-384-library-ingest",
       "needs_native": false,
-      "api_tests": "tests/integration/test_media_library_ingest.py tests/integration/test_media_library_analysis.py tests/integration/test_media_library_reuse.py tests/integration/test_media_library_original_upgrade.py tests/pipeline/test_library_transcription_cost.py tests/routes/test_media_assets.py tests/routes/test_media_library_attachments.py tests/services/test_media_library_source_verification.py tests/integration/test_media_library_backfill.py",
+      "api_tests": "tests/integration/test_media_library_ingest.py tests/integration/test_media_library_analysis.py tests/integration/test_media_library_reuse.py tests/integration/test_media_library_original_upgrade.py tests/pipeline/test_library_transcription_cost.py tests/routes/test_media_assets.py tests/routes/test_media_library_attachments.py tests/services/test_media_library_source_verification.py tests/integration/test_media_library_backfill.py tests/integration/test_media_library_capture.py",
       "paths": [
         "src/apps/api/app/pipeline/clip_cache.py",
         "src/apps/api/app/pipeline/transcribe.py",
@@ -149,9 +158,12 @@
         "src/apps/api/app/services/media_library_ingest.py",
         "src/apps/api/app/services/media_library_analysis.py",
         "src/apps/api/app/services/media_library_projections.py",
+        "src/apps/api/app/services/media_library_capture.py",
         "src/apps/api/app/services/temporary_uploads.py",
         "src/apps/api/app/tasks/media_library.py",
         "src/apps/api/app/migrations/versions/0119_media_library_ingest.py",
+        "src/apps/api/app/migrations/versions/0144_media_asset_capture.py",
+        "src/apps/api/tests/integration/test_media_library_capture.py",
         "src/apps/api/tests/integration/test_media_library_ingest.py",
         "src/apps/api/tests/integration/test_media_library_analysis.py",
         "src/apps/api/tests/integration/test_media_library_reuse.py",
@@ -1253,6 +1265,17 @@
       ]
     },
     {
+      "id": "kri-1843-remake-after-chat-edits",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_kri1843_remake_after_chat_edits_postgres.py tests/kria/test_kri1843_recorded_refusals.py tests/kria/test_kri1843_title_after_skip.py",
+      "paths": [
+        "src/apps/api/app/kria/recorded_refusals.py",
+        "src/apps/api/tests/kria/test_kri1843_recorded_refusals.py",
+        "src/apps/api/tests/kria/test_kri1843_title_after_skip.py",
+        "src/apps/api/tests/kria/test_kri1843_remake_after_chat_edits_postgres.py"
+      ]
+    },
+    {
       "id": "kri-1723-scene-set-chain",
       "needs_native": false,
       "api_tests": "tests/routes/test_scene_set_backend.py tests/kria/test_scene_set_render_ready_postgres.py",
@@ -1809,6 +1832,7 @@
         "src/apps/api/tests/fixtures/tahini_voiceover_hold.json",
         "src/apps/api/app/kria/approval_readiness.py",
         "src/apps/api/app/kria/reply_consistency.py",
+        "src/apps/api/app/kria/reply_details.py",
         "src/apps/api/tests/fixtures/kria_reply_consistency/",
         "src/apps/api/tests/fixtures/kri1485_q2_run3_replies.json",
         "src/apps/api/tests/kria/test_reply_consistency.py",
@@ -4426,9 +4450,11 @@
     {
       "id": "kri-1707-scene-designer",
       "needs_native": false,
-      "api_tests": "tests/evals/test_scene_designer_evals.py tests/agents/test_prompt_fingerprint.py",
+      "api_tests": "tests/evals/test_scene_designer_evals.py tests/agents/test_prompt_fingerprint.py tests/pipeline/test_scene_prod_20261216.py",
       "paths": [
         "src/apps/api/app/agents/scene_designer.py",
+        "src/apps/api/tests/pipeline/test_scene_prod_20261216.py",
+        "src/apps/api/tests/fixtures/scene_prod_2026_12_16/",
         "src/apps/api/app/pipeline/scene_design_rules.py",
         "src/apps/api/app/agents/skills/scene-design/",
         "src/apps/api/prompts/scene_designer.txt",
@@ -4439,6 +4465,24 @@
         "src/apps/api/tests/evals/test_scene_designer_evals.py",
         "src/apps/api/tests/evals/scene_designer/",
         "src/apps/api/tests/fixtures/agent_evals/scene_designer/"
+      ]
+    },
+    {
+      "id": "kri-1818-fal-video-jobs",
+      "needs_native": false,
+      "api_tests": "tests/services/test_fal_video_jobs_postgres.py tests/services/test_fal_transport.py tests/services/test_ai_cost_control.py tests/services/test_generated_scenes.py tests/routes/test_me_account.py tests/tasks/test_task_time_limits.py tests/test_encoder_policy.py tests/test_content_plan_schema.py",
+      "paths": [
+        "src/apps/api/app/services/fal_video_jobs.py",
+        "src/apps/api/app/services/fal_transport.py",
+        "src/apps/api/app/services/fal_fake.py",
+        "src/apps/api/app/pipeline/generated_clip.py",
+        "src/apps/api/app/tasks/fal_video_jobs.py",
+        "src/apps/api/app/routes/admin_generated_media.py",
+        "src/apps/api/app/cli/verify_cutaways.py",
+        "src/apps/api/app/migrations/versions/0145_generated_video_operations.py",
+        "src/apps/api/tests/fixtures/fake_fal.py",
+        "src/apps/api/tests/services/test_fal_video_jobs_postgres.py",
+        "src/apps/api/tests/services/test_fal_transport.py"
       ]
     },
     {
@@ -4491,6 +4535,7 @@
       "xctests": [
         "KriaUITests/IntroLookAskUITests/testALandscapeMontageLookIsDrawnOverHerClipAndSendsItsKey",
         "KriaUITests/IntroLookAskUITests/testAMontageLookIsDrawnOverHerClipAndSendsItsKey",
+        "KriaUITests/IntroLookAskUITests/testEveryTileCanBeTappedTheMomentItsPreviewIsDrawn",
         "KriaTests/SavedIntroPreviewTests/testSavedChatIntroDraftChangesTheActualPausedAndPlayingPreview"
       ],
       "paths": [
@@ -4805,6 +4850,27 @@
         "src/apps/api/tests/services/test_visual_media_layout.py",
         "src/apps/api/tests/fixtures/request_following/threads/action_visual_picture_layout.json",
         "src/apps/api/tests/fixtures/request_following/threads/action_visual_picture_layout__top_left.json"
+      ]
+    },
+    {
+      "id": "kri-1816-story-parts-order",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_fenerbahce_lask_trip_replay.py tests/kria/test_clip_order_shown_pin_postgres.py tests/kria/test_fenerbahce_lask_undated_replay.py tests/kria/test_leverkusen_m1_simpler_keeps_filming_order.py tests/kria/test_story_answer_not_a_request_postgres.py tests/services/test_event_window.py",
+      "paths": [
+        "scripts/kria/score_fenerbahce_lask_trip.py",
+        "scripts/kria/score_fenerbahce_lask_undated.py",
+        "src/apps/api/app/kria/research_preview.py",
+        "src/apps/api/app/services/researched_text.py",
+        "src/apps/api/app/kria/story_context_ask.py",
+        "src/apps/api/app/services/story_parts.py",
+        "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-trip/",
+        "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-undated/",
+        "src/apps/api/tests/kria/test_fenerbahce_lask_trip_replay.py",
+        "src/apps/api/tests/kria/test_fenerbahce_lask_undated_replay.py",
+        "src/apps/api/tests/kria/test_clip_order_shown_pin_postgres.py",
+        "src/apps/api/tests/kria/test_story_answer_not_a_request_postgres.py",
+        "src/apps/api/app/services/event_window.py",
+        "src/apps/api/tests/services/test_event_window.py"
       ]
     }
   ]

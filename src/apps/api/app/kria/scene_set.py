@@ -386,6 +386,11 @@ def new_record(
                 "start_s": idea.start_s,
                 "length_s": idea.length_s,
                 **({"requested_s": idea.requested_s} if idea.requested_s is not None else {}),
+                **(
+                    {"photo": {"name": idea.photo_name, "kind": idea.photo_kind}}
+                    if idea.photo_name
+                    else {}
+                ),
                 "own": False,
                 "prompt": idea.shows,
                 "state": "idea",
@@ -582,6 +587,12 @@ async def answer_pick(
     return await _save(db, thread, sets, str(set_id), role="user")
 
 
+def _photo_subject(value: object) -> tuple[str, str] | None:
+    if isinstance(value, dict) and value.get("name") and value.get("kind") in ("person", "place"):
+        return str(value["name"]), str(value["kind"])
+    return None
+
+
 def row_spec(row: dict[str, Any], rec: dict[str, Any]) -> SceneSpec:
     from app.services.scene_duration import requested_seconds  # noqa: PLC0415
 
@@ -597,6 +608,7 @@ def row_spec(row: dict[str, Any], rec: dict[str, Any]) -> SceneSpec:
         prompt_by_creator=creator_prompt,
         requested_s=requested_seconds(row["prompt"]) if creator_prompt else row.get("requested_s"),
         pictures=rec.get("pictures", 0),
+        photo=_photo_subject(row.get("photo")),
         window_booked=bool(row["own"]) and row.get(BOOKED_KEY) == row["attempt"],
     )
 

@@ -168,6 +168,7 @@ actor KriaSourceFilmstripLoader {
             // A file forgotten because it changed is looked at again, so its new picture can be found once decoded.
             if store.key(for: key) == nil { _ = await resolve(key) }
             let generation = store.generation(of: key.url)
+            let posterVersion = store.posters.versionToKeep(key.url)
             let image = await decode(key, generation: generation)
             #if DEBUG
             if let afterDecode { await afterDecode(key) }
@@ -178,6 +179,8 @@ actor KriaSourceFilmstripLoader {
                 if jobs[key]?.waiters.isEmpty ?? true { jobs[key] = nil }
                 continue
             }
+            // A file whose import wrote no poster keeps its first decoded tile as one, for its next open.
+            if let image, let posterVersion { store.posters.keep(image, for: key.url, decodedFrom: posterVersion) }
             jobs.removeValue(forKey: key)?.waiters.values.forEach { $0.resume(returning: image) }
         }
         pumping = false
@@ -290,10 +293,13 @@ final class TimelineThumbnailStore: @unchecked Sendable {
     private var cost = 0
     private var warnings = 0
     let costLimit: Int
+    /// A picture per file that needs no decoding, shown until any of the file's own pictures is in (KRI-1788).
+    let posters: TimelinePosterCache
     private var memoryWarning: NSObjectProtocol?
 
-    init(costLimit: Int = 32 << 20) {
+    init(costLimit: Int = 32 << 20, posters: TimelinePosterCache = .shared) {
         self.costLimit = costLimit
+        self.posters = posters
         memoryWarning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil, queue: nil) { [weak self] _ in
             guard let self else { return }
@@ -391,9 +397,11 @@ final class TimelineThumbnailStore: @unchecked Sendable {
     /// Drops every picture of a file whose size or date changed since its first decode, and returns those files.
     @discardableResult
     func forgetChanged(_ urls: some Sequence<URL>) -> [URL] {
+        let urls = Set(urls)
+        posters.forgetChanged(urls)
         let known: [(URL, FileStamp)] = {
             lock.lock(); defer { lock.unlock() }
-            return Set(urls).compactMap { url in stamps[url].map { (url, $0) } }
+            return urls.compactMap { url in stamps[url].map { (url, $0) } }
         }()
         let changed = known.filter { Self.stamp($0.0) != $0.1 }.map(\.0)
         guard !changed.isEmpty else { return [] }
@@ -410,6 +418,7 @@ final class TimelineThumbnailStore: @unchecked Sendable {
     }
 
     func removeAll() {
+        posters.removeHeld()
         lock.lock(); defer { lock.unlock() }
         entries.removeAll(); samplesByFile.removeAll(); stills.removeAll(); durations.removeAll(); stamps.removeAll()
         cost = 0

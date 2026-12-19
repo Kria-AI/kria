@@ -318,6 +318,42 @@ def test_a_pool_photo_the_phone_cannot_draw_is_refused_not_dropped(world, monkey
     assert world.db.commits == 0 and "variants" not in world.job.assembly_plan
 
 
+def test_a_visuals_video_is_refused_not_dropped_even_where_the_phone_draws_stills(
+    world, monkeypatch
+):
+    from app.pipeline.phone_guided_plan import UnsupportedPhonePlan
+    from tests._prod_profile import PROD_VERIFIED_FEATURES
+    from tests._speech_photos import pool_video
+
+    monkeypatch.setattr(settings, "media_overlays_enabled", True)
+    monkeypatch.setattr(settings, "phone_render_verified_features", list(PROD_VERIFIED_FEATURES))
+    monkeypatch.setattr(
+        gb, "_load_unified_montage_visuals", lambda *_a, **_k: [pool_video(world.job.user_id)]
+    )
+    plan = _plan(
+        {"kind": "montage", "duration_s": 3.0},
+        {"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"},
+    )
+
+    with pytest.raises(UnsupportedPhonePlan, match="video"):
+        _run(world, plan)
+
+    assert world.db.commits == 0 and "variants" not in world.job.assembly_plan
+
+
+def test_a_visuals_video_stays_for_the_ordinary_lane_when_this_is_not_an_excerpt_request(
+    world, monkeypatch
+):
+    from tests._speech_photos import pool_video
+
+    monkeypatch.setattr(
+        gb, "_load_unified_montage_visuals", lambda *_a, **_k: [pool_video(world.job.user_id)]
+    )
+    world.request = "fast montage with city names"
+
+    assert _run(world, SpeechMontagePlan(wants_speech_excerpts=False)) is False
+
+
 def test_a_montage_that_is_not_an_excerpt_request_keeps_its_photos_for_the_ordinary_lane(
     world, monkeypatch
 ):

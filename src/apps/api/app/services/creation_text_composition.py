@@ -101,10 +101,13 @@ or edits. Prefer no extra line when a shot contributes no new information. Use c
 and hard cuts by default. Keep a fade for an opening or a change of scene and an outline
 for difficult contrast. Preserve explicit animation and style requests.
 A request for on-screen storytelling about what happened at an identifiable public event
-needs verified facts even without the word research. Use the public participants and
-venue/date established by the creator or legible signage. A crowd, colours or a guessed
-identity do not identify an event. If ambiguous ask for the missing detail. Never research
-private people or gatherings, styling alone, literal copy, transcripts or no-search requests.
+needs verified facts even without the word research. Put in the topic the public participants,
+competition and venue named by the creator or legible signage, and the creator's time words
+as said ("last week", "geçen hafta"); never a date they did not give: the server dates the
+search from those words and the footage. A crowd, colours or a guessed identity do not
+identify an event. Ask for the missing detail only when no participant, competition or venue
+is named; never ask for a date or score. Never research private people or gatherings,
+styling alone, literal copy, transcripts or no-search requests.
 If the creator asks for such event context, web research, fact checking or verified facts,
 return research_request: {topic: public topic without URLs/private details,
 request_quote: exact words asking for the event story or research}, intent="describe", a short
@@ -1525,6 +1528,7 @@ def compose_creation_text(
     prepared_research: PreparedResearch | None = None,
     drops: list[TextDrop] | None = None,
     informative_text_designs: bool | None = None,
+    story_parts: Sequence[Any] = (),
 ) -> EditProposalSnapshot:
     """Compose the initial text lane, then make sure a requested animation is on it.
 
@@ -1532,6 +1536,8 @@ def compose_creation_text(
     puts their notes on its own channel (the approval card, or the render's repair notes).
     ``informative_text_designs`` (KRI-1580) is passed only before approval, where no job is
     stamped yet; a render leaves it None and research follows the job's stamp.
+    ``story_parts`` are the montage plan's (KRI-1816): research written now goes only over the
+    parts its topic is about.
     """
     look = _requested_look(text_requirements)
     composed, dropped = _compose_creation_text(
@@ -1543,6 +1549,7 @@ def compose_creation_text(
         prepared_research=prepared_research,
         research_look=look,
         informative_text_designs=informative_text_designs,
+        story_parts=story_parts,
     )
     if drops is not None:
         drops.extend(dropped)
@@ -1894,6 +1901,7 @@ def _compose_from_research(
     text_requirements: Sequence[BriefRequirement] | None,
     ctx: RunContext | None,
     informative_text_designs: bool | None = None,
+    story_parts: Sequence[Any] = (),
 ) -> tuple[
     EditCopilotOutput,
     list[dict],
@@ -1925,6 +1933,7 @@ def _compose_from_research(
         pinned_layer_operations,
         prepared_layers,
         stamped_text_design,
+        with_story_parts,
         write_research_layers,
     )
 
@@ -1949,7 +1958,7 @@ def _compose_from_research(
             written, evidence = write_research_layers(
                 request,
                 utterance=creator_request,
-                snapshot=model_snapshot,
+                snapshot=with_story_parts(model_snapshot, story_parts, request.topic),
                 ctx=ctx,
                 text_design=text_design,
             )
@@ -2155,6 +2164,7 @@ def _compose_creation_text(
     prepared_research: PreparedResearch | None = None,
     research_look: Any = None,
     informative_text_designs: bool | None = None,
+    story_parts: Sequence[Any] = (),
 ) -> tuple[EditProposalSnapshot, list[TextDrop]]:
     """Compose the initial text lane of a planned draft, and what it left out (KRI-1376).
 
@@ -2375,6 +2385,7 @@ def _compose_creation_text(
                 text_requirements=text_requirements,
                 ctx=ctx,
                 informative_text_designs=informative_text_designs,
+                story_parts=story_parts,
             )
         except ResearchSourcesUnavailable as exc:
             # No qualifying source for the creator's topic: the rest of her approved text
@@ -2414,9 +2425,11 @@ def _compose_creation_text(
             run_researched_revision,
             stamped_text_design,
             uncovered_design_windows,
+            with_story_parts,
         )
 
         asked_research = output.research_request
+        research_snapshot = with_story_parts(model_snapshot, story_parts, asked_research.topic)
         text_design = stamped_text_design(
             snapshot.text_design,
             f"{asked_research.request_quote}\n{creator_request}",
@@ -2426,7 +2439,7 @@ def _compose_creation_text(
             output = run_researched_revision(
                 asked_research,
                 utterance=creator_request,
-                snapshot=model_snapshot,
+                snapshot=research_snapshot,
                 ctx=ctx,
                 # The creator's "with animations" reaches the explanations that replace the
                 # composer's output (None unless they asked, so the ops stay byte-identical).
@@ -2434,7 +2447,7 @@ def _compose_creation_text(
                 handled_elsewhere=("animation",) if research_look else (),
                 text_design=text_design,
             )
-            bare = uncovered_design_windows(output.ops, model_snapshot) if text_design else []
+            bare = uncovered_design_windows(output.ops, research_snapshot) if text_design else []
             # KRI-1580: a guide the writer could not source on every clip still renders its
             # lines; one drop per bare clip, so the note counts them.
             drops.extend(TextDrop(reason="bare_clip", action="shrunk") for _window in bare)

@@ -11,6 +11,7 @@ import json
 import re
 import unicodedata
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from typing import Any, ClassVar, Literal
 
 import structlog
@@ -1265,12 +1266,18 @@ copied verbatim>"}}. Never write the facts or sources yourself: the server resea
 approval. The topic goes ONLY inside `research`; a bare `topic` fact means nothing to the server
 and leaves the ask unresearched.
 A request to tell what happened at an identifiable public event in on-screen text also
-needs that typed research, even without the word "research". Include public participants,
-venue and date when established. Quote the exact request for the story. Use only creator
-context or unambiguous public signage to distinguish events. If the specific event is
-unclear, ask which one before claiming outcomes. A crowd or team colours alone cannot
-identify a fixture. Never search for private people, private gatherings, or ordinary
-requests for transcripts, styling, exact copy or a personal diary. Honour no-search asks.
+needs that typed research, even without the word "research". Quote the exact request for the
+story. Put in `topic` the public participants, competition and venue named by the creator,
+legible signage or the footage's `place`, and the creator's time words exactly as said
+("last week", "geçen hafta", "on Saturday") or a date they gave; never write a date they did
+not give. The server reads those time words against TODAY and the footage's `capture_time`,
+and its search finds the event before approval and tells the creator when it cannot. So a
+participant, competition or venue with the creator's time words or the
+footage's capture time identifies the event: record the research and propose the edit; never
+ask for the date, the score, the opponent or which fixture. Ask which event only when no
+participant, competition or venue is named at all. A crowd or team colours alone cannot
+identify a fixture. Never search for private people, private gatherings, or ordinary requests
+for transcripts, styling, exact copy or a personal diary. Honour no-search asks.
 Record any requested processing, noise/wind removal, volume change, music or speech selection
 as a SEPARATE requirement with its complete description; never certify those changes with
 `source_unchanged`. Lowering or removing the engine/motor noise in the footage's own sound
@@ -1689,6 +1696,15 @@ class MainCreatorInput(BaseModel):
     changes_request: bool = Field(default=False, exclude_if=lambda v: not v)
     # The runtime asks for this source distinction only when its uploaded-clip resolver can run.
     montage_external_visuals: bool = Field(default=False, exclude_if=lambda v: not v)
+    # Prod thread b44103a6: without it the model called a creator's match date from last week
+    # "in the future". ISO date (UTC: no creator time zone is stored). Empty => the prompt is
+    # byte-identical and the field is left out of input dumps.
+    today: str = Field(default="", max_length=10, exclude_if=lambda v: not v)
+
+
+def today_utc() -> str:
+    """Today's date for the Main Creator (UTC, ISO)."""
+    return datetime.now(UTC).date().isoformat()
 
 
 class MainCreatorOutput(BaseModel):
@@ -1963,6 +1979,11 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
             prompt += "\n" + load_prompt("main_creator_split_screen")
         turn = load_prompt(
             "main_creator_turn",
+            today_section=(
+                f"\n\nTODAY\n{input.today} (UTC). A date before today is in the past."
+                if input.today
+                else ""
+            ),
             creator_context=input.creator_context or "(not available)",
             creator_direction=input.creator_direction or "(none)",
             item_context=input.item_context or "(not available)",
@@ -2700,9 +2721,11 @@ def _editorial_plan_misfit(
 ) -> list[str]:
     """KRI-806: why `strategy.editorial_plan` cannot run (empty = it can).
 
-    Only a music-led phone montage of video clips orders footage by the plan, and the
-    plan must bind exactly the clips the edit uses: the creator's selection (after media
-    normalisation), else every clip -- the set the worker checks it against again.
+    Only a music-led phone montage orders footage by the plan, and the plan must bind exactly
+    the media the edit uses: the creator's selection (after media normalisation), else every
+    clip and Visual -- the set the worker checks it against again. A Visuals photo is a beat
+    like a clip (prod thread b44103a6: dropping the plan whenever a photo was attached threw
+    away the story order of a mixed trip).
     """
 
     from app.services.editorial_plan import editorial_order
@@ -2714,7 +2737,6 @@ def _editorial_plan_misfit(
             ("edit_format", strategy.edit_format != "montage"),
             ("phone_montage_unavailable", montage is None or not montage.available),
             ("voiceover", manifest.has_voiceover),
-            ("non_video_media", any(media.kind != "video" for media in manifest.media)),
             ("audio_strategy", strategy.audio_strategy != "licensed_music"),
             ("montage_cadence", strategy.montage_cadence is not None),
             ("montage_audio", strategy.montage_audio is not None),

@@ -2,6 +2,196 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.246.0] - 2026-12-19
+
+### Changed
+- Quiet the iOS chat workspace: one primary, one shadow (#2787) <!-- release-pr: 2787 -->
+
+## [0.91.245.0] - 2026-12-19
+
+### Changed
+- Delete low-value version, copy, crash, and duplicate tests (#2779) <!-- release-pr: 2779 -->
+
+## [0.91.244.0] - 2026-12-18
+
+### Added
+- feat(fal): run approved video jobs once and keep the result (KRI-1818) (#2790) <!-- release-pr: 2790 -->
+
+## [0.91.243.0] - 2026-12-18
+
+### Changed
+- feat(kria): sourced text for the story parts before the research topic (KRI-1857) (#2789) <!-- release-pr: 2789 -->
+
+## [0.91.242.0] - 2026-12-18
+
+### Fixed
+- fix(kria): find the match from "last week" and the footage instead of asking its date (KRI-1855) (#2791) <!-- release-pr: 2791 -->
+
+## [0.91.241.0] - 2026-12-18
+
+### Changed
+- fix(ios): photo previews and story-part names on the clip-order card (KRI-1852) (#2792) <!-- release-pr: 2792 -->
+
+## [0.91.240.0] - 2026-12-18
+
+### Changed
+- fix(kria): the clip-order card is the order that renders, every photo in it (KRI-1858) (#2793) <!-- release-pr: 2793 -->
+
+## [0.91.239.0] - 2026-12-18
+
+### Changed
+- fix(media-library): saved uploads keep when and where they were filmed on reuse (KRI-1853) (#2788) <!-- release-pr: 2788 -->
+
+## [0.91.238.0] - 2026-12-17
+
+### Changed
+- fix(ios): raise the editor chat sheet before the keyboard so it can't freeze (KRI-1842) (#2786) <!-- release-pr: 2786 -->
+
+## [0.91.237.0] - 2026-12-17
+
+### Fixed
+- fix(kria): redo keeps a title asked after a skip and reports refused asks as not done (KRI-1843) (#2784) <!-- release-pr: 2784 -->
+
+## [0.91.236.0] - 2026-12-17
+
+### Fixed
+- fix(kria): keep editing the last finished video after the creator stops a render (KRI-1843) (#2782) <!-- release-pr: 2782 -->
+
+## [0.91.235.0] - 2026-12-17
+
+### Fixed
+- fix(ios): name a full iPhone when a file can't be added, with Retry (KRI-1840) (#2781) <!-- release-pr: 2781 -->
+
+## [0.91.234.0] - 2026-12-17
+
+### Changed
+- KRI-1800 Read-only report of every creator's creation attempts (#2758) <!-- release-pr: 2758 -->
+
+## [0.91.233.0] - 2026-12-17
+
+### Changed
+- docs(kri-1801): record the four iPhone recovery runs (#2780) <!-- release-pr: 2780 -->
+
+## [0.91.232.0] - 2026-12-16
+
+### Changed
+- docs(legal): name fal, Alibaba and ElevenLabs in privacy, terms and App Store answers (KRI-1837) (#2777) <!-- release-pr: 2777 -->
+
+## [0.91.231.0] - 2026-12-16
+
+### Changed
+- feat(ios): server-recorded generated-media consent gate (KRI-1837) (#2778) <!-- release-pr: 2778 -->
+
+## [0.91.230.0] - 2026-12-16
+
+### Changed
+- feat(kria): ask once what happened in each part of the day, and know today's date (KRI-1816) (#2775) <!-- release-pr: 2775 -->
+
+## [0.91.229.0] - 2026-12-16
+
+### Changed
+- feat(kria): collapse long replies to a lead line with Details (KRI-1835) (#2771) <!-- release-pr: 2771 -->
+
+## [0.91.228.0] - 2026-12-16
+
+### Changed
+- feat(api): generated-media notice gate and private fal transport (KRI-1837) (#2776) <!-- release-pr: 2776 -->
+
+## [0.91.227.0] - 2026-12-16
+
+### Changed
+- feat(kria): researched text follows the story part it sits over (KRI-1816) (#2774) <!-- release-pr: 2774 -->
+
+## [0.91.226.0] - 2026-12-16
+
+### Changed
+- fix(ios): the chat only grows at the bottom (KRI-1816) (#2773) <!-- release-pr: 2773 -->
+
+## [0.91.225.0] - 2026-12-16
+
+### Changed
+- docs(legal): align Kria Terms with Claude edit-chat disclosure (#2417) <!-- release-pr: 2417 -->
+
+## [0.91.224.0] - 2026-12-16
+
+### Changed
+- feat(kria): an order nobody stated plays the story parts, photos included (KRI-1816) (#2772) <!-- release-pr: 2772 -->
+
+## [0.91.223.0] - 2026-12-16
+
+### Fixed
+- fix(ios): tiles tappable the moment their preview appears; moments card keeps its choices after a refusal (KRI-1814, KRI-1813) (#2760) <!-- release-pr: 2760 -->
+
+## [0.91.222.0] - 2026-12-16
+
+### Changed
+- docs(ops): recover a stalled Beat without a deploy, and rehearse it with the iPhone export recovery (KRI-1801) (#2759) <!-- release-pr: 2759 -->
+
+## [0.91.221.0] - 2026-12-16
+
+### Changed
+- fix(ios): keep timeline thumbnails warm and make the preview track the drag (KRI-1788) (#2738) <!-- release-pr: 2738 -->
+
+## [0.91.220.0] - 2026-12-16
+
+### Changed
+- fix(scenes): refuse plain-caption scenes and lines over unreadable text (KRI-1704) (#2770) <!-- release-pr: 2770 -->
+
+## [0.91.219.0] - 2026-12-16
+
+### Changed
+- chore(ios): log every return of Create this video and Stop (KRI-1636) (#2765) <!-- release-pr: 2765 -->
+
+## [0.91.218.0] - 2026-12-16
+
+### Changed
+- fix(scenes): retry chat scene asks and republish a lost enqueue (KRI-1743) (#2767) <!-- release-pr: 2767 -->
+
+## [0.91.217.0] - 2026-12-16
+
+### Changed
+- Give the four explanation styles distinct type, backing, and motion (#2763) <!-- release-pr: 2763 -->
+
+## [0.91.216.0] - 2026-12-15
+
+### Fixed
+- fix(kria): a Visuals video on a speech-driven montage is refused, not dropped (KRI-1811) (#2769) <!-- release-pr: 2769 -->
+
+## [0.91.215.0] - 2026-12-15
+
+### Changed
+- fix(kria): keep a moved photo with its card and sources (KRI-1811) (#2768) <!-- release-pr: 2768 -->
+
+## [0.91.214.0] - 2026-12-15
+
+### Changed
+- fix(scenes): start and name every scene ask on a mixed chat turn (KRI-1743) (#2766) <!-- release-pr: 2766 -->
+
+## [0.91.213.0] - 2026-12-15
+
+### Changed
+- feat(scenes): taste styles, real photos, readable clip names, scene window fix (KRI-1704) (#2762) <!-- release-pr: 2762 -->
+
+## [0.91.212.0] - 2026-12-14
+
+### Changed
+- KRI-1808 Allow verified support reviewers to watch retained creator outputs (#2757) <!-- release-pr: 2757 -->
+
+## [0.91.211.0] - 2026-12-14
+
+### Changed
+- feat(ios): show a poster on every timeline tile before any decode (KRI-1788) (#2753) <!-- release-pr: 2753 -->
+
+## [0.91.210.0] - 2026-12-14
+
+### Fixed
+- fix(kria): a chat colour replaces the paused background movie (KRI-1757) (#2687) <!-- release-pr: 2687 -->
+
+## [0.91.209.0] - 2026-12-13
+
+### Added
+- feat(ios): photos in chat and a full-screen/overlay switch in the editor (KRI-1799) (#2750) <!-- release-pr: 2750 -->
+
 ## [0.91.208.0] - 2026-12-13
 
 ### Added

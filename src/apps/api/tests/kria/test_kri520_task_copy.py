@@ -346,19 +346,19 @@ def test_order_dead_end_quotes_the_labels_the_matcher_accepts(
 
 def test_project_inspect_decisions_follow_the_chat_language() -> None:
     empty = {"media_labels": []}
-    with_media = {"media_labels": ["whisking.mov"], "strongest_moment": "whisking.mov"}
+    with_media = {"media_labels": ["whisking"], "strongest_moment": "whisking"}
     handler = registry._inspect_project
 
     assert handler(None, empty).editorial_decision == (
         "This project needs footage before I can make an editorial decision."
     )
     assert handler(None, with_media).editorial_decision == (
-        "Open with whisking.mov; it gives the story an immediate visual point of view."
+        "Open with “whisking”; it gives the story an immediate visual point of view."
     )
     with reply_language_for("tr"):
         assert handler(None, empty).editorial_decision.startswith("Düzenleme kararı")
         assert handler(None, with_media).editorial_decision == (
-            "whisking.mov ile aç; hikâye ilk andan net bir görsel bakış açısı kazanır."
+            "“whisking” ile aç; hikâye ilk andan net bir görsel bakış açısı kazanır."
         )
         # A decision the thread already carries is kept as written.
         kept = handler(None, {**with_media, "editorial_decision": "Lead with the pour."})

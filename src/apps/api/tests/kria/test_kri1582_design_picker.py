@@ -45,7 +45,7 @@ from app.kria.planner import PlannedKriaTurn
 from app.kria.reply_language import reply_language_for
 from app.kria.text_design_ask import MAX_PREVIEWS_BYTES, with_design_previews
 from app.pipeline.informative_text import POLICY_KEY, SHAPES_KEY, creator_fields
-from app.pipeline.text_designs import HEADING_COLOR, TEXT_DESIGNS
+from app.pipeline.text_designs import TEXT_DESIGNS
 from app.pipeline.unified_montage import BriefView, UnifiedClip, plan_unified_montage
 from app.services.choice_questions import (
     CONFLICT_TEXT_DESIGN,
@@ -232,7 +232,7 @@ async def test_the_picker_build_gets_a_preview_drawn_in_each_design(monkeypatch,
         assert preview["at_s"] == pytest.approx(3.6)
         layers = preview["text_layers"]
         texts = [" ".join(run["text"] for run in layer["runs"]) for layer in layers]
-        assert texts[0].startswith("Kyoto")  # her topic opens as the hook
+        assert texts[0].casefold().startswith("kyoto")  # her topic opens as the hook
         expected = 2 if design.mode == "running_guide" else 3
         assert len(layers) == expected, texts
         assert all(layer["start"] <= preview["time_s"] < layer["end"] for layer in layers)
@@ -243,11 +243,15 @@ async def test_the_picker_build_gets_a_preview_drawn_in_each_design(monkeypatch,
         hook_face = preview["fonts"][layers[0]["runs"][0]["font_asset_id"]]
         assert hook_face.startswith(design.hook.font_family.replace(" ", "")[:6]), hook_face
         scrims = [layer for layer in layers if layer.get("scrim")]
-        assert len(scrims) == (1 if design.scrim else 0), option["key"]
-        assert all(layer.get("srgb_blend") for layer in layers)
+        expected_scrims = 0 if design.scrim is None else (2 if design.scrim_where == "all" else 1)
+        assert len(scrims) == expected_scrims, option["key"]
+        assert all(layer.get("srgb_blend") for layer in scrims)
+        hook = layers[0]
+        entrance = (hook.get("animation_phases") or {}).get("entrance")
+        assert entrance or hook.get("effect") not in (None, "static", "none"), option["key"]
     assert len(json.dumps(question["options"]).encode()) <= MAX_PREVIEWS_BYTES
     text = result.plan.response
-    assert "Yazılar hangi görünümde olsun?" in text and "Akan anlatım (önerilen)" in text
+    assert "Yazılar hangi görünümde olsun?" in text and "Kelime vurgusu (önerilen)" in text
 
 
 # -- 4. the default ------------------------------------------------------------------------
@@ -504,7 +508,7 @@ def test_her_heading_colour_saved_after_the_pick_sticks_through_a_restyle(monkey
     revision = gj._guided_v2_revision(job, variant)
     elements = copy.deepcopy(revision["text_elements"])
     heading = next(row for row in elements if row["id"] == "kri1585-fact-0-heading")
-    assert heading["color"] == HEADING_COLOR
+    assert heading["color"] == TEXT_DESIGNS["A2"].heading.color
     heading["color"] = _EDITED_HEADING
     gj.prepare_editor_commit(
         job,
@@ -527,7 +531,9 @@ def test_her_heading_colour_saved_after_the_pick_sticks_through_a_restyle(monkey
     for design in ("A2", "A1"):
         restyled = {row["id"]: row for row in _restyle(_switched(saved, design))}
         assert restyled["kri1585-fact-0-heading"]["color"] == _EDITED_HEADING, design
-        assert restyled["kri1585-fact-1-heading"]["color"] == HEADING_COLOR, design
+        assert restyled["kri1585-fact-1-heading"]["color"] == TEXT_DESIGNS[design].heading.color, (
+            design
+        )
         assert (
             restyled["kri1585-fact-0-heading"]["font_family"]
             == TEXT_DESIGNS[design].heading.font_family
@@ -686,7 +692,8 @@ def _shape(fixture: dict) -> dict:
 def test_the_ios_ui_fixture_is_what_the_server_sends(monkeypatch, designs_on):
     fresh = _ios_fixture(monkeypatch)
     heading = next(r for r in fresh["editor_rows"]["A2"] if r["id"] == "design-heading")
-    assert heading["color"] == HEADING_COLOR and _EDITED_HEADING != HEADING_COLOR
+    assert heading["color"] == TEXT_DESIGNS["A2"].heading.color
+    assert _EDITED_HEADING != heading["color"]
     if _IOS_FIXTURE.exists() and not _regenerate():
         stored = json.loads(_IOS_FIXTURE.read_text())
         assert _shape(stored) == _shape(fresh), (

@@ -78,7 +78,7 @@ jobs:
             # incident — false positives are how a dead-man's switch gets
             # ignored the day it's real.
             if grep -q '"status":"stale"' "$body" 2>/dev/null; then
-              echo "::error::Beat maintenance lane STALE (HTTP $code from the app). The light machine is likely stopped — check 'fly machine list -a nova-video' and agents/DECISIONS.md (2026-08-04)."
+              echo "::error::Beat maintenance lane STALE (HTTP $code from the app). The light machine is stopped, or started with Beat silent inside it (KRI-1650) — check 'fly machine list -a nova-video', then follow docs/runbooks/stalled-scheduler-recovery.md."
             elif [ "$code" = "000" ] || [ -z "$code" ]; then
               echo "::error::No HTTP response after retries (runner network/DNS, or the whole app is down). Re-run the workflow; if it persists, check 'fly status -a nova-video'."
             else

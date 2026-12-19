@@ -11,7 +11,11 @@ Failure modes written first:
 * the tapped photo is drawn full screen, or an untapped one becomes a card;
 * a card photo also plays in the story track (a duplicate);
 * a still photo is dropped from the story track;
-* "None" pins a card lane, or drops a photo.
+* "None" pins a card lane, or drops a photo;
+* the photo the plan drew as a card cannot come back full screen because the revision's source
+  list never held it (it is listed ``fixed_overlay``, or a Save refuses the cut it asks for);
+* an edit whose imports were indexed before card photos had a place in the list keeps opening
+  (the card photo stays ``fixed_overlay``) instead of failing its source catalog check.
 """
 
 from __future__ import annotations
@@ -154,3 +158,80 @@ def test_each_tapped_photo_is_a_card_and_each_other_photo_is_a_still(
     assert sorted(cards) == sorted(f"visual-{IDS[i]}" for i in on_top)
     for i in range(3):
         assert (f"visual-{IDS[i]}" in story) is (i not in on_top)
+
+
+def test_the_photo_the_plan_drew_as_a_card_comes_back_full_screen_through_the_real_save(
+    harness,  # noqa: F811
+    monkeypatch,
+):
+    from app.config import settings
+    from app.routes import generative_jobs as gj
+    from app.services.kria_editor_ops import build_editor_snapshot, compile_editor_ops
+
+    job = _render(
+        harness,
+        monkeypatch,
+        PhotoOverlayAnswer(overlay_ids=(MANIFEST[1],), sequence_ids=(MANIFEST[0], MANIFEST[2])),
+    )
+    for flag in (
+        "guided_story_editor_v2_enabled",
+        "kria_guided_timeline_ops",
+        "phone_timed_cards_enabled",
+        "media_overlays_enabled",
+    ):
+        monkeypatch.setattr(settings, flag, True, raising=False)
+    variant = job.assembly_plan["variants"][0]
+    assert _lanes(job)[1] == [f"visual-{IDS[1]}"]
+    assert {"media_id": IDS[1], "placement": "overlay"} in build_editor_snapshot(job, variant)[
+        "timed_overlay_repair"
+    ]["photos"]
+
+    back = compile_editor_ops(
+        job,
+        variant,
+        [{"op": "set_photo_placement", "placement": "full_screen", "media_ids": [IDS[1]]}],
+    )
+    gj.prepare_editor_commit(job, "guided_story", back.payload)
+
+    story, cards = _lanes(job)
+    assert cards == []
+    assert {f"visual-{photo_id}" for photo_id in IDS} <= story
+
+
+def test_an_edit_with_earlier_imports_still_opens_and_keeps_the_card_photo_fixed(
+    harness,  # noqa: F811
+    monkeypatch,
+):
+    from app.routes import generative_jobs as gj
+    from app.services.kria_editor_ops import build_editor_snapshot
+    from app.services.phone_editor_sources import EDITOR_SOURCES_FIELD
+
+    job = _render(
+        harness,
+        monkeypatch,
+        PhotoOverlayAnswer(overlay_ids=(MANIFEST[1],), sequence_ids=(MANIFEST[0], MANIFEST[2])),
+    )
+    variant = job.assembly_plan["variants"][0]
+    listed = gj._guided_v2_revision(job, variant)["sources"]
+    assert listed[-1]["media_id"] == IDS[1]
+    before = len(listed)
+    variant[EDITOR_SOURCES_FIELD] = {
+        "imports": {},
+        "sources": [
+            {
+                "media_id": "imported-before",
+                "lane": "asset",
+                "gcs_path": "users/u/plan/i/pool/x.jpg",
+                "generation": "3",
+                "kind": "image",
+                "duration_s": None,
+                "source_index": before - 1,
+                "status": "ready",
+            }
+        ],
+    }
+    revision = gj._guided_v2_revision(job, variant)
+    assert revision is not None
+    assert {"media_id": IDS[1], "placement": "fixed_overlay"} in build_editor_snapshot(
+        job, variant
+    )["timed_overlay_repair"]["photos"]

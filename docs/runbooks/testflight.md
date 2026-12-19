@@ -123,6 +123,38 @@ for app functionality, and discloses Google Gemini, OpenAI and Anthropic before 
 Confirm the policy, support details, content rights, and reviewer notes with the
 account holder. Repository declarations do not update App Store Connect.
 
+#### Generated media (fal) App Store privacy answers
+
+Generated clips and music send data to fal, which passes it to Alibaba (Happy
+Wan video) and ElevenLabs (music). Nothing is sent until the creator accepts the
+in-app notice before their first generated clip (KRI-1837).
+
+Data types that now leave the device for generation:
+
+- **Photos or Videos (user content).** Up to two still frames per generated clip,
+  taken from the creator's footage.
+- **Other User Content.** The text prompt, for video and for music.
+
+Answers for both types follow how the existing Gemini, OpenAI and Anthropic
+answers are treated. Linked to the user's identity: yes, as for the other media
+types. Used for app functionality only. Not used for tracking. No audio, location
+or identifiers go to fal.
+
+Checklist for Emir, because repository declarations do not update App Store Connect:
+
+- [ ] Re-answer the App Privacy questions in App Store Connect. Confirm Photos or
+  Videos and Other User Content are still "collected, linked, app functionality,
+  not tracking", and that the data-sharing wording names generation providers.
+- [ ] Confirm the public privacy policy is live with the fal, Alibaba and
+  ElevenLabs rows before the build ships. Both pages carry the 2026-12-16 date.
+- [ ] Review `src/apps/ios/Kria/Resources/PrivacyInfo.xcprivacy`. Checked on
+  2026-12-16 against the file at `origin/main`: it already declares
+  `NSPrivacyCollectedDataTypePhotosorVideos` and
+  `NSPrivacyCollectedDataTypeOtherUserContent`, both linked, app functionality,
+  `NSPrivacyTracking` false and no tracking domains. No change is needed for fal.
+  A new data type or a tracking SDK would need one.
+- [ ] Add the generation notice and the three providers to the reviewer notes.
+
 KRI-55's 2026-09-15 production secret-name check found the mobile-auth client IDs,
 JWT secret, and token encryption key present, but the three Apple revocation
 settings and `RESEND_API_KEY` absent. Resolve and verify these release blockers

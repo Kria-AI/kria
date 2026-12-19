@@ -51,6 +51,7 @@ import time
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -71,7 +72,7 @@ INLINE_MIN_S = 100.0
 # Kept for the draft commit after research returns.
 _COMPLETION_RESERVE_S = 20.0
 _CACHE_TTL_S = 3600
-_CACHE_PREFIX = "kria:research-preview:v2:"
+_CACHE_PREFIX = "kria:research-preview:v3:"
 # The background task's own hard limit plus slack: an in-flight marker never outlives it.
 _INFLIGHT_TTL_S = 210
 # A continued turn runs within minutes of the run that deferred it.
@@ -125,6 +126,7 @@ def basis_digest(
     brief: CreativeBrief | None,
     language: str | None,
     analysis: Mapping[str, Any] | None = None,
+    asked_on: str | None = None,
 ) -> str:
     """What a prepared result was researched for.
 
@@ -132,7 +134,8 @@ def basis_digest(
     requirement (a later "keep it under 6 words" changes the wording), the reply language,
     the draft, its media, and ``analysis`` (`analysis_basis`): the ready Visuals the plan
     places and the slot windows the clip analysis planned, which change without the draft
-    or its media changing. Anything else changing means researching again.
+    or its media changing. ``asked_on`` is the day the creator asked (the search reads "last
+    week" from it). Anything else changing means researching again.
     """
     from app.kria.brief_binding import media_identity  # noqa: PLC0415
 
@@ -149,6 +152,8 @@ def basis_digest(
     if approval_text_designs():
         # KRI-1580: research for a design is written in another shape, so a flip re-researches.
         payload["informative_text_designs"] = True
+    if asked_on:
+        payload["asked_on"] = asked_on
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode()
     ).hexdigest()
@@ -183,6 +188,8 @@ def analysis_basis(
     analysis that moves a window, changes this, so a cached result researched for the
     old windows is never pinned (the render would refuse it after approval). ``slots`` is
     ``None`` when the draft does not render through the unified phone montage.
+    ``part_topics`` (KRI-1857, only when a story part can be searched on its own) is what each
+    part would be searched for: her words for it, else its place and month.
     """
     from app.pipeline.guided_story import compile_proposal_execution_plan  # noqa: PLC0415
     from app.pipeline.phone_guided_plan import UnsupportedPhonePlan  # noqa: PLC0415
@@ -191,6 +198,7 @@ def analysis_basis(
         MontagePreflightSkip,
         preflight_montage_plan,
     )
+    from app.services.researched_text import part_search_topics  # noqa: PLC0415
 
     rows = list(visuals() if callable(visuals) else visuals or [])
     try:
@@ -206,7 +214,9 @@ def analysis_basis(
     except UnsupportedPhonePlan:
         planned = None
     slots = None
+    part_topics: list[str | None] = []
     if planned is not None and planned is not MontagePreflightSkip.OTHER_WRITER:
+        part_topics = part_search_topics(planned[0].story_parts)
         snapshot = planned[0].snapshot
         _texts, slots = _lanes(compile_proposal_execution_plan(snapshot))
         if len(slots) == 1:
@@ -218,7 +228,10 @@ def analysis_basis(
                 slots[0]["moment_digest"] = hashlib.sha256(
                     json.dumps(context["overlapping_moments"], sort_keys=True).encode()
                 ).hexdigest()
-    return {"visuals": [_visual_identity(row) for row in rows], "slots": slots}
+    basis: dict[str, Any] = {"visuals": [_visual_identity(row) for row in rows], "slots": slots}
+    if part_topics:
+        basis["part_topics"] = part_topics
+    return basis
 
 
 @dataclass(frozen=True)
@@ -238,6 +251,9 @@ class ResearchInputs:
     client_protocol: int | None = None
     # `analysis_basis` for the Visuals this research reads; part of the basis.
     analysis: dict | None = None
+    # The UTC day of the creator message this turn answers (ISO): the day "last week" is read
+    # from. A persisted timestamp, not the clock, so every recomputed basis agrees.
+    asked_on: str | None = None
 
     @property
     def found(self) -> tuple[BriefRequirement, ResearchRequest]:
@@ -256,6 +272,7 @@ class ResearchInputs:
             brief=self.brief,
             language=self.language,
             analysis=self.analysis,
+            asked_on=self.asked_on,
         )
 
     def with_visuals(self, visuals: Any) -> ResearchInputs:
@@ -276,7 +293,11 @@ class ResearchInputs:
     @property
     def terms(self) -> dict[str, Any]:
         """The basis inputs the draft turn cannot re-derive from what it persists."""
-        return {"creator_request": self.creator_request, "language": self.language}
+        return {
+            "creator_request": self.creator_request,
+            "language": self.language,
+            "asked_on": self.asked_on,
+        }
 
     def payload(self) -> dict[str, Any]:
         return {
@@ -291,6 +312,7 @@ class ResearchInputs:
             "language": self.language,
             "client_protocol": self.client_protocol,
             "analysis": self.analysis,
+            "asked_on": self.asked_on,
         }
 
     @classmethod
@@ -307,6 +329,7 @@ class ResearchInputs:
             language=raw.get("language"),
             client_protocol=raw.get("client_protocol"),
             analysis=raw.get("analysis"),
+            asked_on=raw.get("asked_on"),
         )
 
 
@@ -380,6 +403,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         prepared_research_texts,
         research_text_design,
         run_researched_revision,
+        with_story_parts,
         write_research_layers,
     )
 
@@ -429,6 +453,16 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         text_requirements=inputs.brief.live(),
         beat_windows=execution["beat_windows"],
     )
+    # KRI-1816: facts go only over the story parts the topic is about.
+    model_snapshot = with_story_parts(model_snapshot, plan.story_parts, request.topic)
+    # The search reads "last week" from the day she asked and narrows it by when she filmed.
+    asked_on = date.fromisoformat(inputs.asked_on) if inputs.asked_on else None
+    filmed = [
+        moment
+        for part in plan.story_parts
+        for moment in (part.start_at, part.end_at)
+        if moment is not None
+    ]
     # KRI-1580: read when the research is written; the approved result keeps its shape after.
     text_design = (
         research_text_design(
@@ -447,6 +481,8 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
                 snapshot=model_snapshot,
                 ctx=ctx,
                 text_design=text_design,
+                asked_on=asked_on,
+                filmed=filmed,
             )
         except ResearchUnavailable as exc:
             return _failed(request, requirement.id, basis, str(exc))
@@ -488,6 +524,8 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
             ctx=ctx,
             handled_elsewhere=_handled_elsewhere(inputs.brief),
             text_design=text_design,
+            asked_on=asked_on,
+            filmed=filmed,
         )
     except ResearchUnavailable as exc:
         return _failed(request, requirement.id, basis, str(exc))
@@ -881,6 +919,7 @@ def for_draft(
         creator_request=str((terms or {}).get("creator_request") or ""),
         brief=brief,
         language=(terms or {}).get("language"),
+        asked_on=(terms or {}).get("asked_on"),
         analysis=analysis_basis(
             creator_id=creator_id,
             edit_format=edit_format,
@@ -939,7 +978,11 @@ def selection_basis_sync(
         brief=binding.resolve(),
         strategy=document.strategy,
         media_snapshot=binding.media_snapshot,
-        terms={"creator_request": request or "", "language": language},
+        terms={
+            "creator_request": request or "",
+            "language": language,
+            "asked_on": asked_on_day(source_event),
+        },
         creator_id=creator_id,
         edit_format=strategy.get("edit_format") or item.edit_format,
         visuals=lambda: _ready_visuals(
@@ -1023,6 +1066,7 @@ def load_inputs_sync(planned: Any, snapshot: Mapping[str, Any], *, turn_id: uuid
             creator_request=request or "",
             language=current_reply_language(),
             client_protocol=stamped_client_protocol(snapshot.get("client_protocol")),
+            asked_on=asked_on_day(source),
         ).with_visuals(visuals)
     return inputs, visuals
 
@@ -1032,6 +1076,12 @@ def _uuid(value: object) -> object:
         return uuid.UUID(str(value))
     except ValueError:
         return value
+
+
+def asked_on_day(source_event: Any) -> str | None:
+    """The UTC day the turn's creator message arrived (ISO), the anchor for "last week"."""
+    created = getattr(source_event, "created_at", None)
+    return created.astimezone(UTC).date().isoformat() if isinstance(created, datetime) else None
 
 
 def visuals_for_task(inputs: ResearchInputs) -> list:

@@ -8841,6 +8841,11 @@ _REASON_TR[_ORDER_NOT_PROMISED] = (
     "Bu tür bir videoda klip sırasını henüz garanti edemiyorum, o yüzden sıra istediğin gibi "
     "olmayabilir"
 )
+# KRI-1843 D: an ask the chat already answered "I can't" (the ask ledger's refusal), as a later
+# full re-plan reports it (`recorded_refusals`): a limit said before, so a "Couldn't" line, never
+# "have a look" and never a simpler-version offer (format-limit list below, `is_judged`).
+SAID_CANT_BEFORE = "I still can't do this, as I said earlier"
+_REASON_TR[SAID_CANT_BEFORE] = "Bunu hâlâ yapamıyorum, daha önce söylediğim gibi"
 
 
 def _loc(reason: str) -> str:
@@ -8871,6 +8876,21 @@ def reasons_in_every_language(reasons: Iterable[str]) -> tuple[str, ...]:
 RENDER_PROMISE_TEXTS = frozenset(reasons_in_every_language(RENDER_PROMISE_REASONS))
 # A phone Talking edit's plain answers (KRI-705), as `is_judged` reads them by prefix.
 _TALKING_HONEST_PREFIXES = reasons_in_every_language(_TALKING_HONEST_EN)
+
+
+_SAID_CANT_BEFORE_REASONS = frozenset(reason_in_every_language(SAID_CANT_BEFORE))
+
+
+def is_said_cant_before_reason(reason: object) -> bool:
+    """True for the reason of an ask reported with the chat's earlier "I can't" (KRI-1843 D)."""
+    return isinstance(reason, str) and reason in _SAID_CANT_BEFORE_REASONS
+
+
+def said_cant_before_receipt(req: BriefRequirement) -> RequirementReceipt:
+    """``req`` reported as not done because the chat already said it can't be (KRI-1843 D)."""
+    return _receipt(
+        req, "not_possible", SAID_CANT_BEFORE, verification="checked", stage="understood"
+    )
 
 
 # NO_TITLE_REASON is the English text; a receipt written in another language carries its
@@ -8986,6 +9006,8 @@ _FORMAT_LIMIT_EN: tuple[str, ...] = (
     _NARRATED_WHOLE_VOICEOVER_PLAN,
     _NARRATED_ORDER_PLAN,
     *_SB_FORMAT_LIMITS,
+    # KRI-1843 D: an ask the chat already answered "I can't"; a remake has no simpler plan for it.
+    SAID_CANT_BEFORE,
 )
 _FORMAT_LIMIT_REASON_PREFIXES: tuple[str, ...] = (
     *reasons_in_every_language(_FORMAT_LIMIT_EN),
@@ -18785,6 +18807,9 @@ def is_judged(req: BriefRequirement | None, receipt: RequirementReceipt) -> bool
         # An ask the render route does not read is a plain answer ("I can't animate..."),
         # though no checker owns it (route_disclosure).
         return True
+    if receipt.status == "not_possible" and is_said_cant_before_reason(receipt.reason):
+        # KRI-1843 D: the chat's earlier "I can't" for an ask no checker owns.
+        return True
     if (
         req is not None
         and receipt.status in {"partial", "not_possible"}
@@ -19643,6 +19668,31 @@ def reply_from_receipts(
     )[0]
 
 
+def look_header() -> str:
+    return say(en="Have a look at these in the video:", tr="Bunlara videoda bir göz at:")
+
+
+@dataclass(frozen=True)
+class ReplyParts:
+    """A receipt reply and the pieces a collapsed reply shows apart (`kria.reply_details`).
+
+    ``look`` are the "Have a look at these in the video" lines, one per sentence the creator
+    wrote, whole (``text`` may be cut at ``MAX_REPLY_CHARS``). ``kept_summary`` is the model's own
+    summary when it is the reply (every judged ask met), whose ``lead`` is then empty.
+    ``has_outcomes``: the plan's own group / label rows are in ``text`` and in no receipt, so
+    the reply cannot be told as a lead over the receipt rows. ``row_ids``: the asks of the rows
+    ``text`` lists as Done / Partly / Couldn't, one per sentence the creator wrote
+    (`_one_row_per_ask`): a receipt outside it (a sentence said once under "Have a look", an ask
+    nothing judged) is not a row of this reply."""
+
+    text: str
+    lead: str
+    look: tuple[str, ...] = ()
+    kept_summary: str = ""
+    has_outcomes: bool = False
+    row_ids: tuple[str, ...] = ()
+
+
 def reply_and_lead_from_receipts(
     brief: CreativeBrief,
     receipts: list[RequirementReceipt],
@@ -19653,6 +19703,29 @@ def reply_and_lead_from_receipts(
     declines_after_summary: bool = False,
     planned_ids: Collection[str] = (),
 ) -> tuple[str, str]:
+    """The reply text and its one-line lead; see ``reply_parts_from_receipts``."""
+    parts = reply_parts_from_receipts(
+        brief,
+        receipts,
+        summary=summary,
+        notices=notices,
+        outcomes=outcomes,
+        declines_after_summary=declines_after_summary,
+        planned_ids=planned_ids,
+    )
+    return parts.text, parts.lead
+
+
+def reply_parts_from_receipts(
+    brief: CreativeBrief,
+    receipts: list[RequirementReceipt],
+    *,
+    summary: str | None = None,
+    notices: Sequence[str] = (),
+    outcomes: Sequence[Mapping[str, Any]] = (),
+    declines_after_summary: bool = False,
+    planned_ids: Collection[str] = (),
+) -> ReplyParts:
     """Compose the creator-facing reply from receipts only, and its one-line lead.
 
     The lead is the one-liner an editor turn gets (`kria.editor_receipts.receipt_lead`), so the
@@ -19702,6 +19775,8 @@ def reply_and_lead_from_receipts(
     lines: list[str] = []
     guesses: list[str] = []
     lead = ""
+    kept_summary = ""
+    has_outcomes = False
     # KRI-282: what the render did for each requested group / label / chapter text,
     # read from the finished plan, listed whether or not the brief ledger judged it.
     failed = False
@@ -19710,6 +19785,7 @@ def reply_and_lead_from_receipts(
         if status not in _LABEL or not row.get("name"):
             continue
         failed = failed or status not in {"met", "chosen"}
+        has_outcomes = True
         line = f"{_label(status)}: {_outcome_name(row)}"
         if row.get("reason"):
             line += f" ({_outcome_reason(str(row['reason'])).rstrip('.')})"
@@ -19736,15 +19812,19 @@ def reply_and_lead_from_receipts(
             )
         )
     body = "\n".join(f"- {line}" for line in lines)
+    look: tuple[str, ...] = ()
     if unchecked:
         look_lines = []
         for receipt in unchecked:
-            line = f"- {ask_text(by_id[receipt.requirement_id])}"
+            line = ask_text(by_id[receipt.requirement_id])
             if receipt.reason and receipt.reason not in _NEUTRAL_REASONS:
                 line += f" ({_loc(receipt.reason).rstrip('.')})"
             look_lines.append(line)
-        header = say(en="Have a look at these in the video:", tr="Bunlara videoda bir göz at:")
-        text = "\n".join(part for part in (body, header, "\n".join(look_lines)) if part)
+        look = tuple(look_lines)
+        header = look_header()
+        text = "\n".join(
+            part for part in (body, header, "\n".join(f"- {line}" for line in look_lines)) if part
+        )
         if notices:
             text += "\n" + " ".join(notices)
         lead = _reply_lead(
@@ -19763,6 +19843,14 @@ def reply_and_lead_from_receipts(
         lead = _reply_lead(judged, outcomes, notices, planned_ids=planned_ids)
     else:
         text = "\n".join(part for part in ((summary or "").strip(), body) if part)
+        kept_summary = (summary or "").strip()
+    parts = functools.partial(
+        ReplyParts,
+        look=look,
+        kept_summary=kept_summary,
+        has_outcomes=has_outcomes,
+        row_ids=tuple(receipt.requirement_id for receipt in judged),
+    )
     if len(text) > MAX_REPLY_CHARS and body:
         from app.config import settings as _fit_settings  # noqa: PLC0415
 
@@ -19777,7 +19865,7 @@ def reply_and_lead_from_receipts(
             room = MAX_REPLY_CHARS - len(prefix) - len(suffix)
             fitted = prefix + "\n".join(fit_reply_rows(rows, room)) + suffix
             if len(fitted) <= MAX_REPLY_CHARS:
-                return fitted, lead
+                return parts(fitted, lead)
     if len(text) > MAX_REPLY_CHARS and judged and not (outcomes or guesses or unchecked):
         # Keep every requested action/status visible when its labels fit. A long
         # explanation must not consume the final action's display budget. Stored
@@ -19804,7 +19892,7 @@ def reply_and_lead_from_receipts(
                 compact.append(f"- {label}")
             text = prefix + "\n".join(compact) + suffix + "\n…"
     # KRI-1408: never cut mid-word ("…auf Deutsch; ich s…"): German runs longer than English.
-    return trim_at_word(text, MAX_REPLY_CHARS), lead
+    return parts(trim_at_word(text, MAX_REPLY_CHARS), lead)
 
 
 def outcome_lead(
@@ -19895,6 +19983,7 @@ __all__ = [
     "honest_reply_lines",
     "InsertClipFact",
     "NO_TITLE_REASON",
+    "SAID_CANT_BEFORE",
     "NARRATED_ALIGNMENT_RECOVERY",
     "RenderBlockRecovery",
     "NARRATED_ALIGNED_BASES",
@@ -19912,7 +20001,10 @@ __all__ = [
     "defers_to_unified_montage",
     "requirements_to_check_at_draft",
     "outcome_lead",
+    "ReplyParts",
+    "look_header",
     "reply_and_lead_from_receipts",
+    "reply_parts_from_receipts",
     "render_promise_ids",
     "PlanFacts",
     "build_receipts",
@@ -19922,6 +20014,7 @@ __all__ = [
     "is_format_limit",
     "is_judged",
     "is_no_title_reason",
+    "is_said_cant_before_reason",
     "is_spoken_text_cue",
     "judged_at_render",
     "FINAL_SOURCE_CUTS",

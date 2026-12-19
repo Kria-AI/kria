@@ -697,7 +697,10 @@ def _compile_text_overlay(
         from app.kria.portable_text import TextBackground, TextInk
 
         width = max(block["widths"])
-        color = cloud._skia_color_from_hex(overlay["background_color"], 255)
+        plate_alpha = cloud._finite_float(overlay.get("background_opacity"), 1.0)
+        color = cloud._skia_color_from_hex(
+            overlay["background_color"], cloud._clamp_byte(255 * plate_alpha)
+        )
         # Optional box geometry (the caption box, Qendresa item 12); absent keeps today's
         # 8 / 4 padding and radius 4 for every other caller.
         pad_x = cloud._finite_float(overlay.get("background_padding_x_px"), 8)
@@ -708,7 +711,7 @@ def _compile_text_overlay(
                 red=skia.ColorGetR(color) / 255,
                 green=skia.ColorGetG(color) / 255,
                 blue=skia.ColorGetB(color) / 255,
-                alpha=1,
+                alpha=min(1.0, max(0.0, plate_alpha)),
             ),
             left=cloud._anchored_left_x(anchor, cx, width) - pad_x,
             top=top - pad_y,

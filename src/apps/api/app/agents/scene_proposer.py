@@ -50,6 +50,8 @@ class SceneProposerInput(BaseModel):
     take_s: float = Field(gt=0)
     sentences: list[SceneSentenceView] = Field(min_length=1, max_length=MAX_SENTENCES)
     clips: list[dict[str, Any]] = Field(default_factory=list, max_length=MAX_CLIPS)
+    # Real photos of named people and places can be shown (scene_photos_enabled).
+    photos: bool = False
 
 
 class ProposedScene(BaseModel):
@@ -64,6 +66,13 @@ class ProposedScene(BaseModel):
     # The creator's request names this scene (KRI-1716): the model's reading of her words, so a
     # scene she asked for is made without a pick. The planned open and a chat ask act on it.
     asked: bool = False
+    # A real, named person or place this scene shows as a photo (name as spoken in ``quote``).
+    # Only set when the input offered photos; the service checks the name against the quote and
+    # that exactly one entity has photos.
+    photo_name: str = Field(default="", max_length=80)
+    # The same name as she said it inside ``quote`` (often only a surname).
+    photo_said: str = Field(default="", max_length=80)
+    photo_kind: Literal["", "person", "place"] = ""
 
 
 class SceneProposerOutput(BaseModel):
@@ -78,7 +87,7 @@ class SceneProposerAgent(Agent[SceneProposerInput, SceneProposerOutput]):
     spec: ClassVar[AgentSpec] = AgentSpec(
         name="nova.plan.scene_proposer",
         prompt_id="scene_proposer",
-        prompt_version="2026-12-06-scenes-v5",
+        prompt_version="2026-12-16-scenes-v6",
         model="gemini-2.5-flash",
         cost_per_1k_input_usd=0.000075,
         cost_per_1k_output_usd=0.0003,
@@ -125,6 +134,7 @@ class SceneProposerAgent(Agent[SceneProposerInput, SceneProposerOutput]):
             language=input.language or "unknown",
             take_s=f"{input.take_s:g}",
             clips=json.dumps(input.clips, ensure_ascii=False) if input.clips else "(none)",
+            photos=PHOTOS_ON if input.photos else PHOTOS_OFF,
             sentences="\n".join(lines),
         )
         line = prompt_language_line(input.language)
@@ -153,6 +163,7 @@ class SceneProposerAgent(Agent[SceneProposerInput, SceneProposerOutput]):
                             "mode": row.get("mode") if row.get("mode") == "segment" else "cover",
                             "length_s": _length(row.get("length_s")),
                             "asked": row.get("asked") is True,
+                            **_photo(row.get("photo"), input.photos),
                         }
                     )
                 )
@@ -169,6 +180,31 @@ class SceneProposerAgent(Agent[SceneProposerInput, SceneProposerOutput]):
 
     def refusal_clarification(self) -> str:
         return self.schema_clarification()
+
+
+PHOTOS_ON = (
+    "Real photos are available. When a passage is about ONE real, notable person or place "
+    "(their qualities, value, career, a fact about them), prefer a scene that shows their photo "
+    "with their name and the few facts she states, and say so in `shows`. Set `photo` "
+    'to {"name": "<their full name>", "said": "<the name exactly as she said it, inside '
+    'quote>", "kind": "person" or "place"}. `name` is the full name only when her words '
+    "(the sport, the club, the topic) leave no doubt who she means; otherwise it equals `said`. "
+    "Never for a group, a team, a brand, a made-up or private person, or anything that is not a "
+    "named person or place."
+)
+PHOTOS_OFF = "Real photos are not available. Never set `photo`."
+
+
+def _photo(value: object, offered: bool) -> dict[str, str]:
+    """The photo the model named, only when photos are offered and it is a name and a kind."""
+    if not offered or not isinstance(value, dict):
+        return {}
+    name = _clean(value.get("name"), 80)
+    said = _clean(value.get("said"), 80) or name
+    kind = value.get("kind")
+    if not (name and kind in ("person", "place")):
+        return {}
+    return {"photo_name": name, "photo_said": said, "photo_kind": kind}
 
 
 def _sentence(value: object) -> int:

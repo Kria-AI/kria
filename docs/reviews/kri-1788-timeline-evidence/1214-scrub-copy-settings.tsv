@@ -1,0 +1,18 @@
+# KRI-1788 scrub-copy settings, heavy media (6 clips x 6 s, 1080x1920 HEVC 12 Mbps, 1 key frame/s), KRIA_TIMELINE_GATE=1,
+# iPhone 17 Pro simulator, iOS 26.5, 13 December. p95 ms from finger to frame; copy cost = encode time and bytes for the 36 s.
+# feas-off-r1 ran during another build (load 19) and is not comparable. One run per setting after the first pair.
+copy	pass	p95	flick	back_and_forth	release_ms	copy_ms_36s	copy_bytes_36s	MB_per_min
+none (originals), r1	plain	1359	1585	1488	53			
+none (originals), r1	thumbs	38	73	54	82			
+every frame a key frame, 2 Mbps, r1	plain	18	24	18	48	3703	20372667	34.0
+every frame a key frame, 2 Mbps, r1	thumbs	18	36	18	49	3703	20372667	34.0
+none (originals), r2	plain	55	44	178	55			
+none (originals), r2	thumbs	32	44	19	56			
+every frame a key frame, 2 Mbps, r2	plain	18	19	18	59	3626	20372667	34.0
+every frame a key frame, 2 Mbps, r2	thumbs	18	19	18	50	3626	20372667	34.0
+key frame every 4th, 1.5 Mbps (chosen)	plain	19	30	16	54	3469	8304450	13.8
+key frame every 4th, 1.5 Mbps (chosen)	thumbs	18	38	19	50	3469	8304450	13.8
+every frame a key frame, 1.5 Mbps	plain	19	23	18	52	5033	20372667	34.0
+every frame a key frame, 1.5 Mbps	thumbs	18	21	17	49	5033	20372667	34.0
+key frame every 8th, 1 Mbps	plain	18	27	18	82	3966	5503531	9.2
+key frame every 8th, 1 Mbps	thumbs	19	38	17	50	3966	5503531	9.2

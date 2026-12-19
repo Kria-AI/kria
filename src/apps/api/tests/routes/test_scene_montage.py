@@ -84,7 +84,7 @@ require_test_database()
 
 VARIANT = "guided_story"
 FRAME = 1 / 30
-SONG_GENERATION = 77
+SONG_GENERATION = 77  # protocol-literal-ok
 SONG_S = 100.0
 # 128 BPM: six beats are 2.8125 s, not a whole number of frames.
 BEAT = 60 / 128

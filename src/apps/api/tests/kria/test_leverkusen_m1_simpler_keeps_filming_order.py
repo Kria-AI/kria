@@ -22,6 +22,7 @@ Ways this can fail, written before the test (each is pinned below):
 4. It overrides a later word: a hand reorder in the editor, a live "the order I added
    them" ask, or a dropped upload-order ask (the latest dropped basis was upload order).
 5. A brief that never asked for filming order changes order (must stay upload order).
+   Reversed by prod thread b44103a6: with nothing said, the order is the story parts.
 6. Undated footage crashes or blocks instead of keeping upload order.
 7. The chat's spoken-order note (KRI-585) still calls the order "nobody's choice", so a
    reply could promise "the welcome leads" while the render plays in filming order.
@@ -280,7 +281,17 @@ def test_a_dropped_upload_order_ask_is_not_turned_into_filming_order() -> None:
     assert _order(_plan(brief)) == SHIPPED_ORDER
 
 
-def test_a_brief_that_never_asked_for_filming_order_is_unchanged() -> None:
+def test_a_brief_that_never_asked_about_order_plays_the_story_parts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Prod thread b44103a6 reversed failure 5: with nothing said about the order, the dated
+    footage plays part by part in filming time (Düsseldorf, then Leverkusen). Switched off, the
+    order is upload order, as before."""
+    plan = _plan(_brief_with_r1(drop=True))
+    assert plan.ordering_basis == "story_parts"
+    assert _order(plan) == FILMING_ORDER
+
+    monkeypatch.setattr(settings, "story_parts_order_enabled", False)
     plan = _plan(_brief_with_r1(drop=True))
     assert plan.ordering_basis == "attachment"
     assert _order(plan) == SHIPPED_ORDER

@@ -1047,6 +1047,16 @@ def build_overlays_from_text_elements(
                 value = getattr(elem, field, None)
                 if value is not None:
                     overlay[field] = value
+            plate = (elem.source_params or {}).get("text_plate")
+            if isinstance(plate, dict):
+                if plate.get("padding_x") is not None:
+                    overlay["background_padding_x_px"] = plate["padding_x"]
+                if plate.get("padding_y") is not None:
+                    overlay["background_padding_y_px"] = plate["padding_y"]
+                if plate.get("radius") is not None:
+                    overlay["background_radius_px"] = plate["radius"]
+                if plate.get("opacity") is not None:
+                    overlay["background_opacity"] = plate["opacity"]
             if elem.scrim is not None:
                 overlay["scrim"] = elem.scrim.model_dump()
             if elem.animation_phases is not None:

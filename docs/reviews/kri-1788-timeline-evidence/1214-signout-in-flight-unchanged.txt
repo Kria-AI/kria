@@ -1,0 +1,17 @@
+# TimelinePosterTests on 2e0308c04 + the two sign-out-in-flight tests + the test-only first-frame hook (no fix), iPhone 17 Pro simulator, iOS 26.5
+# The 925 s and 26 s are the simulator's video encoder stalling while the tests wrote their sample clips (it had just been
+# wedged by another run); they are not poster work, and the fixed run below takes 0.3 s and 1.4 s for the same tests.
+ '-[KriaTests.TimelinePosterTests testAFileChangedOnDiskNeverShowsItsOldPoster]' passed (25.888 seconds).
+ '-[KriaTests.TimelinePosterTests testAFileWithoutAnImportPosterKeepsItsFirstDecodedTileForTheNextOpen]' passed (0.440 seconds).
+ '-[KriaTests.TimelinePosterTests testAMemoryWarningDropsPostersOnlyUntilTheNextLook]' passed (0.313 seconds).
+ '-[KriaTests.TimelinePosterTests testAMissingOrUnreadableFileGetsNoPosterAndNoLeftovers]' passed (0.004 seconds).
+ '-[KriaTests.TimelinePosterTests testAnImportPosterIsFoundAfterARelaunchAndShowsItsFile]' passed (925.463 seconds).
+ '-[KriaTests.TimelinePosterTests testAPosterSurvivesTheAppContainerMoving]' passed (0.249 seconds).
+ '-[KriaTests.TimelinePosterTests testPostersOnDiskStayBounded]' passed (0.124 seconds).
+ '-[KriaTests.TimelinePosterTests testSigningOutLeavesNoPosterOnThePhone]' passed (0.380 seconds).
+TimelinePosterTests.swift:175: error: -[KriaTests.TimelinePosterTests testSigningOutWhileAnImportPosterIsDecodingKeepsNoneOfIt] : XCTAssertNil failed: "<UIImage:0x108f50000 anonymous {108, 192} renderingMode=automatic(original)>" - The signed-out account's poster must not be held
+TimelinePosterTests.swift:177: error: -[KriaTests.TimelinePosterTests testSigningOutWhileAnImportPosterIsDecodingKeepsNoneOfIt] : XCTAssertTrue failed - The signed-out account's poster must not be written: ["b11ee11c9aa590c399b272e4-891276-1797217075548.jpg"]
+ '-[KriaTests.TimelinePosterTests testSigningOutWhileAnImportPosterIsDecodingKeepsNoneOfIt]' failed (2.346 seconds).
+TimelinePosterTests.swift:196: error: -[KriaTests.TimelinePosterTests testSigningOutWhileATileIsDecodingKeepsNoneOfIt] : XCTAssertNil failed: "<UIImage:0x108f50820 anonymous {108, 192} renderingMode=automatic(original)>" - The signed-out account's tile must not be held as a poster
+TimelinePosterTests.swift:198: error: -[KriaTests.TimelinePosterTests testSigningOutWhileATileIsDecodingKeepsNoneOfIt] : XCTAssertTrue failed - The signed-out account's tile must not be written: ["b11ee11c9aa590c399b272e4-891276-1797217077947.jpg"]
+ '-[KriaTests.TimelinePosterTests testSigningOutWhileATileIsDecodingKeepsNoneOfIt]' failed (0.522 seconds).

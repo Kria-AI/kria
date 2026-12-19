@@ -201,6 +201,46 @@ CPU and memory limits it ran under. It exits 1 when a reference scene fails,
 a failure-list case deviates from the table above, a control passes, or a
 6-second scene takes 60 seconds or more.
 
+## Styles and taste (scene taste, 2026-12-12)
+
+The designer picks one named style per scene from `app/agents/skills/scene-design/styles/*.md`
+(Field, Board, Index), carried in the payload's `styles`. A style file is rules (ground, type,
+composition, motion, bans), never a fixed layout. The face menu is `SCENE_FONTS`
+(`scene_design_rules.py`): Inter and four display faces (`STYLE_FONTS`: Anybody, Big Shoulders
+Display, Archivo Black, Bricolage Grotesque) plus Host Grotesk for labels; every face needs a
+passing Turkish render. The five reference scenes and their teardowns were restyled to these
+styles and the old dashboard look is on the banned list in `scene-design/SKILL.md`. See-through
+scenes are whole-frame washes or a light dim, never a panel over part of the footage.
+
+Judging and changing taste: the developer skill `.agents/skills/scene-taste/` and the board tool
+`python -m app.cli.scene_review_board` (see its docstring). Prod frame-check failures are mostly
+`off_idea` verdicts on scenes that only show her sentence, so "show the thing" lives in the skill
+and the proposer prompt (`scene_proposer.txt`: the `shows` line must name something to draw).
+
+### Real photos (scene photos)
+
+A named real person or place can be shown as their photo: `app/services/scene_photos.py`, behind
+`SCENE_PHOTOS_ENABLED` (default `false`; apply with a fly secret and a restart of api and worker).
+It is free (no ledger, no generated image) and resolved BEFORE the designer runs:
+
+1. The proposer may set `photo: {name, said, kind}` on an idea (`name` the full name when her words leave no doubt, `said` as spoken) (only when the input says photos are
+   offered). `scene_ideas._photo_of` keeps it only when `said` is spoken in the idea's quote, its words are words of `name`, and
+   `photo_options` (Wikidata-matched, one entity) has photos; otherwise the idea is dropped
+   (`no_photo`), unless she asked for it, which keeps the idea without a photo.
+2. At the make, `scene_photos.fetch` downloads one file from `upload.wikimedia.org` (https, no
+   redirect, 12 MB cap), applies EXIF, re-encodes a PNG (the renderer rejects some JPEGs) and
+   stores it as a ready Visuals image (`analysis.source == "wikimedia"`, with the source URL and
+   entity for later credits, KRI-1774). A retry finds it by its own key and downloads nothing.
+3. The designer is offered it as `photo` (id, shape, size, never the asset id) with the
+   `photo-wash` and `photo-card` styles, which are sent only then. It draws it by `asset_id:
+   "photo"`; `scene_pictures.realize` swaps in the Visuals id. No ask, no `pictures` entry.
+
+The designer must draw the photo (`photo_not_drawn`) at least 480 by 600 (`photo_too_small`); either sends the answer back once. A photo that cannot be stored fails the make as `design_failed` before any paid design. Failure
+
+Two more rules send the answer back once (2026-12-16, from a real thread). `line_over_text`: a line or arrow drawn across a text node in a colour under 3:1 against it (a yellow strike over a white figure) would only fail at render, where the retry repeated it. `plain_captions`: three or more text nodes only, one face, sizes within 1.5x, is her words again; it needs a figure, shape, picture or a jump in scale. The proposer no longer offers a comparison unless both sides have a value in her words. When the designer cannot satisfy its rules in two calls the model-free fallback of her own words is still placed (a decision left open: it looks like captions).
+list S1 to S11: the docstring of `scene_photos.py`; tests `tests/services/test_scene_photos.py`
+and `tests/routes/test_scene_photo_chain.py`.
+
 ## The designer (KRI-1707): `app/agents/scene_designer.py`
 
 A prompt and the creator's spoken passage become a checked `SceneDoc`. The scene set's backend
