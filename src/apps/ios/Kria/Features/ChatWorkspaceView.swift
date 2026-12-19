@@ -4146,7 +4146,8 @@ private struct CreationWorkspaceView: View {
     /// The device card's key. Nil once the server has no device render behind it
     /// (job or record gone, editor draft empty), so the job's own status shows instead.
     private var deviceRenderKey: DeviceRenderKey? {
-        RenderingDeviceRender.key(serverDeviceRenderKey, feed: planFeed, replacedJobID: replacedRenderJobID)
+        RenderingDeviceRender.key(serverDeviceRenderKey, feed: planFeed, replacedJobID: replacedRenderJobID,
+                                  phase: serverDeviceRenderKey.flatMap { model.deviceRenders.presentations[$0]?.phase })
             .flatMap { model.deviceRenders.isInactive($0) ? nil : $0 }
     }
 
