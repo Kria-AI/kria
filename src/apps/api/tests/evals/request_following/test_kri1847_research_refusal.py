@@ -35,6 +35,12 @@ F9  A provider outcome that is unknown, or a spend cap, is swallowed instead of 
 F10 The pre-approval plan's "Not covered:" label stays English inside a Turkish note.
 F11 The progress step "Looking up facts for your text" is English in a Turkish chat.
 F12 Before approval, a text with no free spot is told "didn't pass the source checks".
+
+Review of the fix, written before its corrections:
+F13 A Talking edit with a design, creator text in every pause: told as a source-check failure,
+    not as no free spot (the design's pauses were already filtered when the refusal was told).
+F14 A running guide (B1) clip whose window is blocked gets no line and the "no sourced line"
+    note does not count it, so a bare clip goes unsaid.
 """
 
 from __future__ import annotations
@@ -458,3 +464,64 @@ def test_the_plan_names_uncovered_asks_in_the_chats_language(monkeypatch):
     assert "Not covered" not in notes["tr"]
     assert notes["tr"].endswith("Ekleyemediklerim: Chinchero hakkında kısa bilgi")
     assert notes["de"].endswith("Nicht abgedeckt: Chinchero hakkında kısa bilgi")
+
+
+def _talking(bars: list[dict]) -> dict:
+    """One 12 s talking clip with two readable pauses (3.15-5.85 s and 7.15-9.85 s)."""
+    return {
+        "spoken_edit": True,
+        "slots": [_slot("talk", 0.0, 12.0, "talking to the camera in a stadium")],
+        "captions": {
+            "cues": [
+                {"text": "Bugün maça geldik", "start_s": 0.5, "end_s": 3.0},
+                {"text": "Tribünler dolu", "start_s": 6.0, "end_s": 7.0},
+                {"text": "Hadi bakalım", "start_s": 10.0, "end_s": 11.5},
+            ]
+        },
+        "text_bars": bars,
+        "total_duration_s": 12.0,
+        "copy_constraints": {},
+    }
+
+
+def test_a_talking_edit_with_text_in_every_pause_is_told_no_free_spot(monkeypatch):
+    """F13: the design path's pauses are filtered before the refusal is chosen."""
+    from app.services.researched_text import design_windows
+
+    assert design_windows(_talking([]), "A2")  # the pauses are readable when empty
+    calls = stub_models(monkeypatch)
+    blocked = _talking(
+        [
+            {"id": "creator-1", "text": "Gün 1", "start_s": 4.0, "end_s": 4.5},
+            {"id": "creator-2", "text": "Gün 2", "start_s": 8.0, "end_s": 8.5},
+        ]
+    )
+
+    texts = replies(blocked)
+
+    assert calls == []
+    assert_one_language(texts)
+    assert "free spot" in texts["en"]
+    assert "source checks" not in texts["en"]
+
+
+def test_a_blocked_guide_clip_is_counted_as_bare():
+    """F14: a B1 line can only go where it fits; the clips it cannot reach are still said."""
+    from app.services.researched_text import design_windows, uncovered_design_windows
+
+    free = design_windows(PROD_DRAFT, "B1")
+    ops = [
+        {
+            "op": "add_text",
+            "text": "line",
+            "start_s": row["start_s"],
+            "end_s": row["end_s"],
+            "research": {"design": {"id": "B1", "level": "line"}},
+        }
+        for row in free
+    ]
+
+    bare = uncovered_design_windows(ops, PROD_DRAFT)
+
+    # Stairs (8-13 s) and square (13-15 s) sit under the 8.12-15 s label: no line there.
+    assert [(row["start_s"], row["end_s"]) for row in bare] == [(8.0, 13.0), (13.0, 15.0)]

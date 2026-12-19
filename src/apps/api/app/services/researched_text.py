@@ -1769,7 +1769,7 @@ def design_row_budget(hook_window: dict | None) -> int:
     return MAX_PREPARED_TEXTS - (hook_window is not None)
 
 
-def design_windows(snapshot: dict, text_design: str) -> list[dict]:
+def design_windows(snapshot: dict, text_design: str, *, only_free: bool = True) -> list[dict]:
     """One window per clip after the hook, for an informative text design.
 
     Neighbouring clips' cross-fades are left without text so no two lines overlap, and a clip
@@ -1785,33 +1785,43 @@ def design_windows(snapshot: dict, text_design: str) -> list[dict]:
     the topic is about, or searched on their own (KRI-1857), are offered, each tagged with its
     part; the rest of the video stays bare, and "every window" means every offered one. No
     window over the topic left: the windows as before the parts.
+
+    A window placement would refuse is left out (`_free_windows`); ``only_free=False`` keeps
+    them, to tell "blocked by text" from "no window" and to count a clip no line could reach.
     """
     tolerance = _design_edge_tolerance(snapshot)
 
     def free(windows: list[dict]) -> list[dict]:
         # Placement reads a design's text bars this way (`designed_operations`).
+        if not only_free:
+            return windows
         return _free_windows(snapshot, windows, edge_tolerance_s=tolerance, ignore_removed=True)
 
     if by_slot := _parts_by_slot(snapshot):
-        offered = free(_design_windows(snapshot, text_design, by_slot))
+        offered = free(_design_windows(snapshot, text_design, by_slot, only_free=only_free))
         if _over_the_topic(offered):
             return offered
-    return free(_design_windows(snapshot, text_design, {}))
+    return free(_design_windows(snapshot, text_design, {}, only_free=only_free))
 
 
-def _design_windows(snapshot: dict, text_design: str, by_slot: dict[str, dict]) -> list[dict]:
+def _design_windows(
+    snapshot: dict, text_design: str, by_slot: dict[str, dict], *, only_free: bool = True
+) -> list[dict]:
     from app.pipeline.text_designs import TEXT_DESIGNS  # noqa: PLC0415
 
     guide = TEXT_DESIGNS[text_design].mode == "running_guide"
     min_window_s = _GUIDE_MIN_WINDOW_S if guide else _MIN_WINDOW_S
     if snapshot.get("spoken_edit"):
-        # Free by the design's own placement rules before a guide picks the longest.
-        pauses = _free_windows(
-            snapshot,
-            _offered_research_windows(snapshot),
-            edge_tolerance_s=_design_edge_tolerance(snapshot),
-            ignore_removed=True,
-        )
+        # Free by the design's own placement rules before a guide picks the longest
+        # (``only_free=False``: every pause, for telling a blocked one from none).
+        pauses = _offered_research_windows(snapshot)
+        if only_free:
+            pauses = _free_windows(
+                snapshot,
+                pauses,
+                edge_tolerance_s=_design_edge_tolerance(snapshot),
+                ignore_removed=True,
+            )
         budget = design_row_budget(None)
         if guide and len(pauses) > budget:
             longest = sorted(pauses, key=lambda row: row["start_s"] - row["end_s"])[:budget]
@@ -2752,7 +2762,7 @@ def run_researched_revision(
     if not windows:
         # Before the paid search: told as no room when text is what fills every window.
         blocked = (
-            _design_windows(snapshot, text_design, {})
+            design_windows(snapshot, text_design, only_free=False)
             if text_design
             else _offered_research_windows(snapshot)
         )
@@ -2925,7 +2935,10 @@ def uncovered_design_windows(ops: list[dict], snapshot: dict) -> list[dict]:
     if searched:
         snapshot = _with_researched(snapshot, searched)
     return [
-        row for row in design_windows(snapshot, "B1") if (row["start_s"], row["end_s"]) not in lines
+        # Every window, free or not: a clip no line could reach is bare too (KRI-1847).
+        row
+        for row in design_windows(snapshot, "B1", only_free=False)
+        if (row["start_s"], row["end_s"]) not in lines
     ]
 
 
