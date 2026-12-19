@@ -18,6 +18,7 @@ from app.kria.reply_language import reply_language_for
 from app.models import CreatorAgentTurn, Job, PlanItem, PlanItemAsset, User
 from app.routes.cutaways import _message
 from app.services import cutaways
+from app.services.client_protocol import GENERATED_CUTAWAYS_PROTOCOL
 from tests.fixtures.fake_fal import fake_clip
 from tests.kria import cutaway_chain
 from tests.kria import scene_set_chain as chain
@@ -452,8 +453,29 @@ def _app_is_told(world):
 
 def test_c22_the_app_is_told_when_it_may_make_clips(world):
     assert _app_is_told(world)
-    world.protocol = settings.kria_minimum_client_protocol - 1
+
+
+@pytest.mark.parametrize("older", ["protocol", "feature"])
+def test_c55_an_app_without_the_clip_screens_is_offered_nothing(world, older):
+    card = world.make()
+    cutaway_id, take_id = card["cutaway_id"], card["takes"][0]["take_id"]
+    digest = world.ok("/quote", {"cutaway_id": cutaway_id})["digest"]
+    if older == "protocol":
+        world.protocol = GENERATED_CUTAWAYS_PROTOCOL - 1
+    else:
+        world.features = "sceneSets,storyContext"  # another branch's build with the same number
     assert not _app_is_told(world)
+    for path, body, method in (
+        ("", None, "GET"),
+        ("/quote", {"quote": QUOTE}, "POST"),
+        ("", {"quote": QUOTE, "digest": digest}, "POST"),
+        (f"/{cutaway_id}/takes", {"digest": digest}, "POST"),
+        (f"/{cutaway_id}/poll", None, "POST"),
+        (f"/{cutaway_id}/takes/{take_id}/choose", None, "POST"),
+        (f"/{cutaway_id}/changes/{card['undo_change_id']}/undo", None, "POST"),
+    ):
+        assert world.call(path, body, method).status_code == 426, path
+    assert (len(world.fake.submits), world.drafts()) == (1, 1)
 
 
 def test_c22_a_saved_clip_plays_with_cutaways_off(world, monkeypatch):

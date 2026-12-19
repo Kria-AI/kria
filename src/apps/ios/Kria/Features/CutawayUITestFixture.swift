@@ -1,0 +1,149 @@
+#if DEBUG
+import Foundation
+
+/// The offline server's generated clips (`KRIA_CHAT_CUTAWAY=1`), with the answers and the rules of `routes/cutaways.py`:
+/// a quote names the edit as it is, an approval of another quote is 409 `quote_changed`, the same approval again answers
+/// the same clip, and a poll moves the version on. The chat's offer comes once the video is ready.
+///
+/// `KRIA_CHAT_CUTAWAY_HOLD=1`: a version stays in the making. `_STALE=1`: the edit changes once after the first quote.
+/// `_FAIL=1`: the first version fails. `_STATE=<name>`: the first version ends in a state this app does not know.
+/// `_CAPABILITY=0`: the offer arrives but the account has no clips.
+enum CutawayUITestFixture {
+    private static var environment: [String: String] { ProcessInfo.processInfo.environment }
+    private static func flag(_ name: String) -> Bool { environment["KRIA_CHAT_CUTAWAY_" + name] == "1" }
+
+    static var isEnabled: Bool { environment["KRIA_CHAT_CUTAWAY"] == "1" }
+    static var isAvailable: Bool { isEnabled && environment["KRIA_CHAT_CUTAWAY_CAPABILITY"] != "0" }
+    static let cutawayID = "97c7e6d8-4959-539a-af9f-a603ca9e7cce"
+    private static var quote: String { environment["KRIA_CHAT_CUTAWAY_QUOTE"] ?? "I scored 12 goals" }
+
+    static func offerIfVideoReady(thread: inout [String: Any], itemID: String) -> [String: Any]? {
+        guard isEnabled, thread["cutaway_fixture"] == nil, (thread["job"] as? [String: Any])?["status"] as? String == "ready" else { return nil }
+        thread["cutaway_fixture"] = start()
+        return ["v": 1, "item_id": itemID, "cutaway_id": cutawayID, "quote": quote, "said_at_s": 9.8]
+    }
+
+    /// `edit` counts the changes of the edit; `takes` are the versions; `active` is the shown one's place in them.
+    fileprivate static func start(takes: [[String: Any]] = [], active: Int? = nil, review: Bool = false) -> [String: Any] {
+        ["edit": 0, "takes": takes, "active": active as Any? ?? NSNull(), "undo": NSNull(), "approved": [String](), "review": review]
+    }
+
+    static func take(_ index: Int, _ state: String) -> [String: Any] {
+        ["take_id": "take-\(index)", "state": state, "can_choose": state == "ready", "asset_id": state == "ready" ? "clip-\(index)" as Any : NSNull(),
+         "code": NSNull(), "message": NSNull(), "created_at": "2026-12-19T10:44:5\(index % 10).000000Z"]
+    }
+
+    private static func body(_ clip: [String: Any]) -> [String: Any] {
+        let takes = clip["takes"] as? [[String: Any]] ?? []
+        let active = clip["active"] as? Int
+        return ["cutaway": true, "cutaway_id": cutawayID, "quote": quote, "pending": takes.contains { $0["state"] as? String == "making" },
+                "needs_review": clip["review"] as? Bool ?? false, "active_take_id": active.map { takes[$0]["take_id"] as Any } ?? NSNull(),
+                "card_id": active == nil ? NSNull() : card as Any, "start_s": active == nil ? NSNull() : 8.8 as Any,
+                "end_s": active == nil ? NSNull() : 10.8 as Any, "undo_change_id": clip["undo"] ?? NSNull(), "takes": takes]
+    }
+
+    private static func refuse(_ code: String, _ message: String) -> (Int, [String: Any]) { (409, ["detail": ["code": code, "message": message]]) }
+
+    static func respond(method: String, path: [String], body sent: [String: Any], features: String?, clip: inout [String: Any]) -> (Int, Any) {
+        guard (features ?? "").split(separator: ",").contains("generatedCutaways") else { return (426, ["detail": "Update Kria to continue"]) }
+        var takes = clip["takes"] as? [[String: Any]] ?? []
+        var edit = clip["edit"] as? Int ?? 0
+        defer { clip["takes"] = takes; clip["edit"] = edit }
+        func answer() -> (Int, Any) { clip["takes"] = takes; return (200, body(clip)) }
+        func show(_ index: Int?) {
+            clip["undo"] = "\((clip["active"] as? Int).map(String.init) ?? "none")"
+            clip["active"] = index as Any? ?? NSNull()
+            clip["review"] = false
+            edit += 1
+        }
+        let digest = "digest-\(edit)-\(takes.count)"
+        switch (method, path.first, path.last) {
+        case ("GET", nil, _):
+            return (200, ["cutaways": takes.isEmpty ? [] : [body(clip)]])
+        case ("POST", "quote"?, _):
+            let moved = edit > 0 && takes.isEmpty
+            return (200, ["cutaway_id": cutawayID, "quote": quote, "said_at_s": 9.8, "digest": digest, "start_s": moved ? 5.8 : 8.8, "length_s": 2.0])
+        case ("POST", nil, _), ("POST", _, "takes"?):
+            var approved = clip["approved"] as? [String] ?? []
+            let asked = sent["digest"] as? String ?? ""
+            if approved.contains(asked) { return answer() }
+            if flag("STALE"), takes.isEmpty, edit == 0 { edit = 1 }
+            guard asked == "digest-\(edit)-\(takes.count)" else { return refuse("quote_changed", "The edit has changed. Check the words and try again.") }
+            approved.append(asked)
+            clip["approved"] = approved
+            takes.append(take(takes.count, "making"))
+            return answer()
+        case ("POST", _, "poll"?):
+            guard let index = takes.firstIndex(where: { $0["state"] as? String == "making" }) else { return answer() }
+            let polls = (clip["polls"] as? Int ?? 0) + 1
+            clip["polls"] = polls
+            guard polls >= 2, !flag("HOLD") else { return answer() }
+            clip["polls"] = 0
+            if index == 0, flag("FAIL") {
+                takes[0] = take(0, "failed").merging(["code": "take_failed", "message": "This version could not be made. Try another one."]) { $1 }
+            } else if index == 0, let state = environment["KRIA_CHAT_CUTAWAY_STATE"] {
+                takes[0] = take(0, state).merging(["code": "later", "message": "Kria paused this version."]) { $1 }
+            } else {
+                takes[index] = take(index, "ready")
+                show(index)
+            }
+            return answer()
+        case ("POST", _, "choose"?):
+            guard let index = takes.firstIndex(where: { $0["take_id"] as? String == path[2] }) else { return (404, ["detail": ["code": "not_found", "message": "Not found."]]) }
+            if clip["active"] as? Int != index { show(index) } else { clip["review"] = false }
+            return answer()
+        case ("POST", _, "undo"?):
+            let back = (clip["undo"] as? String).flatMap(Int.init)
+            show(back)
+            clip["undo"] = NSNull()
+            return answer()
+        default:
+            return (404, ["detail": ["code": "not_found", "message": "Not found."]])
+        }
+    }
+
+    /// The creator has agreed to the generated-media notice; `GeneratedMediaConsentTests` holds the notice itself.
+    struct Consented: GeneratedMediaConsentClient {
+        private let agreed = GeneratedMediaConsentState(accepted: true, version: GeneratedMediaConsentCopy.version,
+                                                        acceptedVersion: GeneratedMediaConsentCopy.version, acceptedAt: nil)
+        func generatedMediaConsent(expectedOwner: String?) async throws -> GeneratedMediaConsentState { agreed }
+        func acceptGeneratedMediaConsent(version: String, expectedOwner: String?) async throws -> GeneratedMediaConsentState { agreed }
+    }
+
+    // MARK: The editor fixture's clip
+
+    /// `KRIA_EDITOR_CUTAWAY_CARD`: this card of the editor fixture is a clip with two versions, the second one shown and to be
+    /// checked.
+    private static var card: String { environment["KRIA_EDITOR_CUTAWAY_CARD"] ?? "card-1" }
+
+    @MainActor static func editorCoordinator() -> CutawayCoordinator? {
+        guard environment["KRIA_EDITOR_CUTAWAY_CARD"] != nil else { return nil }
+        let clips = CutawayCoordinator(retryDelay: .milliseconds(300))
+        clips.configure(client: EditorClient(), itemID: "fixture", consent: { .granted }, draftChanged: {})
+        Task { await clips.load() }
+        return clips
+    }
+
+    /// The same routes, called in process: the editor fixture has no chat transport.
+    private final class EditorClient: CutawayClient, @unchecked Sendable {
+        private let lock = NSLock()
+        private var clip = start(takes: [take(0, "ready"), take(1, "ready")], active: 1, review: true)
+
+        private func call<T: Decodable>(_ method: String, _ path: [String], _ sent: [String: Any] = [:]) throws -> T {
+            let (status, reply) = lock.withLock {
+                respond(method: method, path: path, body: sent, features: "generatedCutaways", clip: &clip)
+            }
+            guard status == 200 else { throw APIError.requestFailed(status: status) }
+            return try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: reply))
+        }
+
+        func cutaways(itemID: String) async throws -> [Cutaway] { (try call("GET", []) as CutawayList).cutaways }
+        func quoteCutaway(itemID: String, _ ask: CutawayAsk) async throws -> CutawayQuote { try call("POST", ["quote"]) }
+        func makeCutaway(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway { try call("POST", [], ["digest": quote.digest]) }
+        func makeCutawayTake(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway { try call("POST", [quote.cutawayID, "takes"], ["digest": quote.digest]) }
+        func pollCutaway(itemID: String, cutawayID: String) async throws -> Cutaway { try call("POST", [cutawayID, "poll"]) }
+        func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String) async throws -> Cutaway { try call("POST", [cutawayID, "takes", takeID, "choose"]) }
+        func undoCutawayChange(itemID: String, cutawayID: String, changeID: String) async throws -> Cutaway { try call("POST", [cutawayID, "changes", changeID, "undo"]) }
+    }
+}
+#endif

@@ -25,6 +25,11 @@ from app.agents._runtime import RunContext
 from app.config import settings
 from app.models import CreationThread, GeneratedMediaOperation, Job, PlanItem, User
 from app.services import scene_placement
+from app.services.client_protocol import (
+    GENERATED_CUTAWAYS_FEATURE,
+    GENERATED_CUTAWAYS_PROTOCOL,
+    current_client_features,
+)
 from app.services.fal_video_jobs import (
     HAPPY_WAN_PRIME_T2V,
     MAX_ADMISSION_TRIES,
@@ -63,14 +68,18 @@ def available(user_id: uuid.UUID) -> bool:
     return settings.generated_cutaways_for(user_id) and generated_scenes_available(user_id)
 
 
+def build_ok(protocol: int | None) -> bool:
+    """Does the calling app draw clips? The number alone also admits another branch's build."""
+    return bool(
+        protocol is not None
+        and protocol >= max(GENERATED_CUTAWAYS_PROTOCOL, settings.kria_minimum_client_protocol)
+        and GENERATED_CUTAWAYS_FEATURE in current_client_features()
+    )
+
+
 def capability(user_id: uuid.UUID, native_client: bool, protocol: int | None) -> bool:
     """May the app offer clips to this account? The same gate as every route here."""
-    return bool(
-        native_client
-        and protocol is not None
-        and protocol >= settings.kria_minimum_client_protocol
-        and available(user_id)
-    )
+    return bool(native_client and build_ok(protocol) and available(user_id))
 
 
 class Passage(NamedTuple):

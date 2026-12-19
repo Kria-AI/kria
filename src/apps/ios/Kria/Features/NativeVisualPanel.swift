@@ -15,6 +15,7 @@ struct NativeVisualPanel: View {
     let projectID: UUID
     @ObservedObject var panelDrafts: NativeEditorPanelDrafts
     var sceneSets: SceneSetCoordinator? = nil
+    @ObservedObject var cutaways: CutawayCoordinator
     var chatRequest: [String: JSONValue]? = nil
     @State private var sceneSheet: VisualSceneSheet.Target?
     private var canCreateScene: Bool {
@@ -123,8 +124,13 @@ struct NativeVisualPanel: View {
     // visual" is specific to the Media category's add flow -- it shouldn't
     // show while browsing Cards/Motion/Camera FX/Transitions, which aren't
     // about adding a visual at all.
+    private var selectedClip: Cutaway? { selected.flatMap { cutaways.cutaway(card: $0.id) } }
+    /// A generated clip, or a duplicate of one: no scene route knows it.
+    private var selectedIsClip: Bool { selectedClip != nil || selectedAsset.map { cutaways.isClip(asset: $0.id) } ?? false }
+
     private var editorHeading: String? {
         if let selected {
+            if selectedIsClip { return String(localized: "Edit clip") }
             if sceneSegmentSelected || selectedAsset?.generatedScene == true || sceneSets?.madeScene(card: selected.id) != nil {
                 return String(localized: "Edit scene")
             }
@@ -206,7 +212,10 @@ struct NativeVisualPanel: View {
                     switch tab {
                     case .edit:
                         if let selected, selected.kind == .mediaOverlay {
-                            let scene = selectedAsset?.generatedScene == true
+                            let scene = selectedAsset?.generatedScene == true && !selectedIsClip && !cutaways.isReading
+                            if let clip = selectedClip {
+                                CutawayVersions(session: session, clips: cutaways, clip: clip, shownAssetID: selectedAsset?.id).id(clip.id)
+                            }
                             if (scene || sceneSets?.madeScene(card: selected.id) != nil) && canEditSelection {
                                 displayPicker(selected)
                             }
@@ -281,6 +290,10 @@ struct NativeVisualPanel: View {
             guard let scene = session.sceneToOpen else { return }
             await openChatScene(scene)
         }
+        .task(id: session.clipToOpen) {
+            guard let card = session.clipToOpen else { return }
+            await openChatClip(card)
+        }
         .sheet(item: $newPicture) { draft in
             if let itemID = session.visualItemID {
                 GeneratedMediaSheet(itemID: itemID, draft: draft, accepted: { newPicture = nil }, useImage: { operation in
@@ -341,7 +354,7 @@ struct NativeVisualPanel: View {
                            prompt: request["prompt"]?.stringValue)
         }
         .task(id: raw["src_gcs_path"]?.stringValue) {
-            guard let selected, sceneSets?.madeScene(card: selected.id) != nil, selectedAsset == nil else { return }
+            guard let selected, selectedClip != nil || sceneSets?.madeScene(card: selected.id) != nil, selectedAsset == nil else { return }
             await session.refreshVisualLibrary()
         }
         .task(id: selected) {
@@ -500,6 +513,14 @@ struct NativeVisualPanel: View {
         inVideo = false
         sceneSheet = .init(threadID: projectID, itemID: item, scope: scope, assetID: assetID,
                            account: auth.localStorageIdentity, start: session.currentTime)
+    }
+
+    private func openChatClip(_ card: String) async {
+        await session.synchronizePromptRevision()
+        guard !Task.isCancelled else { return }
+        if let item = session.timelineItems.first(where: { $0.id == card }) { session.select(item) }
+        else { session.visualError = String(localized: "This visual is unavailable.") }
+        session.clipToOpen = nil
     }
 
     private func openChatScene(_ scene: SceneSet.Scene) async {
@@ -739,7 +760,7 @@ struct NativeVisualPanel: View {
 
     @ViewBuilder private var selectedSourceActions: some View {
         if let asset = selectedAsset, let selected, canEditSelection {
-            if asset.generatedScene == true, selected.kind == .mediaOverlay,
+            if asset.generatedScene == true, !selectedIsClip, !cutaways.isReading, selected.kind == .mediaOverlay,
                session.mediaOverlaySection(id: selected.id) == .mediaOverlays,
                let sceneSets {
                 SceneUseLoader(session: session, coordinator: sceneSets, target: selected).id(selected)

@@ -1023,9 +1023,9 @@ It is off by default. An account needs `GENERATED_CUTAWAYS_ENABLED`, its id (or 
 `unavailable`. Cards already in an edit still play, save and undo.
 
 `GET /creation-threads/capabilities` answers `cutaways: true` when this account and this app may
-make clips. It is the routes' own gate (`cutaways.capability`). The iPhone work (PR D) adds the app's
-feature token there, as `scene_set.build_ok` does for `sceneSets`, and the same check in `_run` in
-`app/routes/cutaways.py`.
+make clips. It is the routes' own gate (`cutaways.capability`). The app must name `generatedCutaways`
+in `X-Kria-Client-Features` and have protocol `GENERATED_CUTAWAYS_PROTOCOL` or later
+(`cutaways.build_ok`). Every route answers an older app 426.
 
 ### Data
 
@@ -1145,7 +1145,7 @@ A body that is not valid is 422 with FastAPI's list in `detail`, without its `in
 can be something JSON cannot hold, such as `NaN`.
 
 Two older answers keep a plain sentence in `detail`: 404 for a caller that is not the iPhone app, and
-426 for an app older than the oldest one supported.
+426 for an app without the clip screens or older than the oldest one supported.
 
 Any route can also answer 409 `concurrent_update`, when the database stopped one of two requests that
 waited for each other. Sending it again is safe: nothing is bought or undone twice. It comes from `app/main.py`, with another shape, and the
@@ -1227,3 +1227,63 @@ Tests: `tests/services/test_cutaways_postgres.py`. "Submits" counts paid request
 | C52 | `quote` holds a NUL, another control character or half a surrogate pair | 422 at quote and make, so it never reaches the database or its error log. A line break or a tab is a space | 0 |
 | C53 | A scene or her own inserted clip pauses the video at the words | `no_room` names a card, a scene and a clip, with a step that works for each | 0 |
 | C54 | A Talking edit has no stored words (one made from several clips keeps none) | 409 `talking_words_unavailable`, with no next step: a new one like it keeps none either | 0 |
+| C55 | An older app, or another branch's build with the same protocol number, calls | `cutaways` is false in the capabilities and every route is 426 | 0 |
+
+### On the iPhone (KRI-1822)
+
+Code: `Kria/Core/Cutaway.swift` (the answers above and the routes), `Kria/Core/CutawayCoordinator.swift`
+(what the creator started and the 3 s poll) and `Kria/Features/CutawayCards.swift` (the chat card and
+the editor's versions). The creator reads "version", never "take", and no price.
+
+- **Chat.** The card shows the quoted words and asks for a quote when it appears, which pays nothing
+  and gives it the time in the video. "Make clip" approves exactly that quote. When the server answers
+  `quote_changed`, the card shows the new place and waits for a new tap.
+- **Editor.** A selected clip shows its versions. A tap chooses one. "Try another version" quotes the
+  clip and approves that quote, in one tap. Undo is the server's undo route. "Check this clip" is
+  `needs_review`, and "Keep" chooses the version that shows. Trim is the scene trim
+  (`NativeSceneTrim`), inside the version's own frames.
+- **State.** The server's list is the only state. The app keeps no clip between launches: `GET` lists
+  them and the poll goes on while one is `pending`.
+- **Unsaved edits.** A version the server puts in the edit lands on the creator's unsaved edits like any
+  other draft (`applyingVideoReplacement`), so an unsaved trim stays. If she took a version back with the
+  editor's own Undo, the server still has the other one. The app saves the edit before the next move.
+
+**The chat's event (proposed, not sent yet).** The smallest event that can draw the card:
+
+```json
+{"event_type": "cutaway_offer",
+ "payload": {"v": 1, "item_id": "8f1c...", "cutaway_id": "6f0c...", "quote": "I scored 12 goals", "said_at_s": 9.8}}
+```
+
+All four values come from `quote_cutaway`. `cutaway_id` is the same for the same words and place, so the card finds
+its clip after a relaunch, also when the words are said twice. The event holds no time of the video and no
+digest, because both go stale. The server must leave the event out of the thread read and the delta read for an app that
+`cutaways.build_ok` refuses, as `scene_set.visible_events` does. The app draws nothing for another `v`, for an event it
+cannot read, or for another edit than the project's current one. It draws one card per `cutaway_id`, where it was first offered. The card is an
+offer, not a question: it never holds back the next ask, because she may ignore it.
+
+Failure list, written before the code. Tests: `CutawayTests.swift` (the app's side of the contract),
+`CutawayUITests.swift` (the screens).
+
+| # | What goes wrong | What must happen |
+| --- | --- | --- |
+| D1 | "Make clip" is tapped twice before the consent notice or the answer | One approval is sent |
+| D2 | The answer to "Make clip" is lost | The same digest is sent again. Never a new one |
+| D3 | The edit changed after the quote | The server's sentence, a fresh quote, nothing sent until she taps again |
+| D4 | She says "Not now" to the notice | Nothing is sent and the button comes back |
+| D5 | The notice could not be loaded | The card says so; it is not read as "Not now" |
+| D6 | She leaves, or the app is closed, while a clip is made | The card finds it again and goes on. No second approval |
+| D7 | The server adds a state or a code this app does not know | The version is listed with the server's sentence. Nothing spins for ever |
+| D8 | A refusal of any code, 403, 404 or 409 | The server's sentence, word for word |
+| D9 | 409 `concurrent_update`, no connection, or a 5xx | Sent again unchanged, then a short sentence and the button |
+| D10 | A poll fails for a while | The clip still reads as being made, and the poll goes on |
+| D11 | A clip's card is selected in the editor | No "Edit words", "Edit prompt", scene display choice, and no call to a scene route |
+| D12 | She trimmed the clip and did not save, then chooses a version | Her trim stays |
+| D13 | She took a version back with the editor's Undo, then chooses or undoes here | The edit is saved first, so the server and the editor agree |
+| D14 | She drags an edge past the clip's last frame | The edge stops there and the timeline says why |
+| D15 | Another version is asked for while one is made | The button waits; other versions can still be chosen |
+| D16 | The undo takes the clip out | The panel goes back to Visuals and the chat card offers the version again |
+| D17 | The account has no clips, or the app is older | No card, no section, no request |
+| D18 | The largest text size, VoiceOver, Turkish and German | Every action is on screen and has a name |
+| D19 | The event is malformed, has another `v`, or is sent twice | Nothing, or one card |
+| D20 | The editor is opened from the Gallery, without the chat | The same versions |

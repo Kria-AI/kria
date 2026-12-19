@@ -1,0 +1,263 @@
+import Foundation
+
+/// Drives one edit's generated clips: the quote, the creator's approval, the poll while one is made, and every move between
+/// versions. The server's list is the state; this holds only what is on its way. A clip takes one request at a time, and
+/// every request is safe to repeat, so a lost answer sends the same one again.
+@MainActor final class CutawayCoordinator: ObservableObject {
+    enum Step: Equatable { case quoting, making, choosing(String), undoing }
+
+    private struct Edit {
+        let client: any CutawayClient
+        let itemID: String
+        let consent: () async -> GeneratedMediaConsentAnswer
+        /// The server changed the draft: the open editor reads it.
+        let draftChanged: () async -> Void
+    }
+
+    private static let attempts = 3
+
+    @Published private(set) var isLoaded = false
+    /// The list was asked for once, with or without an answer.
+    @Published private(set) var isSettled = false
+    @Published private var cutaways: [String: Cutaway] = [:]
+    @Published private var quotes: [String: CutawayQuote] = [:]
+    @Published private var steps: [String: Step] = [:]
+    @Published private var problems: [String: String] = [:]
+
+    private var edit: Edit?
+    private var offers: [String: CutawayOffer] = [:]
+    private var tasks: [String: Task<Void, Never>] = [:]
+    private let retryDelay: Duration
+
+    init(retryDelay: Duration = .seconds(3)) { self.retryDelay = retryDelay }
+
+    deinit { tasks.values.forEach { $0.cancel() } }
+
+    func configure(client: any CutawayClient, itemID: String, consent: @escaping () async -> GeneratedMediaConsentAnswer,
+                   draftChanged: @escaping () async -> Void) {
+        if edit?.itemID != itemID {
+            tasks.values.forEach { $0.cancel() }
+            (tasks, offers, cutaways, quotes, steps, problems, isLoaded, isSettled) = ([:], [:], [:], [:], [:], [:], false, false)
+        }
+        edit = Edit(client: client, itemID: itemID, consent: consent, draftChanged: draftChanged)
+    }
+
+    // MARK: What the screens read
+
+    /// A placed card may still turn out to be a clip.
+    var isReading: Bool { edit != nil && !isSettled }
+    func cutaway(_ id: String) -> Cutaway? { cutaways[id] }
+    func cutaway(card: String) -> Cutaway? { cutaways.values.first { $0.cardID == card } }
+    func isClip(asset: String) -> Bool { cutaways.values.contains { $0.takes.contains { $0.assetID == asset } } }
+    func quote(_ id: String) -> CutawayQuote? { quotes[id] }
+    func step(_ id: String) -> Step? { steps[id] }
+    func problem(_ id: String) -> String? { problems[id] }
+
+    func waitForIdle() async {
+        while let task = tasks.values.first { await task.value }
+    }
+
+    // MARK: What the creator does
+
+    /// Reads the list, and goes on with every clip still being made.
+    func load() async {
+        guard edit != nil else { return }
+        run("list") { [weak self] in
+            await self?.readList()
+            if !Task.isCancelled { self?.isSettled = true }
+        }
+        await tasks["list"]?.value
+    }
+
+    /// The chat drew this offer. Its quote pays nothing and gives the place in the video.
+    func offer(_ offer: CutawayOffer) {
+        offers[offer.cutawayID] = offer
+        guard cutaways[offer.cutawayID] == nil, quotes[offer.cutawayID] == nil, problems[offer.cutawayID] == nil else { return }
+        begin(offer.cutawayID, .quoting) { await $0.askQuote(offer) }
+    }
+
+    /// "Make clip": approves the quote on the card. Without one, the tap only asks for it.
+    func make(_ id: String) {
+        guard let quote = quotes[id] else {
+            if let offer = offers[id] { begin(id, .quoting) { await $0.askQuote(offer) } }
+            return
+        }
+        begin(id, .making) { clips in
+            guard await clips.agreed(id) else { return }
+            do {
+                clips.take(try await clips.send { try await $0.client.makeCutaway(itemID: $0.itemID, quote) })
+            } catch {
+                await clips.refused(id, error)
+                if case .refused("quote_changed", _) = CutawayProblem(error), let offer = clips.offers[id] {
+                    clips.quotes[id] = nil
+                    await clips.askQuote(offer, keeping: clips.problems[id])
+                }
+            }
+        }
+    }
+
+    /// "Try another version": one tap quotes the clip and approves that quote. A quote whose approval got no answer is
+    /// kept, because a new one could buy a second version.
+    func another(_ id: String) {
+        guard cutaways[id]?.canMakeAnother == true else { return }
+        begin(id, .making) { clips in
+            guard await clips.agreed(id) else { return }
+            do {
+                let quote: CutawayQuote
+                if let unanswered = clips.quotes[id] { quote = unanswered } else {
+                    quote = try await clips.send { try await $0.client.quoteCutaway(itemID: $0.itemID, .cutaway(id)) }
+                }
+                try Task.checkCancellation()
+                clips.quotes[id] = quote
+                clips.take(try await clips.send { try await $0.client.makeCutawayTake(itemID: $0.itemID, quote) })
+            } catch {
+                if CutawayProblem(error) != .unreachable { clips.quotes[id] = nil }
+                await clips.refused(id, error)
+            }
+        }
+    }
+
+    /// `settle` saves an edit the server does not have yet. False sends nothing.
+    func choose(_ id: String, take: String, settle: @escaping () async -> Bool = { true }) {
+        move(id, .choosing(take), settle) { try await $0.client.chooseCutawayTake(itemID: $0.itemID, cutawayID: id, takeID: take) }
+    }
+
+    func undo(_ id: String, settle: @escaping () async -> Bool = { true }) {
+        guard let change = cutaways[id]?.undoChangeID else { return }
+        move(id, .undoing, settle) { try await $0.client.undoCutawayChange(itemID: $0.itemID, cutawayID: id, changeID: change) }
+    }
+
+    // MARK: Requests
+
+    private func move(_ id: String, _ step: Step, _ settle: @escaping () async -> Bool, _ request: @escaping @MainActor (Edit) async throws -> Cutaway) {
+        begin(id, step) { clips in
+            guard await settle() else {
+                clips.problems[id] = CutawayProblem.failed.message
+                return
+            }
+            do {
+                let moved = try await clips.send(request)
+                guard !Task.isCancelled else { return }
+                clips.take(moved, draftWritten: true)
+                await clips.edit?.draftChanged()
+            } catch {
+                await clips.refused(id, error)
+            }
+        }
+    }
+
+    private func agreed(_ id: String) async -> Bool {
+        guard let answer = await edit?.consent(), !Task.isCancelled else { return false }
+        switch answer {
+        case .granted: return true
+        case .declined: break
+        case .outOfDate: problems[id] = CutawayProblem.updateRequired.message
+        case .unavailable: problems[id] = CutawayProblem.unreachable.message
+        }
+        return false
+    }
+
+    private func askQuote(_ offer: CutawayOffer, keeping problem: String? = nil) async {
+        if isSettled, !isLoaded {
+            await readList()
+            guard cutaways[offer.cutawayID] == nil else { return }
+        }
+        do {
+            let quote = try await send { try await $0.client.quoteCutaway(itemID: $0.itemID, .words(offer.quote, saidAt: offer.saidAt)) }
+            guard !Task.isCancelled else { return }
+            quotes[offer.cutawayID] = quote
+            problems[offer.cutawayID] = problem
+        } catch {
+            guard !Task.isCancelled else { return }
+            problems[offer.cutawayID] = CutawayProblem(error).message
+        }
+    }
+
+    private func send<T: Sendable>(_ request: @MainActor (Edit) async throws -> T) async throws -> T {
+        guard let edit else { throw CutawayProblem.failed }
+        for attempt in 1... {
+            do { return try await request(edit) } catch {
+                try Task.checkCancellation()
+                guard attempt < Self.attempts, CutawayProblem(error) == .unreachable else { throw error }
+                try await Task.sleep(for: retryDelay)
+            }
+        }
+        throw CutawayProblem.unreachable
+    }
+
+    private func refused(_ id: String, _ error: Error) async {
+        guard !Task.isCancelled else { return }
+        let before = cutaways[id]
+        problems[id] = CutawayProblem(error).message
+        await readList()
+        // The request whose answer was lost did arrive.
+        if CutawayProblem(error) == .unreachable, let now = cutaways[id], now != before { problems[id] = nil }
+    }
+
+    private func readList() async {
+        guard let edit, let list = try? await edit.client.cutaways(itemID: edit.itemID), !Task.isCancelled else { return }
+        let first = !isLoaded
+        isLoaded = true
+        var moved = false
+        for cutaway in list {
+            if !cutaway.isPlaced(like: cutaways[cutaway.id]) { moved = true }
+            take(cutaway, draftWritten: true)
+        }
+        if moved, !first { await edit.draftChanged() }
+    }
+
+    /// The server's answer about one clip.
+    private func take(_ cutaway: Cutaway, draftWritten: Bool = false) {
+        guard !Task.isCancelled else { return }
+        let before = cutaways[cutaway.id]
+        if before != cutaway { cutaways[cutaway.id] = cutaway }
+        if before?.takes.count != cutaway.takes.count { quotes[cutaway.id] = nil }
+        if cutaway.pending { poll(cutaway.id) }
+        if !draftWritten, !cutaway.isPlaced(like: before) { run("draft") { [weak self] in await self?.edit?.draftChanged() } }
+    }
+
+    /// Every 3 s while the server says `pending`, through any bad connection. A closed chat has let this go, and it stops.
+    private func poll(_ id: String) {
+        guard let edit else { return }
+        run("poll/\(id)") { [weak self, retryDelay] in
+            while self?.cutaways[id]?.pending == true {
+                try? await Task.sleep(for: retryDelay)
+                guard !Task.isCancelled else { return }
+                do {
+                    let answer = try await edit.client.pollCutaway(itemID: edit.itemID, cutawayID: id)
+                    self?.take(answer)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    let problem = CutawayProblem(error)
+                    guard problem == .unreachable else { self?.problems[id] = problem.message; return }
+                }
+            }
+        }
+    }
+
+    /// The step is set before anything is awaited, so a second tap finds the clip busy.
+    private func begin(_ id: String, _ step: Step, _ body: @escaping @MainActor (CutawayCoordinator) async -> Void) {
+        guard steps[id] == nil else { return }
+        steps[id] = step
+        problems[id] = nil
+        run("step/\(id)") { [weak self] in
+            guard let self else { return }
+            await body(self)
+            if !Task.isCancelled { steps[id] = nil }
+        }
+    }
+
+    private func run(_ key: String, _ body: @escaping @MainActor () async -> Void) {
+        guard tasks[key] == nil else { return }
+        tasks[key] = Task { @MainActor [weak self] in
+            await body()
+            if !Task.isCancelled { self?.tasks[key] = nil }
+        }
+    }
+}
+
+private extension Cutaway {
+    func isPlaced(like other: Cutaway?) -> Bool {
+        cardID == other?.cardID && activeTakeID == other?.activeTakeID && start == other?.start && end == other?.end
+    }
+}

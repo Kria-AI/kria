@@ -189,6 +189,9 @@ enum EditorOpenIntent { case warm, open }
     let visualPanelDrafts = NativeEditorPanelDrafts()
     @Published var wantsKriaOverlayChoice = false
     @Published var sceneToOpen: SceneSet.Scene?
+    /// The card of the generated clip the chat's "Open" asked for. The Visuals panel selects it and clears this.
+    @Published var clipToOpen: String?
+    var isClipCard: @MainActor (String) -> Bool = { _ in false }
     var reviewLibraryItemID: String?
     var hasReviewLibrarySelection: Bool { reviewLibraryIDs != nil && reviewLibraryItemID == visualItemID }
     @Published var reviewLibraryIDs: Set<String>? = nil
@@ -12690,7 +12693,8 @@ enum EditorOpenIntent { case warm, open }
                 sourceStart: scene.sourceStart, length: scene.length, floor: scene.cardFloor ?? 0, floorIsCard: scene.cardFloor != nil,
                 ceiling: min(scene.cardCeiling ?? videoEnd, videoEnd), ceilingIsCard: (scene.cardCeiling ?? .infinity) < videoEnd)
             start = trimmed.start; end = trimmed.end; sceneTrim = trimmed
-            if splitTrimHint != trimmed.hint { splitTrimHint = trimmed.hint }
+            let hint = trimmed.hint(clip: isClipCard(active.selection.id))
+            if splitTrimHint != hint { splitTrimHint = hint }
         }
         // KRI-1162: a background window snaps to its neighbours' edges and the video ends, never overlaps a
         // neighbour and never shrinks below half a second.
