@@ -96,6 +96,7 @@ celery_app = Celery(
         "app.tasks.poster_repair",
         "app.tasks.scene_render",
         "app.tasks.fal_video_jobs",
+        "app.tasks.client_stage_events",
     ],
 )
 
@@ -165,6 +166,8 @@ MAINTENANCE_TASK_NAMES: tuple[str, ...] = (
     # machine, the message returns to the queue, and the lifecycle backstop
     # starts it again. The task is one row lock + one storage delete.
     "tasks.cleanup_unclaimed_omni_asset",
+    # KRI-1810: one batched DELETE of phone stage events received over 30 days ago.
+    "tasks.prune_client_stage_events",
 )
 
 celery_app.conf.update(
@@ -375,6 +378,10 @@ celery_app.conf.update(
         "cleanup-tiktok-snapshots-daily": {
             "task": "app.tasks.tiktok.cleanup_tiktok_publications",
             "schedule": crontab(hour=4, minute=30),
+        },
+        "prune-client-stage-events-daily": {
+            "task": "tasks.prune_client_stage_events",
+            "schedule": crontab(hour=4, minute=40),
         },
         "claim-creator-memory-outbox-every-minute": {
             "task": "app.tasks.creator_memory.claim_outbox",
