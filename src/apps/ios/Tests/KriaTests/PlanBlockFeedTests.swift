@@ -397,4 +397,46 @@ final class PlanBlockFeedTests: XCTestCase {
     func testEmptyFeedStaysEmptyWhenPaced() {
         XCTAssertTrue(PlanBlockFeedState.empty.paced(by: .preparing).isEmpty)
     }
+
+    // MARK: KRI-1849 — the rendering stage never shows the replaced job's phone render
+    //
+    // Ways this goes wrong (written before the fix):
+    // 1. After Create for a remake the chat reads the previous job's device state ("Syncing…") until the thread's
+    //    job moves to the new one, because the device render key has no attempt in it (project, job, variant).
+    // 2. The new job's id is not known yet at Create, so a check against the new job cannot tell the old one apart.
+    // 3. The rule hides the panel of the job actually being made, or of the same job's own retry.
+    // 4. A Create that failed leaves the old job's panel hidden for good (the chat forgets the replaced job then).
+
+    private func reRenderFeed(job: String, previousJob: String) -> PlanBlockFeedState {
+        PlanBlockFeedState.reduce(events: [ThreadEvent(
+            id: "e1-\(job)", sequence: 1, revision: 2, role: "system", eventType: "plan_block", content: nil,
+            payload: ["turn_id": .string("turn-2"), "job_id": .string(job), "previous_job_id": .string(previousJob),
+                      "blocks": .array(allWaiting)],
+            createdAt: Date(timeIntervalSince1970: 0)
+        )])
+    }
+
+    func testTheJobARemakeReplacedIsNotTheRenderBeingMade() {
+        let project = UUID(), old = UUID(), new = UUID()
+        let oldKey = DeviceRenderKey(projectID: project, jobID: old, variantID: "variant-1")
+        let newKey = DeviceRenderKey(projectID: project, jobID: new, variantID: "variant-1")
+
+        XCTAssertNil(RenderingDeviceRender.key(oldKey, feed: .empty, replacedJobID: old),
+                     "2: Create was tapped on the old job and the new job is not known yet")
+        let feed = reRenderFeed(job: new.uuidString.lowercased(), previousJob: old.uuidString.lowercased())
+        XCTAssertNil(RenderingDeviceRender.key(oldKey, feed: feed, replacedJobID: nil),
+                     "1: the new job's plan names the old job as the one it replaces")
+        XCTAssertEqual(RenderingDeviceRender.key(newKey, feed: feed, replacedJobID: old), newKey,
+                       "3: the job being made keeps its panel")
+    }
+
+    func testARenderNothingReplacedKeepsItsPanel() {
+        let project = UUID(), job = UUID()
+        let key = DeviceRenderKey(projectID: project, jobID: job, variantID: "variant-1")
+        XCTAssertEqual(RenderingDeviceRender.key(key, feed: .empty, replacedJobID: nil), key, "4: no replaced job, the panel shows")
+        XCTAssertEqual(RenderingDeviceRender.key(key, feed: .empty, replacedJobID: UUID()), key, "another job was replaced")
+        let ownFeed = PlanBlockFeedState.reduce(events: [event(1, job: job.uuidString, allWaiting)])
+        XCTAssertEqual(RenderingDeviceRender.key(key, feed: ownFeed, replacedJobID: nil), key, "its own feed")
+        XCTAssertNil(RenderingDeviceRender.key(nil, feed: ownFeed, replacedJobID: nil))
+    }
 }
