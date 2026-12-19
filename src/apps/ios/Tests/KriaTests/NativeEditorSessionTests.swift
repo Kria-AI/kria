@@ -2449,6 +2449,7 @@ final class NativeEditorSessionTests: XCTestCase {
     /// plays the new scene from her Visuals, never the file it resolved for that card before, and the editor's Undo of
     /// the staged change plays the earlier scene again.
     func testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne() async throws {
+        let record = try previewDiagnosticsFolder()
         let newScene = "users/u/plan/item/scenes/new.mp4"
         let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, card: true, cardPath: "users/u/plan/item/scenes/old.png",
                                                                  visualScenes: [newScene])
@@ -2463,7 +2464,8 @@ final class NativeEditorSessionTests: XCTestCase {
         let changed = await waitUntil(timeout: .seconds(20)) {
             Self.overlaySource(session, "card") == "scene-0" && session.sourcePreviewState == .ready
         }
-        XCTAssertTrue(changed, "the card plays the new scene: \(String(describing: Self.overlaySource(session, "card"))), \(session.sourcePreviewState)")
+        XCTAssertTrue(changed, "the card plays the new scene: \(String(describing: Self.overlaySource(session, "card"))), "
+                      + "\(session.sourcePreviewState); \(previewRecord(record))")
         XCTAssertEqual(session.previewSkippedMediaCount, 0)
         let videoCard = session.displayedSourcePreviewRecipe?.tracks.first { $0.kind == .overlay }?.clips.first
         XCTAssertEqual(videoCard?.overlayPreserveAlpha, false, "a video card stays opaque")
@@ -2472,7 +2474,35 @@ final class NativeEditorSessionTests: XCTestCase {
         let earlier = await waitUntil(timeout: .seconds(20)) {
             Self.overlaySource(session, "card") == "card-media" && session.sourcePreviewState == .ready
         }
-        XCTAssertTrue(earlier, "Undo plays the earlier scene: \(String(describing: Self.overlaySource(session, "card")))")
+        XCTAssertTrue(earlier, "Undo plays the earlier scene: \(String(describing: Self.overlaySource(session, "card"))), "
+                      + "\(session.sourcePreviewState); \(previewRecord(record))")
+    }
+
+    /// KRI-1861: points the preview's diagnostics file (`NativePreviewDiagnostics`) at a folder of this test's own.
+    private func previewDiagnosticsFolder() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("kri1861-preview-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        NativePreviewDiagnostics.directoryOverride = directory
+        addTeardownBlock {
+            NativePreviewDiagnostics.directoryOverride = nil
+            try? FileManager.default.removeItem(at: directory)
+        }
+        return directory
+    }
+
+    /// What the preview recorded in `folder` (`previewDiagnosticsFolder`), for a failure message: attached in full (an
+    /// attachment is kept only when the test fails) and its last events summed up. A scene still being converted reads
+    /// `source-prepare:conversion-start` with no `conversion-complete` after it; a stuck build shows neither.
+    private func previewRecord(_ folder: URL) -> String {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("native-preview-diagnostics.json")) else {
+            return "the preview recorded nothing"
+        }
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+        attachment.name = "native-preview-diagnostics"
+        add(attachment)
+        let events = (try? JSONDecoder().decode([[String: String]].self, from: data)) ?? []
+        return "preview record (last \(min(events.count, 24)) of \(events.count)): "
+            + events.suffix(24).map { [$0["stage"], $0["step"]].compactMap { $0 }.joined(separator: ":") }.joined(separator: ", ")
     }
 
     /// KRI-1723: a scene the server placed as a new card is in no saved source pool yet; it plays from her Visuals instead
@@ -3081,7 +3111,15 @@ final class NativeEditorSessionTests: XCTestCase {
             let remote = try XCTUnwrap(URL(string: "https://storage.example/\(id).mp4"))
             let cache = NativePreviewAssetCache(project: project, jobID: jobID)
             let download = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
-            try FileManager.default.copyItem(at: XCTUnwrap(Bundle.main.url(forResource: "istanbul", withExtension: "mp4")), to: download)
+            let fixture = try XCTUnwrap(Bundle.main.url(forResource: "istanbul", withExtension: "mp4"))
+            // KRI-1861: every run pays what the first open of this scene pays. The editable copy an earlier test converted
+            // into the shared preview cache is removed, so repeated runs measure the cold path the CI failures took.
+            let decoded = cache.project.root.appendingPathComponent("decoded-sources")
+            let hash = try SHA256Fingerprinter().fingerprint(file: fixture).hex
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: decoded.path)) ?? [] where name.contains(hash) {
+                try? FileManager.default.removeItem(at: decoded.appendingPathComponent(name))
+            }
+            try FileManager.default.copyItem(at: fixture, to: download)
             var video = try await NativeDownloadedMedia.importAsset(from: download, sourceURL: remote,
                 response: URLResponse(url: remote, mimeType: "video/mp4", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
             video.naturalSize = MediaSize(width: 1280, height: 720)
