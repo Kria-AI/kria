@@ -69,7 +69,8 @@ class TextDrop:
     # The creator-visible words the drop concerns (quoted in the note), when there are some.
     # For `incomplete` it is her unmet ask in her words, as the composer restated it.
     text: str | None = None
-    # The dropped editor op's name, for the admin trace only.
+    # The dropped editor op's name: the admin trace, and whether the note may say the words are
+    # missing (`add_text`) or still on screen with a change left out (any other op, KRI-1847).
     op: str | None = None
     # Whether the item may be one the creator asked for. For `unasked_text`: one of her live
     # text asks could own the line. A title ask ("and the English translation at the bottom")
@@ -163,6 +164,21 @@ class TextDrop:
                 tr="{text} metnini yazdığın gibi bıraktım, ona yapamadığım değişikliği eklemedim",
                 text=quoted,
             )
+        if self.op == "add_text":
+            return say(
+                en="Left out {text} because I couldn't make it fit",
+                tr="{text} metnini sığdıramadığım için eklemedim",
+                text=quoted,
+            )
+        if self.op:
+            # Prod 205cf2de: a patch to "Moray" was dropped and the review read as if Moray
+            # were missing, while it was on screen. The words stay; one change to them did not.
+            return say(
+                en="{text} is in your video, but I couldn't make one change to it fit",
+                tr="{text} videoda duruyor ama ona yapılacak bir değişikliği sığdıramadım",
+                text=quoted,
+            )
+        # A drop recorded before the op was kept: which one it was is not known.
         return say(
             en="Left out one text change for {text} because I couldn't make it fit",
             tr="{text} için sığdıramadığım bir yazı değişikliğini eklemedim",
@@ -187,10 +203,12 @@ class TextDrop:
             "action": self.action,
             "asked": self.asked,
             **({"text": self.text[:160]} if self.text else {}),
+            **({"op": self.op} if self.op else {}),
         }
 
 
-# Drops whose note is "Left out one text change for ... because I couldn't make it fit". Past
+# Drops whose note is "Left out ... because I couldn't make it fit" (or its "is in your video"
+# form for a change to words that stay). Past
 # `_FIT_LINES` of them (a composer that mistimed every label), they share one counted line.
 _FIT_REASONS = frozenset({"replay_failed", "layer_shape"})
 _FIT_LINES = 3
@@ -250,6 +268,7 @@ def finished_render_notes(
                 reason=row["reason"],
                 action="shrunk" if row.get("action") == "shrunk" else "dropped",
                 text=row.get("text") if isinstance(row.get("text"), str) else None,
+                op=row.get("op") if isinstance(row.get("op"), str) else None,
                 asked=row.get("asked") is not False,
             )
         )

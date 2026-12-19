@@ -4605,6 +4605,16 @@
    "app/tasks/kria_runtime.py",
    "I didn't make a new draft. The last one is no longer waiting for your approval.",
    "Yeni bir taslak yapmadım. Son taslak artık onayını beklemiyor."
+  ],
+  [
+   "app/services/creation_text_degrade.py",
+   "Left out {text} because I couldn't make it fit",
+   "{text} metnini sığdıramadığım için eklemedim"
+  ],
+  [
+   "app/services/creation_text_degrade.py",
+   "{text} is in your video, but I couldn't make one change to it fit",
+   "{text} videoda duruyor ama ona yapılacak bir değişikliği sığdıramadım"
   ]
  ],
  "retired": [

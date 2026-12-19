@@ -2514,6 +2514,13 @@ def designed_operations(
             )
         if caption.heading:
             _check_designed_copy(f"The heading “{caption.heading}”", caption.heading, rows)
+            window = _quoted_clips(
+                snapshot,
+                window,
+                caption.visual_quote,
+                characters=len(caption.heading) + len(caption.text),
+                edge_tolerance_s=edge_tolerance_s,
+            )
             if len(caption.heading) + len(caption.text) > window["max_characters"]:
                 raise ResearchUnavailable(
                     f"The heading “{caption.heading}” and its detail are read together: at "
@@ -2533,6 +2540,52 @@ def designed_operations(
             f"changes, at most {MAX_EDITOR_OPS})"
         )
     return ops, missing
+
+
+def _quoted_clips(
+    snapshot: dict, window: dict, quote: str, *, characters: int, edge_tolerance_s: float
+) -> dict:
+    """``window`` narrowed to the clips that show ``quote``, when that span still reads.
+
+    A short clip is joined to its neighbour so it can carry text (`_design_windows`), but a place
+    label then ran over clips that are not that place (KRI-1847, prod 205cf2de: "Ollantaytambo"
+    over a mountain road, the stone stairs and a square; the writer quoted the stairs). The span
+    runs from the first quoting clip to the last, so no quoting clip is left out. The window is
+    kept whole when every clip quotes, when the span is shorter than a readable window or too
+    short for the words, or when other text in the window does not sit inside the span (the
+    whole window would replace it; the span would leave it half covered).
+    """
+    seen = window.get("seen") or []
+    hits = [i for i, row in enumerate(seen) if quote in str(row.get("text", ""))]
+    media = window.get("media_ids") or []
+    if not hits or len(seen) != len(media) or (hits[0] == 0 and hits[-1] == len(media) - 1):
+        return window
+    slots = [slot for slot in _snapshot_slots(snapshot) if not slot.get("removed")]
+    pictured = _pictured(slots, float(window["start_s"]), float(window["end_s"]))
+    if [row["media_id"] for row in pictured] != media:
+        return window
+    first, last = pictured[hits[0]], pictured[hits[-1]]
+    start = round(max(float(window["start_s"]), _window(first)[0]), 3)
+    end = round(min(float(window["end_s"]), _window(last)[1]), 3)
+    if end - start < _MIN_WINDOW_S or characters > math.floor((end - start) * 15):
+        return window
+    for bar in snapshot.get("text_bars") or []:
+        if bar.get("removed"):
+            continue
+        a, b = float(bar.get("start_s", 0)), float(bar.get("end_s", 0))
+        if a < window["end_s"] and b > window["start_s"]:
+            if a < start - edge_tolerance_s or b > end + edge_tolerance_s:
+                return window
+    span = slice(hits[0], hits[-1] + 1)
+    return {
+        **window,
+        "start_s": start,
+        "end_s": end,
+        "max_characters": math.floor((end - start) * 15),
+        "media_ids": media[span],
+        "seen": seen[span],
+        "visible_text": (window.get("visible_text") or [])[span],
+    }
 
 
 def research_operations(
