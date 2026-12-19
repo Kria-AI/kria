@@ -892,6 +892,8 @@ private struct CreationWorkspaceView: View {
 
     /// The edit whose generated clips this chat shows; nil when the account or this build has none.
     private var cutawayItemID: String? { capabilities?.cutawaysEnabled == true ? fullThread?.activePlanItemID : nil }
+    /// A new video moves clips too, so the list is read again after one.
+    private var clipsToRead: [String?] { [cutawayItemID, newestVideoEventID] }
 
     private var sceneSetEntries: [SceneSetEntry] {
         timeline.compactMap { entry in if case .sceneSet(let set) = entry.content { set } else { nil } }
@@ -2620,6 +2622,7 @@ private struct CreationWorkspaceView: View {
                 )
             case .genericChat:
                 genericChatWorkspace
+                    .task(id: clipsToRead) { await loadCutaways() }
             }
         }
         .background(WorkspaceSurface())
@@ -2783,8 +2786,6 @@ private struct CreationWorkspaceView: View {
         .onAppear { configureSceneSets() }
         .onChange(of: sceneSetEntries) { _, entries in sceneSets.reconcile(entries.map(\.set)) }
         .onChange(of: newestVideoEventID) { _, _ in sceneSets.videoMade() }
-        .task(id: cutawayItemID) { await loadCutaways() }
-        .onChange(of: newestVideoEventID) { _, _ in Task { await loadCutaways() } }
         .fullScreenCover(item: $rerecordCamera, onDismiss: rerecordCameraClosed) { target in
             attachmentSheet(rerecordTarget: target)
         }
