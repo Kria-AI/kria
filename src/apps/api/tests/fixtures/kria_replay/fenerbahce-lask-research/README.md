@@ -29,8 +29,10 @@ provider error text is cut to 60 characters.
 
 ## What it shows
 
-| Turn | What happened in prod | Replayed on main |
-| --- | --- | --- |
-| 93e2b741 | 3 epochs over 483 s. The inline correction died at the turn deadline. The background task was killed by Celery's soft limit. The second task's writer answer was malformed (`visual_quote: "TO"`, under the 4-character minimum). The reply said "no usable cited facts". | 480 s, same reply |
-| 967f7eae | The reviewer rejected a recap for a qualifier. The correction wrote "Guendouzi put us 1-0 up.", and the number check failed the final round. The draft was held. | same reply |
-| 8d0ef40e | Steered away at 05:35:46. Its correction writer got 504s at 05:36:46, research was enqueued for the cancelled turn, and that task approved copy at 05:37:57. | same orphan approval |
+| Turn | What happened in prod | Replayed on main | Replayed after the fix |
+| --- | --- | --- | --- |
+| 93e2b741 | 3 epochs over 483 s. The inline correction died at the turn deadline. The background task was killed by Celery's soft limit. The second task's writer answer was malformed (`visual_quote: "TO"`, under the 4-character minimum). The reply said "no usable cited facts". | 480 s, same reply | 118 s, one run: no time is left for a correction, so the reviewer's rejection is the reason, and the draft goes ahead without the sourced text |
+| 93e2b741 (writer) | The malformed writer answer on its own | "no usable cited facts" | "Sources were found, but the text written from them came back malformed." |
+| 967f7eae | The reviewer rejected a recap for a qualifier. The correction wrote "Guendouzi put us 1-0 up.", and the number check failed the final round. The draft was held. | same reply | "A written line gave a number its sources don't state." and an approvable draft |
+| 8d0ef40e | Steered away at 05:35:46. Its correction writer got 504s at 05:36:46, research was enqueued for the cancelled turn, and that task approved copy at 05:37:57. | same orphan approval | no background research starts |
+| (stall) | A search that never answers, on every attempt | 4 runs, 713 s, then "taking longer" | 2 runs, 1 background task, 371 s (281 s when planning leaves no time to research inline), then an approvable draft that says the check took too long |

@@ -4395,6 +4395,71 @@
    "app/kria/brief_checks.py",
    "I still can't do this, as I said earlier",
    "Bunu hâlâ yapamıyorum, daha önce söylediğim gibi"
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The source search found no cited facts for this topic.",
+   "Kaynak araması bu konu için kaynaklı bir bilgi bulamadı."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The source search didn't return an answer I could use.",
+   "Kaynak araması kullanabileceğim bir yanıt döndürmedi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "Sources were found, but the text written from them came back malformed.",
+   "Kaynaklar bulundu ama onlardan yazılan metin hatalı geldi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The source check found a line its cited facts don't fully support.",
+   "Kaynak kontrolü, kaynaklı bilgilerin tam desteklemediği bir satır buldu."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "A written line gave a number its sources don't state.",
+   "Yazılan bir satır, kaynaklarında geçmeyen bir sayı verdi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The written text didn't pass the source checks.",
+   "Yazılan metin kaynak kontrollerini geçemedi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The sources found don't cover what you asked for.",
+   "Bulunan kaynaklar istediğin şeyi kapsamıyor."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "No sourced fact matched what your clips show.",
+   "Hiçbir kaynaklı bilgi kliplerinde görünenle eşleşmedi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The draft changed while its sources were being checked.",
+   "Kaynaklar kontrol edilirken taslak değişti."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "Checking the sources took longer than I can wait.",
+   "Kaynakları kontrol etmek bekleyebileceğimden uzun sürdü."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The AI service failed while the sources were being checked.",
+   "Kaynaklar kontrol edilirken yapay zekâ hizmeti hata verdi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "You chose the version without the sourced facts.",
+   "Kaynaklı bilgiler olmadan sürümü seçtin."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I didn't make a new draft. The last one is no longer waiting for your approval.",
+   "Yeni bir taslak yapmadım. Son taslak artık onayını beklemiyor."
   ]
  ],
  "retired": [

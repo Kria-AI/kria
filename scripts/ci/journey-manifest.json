@@ -4861,6 +4861,7 @@
         "scripts/kria/score_fenerbahce_lask_undated.py",
         "scripts/kria/score_fenerbahce_lask_research.py",
         "src/apps/api/app/kria/research_preview.py",
+        "src/apps/api/app/kria/research_failure.py",
         "src/apps/api/app/services/researched_text.py",
         "src/apps/api/app/kria/story_context_ask.py",
         "src/apps/api/app/services/story_parts.py",
