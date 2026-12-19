@@ -160,16 +160,26 @@ def guard_caption_move(state: Any, *, asked: float) -> float:
         **current_appearance(state.variant),
         **(working if isinstance(working, dict) else {}),
     }
-    current = state.caption_patch.get(
-        "y_frac", effective.get("position_y_frac", look.position_y_frac)
-    )
     return _guard_face(
         state,
-        current=float(current),
+        current=_first_number(
+            state.caption_patch.get("y_frac"),
+            effective.get("position_y_frac"),
+            look.position_y_frac,
+        ),
         asked=asked,
-        x=float(effective.get("position_x_frac", look.position_x_frac)),
-        size_px=float(state.caption_patch.get("size_px", look.text_size_px)),
+        x=_first_number(effective.get("position_x_frac"), look.position_x_frac),
+        size_px=_first_number(state.caption_patch.get("size_px"), look.text_size_px),
     )
+
+
+def _first_number(*values: object) -> float:
+    """The first value that is a number: a stored key with no value (None) falls through to
+    the next, ending at the look's own value."""
+    for value in values:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+    raise ValueError("no caption number to read")
 
 
 def addressable_cue_ids(variant: dict[str, Any]) -> list[str]:
@@ -274,15 +284,26 @@ def _op_patch_caption_line(state: Any, op: dict[str, Any]) -> None:
 
         look = caption_look_from_variant(state.variant)
         own = {} if op.get("all") else overrides.get(str(op.get("cue_id")), {})
-        shared_size = state.caption_patch.get("size_px", look.text_size_px)
-        shared_x = effective.get("position_x_frac", look.position_x_frac)
-        shared_y = effective.get("position_y_frac", look.position_y_frac)
         values["position_y_frac"] = _guard_face(
             state,
-            current=float(own.get("position_y_frac", shared_y)),
+            current=_first_number(
+                own.get("position_y_frac"),
+                effective.get("position_y_frac"),
+                look.position_y_frac,
+            ),
             asked=float(values["position_y_frac"]),
-            x=float(values.get("position_x_frac", own.get("position_x_frac", shared_x))),
-            size_px=float(values.get("size_px", own.get("size_px", shared_size))),
+            x=_first_number(
+                values.get("position_x_frac"),
+                own.get("position_x_frac"),
+                effective.get("position_x_frac"),
+                look.position_x_frac,
+            ),
+            size_px=_first_number(
+                values.get("size_px"),
+                own.get("size_px"),
+                state.caption_patch.get("size_px"),
+                look.text_size_px,
+            ),
         )
     changed = False
     if op.get("all"):

@@ -18,6 +18,8 @@ G5  A spot the creator named ("put the captions in the middle") is overridden (K
 G6  A video made before faces were kept (no stored faces) refuses or changes a move.
 G7  A move that stays clear of the face (or goes away from it) is changed or annotated.
 G8  The kept face list grows with every sample instead of staying a few hundred bytes.
+G9  (review) A stored style key with no value (None) crashes the turn instead of being read as
+    the look's own value.
 """
 
 from __future__ import annotations
@@ -135,6 +137,29 @@ def test_a_move_clear_of_the_face_is_untouched(monkeypatch, target):
 
     assert _moved_y(compiled) == pytest.approx(target)
     assert not compiled.notices
+
+
+@pytest.mark.parametrize(
+    "move",
+    [
+        _INCIDENT_MOVE,
+        [{"op": "set_caption_meta", "patch": {"y_frac": 0.62}}],
+    ],
+)
+def test_a_style_with_empty_values_is_still_guarded(monkeypatch, move):
+    """G9: a stored style that holds a key with no value (None) reads the look's value; the
+    move is guarded, never a crash of the turn."""
+    job = _job(monkeypatch)
+    variant = _variant(job)
+    variant["caption_editor_style"] = {
+        **variant["caption_editor_style"],
+        "position_x_frac": None,
+        "size_px": None,
+    }
+
+    compiled = compile_editor_ops(job, variant, move)
+
+    assert compiled.notices
 
 
 def test_generation_keeps_the_faces_it_sampled_small():
