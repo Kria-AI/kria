@@ -1,0 +1,751 @@
+#!/usr/bin/env python3
+"""Scorecard for prod thread b165db1a (2026-12-19): on-screen text that does not match the footage.
+
+The same away-match trip as b44103a6 (Salzburg Christmas market, Linz streets, the stadium), plus
+an airport photo and five undated stadium photos. Her first message told the story: "Last week I
+went to fenerbahce away against lask in champions league. Add details from the match and create a
+vlog. Fast switch between images I first landed in Salzburg and took some of these pictures before
+going to Linz for the game". The draft she saw opened on "Champions League in Linz" over Salzburg,
+said nothing about Salzburg ("Not covered: Include details about landing and taking pictures in
+Salzburg"), and proved two goal lines with a misread sign ("işlrımıelırvıeş", "LANDFRASSLER").
+
+Why: her message wrote a clip-order ledger entry ("first|salzburg pictures"), so the worker's plan
+carried an order, ``story_default_for`` was False and ``plan.story_parts`` empty. Research never
+saw the parts (#2774 and #2775 never engaged), and the visual-quote check accepted any substring
+of what the camera read.
+
+This replays the REAL boundaries offline, no model call: the worker's montage plan over the
+recorded ledger order, ``research_preview.prepare`` (search answered with the 8 recorded facts,
+the writer a stub, the reviewer approving), and the recorded writer answer through
+``designed_operations`` on the recorded writer slots (prod's exact windows).
+
+    cd src/apps/api && .venv/bin/python ../../../scripts/kria/score_fenerbahce_lask_words.py
+    make kria-replay FIXTURE=fenerbahce-lask-words
+
+The answer key (``SALZBURG`` ... ``FLAG``) is written by hand from the fixture: where each item was
+filmed and what it shows. Never the planner's output.
+
+Failure modes, written before the fix (each names the checks that cover it):
+
+F1  Her own order hides the parts: a carried ledger order leaves research without parts, so facts
+    and the hook land over Salzburg (main_hides_the_parts, parts_reach_the_text).
+F2  Loose footage: undated photos in no part go bare even when they show the match, or match text
+    lands on the airport (match_facts_stay_on_match_footage, unnamed_footage_stays_bare).
+F3  A clause on the wrong part: Linz words over Salzburg, Salzburg words over Linz
+    (salzburg_shows_her_words, linz_city_shows_her_words).
+F4  An instruction shown as her story ("Add details from the match", "Fast switch between images",
+    "Put the Salzburg pictures first") (instructions_and_results_never_shown).
+F5  A tap's echo or an AI paraphrase shown as her words ("Centred display serif", "I tapped the
+    clips you asked about.", the brief's "Include details about landing") (only_her_typed_words).
+F6  No place named, or one that matches no part: a part is guessed (only_her_typed_words: no typed
+    words, no rows of hers).
+F7  Two parts in one place (Innere Stadt and Froschberg are both Linz): her Linz words cover the
+    stadium and push the facts off (linz_city_shows_her_words, match_facts_stay_on_match_footage).
+F8  TR/EN: a Turkish message ("Salzburg'a indim") is missed by its suffix, or shown translated
+    (tr_words_follow_the_place).
+F9  A claim in her words ("we won 3-1") lands as text and contradicts the sourced 2-2
+    (instructions_and_results_never_shown).
+F10 Only the stadium named: her words displace the facts there (only_the_stadium_named).
+F11 Words too long for the window: cut mid-sentence (too_long_is_never_cut).
+F12 A hook-only video or one part: rows appear anyway (one_part_changes_nothing).
+F13 Switch off is not main: any byte of the writer input or the rows moves (main_* checks run with
+    CREATOR_WORDS_TEXT_ENABLED=false).
+F14 A misread sign proves a goal line, or a real sign ("DomQuartier Salzburg", "EUROPE" on two
+    banners) is refused (misread_signs_refused, a_repeated_misread_loses_only_its_line).
+F15 Privacy: anything but her typed words in her rows (a geocode, a part theme, a clip description)
+    (only_her_typed_words).
+F16 Approval breaks: her rows become selectable facts, vanish on a kept selection, or the render
+    refuses to replay a row with no source (approval_keeps_her_words).
+F17 Her words replace text or cover speech (with_creator_words never removes: covered by the
+    placement rule; approval_keeps_her_words replays through the same rule).
+
+Checks (VERIFIED / NOT VERIFIED):
+
+1.  main_hides_the_parts (red control): switch off, the ledger base order is the recorded
+    ``before_ids`` (the capture stand-in reproduces prod) and the carried order leaves the plan with
+    no story parts.
+2.  main_writer_input_matches_prod (red control): switch off, the writer is offered prod's 8
+    windows (same items), none tagged with a part, the hook over the 3 Salzburg photos with no part,
+    at most 5 captions.
+3.  main_rows_match_prod (red control): switch off, prod's writer answer on prod's writer slots
+    places exactly the recorded rows, misread signs included.
+4.  parts_reach_the_text: switch on, the footage parts reach research under the carried order and
+    every window offered for facts is over match footage.
+5.  salzburg_shows_her_words: the hook over the 3 Salzburg photos is "I first landed in Salzburg",
+    hers (``origin: creator``).
+6.  linz_city_shows_her_words: "Going to Linz for the game" sits over the two Linz street clips
+    only, hers.
+7.  match_facts_stay_on_match_footage: every sourced row is over the stadium or the fans in the
+    stands, both carry facts.
+8.  hook_is_not_match_text: nothing sourced is over Salzburg, and the writer was asked no hook.
+9.  unnamed_footage_stays_bare: the airport, the stadium fence and the rest of Salzburg carry no
+    row; without her Linz clause the Linz streets carry none either.
+10. approval_keeps_her_words: her rows are no fact to select, ride with a kept selection, go with
+    a waiver, and replay at render on the approved plan.
+11. misread_signs_refused: the rule refuses "işlrımıelırvıeş", "LANDFRASSLER" and "116", keeps
+    "EUROPE", "FENERBAHÇE LONDON", "LANDSTRASSLER" and "DomQuartier Salzburg"; prod's answer on
+    prod's slots is refused naming the flag's misread.
+12. a_repeated_misread_loses_only_its_line: a writer that repeats prod's answer loses the two
+    misread lines and keeps the hook and the other three.
+13. only_her_typed_words: her rows are her typed clauses verbatim (first letter capitalised); none
+    comes from the tap lines or the brief; with no typed words there are none.
+14. instructions_and_results_never_shown: instructions and a result in her words make no row.
+15. tr_words_follow_the_place: a Turkish message maps by place and stays Turkish.
+16. only_the_stadium_named: words about the stadium alone make no row; the facts stay.
+17. too_long_is_never_cut: a clause too long for the hook is not cut; the writer hooks.
+18. one_part_changes_nothing: one part, no parts row, no words of hers.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import importlib.util
+import json
+from pathlib import Path
+from typing import Any
+
+REPO = Path(__file__).resolve().parents[2]
+API = REPO / "src" / "apps" / "api"
+FIXTURE = API / "tests" / "fixtures" / "kria_replay" / "fenerbahce-lask-words" / "fixture.json"
+
+
+def _trip_module() -> Any:
+    path = REPO / "scripts" / "kria" / "score_fenerbahce_lask_trip.py"
+    spec = importlib.util.spec_from_file_location("score_fenerbahce_lask_trip", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The worker plan, the offline guard and the prod flag profile are the trip scorecard's.
+_TRIP = _trip_module()
+OfflineViolation = _TRIP.OfflineViolation
+_bootstrap = _TRIP._bootstrap
+_prod_settings = _TRIP._prod_settings
+
+
+def name(media_id: str) -> str:
+    """A short, stable name: the first uuid block of a photo or a clip's proxy."""
+    text = str(media_id).removeprefix("asset-").removeprefix("visual-")
+    return text.removeprefix("analysis-proxy-")[:8]
+
+
+# Where each item was filmed and what it shows. Hand-written from the fixture.
+SALZBURG = {"cc4fee11", "a3f081f3", "d76f1a73", "e071c4f0", "75c0d852", "30993567", "baabdc96"}
+SALZBURG_OPENING = {"cc4fee11", "a3f081f3", "d76f1a73"}
+LINZ_CITY = {"7E33F5C4", "F0E3BAE1"}  # red smoke and fireworks in the streets before the match
+STADIUM = {"40374e8e", "999AAB05", "6d9827d4", "6019C841"}  # the stands at night
+FANS = {"12a7713d", "7718d4f1", "2102e122", "5289c63b"}  # Fenerbahçe supporters, no capture time
+AIRPORT = {"7b7ac30f"}  # a snowy terminal, no capture time
+FLAG = {"2a49424a"}  # the stadium fence with a Turkish flag, no capture time
+MATCH_ITEMS = STADIUM | FANS
+HER_SALZBURG = "I first landed in Salzburg"
+HER_LINZ = "Going to Linz for the game"
+# The lines the stub writer writes, in window order: prod's own (heading, detail, facts).
+_PROD_LINES = [
+    ("LASK", "Drew 2–2 with Fenerbahçe.", ["fact-0"]),
+    ("Visitors", "Guendouzi scored.", ["fact-0", "fact-2"]),
+    ("LASK", "Adeniran and Lang equalised.", ["fact-0", "fact-3", "fact-6"]),
+    ("100th goal", "For Austrian clubs.", ["fact-4"]),
+    ("Seven points", "LASK kept hopes alive.", ["fact-7"]),
+]
+
+
+def _check(name_: str, why: str | None, detail: dict | None = None) -> dict:
+    return {
+        "name": name_,
+        "verdict": "NOT VERIFIED" if why else "VERIFIED",
+        "why": why,
+        **({"detail": detail} if detail else {}),
+    }
+
+
+def _switches(monkeypatch: Any, *, on: bool) -> None:
+    monkeypatch.setattr("app.config.settings.creator_words_text_enabled", on)
+    monkeypatch.setattr("app.config.settings.story_parts_order_enabled", True)
+    monkeypatch.setattr("app.config.settings.story_parts_text_enabled", True)
+    monkeypatch.setattr("app.config.settings.informative_text_designs_enabled", True)
+    monkeypatch.setattr("app.config.settings.phone_text_styling_enabled", True)
+
+
+def _plan(fixture: dict) -> Any:
+    """The worker's plan of the draft, over the order her message wrote to the ledger."""
+    return _TRIP._plan(fixture, carried=list(fixture["ledger_entry"]["after_ids"]))
+
+
+def _evidence(fixture: dict) -> Any:
+    from app.schemas.research import ResearchEvidence
+
+    return ResearchEvidence.model_validate(
+        {**fixture["recorded"]["evidence"], "search_entry_html": ""}
+    )
+
+
+def _writer(calls: list, fixture: dict):  # noqa: ANN202
+    """A design writer: prod's hook when it is asked one, then prod's lines in order over the
+    windows it is offered (one that does not fit its window is skipped). Each quotes prod's sign
+    where the window shows it, else the window's description, as a writer told it misread a sign
+    would."""
+    from app.services.researched_text import DesignedCopyOutput
+
+    recorded = fixture["recorded"]["written"]
+    quotes = [caption["visual_quote"] for caption in recorded["captions"]]
+
+    def write(_self: Any, copy_input: Any, ctx: Any = None) -> Any:
+        calls.append(copy_input)
+        snapshot = copy_input.snapshot
+        offered = snapshot["research_windows"][: snapshot.get("max_captions") or None]
+        captions = []
+        for window, (heading, text, facts) in zip(offered, _PROD_LINES, strict=False):
+            if len(heading) + len(text) > window["max_characters"]:
+                continue
+            seen = "\n".join(str(row.get("text", "")) for row in window["seen"])
+            sign = next((quote for quote in quotes if quote in seen), None)
+            quote = sign if sign and "misread" not in copy_input.correction else seen[:20]
+            captions.append(
+                {
+                    "window_id": window["id"],
+                    "heading": heading,
+                    "text": text,
+                    "evidence_ids": facts,
+                    "visual_quote": quote,
+                    "scope": "context",
+                }
+            )
+        return DesignedCopyOutput.model_validate(
+            {
+                "hook": recorded["hook"] if snapshot.get("hook_window") else None,
+                "captions": captions,
+                "limitations": "",
+                "unmet_requests": [],
+            }
+        )
+
+    return write
+
+
+def _prepare(
+    monkeypatch: Any,
+    fixture: dict,
+    plan: Any,
+    writer: Any,
+    *,
+    words: tuple[str, ...] | None = None,
+) -> Any:
+    """The pre-approval research (`research_preview.prepare`) with her typed ``words``."""
+    from app.kria import research_preview
+    from app.kria.brief import CreativeBrief
+    from app.services import phone_montage_preflight, researched_text
+
+    evidence = _evidence(fixture)
+    monkeypatch.setattr(phone_montage_preflight, "preflight_montage_plan", lambda **_: (plan, {}))
+    monkeypatch.setattr(
+        researched_text.GroundedResearchAgent, "run", lambda _s, _r, ctx=None: evidence
+    )
+    monkeypatch.setattr(researched_text.ResearchCopyAgent, "run", writer)
+    monkeypatch.setattr(researched_text.ResearchReviewAgent, "run", _TRIP._approve)
+    return research_preview.prepare(
+        research_preview.ResearchInputs(
+            creator_id="creator-1",
+            thread_id="thread-1",
+            item_id="item-1",
+            edit_format="montage",
+            brief=CreativeBrief.model_validate(fixture["brief"]),
+            strategy=fixture["creator_strategy"],
+            media_snapshot={},
+            creator_request=fixture["creator_request"],
+            creator_words=tuple(fixture["typed_messages"] if words is None else words),
+        ),
+        visuals=[],
+    )
+
+
+def _rows(prepared: Any) -> list[dict]:
+    return [
+        {
+            "text": text.text,
+            "origin": text.origin,
+            "level": text.design.level if text.design else "line",
+            "span": [text.start_s, text.end_s],
+            "items": sorted(name(m) for m in text.media_ids),
+        }
+        for text in prepared.texts
+    ]
+
+
+def _hers(rows: list[dict]) -> list[dict]:
+    return [row for row in rows if row["origin"] == "creator"]
+
+
+def _sourced(rows: list[dict]) -> list[dict]:
+    return [row for row in rows if row["origin"] is None]
+
+
+def _offered(copy_input: Any) -> list[dict]:
+    return [
+        {
+            "id": row["id"],
+            "items": [name(m) for m in row["media_ids"]],
+            **({"part": row["part"]["part_id"]} if row.get("part") else {}),
+        }
+        for row in copy_input.snapshot["research_windows"]
+    ]
+
+
+def _recorded_snapshot(fixture: dict) -> dict:
+    """What prod's writer read: its slots, windows and opening (no text bars, 24 s)."""
+    slots = [
+        {**slot, "duration_s": round(slot["output_end_s"] - slot["output_start_s"], 3)}
+        for slot in fixture["recorded"]["writer_snapshot"]["slots"]
+    ]
+    return {"slots": slots, "text_bars": [], "total_duration_s": 24.0}
+
+
+def _run_prod_answer(monkeypatch: Any, fixture: dict, *, on: bool) -> tuple[list | None, str]:
+    from app.config import settings
+    from app.services.researched_text import (
+        DesignedCopyOutput,
+        ResearchUnavailable,
+        designed_operations,
+    )
+
+    was = settings.creator_words_text_enabled
+    monkeypatch.setattr(settings, "creator_words_text_enabled", on)
+    written = DesignedCopyOutput.model_validate(fixture["recorded"]["written"])
+    try:
+        ops, _bare = designed_operations(
+            written,
+            _evidence(fixture),
+            _recorded_snapshot(fixture),
+            fixture["creator_request"],
+            fixture["recorded"]["text_design"],
+        )
+    except ResearchUnavailable as exc:
+        return None, str(exc)
+    finally:
+        monkeypatch.setattr(settings, "creator_words_text_enabled", was)
+    return [[op["text"], op["start_s"], op["end_s"]] for op in ops if op["op"] == "add_text"], ""
+
+
+def _prod_rows(fixture: dict) -> list[list]:
+    rows = []
+    for row in fixture["recorded"]["preview"]["explanations"]:
+        for line in row["text"].split("\n"):
+            rows.append([line, row["start_s"], row["end_s"]])
+    return rows
+
+
+def run() -> dict:
+    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    checks: list[dict] = []
+    with _prod_settings() as monkeypatch:
+        _switches(monkeypatch, on=False)
+        checks.extend(_red_controls(monkeypatch, fixture))
+        _switches(monkeypatch, on=True)
+        checks.extend(_fixed_checks(monkeypatch, fixture))
+        checks.extend(_quote_checks(monkeypatch, fixture))
+        checks.extend(_variant_checks(monkeypatch, fixture))
+    summary = {
+        verdict: sum(c["verdict"] == verdict for c in checks)
+        for verdict in ("VERIFIED", "NOT VERIFIED")
+    }
+    return {"fixture": "fenerbahce-lask-words", "checks": checks, "summary": summary}
+
+
+def _red_controls(monkeypatch: Any, fixture: dict) -> list[dict]:
+    """Checks 1 to 3: with the switch off the replay is the draft prod showed her."""
+    from app.kria.brief import CreativeBrief
+    from app.services.story_parts import ledger_base
+
+    checks = []
+    strategy = fixture["creator_strategy"]
+    base = ledger_base(
+        fixture["clip_assignments"],
+        fixture["visuals"],
+        facts_on=True,
+        enabled=True,
+        strategy=strategy,
+        brief=CreativeBrief.model_validate(fixture["brief"]),
+    )
+    plan = _plan(fixture)
+    why = None
+    if list(base.ids) != fixture["ledger_entry"]["before_ids"]:
+        why = "the stand-in captures do not reproduce the recorded base order"
+    elif plan.story_parts or plan.footage_parts:
+        why = "the plan carries parts under her order"
+    checks.append(
+        _check(
+            "main_hides_the_parts",
+            why,
+            {"parts": [p.label for p in base.parts], "basis": plan.ordering_basis},
+        )
+    )
+
+    calls: list = []
+    prepared = _prepare(monkeypatch, fixture, plan, _writer(calls, fixture))
+    recorded = fixture["recorded"]["writer_snapshot"]
+    why = None
+    if not calls:
+        why = f"research {prepared.status}: {prepared.reason}"
+    else:
+        snapshot = calls[0].snapshot
+        offered = _offered(calls[0])
+        hook = snapshot.get("hook_window") or {}
+        if [row["items"] for row in offered] != [
+            [name(m) for m in row["media_ids"]] for row in recorded["research_windows"]
+        ]:
+            why = "the windows differ from prod's"
+        elif any("part" in row for row in offered) or "part" in hook:
+            why = "a window or the hook carries a part"
+        elif hook.get("media_ids") != recorded["hook_window"]["media_ids"]:
+            why = "the hook is over other footage than prod's"
+        elif snapshot.get("max_captions") != recorded["max_captions"]:
+            why = f"max_captions {snapshot.get('max_captions')} != {recorded['max_captions']}"
+        elif _hers(_rows(prepared)):
+            why = "the switch off writes her words"
+    checks.append(
+        _check(
+            "main_writer_input_matches_prod",
+            why,
+            {"windows": [row["items"] for row in _offered(calls[0])] if calls else None},
+        )
+    )
+
+    rows, refused = _run_prod_answer(monkeypatch, fixture, on=False)
+    checks.append(
+        _check(
+            "main_rows_match_prod",
+            f"refused: {refused}"
+            if rows is None
+            else None
+            if rows == _prod_rows(fixture)
+            else "the rows differ from the recorded preview",
+            {"rows": rows},
+        )
+    )
+    return checks
+
+
+def _fixed_checks(monkeypatch: Any, fixture: dict) -> list[dict]:
+    """Checks 4 to 10: the footage parts, her words and the facts over the right footage."""
+    checks = []
+    plan = _plan(fixture)
+    calls: list = []
+    prepared = _prepare(monkeypatch, fixture, plan, _writer(calls, fixture))
+    rows = _rows(prepared)
+    detail = {"rows": rows}
+    offered = _offered(calls[0]) if calls else []
+
+    why = None
+    if prepared.status != "ready":
+        why = f"research {prepared.status}: {prepared.reason}"
+    elif len(plan.footage_parts) != 3:
+        why = f"{len(plan.footage_parts)} footage parts, not Salzburg, Linz and the stadium"
+    elif not all(row.get("part") for row in offered):
+        why = "a window is not tagged with its part"
+    elif any(set(row["items"]) - MATCH_ITEMS for row in offered):
+        why = "a window offered for facts is over footage the match is not in"
+    checks.append(_check("parts_reach_the_text", why, {"offered": offered}))
+
+    over_opening = [row for row in rows if set(row["items"]) & SALZBURG_OPENING]
+    why = None
+    if [(r["text"], r["origin"], r["level"]) for r in over_opening] != [
+        (HER_SALZBURG, "creator", "hook")
+    ]:
+        why = "the opening over Salzburg is not her words as the hook"
+    elif set(over_opening[0]["items"]) != SALZBURG_OPENING:
+        why = "her Salzburg words sit over other footage"
+    checks.append(_check("salzburg_shows_her_words", why, detail))
+
+    over_city = [row for row in rows if set(row["items"]) & LINZ_CITY]
+    why = None
+    if [(r["text"], r["origin"]) for r in over_city] != [(HER_LINZ, "creator")]:
+        why = "the Linz streets do not carry her Linz words alone"
+    elif set(over_city[0]["items"]) != LINZ_CITY:
+        why = "her Linz words reach past the Linz streets"
+    checks.append(_check("linz_city_shows_her_words", why, {"over_city": over_city}))
+
+    sourced = _sourced(rows)
+    covered = {item for row in sourced for item in row["items"]}
+    why = None
+    if not sourced:
+        why = "no sourced row"
+    elif covered - MATCH_ITEMS:
+        why = f"sourced rows over {sorted(covered - MATCH_ITEMS)}"
+    elif not (covered & STADIUM and covered & FANS):
+        why = "the stadium or the fans in the stands carry no fact"
+    checks.append(_check("match_facts_stay_on_match_footage", why, {"sourced": sourced}))
+
+    why = None
+    if any(set(row["items"]) & SALZBURG for row in sourced):
+        why = "a sourced row is over Salzburg"
+    elif not calls or calls[0].snapshot.get("hook_window") is not None:
+        why = "the writer was asked for a hook over Salzburg"
+    checks.append(_check("hook_is_not_match_text", why))
+
+    bare = SALZBURG - SALZBURG_OPENING | AIRPORT | FLAG
+    why = None
+    if any(set(row["items"]) & bare for row in rows):
+        why = "a row sits over the airport, the fence or Salzburg after the hook"
+    else:
+        without_linz = (fixture["typed_messages"][0].split(" before going to Linz")[0],)
+        variant = _rows(
+            _prepare(monkeypatch, fixture, plan, _writer([], fixture), words=without_linz)
+        )
+        if any(set(row["items"]) & LINZ_CITY for row in variant):
+            why = "without her Linz clause the Linz streets still carry a row"
+    checks.append(_check("unnamed_footage_stays_bare", why))
+
+    checks.append(_approval_check(monkeypatch, fixture, plan, prepared))
+    return checks
+
+
+def _quote_checks(monkeypatch: Any, fixture: dict) -> list[dict]:
+    """Checks 11 and 12: a misread sign is no proof of what the picture shows."""
+    from app.services import researched_text
+    from app.services.researched_text import _misread_quote, design_windows
+
+    checks = []
+    snapshot = _recorded_snapshot(fixture)
+    windows = {row["id"]: row for row in design_windows(snapshot, "A2")}
+    by_item = {name(slot["media_id"]): slot for slot in snapshot["slots"]}
+
+    def one(item: str) -> dict:
+        slot = by_item[item]
+        return {"seen": [slot.get("seen") or {}], "visible_text": [slot.get("visible_text")]}
+
+    cases = {
+        "işlrımıelırvıeş": (windows["window-5"], True),
+        "LANDFRASSLER": (windows["window-7"], True),
+        "116": (one("cc4fee11"), True),
+        "EUROPE": (windows["window-3"], False),
+        "FENERBAHÇE LONDON": (windows["window-4"], False),
+        "LANDSTRASSLER": (windows["window-6"], False),
+        "DomQuartier Salzburg": (one("75c0d852"), False),
+    }
+    got = {
+        quote: _misread_quote(quote, window, fixture["creator_request"], [], snapshot)
+        for quote, (window, _want) in cases.items()
+    }
+    rows, refused = _run_prod_answer(monkeypatch, fixture, on=True)
+    why = None
+    if any(got[quote] != want for quote, (_w, want) in cases.items()):
+        why = "the rule judged a sign wrong"
+    elif rows is not None or "işlrımıelırvıeş" not in refused:
+        why = "prod's answer is not refused for the flag's misread"
+    checks.append(_check("misread_signs_refused", why, {"misread": got, "refused": refused}))
+
+    calls: list = []
+
+    def repeat(_self: Any, copy_input: Any, ctx: Any = None) -> Any:
+        calls.append(copy_input)
+        return researched_text.DesignedCopyOutput.model_validate(fixture["recorded"]["written"])
+
+    monkeypatch.setattr(
+        researched_text.GroundedResearchAgent, "run", lambda *_a, **_k: _evidence(fixture)
+    )
+    monkeypatch.setattr(researched_text.ResearchCopyAgent, "run", repeat)
+    monkeypatch.setattr(researched_text.ResearchReviewAgent, "run", _TRIP._approve)
+    output = researched_text.run_researched_revision(
+        researched_text.ResearchRequest(
+            topic=fixture["recorded"]["research_topic"],
+            request_quote=fixture["recorded"]["research_quote"],
+        ),
+        utterance=fixture["creator_request"],
+        snapshot=_recorded_snapshot(fixture),
+        text_design=fixture["recorded"]["text_design"],
+    )
+    texts = [op["text"] for op in output.ops if op["op"] == "add_text"]
+    kept = [line for line in _prod_rows(fixture) if line[0] in texts]
+    dropped = {"LASK", "Adeniran and Lang equalised.", "Seven points", "LASK kept hopes alive."}
+    why = None
+    if len(calls) != 2 or "misread" not in calls[1].correction:
+        why = "the writer was not told the sign was misread"
+    elif "Adeniran and Lang equalised." in texts or "LASK kept hopes alive." in texts:
+        why = "a misread line was placed"
+    elif len(texts) != 7:
+        why = f"{len(texts)} rows kept, not the hook and three headed lines"
+    checks.append(
+        _check(
+            "a_repeated_misread_loses_only_its_line",
+            why,
+            {"kept": kept, "dropped": sorted(dropped - set(texts))},
+        )
+    )
+    return checks
+
+
+def _variant_checks(monkeypatch: Any, fixture: dict) -> list[dict]:
+    """Checks 13 to 18: what her words may and may not become."""
+    checks = []
+    plan = _plan(fixture)
+
+    def rows_for(words: tuple[str, ...]) -> tuple[list[dict], list]:
+        calls: list = []
+        prepared = _prepare(monkeypatch, fixture, plan, _writer(calls, fixture), words=words)
+        return _rows(prepared), calls
+
+    typed = fixture["typed_messages"]
+    rows, _calls = rows_for(tuple(typed))
+    hers = _hers(rows)
+    taps = [line for line in fixture["creator_request"].split("\n") if line not in typed]
+    folded = [message.casefold() for message in typed]
+    none_typed, _ = rows_for(())
+    why = None
+    if not hers:
+        why = "no row of hers"
+    elif any(not any(row["text"].casefold() in m for m in folded) for row in hers):
+        why = "a row of hers is not a clause she typed"
+    elif any(row["text"] in line for row in hers for line in taps):
+        why = "a row of hers comes from a tap line"
+    elif _hers(none_typed):
+        why = "rows of hers with no typed words (the request's tap lines are not her words)"
+    checks.append(
+        _check("only_her_typed_words", why, {"hers": [r["text"] for r in hers], "taps": taps})
+    )
+
+    rows, _ = rows_for(
+        (
+            "Put the Salzburg pictures first. We won 3-1 in Linz! Add the Salzburg market. "
+            "Fast switch between images of Linz",
+        )
+    )
+    checks.append(
+        _check(
+            "instructions_and_results_never_shown",
+            "an instruction or a result became a row" if _hers(rows) else None,
+            {"hers": _hers(rows)},
+        )
+    )
+
+    rows, _ = rows_for(
+        (
+            "Geçen hafta Fenerbahçe deplasmanına gittim. Önce Salzburg'a indim, sonra maç için "
+            "Linz'e geçtik",
+        )
+    )
+    hers = {row["text"]: set(row["items"]) for row in _hers(rows)}
+    why = None
+    if hers.get("Önce Salzburg'a indim") != SALZBURG_OPENING:
+        why = "the Turkish Salzburg clause is not the hook over Salzburg"
+    elif hers.get("Maç için Linz'e geçtik") != LINZ_CITY:
+        why = "the Turkish Linz clause is not over the Linz streets"
+    checks.append(_check("tr_words_follow_the_place", why, {"hers": sorted(hers)}))
+
+    rows, _ = rows_for(("I watched Fenerbahce at the stadium in Froschberg with my brother",))
+    why = None
+    if _hers(rows):
+        why = "her words about the stadium became a row"
+    elif not any(set(row["items"]) & STADIUM for row in _sourced(rows)):
+        why = "the stadium lost its facts"
+    checks.append(_check("only_the_stadium_named", why, {"rows": rows}))
+
+    # One clause (no joining word), longer than the 51 characters the hook holds.
+    long_clause = "I first landed in Salzburg early on a snowy December morning with Deniz"
+    rows, calls = rows_for((long_clause,))
+    hers = _hers(rows)
+    why = None
+    if any(row["text"] != long_clause for row in hers):
+        why = "her words were cut"
+    elif not calls or calls[0].snapshot.get("hook_window") is None:
+        why = "the writer was not asked for the hook her words do not fit"
+    elif any(row["level"] == "hook" for row in hers):
+        why = "a clause longer than the hook became the hook"
+    checks.append(_check("too_long_is_never_cut", why, {"hers": hers}))
+
+    checks.append(_one_part_check(monkeypatch, fixture, plan))
+    return checks
+
+
+def _approval_check(monkeypatch: Any, fixture: dict, plan: Any, prepared: Any) -> dict:
+    """Check 10: her rows through the creator's fact selection and the render's replay."""
+    from app.kria import research_preview
+    from app.pipeline.guided_story import compile_proposal_execution_plan
+    from app.services.creation_text_composition import (
+        _lanes,
+        creation_model_snapshot,
+        snapshot_copy_constraints,
+    )
+    from app.services.researched_text import pinned_research_operations
+
+    hers = [text for text in prepared.texts if text.origin == "creator"]
+    ids = research_preview.fact_ids(prepared)
+    kept = research_preview.keep(prepared, ids[:1])
+    waived = research_preview.keep(prepared, [])
+    execution = compile_proposal_execution_plan(plan.snapshot)
+    texts, slots = _lanes(execution)
+    snapshot = creation_model_snapshot(
+        plan.snapshot,
+        texts=texts,
+        slots=slots,
+        constraints=snapshot_copy_constraints(plan.snapshot, execution),
+        text_requirements=[],
+        beat_windows=execution["beat_windows"],
+    )
+    replayed = [
+        op
+        for op in pinned_research_operations(prepared, snapshot)
+        if op["op"] == "add_text" and op["research"].get("origin") == "creator"
+    ]
+    payload = research_preview.preview_payload(prepared, with_ids=True)
+    why = None
+    if not hers:
+        why = "no row of hers to approve"
+    elif len(ids) != len(_sourced(_rows(prepared))) // 2:
+        why = "her rows are offered as facts to keep or drop"
+    elif [t for t in kept.texts if t.origin] != hers:
+        why = "a kept selection loses her rows"
+    elif not waived.waived or waived.texts:
+        why = "keeping no fact does not waive the research"
+    elif [(op["text"], op["start_s"], op["end_s"]) for op in replayed] != [
+        (t.text, t.start_s, t.end_s) for t in hers
+    ]:
+        why = "the render does not replay her rows where they were approved"
+    elif any("fact_id" in row for row in payload["explanations"] if row.get("origin")):
+        why = "the card offers her rows as facts"
+    return _check(
+        "approval_keeps_her_words",
+        why,
+        {"facts": len(ids), "hers": [t.text for t in hers], "replayed": len(replayed)},
+    )
+
+
+def _one_part_check(monkeypatch: Any, fixture: dict, plan: Any) -> dict:
+    """Check 18: one part is the whole video and names nothing."""
+    from app.kria.story_context_ask import with_creator_words
+    from app.services.researched_text import creator_hook, with_story_parts
+
+    snapshot = _TRIP._model_snapshot(fixture, plan)
+    parts = with_creator_words(plan.footage_parts[:1], fixture["typed_messages"])
+    tagged = with_story_parts(copy.deepcopy(snapshot), parts, fixture["recorded"]["research_topic"])
+    hook = {"start_s": 0.0, "end_s": 3.4, "max_characters": 51, "media_ids": []}
+    return _check(
+        "one_part_changes_nothing",
+        "one part still tags the footage"
+        if "story_parts" in tagged or creator_hook(tagged, hook) is not None
+        else None,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--json", action="store_true", help="print the full report as JSON")
+    args = parser.parse_args(argv)
+    _bootstrap()
+    report = run()
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False, default=str))
+    else:
+        for check in report["checks"]:
+            line = f"{check['verdict']:13} {check['name']}"
+            print(line + (f": {check['why']}" if check["why"] else ""))
+            if check.get("detail"):
+                print(
+                    "              " + json.dumps(check["detail"], ensure_ascii=False, default=str)
+                )
+    return 0 if report["summary"]["VERIFIED"] == len(report["checks"]) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

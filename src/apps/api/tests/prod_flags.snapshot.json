@@ -297,6 +297,10 @@
       "source": "default",
       "value": false
     },
+    "creator_words_text_enabled": {
+      "source": "default",
+      "value": true
+    },
     "credit_quality_review_billing_verified": {
       "source": "default",
       "value": false

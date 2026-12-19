@@ -216,7 +216,7 @@ def analysis_basis(
     slots = None
     part_topics: list[str | None] = []
     if planned is not None and planned is not MontagePreflightSkip.OTHER_WRITER:
-        part_topics = part_search_topics(planned[0].story_parts)
+        part_topics = part_search_topics(planned[0].text_parts)
         snapshot = planned[0].snapshot
         _texts, slots = _lanes(compile_proposal_execution_plan(snapshot))
         if len(slots) == 1:
@@ -254,6 +254,9 @@ class ResearchInputs:
     # The UTC day of the creator message this turn answers (ISO): the day "last week" is read
     # from. A persisted timestamp, not the clock, so every recomputed basis agrees.
     asked_on: str | None = None
+    # The messages she typed (``request_budget.creator_words_sync``): her words for the story
+    # parts the facts are not about. Not in the basis: each is in ``creator_request`` already.
+    creator_words: tuple[str, ...] = ()
 
     @property
     def found(self) -> tuple[BriefRequirement, ResearchRequest]:
@@ -313,6 +316,7 @@ class ResearchInputs:
             "client_protocol": self.client_protocol,
             "analysis": self.analysis,
             "asked_on": self.asked_on,
+            **({"creator_words": list(self.creator_words)} if self.creator_words else {}),
         }
 
     @classmethod
@@ -330,6 +334,7 @@ class ResearchInputs:
             client_protocol=raw.get("client_protocol"),
             analysis=raw.get("analysis"),
             asked_on=raw.get("asked_on"),
+            creator_words=tuple(str(words) for words in raw.get("creator_words") or ()),
         )
 
 
@@ -383,6 +388,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
     returns ``None``. Raises ``ResearchNotFinished`` when the turn ran out of time.
     """
     from app.agents._runtime import AgentError  # noqa: PLC0415
+    from app.kria.story_context_ask import with_creator_words  # noqa: PLC0415
     from app.pipeline.guided_story import compile_proposal_execution_plan  # noqa: PLC0415
     from app.pipeline.phone_guided_plan import UnsupportedPhonePlan  # noqa: PLC0415
     from app.services.creation_text_composition import (  # noqa: PLC0415
@@ -453,8 +459,12 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         text_requirements=inputs.brief.live(),
         beat_windows=execution["beat_windows"],
     )
-    # KRI-1816: facts go only over the story parts the topic is about.
-    model_snapshot = with_story_parts(model_snapshot, plan.story_parts, request.topic)
+    # KRI-1816: facts go only over the story parts the topic is about; the other parts may show
+    # her own words for them.
+    parts = plan.text_parts
+    if settings.creator_words_text_enabled and inputs.creator_words:
+        parts = with_creator_words(parts, inputs.creator_words)
+    model_snapshot = with_story_parts(model_snapshot, parts, request.topic)
     # The search reads "last week" from the day she asked and narrows it by when she filmed.
     asked_on = date.fromisoformat(inputs.asked_on) if inputs.asked_on else None
     filmed = [
@@ -718,6 +728,8 @@ def _shown_texts(prepared: PreparedResearch) -> list[_Shown]:
     shown: list[_Shown] = []
     pairs: dict[int, int] = {}
     for index, row in enumerate(prepared.texts):
+        if row.origin is not None:
+            continue  # her own words: no fact to keep or drop (``_hers``)
         tag = row.design
         if tag is not None and tag.level in ("heading", "detail") and tag.pair is not None:
             at = pairs.get(tag.pair)
@@ -734,6 +746,11 @@ def _shown_texts(prepared: PreparedResearch) -> list[_Shown]:
             pairs[tag.pair] = len(shown)
         shown.append(_Shown(lines=[row.text], row=row, members=(index,)))
     return shown
+
+
+def _hers(prepared: PreparedResearch) -> list[int]:
+    """The rows that are her own words over a part the facts are not about."""
+    return [index for index, row in enumerate(prepared.texts) if row.origin is not None]
 
 
 def _fact_id(prepared: PreparedResearch, fact: _Shown) -> str:
@@ -773,8 +790,9 @@ def keep(prepared: PreparedResearch, kept_ids: Sequence[str]) -> PreparedResearc
         if _fact_id(prepared, fact) in wanted
         for index in fact.members
     )
-    texts = [prepared.texts[index] for index in members]
-    return prepared.model_copy(update={"texts": texts, "waived": not texts})
+    # Her own words ride with the facts she keeps; with none kept, the research is waived.
+    texts = [prepared.texts[index] for index in sorted([*members, *_hers(prepared)])]
+    return prepared.model_copy(update={"texts": texts if members else [], "waived": not members})
 
 
 def preview_lines(prepared: PreparedResearch) -> str:
@@ -793,6 +811,12 @@ def preview_lines(prepared: PreparedResearch) -> str:
             f"- {_clock(row.start_s)}–{_clock(row.end_s)} · {quoted} · "
             + say(en="Source", tr="Kaynak")
             + f": {sources}"
+        )
+    for index in _hers(prepared):
+        row = prepared.texts[index]
+        lines.append(
+            f"- {_clock(row.start_s)}–{_clock(row.end_s)} · “{row.text}” · "
+            + say(en="From your message", tr="Mesajından")
         )
     for layer in prepared.layers:
         sources = ", ".join(dict.fromkeys(_source_label(source) for source in layer.sources))
@@ -822,6 +846,16 @@ def preview_payload(prepared: PreparedResearch, *, with_ids: bool = False) -> di
                     "sources": [source.model_dump(mode="json") for source in fact.row.sources],
                 }
                 for fact in _shown_texts(prepared)
+            ),
+            *(
+                {
+                    "text": prepared.texts[index].text,
+                    "start_s": prepared.texts[index].start_s,
+                    "end_s": prepared.texts[index].end_s,
+                    "sources": [],
+                    "origin": prepared.texts[index].origin,
+                }
+                for index in _hers(prepared)
             ),
             *(
                 {
@@ -1012,6 +1046,7 @@ def load_inputs_sync(planned: Any, snapshot: Mapping[str, Any], *, turn_id: uuid
     from app.kria.brief_binding import snapshot_media  # noqa: PLC0415
     from app.kria.registry import KRIA_TOOLS  # noqa: PLC0415
     from app.kria.reply_language import current_reply_language  # noqa: PLC0415
+    from app.kria.request_budget import creator_words_sync  # noqa: PLC0415
     from app.models import CreationThreadEvent, CreatorAgentTurn, PlanItem  # noqa: PLC0415
     from app.services.choice_questions import answered_brief  # noqa: PLC0415
     from app.services.phone_montage_preflight import _ready_visuals  # noqa: PLC0415
@@ -1047,6 +1082,11 @@ def load_inputs_sync(planned: Any, snapshot: Mapping[str, Any], *, turn_id: uuid
         request = _full_creator_request_sync(
             db, thread_id=thread_id, through_sequence=int(source.sequence)
         )
+        words = (
+            creator_words_sync(db, thread_id=thread_id, through_sequence=int(source.sequence))
+            if settings.creator_words_text_enabled
+            else ()
+        )
         media = (
             dict(planned.media_snapshot)
             if planned.media_snapshot is not None
@@ -1067,6 +1107,7 @@ def load_inputs_sync(planned: Any, snapshot: Mapping[str, Any], *, turn_id: uuid
             language=current_reply_language(),
             client_protocol=stamped_client_protocol(snapshot.get("client_protocol")),
             asked_on=asked_on_day(source),
+            creator_words=words,
         ).with_visuals(visuals)
     return inputs, visuals
 

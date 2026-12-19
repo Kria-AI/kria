@@ -8814,7 +8814,9 @@ def _run_phone_unified_montage_job(
                 # KRI-881: sourced wording the creator approved, replayed without a new search.
                 prepared_research=_approved_research(snapshot),
                 drops=text_drops,
-                story_parts=getattr(candidate, "story_parts", ()),
+                # The parts research writes over (the footage's, CREATOR_WORDS_TEXT_ENABLED).
+                story_parts=getattr(candidate, "text_parts", None)
+                or getattr(candidate, "story_parts", ()),
             )
         except CreationTextClarification as asked:
             # KRI-1456: the composer asked the creator something. When the plan already draws
