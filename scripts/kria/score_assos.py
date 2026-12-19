@@ -1199,6 +1199,13 @@ def planner_song_turn(fx: dict, *, switch: bool | None = None) -> dict[str, Any]
         stack.enter_context(
             patch.object(planner, "_load_thread_events", AsyncMock(return_value=[]))
         )
+        # Her whole request from the same (empty) thread: this message alone. Read under
+        # INFORMATIVE_TEXT_DESIGNS_ENABLED (on in prod, recorded by KRI-1879).
+        stack.enter_context(
+            patch.object(
+                planner, "_load_raw_creator_request", AsyncMock(return_value=fx["message"])
+            )
+        )
         stack.enter_context(
             patch.object(planner, "load_latest_brief", AsyncMock(return_value=brief))
         )
