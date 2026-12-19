@@ -2461,21 +2461,37 @@ final class NativeEditorSessionTests: XCTestCase {
             "y_frac": .number(0.3), "scale": .number(0.35), "z": .number(1)])
         fake.draftSnapshot = Self.stagedCards([swapped], revision: 2, jobID: fake.draftSnapshot.baseJobID)
         await session.synchronizePromptRevision()
-        let changed = await waitUntil(timeout: .seconds(20)) {
+        let changed = await previewSettles(session) {
             Self.overlaySource(session, "card") == "scene-0" && session.sourcePreviewState == .ready
         }
         XCTAssertTrue(changed, "the card plays the new scene: \(String(describing: Self.overlaySource(session, "card"))), "
-                      + "\(session.sourcePreviewState); \(previewRecord(record))")
+                      + "\(session.sourcePreviewProgressForTesting); \(previewRecord(record))")
         XCTAssertEqual(session.previewSkippedMediaCount, 0)
         let videoCard = session.displayedSourcePreviewRecipe?.tracks.first { $0.kind == .overlay }?.clips.first
         XCTAssertEqual(videoCard?.overlayPreserveAlpha, false, "a video card stays opaque")
 
         session.undo()
-        let earlier = await waitUntil(timeout: .seconds(20)) {
+        let earlier = await previewSettles(session) {
             Self.overlaySource(session, "card") == "card-media" && session.sourcePreviewState == .ready
         }
         XCTAssertTrue(earlier, "Undo plays the earlier scene: \(String(describing: Self.overlaySource(session, "card"))), "
-                      + "\(session.sourcePreviewState); \(previewRecord(record))")
+                      + "\(session.sourcePreviewProgressForTesting); \(previewRecord(record))")
+    }
+
+    /// KRI-1861: the preview after a change. Awaits the rebuild the change asked for (`finishSourcePreviewForTesting`),
+    /// then `condition`, both within the file's 60 s wait. The 20 s poll this replaces failed on a slow runner while the
+    /// rebuild was still preparing; a preview that never settles still fails, with its step and rebuild numbers.
+    private func previewSettles(_ session: NativeEditorSession, within limit: Duration = .seconds(60),
+                                _ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + limit
+        let settled = XCTestExpectation(description: "the preview rebuild settled")
+        let wait = Task { @MainActor in
+            await session.finishSourcePreviewForTesting()
+            settled.fulfill()
+        }
+        _ = await XCTWaiter().fulfillment(of: [settled], timeout: limit / .seconds(1))
+        wait.cancel()
+        return await waitUntil(timeout: max(.zero, deadline - .now), condition)
     }
 
     /// KRI-1861: points the preview's diagnostics file (`NativePreviewDiagnostics`) at a folder of this test's own.
@@ -3111,19 +3127,14 @@ final class NativeEditorSessionTests: XCTestCase {
             let remote = try XCTUnwrap(URL(string: "https://storage.example/\(id).mp4"))
             let cache = NativePreviewAssetCache(project: project, jobID: jobID)
             let download = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
-            let fixture = try XCTUnwrap(Bundle.main.url(forResource: "istanbul", withExtension: "mp4"))
-            // KRI-1861: every run pays what the first open of this scene pays. The editable copy an earlier test converted
-            // into the shared preview cache is removed, so repeated runs measure the cold path the CI failures took.
-            let decoded = cache.project.root.appendingPathComponent("decoded-sources")
-            let hash = try SHA256Fingerprinter().fingerprint(file: fixture).hex
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: decoded.path)) ?? [] where name.contains(hash) {
-                try? FileManager.default.removeItem(at: decoded.appendingPathComponent(name))
-            }
-            try FileManager.default.copyItem(at: fixture, to: download)
+            // KRI-1861: a small SDR H.264 clip, which the preview plays as it is. The HDR footage these tests used was
+            // converted on its first use (`NativeVP9Source`), with no time limit: 6 s on a quick runner, over 20 s on a
+            // slow one. These tests are about which file plays; the conversion has its own (`NativeVP9SourceTests`).
+            try await SpeakerBackgroundLivePreviewTests.writeSolidVideo(download, color: .purple, seconds: 3)
             var video = try await NativeDownloadedMedia.importAsset(from: download, sourceURL: remote,
                 response: URLResponse(url: remote, mimeType: "video/mp4", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
-            video.naturalSize = MediaSize(width: 1280, height: 720)
-            video.duration = 6
+            video.naturalSize = MediaSize(width: 90, height: 160)
+            video.duration = 3
             try cache.store(video, for: "media:7:\(id)")
             visuals.append(CreationVisual(id: id, kind: "video", status: "ready", sourceFilename: nil, displayURL: remote, previewURL: nil,
                                           retryable: nil, sourceGeneration: "7", gcsPath: path, sourceURL: remote))

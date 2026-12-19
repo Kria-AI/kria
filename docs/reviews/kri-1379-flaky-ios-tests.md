@@ -144,3 +144,89 @@ Neither model reproduces it, before or after #2270, and no `main` run has failed
 waits are a 5 s `waitUntil` added by #2270 and two 5 s poll loops. Making them event-driven needs a way to
 await `DeviceRenderSessions`' queued re-reads, a change to a model-checked state machine
 (`verify-phone-render`) that this flake does not justify without a reproduction.
+
+## 5. KRI-1861: the scrub-follow and changed-scene tests
+
+CI: job 155059097812 (scrub) and job 155113624638 (scene), both on PR #2790, which changed no iPhone code (same
+iPhone tree as a green run). Job 155014462205 is a green run of the same code, for comparison. Each rerun cost about
+45 minutes. No reproduction on a Mac: the evidence is those logs and the repeat runs below.
+
+### `TimelineScrubFollowTests.testPreviewFollowsDragsAndReversalsAndSettlesOnTheCutFrame`
+
+Failure modes (written before editing):
+
+1. A back-and-forth leg with no new frame was excused only when shorter than two idle turn renders. On CI that limit
+   was 166-286 ms (six drives in the three runs) against legs of 200 ms plus timer overshoot, so timer jitter decided
+   the verdict.
+2. The calibration is idle, but the first turn after the flick starts with the preview still catching up on the flick:
+   it took 236 ms and 630 ms to show its new direction in two of those drives (about a second in earlier CI runs).
+3. A longer leg or a looser rule lets a preview that stopped following pass: the fix makes the test unfailable.
+4. App side: a turn's frames stop coming (the regression the rule exists for).
+
+Cause: 1, with 2 behind the slow legs. In job 155059097812 the first turn after the flick showed its first frame 236 ms
+after the turn, after its 200 ms leg had ended, and the limit was 212 ms. In job 155014462205 two legs had no frame and
+were excused (limit 286 ms). Nothing points at the app: the frames came, late.
+
+Change:
+
+- Each leg lasts `max(200 ms, 1.5 x two turn renders)` measured on the machine (`Pace`), so every leg is held to the
+  rule and none sits at its limit. A Mac keeps the 200 ms gesture.
+- The first turn after the flick has its own budget, `max(1.5 s, three floors)`, counted to the first frame shown after
+  it. A leg that begins while that turn is still waiting within its budget is part of it; every other leg is held to
+  the rule.
+- The report has a `legs` entry per leg (turn time, length, limit, first new frame, display and finger frames,
+  verdict) and the failure message names each failing leg.
+- Red control, `testTheBackAndForthRuleFailsWhenThePreviewStopsFollowing`: a DEBUG seam
+  (`NativeEditorSession.withholdsScrubStillsForTesting`) stops the drag stills from showing. With leg 4 withheld, leg 4
+  fails as `silent`; with everything from the first turn to release withheld, the first turn fails as `over_budget`.
+
+### `NativeEditorSessionTests.testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne`
+
+Failure modes (written before editing):
+
+1. The scene fixture (`istanbul.mp4`) is HLG HDR H.264. The preview converts any non-SDR source to SDR H.264 on first
+   use (`NativeVP9Source.prepare`), with no time limit, and caches it by content hash, so the first test in a run to
+   read it pays the whole conversion.
+2. The test waited 20 s, against the file's 60 s default.
+3. A failed test's rebuild is not cancelled and the conversion has no in-flight de-duplication, so it keeps converting
+   during the next test (14.65 s in the failing run).
+4. App side: the card keeps playing the old file, or Undo does not bring the earlier one back.
+5. App side: a rebuild that never settles.
+
+Cause: 1 and 2. This test, the first reader, took 6.17 s in the green run and was still `preparing` at 20.48 s in the
+red one; the next scene test then took 14.65 s and the one after it 0.31 s (a warm cache). Slow, not stuck.
+
+Change:
+
+- The scene helper writes a small SDR H.264 clip (90x160, 3 s), which plays without conversion. The tests are about
+  which file plays; the conversion has its own tests (`NativeVP9SourceTests`). This also covers the two sibling scene
+  tests.
+- A DEBUG seam, `NativeEditorSession.finishSourcePreviewForTesting()`, returns once the rebuild the last edit asked
+  for has settled (or its task ended without settling it). The test awaits it and then the condition, both within the
+  file's 60 s.
+- The failure message carries `sourcePreviewProgressForTesting` (state, preparation step, last settled rebuild against
+  the last one asked for) and the preview's own diagnostics record (`source-prepare` steps, downloads, failures),
+  which is also attached to the failed test.
+
+The duplicate conversion (mode 3) is a product improvement, proposed separately: it is not needed for these tests.
+
+### Measuring a pass rate on CI
+
+`ios.yml` has a manual repeat job. It builds like the unit leg and runs only the named unit tests `repeat_count` times
+on each of 1 to 3 runners (at most 2 at once), with no retry and no stop at the first failure; each runner's summary
+gives every test's passes out of runs. It replaces the regression for that dispatch. About 20 to 30 runner minutes
+per runner.
+
+```bash
+gh workflow run ios.yml --repo Kria-AI/kria --ref <branch> \
+  -f repeat_tests="KriaTests/TimelineScrubFollowTests/testPreviewFollowsDragsAndReversalsAndSettlesOnTheCutFrame,KriaTests/NativeEditorSessionTests/testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne" \
+  -f repeat_count=20 -f repeat_runners=3
+```
+
+For the "before" run the scene test removed its converted copy before each run, so every iteration paid the cold
+conversion the CI failures paid.
+
+| Run | Code | Scrub follow | Changed scene |
+| --- | --- | --- | --- |
+| before | per-leg report and diagnostics only | pending | pending |
+| after | this change | pending | pending |

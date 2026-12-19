@@ -596,6 +596,11 @@ enum EditorOpenIntent { case warm, open }
     private var scrubFrameGeneration = 0
     private var interactiveScrub = false
     private var scrubExactShown = false
+    #if DEBUG
+    /// Test seam (KRI-1861): while true a drag shows no new still (they are still rendered), the way a preview that
+    /// stopped following the finger looks. `TimelineScrubFollowTests` uses it to prove its back-and-forth rule can fail.
+    var withholdsScrubStillsForTesting = false
+    #endif
     /// A drag's renders (KRI-1788): composition frames by index on `scrubLaneCount` lanes of their own, and the stills
     /// they produced for the current composition, bounded by `scrubStillBudget`.
     private struct ScrubLane { let index: Int; let token: UInt64; let task: Task<Void, Never> }
@@ -6571,6 +6576,9 @@ enum EditorOpenIntent { case warm, open }
     /// between it and the frame on screen. After release only the finger's frame may show, and only until the exact
     /// still lands.
     private func showNearestScrubStill() {
+        #if DEBUG
+        if withholdsScrubStillsForTesting { return }
+        #endif
         let finger = scrubFinger, shown = shownScrubIndex
         var best: Int?
         if scrubStills[finger] != nil {
@@ -7224,6 +7232,23 @@ enum EditorOpenIntent { case warm, open }
             await task.value
             if scrubFrameTask == task { return }   // ended without clearing its handle (a newer generation owns the stills)
         }
+    }
+
+    /// Test seam (KRI-1861): returns once the preview rebuild the latest edit asked for has settled (built or failed), or
+    /// once the task running it ended without settling it (superseded, deferred or dropped; `sourcePreviewProgressForTesting`
+    /// then says where it stopped). A test awaits the rebuild itself instead of polling its state against a clock.
+    func finishSourcePreviewForTesting() async {
+        while !Task.isCancelled, !sourcePreviewSettled, let task = sourcePreviewTask {
+            await task.value
+            if sourcePreviewTask == task { return }
+        }
+    }
+
+    /// Where the source preview stands, for a test's failure message: its state, the open's preparation step, and the last
+    /// rebuild that settled against the last one asked for.
+    var sourcePreviewProgressForTesting: String {
+        "\(sourcePreviewState), step \(previewPreparationStage), rebuild \(sourcePreviewSettledSequence) of \(sourcePreviewSequence)"
+            + (sourcePreviewUpdateDeferred ? ", deferred" : "")
     }
 
     /// Test seam (KRI-770): stage slot fields (`playback_rate`, a talking-source id) that a bare draft cannot carry.
