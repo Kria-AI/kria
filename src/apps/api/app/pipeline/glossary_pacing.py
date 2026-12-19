@@ -180,12 +180,14 @@ def steady_nominals(clips: Sequence[Any]) -> list[CutNominal]:
             out.append(CutNominal("phrase", duration, duration, duration, "clip"))
             continue
         fitted = _fit(target, lo, hi, duration, still=still, still_cap=3.0)
+        # Keep the 1.0–1.4s band so beat snap can move a boundary onto a beat.
+        # Collapsing hi to the 1.2s nominal leaves every cut pinned and unsnapped.
         out.append(
             CutNominal(
                 "phrase",
                 fitted.nominal_s,
-                lo if fitted.nominal_s >= lo else fitted.nominal_s,
-                min(hi, max(fitted.nominal_s, lo)),
+                fitted.lo_s,
+                fitted.hi_s,
                 fitted.note,
             )
         )

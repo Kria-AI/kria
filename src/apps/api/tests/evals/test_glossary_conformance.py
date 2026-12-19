@@ -333,6 +333,9 @@ def test_song_montage_uses_steady_phrase_band():
     assert receipt["glossary"]["hash"] == glossary_hash()
     for row in receipt["pacing"]["cuts"]:
         assert _in_band(row["final_s"], 1.0, 1.4)
+    # Beats at 0.5s inside the 1.0–1.4s band must move boundaries off the flat 1.2s nominal.
+    assert receipt["user_song"]["beat_aligned_cuts"] > 1
+    assert any(abs(row["final_s"] - 1.2) > _FRAME for row in receipt["pacing"]["cuts"])
 
 
 def test_explicit_burst_ask_uses_clustered_burst():
