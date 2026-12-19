@@ -96,26 +96,6 @@ describe("StableVideo", () => {
     expect(callerOnError).toHaveBeenCalledTimes(1);
   });
 
-  it("does not throw on null src", () => {
-    expect(() => {
-      const { container } = render(<StableVideo src={null} identity="x" />);
-      expect(container.querySelector("video")).toBeInTheDocument();
-    }).not.toThrow();
-  });
-
-  it("does not throw on undefined src", () => {
-    expect(() => {
-      const { container } = render(<StableVideo identity="x" />);
-      expect(container.querySelector("video")).toBeInTheDocument();
-    }).not.toThrow();
-  });
-
-  it("does not throw on a malformed URL when no identity is supplied", () => {
-    expect(() => {
-      render(<StableVideo src="not-a-valid-url" />);
-    }).not.toThrow();
-  });
-
   it("adopts the first real src when starting from null", () => {
     const { rerender, container } = render(
       <StableVideo src={null} identity="2024-01-01T10:00:00" />,

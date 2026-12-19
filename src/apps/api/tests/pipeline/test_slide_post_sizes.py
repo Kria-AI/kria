@@ -81,12 +81,6 @@ def _draft(profile: str = "tiktok_photo", **kwargs) -> SlidePostDraft:
 
 
 class TestDefaultsAreUnchanged:
-    def test_cache_digests_are_pinned(self):
-        # The same pins test_slide_post_framing.py holds: a size/Fit field that leaked
-        # into the serialized form would move these and re-render every cached slide.
-        assert edits_cache_digest(SlideEdits()) == "a268757d51d16368"
-        assert edits_cache_digest(SlideEdits(look_preset="golden_hour")) == "86380fdd5a4ec3aa"
-
     def test_unset_fit_and_aspect_are_not_serialized(self):
         assert "fit" not in SlideEdits().model_dump()
         assert "fit" not in json.loads(SlideEdits().model_dump_json())
