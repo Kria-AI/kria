@@ -38,7 +38,9 @@ TITLES = {"en": fx.EN_TITLE, "tr": fx.TR_TITLE}
 # not repeat (KRI-1638). Every job here has this id unless a test names another; the rules that
 # must hold for every look run over SWEEP_IDS.
 SEED_JOB = uuid.UUID("00000000-0000-4000-8000-000000001633")
-SWEEP_IDS = [uuid.UUID(int=n) for n in range(1, 13)]
+# KRI-1848: job 26's look sits in the lower third. Since a split whose run wraps is no longer
+# picked, no look of jobs 1-12 does, and the caption rule needs one that does.
+SWEEP_IDS = [uuid.UUID(int=n) for n in (*range(1, 13), 26)]
 
 
 @pytest.fixture(autouse=True)
