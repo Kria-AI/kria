@@ -88,7 +88,9 @@ def _init(queues: str):
 
     from app import worker
 
-    conf = types.SimpleNamespace(worker_max_memory_per_child=settings.worker_max_memory_per_child_kb)
+    conf = types.SimpleNamespace(
+        worker_max_memory_per_child=settings.worker_max_memory_per_child_kb
+    )
     worker._size_memory_recycle_for_queues(sender="w@h", conf=conf, options={"queues": queues})
     return conf.worker_max_memory_per_child
 

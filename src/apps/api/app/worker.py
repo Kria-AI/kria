@@ -8,6 +8,7 @@ from celery.schedules import crontab
 from celery.signals import (
     beat_init,
     before_task_publish,
+    celeryd_init,
     task_prerun,
     task_success,
     worker_ready,
@@ -459,6 +460,20 @@ def _record_beat_heartbeat(sender=None, **kwargs):  # pragma: no cover (signal w
         record_beat_task_success()
     except Exception as exc:  # noqa: BLE001
         print(f"[task_success] beat heartbeat record failed (non-fatal): {exc!r}")
+
+
+@celeryd_init.connect
+def _size_memory_recycle_for_queues(sender=None, conf=None, options=None, **kwargs):
+    """`light` (consumes `maintenance`) recycles its pool children at
+    light_worker_max_memory_per_child_kb instead of the render worker's 3GB,
+    which can never fire on its 2GB machine (KRI-1650 T6). celeryd_init runs
+    before WorkController reads worker_max_memory_per_child."""
+    queues = (options or {}).get("queues") or []
+    if isinstance(queues, str):
+        queues = queues.split(",")
+    names = {str(q).strip() for q in queues}
+    if "maintenance" in names and settings.light_worker_max_memory_per_child_kb > 0:
+        conf.worker_max_memory_per_child = settings.light_worker_max_memory_per_child_kb
 
 
 # ── KRI-1650: Beat's own publish stamp + the light-worker watchdog ───────────
