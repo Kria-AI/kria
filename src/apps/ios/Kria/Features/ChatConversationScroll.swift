@@ -43,7 +43,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     var surface = ChatScrollSurface.main
     /// Hidden under the editor (the main chat stays alive behind it). Not watched for blank while covered.
     var isCovered = false
-    /// The timeline rows, for the layout log.
+    /// The timeline rows: an empty chat is never blank. Also in the layout log.
     var rowCount = 0
     let drawsLatest: Bool
     /// Drawn above the history, as the lazy stack's first row (the video type row).
@@ -205,6 +205,9 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             #endif
             watchBlank { $0.visibleRows = visible.count }
         }
+        .onChange(of: rowCount, initial: true) { _, count in
+            watchBlank { $0.rowCount = count }
+        }
         .onChange(of: isCovered, initial: true) { old, new in
             if old, !new { blankWatch.trigger = .editorReturn }
             watchBlank { $0.isCovered = new }
@@ -281,7 +284,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     /// The chat shows no row: count it for UI tests and the bench, and leave one line a phone's diagnostics carry.
     private func reportBlankViewport() {
         Perf.event("chat.blankViewport")
-        let fields = blankWatch.fields(surface: surface, followsLatest: followsLatest, budgetLeft: heightFollows.left, rowCount: rowCount)
+        let fields = blankWatch.fields(surface: surface, followsLatest: followsLatest, budgetLeft: heightFollows.left)
         let line = fields.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
         chatLayoutLog.error("chat.blankViewport \(line, privacy: .public)")
         NativePreviewDiagnostics.record("chat-blank-viewport", fields: fields)
@@ -393,6 +396,8 @@ final class ChatBlankViewportWatch {
 
     struct State: Equatable {
         var isLoaded = false
+        /// The timeline's rows: the content height alone counts the transcript's padding in an empty chat.
+        var rowCount = 0
         var contentHeight: CGFloat = 0
         var visibleRows = 0
         var userIsScrolling = false
@@ -413,7 +418,7 @@ final class ChatBlankViewportWatch {
     var trigger = ChatLayoutTrigger.none
 
     var looksBlank: Bool {
-        state.isLoaded && state.contentHeight > 0 && state.visibleRows == 0 && !state.userIsScrolling && !state.isCovered
+        state.isLoaded && state.rowCount > 0 && state.contentHeight > 0 && state.visibleRows == 0 && !state.userIsScrolling && !state.isCovered
     }
 
     /// Applies a change. Returns the new arm when this change made the transcript start to look blank, nil otherwise.
@@ -435,11 +440,11 @@ final class ChatBlankViewportWatch {
     }
 
     /// The log line's fields: numbers and names, never chat text.
-    func fields(surface: ChatScrollSurface, followsLatest: Bool, budgetLeft: Int, rowCount: Int) -> [String: String] {
+    func fields(surface: ChatScrollSurface, followsLatest: Bool, budgetLeft: Int) -> [String: String] {
         func points(_ value: CGFloat) -> String { String(Int(value.rounded())) }
         return ["surface": surface.rawValue, "trigger": trigger.rawValue, "height": points(state.contentHeight),
                 "offset": points(layout.offset), "viewport": points(layout.viewport), "inset": points(layout.bottomInset),
-                "follows": followsLatest ? "1" : "0", "budget": String(budgetLeft), "rows": String(rowCount),
+                "follows": followsLatest ? "1" : "0", "budget": String(budgetLeft), "rows": String(state.rowCount),
                 "visible": String(state.visibleRows)]
     }
 }

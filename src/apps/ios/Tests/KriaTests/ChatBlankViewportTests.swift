@@ -6,7 +6,7 @@ import XCTest
 /// Ways the decision could be wrong, written before it was:
 /// 1. It stays silent on a blank chat: loaded, with content, no row on screen for 300 ms.
 /// 2. It reports a glance: a moment with no row (a fast swipe, a row swap) shorter than 300 ms.
-/// 3. It reports a chat that is still opening (not loaded) or has nothing in it (no content height).
+/// 3. It reports a chat that is still opening (not loaded) or has nothing in it (no rows, only the transcript's padding).
 /// 4. It reports while a row is on screen.
 /// 5. It reports while the reader is swiping (rows leave and come back), or never again once the swipe ends blank.
 /// 6. It reports one blank stretch over and over (every geometry callback, every re-armed timer).
@@ -20,7 +20,7 @@ final class ChatBlankViewportTests: XCTestCase {
     /// A loaded chat with content and nothing on screen, armed.
     private func blankWatch() -> (ChatBlankViewportWatch, Int) {
         let watch = ChatBlankViewportWatch()
-        XCTAssertNil(watch.update { $0.isLoaded = true })
+        XCTAssertNil(watch.update { $0.isLoaded = true; $0.rowCount = 105 })
         XCTAssertNil(watch.update { $0.visibleRows = 3 })
         let arm = watch.update { $0.contentHeight = 2_353 }
         XCTAssertNil(arm, "rows on screen: not blank")
@@ -44,13 +44,16 @@ final class ChatBlankViewportTests: XCTestCase {
 
     func testAChatThatIsStillOpeningOrEmptyIsNeverBlank() {
         let opening = ChatBlankViewportWatch()
-        XCTAssertNil(opening.update { $0.contentHeight = 900 })
+        XCTAssertNil(opening.update { $0.contentHeight = 900; $0.rowCount = 12 })
         XCTAssertFalse(opening.looksBlank, "not loaded yet")
         XCTAssertFalse(opening.shouldReport(arm: opening.arm, elapsed: past))
 
         let empty = ChatBlankViewportWatch()
         XCTAssertNil(empty.update { $0.isLoaded = true })
         XCTAssertFalse(empty.looksBlank, "no content height: an empty chat")
+        // A new chat with no row yet still has the transcript's padding as content.
+        XCTAssertNil(empty.update { $0.contentHeight = 48 })
+        XCTAssertFalse(empty.looksBlank, "no row: an empty chat, not a blank one")
         XCTAssertFalse(empty.shouldReport(arm: empty.arm, elapsed: past))
     }
 
@@ -113,7 +116,7 @@ final class ChatBlankViewportTests: XCTestCase {
         let (watch, _) = blankWatch()
         watch.trigger = .resize
         watch.layout = .init(offset: 1_812.4, viewport: 274, bottomInset: 146)
-        let fields = watch.fields(surface: .main, followsLatest: true, budgetLeft: 7, rowCount: 105)
+        let fields = watch.fields(surface: .main, followsLatest: true, budgetLeft: 7)
         XCTAssertEqual(fields["trigger"], "resize")
         XCTAssertEqual(fields["surface"], "main")
         XCTAssertEqual(fields["height"], "2353")
