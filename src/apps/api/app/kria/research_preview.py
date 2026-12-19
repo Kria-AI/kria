@@ -367,14 +367,39 @@ def _failed(
     )
 
 
+def failure_of(exc: BaseException, ctx: Any = None) -> ResearchFailure:
+    """Why research that raised ``exc`` failed, by the rules a prepared result is filed with.
+
+    The editor chat's research (KRI-1847) answers from this, so one classification serves both
+    paths. ``ctx`` (its ``deadline_monotonic``) tells a call that ran out of time from a failing
+    service."""
+    from app.agents._runtime import AgentError  # noqa: PLC0415
+    from app.services.researched_text import ResearchUnavailable  # noqa: PLC0415
+
+    if isinstance(exc, ResearchUnavailable):
+        return _unavailable_failure(exc)
+    if isinstance(exc, AgentError):
+        return _agent_failure(exc) or _not_finished(exc, ctx).failure
+    return ResearchFailure.SERVICE_ERROR
+
+
 def _unavailable_failure(exc: BaseException) -> ResearchFailure:
     """The failure a ``ResearchUnavailable`` (or one an agent error wraps) names."""
     from app.services.researched_text import (  # noqa: PLC0415
+        NoClipMatch,
+        NoPause,
+        NoRoom,
         NoUsableSources,
         ReviewRejected,
         UnsourcedNumber,
     )
 
+    if isinstance(exc, NoPause):
+        return ResearchFailure.NO_PAUSE
+    if isinstance(exc, NoRoom):
+        return ResearchFailure.NO_ROOM
+    if isinstance(exc, NoClipMatch):
+        return ResearchFailure.NO_MATCH
     if isinstance(exc, NoUsableSources):
         return ResearchFailure.NO_SOURCES
     if isinstance(exc, ReviewRejected):
@@ -626,7 +651,9 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
     if unmet:
         # Sourced wording exists: the part the writer could not source is shown to the creator
         # next to it before they approve, instead of holding the whole draft back.
-        limitations = f"{limitations.strip()} Not covered: {'; '.join(unmet)}"
+        limitations = f"{limitations.strip()} " + say(
+            en="Not covered: {asks}", tr="Ekleyemediklerim: {asks}", asks="; ".join(unmet)
+        )
     return PreparedResearch(
         status="ready",
         requirement_id=requirement.id,

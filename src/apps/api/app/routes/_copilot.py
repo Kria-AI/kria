@@ -14,6 +14,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable
+from types import SimpleNamespace
 
 import structlog
 from fastapi import HTTPException, status
@@ -534,9 +535,13 @@ async def run_copilot_turn(
         )
 
     if output.research_request is not None:
+        from app.kria.research_failure import chat_refusal, failure_sentence  # noqa: PLC0415
+        from app.kria.research_preview import failure_of  # noqa: PLC0415
         from app.services.researched_text import ResearchUnavailable, run_researched_revision
 
-        publish_step("Looking up facts for your text")
+        publish_step(
+            say(en="Looking up facts for your text", tr="Yazın için bilgileri araştırıyorum")
+        )
 
         try:
             output = await asyncio.to_thread(
@@ -557,25 +562,24 @@ async def run_copilot_turn(
         except (ResearchUnavailable, TerminalError) as exc:
             if isinstance(exc, (AiBudgetExceededError, ProviderOutcomeUnknownError)):
                 raise
+            # KRI-1847: the reply is written for her from why it failed (prod 205cf2de read
+            # "…overlaps protected text; the edit is unchanged. The edit is unchanged." in a
+            # Turkish chat); `str(exc)` is an English check text for logs only.
+            failure = failure_of(exc, SimpleNamespace(deadline_monotonic=deadline_monotonic))
+            log.info(
+                "edit_copilot.research_refused",
+                job_id=str(job_id),
+                failure=failure.value,
+                error=str(exc)[:300],
+            )
             output = EditCopilotOutput(
                 intent="clarify",
                 ops=[],
                 confidence=1,
                 needs_clarification=True,
-                reply=(
-                    # KRI-1595: a refusal that carries its own answer is in the turn's language.
-                    getattr(exc, "reply", None)
-                    or str(exc)
-                    + ". The edit is unchanged. I can still add titles without researched facts."
-                    if isinstance(exc, ResearchUnavailable)
-                    else "Search did not return usable explanations. The edit is unchanged."
-                ),
-                unmet_requests=[
-                    {
-                        "request": "research",
-                        "reason": "Sources or footage binding could not be verified",
-                    }
-                ],
+                # KRI-1595: a refusal that carries its own answer is in the turn's language.
+                reply=getattr(exc, "reply", None) or chat_refusal(failure),
+                unmet_requests=[{"request": "research", "reason": failure_sentence(failure)}],
             )
 
     # Ops ride only genuine edit turns: a disobedient model returning
