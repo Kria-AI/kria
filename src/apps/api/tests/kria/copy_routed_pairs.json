@@ -4540,6 +4540,11 @@
    "app/services/scene_placement.py",
    "Took the clip out",
    "Klip çıkarıldı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "clip {number} ({name})",
+   "{number}. klip ({name})"
   ]
  ],
  "retired": [
