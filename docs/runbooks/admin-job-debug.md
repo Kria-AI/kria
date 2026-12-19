@@ -130,6 +130,11 @@ python scripts/admin.py --prod GET creation-threads/<thread_id>/events
 python scripts/admin.py --prod GET "creation-threads/<thread_id>/turns?limit=10"
 ```
 
+For a phone verification run, `scripts/kria/track_thread.py <thread_id> [--follow]` reads the
+events to the last page and prints each event's own `created_at` (UTC and local), the seconds
+since the creator's last message, the installed build (`request_outcome_link.client_build`) and
+whether a create card is open. Take durations for Linear from it, not from when a poll printed.
+
 ## Researched text: which route ran
 
 A job's `agent_runs` show how research wrote its text.
