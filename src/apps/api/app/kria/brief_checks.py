@@ -19655,6 +19655,7 @@ def reply_from_receipts(
     outcomes: Sequence[Mapping[str, Any]] = (),
     declines_after_summary: bool = False,
     planned_ids: Collection[str] = (),
+    declined_on_card: Collection[str] = (),
 ) -> str:
     """The creator-facing reply text alone; see ``reply_and_lead_from_receipts``."""
     return reply_and_lead_from_receipts(
@@ -19665,6 +19666,7 @@ def reply_from_receipts(
         outcomes=outcomes,
         declines_after_summary=declines_after_summary,
         planned_ids=planned_ids,
+        declined_on_card=declined_on_card,
     )[0]
 
 
@@ -19702,6 +19704,7 @@ def reply_and_lead_from_receipts(
     outcomes: Sequence[Mapping[str, Any]] = (),
     declines_after_summary: bool = False,
     planned_ids: Collection[str] = (),
+    declined_on_card: Collection[str] = (),
 ) -> tuple[str, str]:
     """The reply text and its one-line lead; see ``reply_parts_from_receipts``."""
     parts = reply_parts_from_receipts(
@@ -19712,6 +19715,7 @@ def reply_and_lead_from_receipts(
         outcomes=outcomes,
         declines_after_summary=declines_after_summary,
         planned_ids=planned_ids,
+        declined_on_card=declined_on_card,
     )
     return parts.text, parts.lead
 
@@ -19725,6 +19729,7 @@ def reply_parts_from_receipts(
     outcomes: Sequence[Mapping[str, Any]] = (),
     declines_after_summary: bool = False,
     planned_ids: Collection[str] = (),
+    declined_on_card: Collection[str] = (),
 ) -> ReplyParts:
     """Compose the creator-facing reply from receipts only, and its one-line lead.
 
@@ -19752,6 +19757,13 @@ def reply_parts_from_receipts(
 
     ``planned_ids`` (KRI-1508): asks the caller judged render promises against the plan's facts
     (`render_promise_ids`); each reads "Will do at render" and is never a miss.
+
+    ``declined_on_card`` (KRI-1878): asks a heads-up line on the same card already declines
+    (`route_disclosure.asks_declined_on_card`: a length the route does not render). That line
+    is their one line: an unchecked receipt for one is not listed under "Have a look" as well.
+    It is a route decline whose line sits in the heads-up, so it is a miss like one (never the
+    model's summary, which may promise that very length; after it where
+    ``declines_after_summary``) and the lead counts it as not done.
     """
     by_id = {req.id: req for req in brief.requirements}
     judged = [r for r in receipts if is_judged(by_id.get(r.requirement_id), r)]
@@ -19760,6 +19772,10 @@ def reply_parts_from_receipts(
         for r in receipts
         if r.verification == "unchecked" and by_id.get(r.requirement_id) is not None
     ]
+    declined = sum(r.requirement_id in declined_on_card for r in unchecked)
+    unchecked = [r for r in unchecked if r.requirement_id not in declined_on_card]
+    if declines_after_summary:
+        declined = 0
     judged, unchecked = _one_row_per_ask(judged, unchecked, by_id)
     misses = [
         r
@@ -19828,19 +19844,23 @@ def reply_parts_from_receipts(
         if notices:
             text += "\n" + " ".join(notices)
         lead = _reply_lead(
-            judged, outcomes, notices, look_only=not (failed or misses), planned_ids=planned_ids
+            judged,
+            outcomes,
+            notices,
+            look_only=not (failed or misses or declined),
+            planned_ids=planned_ids,
+            declined=declined,
         )
-    elif failed or misses:
-        text = (
-            say(
-                en="Not everything you asked for made it in:\n",
-                tr="İstediklerinin hepsi videoya giremedi:\n",
-            )
-            + body
+    elif failed or misses or declined:
+        header = say(
+            en="Not everything you asked for made it in:\n",
+            tr="İstediklerinin hepsi videoya giremedi:\n",
         )
+        # A declined length alone has no row here: its heads-up line follows this reply.
+        text = header + body if body else header.rstrip("\n")
         if notices:
             text += "\n" + " ".join(notices)
-        lead = _reply_lead(judged, outcomes, notices, planned_ids=planned_ids)
+        lead = _reply_lead(judged, outcomes, notices, planned_ids=planned_ids, declined=declined)
     else:
         text = "\n".join(part for part in ((summary or "").strip(), body) if part)
         kept_summary = (summary or "").strip()
@@ -19942,11 +19962,13 @@ def _reply_lead(
     *,
     look_only: bool = False,
     planned_ids: Collection[str] = (),
+    declined: int = 0,
 ) -> str:
     """The lead of a reply that replaced the model's summary (KRI-1262).
 
     ``look_only``: nothing failed, and the only open items are asks no checker could judge
-    yet, which the reply lists under "Have a look at these in the video".
+    yet, which the reply lists under "Have a look at these in the video". ``declined``: asks
+    the card's heads-up declines (KRI-1878), each one not done.
     """
     rows = [
         str(row.get("status") or "")
@@ -19954,7 +19976,11 @@ def _reply_lead(
         if str(row.get("status") or "") in _LABEL and row.get("name")
     ]
     # KRI-1285: a plan the render carries out is neither done nor partly done yet.
-    statuses = [r.status for r in judged if not _planned_at_render(r, planned_ids)] + rows
+    statuses = (
+        [r.status for r in judged if not _planned_at_render(r, planned_ids)]
+        + rows
+        + ["not_possible"] * declined
+    )
     failed = statuses.count("not_possible")
     if look_only:
         lead = say(en="Have a look at these in the video.", tr="Bunlara videoda bir göz at.")
