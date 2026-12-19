@@ -3144,6 +3144,17 @@ class Settings(BaseSettings):
         "worker lifecycle poll) so one or two missed ticks don't false-alarm.",
     )
 
+    BEAT_WATCHDOG_ENABLED: bool = Field(
+        default=True,
+        description="KRI-1650 kill switch. On: the `light` worker (the one "
+        "consuming `maintenance` with Beat embedded via -B) exits with code 70 "
+        "when its Beat child is dead, or when Beat has written no "
+        "beat:last_publish_at stamp for 5 minutes, so Fly's on-failure "
+        "policy restarts the machine. Never exits in the first 3 minutes or "
+        "when Redis is unreadable. Off: no watchdog thread starts. Apply: "
+        "fly secret + restart light. See docs/runbooks/stalled-scheduler-recovery.md.",
+    )
+
     lyrics_optional_enabled: bool = Field(
         default=False,
         description="Lyrics become an optional capability of track-backed song_text: "

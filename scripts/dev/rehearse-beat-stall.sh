@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # rehearse-beat-stall.sh — local rehearsal of a Beat stall on a running `light` worker
-# and its manual recovery (KRI-1650 incident, KRI-1801 proof). Never contacts Fly.
+# and its recovery (KRI-1650 incident and watchdog, KRI-1801 proof). Never contacts Fly.
 #
 # 1. Starts the API, a render worker (`celery` queue) and a `light` worker with the
 #    fly.toml command (`-Q maintenance,agent-control -B`), on a private `_test`
@@ -8,14 +8,21 @@
 # 2. Clean run: a phone export that was uploaded but never confirmed (screen locked)
 #    is finished by the server sweep (tasks.finalize_uploaded_device_exports).
 # 3. Stall: SIGSTOPs the embedded Beat child while the worker parent stays up (Fly
-#    would still report the machine `started`), seeds a second such export and polls
-#    until /health/beat reports stale. The export must keep waiting.
-# 4. Recovery: kills and restarts the whole `light` worker (= `fly machine restart`),
-#    then checks /health/beat recovers and the waiting export publishes exactly once.
+#    would still report the machine `started`) and seeds a second such export, which
+#    must keep waiting. With the KRI-1650 watchdog on (default, as in production) the
+#    parent must exit by itself with code 70 within ~5.5 minutes and log one
+#    `beat_watchdog_tripped` evidence line. With BEAT_WATCHDOG_ENABLED=false it polls
+#    until /health/beat reports stale with stalled_side "beat" (the KRI-1801 flow).
+# 4. Recovery: starts the `light` worker again (= Fly's on-failure restart, or a
+#    manual `fly machine restart` with the watchdog off), then checks /health/beat
+#    recovers and the waiting export publishes exactly once.
+# 5. Watchdog on only: kill -9 of the new Beat child (an OOM kill); the parent must
+#    exit 70 by itself once its 3-minute start grace is over, and recover on restart.
 #
 # Output: .dev/beat-stall-rehearsal/{timeline.txt,report.json,*.log}. Exit 0 only when
-# every check passed. Takes about BEAT_HEARTBEAT_STALE_AFTER_MIN (default 10, the
-# production value) plus ~6 minutes. Runbook: docs/runbooks/stalled-scheduler-recovery.md
+# every check passed. Takes about 20 minutes with the watchdog on, about
+# BEAT_HEARTBEAT_STALE_AFTER_MIN (default 10) plus ~6 minutes with it off.
+# Runbook: docs/runbooks/stalled-scheduler-recovery.md
 set -uo pipefail
 
 REPO="$(git rev-parse --show-toplevel)"
@@ -48,6 +55,7 @@ export LOCAL_STORAGE_ROOT="$OUT/bucket" LOCAL_STORAGE_BASE_URL=http://storage.te
 export OPENAI_API_KEY=sk-test TOKEN_ENCRYPTION_KEY=test-key-not-used-in-unit-tests
 export ALLOWED_ORIGINS='["http://localhost:3000"]'
 export BEAT_HEARTBEAT_STALE_AFTER_MIN="$STALE_MIN"
+export BEAT_WATCHDOG_ENABLED="${BEAT_WATCHDOG_ENABLED:-true}"
 # The seeded recipe is a phone render: same settings tests/kria/test_render_retry_postgres.py uses.
 export KRIA_RUNTIME_V2_ENABLED=true KRIA_BRIEF_BINDING_ENABLED=false IOS_DEVICE_ONLY_MODE=false
 export IOS_NATIVE_DEVICE_ONLY_ENABLED=true PHONE_RENDERING_ENABLED=true
@@ -117,6 +125,27 @@ check() {  # check <name> <true|false> <detail>
   event "CHECK $1: $([ "$2" = true ] && echo PASS || echo FAIL) — $3"
 }
 
+# KRI-1650: with the watchdog on (the default, as in production) the light worker
+# must exit by itself, code 70, when its Beat child is frozen or killed.
+WATCHDOG=$([ "${BEAT_WATCHDOG_ENABLED:-true}" = false ] && echo off || echo on)
+WATCHDOG_STALE_S=300 WATCHDOG_GRACE_S=180 WATCHDOG_SLACK_S=150
+light_up() { [ -n "$(ps -o stat= -p "$(pid_of light)" 2>/dev/null | tr -d ' ')" ]; }
+expect_watchdog_exit() {  # expect_watchdog_exit <reason> <what was done to Beat>
+  local pid code line
+  pid="$(pid_of light)"
+  if light_up; then
+    check "light_worker_exited_by_itself_after_$2" false "parent $pid still running"
+    stop light
+    return
+  fi
+  wait "$pid" 2>/dev/null; code=$?
+  rm -f "$OUT/light.pid"
+  line=$(grep '"event": "beat_watchdog_tripped"' "$OUT/light.log" | tail -1)
+  event "EXIT light worker $pid exited with code $code"
+  check "light_worker_exited_by_itself_after_${2// /_}" "$([ "$code" = 70 ] && echo true || echo false)" "exit code $code (70 = watchdog, restarted by Fly's on-failure policy)"
+  check "watchdog_logged_evidence_for_${2// /_}" "$([[ "$line" == *"\"reason\": \"$1\""* ]] && echo true || echo false)" "${line:0:600}"
+}
+
 # ── 0. Start ────────────────────────────────────────────────────────────────────
 start api .venv/bin/uvicorn app.main:app --port "$PORT"
 start worker .venv/bin/celery -A app.worker worker --loglevel=info --concurrency=1 -Q celery -n worker-rehearsal@%h
@@ -133,30 +162,52 @@ wait_until 300 5 published clean && ok=true || ok=false
 check clean_export_published_by_server "$ok" "after $((SECONDS - t0)) s: $(state clean)"
 
 # ── 2. Stall Beat inside a running light worker ────────────────────────────────
-BEAT=$(lsof -t "$OUT"/celerybeat-schedule* 2>/dev/null | sort -u | head -1)
+beat_child() { lsof -t "$OUT"/celerybeat-schedule* 2>/dev/null | sort -u | head -1; }
+BEAT=$(beat_child)
 [ -n "$BEAT" ] || die "could not find the Beat child (no process holds the schedule file)"
 kill -STOP "$BEAT"
-event "STALL SIGSTOP Beat child $BEAT; light worker parent $(pid_of light) keeps running"
+event "STALL SIGSTOP Beat child $BEAT; light worker parent $(pid_of light) running (watchdog=$WATCHDOG)"
 seeded=$(seed stalled) || exit 2
 event "SEED stalled $seeded"
-stale_polls=0 waited_while_stale=true parent_up=true
-deadline=$((SECONDS + STALE_MIN * 60 + 300))
-while [ "$SECONDS" -lt "$deadline" ]; do
-  h=$(health); s=$(state stalled)
-  p=$(ps -o stat= -p "$(pid_of light)" | tr -d ' '); b=$(ps -o stat= -p "$BEAT" | tr -d ' ')
-  event "POLL light=${p:-gone} beat=${b:-gone} health=$h export=$(field "$s" phase)"
-  [ -n "$p" ] || parent_up=false
-  [ "$(field "$s" phase)" = "syncing" ] || waited_while_stale=false
-  [[ "$h" == *"HTTP 503" ]] && stale_polls=$((stale_polls + 1))
-  [ "$stale_polls" -ge 2 ] && break
-  sleep 30
-done
-check health_beat_reports_stale "$([ "$stale_polls" -ge 2 ] && echo true || echo false)" "$(health)"
-check light_worker_still_running_during_stall "$parent_up" "worker parent $(pid_of light) stayed up while Beat was frozen"
-check export_waits_while_beat_is_stalled "$waited_while_stale" "$(state stalled)"
 
-# ── 3. Recover: restart the whole light worker (fly machine restart) ───────────
-stop light
+if [ "$WATCHDOG" = on ]; then
+  # FM9 (KRI-1650): the frozen Beat stops moving beat:last_publish_at, the watchdog
+  # in the parent trips after 5 minutes and the process exits 70 on its own.
+  waited=true
+  deadline=$((SECONDS + WATCHDOG_STALE_S + WATCHDOG_SLACK_S))
+  while light_up && [ "$SECONDS" -lt "$deadline" ]; do
+    h=$(health); s=$(state stalled)
+    event "POLL light=$(ps -o stat= -p "$(pid_of light)" | tr -d ' ') beat=$(ps -o stat= -p "$BEAT" | tr -d ' ') health=$h export=$(field "$s" phase)"
+    [ "$(field "$s" phase)" = "syncing" ] || waited=false
+    sleep 15
+  done
+  expect_watchdog_exit beat_publish_stale "SIGSTOP"
+  check export_waits_while_beat_is_stalled "$waited" "$(state stalled)"
+  kill -KILL "$BEAT" 2>/dev/null  # macOS keeps the frozen orphan; on Fly the VM stops with the parent
+else
+  # Kill switch off (BEAT_WATCHDOG_ENABLED=false): the KRI-1801 behaviour, a stale
+  # /health/beat while the parent stays up, recovered only by a manual restart.
+  stale_polls=0 waited_while_stale=true parent_up=true
+  deadline=$((SECONDS + STALE_MIN * 60 + 300))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    h=$(health); s=$(state stalled)
+    p=$(ps -o stat= -p "$(pid_of light)" | tr -d ' '); b=$(ps -o stat= -p "$BEAT" | tr -d ' ')
+    event "POLL light=${p:-gone} beat=${b:-gone} health=$h export=$(field "$s" phase)"
+    [ -n "$p" ] || parent_up=false
+    [ "$(field "$s" phase)" = "syncing" ] || waited_while_stale=false
+    [[ "$h" == *"HTTP 503" ]] && stale_polls=$((stale_polls + 1))
+    [ "$stale_polls" -ge 2 ] && break
+    sleep 30
+  done
+  check health_beat_reports_stale "$([ "$stale_polls" -ge 2 ] && echo true || echo false)" "$(health)"
+  check health_beat_names_the_beat_side "$([[ "$(health)" == *'"stalled_side":"beat"'* ]] && echo true || echo false)" "$(health)"
+  check light_worker_still_running_during_stall "$parent_up" "worker parent $(pid_of light) stayed up while Beat was frozen"
+  check export_waits_while_beat_is_stalled "$waited_while_stale" "$(state stalled)"
+  stop light
+  kill -KILL "$BEAT" 2>/dev/null
+fi
+
+# ── 3. Recover: start the light worker again (what Fly's on-failure policy does) ─
 start_light
 event "RESTART light worker (new parent $(pid_of light))"
 t0=$SECONDS
@@ -165,6 +216,23 @@ check beat_healthy_after_restart "$ok" "after $((SECONDS - t0)) s: $(health)"
 t0=$SECONDS
 wait_until 360 5 published stalled && ok=true || ok=false
 check waiting_export_published_after_restart "$ok" "after $((SECONDS - t0)) s from restart: $(state stalled)"
+
+if [ "$WATCHDOG" = on ]; then
+  # ── 3b. FM8: a dead Beat child (OOM kill) ─────────────────────────────────────
+  BEAT=$(beat_child)
+  [ -n "$BEAT" ] || die "could not find the restarted Beat child"
+  kill -KILL "$BEAT"
+  event "KILL -9 Beat child $BEAT; light worker parent $(pid_of light) running"
+  # Inside the 3-minute grace the watchdog only logs; it exits on the first check after.
+  deadline=$((SECONDS + WATCHDOG_GRACE_S + WATCHDOG_SLACK_S))
+  while light_up && [ "$SECONDS" -lt "$deadline" ]; do sleep 5; done
+  expect_watchdog_exit beat_process_dead "kill -9"
+  start_light
+  event "RESTART light worker (new parent $(pid_of light))"
+  t0=$SECONDS
+  wait_until 180 3 healthy && ok=true || ok=false
+  check beat_healthy_after_second_restart "$ok" "after $((SECONDS - t0)) s: $(health)"
+fi
 
 # One more finalizer tick (2 min): nothing is published or announced twice.
 sleep 130

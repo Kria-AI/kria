@@ -17,6 +17,7 @@ here pin when it must NOT exit:
 
 from __future__ import annotations
 
+import json
 import signal
 import types
 
@@ -101,19 +102,24 @@ def test_fm4_stamp_from_before_this_start_does_not_count_against_it():
 # ── FM5: restart-loop guard ─────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {"beat_alive": False},
-        {"last_publish_at": None, "started_at": T0 - 3600.0},
-    ],
-)
-def test_fm5_inside_grace_never_exits(overrides):
-    now = T0 + GRACE - 1
-    verdict = _evaluate(now=now, started_at=overrides.pop("started_at", T0), **overrides)
-    if verdict.reason == "beat_publish_stale":
-        pytest.fail("a missing stamp is measured from start, it cannot be stale in grace")
+@pytest.mark.parametrize("beat_alive", [True, False, None])
+@pytest.mark.parametrize("publish_readable", [True, False])
+@pytest.mark.parametrize("last_publish_at", [None, T0 - 7200.0, T0])
+@pytest.mark.parametrize("uptime", [0.0, 60.0, GRACE - 1])
+def test_fm5_inside_grace_never_exits(beat_alive, publish_readable, last_publish_at, uptime):
+    verdict = _evaluate(
+        now=T0 + uptime,
+        beat_alive=beat_alive,
+        publish_readable=publish_readable,
+        last_publish_at=last_publish_at,
+    )
+    assert verdict.action != "exit"
+
+
+def test_fm5_dead_beat_inside_grace_is_logged_not_acted_on():
+    verdict = _evaluate(now=T0 + GRACE - 1, beat_alive=False)
     assert verdict.action == "grace"
+    assert verdict.reason == "beat_process_dead"
 
 
 def test_fm5_grace_ends_at_three_minutes():
@@ -126,9 +132,7 @@ def test_fm5_grace_ends_at_three_minutes():
 
 @pytest.mark.parametrize("hours", [0.1, 1, 24])
 def test_fm14_unreadable_stamp_with_live_beat_never_exits(hours):
-    verdict = _evaluate(
-        now=T0 + hours * 3600.0, publish_readable=False, last_publish_at=None
-    )
+    verdict = _evaluate(now=T0 + hours * 3600.0, publish_readable=False, last_publish_at=None)
     assert verdict.action == "unknown"
 
 
@@ -165,7 +169,9 @@ def test_fm7_light_worker_with_embedded_beat_starts():
 def _consumer(queues, beat):
     controller = types.SimpleNamespace(beat=beat, exitcode=None)
     app = types.SimpleNamespace(
-        amqp=types.SimpleNamespace(queues=types.SimpleNamespace(consume_from=dict.fromkeys(queues))),
+        amqp=types.SimpleNamespace(
+            queues=types.SimpleNamespace(consume_from=dict.fromkeys(queues))
+        ),
         conf=types.SimpleNamespace(worker_soft_shutdown_timeout=240.0),
     )
     return types.SimpleNamespace(controller=controller, app=app)
@@ -211,18 +217,18 @@ def test_start_on_light_worker_starts_one_daemon_thread(monkeypatch):
 
 
 class _Harness:
-    def __init__(self, *, beat, readable=True, last_publish_at=None, now=T0):
+    def __init__(self, *, beat, readable=True, last_publish_at=None, last_success_at=None, now=T0):
         self.now = now
         self.kills = []
         self.backstops = []
         self.lines = []
         self.consumer = _consumer({"maintenance"}, beat)
-        self.publish = (readable, last_publish_at)
+        self.stamps = (readable, last_publish_at, last_success_at)
         self.watchdog = wd.BeatWatchdog(
             beat_process=beat,
             controller=self.consumer.controller,
             soft_shutdown_timeout_s=240.0,
-            read_publish=lambda: self.publish,
+            read_stamps=lambda: self.stamps,
             clock=lambda: self.now,
             kill=lambda pid, sig: self.kills.append((pid, sig)),
             arm_backstop=lambda seconds, code: self.backstops.append((seconds, code)),
@@ -245,16 +251,20 @@ def test_fm10_trip_sets_nonzero_exitcode_before_signalling_self():
 
 
 def test_trip_logs_one_evidence_line_with_both_ages():
-    h = _Harness(beat=_Beat(alive=True), last_publish_at=T0 - 10_000.0)
+    h = _Harness(
+        beat=_Beat(alive=True), last_publish_at=T0 - 10_000.0, last_success_at=T0 - 9_000.0
+    )
     h.now = T0 + 600.0
     h.watchdog.check_once()
 
     tripped = [line for line in h.lines if "beat_watchdog_tripped" in line]
     assert len(tripped) == 1
-    assert "beat_publish_stale" in tripped[0]
-    assert "publish_age_s" in tripped[0]
-    assert "success_age_s" in tripped[0]
-    assert "children" in tripped[0]
+    record = json.loads(tripped[0].split(" ", 1)[1])
+    assert record["reason"] == "beat_publish_stale"
+    assert record["publish_age_s"] == pytest.approx(10_600.0)
+    assert record["success_age_s"] == pytest.approx(9_600.0)
+    assert record["exit_code"] == wd.EXIT_CODE
+    assert "children" in record
 
 
 def test_trip_happens_once_even_if_checked_again():
@@ -272,7 +282,7 @@ def test_healthy_beat_never_signals():
     h = _Harness(beat=beat)
     for step in range(0, 7200, 30):
         h.now = T0 + step
-        h.publish = (True, h.now - 20)
+        h.stamps = (True, h.now - 20, h.now - 40)
         h.watchdog.check_once()
     assert h.kills == []
     assert h.consumer.controller.exitcode is None
