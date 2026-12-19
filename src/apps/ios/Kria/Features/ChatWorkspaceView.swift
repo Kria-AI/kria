@@ -2900,7 +2900,7 @@ private struct CreationWorkspaceView: View {
                     isSending: isSending || isActing,
                     canAttach: canAttachMedia,
                     canSendWithoutText: sendGate().canSendWithoutText,
-                    blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || sendGate().blocksForFootage,
+                    blocksSubmission: sendBlock.blocks, sendBlock: sendBlock,
                     placeholder: composerPlaceholder,
                     answering: composerAnswering,
                     showAnsweringQuestion: jumpToQuestion,
@@ -2993,7 +2993,7 @@ private struct CreationWorkspaceView: View {
                 SheetComposerFocus(focusRequest: editorFocusRequest, blurRequest: editorBlurRequest, hasFocus: $editorComposerHasFocus) { focus in
                     ChatComposer(
                         text: promptBinding, isSending: isSending || isActing,
-                        canAttach: editorSession.canAuthorVisuals, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || sendGate().blocksForFootage,
+                        canAttach: editorSession.canAuthorVisuals, blocksSubmission: sendBlock.blocks, sendBlock: sendBlock,
                         placeholder: composerAnswering != nil ? String(localized: "Type your answer") : String(localized: "Add instructions (optional)"),
                         answering: composerAnswering, showAnsweringQuestion: jumpToQuestion,
                         cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
@@ -3929,6 +3929,12 @@ private struct CreationWorkspaceView: View {
         answeringQuestion = nil
         failure = nil
         scrollRequest += 1
+    }
+
+    /// What `blocksSubmission` is made of, so the composer's release log can name the term (KRI-1841).
+    private var sendBlock: ChatSendBlockTerms {
+        ChatSendBlockTerms(thinking: isThinking && !steerNowEnabled, receiptPhase: sendReceipt?.phase,
+                           footage: sendGate().blocksForFootage, sending: isSending, acting: isActing)
     }
 
     private var heldSendContext: ChatSendDispatcher.Context {
