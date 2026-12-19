@@ -3555,11 +3555,13 @@ final class NativeEditorSessionTests: XCTestCase {
 
     /// The canvas reports the live preview's frame (the surface's own callback), as it does on screen: once the item
     /// is ready and the preview has a ticket to show. A report the preview already took is simply not taken twice.
+    /// A text edit updates the live item in place, and its frame counts only once the paused still for it is drawn.
     private static func showLivePreviewFrame(_ session: NativeEditorSession) async throws {
         session.beginPreviewPresentation()
         for _ in 0..<250 where session.player?.currentItem?.status != .readyToPlay || session.admissiblePreviewDisplayTicket == nil {
             try await Task.sleep(for: .milliseconds(20))
         }
+        await session.finishScrubFramesForTesting()
         let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket, "setup: the live preview is on screen")
         session.previewFrameWasShown(player: try XCTUnwrap(session.player), ticket: ticket)
         XCTAssertFalse(session.isPreparingCurrentPreview, "setup: the frame on screen is the current preview's")
