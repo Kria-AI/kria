@@ -145,7 +145,7 @@ groups them, so a failure that hits several creators shows up once, by stage and
   and the table stays as it was; the routes still read it. Apply: fly secret + restart api and
   worker. Kill switch is the same flag set to `false`.
 - **What it stores:** one row per failure occurrence. Kinds: `refusal`, `terminal_failure`,
-  `stalled` (and `contradiction`, PR 2). Stage is `chat`, `dispatch` or `render`; the code is the
+  `stalled` and `contradiction`. Stage is `chat`, `dispatch` or `render`; the code is the
   stored system code, scrubbed like the report's (`other` when not code-shaped). Never chat text,
   error messages, file names or payloads. A test plants a marker in every free-text field and
   fails if it reaches the table, the cursor's summary or a response.
@@ -158,6 +158,12 @@ groups them, so a failure that hits several creators shows up once, by stage and
   with the retry time, not the failure time); a refusal keys once per turn. When a chat turn
   fails because its render failed, the pair is counted once: exact link through the agent
   execution's target Job first, else by project and code (`weak_pairs` counts those).
+- **Contradictions:** the stored `draft_applied` reply of each chat turn the refresh reads is
+  checked with `reply_consistency.contradictions` (against the brief version its receipts were
+  bound to): `draft_self:<capability>`, `wrong_capability:<capability>`. One more shape,
+  `couldnt_over_change` (KRI-1783): every ask "couldn't", the lead is the server's own
+  "I couldn't do that." (any reply language), and the same draft listed other changes. Only the
+  code is stored; the reply, reasons and heads-up text are read and dropped.
 - **Recovered:** a finished video later in the same project marks the project's open incidents
   recovered (`recovered_by = job:<id>`). They stay in the table and in `recovered` counts.
 - **Unresolved** (the default list) needs an incident that has not recovered. A refusal group is
