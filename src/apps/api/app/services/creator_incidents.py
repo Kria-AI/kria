@@ -27,7 +27,6 @@ moves a failure from the row's current state into its retried-failure log:
 
 from __future__ import annotations
 
-import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -41,19 +40,19 @@ from app.kria.turn_outcome import (
 )
 from app.services.cleared_failures import UNKNOWN_TURN_FAILURE
 
-# KRI-1807 lifts these into `app.services.creator_attempts` with public names; switch to that
-# module when it lands so the report, the creator list and these flags share one definition.
-from app.services.creation_health import (  # noqa: PLC2701
-    _RENDER_DEVICE_STATUS,
-    _RENDER_FAILED,
-    _RENDER_NOT_AN_ATTEMPT,
-    _RENDER_SUCCESS,
+# One definition of "failed" for the report, the creator list (KRI-1807) and these flags.
+from app.services.creation_health import (
     NOT_AN_ATTEMPT_OUTCOMES,
+    RENDER_DEVICE_STATUS,
+    RENDER_FAILED,
+    RENDER_NOT_AN_ATTEMPT,
+    RENDER_SUCCESS,
     TURN_DELIVERED,
     TURN_FAILED,
     TURN_IN_PROGRESS,
     TURN_NOT_AN_ATTEMPT,
 )
+from app.services.creator_attempts import code_only, parse_at
 from app.services.job_status import JOB_REAPER_NON_TERMINAL_STATUSES, JobStatus
 
 KINDS = ("refusal", "terminal_failure", "stalled", "contradiction")
@@ -71,25 +70,6 @@ TURN_STALL_CODES = frozenset({"runtime_turn_claims_exhausted"})
 JOB_STALL_CODES = frozenset({"device_render_stale", "no_heartbeat"})
 NO_HEARTBEAT = "no_heartbeat"
 DISPATCH_CODE_PREFIX = "render_dispatch"
-
-# KRI-1807 moves this into `app.services.creator_attempts.code_only`; replace then.
-_CODE_SHAPED = re.compile(r"[A-Za-z0-9_:.\-]{1,80}")
-
-
-def code_only(reason: object) -> str:
-    """The value if it is code-shaped (letters, digits, `_ : . -`, at most 80), else `other`."""
-    text = str(reason or "")
-    return text if not text or _CODE_SHAPED.fullmatch(text) else "other"
-
-
-def parse_at(value: object) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        at = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return at.astimezone(UTC) if at.tzinfo else None
 
 
 def _stamp(at: datetime) -> str:
@@ -169,7 +149,7 @@ def _job_failure(code: str, n: int, at: datetime, on_phone: bool) -> Occurrence:
 
 def detect_job(row: Mapping[str, Any], now: datetime) -> Detection:
     """One render Job → its incidents (retried ones first) or a set-aside label."""
-    on_phone = bool(row.get("on_phone")) or row["status"] == _RENDER_DEVICE_STATUS
+    on_phone = bool(row.get("on_phone")) or row["status"] == RENDER_DEVICE_STATUS
     log = [e for e in row.get("cleared") or [] if isinstance(e, Mapping)]
     occurrences: list[Occurrence] = []
     unreadable = False
@@ -188,13 +168,13 @@ def detect_job(row: Mapping[str, Any], now: datetime) -> Detection:
     set_aside: str | None = None
     if status == JobStatus.CANCELLED.value:
         set_aside = "cancelled"
-    elif status in _RENDER_NOT_AN_ATTEMPT or status in _RENDER_SUCCESS:
+    elif status in RENDER_NOT_AN_ATTEMPT or status in RENDER_SUCCESS:
         pass
-    elif status in _RENDER_FAILED:
+    elif status in RENDER_FAILED:
         occurrences.append(_job_failure(reason or f"no_reason_{status}", nxt, settled, on_phone))
-    elif status == _RENDER_DEVICE_STATUS and reason:
+    elif status == RENDER_DEVICE_STATUS and reason:
         occurrences.append(_job_failure(reason, nxt, row.get("updated_at") or settled, True))
-    elif status == _RENDER_DEVICE_STATUS:
+    elif status == RENDER_DEVICE_STATUS:
         if row.get("paused"):
             set_aside = "cancelled"
         elif now - (row.get("updated_at") or row["created_at"]) > PHONE_QUIET:
@@ -216,7 +196,7 @@ def detect_job(row: Mapping[str, Any], now: datetime) -> Detection:
 
 def job_success_at(row: Mapping[str, Any]) -> datetime | None:
     """When a Job delivered its video, for the recovery pass; None if it did not."""
-    if row["status"] not in _RENDER_SUCCESS:
+    if row["status"] not in RENDER_SUCCESS:
         return None
     return row.get("finished_at") or row.get("updated_at") or row["created_at"]
 
