@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.246.0] - 2026-12-19
+
+### Changed
+- Quiet the iOS chat workspace: one primary, one shadow (#2787) <!-- release-pr: 2787 -->
+
 ## [0.91.245.0] - 2026-12-19
 
 ### Changed
