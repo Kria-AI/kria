@@ -2386,7 +2386,7 @@
     "{n} videos": "{n} Videos",
     "I told you what was happening in each part.": "Ich habe dir erzählt, was in jedem Teil passiert ist.",
     "I still can't do this, as I said earlier": "Das kann ich immer noch nicht, wie ich vorhin gesagt habe",
-    "Another card is too close. Move it, then try again.": "Eine andere Karte ist zu nah dran. Verschieb sie und versuch es noch einmal.",
+    "Another card, scene or clip is too close. Move it, take it out, or pick other words.": "Eine andere Karte, eine Szene oder ein Clip ist zu nah dran. Verschieb das, nimm es heraus oder wähle andere Worte.",
     "The edit has changed. Check the words and try again.": "Der Edit hat sich geändert. Prüf die Worte und versuch es noch einmal.",
     "Your Visuals are full. Remove one, then try again.": "Deine Visuals sind voll. Entferne eins und versuch es noch einmal.",
     "Kria is working on this edit. Try again in a moment.": "Kria arbeitet gerade an diesem Edit. Versuch es gleich noch einmal.",
@@ -2409,7 +2409,10 @@
     "This version did not go through. Make another one.": "Diese Version hat nicht geklappt. Erstelle eine neue.",
     "This is a generated clip. Make another version of it instead.": "Das ist ein generierter Clip. Erstelle stattdessen eine andere Version davon.",
     "These words are too close to the end. Pick earlier words.": "Diese Worte sind zu nah am Ende. Wähl frühere Worte.",
-    "A clip covers words you say. Make a video with your voice first.": "Ein Clip liegt über Worten, die du sagst. Erstelle zuerst ein Video mit deiner Stimme.",
+    "This project is archived, so you cannot add or change clips. Create a new project to make clips.": "Dieses Projekt ist archiviert, deshalb kannst du keine Clips hinzufügen oder ändern. Erstelle ein neues Projekt, um Clips zu machen.",
+    "The video is not ready yet. Finish making it, then try again.": "Das Video ist noch nicht fertig. Stell es fertig und versuch es dann noch einmal.",
+    "Clips do not work on this video. Make a new Talk to camera or Voiceover video to use them.": "Clips funktionieren in diesem Video nicht. Erstelle ein neues Talking- oder Voiceover-Video, um sie zu verwenden.",
+    "Kria does not have the words of this video. Make a new Voiceover video to add clips.": "Kria hat die Worte dieses Videos nicht. Erstelle ein neues Voiceover-Video, um Clips hinzuzufügen.",
     "The clip does not fit here. Check the cards around it, then try again.": "Der Clip passt hier nicht hin. Sieh dir die Karten daneben an und versuch es noch einmal."
   }
 }

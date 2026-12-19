@@ -3,13 +3,16 @@ docs/pipelines/generated-scenes.md, "Generated cutaways"."""
 
 from __future__ import annotations
 
+import unicodedata
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from datetime import datetime
 from typing import Annotated, Any, Literal, TypeVar
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -23,7 +26,24 @@ from app.services import cutaways
 from app.services.cutaways import CutawayRefused
 from app.services.generated_media_consent import CONSENT_REQUIRED_CODE
 
-router = APIRouter()
+
+class _Route(APIRoute):
+    """A 422 that does not repeat what was sent: an answer cannot hold NaN or half a surrogate."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handle = super().get_route_handler()
+
+        async def without_input(request: Request) -> Response:
+            try:
+                return await handle(request)
+            except RequestValidationError as exc:
+                told = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
+                raise RequestValidationError(told) from None
+
+        return without_input
+
+
+router = APIRouter(route_class=_Route)
 _T = TypeVar("_T")
 
 
@@ -31,11 +51,18 @@ class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+def _printable(quote: str) -> str:
+    if any(unicodedata.category(c) == "Cc" and not c.isspace() for c in quote):
+        raise ValueError("The words hold a control character")
+    return quote
+
+
+Quote = Annotated[str, Field(min_length=1, max_length=300), AfterValidator(_printable)]
 SaidAt = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
 class QuoteBody(_Body):
-    quote: str | None = Field(default=None, min_length=1, max_length=300)
+    quote: Quote | None = None
     said_at_s: SaidAt | None = None
     cutaway_id: uuid.UUID | None = None
 
@@ -53,7 +80,7 @@ class TakeBody(_Body):
 
 
 class MakeBody(TakeBody):
-    quote: str = Field(min_length=1, max_length=300)
+    quote: Quote
     said_at_s: SaidAt | None = None
 
 
@@ -104,17 +131,37 @@ def _message(code: str) -> str:
             en="This clip is gone. Pick the words again.",
             tr="Bu klip artık yok. Sözleri yeniden seç.",
         ),
+        "project_archived": lambda: say(
+            en="This project is archived, so you cannot add or change clips. "
+            "Create a new project to make clips.",
+            tr="Bu proje arşivlendi, bu yüzden klip ekleyemez ya da değiştiremezsin. "
+            "Klip yapmak için yeni bir proje oluştur.",
+        ),
+        "no_video": lambda: say(
+            en="The video is not ready yet. Finish making it, then try again.",
+            tr="Video henüz hazır değil. Önce videoyu tamamla, sonra yeniden dene.",
+        ),
         "not_editable": lambda: say(
-            en="A clip covers words you say. Make a video with your voice first.",
-            tr="Klip, söylediğin sözlerin üstüne gelir. Önce sesinin olduğu bir video yap.",
+            en="Clips do not work on this video. "
+            "Make a new Talk to camera or Voiceover video to use them.",
+            tr="Klipler bu videoda çalışmıyor. "
+            "Onları kullanmak için yeni bir Konuşmalı ya da Seslendirme videosu yap.",
+        ),
+        "words_unavailable": lambda: say(
+            en="Kria does not have the words of this video. "
+            "Make a new Voiceover video to add clips.",
+            tr="Kria'da bu videonun sözleri yok. "
+            "Klip eklemek için yeni bir Seslendirme videosu yap.",
         ),
         "quote_not_found": lambda: say(
             en="The video does not say these words. Pick words it says.",
             tr="Videoda bu sözler geçmiyor. Videoda geçen sözleri seç.",
         ),
         "no_room": lambda: say(
-            en="Another card is too close. Move it, then try again.",
-            tr="Başka bir kart çok yakın. Onu taşıyıp yeniden dene.",
+            en="Another card, scene or clip is too close. "
+            "Move it, take it out, or pick other words.",
+            tr="Başka bir kart, sahne ya da klip çok yakın. "
+            "Onu taşı, çıkar ya da başka sözler seç.",
         ),
         "video_ends": lambda: say(
             en="These words are too close to the end. Pick earlier words.",

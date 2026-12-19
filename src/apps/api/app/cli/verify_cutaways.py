@@ -1034,7 +1034,9 @@ def no_room(run: Run, _args: argparse.Namespace) -> None:
         run.evidence["refusal"] = answer.json()["detail"]
         refusal = run.evidence["refusal"]
         run.check("it is refused", (answer.status_code, refusal["code"]) == (409, "no_room"))
-        told = "Another card is too close. Move it, then try again."
+        told = (
+            "Another card, scene or clip is too close. Move it, take it out, or pick other words."
+        )
         run.check("the sentence says what to do", refusal["message"] == told, refusal["message"])
         run.check("the edit is unchanged", _edit_state(world.edit) == before)
         after = world.saved_recipe()

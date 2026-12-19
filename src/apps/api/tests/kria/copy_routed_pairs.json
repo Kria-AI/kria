@@ -4408,8 +4408,23 @@
   ],
   [
    "app/routes/cutaways.py",
-   "A clip covers words you say. Make a video with your voice first.",
-   "Klip, söylediğin sözlerin üstüne gelir. Önce sesinin olduğu bir video yap."
+   "This project is archived, so you cannot add or change clips. Create a new project to make clips.",
+   "Bu proje arşivlendi, bu yüzden klip ekleyemez ya da değiştiremezsin. Klip yapmak için yeni bir proje oluştur."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The video is not ready yet. Finish making it, then try again.",
+   "Video henüz hazır değil. Önce videoyu tamamla, sonra yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Clips do not work on this video. Make a new Talk to camera or Voiceover video to use them.",
+   "Klipler bu videoda çalışmıyor. Onları kullanmak için yeni bir Konuşmalı ya da Seslendirme videosu yap."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria does not have the words of this video. Make a new Voiceover video to add clips.",
+   "Kria'da bu videonun sözleri yok. Klip eklemek için yeni bir Seslendirme videosu yap."
   ],
   [
    "app/routes/cutaways.py",
@@ -4418,8 +4433,8 @@
   ],
   [
    "app/routes/cutaways.py",
-   "Another card is too close. Move it, then try again.",
-   "Başka bir kart çok yakın. Onu taşıyıp yeniden dene."
+   "Another card, scene or clip is too close. Move it, take it out, or pick other words.",
+   "Başka bir kart, sahne ya da klip çok yakın. Onu taşı, çıkar ya da başka sözler seç."
   ],
   [
    "app/routes/cutaways.py",

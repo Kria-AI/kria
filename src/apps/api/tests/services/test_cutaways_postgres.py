@@ -86,11 +86,6 @@ def test_c26_a_clip_covers_a_voiceover_and_leaves_her_voice_alone(world, monkeyp
     assert others(after) == others(before)
 
 
-def test_c8_a_montage_has_no_words_to_cover(world):
-    world.set_variant(resolved_archetype="montage")
-    assert world.refused("/quote", {"quote": QUOTE}) == "not_editable"
-
-
 def test_c1_a_repeated_tap_finds_the_take_it_bought(world):
     offer = world.quote()
     first = world.tap(offer)
@@ -995,6 +990,196 @@ def test_c44_the_end_of_the_video_is_not_called_a_card(world):
     assert ends["code"] == "video_ends" and "card" not in ends["message"]
     blocked = world.call("/quote", {"quote": "Hey everyone"}).json()["detail"]
     assert blocked["code"] == "no_room" and "card" in blocked["message"]
+
+
+def _archive(world):
+    from app.models import CreationThread
+
+    with sync_session() as db:
+        revision = db.get(CreationThread, world.edit.thread_id).revision
+    path = f"/creation-threads/{world.edit.thread_id}/archive"
+    body = {"client_event_id": "archive", "expected_revision": revision}
+    assert world.http("POST", path, json=body).json()["status"] == "archived"
+
+
+def _becomes_a_montage(world):
+    world.set_variant(resolved_archetype="montage")
+
+
+def _becomes_a_montage_with_her_voice(world):
+    from tests.routes import test_scene_montage as montage
+
+    montage._pin(world.edit)
+    with sync_session() as db:
+        job = db.get(Job, world.edit.job_id, with_for_update=True)
+        plan = dict(job.assembly_plan)
+        story = {**plan["guided_story_execution_plan"], "narration": {"voice": "hers"}}
+        job.assembly_plan = {**plan, "guided_story_execution_plan": story}
+        db.commit()
+
+
+def _is_being_made_again(world):
+    with sync_session() as db:
+        job = db.get(Job, world.edit.job_id, with_for_update=True)
+        job.assembly_plan = {**job.assembly_plan, "variants": []}
+        db.commit()
+
+
+def _has_no_video(world):
+    with sync_session() as db:
+        db.get(PlanItem, world.edit.item_id, with_for_update=True).current_job_id = None
+        db.commit()
+
+
+ARCHIVED = (
+    "This project is archived, so you cannot add or change clips. "
+    "Create a new project to make clips."
+)
+NO_CLIPS_HERE = (
+    "Clips do not work on this video. Make a new Talk to camera or Voiceover video to use them."
+)
+NO_VIDEO = "The video is not ready yet. Finish making it, then try again."
+
+
+@pytest.mark.parametrize(
+    ("happens", "code", "sentence"),
+    [
+        (_archive, "project_archived", ARCHIVED),
+        (_becomes_a_montage, "not_editable", NO_CLIPS_HERE),
+        (_becomes_a_montage_with_her_voice, "not_editable", NO_CLIPS_HERE),
+        (_is_being_made_again, "no_video", NO_VIDEO),
+        (_has_no_video, "no_video", NO_VIDEO),
+    ],
+    ids=["archived", "montage", "voiced montage", "being made", "no video"],
+)
+def test_c47_c48_c49_every_step_says_why_the_edit_takes_no_clip(world, happens, code, sentence):
+    card = world.make()
+    base, digest = f"/{card['cutaway_id']}", "0" * 64
+    happens(world)
+    for path, body in (
+        ("/quote", {"quote": QUOTE}),
+        ("/quote", {"cutaway_id": card["cutaway_id"]}),
+        ("", {"quote": QUOTE, "digest": digest}),
+        (f"{base}/takes", {"digest": digest}),
+        (f"{base}/takes/{card['active_take_id']}/choose", None),
+        (f"{base}/changes/{card['undo_change_id']}/undo", None),
+    ):
+        answer = world.call(path, body)
+        assert answer.status_code == 409, (path, answer.text)
+        assert answer.json()["detail"] == {"code": code, "message": sentence}, path
+    assert len(world.fake.submits) == 1
+
+
+@pytest.mark.parametrize("happens", [_archive, _becomes_a_montage, _is_being_made_again])
+def test_c47_c48_c49_a_take_that_is_ready_then_is_not_settled(world, happens):
+    card = world.tap(world.quote())
+    world.work()
+    with sync_session() as db:
+        before = db.get(Job, world.edit.job_id).assembly_plan
+    happens(world)
+    waiting = world.poll(card)
+    assert (waiting["takes"][0]["state"], waiting["takes"][0]["code"]) == ("ready", None)
+    if happens is _archive:
+        return
+    with sync_session() as db:
+        db.get(Job, world.edit.job_id, with_for_update=True).assembly_plan = before
+        db.commit()
+    assert world.poll(card)["card_id"]
+
+
+def _pin_a_rendered_voiceover(world, monkeypatch, *, scenes):
+    """The words a real Voiceover render keeps, with generated scenes on or off."""
+    from app.tasks import generative_build
+    from tests.tasks import test_phone_subtitled_narrated_dispatch as render
+
+    with monkeypatch.context() as patch:
+        patch.setattr(settings, "generated_scenes_enabled", scenes)
+        job, snapshot, _session, _bindings = render._setup_narrated(patch)
+        job.user_id = world.edit.user_id
+        generative_build._run_phone_narrated_job(
+            str(job.id), snapshot, job.all_candidates, ownership_epoch=3
+        )
+        kept = job.assembly_plan["variants"][0].get("narration_words")
+    cutaway_chain.make_it_a_voiceover(world, monkeypatch)
+    world.set_variant(narration_words=kept)
+
+
+def test_c50_a_voiceover_without_stored_words_says_so_and_a_new_one_has_them(world, monkeypatch):
+    _pin_a_rendered_voiceover(world, monkeypatch, scenes=False)
+    for path, body in (("/quote", {}), ("", {"digest": "0" * 64})):
+        answer = world.call(path, {"quote": "Second clip", **body})
+        assert answer.json()["detail"] == {
+            "code": "words_unavailable",
+            "message": "Kria does not have the words of this video. "
+            "Make a new Voiceover video to add clips.",
+        }
+    _pin_a_rendered_voiceover(world, monkeypatch, scenes=True)
+    assert world.quote("Second clip")["start_s"] == pytest.approx(4.0)
+
+
+def test_c50_a_ready_take_is_told_the_words_are_missing(world, monkeypatch):
+    cutaway_chain.make_it_a_voiceover(world, monkeypatch)
+    card = world.tap(world.quote())
+    world.work()
+    world.set_variant(narration_words=None)
+    take = world.poll(card)["takes"][0]
+    assert (take["state"], take["code"]) == ("ready", "words_unavailable")
+    choose = f"/{card['cutaway_id']}/takes/{take['take_id']}/choose"
+    assert world.refused(choose) == "words_unavailable"
+
+
+def _raw(world, path, body):
+    url = f"/plan-items/{world.edit.item_id}/cutaways{path}"
+    return world.http("POST", url, content=body, headers={"Content-Type": "application/json"})
+
+
+@pytest.mark.parametrize("second", ["NaN", "Infinity", "-Infinity", "1e400"])
+def test_c51_a_second_that_is_no_number_is_a_bad_request(world, second):
+    place = f'"quote": "We", "said_at_s": {second}'
+    for path, body in (
+        ("/quote", f"{{{place}}}"),
+        ("", f'{{{place}, "digest": "{"0" * 64}"}}'),
+    ):
+        answer = _raw(world, path, body)
+        assert answer.status_code == 422, answer.text
+        assert answer.json()["detail"][0]["loc"] == ["body", "said_at_s"]
+
+
+@pytest.mark.parametrize("character", ["\\u0000", "\\u0007", "\\u007f", "\\ud800"])
+def test_c52_a_control_character_never_reaches_the_database(world, character):
+    quote, digest = f"I {character}scored 12 goals", world.quote()["digest"]
+    for path, body in (
+        ("/quote", f'{{"quote": "{quote}"}}'),
+        ("", f'{{"quote": "{quote}", "digest": "{digest}"}}'),
+    ):
+        answer = _raw(world, path, body)
+        assert answer.status_code == 422, answer.text
+        assert answer.json()["detail"][0]["loc"] == ["body", "quote"]
+    assert (world.fake.submits, world.operations()) == ([], [])
+
+
+def test_c52_a_line_break_in_the_words_is_a_space(world):
+    assert world.quote("I scored\n12\tgoals")["quote"] == QUOTE
+
+
+@pytest.mark.parametrize("pause", ["scene", "her own clip"])
+def test_c53_a_pause_in_the_way_is_not_called_only_a_card(world, pause):
+    from app.pipeline.phone_scene_segments import segment_row
+    from app.pipeline.phone_talking_inserts import PHONE_INSERT_CLIPS_FIELD
+
+    chain.pin_cut(world.edit, [(0.0, chain.TAKE_S)])
+    assert world.quote()["start_s"] == pytest.approx(9.8)
+    if pause == "scene":
+        scene = segment_row(asset_id=str(uuid.uuid4()), gcs_path="s.mp4", start_s=9.9, duration_s=3)
+        world.set_variant(media_overlays=[scene])
+    else:
+        clip = {"media_id": "clip", "at_take_s": 9.9, "duration_s": 3.0}
+        world.set_variant(**{PHONE_INSERT_CLIPS_FIELD: {"placed": [clip]}})
+    assert world.call("/quote", {"quote": QUOTE}).json()["detail"] == {
+        "code": "no_room",
+        "message": "Another card, scene or clip is too close. "
+        "Move it, take it out, or pick other words.",
+    }
 
 
 def test_c45_the_words_said_nearest_the_asked_second_are_used(world):

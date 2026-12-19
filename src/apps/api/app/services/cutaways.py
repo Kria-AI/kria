@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session, defer
 
 from app.agents._runtime import RunContext
 from app.config import settings
-from app.models import GeneratedMediaOperation, Job, PlanItem, User
+from app.models import CreationThread, GeneratedMediaOperation, Job, PlanItem, User
 from app.services import scene_placement
 from app.services.fal_video_jobs import (
     HAPPY_WAN_PRIME_T2V,
@@ -47,6 +47,7 @@ PROMPT_VERSION = "cutaway-template.v1"
 _NAMESPACE = uuid.UUID("3d1f0a52-6c1e-5f0b-9a37-52c5d3a7e911")
 _FIELD = "cutaway"
 _MAKING = frozenset({"pending", "submitting", "queued"})
+_NO_EDIT = frozenset({"not_editable", "no_video", "project_archived"})
 _EPS = 1e-3
 
 
@@ -161,11 +162,33 @@ def _edit(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:
     nothing to place on."""
     try:
         take = load_take(db, owner_id, item_id)
-    except PlacementRefused as exc:
-        raise CutawayRefused(exc.code) from None
-    if take.job_id is None or take.host == "montage":
-        raise CutawayRefused("not_editable")
+    except PlacementRefused:
+        take = None
+    if take is None or take.job_id is None or take.host == "montage":
+        raise CutawayRefused(_why_no_edit(db, owner_id, item_id))
     return take
+
+
+def _why_no_edit(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> str:
+    """What to tell her when `scene_placement.editable` finds no edit: scenes say one thing for
+    every cause."""
+    chats = set(
+        db.scalars(
+            select(CreationThread.status).where(
+                CreationThread.creator_id == owner_id,
+                CreationThread.active_plan_item_id == item_id,
+            )
+        )
+    )
+    if "archived" in chats and "active" not in chats:
+        return "project_archived"
+    item = db.get(PlanItem, item_id)
+    job = db.get(Job, item.current_job_id) if item and item.current_job_id else None
+    return "not_editable" if job and (job.assembly_plan or {}).get("variants") else "no_video"
+
+
+def _not_found(take: SceneTake) -> CutawayRefused:
+    return CutawayRefused("quote_not_found" if take.words else "words_unavailable")
 
 
 def _takes(
@@ -255,7 +278,7 @@ def quote_cutaway(
     scene = _scene(db, owner_id, item_id)
     passage = _find(scene.take, quote, near_s, within_s=within_s)
     if passage is None:
-        raise CutawayRefused("quote_not_found")
+        raise _not_found(scene.take)
     if cutaway_id is None:
         words = " ".join(filter(None, map(word_key, quote.split())))
         said = f"{item_id}:{passage.said_at_s:.2f}:{words}"
@@ -569,7 +592,7 @@ def poll_cutaway(
                 _lock_video(db, owner_id, item_id)  # the rollback let others go first
                 wanted = _wanted(_known_takes(db, owner_id, item_id, cutaway_id))
                 still = wanted is not None and wanted.id == wanted_id
-                if still and exc.code != "not_editable":  # an edit may come back
+                if still and exc.code not in _NO_EDIT:  # an edit may come back
                     _note(db, wanted, settled=True, refused=exc.code)
         db.commit()
     return read_cutaway(db, owner_id, item_id, cutaway_id)
@@ -652,7 +675,7 @@ def _show(
         facts = _facts(chosen)
         passage = _find(scene.take, facts["quote"], facts["said_at_s"])
         if passage is None:
-            raise CutawayRefused("quote_not_found")
+            raise _not_found(scene.take)
         length_s = _window(scene.take, passage, longest_s=float(chosen.duration_s))
         if length_s is None:
             raise CutawayRefused(_in_the_way(scene.take, passage))
@@ -684,11 +707,15 @@ def _show(
     return BUSY if placed == BUSY else None
 
 
-def _placement(move: Any, *args: Any, **kwargs: Any) -> Any:
+def _placement(
+    move: Any, db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, **kwargs: Any
+) -> Any:
     try:
-        return move(*args, **kwargs)
+        return move(db, owner_id, item_id, **kwargs)
     except PlacementRefused as exc:
-        known = exc.code in {"not_editable", "placement_refused"}
+        if exc.code == "not_editable":
+            raise CutawayRefused(_why_no_edit(db, owner_id, item_id)) from None
+        known = exc.code == "placement_refused"
         raise CutawayRefused(exc.code if known else "take_unavailable") from None
 
 

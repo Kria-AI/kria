@@ -1107,7 +1107,7 @@ Take states:
 | --- | --- | --- |
 | `making` | | fal or our storage is working, or storage will try again by itself. |
 | `ready` | | The take is in Visuals. |
-| `ready` | `no_room`, `video_ends`, `quote_not_found`, `placement_refused` | It is paid for and in Visuals, but could not be put in the edit. `choose` tries again. |
+| `ready` | `no_room`, `video_ends`, `quote_not_found`, `words_unavailable`, `placement_refused` | It is paid for and in Visuals, but could not be put in the edit. `choose` tries again. |
 | `failed` | `visuals_full`, `storage_failed` | The paid file waits for `choose`, for a day. |
 | `failed` | `budget_unavailable` | The spending limit refused it. Nothing was paid. |
 | `failed` | `consent_required` | She withdrew consent while it was made. |
@@ -1123,9 +1123,12 @@ Refusals are `{"detail": {"code": "...", "message": "..."}}` with a sentence in 
 | 403 | `generated_media_consent_required` | She has not accepted the notice. |
 | 404 | `unavailable` | A switch is off for this account. |
 | 404 | `not_found` | No such edit, cutaway, take or change of hers. |
-| 409 | `not_editable` | There is no Talking or Voiceover edit to place on. |
+| 409 | `project_archived` | The project is archived. Nothing opens it again, so the sentence asks for a new project. |
+| 409 | `no_video` | The project has no video yet, or a new one is being made. |
+| 409 | `not_editable` | The video takes no clips: a Montage, or any other video that is not a phone Talking or Voiceover edit. |
+| 409 | `words_unavailable` | The edit has no stored words, so no quote can be found. |
 | 409 | `quote_not_found` | The video does not say these words, or a cut removed them. |
-| 409 | `no_room` | A card leaves less than 1.5 s free. |
+| 409 | `no_room` | A card, or a scene or clip that pauses the video, leaves less than 1.5 s free. |
 | 409 | `video_ends` | The video ends less than 1.5 s after the first word. With more than one source we only know where the speech ends, and that counts as the end. |
 | 409 | `card_too_short` | The clip's card is shorter than 1.5 s. |
 | 409 | `quote_changed` | The digest is stale. Quote again. |
@@ -1136,6 +1139,9 @@ Refusals are `{"detail": {"code": "...", "message": "..."}}` with a sentence in 
 | 409 | `change_not_current` | This is not the newest change the edit shows. |
 | 409 | `busy` | A chat turn holds the draft. Try again. |
 | 409 | `placement_refused` | The editor refused the card. |
+
+A body that is not valid is 422 with FastAPI's list in `detail`, without its `input` field: what was sent
+can be something JSON cannot hold, such as `NaN`.
 
 Two older answers keep a plain sentence in `detail`: 404 for a caller that is not the iPhone app, and
 426 for an app older than the oldest one supported.
@@ -1160,7 +1166,7 @@ at 1080x1920, 30 fps. fal's file comes out 6 to 9% darker and softer (sharpness 
 against 7.9, 6.1 and 10.5). The same crop of one clip, as reference, fal's file and our copy:
 `docs/reviews/generated-cutaways/phone-export-crops.jpg`.
 
-### Failure list (written before the code; C27 to C46 come from its reviews)
+### Failure list (written before the code; C27 to C53 come from its reviews)
 
 Tests: `tests/services/test_cutaways_postgres.py`. "Submits" counts paid requests to fal.
 
@@ -1212,3 +1218,10 @@ Tests: `tests/services/test_cutaways_postgres.py`. "Submits" counts paid request
 | C44 | The video ends right after the words | `video_ends`; no card is blamed | 0 |
 | C45 | The words are said twice and she picks the second place | `said_at_s` covers the second place; an approval without it is stale | 1 |
 | C46 | "Take" is read as filming again | The sentences say "version", in every language | 0 |
+| C47 | The project is archived, also when it has a finished Talking edit | 409 `project_archived` at quote, make, another version, choose and Undo. A take that is ready then is not settled | 0 or 1 |
+| C48 | The video is a Montage, also one with her recorded voice, or another video that takes no clips | 409 `not_editable` on the same five. It never says that her voice is missing | 0 or 1 |
+| C49 | There is no video yet, or a new one is being made | 409 `no_video` on the same five | 0 or 1 |
+| C50 | The edit has no stored words (a Voiceover edit made before they were kept, or with scenes off) | 409 `words_unavailable`, and as the code of a take that is ready. A new Voiceover video keeps its words | 0 or 1 |
+| C51 | `said_at_s` is raw `NaN`, `Infinity` or `1e400` | 422 at quote and make, not a 500 | 0 |
+| C52 | `quote` holds a NUL, another control character or half a surrogate pair | 422 at quote and make, so it never reaches the database or its error log. A line break or a tab is a space | 0 |
+| C53 | A scene or her own inserted clip pauses the video at the words | `no_room` names a card, a scene and a clip, with a step that works for each | 0 |
