@@ -2359,8 +2359,49 @@ def _policy_text_reasons(
     }
 
 
-def _automatic_omission_reason(req: BriefRequirement, strategy: Mapping[str, Any]) -> str | None:
-    """Prove a supported fallback from a known capability, not a missing draft field."""
+def held_draft_state(*, has_head: bool, head_offered: bool) -> str:
+    """The line a held-back draft ends with: what the creator still has.
+
+    "Unchanged" only while the current draft can still be approved: a steer that cancelled its
+    card leaves nothing to approve (prod b165db1a, 05:37:51, said "unchanged" after the card
+    was cancelled at 05:33:47)."""
+    if not has_head:
+        # KRI-613: the receipt lines describe "this draft", so the state line says it was
+        # held back rather than denying it exists.
+        return say(en="I held this first draft back.", tr="Bu ilk taslağı şimdilik beklettim.")
+    if head_offered:
+        return say(en="Your current draft is unchanged.", tr="Mevcut taslağın değişmedi.")
+    return say(
+        en="I didn't make a new draft. The last one is no longer waiting for your approval.",
+        tr="Yeni bir taslak yapmadım. Son taslak artık onayını beklemiyor.",
+    )
+
+
+def _head_still_offered(db: Any, draft_id: uuid.UUID) -> bool:
+    """The draft has no approval card yet, or its latest card is still open or was approved
+    (not denied, cancelled or expired)."""
+    status = db.execute(
+        select(CreatorAgentApproval.status)
+        .where(CreatorAgentApproval.draft_id == draft_id)
+        .order_by(CreatorAgentApproval.created_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return status is None or status in {"pending", "approved", "consumed"}
+
+
+def _automatic_omission_reason(
+    req: BriefRequirement, strategy: Mapping[str, Any], research: Any = None
+) -> str | None:
+    """Prove a supported fallback from a known capability, not a missing draft field.
+
+    ``research``: the result of research before approval. When it failed for ``req``, the
+    draft goes ahead without the sourced text and says why, never held back (prod b165db1a
+    held every draft for 14 minutes). A format limit still asks (`omission_line`)."""
+    from app.kria.research_failure import omission_line  # noqa: PLC0415
+
+    left_out = omission_line(research, req.id)
+    if left_out is not None:
+        return left_out
     if (
         req.kind not in {"text", "style"}
         or _wants_source_sound_kept(req)
@@ -2414,6 +2455,7 @@ def _automatic_omission_ids(
     readiness_report: Mapping[str, Any] | None,
     *,
     strategy: Mapping[str, Any] | None = None,
+    research: Any = None,
 ) -> tuple[str, ...]:
     """Return only deterministic text/style requirements safe to omit automatically.
 
@@ -2435,7 +2477,7 @@ def _automatic_omission_ids(
         req.id: req
         for req in brief.live()
         if not (req.kind == "text" and req.literal and not wants_light_change(req))
-        and _automatic_omission_reason(req, strategy or {}) is not None
+        and _automatic_omission_reason(req, strategy or {}, research) is not None
     }
     if readiness_report is not None:
         if readiness_report.get("policy_problem"):
@@ -3900,11 +3942,17 @@ def _complete_draft_turn(
                 for row in readiness_report["requirements"]
                 if row["disposition"] not in APPROVABLE
             ]
+        failed_draft_research = (
+            draft_research.prepared
+            if draft_research is not None and not draft_research.ready
+            else None
+        )
         automatic_omission_ids = _automatic_omission_ids(
             brief,
             requirement_receipts,
             readiness_report,
             strategy=document.strategy,
+            research=failed_draft_research,
         )
         # A removed title can have an unchecked/missing receipt precisely because
         # the compiler removed it. Its exact server proof supersedes that absence,
@@ -4005,8 +4053,23 @@ def _complete_draft_turn(
         receipts_before_omission = requirement_receipts
         # KRI-1236: the endings the simpler version keeps, without their arrow.
         kept_arrow_ids = arrow_only_ids if simpler_version_chosen else frozenset()
+        # The research ask this draft leaves out, pinned as waived so the render never
+        # searches it after approval (the reply said it is left out).
+        omitted_research_pin: dict | None = None
         if simpler_version_chosen or automatic_omission:
             omitted = [req for req in brief.live() if req.id in unmet_ids]
+            if draft_research is not None and draft_research.requirement.id in unmet_ids:
+                omitted_research_pin = draft_research.prepared.model_copy(
+                    update={
+                        "status": "ready",
+                        "texts": [],
+                        "layers": [],
+                        "evidence_facts": [],
+                        "waived": True,
+                        "reason": "",
+                        "failure": None,
+                    }
+                ).model_dump(mode="json")
             omission_reasons = {
                 str(row["requirement_id"]): str(row.get("reason") or "")
                 for row in (
@@ -4017,7 +4080,9 @@ def _complete_draft_turn(
                 omission_reasons.update(
                     {
                         req.id: _policy_text_omission_reason(req, planned.policy_omitted_texts)
-                        or _automatic_omission_reason(req, document.strategy or {})
+                        or _automatic_omission_reason(
+                            req, document.strategy or {}, failed_draft_research
+                        )
                         for req in omitted
                     }
                 )
@@ -4104,7 +4169,7 @@ def _complete_draft_turn(
                     plan_blockers=_readiness_blockers,
                     creator_request=_readiness_request,
                     prepared_collection_story=document.prepared_collection_story,
-                    prepared_research=_readiness_research,
+                    prepared_research=omitted_research_pin or _readiness_research,
                 )
             requirement_receipts = [
                 {**receipt, "brief_version": brief.version} for receipt in requirement_receipts
@@ -4230,14 +4295,9 @@ def _complete_draft_turn(
             # at approval) is reported in the receipt instead and never asks.
             _refuse_repair_reply(planned)
             db.rollback()
-            draft_state = (
-                say(en="Your current draft is unchanged.", tr="Mevcut taslağın değişmedi.")
-                if head is not None
-                # KRI-613: the receipt lines above describe "this draft", so the state
-                # line says it was held back rather than denying it exists.
-                else say(
-                    en="I held this first draft back.", tr="Bu ilk taslağı şimdilik beklettim."
-                )
+            draft_state = held_draft_state(
+                has_head=head is not None,
+                head_offered=head is not None and _head_still_offered(db, head.id),
             )
             policy_problem = (readiness_report or {}).get("policy_problem")
             if simpler_version_chosen and readiness_report is not None:
@@ -4413,7 +4473,8 @@ def _complete_draft_turn(
                 media=planned.media_snapshot
                 if planned.media_snapshot is not None
                 else _snapshot_media(item),
-                has_draft=head is not None,
+                # "Your current draft is unchanged" only while it can still be approved.
+                has_draft=head is not None and _head_still_offered(db, head.id),
                 creator_id=thread.creator_id,
                 client_protocol=client_protocol,
             )
@@ -4557,7 +4618,7 @@ def _complete_draft_turn(
                         prepared_research=(
                             draft_research.prepared.model_dump(mode="json")
                             if draft_research is not None and draft_research.ready
-                            else None
+                            else omitted_research_pin
                         ),
                     ),
                     "brief_coverage": coverage,
@@ -6481,6 +6542,7 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                             snapshot,
                             turn_id=identifier,
                             deadline=turn_started + float(run_kria_turn.soft_time_limit or 200),
+                            last_run=lease_epoch >= int(settings.kria_turn_auto_continue_max_runs),
                         )
                     from app.kria.editor_repair import with_editor_review  # noqa: PLC0415
 
@@ -6505,6 +6567,12 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                 if outcome == "lost":
                     return {"turn_id": turn_id, "status": "ignored"}
                 if outcome == "continued":
+                    if planned.research_enqueue is not None:
+                        # Started only now: a turn steered away while it planned starts
+                        # nothing (prod b165db1a approved copy for a cancelled turn).
+                        from app.kria.research_preview import enqueue  # noqa: PLC0415
+
+                        enqueue(planned.research_enqueue)
                     try:
                         run_kria_turn.apply_async(
                             args=[turn_id],
