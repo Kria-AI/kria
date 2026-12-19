@@ -33,12 +33,6 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     let scrollRequest: Int
     var questionJump: ChatQuestionJump? = nil
     var dismissKeyboard: () -> Void = {}
-    /// KRI-1842: pin the end after a resize on the next main-actor turn, once the layout that resized it is over, not
-    /// inside it. The editor's chat sheet, raised to full height by the app, lays the transcript out at two heights in
-    /// turn while the keyboard comes up (274 and 366 pt on the iPhone 15 simulator). Pinned again inside each of those
-    /// layouts, the scroll view and the lazy stack ended on different content heights (2,353 and 1,960 pt) and no row
-    /// was drawn above the keyboard. The main chat keeps pinning inside the layout, so its end follows the keyboard.
-    var pinsEndAfterResize = false
     /// Names the layout log line; never changes how the transcript scrolls.
     var surface = ChatScrollSurface.main
     /// Hidden under the editor (the main chat stays alive behind it). Not watched for blank while covered.
@@ -52,8 +46,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     @ViewBuilder let latest: () -> Latest
 
     init(isLoaded: Bool, updateToken: String, scrollRequest: Int, questionJump: ChatQuestionJump? = nil,
-         dismissKeyboard: @escaping () -> Void = {}, pinsEndAfterResize: Bool = false,
-         surface: ChatScrollSurface = .main, isCovered: Bool = false, rowCount: Int = 0,
+         dismissKeyboard: @escaping () -> Void = {}, surface: ChatScrollSurface = .main, isCovered: Bool = false, rowCount: Int = 0,
          @ViewBuilder leading: @escaping () -> Leading, @ViewBuilder content: @escaping () -> Content,
          @ViewBuilder latest: @escaping () -> Latest) {
         self.isLoaded = isLoaded
@@ -61,7 +54,6 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         self.scrollRequest = scrollRequest
         self.questionJump = questionJump
         self.dismissKeyboard = dismissKeyboard
-        self.pinsEndAfterResize = pinsEndAfterResize
         self.surface = surface
         self.isCovered = isCovered
         self.rowCount = rowCount
@@ -81,7 +73,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
     /// How many more content-height changes may scroll to the end before the transcript itself changes again.
     @State private var heightFollows = HeightFollowBudget()
-    /// Bumped by each resize that `pinsEndAfterResize` defers; the latest one pins the end.
+    /// Bumped by each resize; the latest one pins the end on the next main-actor turn.
     @State private var resizesToPin = 0
     /// KRI-1846: whether the transcript shows no row, and the timer that reports it.
     @State private var blankWatch = ChatBlankViewportWatch()
@@ -153,7 +145,11 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             let viewportChanged = old.inset != new.inset || old.viewport != new.viewport
             guard viewportChanged || (old.height != new.height && heightFollows.take()) else { return }
             blankWatch.trigger = viewportChanged ? .resize : .growth
-            if viewportChanged && pinsEndAfterResize {
+            // KRI-1842, KRI-1846: a resize (keyboard, answering capsule, waiting bar, sheet height) pins the end on the
+            // next main-actor turn, once the layout that resized the transcript is over, never inside it. Pinned inside
+            // each of two layouts in a row, the scroll view and the lazy stack ended on different content heights
+            // (2,353 and 1,960 pt in the editor sheet) and no row was drawn: the white chat.
+            if viewportChanged {
                 resizesToPin &+= 1
                 return
             }
@@ -195,8 +191,15 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         }
         .onScrollGeometryChange(for: ChatBlankViewportWatch.Layout.self) { geometry in
             .init(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height, bottomInset: geometry.contentInsets.bottom)
-        } action: { _, layout in
+        } action: { old, layout in
             blankWatch.layout = layout
+            #if DEBUG
+            // KRI-1846: what the transcript measures as its room, for UI tests (only when it changes, not per scrolled frame).
+            if old.viewport != layout.viewport || old.bottomInset != layout.bottomInset {
+                PerfCounters.shared.set("chat.\(surface.rawValue).viewport", Int(layout.viewport.rounded()))
+                PerfCounters.shared.set("chat.\(surface.rawValue).bottomInset", Int(layout.bottomInset.rounded()))
+            }
+            #endif
         }
         // KRI-1846: a row counts as on screen with any part of it drawn there (the newest rows' block can be several
         // screens tall). Only the transcripts with the newest rows' block are watched: their rows are named by strings.

@@ -68,13 +68,17 @@ final class EditorChatSheetUITests: XCTestCase {
         let settled = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == nil OR value == %@", ""), object: app.buttons["native-editor-conversation"])
         XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 60), .completed, "the editor turn finishes")
-        // Drag the sheet away the way a creator does (the keyboard goes with it).
-        for _ in 0..<3 where sheet.exists {
-            let top = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: sheet.frame.midX, dy: sheet.frame.minY + 8))
-            top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: app.frame.height)))
-            _ = sheet.waitForNonExistence(timeout: 3)
+        // Close the sheet from its ready card's Open editor, keyboard still up (KRI-986). The card sits above the sent
+        // prompt and the reply: scroll the sheet's conversation back to it.
+        let openEditor = sheet.buttons["Open editor"]
+        XCTAssertTrue(openEditor.waitForExistence(timeout: 10), "the sheet's ready card offers Open editor")
+        for _ in 0..<6 where !openEditor.isHittable {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 160)))
         }
-        XCTAssertFalse(sheet.exists, "the editor's chat sheet closes")
+        XCTAssertTrue(openEditor.isHittable, "Open editor is reachable in the sheet")
+        openEditor.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), "Open editor closes the editor's chat sheet")
         let back = app.buttons["native-editor-back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 5), "the editor shows its back button")
         back.tap()
@@ -83,7 +87,9 @@ final class EditorChatSheetUITests: XCTestCase {
             Thread.sleep(forTimeInterval: delay)
             guard assertMainChatIsDrawn(app, moment: "back from the editor \(index)") else { break }
         }
-        let blank = (counters(app)["chat.blankViewport"] ?? 0) - (before["chat.blankViewport"] ?? 0)
+        let after = counters(app)
+        print("KRI-1846 back from the editor: main viewport=\(after["chat.main.viewport"] ?? -1) bottomInset=\(after["chat.main.bottomInset"] ?? -1) scrollToEnd+\((after["chat.scrollToEnd"] ?? 0) - (before["chat.scrollToEnd"] ?? 0)) visibleRows=\(after["chat.visibleRows"] ?? -1)")
+        let blank = (after["chat.blankViewport"] ?? 0) - (before["chat.blankViewport"] ?? 0)
         XCTAssertEqual(blank, 0, "the transcript reported itself blank \(blank) times (KRI-1846 detector)")
     }
 
@@ -240,8 +246,8 @@ final class EditorChatSheetUITests: XCTestCase {
     @discardableResult
     private func assertMainChatIsDrawn(_ app: XCUIApplication, moment: String) -> Bool {
         let header = app.buttons["workspace-menu-toggle"]
-        let field = app.textFields["Message Kria"]
-        guard header.exists, field.exists else {
+        let fields = app.textFields.matching(NSPredicate(format: "label == %@", "Message Kria"))
+        guard header.exists, let field = fields.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
             XCTFail("the main chat shows its header and composer at \(moment)")
             return false
         }
