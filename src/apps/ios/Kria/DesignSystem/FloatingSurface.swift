@@ -119,7 +119,7 @@ struct WorkspaceTopRow<Leading: View, Trailing: View>: View {
             leading
             if title.isEmpty {
                 // Untitled chats keep the slot so the circles stay at the edges, and show no title.
-                Color.clear.frame(maxWidth: .infinity, minHeight: 44).accessibilityHidden(true)
+                Color.clear.frame(height: 44).accessibilityHidden(true)
             } else {
                 Text(title)
                     .kriaType(.button)
