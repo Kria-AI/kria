@@ -23,6 +23,7 @@ from app.kria.route_capabilities._types import (
     NotApplied,
     RenderEntry,
     RouteReaders,
+    WithAsks,
 )
 
 ROUTE_DIRECTION = "fast_montage"
@@ -54,18 +55,36 @@ def _catalog_pacing_copy() -> None:
     )
 
 
-def _pacing_notice(value: Any, strategy: Mapping[str, Any]) -> str | None:
+def _disclosure_strategy(
+    strategy: Mapping[str, Any], requirements: Sequence[BriefRequirement] | None = None
+) -> dict[str, Any]:
+    from app.pipeline.glossary_pacing import curve_disclosure_strategy  # noqa: PLC0415
+
+    return curve_disclosure_strategy(dict(strategy), requirements)
+
+
+def _pacing_notice(
+    value: Any,
+    strategy: Mapping[str, Any],
+    requirements: Sequence[BriefRequirement] | None = None,
+) -> str | None:
     from app.pipeline.glossary_pacing import disclosure_pair  # noqa: PLC0415
 
     _catalog_pacing_copy()
-    pacing, _direction = disclosure_pair(dict(strategy))
+    disclosed = _disclosure_strategy(strategy, requirements)
+    pacing, _direction = disclosure_pair(disclosed)
     return pacing_line(_pace_applied, pacing[0], pacing[1])(value, strategy)
 
 
-def _direction_notice(value: Any, strategy: Mapping[str, Any]) -> str | None:
+def _direction_notice(
+    value: Any,
+    strategy: Mapping[str, Any],
+    requirements: Sequence[BriefRequirement] | None = None,
+) -> str | None:
     from app.pipeline.glossary_pacing import disclosure_pair  # noqa: PLC0415
 
-    _pacing, direction = disclosure_pair(dict(strategy))
+    disclosed = _disclosure_strategy(strategy, requirements)
+    _pacing, direction = disclosure_pair(disclosed)
     return direction_line(ROUTE_DIRECTION, direction[0], direction[1])(value, strategy)
 
 
@@ -92,8 +111,8 @@ def _guided_sfx_limit():  # noqa: ANN202
 FIELD_HANDLING: dict[str, Handling] = {
     "intro_hook": NotApplied(lines.hook),
     "story_structure": NotApplied(lines.story),
-    "pacing": NotApplied(_pacing_notice),
-    "direction": NotApplied(_direction_notice),
+    "pacing": NotApplied(WithAsks(_pacing_notice)),
+    "direction": NotApplied(WithAsks(_direction_notice)),
     "caption_style": NotApplied(_caption_style),
     "optional_treatments": NotApplied(lines.treatments),
     "archetype": NotApplied(lines.archetype),

@@ -3824,16 +3824,10 @@ def _job_transition_creator_asked(job_id: str | None) -> bool:
     strategy = candidates.get("creator_strategy")
     if isinstance(strategy, dict) and strategy.get("transition_creator_asked") is True:
         return True
-    from app.pipeline.transitions import creator_asked_transition, creator_turn_text
+    # Standalone template jobs have no chat strategy. Their input values are
+    # place and subject fields, not creator transition asks.
+    from app.pipeline.transitions import creator_turn_text
 
-    request = candidates.get("creator_request")
-    if isinstance(request, str) and creator_asked_transition(request):
-        return True
-    inputs = candidates.get("inputs")
-    if isinstance(inputs, dict) and any(
-        isinstance(value, str) and creator_asked_transition(value) for value in inputs.values()
-    ):
-        return True
     # Chat jobs can reach this renderer without the pin copied onto the row.
     # The owning thread still has the creator's words.
     try:

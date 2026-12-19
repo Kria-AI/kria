@@ -458,6 +458,24 @@ def test_disclosure_stays_flat_when_the_curve_was_skipped():
     assert "fast" not in song[0]
 
 
+def test_montage_notice_reads_a_requirement_only_freeze():
+    from app.kria.brief import BriefRequirement
+    from app.kria.route_capabilities.unified_montage import _direction_notice, _pacing_notice
+
+    freeze = BriefRequirement(
+        id="r1",
+        kind="timing",
+        scope="global",
+        description="Freeze the frame for one second",
+        facts={"duration_s": 1, "freeze_frame": True},
+    )
+    strategy = {"pacing": "balanced", "direction": "slow_build", "clip_count": 8}
+    pacing = _pacing_notice("balanced", strategy, [freeze])
+    direction = _direction_notice("slow_build", strategy, [freeze])
+    assert pacing is not None and "fast" in pacing and "open long" not in pacing
+    assert direction is not None and "fast montage" in direction
+
+
 def test_planner_pins_survive_strategy_validation():
     from app.agents._schemas.creator_agent import CreativeStrategy
     from app.kria.planner import _pin_glossary_asks
@@ -469,6 +487,7 @@ def test_planner_pins_survive_strategy_validation():
     assert not creator_asked_transition("no dissolves")
     assert not creator_asked_transition("don't use whip-pan")
     assert not creator_asked_transition("without crossfade")
+    assert creator_asked_transition("no music, dissolve between shots")
     pinned = _pin_glossary_asks(
         {"pacing": "balanced"},
         "build in bursts and dissolve between shots",
@@ -486,67 +505,84 @@ def test_planner_pins_survive_strategy_validation():
     assert "transition_creator_asked" not in plain
 
 
-def test_creator_text_reaches_the_template_transition():
-    """An earlier chat ask survives a re-plan and keeps the recipe transition."""
+def _asked_on_job(monkeypatch, job) -> bool:
+    """Read the pin the renderer reads, from the job row the factory built."""
+    import uuid
+
+    from app.tasks import template_orchestrate
+
+    if job.id is None:
+        job.id = uuid.uuid4()
+
+    class _Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def get(self, _model, job_id):
+            return job if job_id == job.id else None
+
+        def execute(self, _statement):
+            class _Result:
+                def scalar_one_or_none(self):
+                    return None
+
+                def scalars(self):
+                    return self
+
+                def all(self):
+                    return []
+
+            return _Result()
+
+    monkeypatch.setattr(template_orchestrate, "_sync_session", lambda: _Session())
+    return template_orchestrate._job_transition_creator_asked(f"{job.id}#v1")
+
+
+def test_creator_text_reaches_the_template_transition(monkeypatch):
+    """Chat text pins the strategy, the generative job stores it, the renderer keeps the cut."""
+    import uuid
+
     from app.kria.planner import _pin_glossary_asks
-    from app.pipeline.transitions import coerce_recipe_transition, stamp_template_job_pins
+    from app.models import Job
+    from app.pipeline.transitions import coerce_recipe_transition
     from app.services.choice_questions import tag_event
-    from app.tasks.template_orchestrate import _build_single_pass_spec
+    from app.services.generative_jobs import build_generative_job
 
-    earlier = tag_event("user", {"turn_id": "t1"}, "user_message", "dissolve between shots")
-    replan = tag_event("user", {"turn_id": "t2"}, "user_message", "make the middle a bit tighter")
-    pinned = _pin_glossary_asks(
-        {"pacing": "balanced"}, "make the middle a bit tighter", [earlier, replan]
+    def rendered(text: str, later: str) -> str:
+        earlier = tag_event("user", {"turn_id": "t1"}, "user_message", text)
+        replan = tag_event("user", {"turn_id": "t2"}, "user_message", later)
+        pinned = _pin_glossary_asks({"pacing": "balanced"}, later, [earlier, replan])
+        job = build_generative_job(
+            user_id=uuid.uuid4(),
+            clip_paths=["slot-uploads/a.mp4", "slot-uploads/b.mp4"],
+            creator_strategy=pinned,
+            creator_request=f"{text}\n{later}",
+        )
+        stored = (job.all_candidates or {}).get("creator_strategy") or {}
+        asked = _asked_on_job(monkeypatch, job)
+        assert asked is (stored.get("transition_creator_asked") is True)
+        return coerce_recipe_transition("dissolve", creator_asked=asked)
+
+    assert rendered("dissolve between shots", "make the middle a bit tighter") == "dissolve"
+    assert (
+        rendered("no music, dissolve between shots", "make the middle a bit tighter") == "dissolve"
     )
-    assert pinned["transition_creator_asked"] is True
+    assert rendered("no dissolves", "make the middle a bit tighter") == "hard-cut"
 
-    candidates = stamp_template_job_pins(
-        {"clip_paths": ["a.mp4", "b.mp4"], "inputs": {"location": "Tokyo"}},
-        strategy=pinned,
+    standalone = Job(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        job_type="template",
+        raw_storage_path="slot-uploads/a.mp4",
+        all_candidates={
+            "clip_paths": ["slot-uploads/a.mp4"],
+            "inputs": {"location": "Wipeout Beach"},
+        },
     )
-    assert candidates["transition_creator_asked"] is True
-    rerolled = stamp_template_job_pins(
-        {"clip_paths": ["a.mp4", "b.mp4"], "inputs": {"location": "Tokyo"}},
-        inherited=candidates,
-    )
-    assert rerolled["transition_creator_asked"] is True
-
-    asked = coerce_recipe_transition(
-        "dissolve",
-        creator_asked=bool(rerolled.get("transition_creator_asked")),
-    )
-    assert asked == "dissolve"
-
-    from unittest.mock import MagicMock
-
-    def step(position: int, transition_in: str = "none"):
-        item = MagicMock()
-        item.clip_id = f"clip_{position}"
-        item.slot = {"position": position, "transition_in": transition_in}
-        if rerolled.get("transition_creator_asked"):
-            item.slot["transition_creator_asked"] = True
-        return item
-
-    from tests.pipeline.test_single_pass import TestBuildSinglePassSpec
-
-    spec = _build_single_pass_spec(
-        plans=[
-            TestBuildSinglePassSpec._plan(slot_idx=0),
-            TestBuildSinglePassSpec._plan(slot_idx=1),
-        ],
-        interstitial_map={},
-        steps=[step(1), step(2, "dissolve")],
-    )
-    assert spec.transitions == ["crossfade"]
-
-    negated = tag_event("user", {}, "user_message", "no dissolves")
-    cleared = _pin_glossary_asks(pinned, "no dissolves", [earlier, negated])
-    assert "transition_creator_asked" not in cleared
-    plain_job = stamp_template_job_pins(
-        {"clip_paths": ["a.mp4"], "inputs": {"location": "no dissolves"}},
-        strategy=cleared,
-    )
-    assert plain_job.get("transition_creator_asked") is not True
+    assert _asked_on_job(monkeypatch, standalone) is False
     assert coerce_recipe_transition("dissolve", creator_asked=False) == "hard-cut"
 
 

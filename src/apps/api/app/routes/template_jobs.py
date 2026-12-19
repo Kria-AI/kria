@@ -28,7 +28,6 @@ from app import storage
 from app.auth import CurrentUserOrSynthetic, ensure_job_owner
 from app.database import AsyncSessionLocal, get_db
 from app.models import Job, VideoTemplate
-from app.pipeline.transitions import stamp_template_job_pins
 from app.services.job_storage_paths import (
     job_input_path_matches_owner,
     project_media_reference_lock_key,
@@ -299,17 +298,15 @@ async def create_template_job(
         template_id=req.template_id,
         raw_storage_path=req.clip_gcs_paths[0],
         selected_platforms=req.selected_platforms,
-        all_candidates=stamp_template_job_pins(
-            {
-                "clip_paths": req.clip_gcs_paths,
-                "inputs": req.inputs,
-                **(
-                    {_TEMPLATE_SUBMISSION_KEY_FIELD: submission_key}
-                    if submission_key is not None
-                    else {}
-                ),
-            }
-        ),
+        all_candidates={
+            "clip_paths": req.clip_gcs_paths,
+            "inputs": req.inputs,
+            **(
+                {_TEMPLATE_SUBMISSION_KEY_FIELD: submission_key}
+                if submission_key is not None
+                else {}
+            ),
+        },
         assembly_plan=(
             {TEMPLATE_UPLOAD_PROMOTION_FIELD: promotion_journal}
             if promotion_journal is not None
@@ -483,13 +480,10 @@ async def reroll_template_job(
         template_id=original.template_id,
         raw_storage_path=clip_paths[0],
         selected_platforms=original.selected_platforms or ["tiktok", "instagram", "youtube"],
-        all_candidates=stamp_template_job_pins(
-            {
-                "clip_paths": clip_paths,
-                "inputs": inherited_inputs,
-            },
-            inherited=original_candidates,
-        ),
+        all_candidates={
+            "clip_paths": clip_paths,
+            "inputs": inherited_inputs,
+        },
         status="queued",
     )
     db.add(new_job)

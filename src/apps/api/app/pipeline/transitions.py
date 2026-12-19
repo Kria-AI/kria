@@ -103,8 +103,14 @@ _BURST_CLEAR = re.compile(r"\b(?:no|not|without|don't|do not)\b.{0,24}\bbursts?\
 
 
 def _negated_before(blob: str, start: int) -> bool:
-    window = blob[max(0, start - 32) : start]
-    return _NEGATION.search(window) is not None
+    """True when a negation sits in the same clause as the transition name."""
+    window = blob[max(0, start - 48) : start]
+    cut = max(window.rfind(mark) for mark in ",;.!?\n")
+    but = window.rfind(" but ")
+    if but > cut:
+        cut = but + len(" but") - 1
+    clause = window[cut + 1 :]
+    return _NEGATION.search(clause) is not None
 
 
 def creator_asked_transition(text: str | None) -> bool:
@@ -179,51 +185,6 @@ def creator_turn_text(event: object) -> str | None:
     if isinstance(content, str) and content.strip():
         return content
     return None
-
-
-def stamp_template_job_pins(
-    candidates: dict,
-    *,
-    strategy: dict | None = None,
-    inherited: dict | None = None,
-) -> dict:
-    """Put the creator's transition ask on the job ``template_orchestrate`` renders.
-
-    Template jobs are created with clips and inputs. The pin is copied from the
-    approved strategy, a rerolled job, or creator text already on the job.
-    """
-    stamped = dict(candidates)
-    source = inherited if isinstance(inherited, dict) else {}
-    prior_strategy = source.get("creator_strategy")
-    incoming = strategy if isinstance(strategy, dict) else None
-    if incoming is None and isinstance(prior_strategy, dict):
-        incoming = prior_strategy
-    texts: list[str] = []
-    inputs = stamped.get("inputs")
-    if isinstance(inputs, dict):
-        texts.extend(value for value in inputs.values() if isinstance(value, str))
-    request = stamped.get("creator_request") or source.get("creator_request")
-    if isinstance(request, str) and request.strip():
-        texts.append(request)
-    asked, burst = glossary_pins_from_turns(texts)
-    if incoming and incoming.get("transition_creator_asked") is True and asked is not False:
-        asked = True
-    if source.get("transition_creator_asked") is True and asked is not False:
-        asked = True
-    if incoming and incoming.get("pacing_curve") == "clustered_burst" and burst is not False:
-        burst = True
-    if asked is True:
-        stamped["transition_creator_asked"] = True
-    if burst is True:
-        stamped["pacing_curve"] = "clustered_burst"
-    if incoming:
-        pinned_strategy = dict(incoming)
-        if asked is True:
-            pinned_strategy["transition_creator_asked"] = True
-        if burst is True:
-            pinned_strategy["pacing_curve"] = "clustered_burst"
-        stamped["creator_strategy"] = pinned_strategy
-    return stamped
 
 
 def coerce_recipe_transition(raw: str, *, creator_asked: bool = False) -> str:
