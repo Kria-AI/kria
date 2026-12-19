@@ -306,3 +306,38 @@ def test_is_alive_raising_does_not_crash_the_check():
     h = _Harness(beat=_Broken(), last_publish_at=T0)
     h.now = T0 + 60
     assert h.watchdog.check_once().action == "ok"
+
+
+# ── FM15: a worker that is already shutting down is left alone ──────────────
+# A deploy stop (SIGQUIT) stops the Beat child early, while the soft shutdown
+# still waits up to 240 s for running tasks. A trip then would send a second
+# SIGQUIT, which turns the soft shutdown into a cold one and cuts those tasks.
+
+
+def test_fm15_dead_beat_during_shutdown_never_signals():
+    h = _Harness(beat=_Beat(alive=False))
+    h.watchdog.stop()
+    for step in range(int(GRACE), 3600, 30):
+        h.now = T0 + step
+        h.watchdog.check_once()
+    assert h.kills == []
+    assert h.backstops == []
+    assert h.consumer.controller.exitcode is None
+
+
+def test_fm15_stop_ends_the_run_loop():
+    h = _Harness(beat=_Beat(alive=True))
+    sleeps = []
+    h.watchdog._sleep = lambda s: (sleeps.append(s), h.watchdog.stop())
+    h.watchdog.run()  # returns instead of looping forever
+    assert len(sleeps) == 1
+    assert h.kills == []
+
+
+def test_fm15_shutdown_hook_stops_the_started_watchdog(monkeypatch):
+    monkeypatch.setattr(wd.settings, "BEAT_WATCHDOG_ENABLED", True)
+    monkeypatch.setattr(wd.threading.Thread, "start", lambda self: None)
+    watchdog = wd.start_beat_watchdog(_consumer({"maintenance"}, _Beat()))
+    wd.stop_beat_watchdog()
+    assert watchdog.stopped is True
+    wd.stop_beat_watchdog()  # no watchdog, or called twice: a no-op

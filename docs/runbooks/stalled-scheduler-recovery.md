@@ -150,7 +150,10 @@ It never exits:
   machine that cannot start Beat does not loop faster than that;
 - while Redis is unreadable and the Beat child is alive (`beat_watchdog_unknown`);
 - on a stuck pool with Beat still sending (`stalled_side: "workers"`), because
-  killing a busy worker cuts running chat turns.
+  killing a busy worker cuts running chat turns;
+- once the worker is already shutting down (a deploy stop stops Beat first): a
+  second SIGQUIT would turn the soft shutdown into a cold one and cancel the
+  tasks it is waiting for.
 
 A stamp left by the previous machine counts from the new start, so a restart is
 judged on its own Beat.
