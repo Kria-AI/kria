@@ -107,6 +107,14 @@ import XCTest
         XCTAssertFalse(text.contains(Self.secretMessage) || text.contains(Self.secretDraft) || text.contains("Elm"))
     }
 
+    func testOpeningAnEmptyChatWritesNothingToTheDiagnosticsRing() throws {
+        let defaults = ChatSendDispatcherTests.defaults()
+        ChatSendDiagnostics.record(reason: "chat-open", defaults: defaults, uploads: FakeHeldUploads(), projectID: UUID())
+        let file = directory.appendingPathComponent("native-preview-diagnostics.json")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path),
+                       "a chat with nothing stored must not push failures out of the 150-event file")
+    }
+
     // MARK: The composer's disabled-Send line
 
     func testComposerLineNamesEveryTermWhenSendIsOffWithText() throws {

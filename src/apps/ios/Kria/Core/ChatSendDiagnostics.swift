@@ -67,13 +67,23 @@ enum ChatSendDiagnostics {
         return rows
     }
 
-    /// Writes `snapshot` to the diagnostics file and the release log, one line per row.
+    /// Writes `snapshot` to the release log, one line per row, and to the diagnostics file the rows that hold
+    /// something: the file is a 150-event ring, and empty rows from every chat open would push failures out of it.
     @MainActor static func record(reason: String, defaults: UserDefaults, uploads: HeldSendUploads, projectID: UUID? = nil) {
         for row in snapshot(defaults: defaults, uploads: uploads, projectID: projectID) {
             var fields = row
             fields["reason"] = reason
-            NativePreviewDiagnostics.record("chat-send-state", fields: fields)
+            if holdsState(row) { NativePreviewDiagnostics.record("chat-send-state", fields: fields) }
             log.notice("chat-send-state \(line(fields), privacy: .public)")
+        }
+    }
+
+    private static func holdsState(_ row: [String: String]) -> Bool {
+        switch row["kind"] {
+        case "receipt": true
+        case "held-index": row["count"] != "0"
+        case "uploads": row["inProgress"] != "0" || row["failed"] != "0"
+        default: false
         }
     }
 
