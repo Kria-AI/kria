@@ -59,6 +59,7 @@ final class CutawayUITests: XCTestCase {
         create.tap()
         let make = app.buttons["cutaway-make"]
         XCTAssertTrue(make.waitForExistence(timeout: 40), "the chat offers the clip once the video is ready")
+        wait(for: make, "enabled == true")
         reveal(make, in: app)
         return make
     }
