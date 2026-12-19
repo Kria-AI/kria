@@ -260,6 +260,190 @@ import XCTest
         XCTAssertEqual(api.posts.first?.outcomeContext?.relation, .revision)
     }
 
+    // MARK: KRI-1841: an unconfirmed message re-sends itself
+
+    /// FM1: offline the POST never arrives; when the connection is back the frozen request goes once, same id and body.
+    func testUnconfirmedMessageIsResentOnceWhenTheConnectionComesBack() async throws {
+        let net = FakeConnectivity(online: false)
+        let (dispatcher, drafts, _, api) = Self.make(net: net, stored: [Self.chat: Self.unconfirmed(id: "offline-1")])
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.count, 0, "nothing is posted while the phone is offline")
+
+        net.goOnline()
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.map(\.clientEventID), ["offline-1"])
+        XCTAssertEqual(api.bodies.first, Self.frozenBody(id: "offline-1"), "the frozen request is sent as it was")
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .accepted)
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.turnID, "turn-1")
+
+        net.goOnline()
+        net.foreground.send()
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.count, 1, "an accepted message is never posted again")
+    }
+
+    /// FM2: the launch sweep covers every stored unconfirmed message and nothing else.
+    func testLaunchResendsEveryStoredUnconfirmedMessageAndNothingElse() async throws {
+        let other = UUID(), heldChat = UUID(), acceptedChat = UUID()
+        var held = Self.receipt(id: "held")
+        held.phase = .held
+        held.awaitedUploadIDs = [UUID()]
+        var accepted = Self.unconfirmed(id: "accepted")
+        accepted.phase = .accepted
+        let (dispatcher, _, uploads, api) = Self.make(stored: [
+            Self.chat: Self.unconfirmed(id: "first"), other: Self.unconfirmed(id: "second"),
+            heldChat: held, acceptedChat: accepted])
+        uploads.pending = held.awaitedUploadIDs.map(Set.init) ?? []
+        await dispatcher.settle()
+        XCTAssertEqual(Set(api.posts.map(\.clientEventID)), ["first", "second"])
+        XCTAssertEqual(api.posts.count, 2)
+    }
+
+    /// FM3: the thread moved on while the phone was offline (409 stale revision): the text goes back to the box.
+    func testStaleRevisionGivesTheTextBack() async throws {
+        let api = FakeTurnAPI()
+        api.errors = [APIError.conflict]
+        let (dispatcher, drafts, _, _) = Self.make(api: api, stored: [Self.chat: Self.unconfirmed(id: "stale", draft: "Make it punchy")])
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.count, 1)
+        XCTAssertNil(drafts.submission(for: Self.chat))
+        XCTAssertEqual(drafts.draft(for: Self.chat), "Make it punchy")
+        XCTAssertEqual(dispatcher.takeProblem(projectID: Self.chat),
+                       String(localized: "This conversation changed. Your message is still here; review the latest direction and send again."))
+    }
+
+    /// FM3 neighbour: a refused card answer (song range) is the card's, never composer text.
+    func testRefusedCardAnswerIsNotPutInTheComposer() async throws {
+        let api = FakeTurnAPI()
+        api.errors = [APIError.conflict]
+        var answer = Self.unconfirmed(id: "range", draft: "0:12 to 0:20")
+        answer.responseContext = .songRange("question-1")
+        let (dispatcher, drafts, _, _) = Self.make(api: api, stored: [Self.chat: answer])
+        await dispatcher.settle()
+        XCTAssertNil(drafts.submission(for: Self.chat))
+        XCTAssertEqual(drafts.draft(for: Self.chat), "")
+        XCTAssertNil(dispatcher.takeProblem(projectID: Self.chat))
+    }
+
+    /// FM4: launch, foreground, a good poll and a Retry tap at the same moment post once; so does a view that holds
+    /// the chat's one attempt.
+    func testTriggersAtTheSameTimePostOnce() async throws {
+        let net = FakeConnectivity(online: false)
+        let api = FakeTurnAPI()
+        let (dispatcher, drafts, _, _) = Self.make(net: net, api: api, stored: [Self.chat: Self.unconfirmed(id: "once")])
+        api.suspendPosts = true
+        net.goOnline()
+        net.foreground.send()
+        dispatcher.sweep(.poll, projectID: Self.chat)
+        await Task.yield()
+        let tap = await dispatcher.resend(projectID: Self.chat, trigger: .retryTap)
+        XCTAssertEqual(tap, .alreadySending)
+        api.resumePosts()
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.map(\.clientEventID), ["once"])
+
+        // The chat's own Send holds the attempt: the dispatcher leaves it alone.
+        let second = UUID()
+        try drafts.setSubmission(Self.unconfirmed(id: "view-owned"), for: second)
+        XCTAssertTrue(try drafts.beginSubmission(Self.unconfirmed(id: "view-owned"), for: second))
+        let owned = await dispatcher.resend(projectID: second, trigger: .retryTap)
+        XCTAssertEqual(owned, .alreadySending)
+        XCTAssertEqual(api.posts.count, 1)
+    }
+
+    /// FM5: five transport failures while the phone says it is online: the server is checked, then the text goes back.
+    func testFiveOnlineFailuresGiveTheTextBack() async throws {
+        let api = FakeTurnAPI()
+        api.errors = Array(repeating: URLError(.timedOut), count: 10)
+        let clock = FakeClock()
+        let (dispatcher, drafts, _, _) = Self.make(api: api, clock: clock,
+                                                   stored: [Self.chat: Self.unconfirmed(id: "lost", draft: "Make it punchy")])
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.count, 5)
+        XCTAssertEqual(Set(api.posts.map(\.clientEventID)), ["lost"], "every attempt reuses the same identity")
+        XCTAssertEqual(clock.waits, [2, 5, 15, 30], "backs off between attempts")
+        XCTAssertEqual(api.projectReads, 1, "the server is checked before giving up")
+        XCTAssertNil(drafts.submission(for: Self.chat))
+        XCTAssertEqual(drafts.draft(for: Self.chat), "Make it punchy", "the text is never lost")
+        XCTAssertEqual(dispatcher.takeProblem(projectID: Self.chat),
+                       String(localized: "Kria couldn’t send this. Your text is back in the box."))
+    }
+
+    /// FM5: ten minutes online without an answer gives up before five attempts.
+    func testTenMinutesOnlineWithoutAnAnswerGivesTheTextBack() async throws {
+        let api = FakeTurnAPI()
+        api.errors = Array(repeating: URLError(.timedOut), count: 10)
+        let clock = FakeClock()
+        clock.advancePerWait = 400
+        let (dispatcher, drafts, _, _) = Self.make(api: api, clock: clock, stored: [Self.chat: Self.unconfirmed(id: "slow")])
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.count, 3, "failures at 0, 400 and 800 seconds: the third is past ten minutes")
+        XCTAssertNil(drafts.submission(for: Self.chat))
+        XCTAssertEqual(drafts.draft(for: Self.chat), "Make it punchy")
+    }
+
+    /// FM6: the first POST arrived but every answer was lost. Giving up must not hand back a message the server has.
+    func testGiveUpAcknowledgesAMessageTheServerAlreadyHas() async throws {
+        let api = FakeTurnAPI()
+        api.errors = Array(repeating: URLError(.networkConnectionLost), count: 10)
+        api.userMessageIDs = ["arrived"]
+        let (dispatcher, drafts, _, _) = Self.make(api: api, clock: FakeClock(),
+                                                   stored: [Self.chat: Self.unconfirmed(id: "arrived", draft: "Make it punchy")])
+        await dispatcher.settle()
+        XCTAssertEqual(api.projectReads, 1)
+        XCTAssertNil(drafts.submission(for: Self.chat))
+        guard case .acknowledged(let receipt)? = drafts.resolution(for: Self.chat) else {
+            return XCTFail("the message on the server is acknowledged, not given back")
+        }
+        XCTAssertEqual(receipt.clientEventID, "arrived")
+        XCTAssertEqual(drafts.draft(for: Self.chat), "", "no draft: the message is already sent")
+        XCTAssertNil(dispatcher.takeProblem(projectID: Self.chat))
+    }
+
+    /// FM13: offline for hours: nothing is attempted on its own, nothing counts, nothing gives up.
+    func testOfflineTheWholeTimeCountsNoAttempts() async throws {
+        let net = FakeConnectivity(online: false)
+        let api = FakeTurnAPI()
+        api.errors = Array(repeating: URLError(.notConnectedToInternet), count: 20)
+        let (dispatcher, drafts, _, _) = Self.make(net: net, api: api, clock: FakeClock(),
+                                                   stored: [Self.chat: Self.unconfirmed(id: "airplane")])
+        for _ in 0..<10 {
+            net.foreground.send()
+            dispatcher.sweep(.poll, projectID: Self.chat)
+        }
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.count, 0)
+        for _ in 0..<8 {
+            let outcome = await dispatcher.resend(projectID: Self.chat, trigger: .retryTap)
+            XCTAssertEqual(outcome, .willRetry, "a tap while offline is tried but not counted")
+        }
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.count, 8)
+        XCTAssertEqual(api.projectReads, 0, "no give-up while offline")
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .unconfirmed)
+    }
+
+    /// FM11: a Retry tap that cannot run says why.
+    func testRefusedRetryTapHasANote() {
+        XCTAssertNotNil(ChatSendResendOutcome.alreadySending.retryNote)
+        XCTAssertNotNil(ChatSendResendOutcome.willRetry.retryNote)
+        XCTAssertNil(ChatSendResendOutcome.accepted.retryNote)
+        XCTAssertNotNil(ChatSendResendOutcome.retryNoteWhileBusy)
+    }
+
+    /// A runtime-1 message has no frozen body: it is re-sent through the v1 route with its stored identity.
+    func testRuntimeOneMessageIsResentWithItsIdentity() async throws {
+        var receipt = Self.unconfirmed(id: "v1")
+        receipt = ChatSendReceipt(message: receipt.message, clientEventID: "v1", expectedRevision: 3, afterSequence: 4,
+                                  draft: receipt.draft, runtimeVersion: 1)
+        receipt.phase = .unconfirmed
+        let (dispatcher, drafts, _, api) = Self.make(stored: [Self.chat: receipt])
+        await dispatcher.settle()
+        XCTAssertEqual(api.v1Posts.map(\.clientEventID), ["v1"])
+        XCTAssertEqual(api.v1Posts.first?.expectedThreadRevision, 3)
+        XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .accepted)
+    }
+
     // MARK: Helpers
 
     static let chat = UUID()
@@ -276,12 +460,60 @@ import XCTest
         return defaults
     }
 
-    static func make() -> (ChatSendDispatcher, ChatDraftStore, FakeHeldUploads, FakeTurnAPI) {
+    static func make(net: FakeConnectivity = FakeConnectivity(online: true), api: FakeTurnAPI = FakeTurnAPI(),
+                     clock: FakeClock = FakeClock(), stored: [UUID: ChatSendReceipt] = [:])
+        -> (ChatSendDispatcher, ChatDraftStore, FakeHeldUploads, FakeTurnAPI) {
         let defaults = defaults()
         let drafts = ChatDraftStore(defaults: defaults)
+        for (chat, receipt) in stored { try! drafts.setSubmission(receipt, for: chat) }
         let uploads = FakeHeldUploads()
-        let api = FakeTurnAPI()
-        return (ChatSendDispatcher(drafts: drafts, uploads: uploads, api: api, defaults: defaults), drafts, uploads, api)
+        let dispatcher = ChatSendDispatcher(drafts: drafts, uploads: uploads, api: api, defaults: defaults,
+                                            connectivity: net.connectivity, clock: clock.clock)
+        return (dispatcher, drafts, uploads, api)
+    }
+
+    static func frozenBody(id: String) -> Data {
+        try! JSONEncoder().encode(SubmitTurnRequest(message: "Make it punchy", clientEventID: id, expectedThreadRevision: 6))
+    }
+
+    /// A message whose POST left the phone and never got an answer, as Send leaves it.
+    static func unconfirmed(id: String, draft: String = "Make it punchy") -> ChatSendReceipt {
+        var receipt = ChatSendReceipt(message: "Make it punchy", clientEventID: id, expectedRevision: 6, afterSequence: 4,
+                                      draft: draft, runtimeVersion: 2)
+        receipt.phase = .unconfirmed
+        receipt.requestBody = frozenBody(id: id)
+        return receipt
+    }
+}
+
+/// The phone's connection as the dispatcher sees it: whether it is online now, and when it comes back or to the front.
+@MainActor final class FakeConnectivity {
+    var online: Bool
+    let changes = PassthroughSubject<Bool, Never>()
+    let foreground = PassthroughSubject<Void, Never>()
+
+    init(online: Bool) { self.online = online }
+
+    func goOnline() { online = true; changes.send(true) }
+
+    var connectivity: ChatSendConnectivity {
+        ChatSendConnectivity(isOnline: { [unowned self] in online }, onlineChanges: changes.eraseToAnyPublisher(),
+                             foreground: foreground.eraseToAnyPublisher())
+    }
+}
+
+/// Time for back-off and the ten-minute rule: waits return at once and are recorded.
+@MainActor final class FakeClock {
+    var now = Date(timeIntervalSince1970: 1_000_000)
+    var waits: [TimeInterval] = []
+    /// How far the clock moves per wait; nil moves it by the wait itself.
+    var advancePerWait: TimeInterval?
+
+    var clock: ChatSendClock {
+        ChatSendClock(now: { [unowned self] in now }, wait: { [unowned self] seconds in
+            waits.append(seconds)
+            now += advancePerWait ?? seconds
+        })
     }
 }
 
@@ -311,19 +543,46 @@ import XCTest
 final class FakeTurnAPI: KriaAPIClient, @unchecked Sendable {
     struct Post { let clientEventID: String; let expectedThreadRevision: Int; var outcomeContext: RequestOutcomeContext? = nil }
     var posts: [Post] = []
+    /// The JSON each POST sent, frozen body included.
+    var bodies: [Data] = []
+    var v1Posts: [Post] = []
     var projectReads = 0
     var projectRevision = 7
     var conflictsBelow: Int?
+    /// Thrown by the next POSTs, in order.
+    var errors: [Error] = []
+    /// User messages the server already holds (by client event id), for the give-up check.
+    var userMessageIDs: [String] = []
+    var suspendPosts = false
+    private var suspended: [CheckedContinuation<Void, Never>] = []
+
+    @MainActor func resumePosts() {
+        suspendPosts = false
+        suspended.forEach { $0.resume() }
+        suspended.removeAll()
+    }
 
     func submitTurn(threadID: UUID, request: SubmitTurnRequest) async throws -> TurnAccepted {
         posts.append(Post(clientEventID: request.clientEventID, expectedThreadRevision: request.expectedThreadRevision,
                           outcomeContext: request.outcomeContext))
+        bodies.append(request.frozenBody ?? (try JSONEncoder().encode(request)))
+        if suspendPosts { await withCheckedContinuation { suspended.append($0) } }
+        if !errors.isEmpty { throw errors.removeFirst() }
         if let conflictsBelow, request.expectedThreadRevision < conflictsBelow { throw APIError.conflict }
         return TurnAccepted(turnID: "turn-\(posts.count)", threadRevision: request.expectedThreadRevision + 1, status: "running")
     }
+    func sendCreationMessage(threadID: UUID, message: String, expectedRevision: Int, clientEventID: String) async throws -> CreationThread {
+        v1Posts.append(Post(clientEventID: clientEventID, expectedThreadRevision: expectedRevision))
+        if !errors.isEmpty { throw errors.removeFirst() }
+        projectReads -= 1
+        return try await project(threadID: threadID)
+    }
     func project(threadID: UUID) async throws -> CreationThread {
         projectReads += 1
-        let json = #"{"id":"\#(threadID.uuidString)","title":"t","status":"active","revision":\#(projectRevision),"runtime_version":2,"updated_at":"2026-09-10T10:00:00Z","state":{},"events":[]}"#
+        let events = userMessageIDs.enumerated().map { index, id in
+            #"{"id":"e\#(index)","sequence":\#(10 + index),"revision":7,"role":"user","event_type":"user_message","content":"Make it punchy","payload":{},"created_at":"2026-09-10T10:00:00Z","client_event_id":"\#(id)"}"#
+        }.joined(separator: ",")
+        let json = #"{"id":"\#(threadID.uuidString)","title":"t","status":"active","revision":\#(projectRevision),"runtime_version":2,"updated_at":"2026-09-10T10:00:00Z","state":{},"events":[\#(events)]}"#
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(CreationThread.self, from: Data(json.utf8))

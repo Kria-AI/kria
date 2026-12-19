@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import UIKit
 
 /// What can happen to a chat's one outgoing message (`ChatSendReceipt`).
 enum ChatSendEvent: CaseIterable, Sendable {
@@ -68,6 +69,55 @@ struct ChatSendGate: Equatable {
         if !trimmed.isEmpty { return trimmed }
         return canSendWithoutText ? ChatSubmission.mediaOnlyMessage : nil
     }
+}
+
+/// When the phone can reach the server again, for re-sending an unconfirmed message (KRI-1841).
+struct ChatSendConnectivity {
+    var isOnline: @MainActor () -> Bool
+    var onlineChanges: AnyPublisher<Bool, Never>
+    var foreground: AnyPublisher<Void, Never>
+
+    @MainActor static var live: ChatSendConnectivity {
+        ChatSendConnectivity(
+            isOnline: { NetworkReachability.shared.isOnline },
+            onlineChanges: NetworkReachability.shared.$isOnline.removeDuplicates().dropFirst().eraseToAnyPublisher(),
+            foreground: NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
+                .map { _ in }.eraseToAnyPublisher())
+    }
+}
+
+/// The clock re-sends back off on; tests move it by hand.
+struct ChatSendClock {
+    var now: @MainActor () -> Date
+    var wait: @MainActor (TimeInterval) async -> Void
+
+    static let live = ChatSendClock(now: { Date() }, wait: { try? await Task.sleep(for: .seconds($0)) })
+}
+
+/// What starts a re-send of an unconfirmed message. A tap or Reconnect goes at once; the rest respect the back-off.
+enum ChatSendResendTrigger: String {
+    case launch, online, poll, foreground, backoff, retryTap, reconnect
+    var isManual: Bool { self == .retryTap || self == .reconnect }
+}
+
+enum ChatSendResendOutcome: Equatable {
+    case accepted, refused, acknowledged, gaveUp
+    /// The POST failed without an answer; it is tried again later.
+    case willRetry
+    case waitingForConnection, backingOff, alreadySending, nothingToSend
+
+    /// What a Retry tap says when it cannot settle the message now (D5). Nil when the tap did its job.
+    var retryNote: String? {
+        switch self {
+        case .alreadySending: String(localized: "Kria is already retrying your message.")
+        case .willRetry, .waitingForConnection, .backingOff:
+            String(localized: "Still no answer. Kria will keep retrying when you’re online.")
+        default: nil
+        }
+    }
+
+    /// A tap while the chat is finishing another step.
+    static let retryNoteWhileBusy = String(localized: "Kria is finishing another step. Retry again in a moment.")
 }
 
 /// What a held message reads from the uploads, keyed by the record id a pick keeps from selection to attach.
@@ -151,11 +201,17 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
     private var work: [Task<Void, Never>] = []
     private var subscription: AnyCancellable?
 
-    init(drafts: ChatDraftStore, uploads: HeldSendUploads, api: KriaAPIClient, defaults: UserDefaults = .standard) {
+    private let connectivity: ChatSendConnectivity
+    private let clock: ChatSendClock
+
+    init(drafts: ChatDraftStore, uploads: HeldSendUploads, api: KriaAPIClient, defaults: UserDefaults = .standard,
+         connectivity: ChatSendConnectivity? = nil, clock: ChatSendClock = .live) {
         self.drafts = drafts
         self.uploads = uploads
         self.api = api
         self.defaults = defaults
+        self.connectivity = connectivity ?? .live
+        self.clock = clock
         // `@Published` fires before the value changes; the next main-queue turn reads the new state.
         subscription = uploads.heldSendChanges.receive(on: DispatchQueue.main).sink { [weak self] in self?.reconcile() }
         reconcile()
@@ -173,6 +229,10 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
     }
 
     func detach(projectID: UUID) { contexts[projectID] = nil }
+
+    func sweep(_ trigger: ChatSendResendTrigger, projectID: UUID? = nil) {}
+
+    func resend(projectID: UUID, trigger: ChatSendResendTrigger) async -> ChatSendResendOutcome { .nothingToSend }
 
     func takeProblem(projectID: UUID) -> String? { problems.removeValue(forKey: projectID) }
 
