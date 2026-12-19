@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.245.0] - 2026-12-19
+
+### Changed
+- Delete low-value version, copy, crash, and duplicate tests (#2779) <!-- release-pr: 2779 -->
+
 ## [0.91.244.0] - 2026-12-18
 
 ### Added
