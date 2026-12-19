@@ -75,6 +75,7 @@ from app.services.generated_media_admission import admit_generated_asset, persis
 from app.services.generated_media_consent import GENERATED_MEDIA_CONSENT_VERSION
 from app.services.generated_scenes import scenes_started_today
 from app.services.job_storage_paths import project_media_reference_lock_key
+from app.services.phone_sources import PHONE_VISUALS_FIELD
 from app.services.visual_pool_capacity import VisualsFull
 from app.tasks.account_lifecycle import purge_job_storage
 from app.tasks.fal_video_jobs import poll_fal_video_job
@@ -2529,6 +2530,10 @@ def test_an_erasure_during_the_submit_still_deletes_the_payload(world):
 # operation rows but keeps their Visuals (tests/test_generated_media_row_deletion.py); the path
 # layout changes in Python only (each kind of take is checked against the folder it is stored in);
 # narration is stored outside the post (not covered, the docs say so).
+# Added for the review hold: another edit still shows the clip as an overlay card (`src_gcs_path`)
+# or a pinned phone picture (`gcs_path`), in the post's own kept video or in an unrelated one, and
+# the sweep deletes it; keeping that one file keeps the whole folder; a card the creator never
+# accepted (a pending suggestion) keeps the clip forever.
 
 
 def _take_cleanups(world) -> list[JobStorageDeletion]:
@@ -2632,6 +2637,65 @@ def test_a_clip_a_kept_finished_video_still_uses_survives(world):
         assert set(world.objects) == {kept}
         world.db.expire_all()
         assert world.db.get(Job, video.id).content_plan_item_id is None
+        assert [world.db.get(JobStorageDeletion, c.id).status for c in cleanups] == ["completed"]
+    finally:
+        world.db.rollback()
+        world.db.execute(text("DELETE FROM jobs WHERE id = :id"), {"id": video.id})
+        world.db.commit()
+
+
+def _a_card(path: str) -> dict:
+    return {"variants": [{"id": "v1", "overlays": [{"kind": "image", "src_gcs_path": path}]}]}
+
+
+def _a_pinned_picture(path: str) -> dict:
+    return {PHONE_VISUALS_FIELD: [{"media_id": "m1", "gcs_path": path, "kind": "video"}]}
+
+
+def _a_pending_suggestion(path: str) -> dict:
+    return {"variants": [{"id": "v1", "overlay_suggestions": [{"src_gcs_path": path}]}]}
+
+
+@pytest.mark.parametrize(
+    "edit, its_post, survives",
+    [
+        (_a_card, True, True),
+        (_a_pinned_picture, True, True),
+        (_a_card, False, True),
+        (_a_pending_suggestion, True, False),
+    ],
+    ids=[
+        "a card in the post's kept video",
+        "a pinned picture in the post's kept video",
+        "a card in another edit",
+        "a suggestion nobody accepted",
+    ],
+)
+def test_a_clip_another_edit_still_shows_survives_the_post(world, edit, its_post, survives):
+    """Only the shown file stays; the rest of its folder goes. Pending cards hold nothing."""
+    op = world.submit()
+    world.drain()
+    op = _assert_ready(world, op)
+    shown = op.output_path
+    assert set(world.objects) == {op.original_path, shown}
+    video = Job(
+        user_id=world.user_id,
+        status="done",
+        raw_storage_path=f"users/{world.user_id}/plan/{uuid.uuid4()}/pool/{uuid.uuid4()}-a.mov",
+        assembly_plan=edit(shown),
+        content_plan_item_id=world.item.id if its_post else None,
+    )
+    world.db.add(video)
+    world.db.flush()
+    if its_post:
+        world.item.current_job_id = video.id
+    world.db.commit()
+    try:
+        assert _over_http(world, "DELETE", f"/plan-items/{world.item.id}").status_code == 204
+        cleanups = _take_cleanups(world)
+        _sweep_after_the_wait(world, cleanups)
+        assert set(world.objects) == ({shown} if survives else set())
+        world.db.expire_all()
         assert [world.db.get(JobStorageDeletion, c.id).status for c in cleanups] == ["completed"]
     finally:
         world.db.rollback()
