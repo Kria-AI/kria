@@ -4340,6 +4340,20 @@
       ]
     },
     {
+      "id": "kri-1810-client-stage-events",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_client_stage_events_postgres.py tests/schemas/test_client_stage_event_schema.py tests/tasks/test_client_stage_event_sweep.py tests/test_content_plan_schema.py",
+      "paths": [
+        "src/apps/api/app/schemas/client_stage_events.py",
+        "src/apps/api/app/routes/client_stage_events.py",
+        "src/apps/api/app/tasks/client_stage_events.py",
+        "src/apps/api/app/migrations/versions/0148_client_stage_events.py",
+        "src/apps/api/tests/routes/test_client_stage_events_postgres.py",
+        "src/apps/api/tests/schemas/test_client_stage_event_schema.py",
+        "src/apps/api/tests/tasks/test_client_stage_event_sweep.py"
+      ]
+    },
+    {
       "id": "kri-1466-narrated-named-moment",
       "needs_native": false,
       "api_tests": "tests/pipeline/test_narrated_footage_fit.py tests/tasks/test_kri1466_narrated_named_moment.py tests/tasks/test_tahini_narrated_pace_cues.py tests/kria/test_narrated_pace_same_clip_jump.py tests/tasks/test_phone_subtitled_narrated_dispatch.py tests/pipeline/test_phone_narrated_plan.py tests/kria/test_brief_checks_narrated_alignment.py tests/kria/test_kri1517_cusco_t4_named_moments_review.py",
