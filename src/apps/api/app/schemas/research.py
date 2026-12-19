@@ -5,7 +5,7 @@ import re
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ResearchSource(BaseModel):
@@ -119,8 +119,8 @@ class PreparedResearchText(BaseModel):
     media_ids: list[str] = Field(min_length=1, max_length=50)
     start_s: float = Field(ge=0)
     end_s: float = Field(gt=0)
-    sources: list[ResearchSource] = Field(min_length=1, max_length=16)
-    facts: list[ResearchFact] = Field(min_length=1, max_length=5)
+    sources: list[ResearchSource] = Field(max_length=16)
+    facts: list[ResearchFact] = Field(max_length=5)
     design: ResearchDesignTag | None = Field(default=None, exclude_if=lambda value: value is None)
     # The copy's language, so a design's text_case follows its rules (KRI-1585).
     text_language: str | None = Field(
@@ -129,6 +129,15 @@ class PreparedResearchText(BaseModel):
         pattern=r"^[A-Za-z-]+$",
         exclude_if=lambda value: value is None,
     )
+    # Her own words over a part the facts are not about (``researched_text.with_creator_words``):
+    # no source and no fact behind them, and not hers to keep or drop as a fact. Omitted otherwise.
+    origin: Literal["creator"] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def _sourced(self) -> "PreparedResearchText":
+        if self.origin is None and not (self.sources and self.facts):
+            raise ValueError("A sourced explanation needs its sources and facts")
+        return self
 
 
 class ReviewedClip(BaseModel):

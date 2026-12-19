@@ -216,7 +216,7 @@ def analysis_basis(
     slots = None
     part_topics: list[str | None] = []
     if planned is not None and planned is not MontagePreflightSkip.OTHER_WRITER:
-        part_topics = part_search_topics(planned[0].story_parts)
+        part_topics = part_search_topics(planned[0].text_parts)
         snapshot = planned[0].snapshot
         _texts, slots = _lanes(compile_proposal_execution_plan(snapshot))
         if len(slots) == 1:
@@ -453,8 +453,9 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         text_requirements=inputs.brief.live(),
         beat_windows=execution["beat_windows"],
     )
-    # KRI-1816: facts go only over the story parts the topic is about.
-    model_snapshot = with_story_parts(model_snapshot, plan.story_parts, request.topic)
+    # KRI-1816: facts go only over the story parts the topic is about; the other parts may show
+    # her answer for them.
+    model_snapshot = with_story_parts(model_snapshot, plan.text_parts, request.topic)
     # The search reads "last week" from the day she asked and narrows it by when she filmed.
     asked_on = date.fromisoformat(inputs.asked_on) if inputs.asked_on else None
     filmed = [
@@ -718,6 +719,8 @@ def _shown_texts(prepared: PreparedResearch) -> list[_Shown]:
     shown: list[_Shown] = []
     pairs: dict[int, int] = {}
     for index, row in enumerate(prepared.texts):
+        if row.origin is not None:
+            continue  # her own words: no fact to keep or drop (``_hers``)
         tag = row.design
         if tag is not None and tag.level in ("heading", "detail") and tag.pair is not None:
             at = pairs.get(tag.pair)
@@ -734,6 +737,11 @@ def _shown_texts(prepared: PreparedResearch) -> list[_Shown]:
             pairs[tag.pair] = len(shown)
         shown.append(_Shown(lines=[row.text], row=row, members=(index,)))
     return shown
+
+
+def _hers(prepared: PreparedResearch) -> list[int]:
+    """The rows that are her own words over a part the facts are not about."""
+    return [index for index, row in enumerate(prepared.texts) if row.origin is not None]
 
 
 def _fact_id(prepared: PreparedResearch, fact: _Shown) -> str:
@@ -773,8 +781,9 @@ def keep(prepared: PreparedResearch, kept_ids: Sequence[str]) -> PreparedResearc
         if _fact_id(prepared, fact) in wanted
         for index in fact.members
     )
-    texts = [prepared.texts[index] for index in members]
-    return prepared.model_copy(update={"texts": texts, "waived": not texts})
+    # Her own words ride with the facts she keeps; with none kept, the research is waived.
+    texts = [prepared.texts[index] for index in sorted([*members, *_hers(prepared)])]
+    return prepared.model_copy(update={"texts": texts if members else [], "waived": not members})
 
 
 def preview_lines(prepared: PreparedResearch) -> str:
@@ -794,6 +803,12 @@ def preview_lines(prepared: PreparedResearch) -> str:
             + say(en="Source", tr="Kaynak")
             + f": {sources}"
         )
+    for index in _hers(prepared):
+        row = prepared.texts[index]
+        lines.append(
+            f"- {_clock(row.start_s)}–{_clock(row.end_s)} · “{row.text}” · "
+            + say(en="From your message", tr="Mesajından")
+        )
     for layer in prepared.layers:
         sources = ", ".join(dict.fromkeys(_source_label(source) for source in layer.sources))
         lines.append(
@@ -807,7 +822,9 @@ def preview_lines(prepared: PreparedResearch) -> str:
 
 def preview_payload(prepared: PreparedResearch, *, with_ids: bool = False) -> dict[str, Any]:
     """Structured preview for clients that draw a sources card. ``with_ids`` (CA-5) names each
-    fact and the card showing them, for a client that sends ``research_selection``."""
+    fact and the card showing them, for a client that sends ``research_selection``. Her own
+    words are not on it: a row without a source would switch the iPhone's fact pick off
+    (``ResearchSelection.swift``); they are listed in the reply (``preview_lines``)."""
     return {
         "version": 1,
         "retrieved_at": prepared.retrieved_at,

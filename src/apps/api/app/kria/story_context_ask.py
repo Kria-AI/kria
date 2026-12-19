@@ -9,10 +9,12 @@ what was happening in each (``story_parts``), up to ``MAX_ROWS`` of them, the bi
 the question is still asked, because only she knows what the parts were.
 
 Context is not a command (``docs/pipelines/kria-agent-runtime.md``): an answer says what a part
-was, never an order, a length, a selection or text for the screen. It reaches the Main Creator as
-``creator`` facts on the part's media (``with_creator_facts``) and the montage plan as
-``StoryPart.creator_label`` (``story_parts.label_parts``), and changes nothing in the brief. It is
-recorded from the thread's own events every turn (``story_context_answer``), so a re-plan keeps it.
+was, never an order, a length or a selection. It reaches the Main Creator as ``creator`` facts on
+the part's media (``with_creator_facts``) and the montage plan as ``StoryPart.creator_label``
+(``story_parts.label_parts``), and changes nothing in the brief. It is recorded from the thread's
+own events every turn (``story_context_answer``), so a re-plan keeps it. With
+``CREATOR_WORDS_TEXT_ENABLED`` an answer is also the text shown over its part, word for word,
+when research has no facts for that part (``researched_text.with_creator_words``).
 
 Card only: a build that names ``STORY_CONTEXT_FEATURE`` at ``story_context_min_client_protocol``
 (999 switches the question off). No model call.
