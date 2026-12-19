@@ -4540,6 +4540,21 @@
    "app/services/scene_placement.py",
    "Took the clip out",
    "Klip çıkarıldı"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "I stopped the captions just under your face so they don't cover it.",
+   "Altyazıları yüzünü kapatmasın diye yüzünün hemen altında durdurdum."
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "I stopped the captions just above your face so they don't cover it.",
+   "Altyazıları yüzünü kapatmasın diye yüzünün hemen üstünde durdurdum."
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "The captions would cover your face if they moved that way",
+   "Altyazılar o yöne giderse yüzünü kapatır"
   ]
  ],
  "retired": [
