@@ -36,8 +36,8 @@ no player for it. PR #2782 makes chat edits land on that video.
 3. The stopped card shows the server's line again (English on a Turkish phone).
 4. The card has no way forward, or a button that cannot work (the receipt retry route only accepts a
    `failed` execution; a stopped execution is `cancelled`).
-5. "Make it again" sends English into a Turkish chat and Kria starts answering in English
-   (`conversation_language` is read from the message).
+5. The card offers a remake that silently drops the creator's chat edits (review, 2026-12-18: a remake
+   does not yet keep them, and the card cannot warn what would be lost).
 6. A preparation failure or a device delivery failure on the same project is hidden behind the
    stopped card (both outrank the job's status in `projectStatus`).
 7. Older app builds keep showing the default "Something went wrong" line.
@@ -47,11 +47,11 @@ no player for it. PR #2782 makes chat edits land on that video.
 - iOS: `CreationJob.isStoppedByCreator` (`cancelled` + `cancelled_by_user`) and
   `CreationThread.isStoppedByCreator` (also requires no preparation failure and no delivery
   failure). The failed stage shows `StoppedStage`: "You stopped this video", "Your edit and footage
-  are saved. Make it again, or tell me what to change.", a "Make it again" button and "Reply to Kria".
-  The drawer/library label reads "Stopped". All new text is EN/DE/TR in the String Catalog.
-- "Make it again" sends "Make this video again." through the normal composer path, in the app's
-  language (EN/DE/TR). Nothing on the server matches this text (unlike "Retry preparing my clips"),
-  and a localized request keeps Kria answering in the creator's language (case 5).
+  are saved. Tell me what to change." and one button, "Reply to Kria", which focuses the composer
+  (`focusComposer()`, so it reaches the editor chat sheet's composer when that is shown). The
+  drawer/library label reads "Stopped". All new text is EN/DE/TR in the String Catalog.
+- No remake button and no remake wording (case 5). The first version had "Make it again"; review
+  asked to drop it until a remake keeps the chat edits or warns what can be lost.
 - Server: `JOB_FAILURE_COPY["cancelled_by_user"]` (EN/TR, German in `app/kria/copy/de.json`) so
   older app builds, and the chat copy if the observer settles a stopped job first, get a truthful
   line instead of "Something went wrong".
@@ -67,5 +67,5 @@ no player for it. PR #2782 makes chat edits land on that video.
 | `pytest tests/kria/test_copy_catalog.py tests/kria/test_copy_routing.py tests/kria/test_copy_completeness.py` | 100 passed |
 
 Not covered: no phone has run this; the TestFlight check (tap Stop on a render, expect "You stopped
-this video" in Turkish with two buttons) is owed after merge. Admin cancels and real failures keep
+this video" in Turkish with a "Reply to Kria" button) is owed after merge. Admin cancels and real failures keep
 the old card by construction (the check needs `cancelled_by_user`); no UI test pins them.

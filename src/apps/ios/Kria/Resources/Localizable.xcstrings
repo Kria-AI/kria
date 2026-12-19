@@ -56465,50 +56465,18 @@
         }
       }
     },
-    "Your edit and footage are saved. Make it again, or tell me what to change." : {
+    "Your edit and footage are saved. Tell me what to change." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Dein Edit und dein Material sind gespeichert. Mach es nochmal oder sag mir, was ich ändern soll."
+            "value" : "Dein Edit und dein Material sind gespeichert. Sag mir, was ich ändern soll."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Düzenlemen ve çekimlerin kayıtlı. Yeniden yap ya da neyi değiştireceğimi söyle."
-          }
-        }
-      }
-    },
-    "Make it again" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nochmal machen"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Yeniden yap"
-          }
-        }
-      }
-    },
-    "Make this video again." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mach dieses Video nochmal."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Bu videoyu yeniden yap."
+            "value" : "Düzenlemen ve çekimlerin kayıtlı. Neyi değiştireceğimi söyle."
           }
         }
       }

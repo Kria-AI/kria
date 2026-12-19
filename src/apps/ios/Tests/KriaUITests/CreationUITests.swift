@@ -3754,8 +3754,8 @@ final class CreationUITests: XCTestCase {
     }
 
     /// KRI-1843 A: a Stop is the creator's own choice. The server sends the stopped job as `cancelled` +
-    /// `cancelled_by_user` with its generic English failure line; the chat says she stopped it and keeps her ways
-    /// forward, never "Your video wasn’t made" or the server's line.
+    /// `cancelled_by_user` with its generic English failure line; the chat says she stopped it and keeps a way to reply,
+    /// never "Your video wasn’t made" or the server's line. No remake offer: a remake does not yet keep her chat edits.
     func testLivePlanFeedStopIsNotShownAsAFailure() {
         let app = launchLivePlanFeed(reduceMotion: true)
         let stop = app.buttons["plan-feed-stop"]
@@ -3771,7 +3771,8 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(stopped.exists, "the stop reads as hers")
         XCTAssertFalse(failed.exists, "a stop is not a failure")
         XCTAssertFalse(text("went wrong").exists, "the server's failure line stays off the card")
-        XCTAssertTrue(app.buttons["stopped-stage-make-again"].exists)
+        XCTAssertFalse(app.buttons["stopped-stage-make-again"].exists, "no remake offer on a stopped card")
+        XCTAssertFalse(text("again").exists, "the card copy offers no remake either")
         let reply = app.buttons["stopped-stage-reply"]
         XCTAssertTrue(reply.exists)
         assertTouchTarget(reply.frame.height)
@@ -3787,9 +3788,9 @@ final class CreationUITests: XCTestCase {
         app.buttons["Close projects"].tap()
         XCTAssertTrue(eventually(timeout: 5) { !app.buttons["drawer-new-chat"].exists })
 
-        // "Make it again" is a request to Kria in the creator's own words, sent like any message.
-        app.buttons["stopped-stage-make-again"].tap()
-        XCTAssertTrue(app.staticTexts["You: Make this video again."].waitForExistence(timeout: 15), app.debugDescription)
+        // "Reply to Kria" puts her in the chat box to say what to change.
+        app.buttons["stopped-stage-reply"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Reply opens the keyboard on the chat box")
     }
 
     func testLivePlanFeedStopHidesWhenTheRenderCannotBeCancelled() {

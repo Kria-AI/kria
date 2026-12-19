@@ -3199,12 +3199,8 @@ private struct CreationWorkspaceView: View {
                     ).id("failed-preparation")
                 } else if fullThread?.isStoppedByCreator == true {
                     // KRI-1843: a Stop is the creator's own choice. The job's failure line is the server's (English
-                    // on older servers), so it never shows here; "make it again" is a request in her own words.
-                    StoppedStage(
-                        makeAgain: { Task { await send(message: String(localized: "Make this video again.")) } },
-                        replyInChat: { focusComposer() },
-                        isBusy: isActing || isSending || pendingUploadCount > 0
-                    ).id("stopped")
+                    // on older servers), so it never shows here.
+                    StoppedStage(replyInChat: { focusComposer() }).id("stopped")
                 } else {
                     FailedStage(
                         title: fullThread?.lastAssistantErrorTitle ?? String(localized: "Your video wasn’t made"),
