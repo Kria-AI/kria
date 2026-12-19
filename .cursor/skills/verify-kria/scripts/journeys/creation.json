@@ -1,0 +1,27 @@
+{
+  "reinstall": false,
+  "bundle_id": "com.kria.app.dev",
+  "launch_arguments": ["-ui-testing-chat"],
+  "launch_environment": {
+    "KRIA_CHAT_CREATION_FLOW": "v2",
+    "UI_TEST_REDUCE_MOTION": "1"
+  },
+  "note": "Debug fixture transport (-ui-testing-chat). Intercepts HTTP. Does not prove a live render or a signed-in account.",
+  "steps": [
+    {"op": "launch"},
+    {"op": "wait", "label": "Open projects", "timeout": 30},
+    {"op": "shot", "name": "01-workspace"},
+    {"op": "tap", "id": "workspace-menu-toggle"},
+    {"op": "wait_enabled", "id": "drawer-new-chat", "timeout": 25},
+    {"op": "shot", "name": "02-projects"},
+    {"op": "tap", "id": "drawer-new-chat"},
+    {"op": "wait", "label_contains": "What are we making?", "timeout": 25},
+    {"op": "shot", "name": "03-formats"},
+    {"op": "wait_enabled", "id": "format-montage", "timeout": 25},
+    {"op": "tap", "id": "format-montage", "carousel": "format-carousel"},
+    {"op": "wait", "label_contains": "make a montage", "timeout": 15},
+    {"op": "shot", "name": "04-montage"},
+    {"op": "type", "label": "Message Kria", "text": "Beach day montage"},
+    {"op": "shot", "name": "05-typed"}
+  ]
+}
