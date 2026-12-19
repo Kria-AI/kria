@@ -103,7 +103,9 @@ Measured from the Codex desktop screenshot, converted to an iPhone 17 Pro (input
 corner 30): the bar is 12 pt in from the box on each side, 44 pt tall (the tap minimum), top corners
 12 pt, bottom tucked under the box's top edge. Queue icon 13 pt, then the message in Inter 14 on one
 line cut off with "…", then "↳ Steer" (only while Steer can happen), trash and "⋯", each in a 44 pt
-target, muted ink on Kria's `fill` with a `line` border. The waiting message is hidden from the chat
+target with 8 pt between targets (KRI-1849), muted ink on Kria's `fill` with a `line` border. While a request
+for the bar is on its way (Steer, trash, Edit, or the message still being sent) the bar is disabled and the
+trash shows a busy mark ("Updating waiting message") instead. The waiting message is hidden from the chat
 while it waits (it would show twice) and forever once removed; a steered message, or one Kria picked
 up on its own, joins the chat at the bottom, where Kria started on it, never above rows shown while it
 waited (`SteerNowPolicy.joinSequences`). While a message is being sent behind busy Kria it goes straight to
@@ -154,7 +156,8 @@ message looks like any sent message, no bar).
 | F15 | The chip text "Suggest an edit." is read as a creator ask | `test_steer_now_keeps_the_stopped_messages_asks` asserts the chip line is not carried |
 | F16 | An approved video is cancelled | `test_steer_now_never_stops_an_approved_video` |
 | F17 | The bar stays after `B` started, or Steer shows while the video renders | `SteerNowUITests.testNoSteerWhileTheVideoIsBeingMade`, `SteerNowPolicyTests` |
-| F18 | The bar's controls are not reachable with VoiceOver, or smaller than 44 pt | `SteerNowUITests` query by accessibility id and label; `WaitingMessageBar` frames |
+| F18 | The bar's controls are not reachable with VoiceOver, or smaller than 44 pt, or touch each other | `SteerNowUITests` query by accessibility id and label; `testTheBarsControlsKeepRoomBetweenTheirTargets` |
+| F18b | The bar is disabled during a request with nothing to say so (KRI-1849) | `SteerNowUITests.testRemovingShowsABusyMarkInPlaceOfTheBin` |
 | F19 | The menu differs between "⋯" and holding the bar | `SteerNowUITests.testHoldingTheBarOpensTheSameMenu` |
 | F20 | The trash / Edit hits a stale revision, Kria picks the message up, and the retry cancels the running turn (or puts its words back in the box); or the condition blocks a real removal / a repeated tap | `test_a_retried_removal_never_stops_a_message_kria_started`, `test_a_retried_removal_of_a_still_waiting_message_goes_through`, `SteerNowPolicyTests.testARemovalIs*`, `SteerNowUITests.testEditAfterKriaPickedTheMessageUpNeverStopsIt` |
 | F21 | The "still waiting" check is a read before the write, so a promotion committing in between slips through | `test_the_still_waiting_check_and_the_removal_are_one_step` |

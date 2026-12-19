@@ -408,7 +408,7 @@ struct NativeEditorView: View {
                 fullscreenExpanded = false
                 session.setObserversVisible(false)
                 session.endPreviewPresentation()
-                finishPanelEditing()
+                finishPanelEditing(resigningKeyboard: false)
                 session.suspendEditorImports()
                 session.pausePlayback()
                 exporter.removeSharedFile()
@@ -932,9 +932,13 @@ struct NativeEditorView: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
-    private func finishPanelEditing() {
+    /// `resigningKeyboard: false` once the editor has left the screen (KRI-1849). `resignKeyboard()` asks whatever has
+    /// the keyboard, app-wide, to give it up; the editor's own fields left the window with it and lost the keyboard then,
+    /// so by `.onDisappear` (which runs after the chat is back and tappable) the only field it could reach is the chat's
+    /// composer the creator just tapped.
+    private func finishPanelEditing(resigningKeyboard: Bool = true) {
         panelLifecycle.prepareToClose()
-        resignKeyboard()
+        if resigningKeyboard { resignKeyboard() }
         session.endTransaction()
     }
 
