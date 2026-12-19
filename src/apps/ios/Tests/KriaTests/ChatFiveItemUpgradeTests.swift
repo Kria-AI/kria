@@ -13,6 +13,12 @@ final class ChatFiveItemUpgradeTests: XCTestCase {
         XCTAssertEqual(ChatMediaCountCopy.caption(videoCount: 0, photoCount: 1), "1 clip · 1 photo")
         XCTAssertEqual(ChatMediaCountCopy.caption(videoCount: 3, photoCount: 0), "3 clips · 3 videos")
         XCTAssertEqual(ChatMediaCountCopy.videoBadge(durationS: nil), "Video")
+        let mixed = [
+            ChatMediaStripItem(id: "v1", kind: .video, durationS: 8, accessibilityID: "chat-media-v1", thumbnail: AnyView(Color.clear)),
+            ChatMediaStripItem(id: "p1", kind: .photo, durationS: nil, accessibilityID: "chat-photo-p1", thumbnail: AnyView(Color.clear)),
+            ChatMediaStripItem(id: "p2", kind: .photo, durationS: nil, accessibilityID: "chat-photo-p2", thumbnail: AnyView(Color.clear), phase: .failed("Failed")),
+        ]
+        XCTAssertEqual(ChatMediaCountCopy.caption(for: mixed), "2 clips · 1 video, 1 photo")
         XCTAssertEqual(ChatMediaCountCopy.videoBadge(durationS: 12), "0:12")
         XCTAssertEqual(ChatMediaCountCopy.videoBadge(durationS: 75), "1:15")
     }
@@ -109,6 +115,53 @@ final class ChatFiveItemUpgradeTests: XCTestCase {
         XCTAssertNotNil(host.view.hitTest(CGPoint(x: 60, y: 42), with: nil), "hit area extends below the 26pt capsule")
     }
 
+    func testFailedPhotoShowsRetryAndIsExcludedFromTheReadyCount() throws {
+        let restore = try enableAccessibilityAutomation()
+        defer { restore() }
+
+        var retries = 0
+        let items = [
+            ChatMediaStripItem(id: "ready-video", kind: .video, durationS: 8, accessibilityID: "chat-media-ready-video",
+                               thumbnail: AnyView(KriaColor.fill)),
+            ChatMediaStripItem(id: "failed-photo", kind: .photo, durationS: nil, accessibilityID: "chat-photo-failed-photo",
+                               thumbnail: AnyView(KriaColor.fill), phase: .failed("Failed"), retry: { retries += 1 }),
+            ChatMediaStripItem(id: "uploading-photo", kind: .photo, durationS: nil, accessibilityID: "chat-upload-uploading-photo",
+                               thumbnail: AnyView(KriaColor.fill), phase: .uploading(0.4)),
+        ]
+        XCTAssertEqual(ChatMediaCountCopy.caption(for: items), "2 clips · 1 video, 1 photo")
+
+        let host = UIHostingController(rootView: ChatMediaStrip(items: items, showsAdd: false))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 160))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+
+        let labels = collectLabels(host.view)
+        XCTAssertTrue(labels.contains { $0.localizedCaseInsensitiveContains("Failed") }, labels.joined(separator: " | "))
+        XCTAssertTrue(labels.contains { $0.localizedCaseInsensitiveContains("Uploading") || $0.localizedCaseInsensitiveContains("Preparing") },
+                      labels.joined(separator: " | "))
+        XCTAssertTrue(
+            activateAccessibility(identifier: "media-strip-retry-failed-photo", in: host.view)
+                || activateAccessibility(label: "Photo, Failed", in: host.view),
+            "Retry stays reachable on the failed tile: \(labels.joined(separator: " | "))"
+        )
+        XCTAssertEqual(retries, 1)
+        XCTAssertFalse(labels.contains { $0 == "Remove" }, "this fixture has no remove action")
+    }
+
+    func testRenderingStripOmitsTheVoiceOverRemoveAction() throws {
+        let restore = try enableAccessibilityAutomation()
+        defer { restore() }
+
+        let items = [
+            ChatMediaStripItem(id: "clip", kind: .video, durationS: 4, accessibilityID: "chat-media-clip",
+                               thumbnail: AnyView(KriaColor.fill), remove: nil),
+        ]
+        let labels = accessibilityLabels(rendering: ChatMediaStrip(items: items, showsAdd: false))
+        XCTAssertFalse(labels.contains { $0 == "Remove" }, labels.joined(separator: " | "))
+    }
+
     func testCreatorAndAnsweredBubblesUseSelectionSoft() {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
         XCTAssertTrue(UIColor(KriaColor.selectionSoft).getRed(&red, green: &green, blue: &blue, alpha: &alpha))
@@ -181,6 +234,39 @@ final class ChatFiveItemUpgradeTests: XCTestCase {
         host.view.layoutIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         return collectLabels(host.view)
+    }
+
+    private func activateAccessibility(label: String? = nil, identifier: String? = nil, in object: NSObject) -> Bool {
+        if let view = object as? UIView {
+            let labelMatches = label == nil || view.accessibilityLabel == label
+            let identifierMatches = identifier == nil || view.accessibilityIdentifier == identifier
+            if labelMatches && identifierMatches && (label != nil || identifier != nil) && view.accessibilityActivate() {
+                return true
+            }
+            for subview in view.subviews where activateAccessibility(label: label, identifier: identifier, in: subview) {
+                return true
+            }
+        }
+        let count = object.accessibilityElementCount()
+        if count != NSNotFound && count > 0 {
+            for index in 0..<count {
+                if let child = object.accessibilityElement(at: index) as? NSObject,
+                   activateAccessibility(label: label, identifier: identifier, in: child) {
+                    return true
+                }
+            }
+        }
+        for child in object.accessibilityElements ?? [] {
+            if let child = child as? NSObject, activateAccessibility(label: label, identifier: identifier, in: child) {
+                return true
+            }
+        }
+        let labelMatches = label == nil || object.accessibilityLabel == label
+        let identifierMatches = identifier == nil || (object as? UIView)?.accessibilityIdentifier == identifier
+        if labelMatches && identifierMatches && (label != nil || identifier != nil) {
+            return object.accessibilityActivate()
+        }
+        return false
     }
 
     private func collectLabels(_ object: NSObject) -> [String] {

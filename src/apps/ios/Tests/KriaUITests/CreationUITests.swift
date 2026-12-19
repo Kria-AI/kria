@@ -925,7 +925,7 @@ final class CreationUITests: XCTestCase {
         capture("Three ready and five failed")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "couldn’t be read")).firstMatch.exists)
 
-        let receipts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-media-"))
+        let receipts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@ AND identifier != %@", "chat-media-", "media-strip", "media-strip-add"))
         func collect(_ wanted: Int) -> Set<String> {
             var ids = Set<String>()
             for _ in 0..<12 {
@@ -1013,7 +1013,7 @@ final class CreationUITests: XCTestCase {
         // All fifteen landed, not just some: a failed upload never blocks Send, so fewer receipts would quietly
         // shrink this below the case that blanked. The rows are lazy, so read them while scrolling up to the
         // footage card, which states the server's count.
-        let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat-media-'"))
+        let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat-media-' AND identifier != 'media-strip' AND identifier != 'media-strip-add'"))
         let readyCount = app.descendants(matching: .any)["footage-ready-count"]
         var receipts = Set<String>()
         func collectReceipts() { receipts.formUnion(clips.allElementsBoundByIndex.map(\.identifier)) }

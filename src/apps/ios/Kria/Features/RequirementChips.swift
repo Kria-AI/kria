@@ -226,8 +226,8 @@ struct ReplyDetailsPresentation: Equatable {
     let visibleSections: [ReplyDetailSection]
     let hiddenSections: [ReplyDetailSection]
 
-    /// Done rows and asks nobody could check yet go behind the tap. The server's own "look" block lists
-    /// those asks once per sentence the creator wrote, so their receipt rows are not a second list.
+    /// Done rows go behind the tap. Unchecked asks stay out of the chat stream, and the server's "look"
+    /// block is dropped so those asks are not a second list.
     init(receipts: [RequirementReceiptItem], sections: [ReplyDetailSection], rowIDs: Set<String>? = nil) {
         var seen = Set<String>()
         let unique = receipts.filter { seen.insert($0.requirementID).inserted && (rowIDs?.contains($0.requirementID) ?? true) }

@@ -277,7 +277,7 @@ private struct ChatFiveItemPreview: View {
                 id: "preview-\(index)",
                 kind: index < 4 ? .video : .photo,
                 durationS: index < 4 ? Double(8 + index * 3) : nil,
-                accessibilityID: "chat-media-preview-\(index)",
+                accessibilityID: "media-strip-preview-\(index)",
                 thumbnail: AnyView(colors[index % colors.count])
             )
         }

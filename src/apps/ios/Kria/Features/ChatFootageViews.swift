@@ -58,31 +58,6 @@ struct FormatHeaderPill: View {
     }
 }
 
-/// The video type the chat is working on, first in the transcript so the timeline reads in order (Paper S3.02).
-struct VideoTypeRow: View {
-    let format: CreationFormat
-    let change: () -> Void
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: format.rowSymbol).font(.system(size: 17)).foregroundStyle(KriaColor.ink)
-                .frame(width: 40, height: 40).background(KriaColor.paper, in: Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                Text(format.title).kriaType(.button).foregroundStyle(KriaColor.ink)
-                Text("Your video type").kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
-            }
-            Spacer(minLength: 8)
-            Button("Change", action: change)
-                .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, onFill: true))
-                .accessibilityLabel("Change video type").accessibilityIdentifier("change-video-type")
-        }
-        .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 8)
-        .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("video-type-row")
-    }
-}
-
 /// Picking another video type after one is chosen (Paper S3.02b): a plain list with the current one in ink.
 struct FormatReselectStage: View {
     let formats: [CreationFormat]

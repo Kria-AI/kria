@@ -1660,11 +1660,6 @@ private struct CreationWorkspaceView: View {
         return (rows[..<start], rows[start...])
     }
 
-    /// The format lives in the header pill, so the transcript no longer leads with a video-type banner.
-    @ViewBuilder private var conversationLeading: some View {
-        EmptyView()
-    }
-
     /// `echoes` walks the whole timeline: read it once per redraw, not once per row.
     @ViewBuilder private func conversationHistory(_ rows: ArraySlice<ChatTimelineRow>, echoes: Set<String>) -> some View {
         // A row gets here only by leaving the newest rows, so a sent message never rises out of the composer again.
@@ -1760,6 +1755,7 @@ private struct CreationWorkspaceView: View {
                     width: ChatMediaStripLayout.thumbWidth,
                     height: ChatMediaStripLayout.thumbHeight
                 )),
+                phase: .ready,
                 remove: workspaceStage == .rendering ? nil : { removeMedia(attachment.id) }
             )
         }
@@ -1767,19 +1763,25 @@ private struct CreationWorkspaceView: View {
         case .photo(let assetID):
             let asset = photoPool.first { $0.id == assetID }
             let recordID = row.entry.id.hasPrefix("upload-") ? UUID(uuidString: String(row.entry.id.dropFirst("upload-".count))) : nil
+            let failed = asset?.status == "failed"
+            let preparing = asset == nil || asset?.preparationStage != nil || (asset?.status != "ready" && !failed)
             return ChatMediaStripItem(
                 id: assetID,
                 kind: asset?.kind == "video" ? .video : .photo,
                 durationS: asset?.durationS,
                 accessibilityID: "chat-photo-\(assetID)",
                 thumbnail: AnyView(photoStripThumbnail(asset: asset, recordID: recordID)),
-                remove: workspaceStage == .rendering ? nil : { removePhoto(assetID) }
+                phase: failed ? .failed(asset?.statusCaption(retryingAutomatically: false) ?? String(localized: "Failed"))
+                    : preparing ? .preparing : .ready,
+                remove: workspaceStage == .rendering ? nil : { removePhoto(assetID) },
+                retry: failed && asset?.retryable != false ? { retryPhoto(assetID) } : nil
             )
         case .pendingUpload(let recordID):
             let record = uploadRecords.first { $0.id == recordID }
             let filename = record?.filename ?? uploadInFlight[recordID]?.filename ?? ""
             let photo = filename.lowercased().hasSuffix(".jpg") || filename.lowercased().hasSuffix(".jpeg")
                 || filename.lowercased().hasSuffix(".png") || filename.lowercased().hasSuffix(".heic")
+            let uploading = uploadRecords.contains { $0.id == recordID }
             return ChatMediaStripItem(
                 id: recordID.uuidString,
                 kind: photo ? .photo : .video,
@@ -1788,7 +1790,8 @@ private struct CreationWorkspaceView: View {
                 thumbnail: AnyView(CreationRecordThumbnail(
                     recordID: recordID, version: previewVersion,
                     width: ChatMediaStripLayout.thumbWidth, height: ChatMediaStripLayout.thumbHeight
-                ))
+                )),
+                phase: uploading ? .uploading(uploadProgress.values[recordID] ?? 0) : .preparing
             )
         default:
             return nil
@@ -2985,7 +2988,7 @@ private struct CreationWorkspaceView: View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
         return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
-            conversationLeading
+            EmptyView()
         } content: {
             conversationHistory(rows.history, echoes: echoes)
         } latest: {
@@ -3102,7 +3105,7 @@ private struct CreationWorkspaceView: View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
         return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 }, pinsEndAfterResize: true) {
-            conversationLeading
+            EmptyView()
         } content: {
             conversationHistory(rows.history, echoes: echoes)
         } latest: {
