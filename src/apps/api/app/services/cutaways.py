@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
 
 from app.agents._runtime import RunContext
-from app.models import GeneratedMediaOperation, PlanItem, User
+from app.models import GeneratedMediaOperation, Job, PlanItem, User
 from app.services import scene_placement
 from app.services.fal_video_jobs import (
     HAPPY_WAN_PRIME_T2V,
@@ -501,6 +501,15 @@ def list_cutaways(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> list[
 # ── Moves in the edit ─────────────────────────────────────────────────────────
 
 
+def _lock_video(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> None:
+    """For a move in the edit. A worker's write to the video is in before the edit is read, or
+    waits until the move is done."""
+    _lock(db, owner_id, item_id)
+    item = db.get(PlanItem, item_id)
+    if item is not None and item.current_job_id is not None:
+        db.get(Job, item.current_job_id, with_for_update=True, populate_existing=True)
+
+
 def _note(db: Session, take: GeneratedMediaOperation, **facts: Any) -> None:
     row = db.get(GeneratedMediaOperation, take.id, with_for_update=True, populate_existing=True)
     row.request_metadata = {**row.request_metadata, _FIELD: {**_facts(row), **facts}}
@@ -512,7 +521,7 @@ def poll_cutaway(
     """Put a finished take in the edit, the first time anyone asks after it is ready."""
     owned_item(db, owner_id, item_id)
     if _awaits_placement(_known_takes(db, owner_id, item_id, cutaway_id)):
-        _lock(db, owner_id, item_id)
+        _lock_video(db, owner_id, item_id)
         takes = _known_takes(db, owner_id, item_id, cutaway_id)
         if _awaits_placement(takes):
             wanted_id = _wanted(takes).id
@@ -520,7 +529,7 @@ def poll_cutaway(
                 _show(db, owner_id, item_id, takes, _wanted(takes), by_itself=True)
             except CutawayRefused as exc:
                 db.rollback()
-                _lock(db, owner_id, item_id)  # the rollback let others go first
+                _lock_video(db, owner_id, item_id)  # the rollback let others go first
                 wanted = _wanted(_known_takes(db, owner_id, item_id, cutaway_id))
                 still = wanted is not None and wanted.id == wanted_id
                 if still and exc.code != "not_editable":  # an edit may come back
@@ -537,7 +546,7 @@ def choose_take(
     take_id: uuid.UUID,
 ) -> dict[str, Any]:
     owned_item(db, owner_id, item_id)
-    _lock(db, owner_id, item_id)
+    _lock_video(db, owner_id, item_id)
     takes = _known_takes(db, owner_id, item_id, cutaway_id)
     chosen = next((take for take in takes if take.id == take_id), None)
     if chosen is None:
@@ -546,7 +555,7 @@ def choose_take(
         raise CutawayRefused("take_unavailable")
     if chosen.state == "provider_complete":
         _settle(db, [take for take in takes if take.id != chosen.id])
-        _note(db, chosen, settled=False)
+        _note(db, chosen, settled=False, replaces_card=False)
         retry_generated_storage(db, take_id, owner_id=owner_id, item_id=item_id)
     elif _show(db, owner_id, item_id, takes, chosen) == BUSY:
         raise CutawayRefused("busy")
@@ -652,7 +661,7 @@ def undo_change(
     change_id: uuid.UUID,
 ) -> dict[str, Any]:
     owned_item(db, owner_id, item_id)
-    _lock(db, owner_id, item_id)
+    _lock_video(db, owner_id, item_id)
     takes = _known_takes(db, owner_id, item_id, cutaway_id)
     found = next(
         (

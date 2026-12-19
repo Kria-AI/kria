@@ -111,7 +111,7 @@ class Cutaways:
         self.work()
         return self.ok(f"/{cutaway_id}/poll")
 
-    def listed(self) -> list[dict[str, Any]]:
+    def every_cutaway(self) -> list[dict[str, Any]]:
         return self.ok("", method="GET")["cutaways"]
 
     def cards(self) -> list[dict[str, Any]]:

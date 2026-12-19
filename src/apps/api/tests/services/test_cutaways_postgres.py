@@ -328,7 +328,7 @@ def test_c17_the_clip_is_flagged_when_its_words_change_and_nothing_is_made(world
         world.set_variant(
             caption_cues=[{**c, "text": text} if i == at else c for i, c in enumerate(cues)]
         )
-        return world.listed()[0]["needs_review"]
+        return world.every_cutaway()[0]["needs_review"]
 
     assert not reworded("I scored 12 goals across the YEAR!")
     assert reworded("I scored 14 goals across the season.")
@@ -348,7 +348,7 @@ def test_c17_the_clip_is_flagged_when_its_words_are_cut_or_move(world, keep):
     world.make()
     cards = world.cards()
     chain.pin_cut(world.edit, keep)
-    card = world.listed()[0]
+    card = world.every_cutaway()[0]
     assert card["needs_review"] and card["active_take_id"]
     assert world.cards() == cards
     assert len(world.fake.submits) == 1
@@ -485,6 +485,46 @@ def test_c24_chat_is_not_offered_a_take_as_a_scene(world):
         ]
 
 
+async def test_c24_chat_lists_a_scene_and_not_the_clip_beside_it(world, monkeypatch):
+    from app.database import AsyncSessionLocal
+    from app.kria import scene_chat
+    from app.models import CreationThread
+    from app.services.turn_checkpoint import turn_run_id
+    from tests.kria import scene_change_chain
+
+    _set, (scene, *_rest) = await scene_change_chain.placed(world.edit, [(0, None)])
+    clip = world.make()
+
+    async def open_build(_db):
+        return True
+
+    monkeypatch.setattr(scene_chat, "_open_for", lambda *_args: True)
+    monkeypatch.setattr(scene_chat, "_sending_build_ok", open_build)
+    asks = [{"ask": "change_scene", "card_id": clip["card_id"], "kind": "prompt", "prompt": "x"}]
+    token = turn_run_id.set(uuid.uuid4())
+    try:
+        async with AsyncSessionLocal() as db:
+            thread = await db.get(CreationThread, world.edit.thread_id)
+            listed = await scene_chat.view(
+                db,
+                thread=thread,
+                item_id=world.edit.item_id,
+                variant={"media_overlays": world.cards()},
+            )
+            turn = await scene_chat.check(
+                db,
+                thread_id=world.edit.thread_id,
+                item_id=world.edit.item_id,
+                asks=asks,
+                snapshot={"scenes": listed},
+            )
+    finally:
+        turn_run_id.reset(token)
+    assert len(world.cards()) == 2
+    assert [row["card_id"] for row in listed["made"]] == [scene.placement_id]
+    assert (turn.actions, turn.sentences) == ((), ())
+
+
 async def test_c24_the_planner_lists_the_creators_visuals_without_a_take(world, monkeypatch):
     from app.database import AsyncSessionLocal
     from app.kria import planner
@@ -555,7 +595,7 @@ def test_a_take_removed_from_visuals_cannot_be_chosen(world):
     with sync_session() as db:
         db.delete(db.get(PlanItemAsset, uuid.UUID(card["takes"][0]["asset_id"])))
         db.commit()
-    take = world.listed()[0]["takes"][0]
+    take = world.every_cutaway()[0]["takes"][0]
     assert (take["state"], take["code"], take["can_choose"]) == ("failed", "take_removed", False)
     choose = f"/{card['cutaway_id']}/takes/{take['take_id']}/choose"
     assert world.refused(choose) == "take_unavailable"
@@ -649,6 +689,24 @@ def test_c30_a_chosen_take_shows_once_its_file_is_stored(world, monkeypatch):
     assert len(world.fake.submits) == 2
 
 
+def test_c30_a_chosen_take_shows_after_the_card_it_was_to_replace_is_gone(world, monkeypatch):
+    from app.services import fal_video_jobs as jobs
+    from app.services.visual_pool_capacity import VisualsFull
+
+    def full(*_args):
+        raise VisualsFull()
+
+    card = world.make()
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs, "make_phone_copy", full)
+        world.another(card["cutaway_id"])
+    card = world.undo(card)
+    assert world.choose(card, 1)["pending"]
+    world.work()
+    card = world.poll(card)
+    assert card["card_id"] and card["active_take_id"] == card["takes"][1]["take_id"]
+
+
 def test_c31_storing_is_still_making_until_the_tries_are_used(world, monkeypatch):
     from app.services import fal_video_jobs as jobs
 
@@ -669,7 +727,7 @@ def test_c32_a_card_the_draft_brought_back_can_be_undone_again(world):
     payload = world.draft_payload()
     world.undo(card)
     world.put_back(payload)
-    back = world.listed()[0]
+    back = world.every_cutaway()[0]
     assert back["active_take_id"] == card["active_take_id"]
     assert world.undo(back)["card_id"] is None and not world.cards()
 
@@ -726,25 +784,47 @@ def test_c35_a_card_removed_while_another_take_is_made_stays_out(world):
     assert world.choose(card, 1)["card_id"]
 
 
-def test_c36_a_take_lands_on_the_version_a_worker_just_wrote(world, monkeypatch):
+def test_c36_no_worker_writes_the_video_while_a_take_is_placed(world, monkeypatch):
+    from sqlalchemy import select
+    from sqlalchemy.exc import OperationalError
+
     from app.services import cutaways
 
     card = world.tap(world.quote())
     world.work()
-    real = cutaways._placement
+    real, tried = cutaways._placement, []
 
-    def overtaken(move, *args, **kwargs):
-        monkeypatch.setattr(cutaways, "_placement", real)
-        world.set_variant(render_generation_id="second")
+    def watched(move, *args, **kwargs):
+        with sync_session() as worker, pytest.raises(OperationalError) as held:
+            worker.execute(
+                select(Job.id).where(Job.id == world.edit.job_id).with_for_update(nowait=True)
+            )
+        tried.append(held.value.orig.pgcode)
         return real(move, *args, **kwargs)
 
-    monkeypatch.setattr(cutaways, "_placement", overtaken)
-    assert world.poll(card)["card_id"]
+    monkeypatch.setattr(cutaways, "_placement", watched)
+    card = world.poll(card)
+    card = world.undo(card)
+    world.choose(card, 0)
+    assert tried == ["55P03"] * 3
 
 
 def test_c20_a_low_request_limit_is_said_at_the_quote(world, monkeypatch):
     monkeypatch.setattr(settings, "ai_fal_max_request_usd", 0.01)
     assert world.refused("/quote", {"quote": QUOTE}) == "budget_unavailable"
+
+
+def test_another_http_error_is_not_called_a_missing_consent(world, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.services import cutaways
+
+    def busy(*_args, **_kwargs):
+        raise HTTPException(503, "Try later")
+
+    monkeypatch.setattr(cutaways, "quote_cutaway", busy)
+    answer = world.call("/quote", {"quote": QUOTE})
+    assert (answer.status_code, answer.json()["detail"]) == (503, "Try later")
 
 
 def test_refusals_speak_the_chats_language(world):

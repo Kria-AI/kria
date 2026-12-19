@@ -998,7 +998,7 @@ def needs_review(run: Run, _args: argparse.Namespace) -> None:
         for cue in cues:
             cue["text"] = cue["text"].replace("12 goals", "14 goals")
         world.set_variant(caption_cues=cues)
-        card = world.listed()[0]
+        card = world.every_cutaway()[0]
         run.evidence["cutaway"] = card
         run.check("the cutaway needs review", card["needs_review"])
         run.check("the card is still there", len(world.cards()) == 1)
@@ -1110,15 +1110,22 @@ def _revision() -> dict[str, Any]:
 
 
 def _clear_fake_spend() -> None:
+    """With the takes it paid for: a take an aborted run left would break the next sweep."""
     from sqlalchemy import text
 
     from app.database import sync_engine
 
+    runs = {"runs": f"{RUN_PREFIX}%"}
+    spend = "FROM ai_cost_reservations WHERE test_run_id LIKE :runs"
     with sync_engine.begin() as conn:
         conn.execute(
-            text("DELETE FROM ai_cost_reservations WHERE test_run_id LIKE :runs"),
-            {"runs": f"{RUN_PREFIX}%"},
+            text(
+                "DELETE FROM generated_media_operations "
+                f"WHERE reservation_id IN (SELECT id {spend})"
+            ),
+            runs,
         )
+        conn.execute(text(f"DELETE {spend}"), runs)
 
 
 def main() -> int:

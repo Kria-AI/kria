@@ -22,6 +22,7 @@ from app.models import CreationThread
 from app.routes.generated_media import _native
 from app.services import cutaways
 from app.services.cutaways import CutawayRefused
+from app.services.generated_media_consent import CONSENT_REQUIRED_CODE
 from app.services.generated_scenes import generated_scenes_available
 
 router = APIRouter()
@@ -188,7 +189,9 @@ async def _run(
                 answer = action(db)
             except CutawayRefused as exc:
                 refused = exc.code
-            except HTTPException as exc:  # `require_generated_media_consent`
+            except HTTPException as exc:
+                if exc.detail != {"code": CONSENT_REQUIRED_CODE}:
+                    raise
                 refused, consent = "consent_required", exc
             except ValueError as exc:  # `owned_item`
                 if "not found" not in str(exc).lower():

@@ -457,6 +457,14 @@
       "source": "default",
       "value": "gemini-2.5-flash"
     },
+    "generated_cutaways_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "generated_cutaways_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "generated_images_enabled": {
       "source": "default",
       "value": false

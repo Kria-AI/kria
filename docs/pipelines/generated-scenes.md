@@ -1168,10 +1168,10 @@ Tests: `tests/services/test_cutaways_postgres.py`. "Submits" counts paid request
 | C27 | The take on screen is deleted from Visuals | Another take still replaces it. Undo to a deleted take takes the card out | 2 |
 | C28 | Two quotes share words, and both clips are made at once | The second gets 409 `take_in_progress`, at quote and at approval | 1 |
 | C29 | She undoes or chooses while a newer take is made or waits | Her last move stands. The newer take waits in the list | 2 |
-| C30 | She chooses an earlier take whose file still has to be stored | It takes the card once it is stored | 2 |
+| C30 | She chooses a take whose file still has to be stored | It shows once it is stored, also when no card is left | 2 |
 | C31 | Storing fails once and the server tries again | `making` until its three tries are used | 1 |
 | C32 | The draft's own Undo brings back a card this API took out | The clip can be undone again here | 1 |
 | C33 | The post is deleted, or the card placed, while a poll is refused | No 500, and no refusal on a placed take | 1 |
 | C34 | The words are said twice, and the covered place is cut while the take is made | `quote_not_found`; the clip never moves to the other place | 1 |
 | C35 | She takes the card out in the editor while another take is made | It stays out. The new take waits in the list | 2 |
-| C36 | A worker writes to the video while a take is placed | The card lands on the new version | 1 |
+| C36 | A worker writes to the video while a take is placed, chosen or undone | The worker waits, so the card is never written onto an old version | 1 |
