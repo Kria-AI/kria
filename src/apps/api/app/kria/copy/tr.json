@@ -1949,6 +1949,7 @@
     "change {target}": "{target} için değişiklik yapmak",
     "clip": "klip",
     "clip {number}": "{number}. klip",
+    "clip {number} ({name})": "{number}. klip ({name})",
     "clip {n}": "{n}. klibi",
     "clip {ordered_0}": "klip {ordered_0}",
     "clip {tail}": "{tail}. klip",
