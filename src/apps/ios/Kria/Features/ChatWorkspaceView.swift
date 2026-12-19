@@ -2884,6 +2884,10 @@ private struct CreationWorkspaceView: View {
                 openEditor: openEditor,
                 openAccount: openAccount
             )
+            // A tap anywhere on the header band closes the keyboard, not only on its drawn controls.
+            // An untitled chat's middle slot is clear and the gap above the Chat/Editor switch is
+            // padding; neither hit-tests, so a tap there fell through to the transcript under the header.
+            .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
