@@ -178,18 +178,25 @@ class Creator:
 # ── reading ─────────────────────────────────────────────────────────────────
 
 
+def _id_array(name: str, values: Sequence[uuid.UUID]):
+    return bindparam(name, list(values), type_=ARRAY(PG_UUID(as_uuid=True)))
+
+
+def _item_format(item_id_column):
+    """The plan item's format, looked up per row by primary key (a join scanned plan_items)."""
+    return select(PlanItem.edit_format).where(PlanItem.id == item_id_column).scalar_subquery()
+
+
 async def read_raw(db: AsyncSession, user_ids: Sequence[uuid.UUID] | None = None) -> dict:
     """The rows `classify` reads: every account's, or only `user_ids`' (one admin page).
 
     Run inside the caller's read-only transaction. A scoped read touches only the given
     accounts' rows through their owner indexes, so its cost follows the page, not the tables.
     """
-    ids = bindparam("creator_ids", list(user_ids or ()), type_=ARRAY(PG_UUID(as_uuid=True)))
+    ids = _id_array("creator_ids", user_ids or ())
 
     def scoped(query, owner_column):
         return query if user_ids is None else query.where(owner_column == any_(ids))
-
-    page_threads = scoped(select(CreationThread.id), CreationThread.creator_id)
 
     seen = [
         *(
@@ -226,8 +233,8 @@ async def read_raw(db: AsyncSession, user_ids: Sequence[uuid.UUID] | None = None
                     CreationThread.updated_at,
                     CreationThread.state["edit_format"].astext,
                     cast(CreationThread.state["media_count"].astext, Integer),
-                    PlanItem.edit_format,
-                ).outerjoin(PlanItem, PlanItem.id == CreationThread.active_plan_item_id),
+                    _item_format(CreationThread.active_plan_item_id),
+                ),
                 CreationThread.creator_id,
             )
         )
@@ -237,9 +244,13 @@ async def read_raw(db: AsyncSession, user_ids: Sequence[uuid.UUID] | None = None
         .where(CreationThreadEvent.event_type.in_(("user_message", *CHAT_ERROR_EVENTS)))
         .group_by(CreationThreadEvent.thread_id, CreationThreadEvent.event_type)
     )
+    # Events and turns are keyed by thread. The page's thread ids go in as a literal list so
+    # the planner walks the (thread_id, created_at) indexes; an `IN (subquery)` made it scan
+    # both tables whole (EXPLAIN on 5,000 seeded accounts, KRI-1807).
+    thread_ids = _id_array("thread_ids", [r[0] for r in threads])
     if user_ids is not None:
-        events_query = events_query.where(CreationThreadEvent.thread_id.in_(page_threads))
-    events = (await db.execute(events_query)).all()
+        events_query = events_query.where(CreationThreadEvent.thread_id == any_(thread_ids))
+    events = (await db.execute(events_query)).all() if threads or user_ids is None else []
     diagnostics = CreatorAgentTurn.plan_json["diagnostics"]
     turns_query = select(
         CreatorAgentTurn.id,
@@ -255,8 +266,8 @@ async def read_raw(db: AsyncSession, user_ids: Sequence[uuid.UUID] | None = None
         ),
     )
     if user_ids is not None:
-        turns_query = turns_query.where(CreatorAgentTurn.thread_id.in_(page_threads))
-    turns = (await db.execute(turns_query)).all()
+        turns_query = turns_query.where(CreatorAgentTurn.thread_id == any_(thread_ids))
+    turns = (await db.execute(turns_query)).all() if threads or user_ids is None else []
     jobs = (
         await db.execute(
             scoped(
@@ -269,35 +280,43 @@ async def read_raw(db: AsyncSession, user_ids: Sequence[uuid.UUID] | None = None
                     Job.failure_reason,
                     Job.content_plan_item_id,
                     Job.assembly_plan["cleared_failures"],
-                    PlanItem.edit_format,
+                    _item_format(Job.content_plan_item_id),
                     Job.finished_at,
-                )
-                .outerjoin(PlanItem, PlanItem.id == Job.content_plan_item_id)
-                .where(Job.user_id != SYNTHETIC_USER_ID),
+                ).where(Job.user_id != SYNTHETIC_USER_ID),
                 Job.user_id,
             )
         )
     ).all()
-    legacy_items = (
-        await db.execute(
-            scoped(
-                select(
-                    PlanItem.id, ContentPlan.user_id, PlanItem.edit_format, ContentPlan.created_at
-                )
-                .join(ContentPlan, ContentPlan.id == PlanItem.content_plan_id)
-                .where(
-                    func.jsonb_array_length(PlanItem.clip_gcs_paths) > 0,
-                    # A cancelled or draft Job is not an attempt, so it does not hide the item.
-                    ~exists().where(
-                        Job.content_plan_item_id == PlanItem.id,
-                        Job.status.notin_(RENDER_NOT_AN_ATTEMPT),
-                    ),
-                    ~exists().where(CreationThread.active_plan_item_id == PlanItem.id),
-                ),
-                ContentPlan.user_id,
-            )
+    legacy_query = (
+        select(PlanItem.id, ContentPlan.user_id, PlanItem.edit_format, ContentPlan.created_at)
+        .join(ContentPlan, ContentPlan.id == PlanItem.content_plan_id)
+        .where(
+            func.jsonb_array_length(PlanItem.clip_gcs_paths) > 0,
+            # A cancelled or draft Job is not an attempt, so it does not hide the item.
+            ~exists().where(
+                Job.content_plan_item_id == PlanItem.id,
+                Job.status.notin_(RENDER_NOT_AN_ATTEMPT),
+            ),
+            ~exists().where(CreationThread.active_plan_item_id == PlanItem.id),
         )
-    ).all()
+    )
+    if user_ids is None:
+        legacy_items = (await db.execute(legacy_query)).all()
+    else:
+        # The page's plan ids as a literal list, for the same reason as the thread ids above:
+        # joined through content_plans, the planner scanned plan_items whole.
+        plan_ids = (await db.scalars(scoped(select(ContentPlan.id), ContentPlan.user_id))).all()
+        legacy_items = (
+            (
+                await db.execute(
+                    legacy_query.where(
+                        PlanItem.content_plan_id == any_(_id_array("plan_ids", plan_ids))
+                    )
+                )
+            ).all()
+            if plan_ids
+            else []
+        )
     feedback = (
         await db.execute(
             scoped(
@@ -340,7 +359,7 @@ async def read_uploads(
     Only each entry's `kind` and `role` are read, never its file name or storage path. A song
     is an audio upload with the song role, so it counts under both `audio` and `song`.
     """
-    ids = bindparam("creator_ids", list(user_ids), type_=ARRAY(PG_UUID(as_uuid=True)))
+    ids = _id_array("creator_ids", user_ids)
     per_thread: dict[str, Counter] = defaultdict(Counter)
     for thread_id, kind, role, n in await db.execute(
         text(

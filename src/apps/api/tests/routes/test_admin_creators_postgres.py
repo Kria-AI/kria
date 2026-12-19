@@ -62,6 +62,9 @@ from app.models import (
 
 TOKEN = "kri-1807-test-admin-token"
 SECRET = "SECRETCHATWORDXYZ"
+# The name gets its own marker: the report script's leak test scans every account's name for
+# SECRET, so a run that dies before cleanup must not leave SECRET in a name.
+NAME = "PRIVATENAMEMARKERXYZ"
 NOW = datetime.now(UTC).replace(microsecond=0)
 RECENT = NOW - timedelta(days=3)
 MAX_ID = uuid.UUID(int=(1 << 128) - 1)
@@ -719,7 +722,7 @@ async def test_fm13_a_worker_heartbeat_does_not_make_an_idle_creator_look_active
 
 async def test_fm14_no_creator_text_reaches_a_response(admin):
     base = window()
-    owner = account(base, name=f"Name {SECRET}")
+    owner = account(base, name=f"Name {NAME}")
     phone_session(owner, at=RECENT)
     thread, item = project(owner, messages=2, media=("video", "image"))
     event(thread, "assistant_render_failed", at=RECENT)
@@ -759,13 +762,15 @@ async def test_fm14_no_creator_text_reaches_a_response(admin):
         assert str(owner) in listed
         assert SECRET not in listed
         assert "@creators.test" not in listed
-        assert "Name " not in listed
+        assert NAME not in listed
 
         body = detail(owner)
-        assert body["account"]["name"] == f"Name {SECRET}"
+        assert body["account"]["name"] == f"Name {NAME}"
         assert body["account"]["email"].endswith("@creators.test")
         body["account"]["name"] = body["account"]["email"] = ""
         assert SECRET not in json.dumps(body)
+        assert NAME not in json.dumps(body)
+        assert "@creators.test" not in json.dumps(body)
         codes = {
             x["code"] for p in body["projects"] for x in p["attempts"] if x["outcome"] == "failed"
         }
