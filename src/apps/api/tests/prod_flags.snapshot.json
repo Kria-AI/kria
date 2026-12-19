@@ -1,6 +1,10 @@
 {
   "schema": 1,
   "settings": {
+    "BEAT_WATCHDOG_ENABLED": {
+      "source": "default",
+      "value": true
+    },
     "GENERATIVE_CLUSTER_INTRO_ENABLED": {
       "source": "default",
       "value": true
