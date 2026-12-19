@@ -9,11 +9,10 @@ quality on top of that floor.
 
 Watch the whole clip. Score each dimension, **integer 1-5**.
 
-1. **hook_strength** — Do the first 2-3 seconds create a question in the
-   viewer's mind that pulls them forward?
-   - 5: an immediate, specific open loop — you NEED to know what happens next
-   - 3: on-topic but generic opening; mild curiosity, no real tension
-   - 1: no hook — a slow/neutral/establishing start a scroller swipes past
+1. **hook_strength** — Do the first 2-3 seconds give the viewer a clear reason to keep watching? A hook can be tension (a question, an open loop) OR a deliberate calm, observant opening (a strong held image, human motion against scale, or a title being built word by word). Judge intent, not loudness.
+   - 5: an immediate, specific pull — an open loop or charged line, OR a composed opening whose image, motion or title build is clearly designed and holds attention
+   - 3: on-topic but generic opening; neither a real pull nor a deliberate, well-composed calm open
+   - 1: no hook — an accidental or flat start with nothing designed to hold attention; a slow start is NOT a 1 when the hold is composed and intentional
 
 2. **text_legibility_and_timing** — Is the on-screen text easy to read AND
    well-timed to the footage/beat (appears when relevant, holds long enough to
@@ -29,6 +28,7 @@ Watch the whole clip. Score each dimension, **integer 1-5**.
      no cookie-cutter feel
    - 3: competent but formulaic — you can see the template seams
    - 1: obviously machine-stamped; cheap, repetitive, or mismatched footage
+   - A default-looking white serif title with a visible drop shadow, plugin transitions (wipes, flashes) the creator did not ask for, or an even, shapeless cut rate across a montage are templated tells; score looks_filmed_not_templated at most 3 when any is present.
 
 4. **overall_quality** — Holistic: would you, as a taste-driven founder, be
    comfortable shipping THIS to a real creator's feed?

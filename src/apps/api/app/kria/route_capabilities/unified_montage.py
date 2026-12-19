@@ -14,7 +14,6 @@ from app.config import settings
 from app.kria.brief import BriefRequirement
 from app.kria.reply_language import say
 from app.kria.route_capabilities import _lines as lines
-from app.kria.route_capabilities._lines import direction_line, pacing_line
 from app.kria.route_capabilities._types import (
     KNOWN_GAP,
     Applied,
@@ -40,6 +39,20 @@ def _pace_applied(value: Any, strategy: Mapping[str, Any]) -> bool:
     return effective_pace(strategy) is not None
 
 
+def _pacing_notice(value: Any, strategy: Mapping[str, Any]) -> str | None:
+    from app.pipeline.glossary_pacing import disclosure_pair  # noqa: PLC0415
+
+    pacing, _direction = disclosure_pair(strategy)
+    return pacing_line(_pace_applied, pacing[0], pacing[1])(value, strategy)
+
+
+def _direction_notice(value: Any, strategy: Mapping[str, Any]) -> str | None:
+    from app.pipeline.glossary_pacing import disclosure_pair  # noqa: PLC0415
+
+    _pacing, direction = disclosure_pair(strategy)
+    return direction_line(ROUTE_DIRECTION, direction[0], direction[1])(value, strategy)
+
+
 def _caption_style(value: Any, strategy: Mapping[str, Any]) -> str | None:
     if strategy.get("audio_strategy") == "user_song":
         return lines.song_caption_style(value, strategy)
@@ -63,20 +76,8 @@ def _guided_sfx_limit():  # noqa: ANN202
 FIELD_HANDLING: dict[str, Handling] = {
     "intro_hook": NotApplied(lines.hook),
     "story_structure": NotApplied(lines.story),
-    "pacing": NotApplied(
-        pacing_line(
-            _pace_applied,
-            "the cuts follow a fast pace",
-            "kesimler hızlı tempoda",
-        )
-    ),
-    "direction": NotApplied(
-        direction_line(
-            ROUTE_DIRECTION,
-            "it is cut as a fast montage",
-            "hızlı bir montaj olarak kesiliyor",
-        )
-    ),
+    "pacing": NotApplied(_pacing_notice),
+    "direction": NotApplied(_direction_notice),
     "caption_style": NotApplied(_caption_style),
     "optional_treatments": NotApplied(lines.treatments),
     "archetype": NotApplied(lines.archetype),

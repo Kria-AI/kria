@@ -566,7 +566,7 @@ def test_labels_require_fast_cuts_and_known_media():
 
 def test_a_font_without_the_arrow_falls_back_to_one_that_has_it():
     def covers(family: str, text: str) -> bool:
-        return family != "Fraunces" or "→" not in text
+        return family != "Inter" or "→" not in text
 
     view = BriefView(facts={"start": "Arnavutköy", "end": "Eminönü"}, global_literal="20k run")
     plan = plan_unified_montage([clip(0), clip(1)], view, font_covers=covers)

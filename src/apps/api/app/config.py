@@ -3754,6 +3754,12 @@ class Settings(BaseSettings):
     # Rollback: `fly secrets set PACE_DRIVES_CUTS_ENABLED=false --app nova-video` + restart
     # api+worker.
     pace_drives_cuts_enabled: bool = True
+    # Phase 1 glossary pacing. True: a silent montage with no creator pace, length,
+    # windows, holds, labels, or cadence uses hourglass (or steady_phrase on a song).
+    # False: cut lengths are byte-identical to before the curves. Rollback:
+    # `fly secrets set GLOSSARY_PACING_CURVES_ENABLED=false --app nova-video` + restart
+    # api+worker.
+    glossary_pacing_curves_enabled: bool = True
     # Text-explainer unit (prompt fidelity): a planner direction of `text_explainer` or
     # `guided_story` is built as a story on the phone montage route (story beats from
     # `story_structure`, the text step's captions as the beat text, every moment held at least

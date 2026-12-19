@@ -807,6 +807,8 @@ class UnifiedMontagePlan:
     # wording they asked for, so the video was made as planned: {"question", "unmet"}. None (every
     # plan the composer did not ask about) is not recorded.
     text_question: dict[str, Any] | None = None
+    # Phase 1 glossary stamp details: curve id, skip reason, per-cut nominal vs final.
+    glossary_receipt: dict[str, Any] = field(default_factory=dict)
 
     @property
     def cuts(self) -> list[FastMontageCut]:
@@ -1026,6 +1028,11 @@ class UnifiedMontagePlan:
                 if text is not None:
                     actual_labels.append({**label, "text": text})
             record["labels"] = actual_labels
+        from app.pipeline.glossary import glossary_stamp  # noqa: PLC0415
+
+        record["glossary"] = glossary_stamp(self.glossary_receipt.get("pacing_curve"))
+        if self.glossary_receipt:
+            record["pacing"] = self.glossary_receipt
         return record
 
     def guided_edit(self, *, generation_attempt_id: str | None = None) -> dict[str, Any]:
@@ -2106,6 +2113,42 @@ def _song_line_dicts(lines: Sequence[Any] | None) -> list[dict[str, float]]:
     return rows
 
 
+def _glossary_receipt(
+    curve_id: str | None,
+    skip_reason: str | None,
+    nominals: Sequence[Any] | None,
+    ordered: Sequence[UnifiedClip],
+    cuts: Sequence[Any],
+    song: bool,
+) -> dict[str, Any]:
+    by_id = {}
+    if nominals is not None:
+        for clip, row in zip(ordered, nominals, strict=True):
+            by_id[clip.media_id] = row
+    opener = nominals[0] if nominals else None
+    return {
+        "pacing_curve": curve_id,
+        "skip_reason": skip_reason,
+        "phrase_source": (
+            "beats"
+            if curve_id == "steady_phrase" and song
+            else "none"
+            if curve_id == "steady_phrase"
+            else None
+        ),
+        "hourglass_open_capped": "still" if opener is not None and opener.note == "still" else None,
+        "cuts": [
+            {
+                "cut_id": cut.cut_id,
+                "media_id": cut.media_id,
+                "nominal_s": None if cut.media_id not in by_id else by_id[cut.media_id].nominal_s,
+                "final_s": cut.output_duration_s,
+            }
+            for cut in cuts
+        ],
+    }
+
+
 def plan_unified_montage(
     clips: Sequence[UnifiedClip],
     view: BriefView | None = None,
@@ -2589,6 +2632,39 @@ def plan_unified_montage(
     if not title:
         title_source = "none"
 
+    from app.pipeline.glossary_pacing import (  # noqa: PLC0415
+        explicit_burst_ask,
+        nominals_for,
+        select_pacing_curve,
+    )
+
+    still_for_curve = {clip.ref_id: clip.media_id for clip in ordered if clip.kind == "image"}
+    curve_hold = bool(holds_from_requirements(view.hold_requirements, still_for_curve)) or any(
+        group_still_hold(media_id, mixed_media_timing) is not None
+        for media_id in still_for_curve.values()
+    )
+    curve_id, curve_skip = select_pacing_curve(
+        enabled=settings.glossary_pacing_curves_enabled,
+        n=len(ordered),
+        song=song_duration_s is not None,
+        creator_pace=pace is not None,
+        creator_length=view.target_duration_s is not None
+        or (
+            creator_duration_proven
+            and _positive_number(strategy.get("target_duration_s")) is not None
+        ),
+        approved_windows=has_approved_windows,
+        holds=curve_hold,
+        labels=bool(labels),
+        cadence=bool(strategy.get("montage_cadence")) or mixed_media_timing is not None,
+        story=story_floor_s is not None,
+        spoken=bool(seats.roles) or seats.opening is not None or seats.quiet_close is not None,
+        freezes=bool(view.freezes),
+        clip_speed=bool(view.speeds),
+        explicit_burst=explicit_burst_ask(strategy),
+    )
+    curve_nominals = nominals_for(curve_id, ordered) if curve_id else None
+
     if (
         approved_length_plan is None
         and song_duration_s is None
@@ -2609,8 +2685,24 @@ def plan_unified_montage(
             # A hidden part's clip offers only what it may still show.
             room = usable_s(clip_durations[media_id], parts)
             seat_maximums[media_id] = min(seat_maximums.get(media_id, room), room)
+        if curve_nominals is not None:
+            minimums = {
+                clip.media_id: row.nominal_s
+                for clip, row in zip(ordered, curve_nominals, strict=True)
+            }
+            seat_maximums = {
+                clip.media_id: row.nominal_s
+                for clip, row in zip(ordered, curve_nominals, strict=True)
+            }
+            for media_id, parts in hidden.items():
+                room = usable_s(clip_durations[media_id], parts)
+                seat_maximums[media_id] = min(seat_maximums.get(media_id, room), room)
+                minimums[media_id] = min(minimums.get(media_id, room), seat_maximums[media_id])
         candidate = select_best_parts(
             sources,
+            target_duration_s=(
+                sum(row.nominal_s for row in curve_nominals) if curve_nominals is not None else None
+            ),
             minimum_total_duration_s=MIN_TOTAL_S,
             minimum_duration_s=minimums,
             maximum_duration_s=seat_maximums,
@@ -2712,8 +2804,9 @@ def plan_unified_montage(
     wanted: list[int] = []
     capacity: list[int] = []
     short: list[str] = []
-    for clip in ordered:
+    for index, clip in enumerate(ordered):
         label = labels.get(clip.media_id)
+        row = curve_nominals[index] if curve_nominals is not None else None
         approved_parts = windows_by_id.get(clip.media_id) if approved_windows else None
         if approved_parts:
             # The proposal already selected these exact source windows.  These
@@ -2722,6 +2815,8 @@ def plan_unified_montage(
             want_s = sum(part.duration_s for part in approved_parts)
         elif clip.media_id in holds:
             want_s = holds[clip.media_id].hold_s
+        elif row is not None:
+            want_s = row.nominal_s
         elif clip.kind == "image" and (mixed_media_timing is not None or label is None):
             want_s = unheld_still_frames(mixed_media_timing) / FPS
         else:
@@ -2866,8 +2961,9 @@ def plan_unified_montage(
         nominal_ms: list[int] = []
         lo_ms: list[int] = []
         hi_ms: list[int] = []
-        for clip, frames, cap_frames, ceiling in zip(
-            ordered, wanted, capacity, growth_ceiling, strict=True
+        curve_rows = curve_nominals if curve_nominals is not None else [None] * len(ordered)
+        for clip, frames, cap_frames, ceiling, row in zip(
+            ordered, wanted, capacity, growth_ceiling, curve_rows, strict=True
         ):
             tiny = clip.kind != "image" and clip.duration_s < MIN_VIDEO_CUT_S
             nominal = (
@@ -2883,11 +2979,20 @@ def plan_unified_montage(
                 lo_ms.append(nominal)
                 hi_ms.append(nominal)
                 continue
-            lo_ms.append(nominal if tiny else min(floor_ms, nominal))
-            hi_ms.append(
-                nominal if tiny else max(nominal, int(round(max(ceiling, frames) * 1000 / FPS)))
-            )
-            hi_ms[-1] = min(hi_ms[-1], max(nominal, int(round(cap_frames * 1000 / FPS))))
+            if row is not None and curve_id == "steady_phrase" and not tiny:
+                band_lo = int(round(row.lo_s * 1000))
+                band_hi = int(round(row.hi_s * 1000))
+                cap_ms = int(round(cap_frames * 1000 / FPS))
+                lo_ms.append(min(nominal, band_lo))
+                hi_ms.append(max(nominal, min(band_hi, max(nominal, cap_ms))))
+                if lo_ms[-1] > hi_ms[-1]:
+                    lo_ms[-1] = hi_ms[-1] = nominal
+            else:
+                lo_ms.append(nominal if tiny else min(floor_ms, nominal))
+                hi_ms.append(
+                    nominal if tiny else max(nominal, int(round(max(ceiling, frames) * 1000 / FPS)))
+                )
+                hi_ms[-1] = min(hi_ms[-1], max(nominal, int(round(cap_frames * 1000 / FPS))))
         # The shortest video is 3 s (``EditProposalSnapshot``): rounding every
         # cut to a millisecond must not land under it.
         deficit = int(MIN_TOTAL_S * 1000) - sum(nominal_ms)
@@ -3317,6 +3422,9 @@ def plan_unified_montage(
         ),
         title_shown_as_label=title_shown_as_label,
         text_shapes=text_shapes,
+        glossary_receipt=_glossary_receipt(
+            curve_id, curve_skip, curve_nominals, ordered, cuts, song_duration_s is not None
+        ),
         requested_direction=direction_not_built(strategy),
         hidden_parts=[
             {
@@ -4240,7 +4348,9 @@ def skia_font_covers(family: str, text: str) -> bool:
     return len(glyphs) == len(text) and all(glyph != 0 for glyph in glyphs)
 
 
-_DEFAULT_FONT = "Fraunces"
+# Inter covers the Turkish letters Fraunces covers (ğ Ğ ü Ü ş Ş ı İ ö Ö ç Ç and
+# the close diacritics â î û). Measured on Inter-Bold.ttf vs Fraunces-Bold.ttf.
+_DEFAULT_FONT = "Inter"
 _FALLBACK_FONTS = ("DM Sans",)
 
 

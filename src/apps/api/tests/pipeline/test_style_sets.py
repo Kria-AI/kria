@@ -36,8 +36,8 @@ def test_default_set_always_present() -> None:
 
 
 def test_unknown_set_falls_back_to_default() -> None:
-    assert get_style_set("does-not-exist")["id"] == "default"
-    assert get_style_set(None)["id"] == "default"
+    assert get_style_set("does-not-exist")["id"] == "kria_clean"
+    assert get_style_set(None)["id"] == "kria_clean"
 
 
 def test_applies_to_filter() -> None:

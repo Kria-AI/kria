@@ -237,11 +237,13 @@ def compute_text_overlay_version(
         # style-sets.json re-analyzes Layer-2 agentic recipes (the styled
         # overlays resolve against the set at render, but the cached recipe
         # carries the chosen style_set_id; a library edit can change the look).
+        from app.pipeline.glossary import glossary_hash  # noqa: PLC0415
         from app.pipeline.style_sets import STYLE_SETS_VERSION  # noqa: PLC0415
 
         settings_dict = {
             "text_overlay_v2_enabled": bool(getattr(settings, "text_overlay_v2_enabled", False)),
             "style_sets_version": STYLE_SETS_VERSION,
+            "glossary_hash": glossary_hash(),
         }
 
     prompt_hash = _sha256_files(prompt_paths)

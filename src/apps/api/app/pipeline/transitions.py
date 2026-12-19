@@ -67,6 +67,39 @@ def translate_transition(gemini_type: str) -> str:
     return _GEMINI_TO_INTERNAL.get(gemini_type, "none")
 
 
+# Hard cuts and the semantic cuts that already render as a hard cut. Anything else
+# is a plugin transition (including light-leak, which translates to "none" and would
+# otherwise slip through). A recorded creator ask keeps the recipe value.
+_HARD_CUT_TOKENS = frozenset(
+    {
+        "",
+        "none",
+        "cut",
+        "hard-cut",
+        "hard_cut",
+        "match-cut",
+        "match_cut",
+        "speed-ramp",
+        "speed_ramp",
+        "curtain-close",
+        "curtain_close",
+    }
+)
+
+
+def coerce_recipe_transition(raw: str, *, creator_asked: bool = False) -> str:
+    """Hard-cut a recipe transition the creator did not ask for.
+
+    Logs ``transition_coerced_to_hard_cut`` when a non-hard-cut is replaced.
+    """
+    token = (raw or "").strip()
+    folded = token.lower().replace("_", "-")
+    if creator_asked or folded in _HARD_CUT_TOKENS or token.lower() in _HARD_CUT_TOKENS:
+        return token or "none"
+    log.info("transition_coerced_to_hard_cut", transition=token)
+    return "hard-cut"
+
+
 class TransitionError(Exception):
     pass
 

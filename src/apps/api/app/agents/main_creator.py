@@ -103,6 +103,12 @@ MAIN_CREATOR_PROMPT_SOURCES = (
     "app/agents/skills/edit-story/SKILL.md",
     "app/agents/skills/grounded-hook/SKILL.md",
     "app/agents/skills/meaningful-moment/SKILL.md",
+    "assets/glossary/glossary.json",
+    "app/agents/skills/design-glossary-montage/SKILL.md",
+    "app/agents/skills/design-glossary-lipsync/SKILL.md",
+    "app/agents/skills/design-glossary-voiceover/SKILL.md",
+    "app/agents/skills/design-glossary-talk-to-camera/SKILL.md",
+    "app/agents/skills/design-glossary-slider/SKILL.md",
     "prompts/main_creator.txt",
     "prompts/main_creator_split_screen.txt",
     "prompts/main_creator_turn.txt",
@@ -1999,8 +2005,14 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
             user_message=input.user_message,
             creative_copy_state=json.dumps(input.creative_copy_state, ensure_ascii=False),
         )
+        from app.pipeline.glossary import glossary_available, skill_for_context  # noqa: PLC0415
+
+        glossary = ""
+        if glossary_available():
+            glossary = load_skill(skill_for_context(manifest=input.capability_manifest)) + "\n\n"
         prompt = (
-            load_skill("edit-story")
+            glossary
+            + load_skill("edit-story")
             + "\n\n"
             + load_skill("grounded-hook")
             + "\n\n"

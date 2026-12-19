@@ -202,7 +202,8 @@ log = structlog.get_logger()
 # (both directions, one or many photos) and the TIMED OVERLAY block prints timed_overlay_photos;
 # only where the snapshot offers the `timed_overlay` family, so every other prompt is
 # byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-13-v147"
+# v148: the format's design-glossary skill is appended to rules_prompt.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-18-v148"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -4670,6 +4671,11 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 "inventing details. Do not research, add, stage, save or render anything, "
                 "and do not claim that you did.\n"
             )
+        from app.agents._skills import load_skill  # noqa: PLC0415
+        from app.pipeline.glossary import glossary_available, skill_for_context  # noqa: PLC0415
+
+        if glossary_available():
+            prompt += "\n\n" + load_skill(skill_for_context(input.variant_snapshot))
         return prompt
 
     def turn_prompt(self, input: EditCopilotInput) -> str:  # noqa: A002

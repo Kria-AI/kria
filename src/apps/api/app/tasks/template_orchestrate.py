@@ -3672,7 +3672,9 @@ def _build_single_pass_spec(
     Unknown vocabulary falls back to "none" — silent degrade to hard-cut
     is the right failure mode here (matches multi-pass behavior).
     """
-    from app.pipeline.transitions import translate_transition  # noqa: PLC0415
+    from app.pipeline.transitions import (  # noqa: PLC0415
+        translate_transition,
+    )
 
     inputs: list[SinglePassInput] = []
     # ``transitions`` is appended alongside ``inputs`` so the invariant
@@ -3696,7 +3698,10 @@ def _build_single_pass_spec(
                 transitions.append("none")
                 transition_durations_s.append(None)
             else:
-                raw_transition = str(step.slot.get("transition_in", "none"))
+                raw_transition = coerce_recipe_transition(
+                    str(step.slot.get("transition_in", "none")),
+                    creator_asked=bool(step.slot.get("transition_creator_asked")),
+                )
                 transitions.append(translate_transition(raw_transition))
                 raw_duration = step.slot.get("transition_duration_s")
                 transition_durations_s.append(
@@ -3843,7 +3848,9 @@ def _assemble_clips(
 
     When EVAL_HARNESS_ENABLED, preserves per-slot .mp4 files in GCS for visual QA.
     """
-    from app.pipeline.transitions import translate_transition  # noqa: PLC0415
+    from app.pipeline.transitions import (  # noqa: PLC0415
+        translate_transition,
+    )
 
     beats = beat_timestamps_s or []
 
@@ -4150,7 +4157,10 @@ def _assemble_clips(
                 transition_types.append("none")
                 transition_durations_s.append(None)
             else:
-                raw_transition = str(step.slot.get("transition_in", "none"))
+                raw_transition = coerce_recipe_transition(
+                    str(step.slot.get("transition_in", "none")),
+                    creator_asked=bool(step.slot.get("transition_creator_asked")),
+                )
                 transition_types.append(translate_transition(raw_transition))
                 raw_duration = step.slot.get("transition_duration_s")
                 transition_durations_s.append(

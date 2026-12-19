@@ -65,5 +65,5 @@
     "source": "hand_authored_golden",
     "case": "relative composing from current snapshot"
   },
-  "prompt_sha": "unpinned"
+  "prompt_sha": "cf66f97385f15ce9"
 }
