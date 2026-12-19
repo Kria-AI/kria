@@ -301,9 +301,7 @@ def test_every_beat_task_has_a_time_limit() -> None:
         soft, hard = task.soft_time_limit, task.time_limit
         if not soft or not hard or not soft < hard < visibility_timeout:
             missing.append(f"{name}: soft={soft} hard={hard}")
-    assert missing == [], "Beat tasks need soft < hard < visibility_timeout:\n" + "\n".join(
-        missing
-    )
+    assert missing == [], "Beat tasks need soft < hard < visibility_timeout:\n" + "\n".join(missing)
 
 
 def test_formerly_untimed_beat_tasks_end_before_their_next_run() -> None:
