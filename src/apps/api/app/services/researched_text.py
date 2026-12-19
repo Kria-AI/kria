@@ -2724,9 +2724,10 @@ def _bare_row(snapshot: dict, part: dict | None) -> dict | None:
         return None
     from app.kria.story_context_ask import LABEL_CHARS  # noqa: PLC0415
 
-    # ``clean_label`` cuts an answer at LABEL_CHARS: one that long may end mid-word.
+    # ``clean_label`` cuts an answer at LABEL_CHARS and strips a space the cut leaves: one that
+    # long, or one shorter, may end mid-sentence.
     words = row.get("creator_label") or ""
-    return row if words and len(words) < LABEL_CHARS else None
+    return row if words and len(words) < LABEL_CHARS - 1 else None
 
 
 def off_topic_opening(snapshot: dict, hook_window: dict | None) -> bool:
@@ -2977,7 +2978,12 @@ def run_researched_revision(
                     f"Design {text_design} needs one line on every clip; no line for "
                     + ", ".join(uncovered)
                 )
-            if text_design is not None and not final and _hook_gives_score_early(result, snapshot):
+            if (
+                text_design is not None
+                and not final
+                and not no_hook
+                and _hook_gives_score_early(result, snapshot)
+            ):
                 # Asked once; a second such hook still renders, as it did before the parts.
                 raise ResearchUnavailable(
                     "The hook plays over footage from before the topic: name the occasion "

@@ -85,7 +85,8 @@ Checks (VERIFIED / NOT VERIFIED):
 10. approval_keeps_her_words: her rows are no fact to select, ride with a kept selection and go
     with a waiver. They are listed in the reply ("From your message"), never on the sources card
     (a row without a source turns the iPhone's fact pick off). The render's text replay puts
-    them on the timeline where they were approved.
+    them on the timeline where they were approved. Her thread as recorded (no hook, no row of
+    hers), approved whole, replays every row where it was approved.
 11. misread_signs_refused: the rule refuses "işlrımıelırvıeş", "LANDFRASSLER" and "116", keeps
     "EUROPE", "FENERBAHÇE LONDON", "LANDSTRASSLER" and "DomQuartier Salzburg"; prod's answer on
     prod's slots is refused naming the flag's misread.
@@ -530,7 +531,7 @@ def _fixed_checks(monkeypatch: Any, fixture: dict) -> list[dict]:
         why = "her Linz words reach past the Linz streets"
     checks.append(_check("linz_city_shows_her_words", why, {"over_city": over_city}))
 
-    checks.append(_approval_check(monkeypatch, fixture, answered_plan, answered))
+    checks.append(_approval_check(answered_plan, answered, plan, prepared))
     return checks
 
 
@@ -678,15 +679,23 @@ def _variant_checks(monkeypatch: Any, fixture: dict) -> list[dict]:
     long_answer = "I first landed in Salzburg early on a snowy December morning with Deniz"
     rows, _ = rows_for({frozenset(SALZBURG_OPENING): long_answer})
     cut, _ = rows_for({frozenset(LINZ_CITY): "We walked to Linz " + "and walked " * 10})
+    # This cut lands on a space, which the clean strips: 79 characters, still cut.
+    on_space, _ = rows_for({frozenset(LINZ_CITY): "Then we walked on " * 5})
     hers = _hers(rows)
     why = None
     if any(row["text"] != long_answer for row in hers):
         why = "her words were cut"
     elif any(row["level"] == "hook" for row in hers):
         why = "an answer longer than the hook became the hook"
-    elif _hers(cut):
+    elif _hers(cut) or _hers(on_space):
         why = f"an answer cut at {LABEL_CHARS} characters was shown"
-    checks.append(_check("too_long_is_never_cut", why, {"hers": hers, "cut": _hers(cut)}))
+    checks.append(
+        _check(
+            "too_long_is_never_cut",
+            why,
+            {"hers": hers, "cut": _hers(cut), "cut_on_space": _hers(on_space)},
+        )
+    )
 
     plan = _plan(fixture, HER_ANSWERS)
     checks.append(_one_part_check(monkeypatch, fixture, plan))
@@ -694,10 +703,8 @@ def _variant_checks(monkeypatch: Any, fixture: dict) -> list[dict]:
     return checks
 
 
-def _approval_check(monkeypatch: Any, fixture: dict, plan: Any, prepared: Any) -> dict:
-    """Check 10: her rows through the creator's fact selection, the card, the reply and the
-    render's replay of the approved rows (the steps `compose_creation_text` runs for them)."""
-    from app.kria import research_preview
+def _replayed(plan: Any, kept: Any) -> list[dict]:
+    """The render's replay of the approved rows (the steps `compose_creation_text` runs)."""
     from app.pipeline.guided_story import compile_proposal_execution_plan
     from app.schemas.text_composition import TextCompositionProgram
     from app.services.creation_text_composition import (
@@ -708,23 +715,37 @@ def _approval_check(monkeypatch: Any, fixture: dict, plan: Any, prepared: Any) -
     )
     from app.services.researched_text import pinned_research_operations
 
-    hers = [text for text in prepared.texts if text.origin == "creator"]
-    ids = research_preview.fact_ids(prepared)
-    kept = research_preview.keep(prepared, ids[:1])
-    waived = research_preview.keep(prepared, [])
     execution = compile_proposal_execution_plan(plan.snapshot)
     texts, slots = _lanes(execution)
     constraints = snapshot_copy_constraints(plan.snapshot, execution)
     ops = pinned_research_operations(
         kept, {"slots": slots, "text_bars": texts, "copy_constraints": constraints}
     )
-    lane = replay_text_composition(
+    return replay_text_composition(
         execution, TextCompositionProgram(base_digest=_digest(texts, slots), operations=ops)
     )["text_elements"]
+
+
+def _approval_check(plan: Any, prepared: Any, bare_plan: Any, bare: Any) -> dict:
+    """Check 10: her rows through the creator's fact selection, the card, the reply and the
+    render's replay of the approved rows; and her thread as recorded (no hook, no row of hers)
+    approved whole and replayed."""
+    from app.kria import research_preview
+
+    hers = [text for text in prepared.texts if text.origin == "creator"]
+    ids = research_preview.fact_ids(prepared)
+    kept = research_preview.keep(prepared, ids[:1])
+    waived = research_preview.keep(prepared, [])
     rendered = [
         (row["text"], row["start_s"], row["end_s"])
-        for row in lane
+        for row in _replayed(plan, kept)
         if ((row.get("source_params") or {}).get("research") or {}).get("origin") == "creator"
+    ]
+    bare_kept = research_preview.keep(bare, research_preview.fact_ids(bare))
+    bare_rendered = [
+        (row["text"], row["start_s"], row["end_s"])
+        for row in _replayed(bare_plan, bare_kept)
+        if (row.get("source_params") or {}).get("research")
     ]
     payload = research_preview.preview_payload(prepared, with_ids=True)
     reply = research_preview.preview_lines(prepared)
@@ -744,10 +765,19 @@ def _approval_check(monkeypatch: Any, fixture: dict, plan: Any, prepared: Any) -
         why = "the sources card carries a row without a source"
     elif any(f"“{t.text}” · From your message" not in reply for t in hers):
         why = "the reply does not list her rows before she approves"
+    elif bare_kept.waived or bare_rendered != [(t.text, t.start_s, t.end_s) for t in bare.texts]:
+        why = "her thread as recorded, approved whole, does not replay its rows"
+    elif any(t.origin or (t.design and t.design.level == "hook") for t in bare.texts):
+        why = "her thread as recorded carries a hook or a row of hers"
     return _check(
         "approval_keeps_her_words",
         why,
-        {"facts": len(ids), "hers": [t.text for t in hers], "rendered": rendered},
+        {
+            "facts": len(ids),
+            "hers": [t.text for t in hers],
+            "rendered": rendered,
+            "unanswered_rendered": len(bare_rendered),
+        },
     )
 
 
