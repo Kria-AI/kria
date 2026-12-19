@@ -27,6 +27,7 @@ moves a failure from the row's current state into its retried-failure log:
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
@@ -52,6 +53,7 @@ from app.models import (
     CreatorAgentTurn,
     CreatorIncident,
     CreatorIncidentCursor,
+    InternalAccountGrant,
     Job,
 )
 from app.services.cleared_failures import CLEARED_FAILURES_FIELD, UNKNOWN_TURN_FAILURE
@@ -237,7 +239,7 @@ def group_code(code: str) -> str:
     return code
 
 
-def _pair_same_events(rows: list[Mapping[str, Any]]) -> tuple[set[Any], int]:
+def pair_same_events(rows: list[Mapping[str, Any]]) -> tuple[set[Any], int]:
     """Failed turn incidents that are their render's failure: by link first, then by reason.
 
     A turn whose execution named a Job pairs with one of that Job's failures (exact). Others
@@ -298,7 +300,7 @@ def group_incidents(
     from app.services.creator_incident_tickets import related_ticket  # noqa: PLC0415
 
     rows = list(rows)
-    paired, weak = _pair_same_events(rows)
+    paired, weak = pair_same_events(rows)
     by_group: dict[tuple[str, str, str], list[Mapping[str, Any]]] = defaultdict(list)
     for r in rows:
         if r["id"] not in paired:
@@ -349,9 +351,9 @@ STALL_SCAN_LIMIT = 200
 _ZERO = uuid.UUID(int=0)
 
 
-def _turn_query(after: tuple[datetime | None, uuid.UUID | None]):
+def _turn_columns():
     diagnostics = CreatorAgentTurn.plan_json["diagnostics"]
-    query = select(
+    return select(
         CreatorAgentTurn.id,
         CreatorAgentTurn.thread_id,
         CreationThread.creator_id,
@@ -367,7 +369,15 @@ def _turn_query(after: tuple[datetime | None, uuid.UUID | None]):
         diagnostics["outcome"]["kind"].astext.label("outcome_kind"),
         diagnostics["outcome"]["code"].astext.label("outcome_code"),
         diagnostics[CLEARED_FAILURES_FIELD].label("cleared"),
-    ).join(CreationThread, CreationThread.id == CreatorAgentTurn.thread_id)
+    ).join(
+        CreationThread,
+        (CreationThread.id == CreatorAgentTurn.thread_id)
+        & (CreationThread.creator_id != SYNTHETIC_USER_ID),
+    )
+
+
+def _turn_query(after: tuple[datetime | None, uuid.UUID | None]):
+    query = _turn_columns()
     if after[0] is not None:
         query = query.where(
             tuple_(CreatorAgentTurn.updated_at, CreatorAgentTurn.id)
@@ -649,3 +659,139 @@ async def refresh(db: AsyncSession, *, now: datetime | None = None) -> dict[str,
     cursor.summary = summary
     await db.commit()
     return summary
+
+
+# ── read side (admin list) ──────────────────────────────────────────────────
+
+MAX_WINDOW_ROWS = 50_000
+SET_ASIDE_SCAN_LIMIT = 20_000
+READ_TIMEOUT = "15s"
+
+DEFINITIONS: dict[str, str] = {
+    "refusal": (
+        "Kria answered without a draft or video: a refused, blocked or recovery reply (the turn's "
+        "outcome code). Listed as unresolved only when it repeats: one creator twice within 7 "
+        "days, or two creators; a single one shows under seen_once."
+    ),
+    "terminal_failure": (
+        "A chat turn or a render that ended failed, including a render refused before its Job "
+        "existed (stage dispatch) and failures a retry cleared (kept in the row's log)."
+    ),
+    "stalled": (
+        "Work that stopped without an answer: a chat turn out of claims, a phone render the reaper "
+        "gave up on, a cloud render with no worker heartbeat for 30 minutes."
+    ),
+    "contradiction": "A reply that said an edit was applied when it was not (not stored yet).",
+    "recovered": (
+        "A video was delivered later in the same project. The incident is kept and counted under "
+        "recovered; unresolved groups need at least one incident that has not recovered."
+    ),
+    "set_aside": (
+        "Looked at and not incidents: waiting_for_approval (a draft not yet decided, or expired "
+        "undecided), cancelled (including the phone's Stop), active (still running), "
+        "missing_evidence (a phone render that went quiet: the server cannot tell whether it "
+        "failed). Counted over turns and renders updated in the window."
+    ),
+    "attempts": (
+        "Incidents in the group, with a failed chat turn and the failed render it started "
+        "counted once (by its execution's target Job; otherwise by project and code, which is "
+        "weak_pairs)."
+    ),
+    "evidence": (
+        "full; partial when the incident is older than 30 days at storage time (tool runs and "
+        "approvals are purged after 30 days, so the turn-to-render link can be missing)."
+    ),
+    "limits": (
+        "Only what the server stored: failures only the phone knows (an upload or a screen "
+        "error) are not here, and a quiet account or a delivered video is never taken as proof "
+        "of a broken screen. A row keeps its last 20 retried failures. Editor reply codes from "
+        "model labels are grouped by family (editor_target_*, editor_*). Incidents are kept "
+        "180 days; an erased account takes its incidents with it."
+    ),
+}
+
+
+def support_code(user_id: uuid.UUID) -> str:
+    """The six-character code support uses for a creator (routes/support_output.py)."""
+    return hashlib.sha256(f"Kria support {user_id}".encode()).hexdigest()[:6].upper()
+
+
+async def read_only(db: AsyncSession) -> None:
+    """An admin read must not write or hold the database (KRI-1807 D10)."""
+    await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    await db.execute(text(f"SET LOCAL statement_timeout = '{READ_TIMEOUT}'"))
+
+
+async def staff_ids(db: AsyncSession) -> set[uuid.UUID]:
+    return set(
+        await db.scalars(
+            select(InternalAccountGrant.creator_id).where(
+                InternalAccountGrant.status == "active",
+                InternalAccountGrant.revoked_at.is_(None),
+                InternalAccountGrant.effective_at <= func.now(),
+            )
+        )
+    )
+
+
+async def window_rows(
+    db: AsyncSession, since: datetime, *, kind: str | None, include_staff: bool
+) -> tuple[list[dict[str, Any]], bool]:
+    """Incident rows that occurred since `since`, as dicts; True when capped."""
+    query = select(CreatorIncident).where(CreatorIncident.occurred_at >= since)
+    if kind:
+        query = query.where(CreatorIncident.kind == kind)
+    query = query.order_by(CreatorIncident.occurred_at.desc()).limit(MAX_WINDOW_ROWS + 1)
+    found = (await db.scalars(query)).all()
+    staff = set() if include_staff else await staff_ids(db)
+    columns = [c.name for c in CreatorIncident.__table__.columns]
+    rows = [
+        {name: getattr(r, name) for name in columns}
+        for r in found[:MAX_WINDOW_ROWS]
+        if r.creator_id not in staff
+    ]
+    return rows, len(found) > MAX_WINDOW_ROWS
+
+
+async def set_aside_counts(
+    db: AsyncSession, since: datetime, now: datetime, *, include_staff: bool
+) -> tuple[dict[str, int], bool]:
+    """The four set-aside states over turns and renders updated since `since`."""
+    staff = set() if include_staff else await staff_ids(db)
+    counts: Counter = Counter({label: 0 for label in SET_ASIDE})
+    turns = (
+        await db.execute(
+            _turn_columns()
+            .where(CreatorAgentTurn.updated_at >= since)
+            .limit(SET_ASIDE_SCAN_LIMIT + 1)
+        )
+    ).all()
+    jobs = (
+        await db.execute(
+            _job_columns().where(Job.updated_at >= since).limit(SET_ASIDE_SCAN_LIMIT + 1)
+        )
+    ).all()
+    for t in turns[:SET_ASIDE_SCAN_LIMIT]:
+        if t.creator_id not in staff and (label := detect_turn(t._mapping).set_aside):
+            counts[label] += 1
+    for j in jobs[:SET_ASIDE_SCAN_LIMIT]:
+        if j.user_id not in staff and (label := detect_job(j._mapping, now).set_aside):
+            counts[label] += 1
+    capped = len(turns) > SET_ASIDE_SCAN_LIMIT or len(jobs) > SET_ASIDE_SCAN_LIMIT
+    return dict(counts), capped
+
+
+async def freshness(db: AsyncSession, now: datetime) -> dict[str, Any]:
+    cursor = await db.get(CreatorIncidentCursor, 1)
+    summary = dict(cursor.summary or {}) if cursor else {}
+    last = cursor.last_run_at if cursor else None
+    return {
+        "enabled": settings.creator_incidents_refresh_enabled,
+        "last_run_at": last,
+        "seconds_since_last_run": int((now - last).total_seconds()) if last else None,
+        "first_run_at": cursor.started_at if cursor else None,
+        "caught_up": summary.get("caught_up"),
+        "lag_seconds": summary.get("lag_seconds"),
+        "errors": summary.get("errors"),
+        "last_summary": summary,
+    }
