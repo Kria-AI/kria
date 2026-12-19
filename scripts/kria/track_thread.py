@@ -9,6 +9,11 @@ Reads ``GET /admin/creation-threads/<id>/events`` through the same token handlin
 * for a creator message, the installed app build from ``request_outcome_link.client_build``;
 * job ids for renders, approval ids for create cards.
 
+By default it prints metadata only (ids, times, states, counts): no message or reply text and
+no raw payload, because its output ends up in agent transcripts and ticket rows. A message
+shows as ``(42 chars)``. ``--include-content`` adds the text (and the full events with
+``--json``); use it only when the text itself is the evidence.
+
 It follows ``next_cursor`` to the last page (the route returns 100 events per page, so a
 long chat otherwise looks like "the message never arrived"). The footer says which builds
 sent messages in this chat and whether a create card ("Bu videoyu oluştur") is open now.
@@ -19,6 +24,7 @@ the create card opens or closes. It only ever sends GET.
     python3 scripts/kria/track_thread.py <thread-id>                 # prod, whole chat
     python3 scripts/kria/track_thread.py <thread-id> --follow        # live, Ctrl-C to stop
     python3 scripts/kria/track_thread.py <thread-id> --local         # local API
+    python3 scripts/kria/track_thread.py <thread-id> --include-content  # also the text
 
 Stdlib only, like scripts/admin.py. Exits 1 when the server cannot be read.
 """
@@ -59,6 +65,22 @@ _CLOSING_KINDS = {
     "approval_expired": "expired",
     "assistant_error": "closed",
 }
+
+
+# The only event fields the default output shows. Everything else (content, payload) can hold
+# what the creator or Kria wrote, so the default keeps known metadata instead of dropping
+# known text: a new payload field stays hidden until someone lists it here.
+_EVENT_METADATA_KEYS = (
+    "id",
+    "sequence",
+    "kind",
+    "actor",
+    "revision",
+    "created_at",
+    "client_event_id",
+    "turn_id",
+    "brief_version",
+)
 
 
 class TrackerError(RuntimeError):
@@ -199,6 +221,9 @@ def _clock(value: str | None, local_tz: tzinfo | None) -> str:
     return text
 
 
+_JOB_KINDS = frozenset({"render_queued", "generation_ready", "render_cancelled"})
+
+
 def _detail(event: dict[str, Any]) -> str:
     kind = event.get("kind")
     payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
@@ -211,15 +236,38 @@ def _detail(event: dict[str, Any]) -> str:
         bits.append(f"card {payload.get('approval_id')} expires {payload.get('expires_at')}")
     elif payload.get("approval_id") and kind in _CLOSING_KINDS:
         bits.append(f"card {payload.get('approval_id')}")
-    if payload.get("job_id") and kind in {
-        "render_queued",
-        "generation_ready",
-        "render_cancelled",
-    }:
+    if payload.get("job_id") and kind in _JOB_KINDS:
         bits.append(f"job {payload['job_id']}")
     if payload.get("draft_revision") is not None and kind == "draft_applied":
         bits.append(f"rev {payload['draft_revision']}")
     return " · ".join(bits)
+
+
+def metadata_view(event: dict[str, Any]) -> dict[str, Any]:
+    """The default ``--json`` form of an event: listed metadata fields, no text."""
+    view = {key: event.get(key) for key in _EVENT_METADATA_KEYS if key in event}
+    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    kind = event.get("kind")
+    meta: dict[str, Any] = {}
+    if kind == "user_message":
+        if _is_tap(event):
+            meta["card_tap"] = True
+        else:
+            meta["client_build"] = _client_build(event)
+        if payload.get("turn_status"):
+            meta["turn_status"] = payload["turn_status"]
+    if payload.get("approval_id") and (kind == "approval_requested" or kind in _CLOSING_KINDS):
+        meta["approval_id"] = payload["approval_id"]
+        if kind == "approval_requested":
+            meta["expires_at"] = payload.get("expires_at")
+    if payload.get("job_id") and kind in _JOB_KINDS:
+        meta["job_id"] = payload["job_id"]
+    if payload.get("draft_revision") is not None and kind == "draft_applied":
+        meta["draft_revision"] = payload["draft_revision"]
+    if meta:
+        view["meta"] = meta
+    view["content_chars"] = len(event.get("content") or "")
+    return view
 
 
 def event_lines(
@@ -228,6 +276,7 @@ def event_lines(
     local_tz: tzinfo | None = None,
     last_message_at: datetime | None = None,
     width: int = 90,
+    include_content: bool = False,
 ) -> list[str]:
     lines = []
     for event in events:
@@ -237,7 +286,8 @@ def event_lines(
             last_message_at = at
         elif at is not None and last_message_at is not None:
             since = f"+{(at - last_message_at).total_seconds():.1f}s"
-        text = " ".join((event.get("content") or "").split())
+        content = event.get("content") or ""
+        text = " ".join(content.split())
         if len(text) > width:
             text = text[: width - 1] + "…"
         detail = _detail(event)
@@ -250,8 +300,10 @@ def event_lines(
         line = "  ".join(parts)
         if detail:
             line += f"  [{detail}]"
-        if text:
+        if text and include_content:
             line += f"  “{text}”"
+        elif content:
+            line += f"  ({len(content)} chars)"
         lines.append(line)
     return lines
 
@@ -341,6 +393,7 @@ def _follow(
     interval: float,
     page_size: int,
     local_tz: tzinfo | None,
+    include_content: bool = False,
 ) -> None:
     last_sequence = int(events[-1]["sequence"]) if events else None
     last_message_at = _last_message_at(events)
@@ -357,7 +410,12 @@ def _follow(
             print(f"(poll failed, will retry: {exc})", file=sys.stderr, flush=True)
             continue
         if new:
-            for line in event_lines(new, local_tz=local_tz, last_message_at=last_message_at):
+            for line in event_lines(
+                new,
+                local_tz=local_tz,
+                last_message_at=last_message_at,
+                include_content=include_content,
+            ):
                 print(line, flush=True)
             events.extend(new)
             last_sequence = int(new[-1]["sequence"])
@@ -382,7 +440,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--follow", action="store_true", help="keep printing new events")
     parser.add_argument("--interval", type=float, default=5.0, help="seconds between polls")
     parser.add_argument("--page-size", type=int, default=100, help="events per page (max 500)")
-    parser.add_argument("--json", action="store_true", help="print the events as JSON and exit")
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print the events as JSON and exit (metadata only unless --include-content)",
+    )
+    parser.add_argument(
+        "--include-content",
+        action="store_true",
+        help="also print message and reply text (and full events with --json)",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -399,9 +466,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.json:
-        print(json.dumps(events, indent=2, ensure_ascii=False))
+        shown = events if args.include_content else [metadata_view(e) for e in events]
+        print(json.dumps(shown, indent=2, ensure_ascii=False))
         return 0
-    for line in event_lines(events, local_tz=local_tz):
+    for line in event_lines(events, local_tz=local_tz, include_content=args.include_content):
         print(line)
     print()
     for line in summary_lines(events, pages, now=datetime.now(UTC), local_tz=local_tz):
@@ -415,6 +483,7 @@ def main(argv: list[str] | None = None) -> int:
                 interval=args.interval,
                 page_size=args.page_size,
                 local_tz=local_tz,
+                include_content=args.include_content,
             )
         except KeyboardInterrupt:
             return 0

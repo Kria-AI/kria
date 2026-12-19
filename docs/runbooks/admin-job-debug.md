@@ -134,6 +134,9 @@ For a phone verification run, `scripts/kria/track_thread.py <thread_id> [--follo
 events to the last page and prints each event's own `created_at` (UTC and local), the seconds
 since the creator's last message, the installed build (`request_outcome_link.client_build`) and
 whether a create card is open. Take durations for Linear from it, not from when a poll printed.
+Its output is metadata only by default (ids, times, states, counts; a message shows as
+`(42 chars)`); `--include-content` adds the message and reply text, for when the text itself
+is the evidence.
 
 ## Researched text: which route ran
 

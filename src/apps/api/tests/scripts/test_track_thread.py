@@ -17,6 +17,17 @@ a wrong result on a ticket. Failure catalogue, written before the script:
 - follow mode prints an event twice or misses one that arrived between polls;
 - it sends anything but GET, or prints the admin token (covered by building on scripts/admin.py
   and reading only through one GET helper).
+
+Its output lands in agent transcripts and Linear rows, so by default it must show metadata only
+(ids, times, states, counts), never what the creator or Kria wrote. Failure catalogue for that,
+written before the change (review hold on #2804):
+
+- a default line prints the message or reply text;
+- default ``--json`` dumps ``content`` or the raw ``payload`` (plan blocks, titles, prompts);
+- a payload field nobody listed as metadata reaches the default output because the filter
+  removes known text fields instead of keeping known metadata fields;
+- ``--follow`` prints new events through a path that skips the default;
+- the opt-in flag does not bring the text back, so a reviewer who needs it cannot get it.
 """
 
 from __future__ import annotations
@@ -229,3 +240,79 @@ def test_event_line_uses_the_events_own_time_and_time_since_the_message():
     assert "15:00:25.300Z" in lines[1]
     assert "+25.3s" in lines[1]
     assert "build 2240" in lines[0]
+
+
+_THREAD = "d4b205f9-0000-4000-8000-000000000001"
+_SECRET_PROMPT = "Kutsal Vadi gezimin montajını yap"
+_SECRET_REPLY = "Başlığı büyüttüm"
+_SECRET_FIELD = "gizli başlık metni"
+
+
+def _private_chat():
+    """A chat whose text lives in content and in payload fields, metadata or not."""
+    later = T0 + timedelta(hours=1)
+    message = _user(1, "2242")
+    message["content"] = _SECRET_PROMPT
+    message["payload"]["text"] = _SECRET_PROMPT
+    return [
+        message,
+        _event(2, "plan_block", payload={"title": _SECRET_FIELD, "summary": _SECRET_FIELD}),
+        _event(
+            3,
+            "approval_requested",
+            payload={"approval_id": "a1", "expires_at": later.isoformat(), "note": _SECRET_FIELD},
+        ),
+        _event(4, "assistant_message", payload={"headline": _SECRET_FIELD}, content=_SECRET_REPLY),
+    ]
+
+
+def _run(monkeypatch, capsys, argv, events, *, arrives_while_following=()):
+    server = _PagedServer(list(events))
+    monkeypatch.setattr(track, "make_fetch", lambda **_: server)
+    sleeps = {"n": 0}
+
+    def _sleep(_seconds):
+        sleeps["n"] += 1
+        if sleeps["n"] == 1:
+            server.events.extend(arrives_while_following)
+            return
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(track.time, "sleep", _sleep)
+    assert track.main([_THREAD, *argv]) == 0
+    return capsys.readouterr().out
+
+
+def _new_reply():
+    return _event(
+        5, "assistant_message", payload={"headline": _SECRET_FIELD}, content=_SECRET_REPLY
+    )
+
+
+@pytest.mark.parametrize("argv", [[], ["--json"], ["--follow"]], ids=["lines", "json", "follow"])
+def test_default_output_is_metadata_only(monkeypatch, capsys, argv):
+    out = _run(monkeypatch, capsys, argv, _private_chat(), arrives_while_following=[_new_reply()])
+
+    for secret in (_SECRET_PROMPT, _SECRET_REPLY, _SECRET_FIELD):
+        assert secret not in out
+    # The metadata a verification row is written from is still there.
+    for kept in ("2242", "a1", "approval_requested", "assistant_message"):
+        assert kept in out
+    if argv == ["--follow"]:
+        assert "#5" in out
+
+
+@pytest.mark.parametrize("argv", [[], ["--json"], ["--follow"]], ids=["lines", "json", "follow"])
+def test_text_only_with_the_explicit_opt_in(monkeypatch, capsys, argv):
+    out = _run(
+        monkeypatch,
+        capsys,
+        ["--include-content", *argv],
+        _private_chat(),
+        arrives_while_following=[_new_reply()],
+    )
+
+    assert _SECRET_PROMPT in out
+    assert _SECRET_REPLY in out
+    if argv == ["--json"]:
+        assert _SECRET_FIELD in out
