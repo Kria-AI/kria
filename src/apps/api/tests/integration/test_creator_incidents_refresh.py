@@ -450,6 +450,32 @@ async def test_a_row_committed_inside_the_overlap_is_still_read(fresh_cursor):
     assert {i.code for i in await incidents(owner)} == {"first", "late"}
 
 
+async def test_a_late_row_behind_a_full_batch_is_read_after_an_empty_run(fresh_cursor, monkeypatch):
+    """A catch-up batch that ends exactly at the newest row leaves an exact cursor. When the
+    next run finds nothing new, it must still step back by the overlap, or a row whose
+    transaction stamped `updated_at` before that row but committed after it is never read."""
+    monkeypatch.setattr(ci, "BATCH_SIZE", 1)
+    owner = mine(fresh_cursor, account())
+    _, item_id = project(owner)
+    first = job(owner, "processing_failed", at=NOW, item=item_id, reason="first")
+    assert (await run())["caught_up"] is False  # a full batch of one: the cursor is exact
+    assert (await run())["caught_up"] is True  # nothing new: the cursor steps back once
+    async with AsyncSessionLocal() as db:
+        cursor = await db.get(CreatorIncidentCursor, 1)
+        assert cursor.jobs_after_id == uuid.UUID(int=0)
+    monkeypatch.setattr(ci, "BATCH_SIZE", 500)
+    with sync_session() as db:
+        stamped = db.scalar(select(Job.updated_at).where(Job.id == first))
+    late = job(owner, "processing_failed", at=NOW, item=item_id, reason="late")
+    with sync_session() as db:
+        db.execute(
+            update(Job).where(Job.id == late).values(updated_at=stamped - timedelta(minutes=1))
+        )
+        db.commit()
+    await run_until_caught_up()
+    assert {i.code for i in await incidents(owner)} == {"first", "late"}
+
+
 # ── FM17: no creator text stored ─────────────────────────────────────────────
 
 
@@ -502,6 +528,31 @@ async def test_r1_kri1692_render_refused_before_a_job_existed(fresh_cursor):
         "speech_cleanup_unavailable_on_phone",
     )
     assert incident.project_key == str(thread_id)
+
+
+async def test_r1_a_refusal_retried_before_the_refresh_keeps_its_reason(fresh_cursor):
+    """The creator taps retry before the timer runs: only the turn's retry log holds the failure,
+    and it must still group under the phone reason (KRI-1692), not `render_dispatch_failed`."""
+    owner = mine(fresh_cursor, account())
+    thread_id, _ = project(owner)
+    turn_id = turn(
+        thread_id,
+        "failed",
+        at=NOW - timedelta(minutes=5),
+        error={
+            "code": "render_dispatch_failed",
+            "outcome": "speech_cleanup_unavailable_on_phone",
+            "error_message": SECRET,
+        },
+    )
+    with sync_session() as db:
+        t = db.get(CreatorAgentTurn, turn_id)
+        assert record_cleared_turn_failure(t)
+        t.status, t.error = "awaiting_approval", None
+        db.commit()
+    await run_until_caught_up()
+    [incident] = await incidents(owner)
+    assert (incident.stage, incident.code) == ("dispatch", "speech_cleanup_unavailable_on_phone")
 
 
 async def test_r2_kri1776_editor_target_miss_from_two_creators_is_a_repeat(fresh_cursor):

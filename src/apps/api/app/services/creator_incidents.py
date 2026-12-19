@@ -127,7 +127,8 @@ def detect_turn(row: Mapping[str, Any]) -> Detection:
         if at is None:
             continue
         code = code_only(entry.get("reason")) or UNKNOWN_TURN_FAILURE
-        occurrences.append(_turn_failure(code, "", at))
+        detail = code_only(entry.get("detail")) if code.startswith(DISPATCH_CODE_PREFIX) else ""
+        occurrences.append(_turn_failure(code, detail or "", at))
 
     status = row["status"]
     set_aside: str | None = None
@@ -428,8 +429,13 @@ def _stalled_job_query(now: datetime):
 
 
 def _advance(rows, after, *, full: bool):
-    """Next cursor: the last row while catching up; once caught up, step back by OVERLAP."""
+    """Next cursor: the last row while catching up; once caught up, step back by OVERLAP.
+
+    An exact cursor (a full batch's last row, id set) that then reads nothing steps back once:
+    otherwise a row stamped just before it and committed after its read is never read."""
     if not rows:
+        if after[0] is not None and after[1] not in (None, _ZERO):
+            return after[0] - OVERLAP, _ZERO
         return after
     last = rows[-1]
     if full:
