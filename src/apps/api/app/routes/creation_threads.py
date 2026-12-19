@@ -44,6 +44,7 @@ from app.db_locks import (
     CONTENT_PLAN_LOCK,
     acquire_key_share_rows,
     acquire_locked_rows,
+    lock_creator,
     transient_sqlstate,
 )
 from app.kria import overlay_set, scene_set
@@ -8343,6 +8344,7 @@ async def delete_thread(
         request, native_client=native_client, client_protocol=client_protocol
     ):
         return rejected
+    await lock_creator(db, user.id)  # `app.db_locks`: before any post row (KRI-1865)
     try:
         identifier = uuid.UUID(thread_id)
     except ValueError as exc:
