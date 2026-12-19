@@ -34,7 +34,7 @@ final class SteerNowUITests: XCTestCase {
         let steer = app.buttons["chat-steer-now"]
         XCTAssertTrue(steer.exists)
         XCTAssertEqual(steer.label, "Steer")
-        XCTAssertTrue(app.buttons["chat-waiting-delete"].exists)
+        XCTAssertTrue(app.buttons["chat-waiting-delete"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["chat-waiting-more"].exists)
         attach(app, "steer-1-bar-while-planning")
 
@@ -85,7 +85,8 @@ final class SteerNowUITests: XCTestCase {
 
         XCTAssertTrue(element(app, "chat-waiting-bar").waitForExistence(timeout: 10), "the message still waits in the bar")
         XCTAssertFalse(app.buttons["chat-steer-now"].exists, "an approved video is never stopped")
-        XCTAssertTrue(app.buttons["chat-waiting-delete"].exists, "the waiting message can still be removed")
+        // While the message is still being sent the bin is a busy mark (KRI-1849): wait for the send to land.
+        XCTAssertTrue(app.buttons["chat-waiting-delete"].waitForExistence(timeout: 10), "the waiting message can still be removed")
         XCTAssertTrue(app.buttons["chat-waiting-more"].exists)
         attach(app, "steer-5-bar-while-the-video-is-made")
     }
