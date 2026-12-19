@@ -368,6 +368,11 @@ def test_c18_a_paid_file_that_could_not_be_stored_is_kept(world, monkeypatch, fa
     monkeypatch.setattr(jobs, "make_phone_copy", broken)
     card = world.make()
     take = card["takes"][0]
+    while take["state"] == "making":  # the sweep's tries
+        world.queue.append(("admit", uuid.UUID(take["take_id"]), 0))
+        world.work()
+        take = world.poll(card)["takes"][0]
+    assert len(calls) == (3 if failure == "storage_failed" else 1)
     assert (take["state"], take["code"], take["can_choose"]) == ("failed", failure, True)
     monkeypatch.setattr(jobs, "make_phone_copy", real)
     card = world.ok(f"/{card['cutaway_id']}/takes/{take['take_id']}/choose")
@@ -399,7 +404,10 @@ def test_c20_a_spending_limit_or_a_missing_consent_is_said_plainly(world, monkey
     offer = world.ok("/quote", {"cutaway_id": card["cutaway_id"]})
     answer = world.call("", {"quote": QUOTE, "digest": offer["digest"]})
     assert answer.status_code == 403
-    assert answer.json()["detail"]["code"] == "generated_media_consent_required"
+    assert answer.json()["detail"] == {
+        "code": "generated_media_consent_required",
+        "message": "Allow generated media to make clips.",
+    }
     assert world.fake.requests == []
 
 
@@ -551,6 +559,192 @@ def test_a_take_removed_from_visuals_cannot_be_chosen(world):
     assert (take["state"], take["code"], take["can_choose"]) == ("failed", "take_removed", False)
     choose = f"/{card['cutaway_id']}/takes/{take['take_id']}/choose"
     assert world.refused(choose) == "take_unavailable"
+
+
+def test_c27_another_take_replaces_one_deleted_from_visuals(world):
+    first = world.make()
+    world.forget_visual(first["takes"][0])
+    second = world.another(first["cutaway_id"])
+    assert second["active_take_id"] == second["takes"][1]["take_id"]
+    assert (second["card_id"], len(world.cards())) == (first["card_id"], 1)
+    undone = world.undo(second)
+    assert undone["card_id"] is None and not world.cards()
+
+
+def test_c28_overlapping_words_are_sold_once(world):
+    late = world.quote("scored 12 goals across")
+    world.tap(world.quote())
+    assert world.refused("/quote", {"quote": "scored 12 goals"}) == "take_in_progress"
+    stale = {"quote": late["quote"], "digest": late["digest"]}
+    assert world.refused("", stale) == "take_in_progress"
+    assert world.quote("We won 3 games")["length_s"] > 0
+    assert len(world.operations()) == 1
+
+
+def test_c29_undo_while_a_newer_take_is_made_keeps_the_clip_out(world):
+    card = world.make()
+    world.start_another(card)
+    undone = world.undo(card)
+    assert undone["card_id"] is None
+    world.work()
+    card = world.poll(card)
+    assert card["card_id"] is None and not card["pending"]
+    assert [take["state"] for take in card["takes"]] == ["ready", "ready"]
+    assert world.choose(card, 1)["active_take_id"] == card["takes"][1]["take_id"]
+
+
+def test_c29_a_chosen_take_is_not_replaced_by_one_that_waited(world):
+    card = world.make()
+    world.undo(card)
+    world.start_another(card)
+    world.work()
+    chosen = world.choose(card, 0)
+    assert world.poll(card)["active_take_id"] == chosen["takes"][0]["take_id"]
+
+
+def test_c29_accepting_the_shown_take_still_lets_the_next_one_arrive(world):
+    card = world.make()
+    world.start_another(card)
+    world.choose(card, 0)
+    world.work()
+    card = world.poll(card)
+    assert card["active_take_id"] == card["takes"][1]["take_id"]
+
+
+def test_c19_a_late_take_does_not_replace_a_newer_one(world):
+    from app.models import GeneratedMediaOperation
+
+    card = world.tap(world.quote())
+    first = uuid.UUID(card["takes"][0]["take_id"])
+    with sync_session() as db:
+        db.get(GeneratedMediaOperation, first).state = "unknown"
+        db.commit()
+    held, world.queue[:] = list(world.queue), []
+    card = world.another(card["cutaway_id"])
+    assert card["active_take_id"] == card["takes"][1]["take_id"]
+    world.queue[:] = held
+    world.fake.polls_before_complete = 0
+    world.work()
+    card = world.poll(card)
+    assert card["takes"][0]["state"] == "ready"
+    assert card["active_take_id"] == card["takes"][1]["take_id"]
+
+
+def test_c30_a_chosen_take_shows_once_its_file_is_stored(world, monkeypatch):
+    from app.services import fal_video_jobs as jobs
+    from app.services.visual_pool_capacity import VisualsFull
+
+    def full(*_args):
+        raise VisualsFull()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs, "make_phone_copy", full)
+        card = world.make()
+    card = world.another(card["cutaway_id"])
+    assert card["active_take_id"] == card["takes"][1]["take_id"]
+    assert world.choose(card, 0)["pending"]
+    world.work()
+    card = world.poll(card)
+    assert card["active_take_id"] == card["takes"][0]["take_id"] and not card["pending"]
+    assert len(world.fake.submits) == 2
+
+
+def test_c31_storing_is_still_making_until_the_tries_are_used(world, monkeypatch):
+    from app.services import fal_video_jobs as jobs
+
+    def broken(*_args):
+        raise OSError("bucket down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs, "make_phone_copy", broken)
+        card = world.make()
+    assert card["pending"] and card["takes"][0]["state"] == "making"
+    assert world.refused("/quote", {"cutaway_id": card["cutaway_id"]}) == "take_in_progress"
+    jobs.admit_video_job(uuid.UUID(card["takes"][0]["take_id"]))
+    assert world.poll(card)["card_id"]
+
+
+def test_c32_a_card_the_draft_brought_back_can_be_undone_again(world):
+    card = world.make()
+    payload = world.draft_payload()
+    world.undo(card)
+    world.put_back(payload)
+    back = world.listed()[0]
+    assert back["active_take_id"] == card["active_take_id"]
+    assert world.undo(back)["card_id"] is None and not world.cards()
+
+
+@pytest.mark.parametrize("meanwhile", ["the take is gone", "she moved the card and chose"])
+def test_c33_a_refused_poll_writes_only_what_is_still_true(world, monkeypatch, meanwhile):
+    from app.models import GeneratedMediaOperation
+    from app.services import cutaways
+
+    card = world.tap(world.quote())
+    world.work()
+    real = cutaways._show
+
+    def refused_then_overtaken(db, *args, **kwargs):
+        monkeypatch.setattr(cutaways, "_show", real)
+        db.rollback()
+        if meanwhile == "the take is gone":
+            with sync_session() as other:
+                take_id = uuid.UUID(card["takes"][0]["take_id"])
+                other.delete(other.get(GeneratedMediaOperation, take_id))
+                other.commit()
+        else:
+            world.choose(card, 0)
+        raise cutaways.CutawayRefused("no_room")
+
+    monkeypatch.setattr(cutaways, "_show", refused_then_overtaken)
+    if meanwhile == "the take is gone":
+        assert world.refused(f"/{card['cutaway_id']}/poll") == "not_found"
+    else:
+        card = world.poll(card)
+        assert card["card_id"] and card["takes"][0]["code"] is None
+
+
+def test_c34_a_clip_never_moves_to_the_same_words_elsewhere(world):
+    chain.pin_cut(world.edit, [(0.0, chain.TAKE_S)])
+    card = world.tap(world.quote("We"))
+    assert card["pending"]
+    world.work()
+    chain.pin_cut(world.edit, [(0.0, 2.5), (6.1, chain.TAKE_S)])  # "We train" is still said
+    take = world.poll(card)["takes"][0]
+    assert (take["state"], take["code"]) == ("ready", "quote_not_found")
+    assert not world.cards()
+
+
+def test_c35_a_card_removed_while_another_take_is_made_stays_out(world):
+    card = world.make()
+    world.start_another(card)
+    index = world.card_index(card["card_id"])
+    world.edit_draft({"op": "remove_overlay", "overlay_index": index})
+    world.work()
+    card = world.poll(card)
+    assert card["card_id"] is None and not card["pending"]
+    assert card["takes"][1] | {"state": "ready", "code": None} == card["takes"][1]
+    assert world.choose(card, 1)["card_id"]
+
+
+def test_c36_a_take_lands_on_the_version_a_worker_just_wrote(world, monkeypatch):
+    from app.services import cutaways
+
+    card = world.tap(world.quote())
+    world.work()
+    real = cutaways._placement
+
+    def overtaken(move, *args, **kwargs):
+        monkeypatch.setattr(cutaways, "_placement", real)
+        world.set_variant(render_generation_id="second")
+        return real(move, *args, **kwargs)
+
+    monkeypatch.setattr(cutaways, "_placement", overtaken)
+    assert world.poll(card)["card_id"]
+
+
+def test_c20_a_low_request_limit_is_said_at_the_quote(world, monkeypatch):
+    monkeypatch.setattr(settings, "ai_fal_max_request_usd", 0.01)
+    assert world.refused("/quote", {"quote": QUOTE}) == "budget_unavailable"
 
 
 def test_refusals_speak_the_chats_language(world):

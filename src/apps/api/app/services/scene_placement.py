@@ -569,16 +569,18 @@ def replace(
     item_id: uuid.UUID,
     *,
     card_id: str,
-    from_asset_id: uuid.UUID,
+    from_asset_id: uuid.UUID | None,
     to_asset_id: uuid.UUID,
     length_s: float | None = None,
     undo: bool = False,
     clip: bool = False,
+    from_path: str | None = None,
     on_write: OnWrite | None = None,
 ) -> str | Literal["busy"]:
     """The card ``card_id`` shows ``to_asset_id`` instead of ``from_asset_id`` in its own window
     (KRI-1713). A card that already shows it is the replacement, so a repeated poll writes
-    nothing; a card gone or showing anything else is refused (``scene_gone``)."""
+    nothing; a card gone or showing anything else is refused (``scene_gone``). ``from_path`` names
+    the file instead, for a clip whose Visual may be deleted."""
     from app.kria.runtime import _thread_say  # noqa: PLC0415
     from app.services import generated_overlay_pool  # noqa: PLC0415
     from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
@@ -588,10 +590,11 @@ def replace(
     base = projected(db, ed, head)
     pool = generated_overlay_pool.pool_by_asset_id(
         generated_overlay_pool.load_pool_sync(
-            db, ed.item.id, owner_id, ids=(from_asset_id, to_asset_id)
+            db, ed.item.id, owner_id, ids=tuple(filter(None, (from_asset_id, to_asset_id)))
         )
     )
     before, after = pool.get(str(from_asset_id)), pool.get(str(to_asset_id))
+    expected = from_path or (before.gcs_path if before else None)
     if after is None:
         raise PlacementRefused("placement_refused", "the scene is not in the creator's Visuals")
     index = _card_index(base.projected, card_id)
@@ -601,7 +604,7 @@ def replace(
     if shown == after.gcs_path:
         db.rollback()
         return card_id
-    if index is None or before is None or shown != before.gcs_path:
+    if index is None or expected is None or shown != expected:
         raise PlacementRefused("scene_gone", "the scene is no longer in the edit")
     if thread_busy(db, ed.thread.id):
         db.rollback()

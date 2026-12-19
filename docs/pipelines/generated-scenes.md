@@ -1069,13 +1069,15 @@ the prompt, the model and its settings. No response holds a price.
 - **Digest.** It names one approval: these words at this time in the edit, this prompt, model and
   price, after the newest take so far. Sending it again finds the same take and pays nothing. A take needs
   a new quote, so "Try another take" is `POST /quote` with the `cutaway_id`, then `POST .../takes`.
-- **Quote.** The words must be said one after another. The first place that says them is used. The
-  clip starts with the first word and runs for as long as the words take, at least 2 s and at most
+- **Quote.** The words must be said one after another. The first place that says them is used, and
+  the clip never moves to another place that says the same. The clip starts with the first word and runs for as long as the words take, at least 2 s and at most
   3 s. It stops before the next card, and is refused when less than 1.5 s is left. Words longer
   than 3 s get their first 3 s covered. `start_s`, `length_s` and `end_s` are seconds of the video.
 - **After a relaunch** the app needs no digest: `GET` lists the cutaways and `poll` goes on.
-- **Finished take.** The first poll after a take is ready puts it in the draft, once. If she took
-  the card out, no poll brings it back. A later take replaces the earlier one in the same card.
+- **Finished take.** The first poll after a take is ready puts it in the draft, once. A later take
+  replaces the earlier one in the same card.
+- **Her last move stands.** When she undoes, chooses another take or takes the card out while a take
+  is being made, that take does not place itself. It is `ready` in the list, for `choose`.
 - **`pending`** means "poll again": a take is being made, or a chat turn holds the draft.
 - **`active_take_id`, `card_id`, `start_s`, `end_s`** are null when no card shows the cutaway.
 - **`can_choose`** is true when `choose` would work. On a take whose video could not be stored it
@@ -1084,13 +1086,13 @@ the prompt, the model and its settings. No response holds a price.
   captions over them were reworded, or the card no longer covers the first word. Nothing is made or
   moved. Choosing a take accepts the edit as it is and clears it.
 - **Undo** takes back the newest change. It brings the earlier take back with its length, or takes
-  the first card out. Both takes stay in Visuals. Undoing the same change twice changes nothing.
+  the card out when there was none or she deleted it from Visuals. Both takes stay in Visuals. Undoing the same change twice changes nothing.
 
 Take states:
 
 | `state` | `code` | Meaning |
 | --- | --- | --- |
-| `making` | | fal or our storage is working. |
+| `making` | | fal or our storage is working, or storage will try again by itself. |
 | `ready` | | The take is in Visuals. |
 | `ready` | `no_room`, `quote_not_found`, `placement_refused` | It is paid for and in Visuals, but could not be put in the edit. `choose` tries again. |
 | `failed` | `visuals_full`, `storage_failed` | The paid file waits for `choose`, for a day. |
@@ -1110,8 +1112,9 @@ Refusals are `{"detail": {"code": "...", "message": "..."}}` with a sentence in 
 | 409 | `quote_not_found` | The video does not say these words, or a cut removed them. |
 | 409 | `no_room` | Less than 1.5 s is free. |
 | 409 | `quote_changed` | The digest is stale. Quote again. |
-| 409 | `take_in_progress` | A take of this cutaway is being made. |
+| 409 | `take_in_progress` | A take of this cutaway, or of another one over the same words, is being made. |
 | 409 | `visuals_full` | Visuals hold no more. |
+| 409 | `budget_unavailable` | The spending limit on one request refuses it. |
 | 409 | `take_unavailable` | This take cannot be chosen. |
 | 409 | `change_not_current` | This is not the newest change the edit shows. |
 | 409 | `busy` | A chat turn holds the draft. Try again. |
@@ -1121,10 +1124,16 @@ The scene routes (`/creation-threads/{id}/scene-cards/{card_id}/...`) answer 409
 a cutaway's card. Operation routes from before cutaways never return a take, because older apps
 cannot read its capability or states.
 
-A creator never needs to cancel: a take stops being `making` within about 12 minutes, and the clip
+A creator never needs to cancel: a take stops being `making` within about half an hour, storage tries included, and the clip
 can be undone. So there is no cancel route.
 
-### Failure list (written before the code)
+The phone plays our 1080x1920, 30 fps copy, not fal's 720x1280, 24 fps file. Three real clips went
+through the iPhone's own exporter on a Mac, full screen over a 10 s Talking edit. Both files come out
+at 1080x1920, 30 fps. fal's file comes out 6 to 9% darker and softer (sharpness 5.8, 4.5 and 7.5
+against 7.9, 6.1 and 10.5). The same crop of one clip, as reference, fal's file and our copy:
+`docs/reviews/generated-cutaways/phone-export-crops.jpg`.
+
+### Failure list (written before the code; C27 to C36 come from its review)
 
 Tests: `tests/services/test_cutaways_postgres.py`. "Submits" counts paid requests to fal.
 
@@ -1156,3 +1165,13 @@ Tests: `tests/services/test_cutaways_postgres.py`. "Submits" counts paid request
 | C24 | The chat planner lists Visuals | No take is offered as a scene | 0 |
 | C25 | An older app reads operations | It never sees a take | 0 |
 | C26 | A Save after placement | The phone plays the 1080x1920 copy, silent, over the words | 1 |
+| C27 | The take on screen is deleted from Visuals | Another take still replaces it. Undo to a deleted take takes the card out | 2 |
+| C28 | Two quotes share words, and both clips are made at once | The second gets 409 `take_in_progress`, at quote and at approval | 1 |
+| C29 | She undoes or chooses while a newer take is made or waits | Her last move stands. The newer take waits in the list | 2 |
+| C30 | She chooses an earlier take whose file still has to be stored | It takes the card once it is stored | 2 |
+| C31 | Storing fails once and the server tries again | `making` until its three tries are used | 1 |
+| C32 | The draft's own Undo brings back a card this API took out | The clip can be undone again here | 1 |
+| C33 | The post is deleted, or the card placed, while a poll is refused | No 500, and no refusal on a placed take | 1 |
+| C34 | The words are said twice, and the covered place is cut while the take is made | `quote_not_found`; the clip never moves to the other place | 1 |
+| C35 | She takes the card out in the editor while another take is made | It stays out. The new take waits in the list | 2 |
+| C36 | A worker writes to the video while a take is placed | The card lands on the new version | 1 |

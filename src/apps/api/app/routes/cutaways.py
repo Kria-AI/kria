@@ -183,17 +183,22 @@ async def _run(
 
     def run() -> _T:
         with sync_session() as db:
-            refused = None
+            refused, consent = None, None
             try:
                 answer = action(db)
             except CutawayRefused as exc:
                 refused = exc.code
+            except HTTPException as exc:  # `require_generated_media_consent`
+                refused, consent = "consent_required", exc
             except ValueError as exc:  # `owned_item`
                 if "not found" not in str(exc).lower():
                     raise
                 refused = "not_found"
             db.rollback()
             with reply_language_for(_language(db, user.id, item_id)):
+                if consent is not None:
+                    detail = {**consent.detail, "message": _message(refused)}
+                    raise HTTPException(consent.status_code, detail)
                 if refused is not None:
                     status = 404 if refused == "not_found" else 409
                     raise HTTPException(status, {"code": refused, "message": _message(refused)})

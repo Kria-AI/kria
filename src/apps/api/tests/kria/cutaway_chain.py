@@ -152,6 +152,38 @@ class Cutaways:
             scene_placement._write(db, ed, head, payload, "Creator edit")
             db.commit()
 
+    def draft_payload(self) -> dict[str, Any]:
+        return dict(chain.head(self.edit).snapshot_json["editor_payload"])
+
+    def put_back(self, payload: dict[str, Any]) -> None:
+        """The draft's own Undo: an earlier revision's payload as a new head."""
+        from app.services import scene_placement
+
+        with sync_session() as db:
+            ed = scene_placement.editable(db, self.edit.user_id, self.edit.item_id, lock=True)
+            head = scene_placement._head(db, ed, lock=True)
+            scene_placement._write(db, ed, head, payload, "Undo")
+            db.commit()
+
+    def forget_visual(self, take: dict[str, Any]) -> None:
+        with sync_session() as db:
+            db.delete(db.get(PlanItemAsset, uuid.UUID(take["asset_id"])))
+            db.commit()
+
+    def undo(self, card: dict[str, Any]) -> dict[str, Any]:
+        return self.ok(f"/{card['cutaway_id']}/changes/{card['undo_change_id']}/undo")
+
+    def choose(self, card: dict[str, Any], number: int) -> dict[str, Any]:
+        take = card["takes"][number]["take_id"]
+        return self.ok(f"/{card['cutaway_id']}/takes/{take}/choose")
+
+    def poll(self, card: dict[str, Any]) -> dict[str, Any]:
+        return self.ok(f"/{card['cutaway_id']}/poll")
+
+    def start_another(self, card: dict[str, Any]) -> dict[str, Any]:
+        offer = self.ok("/quote", {"cutaway_id": card["cutaway_id"]})
+        return self.ok(f"/{card['cutaway_id']}/takes", {"digest": offer["digest"]})
+
     def card_index(self, card_id: str) -> int:
         from app.services import scene_placement
 
