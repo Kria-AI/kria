@@ -2,6 +2,56 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.246.0] - 2026-12-19
+
+### Changed
+- Quiet the iOS chat workspace: one primary, one shadow (#2787) <!-- release-pr: 2787 -->
+
+## [0.91.245.0] - 2026-12-19
+
+### Changed
+- Delete low-value version, copy, crash, and duplicate tests (#2779) <!-- release-pr: 2779 -->
+
+## [0.91.244.0] - 2026-12-18
+
+### Added
+- feat(fal): run approved video jobs once and keep the result (KRI-1818) (#2790) <!-- release-pr: 2790 -->
+
+## [0.91.243.0] - 2026-12-18
+
+### Changed
+- feat(kria): sourced text for the story parts before the research topic (KRI-1857) (#2789) <!-- release-pr: 2789 -->
+
+## [0.91.242.0] - 2026-12-18
+
+### Fixed
+- fix(kria): find the match from "last week" and the footage instead of asking its date (KRI-1855) (#2791) <!-- release-pr: 2791 -->
+
+## [0.91.241.0] - 2026-12-18
+
+### Changed
+- fix(ios): photo previews and story-part names on the clip-order card (KRI-1852) (#2792) <!-- release-pr: 2792 -->
+
+## [0.91.240.0] - 2026-12-18
+
+### Changed
+- fix(kria): the clip-order card is the order that renders, every photo in it (KRI-1858) (#2793) <!-- release-pr: 2793 -->
+
+## [0.91.239.0] - 2026-12-18
+
+### Changed
+- fix(media-library): saved uploads keep when and where they were filmed on reuse (KRI-1853) (#2788) <!-- release-pr: 2788 -->
+
+## [0.91.238.0] - 2026-12-17
+
+### Changed
+- fix(ios): raise the editor chat sheet before the keyboard so it can't freeze (KRI-1842) (#2786) <!-- release-pr: 2786 -->
+
+## [0.91.237.0] - 2026-12-17
+
+### Fixed
+- fix(kria): redo keeps a title asked after a skip and reports refused asks as not done (KRI-1843) (#2784) <!-- release-pr: 2784 -->
+
 ## [0.91.236.0] - 2026-12-17
 
 ### Fixed

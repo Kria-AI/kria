@@ -1,4 +1,4 @@
-"""Prod thread b44103a6: a day trip's clips and photos play part by part, as filmed.
+"""Prod threads b44103a6 and 88edb12f: a day trip plays part by part, and "last week" dates it.
 
 Thin wrapper over the scorecard (`scripts/kria/score_fenerbahce_lask_trip.py`,
 `make kria-replay FIXTURE=fenerbahce-lask-trip`), which replays the recorded, scrubbed job through
@@ -34,6 +34,23 @@ CHECKS = (
     "story_question_needs_a_thin_request",
     "story_answer_is_context",
     "checker_sees_a_label_leak",
+    "search_reads_last_week",
+    "words_date_it_without_footage",
+    "footage_dates_a_typo",
+    "a_later_turn_keeps_the_footage_date",
+    "basis_reads_the_day_asked",
+    "checker_rejects_a_wrong_week",
+    "trip_parts_get_their_own_facts",
+    "her_words_lead_the_search",
+    "a_part_search_finding_nothing_stays_bare",
+    "wrong_part_facts_never_placed",
+    "a_rejected_part_line_keeps_the_topic",
+    "part_research_inert_without_facts",
+    "part_topics_in_the_basis",
+    "kept_sources_follow_the_part",
+    "parts_yield_the_rows_first",
+    "every_design_keeps_part_facts_on_their_part",
+    "one_search_per_topic",
 )
 
 

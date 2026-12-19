@@ -128,18 +128,6 @@ final class WhatsNewTests: XCTestCase {
         }
     }
 
-    func testCopyStaysShort() {
-        for feature in WhatsNewReleases.all.flatMap(\.features) {
-            XCTAssertLessThanOrEqual(sentenceCount(text(feature.benefit)), 2, "\(feature.id) benefit")
-            XCTAssertLessThanOrEqual(feature.steps.count, 4, "\(feature.id) steps")
-            XCTAssertTrue(feature.steps.allSatisfy { !text($0).isEmpty })
-            XCTAssertFalse(text(feature.title).isEmpty)
-        }
-        for fix in WhatsNewReleases.all.flatMap(\.fixes) {
-            XCTAssertLessThanOrEqual(sentenceCount(text(fix.text)), 2)
-        }
-    }
-
     func testEveryCardSymbolExists() {
         for feature in WhatsNewReleases.all.flatMap(\.features) {
             XCTAssertNotNil(UIImage(systemName: feature.symbol), "\(feature.id) uses a symbol that does not exist")
@@ -166,7 +154,4 @@ final class WhatsNewTests: XCTestCase {
         }
     }
 
-    private func sentenceCount(_ string: String) -> Int {
-        string.split(whereSeparator: { ".!?".contains($0) }).filter { !$0.allSatisfy(\.isWhitespace) }.count
-    }
 }

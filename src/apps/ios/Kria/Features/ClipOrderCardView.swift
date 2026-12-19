@@ -8,10 +8,17 @@ struct ClipOrderStripInput {
     let previous: ClipOrderCard?
     let coordinator: ClipOrderCoordinator
     let interactive: Bool
+    /// The pictures this card's clips show: the thread's media plus the pool photos and videos it names
+    /// (`asset-<uuid>`), which only the plan item's Visuals know (`ClipPoolPreviews`).
+    let media: [CreationAttachedMedia]
+    let pool: ClipPoolPreviews
     let confirm: (_ order: [String], _ moved: Set<String>) -> Void
 }
 
 extension ClipOrderCard {
+    /// Whether the card names a pool photo or video, which the iPhone has to look up (`ClipPoolPreviews`).
+    var namesPoolMedia: Bool { items.contains { $0.mediaID.hasPrefix("asset-") } }
+
     func attached(_ id: String, in media: [CreationAttachedMedia]) -> CreationAttachedMedia {
         media.first { $0.id == id }
             ?? CreationAttachedMedia(id: id, filename: "", kind: item(id)?.isPhoto == true ? "image" : "video", previewURL: nil)
@@ -26,21 +33,26 @@ struct ClipOrderStripCard: View {
     @ObservedObject var coordinator: ClipOrderCoordinator
     let interactive: Bool
     let media: [CreationAttachedMedia]
+    @ObservedObject var pool: ClipPoolPreviews
     let projectID: UUID?
     let confirm: (_ order: [String], _ moved: Set<String>) -> Void
 
-    init(_ input: ClipOrderStripInput, media: [CreationAttachedMedia], projectID: UUID?) {
+    init(_ input: ClipOrderStripInput, projectID: UUID?) {
         card = input.card
         previous = input.previous
         coordinator = input.coordinator
         interactive = input.interactive
-        self.media = media
+        media = input.media
+        pool = input.pool
         self.projectID = projectID
         confirm = input.confirm
     }
 
     @ScaledMetric(relativeTo: .caption) private var tileWidth: CGFloat = 72
     @ScaledMetric(relativeTo: .caption) private var captionSlot: CGFloat = 20
+    /// The least room a part name gets when its part is only a clip or two long.
+    @ScaledMetric(relativeTo: .caption) private var partCaptionMinWidth: CGFloat = 136
+    private let tileSpacing: CGFloat = 6
 
     var body: some View {
         let shown = coordinator.display(for: card)
@@ -50,20 +62,26 @@ struct ClipOrderStripCard: View {
             order: shown.order, failure: String(localized: "Kria couldn’t save this order. Try again."))
         let base = coordinator.showsPending(for: card) ? card.orderedMediaIDs : previous?.orderedMediaIDs
         let was = ClipOrderWas.positions(base: base, order: shown.order, moved: shown.moved)
+        let headings = ClipOrderParts.headings(order: shown.order, card: card)
+        let hasParts = headings.contains { $0 != nil }
         KriaQuestionCard {
             header(count: shown.order.count, moved: shown.moved.count)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 6) {
+                LazyHStack(alignment: .top, spacing: tileSpacing) {
                     ForEach(Array(shown.order.enumerated()), id: \.element) { index, id in
-                        tile(id, number: index + 1, total: shown.order.count, moved: shown.moved.contains(id), was: was[id])
+                        tile(id, number: index + 1, total: shown.order.count, moved: shown.moved.contains(id), was: was[id],
+                             part: partLayout(index: index, headings: headings), showsPartSlot: hasParts)
                     }
                 }
-                .frame(height: tileWidth * 1.5 + (was.isEmpty ? 0 : captionSlot))
+                .frame(height: tileWidth * 1.5 + (was.isEmpty ? 0 : captionSlot) + (hasParts ? captionSlot : 0))
             }
             .contentMargins(.horizontal, 16, for: .scrollContent)
             .padding(.horizontal, -16)
             .excludesDrawerGesture()
             .accessibilityIdentifier("clip-order-tiles")
+            if card.namesPoolMedia, pool.status == .failed {
+                ClipPreviewsFailedNotice(identifier: "clip-order-previews-failed", retry: pool.retry)
+            }
             if canEdit {
                 actions(shown: shown, phase: phase)
             } else {
@@ -90,26 +108,65 @@ struct ClipOrderStripCard: View {
         }
     }
 
-    private func tile(_ id: String, number: Int, total: Int, moved: Bool, was: Int?) -> some View {
+    /// What a tile draws for its story part: the name when it starts one, how wide that name may run (its part's
+    /// tiles, at least `partCaptionMinWidth`), and the gaps that set a part off from its neighbours.
+    private struct PartLayout {
+        var title: String?
+        var captionWidth: CGFloat = 0
+        var leadingGap: CGFloat = 0
+        var trailingRoom: CGFloat = 0
+    }
+
+    private func partLayout(index: Int, headings: [String?]) -> PartLayout {
+        var start = index
+        while start > 0, headings[start] == nil { start -= 1 }
+        var end = index
+        while end + 1 < headings.count, headings[end + 1] == nil { end += 1 }
+        let span = CGFloat(end - start + 1) * tileWidth + CGFloat(end - start) * tileSpacing
+        let named = headings[start] != nil
+        return PartLayout(
+            title: headings[index], captionWidth: max(span, partCaptionMinWidth),
+            leadingGap: index == start && index > 0 ? 10 : 0,
+            trailingRoom: named && index == end ? max(0, partCaptionMinWidth - span) : 0)
+    }
+
+    private func tile(_ id: String, number: Int, total: Int, moved: Bool, was: Int?, part: PartLayout, showsPartSlot: Bool) -> some View {
         let item = card.item(id)
         let label = item.map { ClipOrderLabel.text($0, number: number) } ?? String(localized: "Clip \(number)")
         let words = label == String(localized: "Clip \(number)") ? nil : label
+        let isPhoto = item?.isPhoto == true
         return VStack(spacing: 4) {
+            if showsPartSlot {
+                Group {
+                    if let title = part.title {
+                        Text(title)
+                            .kriaType(.caption).fontWeight(.semibold).foregroundStyle(KriaColor.ink)
+                            .lineLimit(1)
+                            .frame(width: part.captionWidth, alignment: .leading)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("clip-order-part-\(id)")
+                    } else {
+                        Color.clear.accessibilityHidden(true)
+                    }
+                }
+                .frame(width: tileWidth, height: captionSlot - 4, alignment: .leading)
+            }
             Button {
                 guard let item else { return }
                 var instant = Transaction(); instant.disablesAnimations = true
                 withTransaction(instant) {
-                    coordinator.preview = ClipOrderPreviewSeed(item: item, media: card.attached(id, in: media), number: number, total: total, was: was)
+                    coordinator.preview = ClipOrderPreviewSeed(item: item, number: number, total: total, was: was)
                 }
             } label: {
-                ClipThumbnailView(media: card.attached(id, in: media), position: number, projectID: projectID, name: label)
+                ClipThumbnailView(media: card.attached(id, in: media), position: number, projectID: projectID, name: label,
+                                  variant: .thumb, onImageFailed: pool.imageFailed(mediaID:))
                     .frame(width: tileWidth, height: tileWidth * 1.5)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(alignment: .topLeading) { NumberBadge(number: number, moved: moved).padding(6) }
                     .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Clip \(number), open preview"))
+            .accessibilityLabel(isPhoto ? String(localized: "Clip \(number), photo, open preview") : String(localized: "Clip \(number), open preview"))
             .accessibilityValue(words ?? "")
             .accessibilityIdentifier("clip-order-tile-\(id)")
             if let was {
@@ -120,6 +177,7 @@ struct ClipOrderStripCard: View {
             }
         }
         .frame(width: tileWidth)
+        .padding(.leading, part.leadingGap).padding(.trailing, part.trailingRoom)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("clip-order-card-\(id)")
     }
@@ -204,6 +262,7 @@ private struct OriginBadge: View {
 struct ClipOrderSheet: View {
     let seed: ClipOrderSheetSeed
     let media: [CreationAttachedMedia]
+    @ObservedObject var pool: ClipPoolPreviews
     let projectID: UUID?
     let confirm: (_ order: [String], _ moved: Set<String>) -> Void
     let close: () -> Void
@@ -211,10 +270,11 @@ struct ClipOrderSheet: View {
     @State private var previewID: String?
     @ScaledMetric(relativeTo: .body) private var thumbWidth: CGFloat = 44
 
-    init(seed: ClipOrderSheetSeed, media: [CreationAttachedMedia], projectID: UUID?,
+    init(seed: ClipOrderSheetSeed, media: [CreationAttachedMedia], pool: ClipPoolPreviews, projectID: UUID?,
          confirm: @escaping (_ order: [String], _ moved: Set<String>) -> Void, close: @escaping () -> Void) {
         self.seed = seed
         self.media = media
+        self.pool = pool
         self.projectID = projectID
         self.confirm = confirm
         self.close = close
@@ -224,6 +284,11 @@ struct ClipOrderSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if seed.card.namesPoolMedia, pool.status == .failed {
+                ClipPreviewsFailedNotice(identifier: "clip-order-sheet-previews-failed", retry: pool.retry)
+                    .padding(.horizontal, 24).padding(.bottom, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             list
         }
         .background(KriaColor.paper)
@@ -268,9 +333,10 @@ struct ClipOrderSheet: View {
 
     // A List gives real drag-to-reorder (`onMove`) and scrolls itself, so 19 or 40 clips just work.
     private var list: some View {
-        List {
+        let headings = Dictionary(uniqueKeysWithValues: zip(draft.order, ClipOrderParts.headings(order: draft.order, card: seed.card)))
+        return List {
             ForEach(draft.order, id: \.self) { id in
-                row(id)
+                row(id, heading: headings[id] ?? nil)
                     .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 12))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -298,54 +364,92 @@ struct ClipOrderSheet: View {
                              argument: String(localized: "Clip \(number) moved to position \(position) of \(draft.order.count)"))
     }
 
-    private func row(_ id: String) -> some View {
+    private func row(_ id: String, heading: String?) -> some View {
         let item = seed.card.item(id)
         let position = draft.position(of: id) ?? 0
         let label = item.map { ClipOrderLabel.text($0, number: position) } ?? String(localized: "Clip \(position)")
         let was = draft.was(id)
         let origin = was == nil ? item?.source.origin : nil
-        return HStack(spacing: 12) {
-            Button { previewID = id } label: {
-                ClipThumbnailView(media: attached(id), position: position, projectID: projectID, name: label)
-                    .frame(width: thumbWidth, height: thumbWidth * 58 / 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Preview \(label)"))
-            .accessibilityHint(String(localized: "Shows this clip larger"))
-            .accessibilityIdentifier("clip-order-thumb-\(id)")
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: "\(position)  \(label)")
-                    .kriaType(.button).foregroundStyle(KriaColor.ink)
+        return VStack(alignment: .leading, spacing: 6) {
+            if let heading {
+                Text(heading)
+                    .kriaType(.label).fontWeight(.semibold).foregroundStyle(KriaColor.ink)
                     .lineLimit(2).multilineTextAlignment(.leading)
-                if let was {
-                    Text(ClipOrderWas.text(was)).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
-                        .accessibilityIdentifier("clip-order-sheet-was-\(id)")
-                } else if let origin {
-                    OriginBadge(origin: origin)
-                }
+                    .padding(.top, position > 1 ? 8 : 0)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("clip-order-sheet-part-\(id)")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(rowLabel(label: label, position: position, origin: origin, was: was))
-            // The actions sit on this element, which is a real accessibility element (a container's are never exposed).
-            .accessibilityAction(named: "Move up") { if draft.canMoveUp(id) { reorder(id) { $0.moveUp(id) } } }
-            .accessibilityAction(named: "Move down") { if draft.canMoveDown(id) { reorder(id) { $0.moveDown(id) } } }
-            .accessibilityIdentifier("clip-order-row-\(id)")
+            HStack(spacing: 12) {
+                Button { previewID = id } label: {
+                    ClipThumbnailView(media: attached(id), position: position, projectID: projectID, name: label,
+                                      variant: .thumb, onImageFailed: pool.imageFailed(mediaID:))
+                        .frame(width: thumbWidth, height: thumbWidth * 58 / 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Preview \(label)"))
+                .accessibilityHint(String(localized: "Shows this clip larger"))
+                .accessibilityIdentifier("clip-order-thumb-\(id)")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: "\(position)  \(label)")
+                        .kriaType(.button).foregroundStyle(KriaColor.ink)
+                        .lineLimit(2).multilineTextAlignment(.leading)
+                    if let was {
+                        Text(ClipOrderWas.text(was)).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                            .accessibilityIdentifier("clip-order-sheet-was-\(id)")
+                    } else if let origin {
+                        OriginBadge(origin: origin)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(rowLabel(label: label, position: position, origin: origin, was: was, isPhoto: item?.isPhoto == true, part: item?.part))
+                // The actions sit on this element, which is a real accessibility element (a container's are never exposed).
+                .accessibilityAction(named: "Move up") { if draft.canMoveUp(id) { reorder(id) { $0.moveUp(id) } } }
+                .accessibilityAction(named: "Move down") { if draft.canMoveDown(id) { reorder(id) { $0.moveDown(id) } } }
+                .accessibilityIdentifier("clip-order-row-\(id)")
+            }
         }
     }
 
-    private func rowLabel(label: String, position: Int, origin: ClipOrderCard.Origin?, was: Int?) -> String {
-        let base = String(localized: "\(label), position \(position) of \(draft.order.count)")
-        if let was { return base + ", " + ClipOrderWas.text(was) }
+    private func rowLabel(label: String, position: Int, origin: ClipOrderCard.Origin?, was: Int?, isPhoto: Bool, part: String?) -> String {
+        var text = String(localized: "\(label), position \(position) of \(draft.order.count)")
+        if isPhoto { text += ", " + String(localized: "Photo") }
+        if let part { text += ", " + part }
+        if let was { return text + ", " + ClipOrderWas.text(was) }
         switch origin {
-        case .yours: return base + ", " + String(localized: "Your order")
-        case .upload: return base + ", " + String(localized: "Upload order")
-        case .ai: return base + ", " + String(localized: "AI order")
-        case nil: return base
+        case .yours: return text + ", " + String(localized: "Your order")
+        case .upload: return text + ", " + String(localized: "Upload order")
+        case .ai: return text + ", " + String(localized: "AI order")
+        case nil: return text
         }
+    }
+}
+
+/// The honest line under a strip or a list when the pictures could not be read: what failed, and a way to try again.
+struct ClipPreviewsFailedNotice: View {
+    /// The line carries this identifier and its button `<identifier>-retry`.
+    let identifier: String
+    let retry: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { text; button }
+            VStack(alignment: .leading, spacing: 6) { text; button }
+        }
+    }
+
+    private var text: some View {
+        Text("Some previews didn’t load.").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+            .accessibilityIdentifier(identifier)
+    }
+
+    private var button: some View {
+        Button("Try again", action: retry)
+            .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium))
+            .accessibilityIdentifier(identifier + "-retry")
     }
 }
 
@@ -362,8 +466,10 @@ struct ClipOrderLargePreview: View {
     let close: () -> Void
 
     private var caption: String {
-        let place = String(localized: "Clip \(number) of \(total)")
-        return was.map { place + " · " + ClipOrderWas.text($0) } ?? place
+        var text = String(localized: "Clip \(number) of \(total)")
+        if let part = item.part { text += " · " + part }
+        if let was { text += " · " + ClipOrderWas.text(was) }
+        return text
     }
 
     var body: some View {
@@ -381,6 +487,7 @@ struct ClipOrderLargePreview: View {
                         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                     Text(caption)
                         .kriaType(.button).foregroundStyle(Color.white)
+                        .multilineTextAlignment(.center).padding(.horizontal, 24)
                         .accessibilityIdentifier("clip-order-preview-caption")
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

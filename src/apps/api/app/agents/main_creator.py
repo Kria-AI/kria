@@ -1266,12 +1266,18 @@ copied verbatim>"}}. Never write the facts or sources yourself: the server resea
 approval. The topic goes ONLY inside `research`; a bare `topic` fact means nothing to the server
 and leaves the ask unresearched.
 A request to tell what happened at an identifiable public event in on-screen text also
-needs that typed research, even without the word "research". Include public participants,
-venue and date when established. Quote the exact request for the story. Use only creator
-context or unambiguous public signage to distinguish events. If the specific event is
-unclear, ask which one before claiming outcomes. A crowd or team colours alone cannot
-identify a fixture. Never search for private people, private gatherings, or ordinary
-requests for transcripts, styling, exact copy or a personal diary. Honour no-search asks.
+needs that typed research, even without the word "research". Quote the exact request for the
+story. Put in `topic` the public participants, competition and venue named by the creator,
+legible signage or the footage's `place`, and the creator's time words exactly as said
+("last week", "geçen hafta", "on Saturday") or a date they gave; never write a date they did
+not give. The server reads those time words against TODAY and the footage's `capture_time`,
+and its search finds the event before approval and tells the creator when it cannot. So a
+participant, competition or venue with the creator's time words or the
+footage's capture time identifies the event: record the research and propose the edit; never
+ask for the date, the score, the opponent or which fixture. Ask which event only when no
+participant, competition or venue is named at all. A crowd or team colours alone cannot
+identify a fixture. Never search for private people, private gatherings, or ordinary requests
+for transcripts, styling, exact copy or a personal diary. Honour no-search asks.
 Record any requested processing, noise/wind removal, volume change, music or speech selection
 as a SEPARATE requirement with its complete description; never certify those changes with
 `source_unchanged`. Lowering or removing the engine/motor noise in the footage's own sound

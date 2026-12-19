@@ -807,5 +807,105 @@
     }
    ]
   }
+ },
+ "part_searches": {
+  "note": "KRI-1839. Hand-written stand-ins for what a story part's own search returns, one claim per line from the public page each cites (read 2026-12-18). Not a recorded provider answer: no live search was run for this fixture. The Linz answer also carries the match result, which a part's search can find and must never place.",
+  "retrieved_at": "2026-12-18T09:00:00Z",
+  "answers": {
+   "Salzburg": [
+    {
+     "id": "fact-0",
+     "text": "The Salzburg Christkindlmarkt, as it is known today around the world, has existed since 1974.",
+     "sources": [
+      {
+       "title": "Salzburg Christkindlmarkt on Dom- and Residenzplatz Square",
+       "url": "https://www.salzburg.info/en/travel-info/infos/salzburg-christkindlmarkt-on-dom-and-residenzplatz-square_az_239582"
+      }
+     ]
+    },
+    {
+     "id": "fact-1",
+     "text": "The historic Salzburg Christmas market on Domplatz and Residenzplatz celebrated its 50th anniversary in 2024.",
+     "sources": [
+      {
+       "title": "Salzburg Christkindlmarkt on Dom- and Residenzplatz Square",
+       "url": "https://www.salzburg.info/en/travel-info/infos/salzburg-christkindlmarkt-on-dom-and-residenzplatz-square_az_239582"
+      }
+     ]
+    },
+    {
+     "id": "fact-2",
+     "text": "The Salzburg Christkindlmarkt has around 100 market stands.",
+     "sources": [
+      {
+       "title": "Salzburg Christkindlmarkt on Dom- and Residenzplatz Square",
+       "url": "https://www.salzburg.info/en/travel-info/infos/salzburg-christkindlmarkt-on-dom-and-residenzplatz-square_az_239582"
+      }
+     ]
+    },
+    {
+     "id": "fact-3",
+     "text": "The Salzburg Christkindlmarkt goes back to the late 15th century, when the Tandlmarkt was held on Cathedral Square.",
+     "sources": [
+      {
+       "title": "Salzburg Christkindlmarkt on Dom- and Residenzplatz Square",
+       "url": "https://www.salzburg.info/en/travel-info/infos/salzburg-christkindlmarkt-on-dom-and-residenzplatz-square_az_239582"
+      }
+     ]
+    }
+   ],
+   "Linz": [
+    {
+     "id": "fact-0",
+     "text": "The Christkindlmarkt on Linz's Hauptplatz has long been the market of artists and craftspeople.",
+     "sources": [
+      {
+       "title": "Christkindlmarkt am Hauptplatz",
+       "url": "https://www.oberoesterreich.at/oesterreich-veranstaltung/detail/430191887/christkindlmarkt-am-hauptplatz.html"
+      }
+     ]
+    },
+    {
+     "id": "fact-1",
+     "text": "On Linz's Hauptplatz the Christkindlmarkt stalls surround a large Christmas tree among Baroque townhouses.",
+     "sources": [
+      {
+       "title": "Christkindlmarkt am Hauptplatz",
+       "url": "https://www.oberoesterreich.at/oesterreich-veranstaltung/detail/430191887/christkindlmarkt-am-hauptplatz.html"
+      }
+     ]
+    },
+    {
+     "id": "fact-2",
+     "text": "The 20 m high Baroque Trinity Column stands in the middle of Linz's Hauptplatz.",
+     "sources": [
+      {
+       "title": "Trinity Column",
+       "url": "https://www.upperaustria.com/en/oesterreich-poi/detail/401927/trinity-column.html"
+      }
+     ]
+    },
+    {
+     "id": "fact-3",
+     "text": "Linz's Trinity Column was completed in 1723.",
+     "sources": [
+      {
+       "title": "Trinity Column",
+       "url": "https://www.upperaustria.com/en/oesterreich-poi/detail/401927/trinity-column.html"
+      }
+     ]
+    },
+    {
+     "id": "fact-4",
+     "text": "LASK and Fenerbahçe drew 2–2 at the Raiffeisen Arena in Linz.",
+     "sources": [
+      {
+       "url": "https://www.uefa.com/newsfiles/UCL/2027/2049659_TS.pdf#page=1",
+       "title": "# Team Statistics Full Time"
+      }
+     ]
+    }
+   ]
+  }
  }
 }

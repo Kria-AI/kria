@@ -162,6 +162,46 @@ the existing cost ledger with duration pricing and no hidden SDK retries. Cache
 hits make no provider call. A live lease remains processing; failed analysis is
 retryable. Creative interpretation, corrections and take alignment stay per post.
 
+## Capture on reuse
+
+When and where a clip or photo was filmed (KRI-189, KRI-300) belongs to the catalogue asset
+(`media_assets.capture`, KRI-1853). The phone reads it only for a fresh pick, and a
+Saved-uploads reuse sends library ids only, so without it the reusing post's media arrive
+undated and story parts never form. `services/media_library_capture.capture_of` is the one
+seam:
+
+- The first capture the phone sends for an asset is kept on it: the thread attach that
+  registers the upload, or the Visuals upload that `adopt_uploaded_visual` catalogues. One
+  conditional `UPDATE`, so the first stored value wins and is never overwritten.
+- A thread attach (`_verify_registered_uploads`) and the Visuals projection
+  (`project_library_visual`) copy it onto the new clip assignment or pool row. A capture the
+  phone sends with that use is the row's own and wins for that row.
+- An asset saved before the column took the fullest reading a post of the same owner still
+  holds, found through its usage references (Visuals rows and the referencing threads' clip
+  assignments, keyed by `library_asset_id`, at most 20 per lane), and keeps it.
+
+Capture is never read from stored bytes: with the phone's capture setting off nothing is sent,
+and the server cannot tell that from a reuse. Turning the setting off later does not stop
+reuse of a reading the phone already sent. Assets whose every capture-bearing post was deleted
+before KRI-1853 stay undated. Capture never enters thread state or events, and the library API
+does not return it.
+
+Where it was filmed lasts only as long as the media (owner ruling, 2026-12-18). When retention
+deletes an asset's last cloud copy (`media_library_retention.finish_source_deletion`, no other
+source `available` or `deleting`), `media_library_capture.forget_where_filmed` strips `place`
+and `coarse_location` in the same transaction, under the owner lock, and keeps
+`capture_time`. A capture with nothing left becomes `{}`, which reads as no capture. Warnings,
+report-only manifests and skipped deletes never clear it, and a re-run is a no-op.
+
+- A copy that goes `missing` (access or re-upload verification found the bytes changed or
+  gone) is not expiry. An asset whose copies all went `missing` keeps its place, since
+  retention never deletes a `missing` copy.
+- Archive only hides the asset. Its copies still expire on the same clock, and the place goes
+  with the last one.
+- Account erasure deletes the asset row and its capture.
+- A re-saved clip or photo revives the asset with its time only. The post it is picked into
+  keeps the phone's new reading as its own; the asset never takes a place back.
+
 ## Camera-roll collections (KRI-729–732)
 
 The native collection flow reuses catalogue/source identities and local-original bindings.
@@ -319,7 +359,9 @@ repeatable export proof, offline evaluation contracts and remaining human eviden
 Archive hides future selection and preserves editable consumers. Catalogue
 membership and facts do not pin cloud copies; editable-post references do.
 Inactive copies receive warnings after 83 days and become eligible after 90 days
-and an actual seven-day warning lead. Catalogue records/facts survive expiry.
+and an actual seven-day warning lead. Catalogue records/facts survive expiry, except
+where the asset was filmed: its last copy's expiry clears it and keeps the time
+([Capture on reuse](#capture-on-reuse)).
 Confirmed account deletion removes captured post projections before owner/source
 cascades and retains existing durable erasure outboxes. Immediate primary-root
 cleanup is best effort; delayed verified sweeps cover both owned roots and late

@@ -625,8 +625,9 @@ private struct CreationWorkspaceView: View {
     /// Files the creator swiped away that the server has not confirmed yet; their rows are already gone.
     @State private var removingMediaIDs: Set<String> = []
     @State private var mediaRemovalError: String?
-    /// KRI-693: the plan item's Visuals, read only while a clip picker offers Visuals (`asset-…`) candidates.
-    @State private var clipPoolVisuals: [CreationVisual] = []
+    /// KRI-693: the plan item's Visuals, read only while a clip picker or the clip-order card names Visuals
+    /// (`asset-…`) clips. One read per set of ids, shared by both cards.
+    @StateObject private var clipPool = ClipPoolPreviews()
     /// The montage's photos as the visual pool holds them, so the chat shows each from the moment it is chosen.
     @State private var photoPool: [CreationVisual] = []
     /// A photo registered or left since the pool was last read: its row stays until the next read says otherwise.
@@ -1049,6 +1050,15 @@ private struct CreationWorkspaceView: View {
         askFold.answeredBy(message.id, askID).flatMap { id in timelineMessages.first { $0.id == id } }
     }
 
+    /// Empty chat asks what the video is. A chat that already has a format or a turn asks for instructions.
+    private var composerPlaceholder: String {
+        if composerAnswering != nil { return String(localized: "Type your answer") }
+        if selectedFormat == nil, timelineMessages.isEmpty, pendingMessages.isEmpty {
+            return String(localized: "Describe your video")
+        }
+        return String(localized: "Add instructions (optional)")
+    }
+
     /// "Type your answer" over the composer while an ask is open, until the creator closes it.
     private var composerAnswering: String? {
         if let answeringQuestion { return answeringQuestion }
@@ -1069,7 +1079,8 @@ private struct CreationWorkspaceView: View {
 
     private func currentClipOrderStrip(_ card: ClipOrderCard) -> ClipOrderStripInput {
         let interactive = transcriptIsFresh && capabilities?.clipOrderCards != false && card.editable
-        return ClipOrderStripInput(card: card, previous: clipOrderThread.previous, coordinator: clipOrder, interactive: interactive) { order, moved in
+        return ClipOrderStripInput(card: card, previous: clipOrderThread.previous, coordinator: clipOrder, interactive: interactive,
+                                   media: clipOrderMedia(ids: card.orderedMediaIDs), pool: clipPool) { order, moved in
             confirmClipOrder(order: order, moved: moved, card: card)
         }
     }
@@ -1787,7 +1798,7 @@ private struct CreationWorkspaceView: View {
         case .stage(let message):
             if let message { messageBlock(message, rowID: message.id, echoes: echoes) }
             if let clipOrderStageStrip {
-                ClipOrderStripCard(clipOrderStageStrip, media: CreationAttachedMedia.parse(threadState), projectID: project.id)
+                ClipOrderStripCard(clipOrderStageStrip, projectID: project.id)
                     .id("clip-order-stage-strip")
             }
             researchSelectionStageCard
@@ -1820,18 +1831,34 @@ private struct CreationWorkspaceView: View {
     /// numbers them exactly as before (KRI-693: they were "Clip 9" with no thumbnail).
     private func clipSelectionMedia(for message: ChatTranscriptMessage) -> [CreationAttachedMedia] {
         let chatMedia = CreationAttachedMedia.parse(threadState)
-        guard let question = message.clipQuestion, !clipPoolVisuals.isEmpty else { return chatMedia }
-        return chatMedia + ClipPoolMedia.media(for: question, pool: clipPoolVisuals)
+        guard let question = message.clipQuestion, !clipPool.visuals.isEmpty else { return chatMedia }
+        return chatMedia + ClipPoolMedia.media(for: question, pool: clipPool.visuals)
     }
 
-    /// Reads the plan item's Visuals once per question that offers pool candidates. A failed read keeps the
-    /// server's photo names with a placeholder tile.
-    private func loadClipPoolVisuals() async {
-        guard let eventID = latestClipQuestionID, let itemID = fullThread?.activePlanItemID,
-              let event = events.first(where: { $0.id == eventID }),
-              let question = ChatTranscriptMessage.from(event: event)?.clipQuestion,
-              !ClipPoolMedia.poolIDs(in: question).isEmpty else { return }
-        if let loaded = try? await model.api.visuals(itemID: itemID) { clipPoolVisuals = loaded.assets }
+    /// The pictures the clip-order card shows: the thread's media, then the pool photos and videos it names, which
+    /// the card event never carries a URL for (see `ClipPoolPreviews`).
+    private func clipOrderMedia(ids: [String]) -> [CreationAttachedMedia] {
+        let chatMedia = CreationAttachedMedia.parse(threadState)
+        guard !clipPool.visuals.isEmpty else { return chatMedia }
+        return chatMedia + ClipPoolMedia.media(ids: ids, pool: clipPool.visuals)
+    }
+
+    /// The ids the Visuals read has to cover: the open clip question's pool candidates and the pool clips of the
+    /// newest clip-order card. A failed read keeps the server's photo names with a placeholder tile.
+    private func ensureClipPoolPreviews() {
+        var ids = clipOrderThread.newest?.orderedMediaIDs.filter { $0.hasPrefix("asset-") } ?? []
+        if let eventID = latestClipQuestionID, let event = events.first(where: { $0.id == eventID }),
+           let question = ChatTranscriptMessage.from(event: event)?.clipQuestion {
+            ids += ClipPoolMedia.poolIDs(in: question)
+        }
+        let api = model.api
+        clipPool.ensure(ids: ids, itemID: fullThread?.activePlanItemID) { try await api.visuals(itemID: $0).assets }
+    }
+
+    /// Changes only when the pool clips the cards name change, never when the order is dragged.
+    private var clipPoolKey: String {
+        let cardIDs = clipOrderThread.newest.map { $0.orderedMediaIDs.filter { $0.hasPrefix("asset-") }.sorted().joined(separator: ",") } ?? ""
+        return "\(latestClipQuestionID ?? "")|\(fullThread?.activePlanItemID ?? "")|\(cardIDs)"
     }
 
     /// Picker only when the server advertises `clip_selection_questions`. Interactive while it is the open ask;
@@ -2654,6 +2681,7 @@ private struct CreationWorkspaceView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, capabilitiesAreAuthoritative { Task { await refreshEditorStateCapability() } }
+            if phase == .active { clipPool.refreshIfStale() }
         }
         .onChange(of: currentProject.serverRevision) { _, revision in
             threadRevision = ThreadRevisionOrder.advance(current: threadRevision, incoming: revision)
@@ -2679,9 +2707,7 @@ private struct CreationWorkspaceView: View {
                 await refreshCapabilities()
             }
         }
-        .task(id: "\(latestClipQuestionID ?? "")|\(fullThread?.activePlanItemID ?? "")") {
-            await loadClipPoolVisuals()
-        }
+        .task(id: clipPoolKey) { ensureClipPoolPreviews() }
         .task(id: "\(showsMontagePhotos)|\(fullThread?.activePlanItemID ?? "")|\(photoPoolReload)|\(showsAttachments)|\(threadRevision)") {
             await loadPhotoPool()
         }
@@ -2780,7 +2806,7 @@ private struct CreationWorkspaceView: View {
         }
         .sheet(item: $clipOrder.sheet) { seed in
             ClipOrderSheet(
-                seed: seed, media: CreationAttachedMedia.parse(threadState), projectID: project.id,
+                seed: seed, media: clipOrderMedia(ids: seed.card.orderedMediaIDs), pool: clipPool, projectID: project.id,
                 confirm: { order, moved in
                     clipOrder.sheet = nil
                     confirmClipOrder(order: order, moved: moved, card: seed.card)
@@ -2793,7 +2819,7 @@ private struct CreationWorkspaceView: View {
         }
         .fullScreenCover(item: $clipOrder.preview) { seed in
             ClipOrderLargePreview(
-                media: seed.media, item: seed.item, number: seed.number, total: seed.total, was: seed.was, projectID: project.id,
+                media: seed.media(in: clipOrderMedia(ids: [seed.item.mediaID])), item: seed.item, number: seed.number, total: seed.total, was: seed.was, projectID: project.id,
                 close: {
                     var instant = Transaction(); instant.disablesAnimations = true
                     withTransaction(instant) { clipOrder.preview = nil }
@@ -2875,7 +2901,7 @@ private struct CreationWorkspaceView: View {
                     canAttach: canAttachMedia,
                     canSendWithoutText: sendGate().canSendWithoutText,
                     blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || sendGate().blocksForFootage,
-                    placeholder: composerAnswering != nil ? String(localized: "Type your answer") : (readyMediaCount > 0 ? String(localized: "Add instructions (optional)") : String(localized: "Tell Kria what you want…")),
+                    placeholder: composerPlaceholder,
                     answering: composerAnswering,
                     showAnsweringQuestion: jumpToQuestion,
                     cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
@@ -2968,7 +2994,7 @@ private struct CreationWorkspaceView: View {
                     ChatComposer(
                         text: promptBinding, isSending: isSending || isActing,
                         canAttach: editorSession.canAuthorVisuals, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || sendGate().blocksForFootage,
-                        placeholder: composerAnswering != nil ? String(localized: "Type your answer") : String(localized: "Tell Kria what you want…"),
+                        placeholder: composerAnswering != nil ? String(localized: "Type your answer") : String(localized: "Add instructions (optional)"),
                         answering: composerAnswering, showAnsweringQuestion: jumpToQuestion,
                         cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
                         isFocused: focus, dictation: dictationForComposer, dictationTerms: dictationContextTerms, attach: { showChatLibrary() }, send: { Task { await sendComposerDraft() } },
@@ -5273,8 +5299,15 @@ func formatClipCapacityError(
 
 extension ProjectSummary {
     var workspaceTitle: String {
+        isPlaceholderTitle ? String(localized: "Untitled video") : title.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The header shows a title only after the project has a real name. The placeholder title stays in the drawer.
+    var hasNamedWorkspaceTitle: Bool { !isPlaceholderTitle }
+
+    private var isPlaceholderTitle: Bool {
         let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty || cleaned.lowercased() == "untitled project" ? String(localized: "Untitled video") : cleaned
+        return cleaned.isEmpty || cleaned.lowercased() == "untitled project"
     }
 
     var workspaceStatusLabel: String {

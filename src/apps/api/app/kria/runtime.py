@@ -940,7 +940,7 @@ async def _submit_clip_order_turn(
     ``editable: false`` instead of recording a change the timeline would overrule. A build or a
     server that cannot take the card (flag off, kill switch, an old build) gets one plain line.
     """
-    from app.kria.planner import _turn_clip_order  # noqa: PLC0415
+    from app.kria.planner import _turn_clip_order, draft_ledger_base  # noqa: PLC0415
     from app.services import clip_order_card as card_mod  # noqa: PLC0415
     from app.services import clip_order_ledger as ledger  # noqa: PLC0415
 
@@ -986,11 +986,10 @@ async def _submit_clip_order_turn(
             content = card_mod.unavailable_reply()
         code = "clip_order_unavailable"
     else:
-        from app.services.story_parts import load_ledger_base  # noqa: PLC0415
-
         events = await _clip_order_events(db, thread.id)
         turn_order = await _turn_clip_order(db, thread_id=thread.id, item=item, editor_state=None)
-        base = await load_ledger_base(db, item)
+        # The base the card being dragged was shown on: what the newest draft plays.
+        base = await draft_ledger_base(db, thread_id=thread.id, item=item)
         assignments = [row for row in base.rows if isinstance(row, dict)]
         if turn_order is None:
             attachment = base.ids
@@ -2786,11 +2785,11 @@ async def _close_approval_over_dragged_order(
 
         events = await _clip_order_events(db, thread.id)
         entries = ledger.fold_clip_order(events)
-        base = await load_ledger_base(db, item)
-        state = ledger.current_clip_order(attachment_ids=list(base.ids), entries=entries)
         brief = await load_latest_brief(db, thread.id)
         document = _parse_draft_document(draft.snapshot_json) if draft is not None else None
         strategy = document.strategy if document is not None else None
+        base = await load_ledger_base(db, item, strategy=strategy, brief=brief)
+        state = ledger.current_clip_order(attachment_ids=list(base.ids), entries=entries)
         payload_extra = {
             card_mod.CARD_KEY: card_mod.build_card(
                 state,
@@ -2911,8 +2910,17 @@ async def _rebind_dragged_order(
 
     binding = document.brief_binding
     events = await _clip_order_events(db, thread.id)
-    # The base the card's drag was made on (the story-parts order with its Visuals, when on).
-    attachment = list((await load_ledger_base(db, item)).ids)
+    # The base the card's drag was made on (what the draft plays, in its default order).
+    attachment = list(
+        (
+            await load_ledger_base(
+                db,
+                item,
+                strategy=document.strategy,
+                brief=await load_latest_brief(db, thread.id),
+            )
+        ).ids
+    )
     strategy, media, _state = card_mod.rebound(
         document.strategy, binding.media_snapshot, ledger.fold_clip_order(events), attachment
     )

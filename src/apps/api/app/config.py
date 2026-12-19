@@ -748,6 +748,13 @@ class Settings(BaseSettings):
     # fal.ai (KRI-1837). SecretStr keeps the key out of repr() and logs.
     fal_key: SecretStr = SecretStr("")
     fal_output_expiry_seconds: int = Field(default=3600, ge=60, le=86400)
+    # KRI-1818: sends fal calls to services/fal_fake.py, for iPhone lanes on a dev stack.
+    fal_fake_transport: bool = False
+    # USD per month for all of fal and for video, and the most one request may cost. The environment
+    # cap applies as well. 0 refuses everything.
+    ai_fal_monthly_budget_usd: float = Field(default=100, ge=0, le=1000)
+    ai_fal_video_budget_usd: float = Field(default=100, ge=0, le=1000)
+    ai_fal_max_request_usd: float = Field(default=1.0, ge=0, le=10)
     creator_comparison_capture_enabled: bool = False
     creator_comparison_capture_dir: str = ""
     creator_comparison_holdout_capture_dir: str = ""
@@ -3415,6 +3422,15 @@ class Settings(BaseSettings):
             raise ValueError("main creator auto iteration requires execution")
         return self
 
+    @model_validator(mode="after")
+    def _fake_fal_needs_a_fake_key(self) -> "Settings":
+        if self.fal_fake_transport and (
+            not self.fal_key.get_secret_value().startswith("fake-")
+            or self.ai_usage_environment == "production"
+        ):
+            raise ValueError("FAL_FAKE_TRANSPORT needs FAL_KEY=fake-fal-key outside production")
+        return self
+
     # Agent/session retention (days). Job- and creator-session-scoped agent
     # runs plus creator sessions/events/receipts older than this are deleted
     # by `tasks.cleanup_agent_runs`. Template- and track-scoped rows remain.
@@ -3645,6 +3661,13 @@ class Settings(BaseSettings):
     # byte-identical. Needs the order switch (no parts without it). Apply: fly secret + restart
     # api and worker.
     story_parts_text_enabled: bool = True
+    # The story parts the research topic is not about get sourced text of their own (KRI-1857):
+    # at most two more searches, run beside the topic's, for her words about a part (the story
+    # question) else the place and month the phone recorded, and written only over that part.
+    # A part with neither, or whose search finds nothing, stays bare. false = those parts stay
+    # bare, byte-identical. Default false until a live run measures the writer with the parts'
+    # facts. Needs STORY_PARTS_TEXT_ENABLED. Apply: fly secret + restart api and worker.
+    story_part_research_enabled: bool = False
     # KRI-1358 (de1): approval readiness reads the same "the phone Voiceover compiler renders
     # this" fact the draft turn reads, so one clip's own sound under the voice is judged on the
     # phone draft instead of refused as "only works in a voiceover edit made on your iPhone".

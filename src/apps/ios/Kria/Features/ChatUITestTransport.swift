@@ -464,6 +464,8 @@ final class CreationChatFixture: @unchecked Sendable {
     private var clipOrderShown: [String] = []
     private var clipOrderConfirmed = false
     private var clipOrderTurns = 0
+    /// `photos-fail-once`: when the plan item's Visuals were first read (every read in the first 8 seconds fails).
+    private var clipOrderFirstAssetRead: Date?
     private var clipOrderSeen: [String: String] = [:]
     private var researchSelection = ResearchSelectionUITestFixture()
     private var clipOrderLostOnce = false
@@ -934,6 +936,26 @@ final class CreationChatFixture: @unchecked Sendable {
                 return response(["overlays": [row], "unplaced": [:] as [String: String], "message": "",
                     "document_fingerprint": body["document_fingerprint"] ?? "", "base_generation": body["base_generation"] ?? ""])
             }
+        }
+        // `KRIA_CHAT_CLIP_ORDER=photos*`: the plan item's Visuals hold the pool photos the order card names. The card event
+        // carries no picture URL, so this read is the only way a photo tile gets its picture. `display_url` is the
+        // original (a file the phone could not show quickly); only `preview_url` is the small rendition.
+        if parts.first == "plan-items", parts.last == "assets", let mode = ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_ORDER"],
+           ClipOrderFixture.isPhotoMode(mode) {
+            if mode == "photos-empty" { return response(["assets": [] as [Any], "max_assets": 10]) }
+            // Other views (the chat's attachment row) read these Visuals too, in no fixed order against the order card's own
+            // read, so "fail once" would be raced away. Every read in the first 8 seconds fails instead; the test waits that
+            // out before it taps "Try again".
+            let firstRead = clipOrderFirstAssetRead ?? Date()
+            clipOrderFirstAssetRead = firstRead
+            if mode == "photos-fail-once", Date().timeIntervalSince(firstRead) < 8 { return response(["detail": "Fixture read failed"], status: 500) }
+            func photo(_ id: String, _ file: String, _ name: String) -> [String: Any] {
+                let thumbnail = Bundle.main.url(forResource: file, withExtension: "jpg")?.absoluteString ?? ""
+                return ["id": id, "kind": "image", "status": "ready", "media_status": "available", "source_filename": name,
+                        "display_url": "https://fixture.invalid/original-\(name).heic", "preview_url": thumbnail]
+            }
+            return response(["assets": [photo(ClipOrderFixture.photoAssetIDs[0], "trulli-street", "stall.jpg"),
+                                        photo(ClipOrderFixture.photoAssetIDs[1].uppercased(), "lisbon", "stadium.jpg")], "max_assets": 10])
         }
         // KRI-693 (`KRIA_CHAT_CLIP_QUESTION=photo`): the plan item's Visuals hold the pool photo the picker offers.
         if parts.first == "plan-items", parts.last == "assets", ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_QUESTION"] == "photo" {
@@ -2971,14 +2993,28 @@ enum VoiceoverScriptUITestFixture {
 enum ClipOrderFixture {
     static let labels = ["the map video", "the beach", "the sunset", "the dinner"]
 
+    /// `photos`, `photos-empty` (the Visuals read lists nothing), `photos-fail-once` (every read in its first 8 seconds fails): a trip with two
+    /// pool photos (`asset-<uuid>`, the card never carries their pictures) between videos, in two story parts.
+    static func isPhotoMode(_ mode: String) -> Bool { mode.hasPrefix("photos") }
+    static let photoAssetIDs = ["d9627a79-b228-4db0-9cbb-201f6f921bb2", "5b1e0c3a-7d44-4f0e-9a21-3c6d8e2f9b77"]
+    static var photoIDs: [String] { photoAssetIDs.map { "asset-\($0)" } }
+    static let photoLabels = ["the lit stall", "the stadium"]
+    /// The story part each clip of a photo trip belongs to: the market first, then the match.
+    static func part(mode: String, _ id: String) -> String? {
+        guard isPhotoMode(mode) else { return nil }
+        return ["fixture-clip": "Christmas market", photoIDs[0]: "Christmas market", photoIDs[1]: "The match"][id] ?? "The match"
+    }
+
     static func ids(mode: String, media: [[String: Any]]) -> [String] {
         let count = ["many7": 7, "many12": 12, "many19": 19, "many40": 40][mode] ?? 0
         if count > 0 { return (1...count).map { "clip-\($0)" } }
         _ = media
+        if isPhotoMode(mode) { return ["fixture-clip", photoIDs[0], photoIDs[1], "fixture-clip-2", "fixture-clip-3"] }
         return ["fixture-clip", "fixture-clip-2", "fixture-clip-3", "fixture-clip-4"]
     }
 
     static func label(_ id: String, _ position: Int) -> String {
+        if let photo = photoIDs.firstIndex(of: id) { return photoLabels[photo] }
         if id.hasPrefix("clip-") { return "scene \(id.dropFirst(5))" }
         let n = id == "fixture-clip" ? 1 : Int(id.split(separator: "-").last ?? "") ?? position
         return labels[(n - 1) % labels.count]
@@ -3018,10 +3054,11 @@ enum ClipOrderFixture {
         let movedIDs = moved(previous: previous, ids: ids)
         let creator = !previous.isEmpty && ids != previous
         let cards = ids.enumerated().map { index, id -> [String: Any] in
-            var card: [String: Any] = ["media_id": id, "position": index + 1, "label": label(id, index + 1), "kind": "video",
+            var card: [String: Any] = ["media_id": id, "position": index + 1, "label": label(id, index + 1), "kind": photoIDs.contains(id) ? "image" : "video",
                                        "source": movedIDs.contains(id) ? "creator_drag" : (creator ? "creator_drag" : "server_default"),
                                        "moved": movedIDs.contains(id)]
             if mode == "hidden" || mode == "unknown" { card["group"] = NSNull() } else { card["group"] = label(id, index + 1) }
+            if let part = part(mode: mode, id) { card["part"] = part; card["group"] = part }
             if mode == "unknown" { card["source"] = index == 1 ? "future_source" : card["source"]; card["future_field"] = ["x": 1]; card.removeValue(forKey: "group") }
             return card
         }

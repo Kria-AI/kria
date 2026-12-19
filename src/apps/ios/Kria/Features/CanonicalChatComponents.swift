@@ -58,7 +58,7 @@ struct WorkspaceHeader: View {
     var body: some View {
         VStack(spacing: 0) {
             WorkspaceTopRow(
-                title: project.workspaceTitle,
+                title: project.hasNamedWorkspaceTitle ? project.workspaceTitle : "",
                 titleIdentifier: "workspace-project-title",
                 titleHidden: projectsDrawerOpen
             ) {
@@ -75,7 +75,10 @@ struct WorkspaceHeader: View {
                     .accessibilityHidden(projectsDrawerOpen)
                     .allowsHitTesting(!projectsDrawerOpen)
             }
-        }.foregroundStyle(KriaColor.ink)
+        }
+        .foregroundStyle(KriaColor.ink)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("workspace-header")
     }
 }
 
@@ -96,26 +99,27 @@ struct ProjectsDrawer: View {
             Button(action: openGallery) {
                 HStack(spacing: 12) {
                     KriaIcon(.gallery)
-                    Text("Gallery").font(KriaFont.body(15).weight(.medium))
+                    Text("Gallery").kriaType(.body)
                     Spacer()
-                    Text(String(localized: "\(model.libraryProjects.count)\(model.libraryNextCursor == nil ? "" : "+") videos")).font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
-                }.frame(minHeight: 44).padding(.horizontal, 12)
+                    Text(String(localized: "\(model.libraryProjects.count)\(model.libraryNextCursor == nil ? "" : "+") videos")).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                }.frame(minHeight: 48).padding(.horizontal, 8).contentShape(Rectangle())
             }
+            .buttonStyle(DrawerRowPressStyle())
             if let openCollections {
                 Button(action: openCollections) {
                     HStack(spacing: 12) {
                         Image(systemName: "photo.stack").font(.system(size: 18, weight: .regular)).frame(width: 22, height: 22)
-                        Text("Camera roll").font(KriaFont.body(15).weight(.medium))
+                        Text("Camera roll").kriaType(.body)
                         Spacer()
                     }
-                    .frame(minHeight: 44).padding(.horizontal, 12).contentShape(Rectangle())
-                    .background(model.showsCameraRoll ? KriaColor.selectionSoft : .clear, in: RoundedRectangle(cornerRadius: 10))
+                    .frame(minHeight: 48).padding(.horizontal, 8).contentShape(Rectangle())
+                    .background(model.showsCameraRoll ? KriaColor.selectionSoft : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .buttonStyle(.plain).accessibilityIdentifier("camera-roll-collection-open")
+                .buttonStyle(DrawerRowPressStyle()).accessibilityIdentifier("camera-roll-collection-open")
                 .accessibilityAddTraits(model.showsCameraRoll ? .isSelected : [])
             }
             VStack(alignment: .leading, spacing: 10) {
-                Text("Recent chats").font(KriaFont.body(13).weight(.medium)).foregroundStyle(KriaColor.mutedInk).padding(.horizontal, 12)
+                Text("Recent chats").kriaType(.button).foregroundStyle(KriaColor.ink).padding(.horizontal, 8)
                     .onAppear { Perf.end("drawer.open") }
                 ScrollView(showsIndicators: false) {
                     LazyVStack(spacing: 3) {
@@ -124,7 +128,7 @@ struct ProjectsDrawer: View {
                             case .idle, .loading:
                                 KriaContentSkeleton(layout: .rows, label: "Loading your projects…").padding(12)
                             default:
-                                Text("No projects yet").font(KriaFont.body(14)).padding(12)
+                                Text("No projects yet").kriaType(.body).padding(12)
                             }
                             if case .failed = model.projectsState {
                                 Button("Try again") { Task { await model.loadProjects() } }.buttonStyle(KriaSecondaryButtonStyle())
@@ -134,9 +138,9 @@ struct ProjectsDrawer: View {
                             HStack(spacing: 0) {
                                 Button { model.selectProject(project); close() } label: {
                                     ProjectDrawerRow(project: project, isSelected: !model.showsCameraRoll && project.id == model.selectedProject?.id)
-                                }.buttonStyle(.plain)
+                                }.buttonStyle(DrawerRowPressStyle())
                                 ProjectActionsMenu(project: project)
-                            }.background(!model.showsCameraRoll && project.id == model.selectedProject?.id ? KriaColor.selectionSoft : .clear, in: RoundedRectangle(cornerRadius: 10))
+                            }.background(!model.showsCameraRoll && project.id == model.selectedProject?.id ? KriaColor.selectionSoft : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
                         if model.projectsNextCursor != nil {
                             // Reaching the end of the loaded chats fetches the next older page.
@@ -163,15 +167,27 @@ struct ProjectsDrawer: View {
     }
 }
 
+/// Pressed fill for a drawer row. The row stays put; only the fill answers the finger.
+private struct DrawerRowPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                configuration.isPressed ? KriaColor.fill : Color.clear,
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .animation(KriaMotion.press, value: configuration.isPressed)
+    }
+}
+
 struct ProjectDrawerRow: View {
     let project: ProjectSummary
     let isSelected: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(project.workspaceTitle).font(KriaFont.body(14).weight(.medium)).lineLimit(1)
-            Text(project.workspaceStatusLabel).font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
+            Text(project.workspaceTitle).kriaType(.body).lineLimit(1)
+            Text(project.workspaceStatusLabel).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
         }
-        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 8)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -211,7 +227,7 @@ struct ChatMessageRow: View {
     var objectMarkMode: ObjectMarkCardMode? = nil
     /// KRI-723: how to present `message.momentOrderQuestion`. nil (old server, not the open ask) = text only.
     var momentOrder: AskCardState<String, (MomentOrderAnswer) -> Void>? = nil
-    /// KRI-1591: the clip-order strip under this message (it reads `songOrderMedia` for thumbnails). nil = nothing.
+    /// KRI-1591: the clip-order strip under this message (it carries its own thumbnails). nil = nothing.
     var clipOrder: ClipOrderStripInput? = nil
     /// Tappable answers for a plain `assistant_response` question. nil = not the newest unanswered question
     /// (or no options): no chips are drawn, so history never keeps stale tappable answers.
@@ -244,27 +260,20 @@ struct ChatMessageRow: View {
         return content
     }
 
-    private static let userBubbleShape = UnevenRoundedRectangle(
-        topLeadingRadius: 18,
-        bottomLeadingRadius: 18,
-        bottomTrailingRadius: 6,
-        topTrailingRadius: 18,
-        style: .continuous
-    )
+    private static let userBubbleShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
 
     var body: some View {
         if message.role == .user {
             HStack {
-                Spacer(minLength: 54)
+                Spacer(minLength: 64)
                 Text(message.content)
-                    .font(KriaFont.body(14).weight(.medium))
-                    .lineSpacing(2)
+                    .kriaType(.body)
                     .multilineTextAlignment(.leading)
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(KriaColor.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background { Self.userBubbleShape.fill(KriaColor.ink) }
+                    .background { Self.userBubbleShape.fill(KriaColor.fill) }
                     .opacity(message.isPending ? 0.68 : 1)
                     .copyableMessage(message.content, previewShape: Self.userBubbleShape)
                     .accessibilityLabel(String(localized: "You: \(message.content)"))
@@ -280,20 +289,19 @@ struct ChatMessageRow: View {
                 // Only the reply text is long-pressable, so the option chips
                 // below keep their plain taps.
                 if message.isProposal {
-                    Text("Proposed direction").font(KriaFont.body(12).weight(.semibold)).foregroundStyle(KriaColor.zinc)
+                    Text("Proposed direction").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
                 }
                 // With receipts and a server `reply_lead`, the lead replaces the long prose: the receipt rows
                 // below carry each fact once. No lead (old server) = today's text, unchanged.
                 ChatResponseText(content: shownContent, startedAt: responseStartedAt)
-                    .font(KriaFont.body(14))
+                    .kriaType(.body)
                     .foregroundStyle(KriaColor.ink)
-                    .lineSpacing(4)
                     .copyableMessage(shownContent, previewShape: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     // On the text, not the stack: a stack's label is applied to
                     // every child, which read each option chip as the question.
                     .accessibilityLabel(String(localized: "Kria: \(shownContent)"))
                 if let clipOrder {
-                    ClipOrderStripCard(clipOrder, media: songOrderMedia, projectID: projectID)
+                    ClipOrderStripCard(clipOrder, projectID: projectID)
                 }
                 if !message.options.isEmpty, let onSelectOption {
                     QuestionOptionsRow(
@@ -443,14 +451,13 @@ private struct AssistantHeading: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(title)
-                .font(isFormatHeading ? KriaFont.headline(28) : KriaFont.body(20))
+                .kriaType(isFormatHeading ? .title : .heading)
                 .foregroundStyle(KriaColor.ink)
                 .fixedSize(horizontal: false, vertical: true)
             if let bodyText {
                 Text(bodyText)
-                    .font(KriaFont.body(14))
-                    .foregroundStyle(KriaColor.zinc)
-                    .lineSpacing(4)
+                    .kriaType(.body)
+                    .foregroundStyle(KriaColor.mutedInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -470,56 +477,91 @@ struct FormatStage: View {
     let isBusy: Bool
     let select: (CreationFormat) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
     @State private var leadingFormat: CreationFormat?
     @State private var visible = true
+    @State private var rowWidth: CGFloat = 361
 
     private var autoplay: Bool {
         visible && scenePhase == .active && !reduceMotion && !isBusy &&
         ProcessInfo.processInfo.environment["UI_TEST_REDUCE_MOTION"] != "1" && UIAccessibility.isVideoAutoplayEnabled
     }
 
+    /// Accessibility sizes go back to one card at a time. Every other size fits three across.
+    private var usesLegacyScroller: Bool { dynamicTypeSize.isAccessibilitySize }
+
+    private var tileImage: CGSize {
+        usesLegacyScroller ? FormatTileMetrics.image : FormatTileMetrics.fitted(in: max(rowWidth, 1))
+    }
+
+    /// Room under the card for a label that wraps, and never truncates at accessibility sizes.
+    private var labelSlot: CGFloat {
+        if dynamicTypeSize.isAccessibilitySize { return 160 }
+        if dynamicTypeSize >= .xxLarge { return 84 }
+        return 56
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             AssistantHeading(
                 title: String(localized: "What are we making?"),
-                bodyText: String(localized: "Choose a starting point. We can shape the details together."),
+                bodyText: nil,
                 isFormatHeading: true
             )
-            GeometryReader { viewport in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(formats) { format in
-                            Group {
-                                if format == .slides {
-                                    SlidePostFormatCard(isBusy: isBusy, active: leadingFormat == format && autoplay) { select(format) }
-                                } else {
-                                    FormatVideoCard(format: format, isBusy: isBusy, active: leadingFormat == format,
-                                                    allowed: autoplay) { select(format) }
-                                }
-                            }
-                            .id(format)
-                        }
-                    }
-                    .scrollTargetLayout()
-                }
-                .contentMargins(.trailing, max(0, viewport.size.width - FormatTileMetrics.image.width), for: .scrollContent)
-                .scrollTargetBehavior(.viewAligned)
-                .scrollPosition(id: $leadingFormat, anchor: .leading)
-                .accessibilityIdentifier("format-carousel")
-            }
-            .frame(height: FormatTileMetrics.image.height + 32)
-            .onScrollVisibilityChange(threshold: 0.5) { visible = $0 }
+            carousel
         }
+        .padding(.top, 8)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
         .onAppear { if leadingFormat == nil { leadingFormat = formats.first } }
         .onChange(of: formats) { _, values in
             if let leadingFormat, !values.contains(leadingFormat) { self.leadingFormat = values.first }
         }
     }
+
+    private var carousel: some View {
+        let image = tileImage
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: FormatTileMetrics.gap) {
+                ForEach(formats) { format in
+                    Group {
+                        if format == .slides {
+                            SlidePostFormatCard(image: image, wrapsFreely: usesLegacyScroller, isBusy: isBusy,
+                                                active: leadingFormat == format && autoplay) { select(format) }
+                        } else {
+                            FormatVideoCard(format: format, image: image, wrapsFreely: usesLegacyScroller, isBusy: isBusy,
+                                            active: leadingFormat == format, allowed: autoplay) { select(format) }
+                        }
+                    }
+                    .id(format)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .modifier(FormatCarouselSnap(trailingInset: max(0, rowWidth - image.width)))
+        .scrollPosition(id: $leadingFormat, anchor: .leading)
+        .accessibilityIdentifier("format-carousel")
+        .frame(height: image.height + 8 + labelSlot)
+        .onScrollVisibilityChange(threshold: 0.5) { visible = $0 }
+    }
+}
+
+/// Snaps to a card so the leading format is the one that plays. The trailing margin lets the last
+/// card reach the leading edge. At the default text size three cards still fit in the row.
+private struct FormatCarouselSnap: ViewModifier {
+    let trailingInset: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .contentMargins(.trailing, trailingInset, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+    }
 }
 
 private struct FormatVideoCard: View {
     let format: CreationFormat
+    let image: CGSize
+    var wrapsFreely = false
     let isBusy: Bool
     let active: Bool
     let allowed: Bool
@@ -541,38 +583,31 @@ private struct FormatVideoCard: View {
                             BundledPosterImage(name: format.imageName).scaledToFill()
                         }
                     }
-                    .frame(width: FormatTileMetrics.image.width, height: FormatTileMetrics.image.height)
+                    .frame(width: image.width, height: image.height)
                     .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: FormatTileMetrics.radius, style: .continuous))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KriaControlPressStyle())
                 .disabled(isBusy)
                 .accessibilityLabel(format.title)
                 .accessibilityValue(edit == nil ? String(localized: "Image preview") : playing ? String(localized: "Playing preview") : String(localized: "Paused preview"))
                 .accessibilityIdentifier("format-\(format.serverValue)")
                 .accessibilityHint(String(localized: "Choose \(format.title) as this creation format"))
-                if edit != nil {
-                    Button { paused.toggle() } label: {
-                        Image(systemName: paused ? "play.fill" : "pause.fill")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(.black.opacity(0.38), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .padding(5)
-                    .accessibilityLabel(paused ? String(localized: "Play format preview") : String(localized: "Pause format preview"))
-                    .accessibilityIdentifier("format-preview-playback-\(format.serverValue)")
+                if edit != nil, active {
+                    FormatPreviewPause(paused: paused, toggle: { paused.toggle() },
+                                       identifier: "format-preview-playback-\(format.serverValue)")
                 }
             }
-            Text(format.title).font(KriaFont.headline(18)).foregroundStyle(KriaColor.ink)
+            FormatTileLabel(format.title, wrapsFreely: wrapsFreely)
         }
-        .frame(width: FormatTileMetrics.image.width, alignment: .leading)
+        .frame(width: image.width, alignment: .leading)
     }
 }
 
 private struct SlidePostFormatCard: View {
+    let image: CGSize
+    var wrapsFreely = false
     let isBusy: Bool
     let active: Bool
     let select: () -> Void
@@ -584,11 +619,11 @@ private struct SlidePostFormatCard: View {
             ZStack(alignment: .bottomTrailing) {
                 Button(action: select) {
                     SlidePostFormatCover(index: $slideIndex, paused: $paused, active: active)
-                        .frame(width: FormatTileMetrics.image.width, height: FormatTileMetrics.image.height)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .frame(width: image.width, height: image.height)
+                        .clipShape(RoundedRectangle(cornerRadius: FormatTileMetrics.radius, style: .continuous))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KriaControlPressStyle())
                 .disabled(isBusy)
                 .accessibilityIdentifier("format-slides")
                 .accessibilityLabel(String(localized: "Slider", comment: "Name of the slideshow-post format"))
@@ -599,23 +634,54 @@ private struct SlidePostFormatCard: View {
 
                 // This is a sibling of the format-selection button. Nesting a
                 // Button inside a Button sends the pause tap to the card too.
-                Button { paused.toggle() } label: {
-                    Image(systemName: paused ? "play.fill" : "pause.fill")
-                        .font(.system(size: 12, weight: .bold))
-                        .frame(width: 44, height: 44)
-                        .background(.black.opacity(0.38), in: Circle())
+                if active {
+                    FormatPreviewPause(paused: paused, toggle: { paused.toggle() }, identifier: "slide-format-cover-playback")
                 }
-                .buttonStyle(.plain)
-                .padding(.trailing, 5)
-                .padding(.bottom, 5)
-                .accessibilityLabel(paused ? String(localized: "Play format preview") : String(localized: "Pause format preview"))
-                .accessibilityIdentifier("slide-format-cover-playback")
             }
-            Text("Slider")
-                .font(KriaFont.headline(18))
-                .foregroundStyle(KriaColor.ink)
+            FormatTileLabel(String(localized: "Slider", comment: "Name of the slideshow-post format"), wrapsFreely: wrapsFreely)
         }
-        .frame(width: 156, alignment: .leading)
+        .frame(width: image.width, alignment: .leading)
+    }
+}
+
+/// A format name under its card. Two lines at ordinary sizes; at accessibility sizes it wraps in full.
+private struct FormatTileLabel: View {
+    let title: String
+    var wrapsFreely = false
+    init(_ title: String, wrapsFreely: Bool = false) {
+        self.title = title
+        self.wrapsFreely = wrapsFreely
+    }
+
+    var body: some View {
+        Text(title)
+            .kriaType(.button)
+            .foregroundStyle(KriaColor.ink)
+            .lineLimit(wrapsFreely ? nil : 2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 28pt ink disc inside a 44pt hit target, sitting in the card's bottom-right corner.
+private struct FormatPreviewPause: View {
+    let paused: Bool
+    let toggle: () -> Void
+    let identifier: String
+
+    var body: some View {
+        Button(action: toggle) {
+            Image(systemName: paused ? "play.fill" : "pause.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(KriaColor.paper)
+                .frame(width: 28, height: 28)
+                .background(KriaColor.ink.opacity(0.38), in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(KriaControlPressStyle())
+        .accessibilityLabel(paused ? String(localized: "Play format preview") : String(localized: "Pause format preview"))
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -706,43 +772,47 @@ struct FootageStage: View {
         ].compactMap { $0 }
     }
 
+    private var readyHeading: String { String(localized: "\(readiness.attachedCount) clips ready") }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(format.usesVisualPool ? String(localized: "Add photos & videos") : String(localized: "Add your footage")).kriaType(.heading).foregroundStyle(KriaColor.ink)
+            if hasMedia, readiness.pendingCount == 0 {
+                // The count is the heading. The separate "Add your footage" line and the + helper are gone.
+                Text(readyHeading)
+                    .kriaType(.heading).foregroundStyle(KriaColor.ink)
                     .accessibilityAddTraits(.isHeader)
-                if !hasMedia {
-                    Text(format.usesVisualPool
-                         ? String(localized: "Choose the photos and videos for your post. You can mix both.")
-                         : format == .talkingToCamera
-                         ? FootageStageCopy.talkingBody(maximumClipCount: maximumClipCount)
-                         : String(localized: "Choose the clips you want Kria to work with."))
-                        .kriaType(.body).foregroundStyle(KriaColor.mutedInk)
-                }
-            }
-            .accessibilityElement(children: .combine)
-
-            if hasMedia {
-                HStack(spacing: 8) {
-                    if readiness.attachedCount > 0, readiness.pendingCount == 0 { KriaCheckDisc(size: 16) }
-                    Text(readiness.pendingCount > 0
-                         ? String(localized: "Uploading \(FootageStageCopy.count(readiness.pendingCount, "file"))…")
-                         : String(localized: "\(readiness.attachedCount) clips ready"))
-                        .kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                    .accessibilityIdentifier("footage-ready-count")
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(format.usesVisualPool ? String(localized: "Add photos & videos") : String(localized: "Add your footage")).kriaType(.heading).foregroundStyle(KriaColor.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    if !hasMedia {
+                        Text(format.usesVisualPool
+                             ? String(localized: "Choose the photos and videos for your post. You can mix both.")
+                             : format == .talkingToCamera
+                             ? FootageStageCopy.talkingBody(maximumClipCount: maximumClipCount)
+                             : String(localized: "Choose the clips you want Kria to work with."))
+                            .kriaType(.body).foregroundStyle(KriaColor.mutedInk)
+                    }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityIdentifier(readiness.pendingCount > 0 ? "footage-upload-progress" : "footage-ready-count")
-                if !uploads.isEmpty {
-                    VStack(spacing: 8) {
-                        ForEach(uploads) { record in
-                            KriaMediaRow(name: BackgroundUploadCoordinator.displayFilename(record.filename),
-                                         status: .uploading(progress.values[record.id] ?? 0), onFill: true) {
-                                CreationRecordThumbnail(recordID: record.id, version: previewVersion)
-                            }
+            }
+
+            if hasMedia, readiness.pendingCount > 0 {
+                Text(String(localized: "Uploading \(FootageStageCopy.count(readiness.pendingCount, "file"))…"))
+                    .kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                    .accessibilityIdentifier("footage-upload-progress")
+            }
+            if hasMedia, !uploads.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(uploads) { record in
+                        KriaMediaRow(name: BackgroundUploadCoordinator.displayFilename(record.filename),
+                                     status: .uploading(progress.values[record.id] ?? 0), onFill: true) {
+                            CreationRecordThumbnail(recordID: record.id, version: previewVersion)
                         }
                     }
-                    .accessibilityIdentifier("footage-uploading-clips")
                 }
+                .accessibilityIdentifier("footage-uploading-clips")
             }
 
             if hasMedia, reachedLimit {
@@ -756,12 +826,7 @@ struct FootageStage: View {
                             .disabled(isBusy).accessibilityIdentifier("manage-footage")
                     }
                 }
-            } else if hasMedia {
-                // The composer's + is the one way to add more: Record, Upload, script and the rest live in its tray.
-                Text(format.usesVisualPool ? String(localized: "Add more photos or videos with the + button.") : String(localized: "Add more clips with the + button."))
-                    .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
-                    .accessibilityIdentifier("footage-add-more-hint")
-            } else {
+            } else if !hasMedia {
                 VStack(alignment: .leading, spacing: 8) {
                     // A failure notice never sits under the butter lead tile.
                     KriaSourceRow(options: sourceOptions, leadsWithFirst: talkingLeads && recordFootage != nil && failures.isEmpty)
@@ -1190,7 +1255,7 @@ private struct PromptChip: View {
     var label: String? = nil
     let action: (String) -> Void
     var body: some View {
-        KriaAnswerChip(title: label ?? text) { action(text) }
+        KriaAnswerChip(title: label ?? text, isSuggestion: true) { action(text) }
             .accessibilityLabel(String(localized: "Use suggestion: \(label ?? text)"))
     }
 }
@@ -1253,16 +1318,43 @@ struct SuggestionChipRow: View {
     let send: (SuggestionChip) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var primary: (offset: Int, element: SuggestionChip)? {
+        chips.enumerated().first { $0.element.isDefaultEdit }.map { (offset: $0.offset, element: $0.element) }
+    }
+
+    private var extras: [(offset: Int, element: SuggestionChip)] {
+        chips.enumerated().filter { !$0.element.isDefaultEdit }.map { (offset: $0.offset, element: $0.element) }
+    }
+
     var body: some View {
         if !chips.isEmpty {
-            PlanChipFlow(spacing: 8) {
-                ForEach(Array(chips.enumerated()), id: \.element.id) { index, chip in
-                    KriaFilledChip(text: chip.label, caption: chip.why, isPrimary: chip.isDefaultEdit,
-                                   state: sendingID == chip.id ? .sending : .idle) { send(chip) }
-                        .opacity(sendingID != nil && sendingID != chip.id ? 0.4 : 1)
+            VStack(alignment: .leading, spacing: 0) {
+                if let primary {
+                    Button(primary.element.label) { send(primary.element) }
+                        .buttonStyle(KriaButtonStyle(role: .primary, size: .large, fullWidth: true, isLoading: sendingID == primary.element.id))
                         .disabled(sendingID != nil)
-                        .accessibilityIdentifier("suggestion-chip-\(index)")
+                        .opacity(sendingID != nil && sendingID != primary.element.id ? 0.4 : 1)
+                        .accessibilityLabel(spoken(primary.element))
+                        .accessibilityValue(String(localized: "Recommended"))
+                        .accessibilityIdentifier("suggestion-chip-\(primary.offset)")
                         .accessibilityHint(String(localized: "Sends this to Kria"))
+                }
+                if !extras.isEmpty {
+                    if primary != nil {
+                        KriaSectionLabel(title: String(localized: "More ideas"))
+                            .padding(.top, 20)
+                    }
+                    PlanChipFlow(spacing: 8) {
+                        ForEach(extras, id: \.element.id) { chip in
+                            KriaFilledChip(text: chip.element.label, caption: chip.element.why,
+                                           state: sendingID == chip.element.id ? .sending : .idle) { send(chip.element) }
+                                .opacity(sendingID != nil && sendingID != chip.element.id ? 0.4 : 1)
+                                .disabled(sendingID != nil)
+                                .accessibilityIdentifier("suggestion-chip-\(chip.offset)")
+                                .accessibilityHint(String(localized: "Sends this to Kria"))
+                        }
+                    }
+                    .padding(.top, primary == nil ? 0 : 8)
                 }
             }
             .transition(.opacity)
@@ -1270,6 +1362,10 @@ struct SuggestionChipRow: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("suggestion-chips")
         }
+    }
+
+    private func spoken(_ chip: SuggestionChip) -> String {
+        chip.why.map { String(localized: "\(chip.label), \($0)") } ?? chip.label
     }
 }
 
@@ -1472,12 +1568,13 @@ struct ChatComposer: View {
     @Environment(\.projectsDrawerOpen) private var projectsDrawerOpen
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var text: String
     let isSending: Bool
     let canAttach: Bool
     var canSendWithoutText = false
     var blocksSubmission = false
-    var placeholder = String(localized: "Tell Kria what you want…")
+    var placeholder = String(localized: "Describe your video")
     /// The message ID for the open question, not a second copy of its text.
     var answering: String? = nil
     var showAnsweringQuestion: () -> Void = {}
@@ -1503,14 +1600,21 @@ struct ChatComposer: View {
             && !ChatSubmission.isBareCorrectionStub(text) && !dictationIsBusy
     }
 
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 30, style: .continuous) }
+    /// 26pt matches a 52pt capsule, and stays 26pt once the field grows past one line.
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 26, style: .continuous) }
+
+    private var sendMotion: Animation? { KriaMotion.isReduced(reduceMotion) ? nil : .easeOut(duration: 0.16) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if answering != nil { answeringCapsule }
             field
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+        // The field is a capsule. Paper behind the whole bar keeps the transcript from showing through it and below it, so the scroll fade above is the last thing you read.
+        .background(KriaColor.paper)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: dictation?.phase)
         .onDisappear { dictation?.cancel() }
         .onChange(of: canSend, initial: true) { _, enabled in
@@ -1540,7 +1644,7 @@ struct ChatComposer: View {
             .accessibilityIdentifier("chat-answering-cancel")
         }
         .frame(minHeight: 44)
-        .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(KriaColor.selectionSoft, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-answering")
     }
@@ -1560,7 +1664,7 @@ struct ChatComposer: View {
         VStack(alignment: .leading, spacing: 0) {
             if let notice = dictation?.notice {
                 Text(notice)
-                    .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
+                    .kriaType(.label).foregroundStyle(KriaColor.mutedInk)
                     .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 2)
                     .accessibilityIdentifier("chat-dictation-notice")
             }
@@ -1571,14 +1675,9 @@ struct ChatComposer: View {
                     if !showsTray { isFocused.wrappedValue = false }
                     showsTray.toggle()
                 } label: {
-                    if attachMenu != nil {
-                        Image(systemName: showsTray ? "xmark" : "plus").font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(showsTray ? KriaColor.ink : KriaColor.paper)
-                            .frame(width: 44, height: 44).background(showsTray ? KriaColor.fill : KriaColor.ink, in: Circle())
-                    } else {
-                        KriaIcon(.plus).frame(width: 44, height: 44)
-                    }
+                    attachGlyph
                 }
+                .buttonStyle(KriaControlPressStyle())
                 .disabled(attachMenu == nil && !canAttach)
                 .accessibilityLabel(showsTray ? String(localized: "Close attach menu") : String(localized: "Attach footage"))
                 .accessibilityHint(attachMenu?.disabledReason ?? (canAttach ? "" : String(localized: "Choose a video format first")))
@@ -1590,25 +1689,53 @@ struct ChatComposer: View {
                         .accessibilityLabel(dictation.isListening ? String(localized: "Stop dictation") : String(localized: "Dictate message"))
                         .accessibilityIdentifier("chat-dictate")
                 }
-                Button(action: sendTapped) {
-                    ZStack {
-                        Image(systemName: "arrow.up").opacity(isSending ? 0 : 1)
-                        Image(systemName: "ellipsis").opacity(isSending ? 1 : 0)
-                    }
-                    .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
-                    .animation(KriaMotion.fade, value: isSending)
-                    .frame(width: 44, height: 44).background(KriaColor.ink, in: Circle())
-                }
-                .buttonStyle(KriaControlPressStyle())
-                .disabled(!canSend).opacity(canSend ? 1 : 0.45)
-                .accessibilityLabel(isSending ? String(localized: "Sending message") : (canSendWithoutText && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "Send clips") : String(localized: "Send message")))
-                .accessibilityIdentifier("chat-send-message")
+                Button(action: sendTapped) { sendDisc }
+                    .buttonStyle(KriaControlPressStyle())
+                    .disabled(!canSend)
+                    .accessibilityLabel(isSending ? String(localized: "Sending message") : (canSendWithoutText && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "Send clips") : String(localized: "Send message")))
+                    .accessibilityIdentifier("chat-send-message")
             }
         }
-        .padding(7).kriaFloatingSurface(shape)
-        .background(answering != nil ? KriaColor.selectionSoft : Color.clear, in: shape)
-        .tint(answering != nil ? KriaColor.sky : nil)
+        .padding(4)
+        .frame(minHeight: 52)
+        .kriaFieldSurface(shape, emphasized: answering != nil)
         .onChange(of: isSending) { _, sending in if sending { showsTray = false } }
+    }
+
+    private var attachEnabled: Bool { attachMenu != nil || canAttach }
+
+    private var attachGlyph: some View {
+        Group {
+            if showsTray {
+                KriaIcon(.close)
+                    .frame(width: 36, height: 36)
+                    .background(KriaColor.fill, in: Circle())
+            } else {
+                KriaIcon(.plus, color: attachEnabled ? KriaColor.ink : KriaColor.zinc)
+            }
+        }
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
+    }
+
+    private var sendDisc: some View {
+        let ready = canSend || isSending
+        return ZStack {
+            Circle()
+                .fill(ready ? KriaColor.butter : KriaColor.fill)
+                .frame(width: 36, height: 36)
+            if isSending {
+                KriaActivity(size: 16)
+            } else {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(ready ? KriaColor.ink : KriaColor.zinc)
+            }
+        }
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
+        .animation(sendMotion, value: canSend)
+        .animation(sendMotion, value: isSending)
     }
 
     private var messageLineLimit: Int {
@@ -1620,8 +1747,9 @@ struct ChatComposer: View {
         if dictation?.isActive == true {
             liveTranscript
         } else {
-            TextField(placeholder, text: $text, axis: .vertical)
-                .font(KriaFont.body(15))
+            TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(KriaColor.mutedInk), axis: .vertical)
+                .kriaType(.body)
+                .foregroundStyle(KriaColor.ink)
                 .lineLimit(1...messageLineLimit)
                 .frame(minHeight: 44)
                 .accessibilityLabel("Message Kria")
@@ -1648,7 +1776,7 @@ struct ChatComposer: View {
     private var liveTranscript: some View {
         let emptyText = dictation?.isListening == true ? String(localized: "Listening…") : placeholder
         let value = text.isEmpty ? emptyText : text
-        let transcript = Text(verbatim: value).font(KriaFont.body(15))
+        let transcript = Text(verbatim: value).kriaType(.body)
 
         return transcript
             .lineLimit(messageLineLimit)
@@ -1699,7 +1827,7 @@ struct DictationMicLabel: View {
         ZStack {
             switch dictation.phase {
             case .idle:
-                Image(systemName: "mic").font(.system(size: 19, weight: .medium)).foregroundStyle(KriaColor.ink)
+                Image(systemName: "mic").font(.system(size: 20, weight: .medium)).foregroundStyle(KriaColor.mutedInk)
             case .requestingPermission, .finalizing:
                 KriaActivity(size: 16)
             case .listening:

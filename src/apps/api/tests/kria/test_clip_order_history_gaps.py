@@ -614,6 +614,9 @@ def test_fm15_the_turn_order_names_clips_by_group_words_like_the_card(
         return None
 
     monkeypatch.setattr(planner_module, "_load_editor_target", no_render)
+    # The base is what the newest draft plays (88edb12f), read with its brief; this fake session
+    # serves events and the active plan only, and no brief changes what these clips play.
+    monkeypatch.setattr(planner_module, "load_latest_brief", no_render)
     item = SimpleNamespace(clip_assignments=[{"media_id": m, "kind": "video"} for m in ATTACHMENT])
     turn = asyncio.run(
         planner_module._turn_clip_order(Db(), thread_id="t", item=item, editor_state=None)

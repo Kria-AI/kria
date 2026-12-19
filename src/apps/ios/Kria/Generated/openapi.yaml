@@ -11569,7 +11569,7 @@
             "items": {
               "$ref": "#/components/schemas/ResearchFact"
             },
-            "maxItems": 30,
+            "maxItems": 46,
             "minItems": 1,
             "title": "Facts",
             "type": "array"
@@ -11596,6 +11596,12 @@
         "properties": {
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "part_id": {
+            "maxLength": 24,
+            "nullable": true,
+            "title": "Part Id",
             "type": "string"
           },
           "sources": {

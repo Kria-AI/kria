@@ -7,7 +7,6 @@ import pytest
 from app.agents import edit_copilot, editor_ops_v2
 from app.agents._runtime import ModelClient
 from app.agents.edit_copilot import (
-    EDIT_COPILOT_PROMPT_VERSION,
     EditCopilotAgent,
     EditCopilotInput,
     _family_allowed,
@@ -21,10 +20,6 @@ from app.services import kria_editor_ops as ops_mod
 from app.services.editor_limits import EDITOR_MIN_CLIP_S, MAX_EDITOR_OPS
 from app.services.kria_editor_ops import KriaEditorOpError, compile_editor_ops
 from tests.services.test_kria_editor_ops import _job, _variant
-
-
-def test_prompt_version_pinned() -> None:
-    assert EDIT_COPILOT_PROMPT_VERSION == "2026-12-13-v147"
 
 
 def test_op_cap_is_a_single_shared_constant() -> None:

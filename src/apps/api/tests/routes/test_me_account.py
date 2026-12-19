@@ -358,7 +358,7 @@ def test_delete_confirm_deletes_in_fk_safe_order_and_dispatches_purge() -> None:
 
     # execute() call order in confirm_account_deletion:
     #   1-2. lock ContentPlan then Persona (global mutation order)
-    #   3. select+lock jobs (for job ids/raw paths/storage manifests)
+    #   3. select+lock jobs (for job ids/raw paths/storage manifests), then generated media
     #   4-6. lock clips, publications, and existing deletion outboxes
     #   7. update Job.content_plan_item_id -> NULL
     #   8. select+lock OAuthToken rows
@@ -368,6 +368,7 @@ def test_delete_confirm_deletes_in_fk_safe_order_and_dispatches_purge() -> None:
             _scalars([]),  # 1 — no plans
             MagicMock(),  # 2 — Persona lock
             _scalars([job]),  # 3
+            MagicMock(),  # generated media lock
             _scalars([]),  # 4 — no JobClip rows
             _scalars([publication]),  # 5 — in-flight TikTok snapshot
             _scalars([]),  # 6 — no existing storage outbox
@@ -390,12 +391,13 @@ def test_delete_confirm_deletes_in_fk_safe_order_and_dispatches_purge() -> None:
         resp = client.post("/me/account/delete-confirm", json={"token": token})
 
     assert resp.status_code == 204
-    assert db.execute.await_count == 20
-    lock_sql = [str(call.args[0]) for call in db.execute.await_args_list[4:8]]
+    assert db.execute.await_count == 21
+    lock_sql = [str(call.args[0]) for call in db.execute.await_args_list[4:9]]
     assert "content_plans" in lock_sql[0]
     assert "personas" in lock_sql[1]
     assert "plan_item_assets" in lock_sql[2]
     assert "jobs" in lock_sql[3]
+    assert "generated_media_operations" in lock_sql[4]
     db.commit.assert_awaited_once()
     added_rows = [call.args[0] for call in db.add.call_args_list]
     outbox = next(row for row in added_rows if getattr(row, "job_id", None) == job.id)
@@ -435,6 +437,7 @@ def test_delete_confirm_revokes_tiktok_token_before_deleting(monkeypatch) -> Non
             _scalars([]),  # no plans
             MagicMock(),  # Persona lock
             _scalars([]),  # jobs
+            MagicMock(),  # generated media lock
             MagicMock(),  # null content_plan_item_id
             _scalars([tiktok_row]),  # tiktok OAuthToken rows
             MagicMock(),  # delete TikTokPublication

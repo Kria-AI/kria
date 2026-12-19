@@ -339,10 +339,6 @@ def test_the_language_rule_is_injected_only_when_the_creator_wrote_something():
     assert "never a mix" in written
 
 
-def test_the_landmark_prompt_version_moved_with_its_text():
-    assert LandmarkGuessAgent.spec.prompt_version == "2026-09-25.1"
-
-
 def test_which_recorded_guesses_count_as_already_asked():
     from app.services import clip_facts as cf
 

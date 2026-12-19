@@ -381,14 +381,14 @@ struct DesignYouChose: View {
                     }
                     .frame(width: stillWidth, height: DesignStripLayout.stillHeight(width: stillWidth, landscape: option.preview?.isLandscape == true))
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    Text(option.label).kriaType(.label).foregroundStyle(KriaColor.paper)
+                    Text(option.label).kriaType(.label).foregroundStyle(KriaColor.ink)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: stillWidth)
                         .padding(.bottom, 4)
                 }
                 .padding(8)
-                .background(KriaColor.ink, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityElement(children: .ignore)

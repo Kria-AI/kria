@@ -68,14 +68,24 @@ def stable_source_url(url) -> bool:
     )
 
 
+# One search's cited facts, and what a story part's own search adds: at most two parts are searched
+# on their own, each keeping its first eight facts (KRI-1857).
+MAX_SEARCH_FACTS = 30
+MAX_PART_SEARCHES = 2
+MAX_PART_FACTS = 8
+MAX_EVIDENCE_FACTS = MAX_SEARCH_FACTS + MAX_PART_SEARCHES * MAX_PART_FACTS
+
+
 class ResearchFact(BaseModel):
     id: str
     text: str = Field(min_length=1, max_length=3000)
     sources: list[ResearchSource] = Field(min_length=1, max_length=8)
+    # The story part this fact was searched for (KRI-1857); None for the creator's own topic.
+    part_id: str | None = Field(default=None, max_length=24, exclude_if=lambda value: value is None)
 
 
 class ResearchEvidence(BaseModel):
-    facts: list[ResearchFact] = Field(min_length=1, max_length=30)
+    facts: list[ResearchFact] = Field(min_length=1, max_length=MAX_EVIDENCE_FACTS)
     retrieved_at: str
     search_entry_html: str = Field(max_length=100000)
 
@@ -184,7 +194,7 @@ class PreparedResearch(BaseModel):
     # KRI-1580: every fact the writer was given, not only the cited ones, so a review can audit
     # the wording. Written only for an informative text design; omitted otherwise.
     evidence_facts: list[ResearchFact] = Field(
-        default_factory=list, max_length=30, exclude_if=lambda value: not value
+        default_factory=list, max_length=MAX_EVIDENCE_FACTS, exclude_if=lambda value: not value
     )
     # CA-5: the creator kept none of the facts. Still pinned (``ready``, no texts), so the render
     # shows no sourced text and never researches again. Omitted when false.

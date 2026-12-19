@@ -213,6 +213,27 @@ def test_research_preview_time_limits_under_visibility_timeout() -> None:
     assert soft <= hard < visibility_timeout
 
 
+def test_fal_video_tasks_stay_under_the_admission_claim_and_the_visibility_timeout() -> None:
+    """A claim older than the lease must belong to a dead worker (KRI-1818)."""
+    from app.services.fal_video_jobs import ADMISSION_LEASE
+
+    visibility_timeout = _extract_visibility_timeout(_read_source("app/worker.py"))
+    source = _read_source("app/tasks/fal_video_jobs.py")
+    limits = {
+        name: tuple(
+            _extract_limit_kwarg(_extract_celery_task_decorator(source, name), kwarg)
+            for kwarg in ("soft_time_limit", "time_limit")
+        )
+        for name in ("tasks.poll_fal_video_job", "tasks.admit_fal_video_job")
+    }
+
+    assert limits == {
+        "tasks.poll_fal_video_job": (150, 180),
+        "tasks.admit_fal_video_job": (240, 270),
+    }
+    assert 270 < ADMISSION_LEASE.total_seconds() < visibility_timeout
+
+
 def test_generation_review_tasks_stay_under_their_lease_and_the_visibility_timeout() -> None:
     """The intent review is a lease holder: its hard limit must end before the 180 s lease
     does, so a killed task is always recovered from the ledger rather than still running."""

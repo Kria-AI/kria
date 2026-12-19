@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import storage
 from app.models import PlanItemAsset
 from app.services.media_library_analysis import get_media_asset_analysis
+from app.services.media_library_capture import capture_of, parse_capture, stored_form
 from app.services.media_library_ingest import reference_library_source, resolve_library_source
 from app.services.pool_asset_preview import needs_preview
 
@@ -41,6 +42,8 @@ async def project_library_visual(
         )
     )
     if existing is not None:
+        if parse_capture(existing.capture) is None and (capture := await capture_of(db, asset)):
+            existing.capture = stored_form(capture)
         return existing
     count = await db.scalar(
         select(func.count())
@@ -66,6 +69,7 @@ async def project_library_visual(
     ready = facts is not None and not needs_preview(
         asset.kind, source.content_type, source.object_path
     )
+    capture = await capture_of(db, asset)
     row = PlanItemAsset(
         id=uuid.uuid4(),
         user_id=owner_id,
@@ -85,6 +89,7 @@ async def project_library_visual(
         aspect=facts.get("aspect") if facts else None,
         duration_s=asset.metadata_json.get("duration_s"),
         user_context="",
+        **({"capture": stored_form(capture)} if capture is not None else {}),
     )
     db.add(row)
     await db.flush()
@@ -141,6 +146,8 @@ async def adopt_uploaded_visual(db: AsyncSession, asset: PlanItemAsset) -> None:
         await track_library_duplicate(db, asset.user_id, asset.gcs_path)
         asset.gcs_path, asset.gcs_generation = source.object_path, source.object_generation
     asset.library_asset_id, asset.library_source_id = library.id, source.id
+    if (capture := parse_capture(asset.capture)) is not None:
+        await capture_of(db, library, sent=capture)
     await reference_library_source(
         db,
         owner_id=asset.user_id,

@@ -45,3 +45,17 @@ replaying those facts and a stub writer. With the story parts, the writer is off
 three windows over the stadium and the next evening's photo; the market and the city walk stay
 bare, and the hook over the market names the occasion. The recorded rows fail the same test
 (negative control).
+
+## Text for the parts before the match (KRI-1857, `STORY_PART_RESEARCH_ENABLED`, off by default)
+
+With KRI-1816 the market and the city walk stayed bare. Now each of them (at most two parts) is
+searched on its own, beside the match: for her words about it when she answered the story
+question, else its place and month ("Altstadt, Salzburgo, Áustria, December 2026"). A part's
+facts are written only over that part's windows.
+
+`part_searches` holds what those searches return in this replay. They are hand-written stand-ins,
+one claim per line from the public page each cites (salzburg.info, oberoesterreich.at,
+upperaustria.com, read 2026-12-18), not recorded provider answers: no live search was run for
+this fixture. The Linz answer also carries the match result, which the part's search must drop.
+Checks 25 to 35 replay them with the switch on; checks 8 to 14 run with it off, as before. The
+lines over the parts are the stub writer's, not a model's.

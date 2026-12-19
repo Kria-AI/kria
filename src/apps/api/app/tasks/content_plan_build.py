@@ -2320,7 +2320,9 @@ def _dispatch_item_render(
     if not creator_clip_order:
         # An explicit preserved-order revision fence wins; otherwise the resolved
         # `order` intents fix the sequence (the model's selected_media_ids order
-        # is not a statement of intent). A filming guide still wins below.
+        # is not a statement of intent here: where it may stand as an undated story's
+        # order, the montage planner reads it, `story_parts.planner_ids`). A filming
+        # guide still wins below.
         clip_paths, intent_order_placed = _creator_intent_clip_order(
             item, clip_paths, intent_strategy
         )

@@ -148,7 +148,7 @@
     {
       "id": "kri-384-library-ingest",
       "needs_native": false,
-      "api_tests": "tests/integration/test_media_library_ingest.py tests/integration/test_media_library_analysis.py tests/integration/test_media_library_reuse.py tests/integration/test_media_library_original_upgrade.py tests/pipeline/test_library_transcription_cost.py tests/routes/test_media_assets.py tests/routes/test_media_library_attachments.py tests/services/test_media_library_source_verification.py tests/integration/test_media_library_backfill.py",
+      "api_tests": "tests/integration/test_media_library_ingest.py tests/integration/test_media_library_analysis.py tests/integration/test_media_library_reuse.py tests/integration/test_media_library_original_upgrade.py tests/pipeline/test_library_transcription_cost.py tests/routes/test_media_assets.py tests/routes/test_media_library_attachments.py tests/services/test_media_library_source_verification.py tests/integration/test_media_library_backfill.py tests/integration/test_media_library_capture.py",
       "paths": [
         "src/apps/api/app/pipeline/clip_cache.py",
         "src/apps/api/app/pipeline/transcribe.py",
@@ -158,9 +158,12 @@
         "src/apps/api/app/services/media_library_ingest.py",
         "src/apps/api/app/services/media_library_analysis.py",
         "src/apps/api/app/services/media_library_projections.py",
+        "src/apps/api/app/services/media_library_capture.py",
         "src/apps/api/app/services/temporary_uploads.py",
         "src/apps/api/app/tasks/media_library.py",
         "src/apps/api/app/migrations/versions/0119_media_library_ingest.py",
+        "src/apps/api/app/migrations/versions/0144_media_asset_capture.py",
+        "src/apps/api/tests/integration/test_media_library_capture.py",
         "src/apps/api/tests/integration/test_media_library_ingest.py",
         "src/apps/api/tests/integration/test_media_library_analysis.py",
         "src/apps/api/tests/integration/test_media_library_reuse.py",
@@ -4465,6 +4468,24 @@
       ]
     },
     {
+      "id": "kri-1818-fal-video-jobs",
+      "needs_native": false,
+      "api_tests": "tests/services/test_fal_video_jobs_postgres.py tests/services/test_fal_transport.py tests/services/test_ai_cost_control.py tests/services/test_generated_scenes.py tests/routes/test_me_account.py tests/tasks/test_task_time_limits.py tests/test_encoder_policy.py tests/test_content_plan_schema.py",
+      "paths": [
+        "src/apps/api/app/services/fal_video_jobs.py",
+        "src/apps/api/app/services/fal_transport.py",
+        "src/apps/api/app/services/fal_fake.py",
+        "src/apps/api/app/pipeline/generated_clip.py",
+        "src/apps/api/app/tasks/fal_video_jobs.py",
+        "src/apps/api/app/routes/admin_generated_media.py",
+        "src/apps/api/app/cli/verify_cutaways.py",
+        "src/apps/api/app/migrations/versions/0145_generated_video_operations.py",
+        "src/apps/api/tests/fixtures/fake_fal.py",
+        "src/apps/api/tests/services/test_fal_video_jobs_postgres.py",
+        "src/apps/api/tests/services/test_fal_transport.py"
+      ]
+    },
+    {
       "id": "kri-1706-generated-scene-placement",
       "needs_native": false,
       "api_tests": "tests/services/test_generated_scenes.py tests/e2e_suggestions/test_scene_place_fullscreen.py tests/e2e_suggestions/test_r9_place_generated_image.py tests/tasks/test_task_time_limits.py tests/test_worker_prewarm_gate.py",
@@ -4834,16 +4855,22 @@
     {
       "id": "kri-1816-story-parts-order",
       "needs_native": false,
-      "api_tests": "tests/kria/test_fenerbahce_lask_trip_replay.py tests/kria/test_leverkusen_m1_simpler_keeps_filming_order.py tests/kria/test_story_answer_not_a_request_postgres.py",
+      "api_tests": "tests/kria/test_fenerbahce_lask_trip_replay.py tests/kria/test_clip_order_shown_pin_postgres.py tests/kria/test_fenerbahce_lask_undated_replay.py tests/kria/test_leverkusen_m1_simpler_keeps_filming_order.py tests/kria/test_story_answer_not_a_request_postgres.py tests/services/test_event_window.py",
       "paths": [
         "scripts/kria/score_fenerbahce_lask_trip.py",
+        "scripts/kria/score_fenerbahce_lask_undated.py",
         "src/apps/api/app/kria/research_preview.py",
         "src/apps/api/app/services/researched_text.py",
         "src/apps/api/app/kria/story_context_ask.py",
         "src/apps/api/app/services/story_parts.py",
         "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-trip/",
+        "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-undated/",
         "src/apps/api/tests/kria/test_fenerbahce_lask_trip_replay.py",
-        "src/apps/api/tests/kria/test_story_answer_not_a_request_postgres.py"
+        "src/apps/api/tests/kria/test_fenerbahce_lask_undated_replay.py",
+        "src/apps/api/tests/kria/test_clip_order_shown_pin_postgres.py",
+        "src/apps/api/tests/kria/test_story_answer_not_a_request_postgres.py",
+        "src/apps/api/app/services/event_window.py",
+        "src/apps/api/tests/services/test_event_window.py"
       ]
     }
   ]
