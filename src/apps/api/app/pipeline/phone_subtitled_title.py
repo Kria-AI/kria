@@ -11,8 +11,8 @@ like any other text row, so the server, the phone render and the editor
 preview all read the same row.
 
 Look and fit: the same as the narrated (voiceover) title
-(`narrated_title.narrated_title_placement`, explicit fields): Playfair Display
-at 120 px centred on y 0.15, a long title shrunk into the top band.
+(`narrated_title.narrated_title_placement`, explicit fields): Inter at 120 px
+centred on y 0.15, shadow off, a long title shrunk into the top band.
 
 Timing: from 0 for the creator's ``opening_title_duration_s`` ("in the first
 2 seconds" -> 2.0), else like the narrated intro, until a second after the

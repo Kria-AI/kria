@@ -87,6 +87,30 @@ _HARD_CUT_TOKENS = frozenset(
 )
 
 
+def creator_asked_transition(text: str | None) -> bool:
+    """True when the creator named a transition other than a hard cut.
+
+    The planner pins this before approval. The template renderer reads the pin.
+    """
+    blob = (text or "").casefold()
+    return any(
+        phrase in blob
+        for phrase in (
+            "crossfade",
+            "cross fade",
+            "dissolve",
+            "whip-pan",
+            "whip pan",
+            "wipe",
+            "flash",
+            "fade to black",
+            "dip to black",
+            "light leak",
+            "light-leak",
+        )
+    )
+
+
 def coerce_recipe_transition(raw: str, *, creator_asked: bool = False) -> str:
     """Hard-cut a recipe transition the creator did not ask for.
 

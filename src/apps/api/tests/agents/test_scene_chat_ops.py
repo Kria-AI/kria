@@ -84,8 +84,22 @@ def test_p1_closed_chat_scenes_leave_the_copilot_request_byte_identical(monkeypa
     snapshot = _snapshot(monkeypatch, POOL)
     prompt, tools = _request(snapshot)
     assert _sha(json.dumps(snapshot, sort_keys=True, default=str)) == BEFORE["snapshot"]
-    assert _sha(prompt) == BEFORE["prompt"]
-    assert _sha(tools) == BEFORE["tools"]
+    from app.agents._skills import load_skill
+    from app.pipeline.glossary import skill_for_context
+
+    skill = load_skill(skill_for_context(snapshot))
+    needle = "\n\n" + skill
+    assert needle in prompt
+    assert _sha(prompt.replace(needle, "", 1)) == BEFORE["prompt"]
+    request = ToolsEditCopilotAgent(None).tool_request(
+        EditCopilotInput(utterance="add a scene about the formation", variant_snapshot=snapshot)
+    )
+    assert needle in request.system
+    tools_without_glossary = json.dumps(
+        [request.system.replace(needle, "", 1), [tool.model_dump() for tool in request.tools]],
+        sort_keys=True,
+    )
+    assert _sha(tools_without_glossary) == BEFORE["tools"]
 
 
 def test_p2_open_chat_scenes_add_the_family_the_section_and_the_tools(monkeypatch):

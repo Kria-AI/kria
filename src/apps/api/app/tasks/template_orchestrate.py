@@ -3803,6 +3803,35 @@ def _build_single_pass_spec(
     )
 
 
+def _job_transition_creator_asked(job_id: str | None) -> bool:
+    """Read the transition ask the planner pinned on the job's strategy."""
+    if not job_id:
+        return False
+    raw_id = str(job_id).split("#", 1)[0]
+    try:
+        job_uuid = uuid.UUID(raw_id)
+    except (ValueError, TypeError, AttributeError):
+        return False
+    try:
+        with _sync_session() as db:
+            job = db.get(Job, job_uuid)
+            candidates = (job.all_candidates or {}) if job is not None else {}
+    except Exception:
+        log.warning("transition_ask_lookup_failed", job_id=raw_id)
+        return False
+    strategy = candidates.get("creator_strategy")
+    return isinstance(strategy, dict) and bool(strategy.get("transition_creator_asked"))
+
+
+def _stamp_transition_ask(steps: list, job_id: str | None) -> None:
+    if not _job_transition_creator_asked(job_id):
+        return
+    for step in steps:
+        slot = getattr(step, "slot", None)
+        if isinstance(slot, dict):
+            slot["transition_creator_asked"] = True
+
+
 def _assemble_clips(
     steps: list,
     clip_id_to_local: dict[str, str],
@@ -3866,6 +3895,8 @@ def _assemble_clips(
     subject = user_subject
     if subject:
         log.info("subject_resolved", subject=subject, source="user")
+
+    _stamp_transition_ask(steps, job_id)
 
     # Build lookup of interstitials by after_slot position
     interstitial_map: dict[int, dict] = {}

@@ -1601,6 +1601,34 @@ def adapt_creator_action(
     )
 
 
+def _pin_glossary_asks(
+    strategy: dict[str, Any],
+    creator_text: str | None,
+    thread_events: Sequence[Any],
+) -> dict[str, Any]:
+    """Pin the creator's burst and transition asks onto the strategy before approval."""
+    from app.pipeline.transitions import creator_asked_transition
+
+    parts = [creator_text or ""]
+    for event in thread_events:
+        role = getattr(event, "role", None)
+        payload = getattr(event, "payload", None)
+        if role is None and isinstance(event, tuple) and len(event) == 2:
+            role, payload = event
+        if role != "user" or not isinstance(payload, dict):
+            continue
+        text = payload.get("text") or payload.get("message") or payload.get("content")
+        if isinstance(text, str):
+            parts.append(text)
+    blob = " ".join(parts).casefold()
+    pinned = dict(strategy)
+    if "build in bursts" in blob or "fast bursts" in blob:
+        pinned["pacing_curve"] = "clustered_burst"
+    if creator_asked_transition(blob):
+        pinned["transition_creator_asked"] = True
+    return pinned
+
+
 def _full_creator_request(rows: list[CreationThreadEvent], *, current_message: str) -> str | None:
     """Return complete chronological user instruction text or fail closed.
 
@@ -8744,6 +8772,9 @@ async def _gate_unresolved_choices(
         strategy = {**strategy, "skipped_title_asks": list(skipped_title_asks)}
     elif "skipped_title_asks" in strategy:
         strategy = {key: value for key, value in strategy.items() if key != "skipped_title_asks"}
+    pinned = _pin_glossary_asks(strategy, creator_text, thread_events)
+    if pinned != strategy:
+        strategy = pinned
     if approved_copy or strategy != arguments.get("strategy"):
         strategy = {**strategy, **approved_copy}
         apply_intent = apply_intent.model_copy(

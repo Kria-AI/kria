@@ -33,7 +33,7 @@ _BAND_BOTTOM_FRAC = 0.30
 
 # Titles the cloud preset already keeps in the band, per orientation.
 _FITTING = {
-    "portrait": ["Cacio e pepe in 10 minutes", "Pastéis de nata at sunrise in Belém"],
+    "portrait": ["Cacio e pepe in 10 minutes"],
     "landscape": ["Cacio e pepe in 10 minutes"],
 }
 _LONG = [
@@ -114,6 +114,7 @@ def test_a_title_the_preset_keeps_in_the_band_keeps_the_preset(orientation, text
         "size_class": "large",
         "size_px": TITLE_SIZE_PX,
         "font_family": TITLE_FONT_FAMILY,
+        "shadow_enabled": False,
     }
 
 

@@ -274,6 +274,11 @@ def test_default_text_is_kria_clean_inter_without_shadow(tmp_path):
     default_bytes = Path(default_png[0]["png_path"]).read_bytes()
     assert default_bytes == Path(inter_png[0]["png_path"]).read_bytes()
     assert default_bytes != Path(playfair_png[0]["png_path"]).read_bytes()
+    from app.pipeline.text_overlay_skia import _text_shadow_style, resolved_typeface_for_overlay
+
+    resolved = resolved_typeface_for_overlay(overlay)
+    assert resolved["name"] == "Inter"
+    assert _text_shadow_style(overlay) == "none"
 
 
 def test_creator_font_and_tiktok_look_keep_their_shadow():
@@ -336,6 +341,39 @@ def test_song_montage_uses_steady_phrase_band():
     # Beats at 0.5s inside the 1.0–1.4s band must move boundaries off the flat 1.2s nominal.
     assert receipt["user_song"]["beat_aligned_cuts"] > 1
     assert any(abs(row["final_s"] - 1.2) > _FRAME for row in receipt["pacing"]["cuts"])
+
+
+def test_a_short_song_drops_trailing_clips_without_crashing():
+    clips = [_clip(i) for i in range(8)]
+    beats = [round(0.25 + i * 0.5, 3) for i in range(20)]
+    plan = plan_unified_montage(
+        clips,
+        BriefView(),
+        song_beats=beats,
+        song_duration_s=4.0,
+        song_plan_item_id="item-1",
+        song_generation=1,
+    )
+    receipt = plan.record()
+    assert receipt["user_song"]["dropped_clip_ids"]
+    assert len(plan.snapshot.fast_cuts) < 8
+    assert receipt["pacing"]["pacing_curve"] == "steady_phrase"
+
+
+def test_a_clip_shorter_than_the_curve_band_still_plans():
+    clips = [_clip(i) for i in range(8)]
+    clips[4] = UnifiedClip(
+        media_id=clips[4].media_id,
+        proxy_path=clips[4].proxy_path,
+        generation=clips[4].generation,
+        duration_s=0.29833333333333334,
+        width=clips[4].width,
+        height=clips[4].height,
+    )
+    plan = plan_unified_montage(clips, BriefView())
+    short = next(cut for cut in plan.snapshot.fast_cuts if cut.media_id == clips[4].media_id)
+    assert short.source_start_s == 0.0
+    assert 0.297 <= short.source_end_s <= 0.29834
 
 
 def test_explicit_burst_ask_uses_clustered_burst():

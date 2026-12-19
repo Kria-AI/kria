@@ -2939,6 +2939,8 @@ def plan_unified_montage(
             growth_ceiling.pop(last)
             pinned.pop(last)
             labels.pop(gone.media_id, None)
+            if curve_nominals is not None:
+                curve_nominals.pop(last)
             song_dropped.append(gone.media_id)
         if total < floor_frames:
             total = _grow(wanted, capacity, floor_frames)

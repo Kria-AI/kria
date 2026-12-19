@@ -413,6 +413,13 @@ def cloud_overlay_shadow_enabled(overlay: dict | None, *, font_family: str | Non
     """
     if isinstance(overlay, dict) and "shadow_enabled" in overlay:
         return bool(overlay.get("shadow_enabled"))
+    # Designed rows name the shadow paint without the toggle. Skia already
+    # draws those; Pillow has to draw the same shadow or blur is a no-op.
+    if isinstance(overlay, dict) and any(
+        overlay.get(key) is not None
+        for key in ("shadow_color", "shadow_opacity", "shadow_blur", "shadow_offset_y")
+    ):
+        return True
     family = font_family
     if family is None and isinstance(overlay, dict):
         family = overlay.get("font_family")

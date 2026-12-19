@@ -7,6 +7,7 @@ the file cannot load. Section analysis is not on the montage strategy, so
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -71,6 +72,11 @@ def _num(params: dict, key: str, default: float) -> float:
 def _fit(
     target: float, lo: float, hi: float, duration: float, *, still: bool, still_cap: float
 ) -> CutNominal:
+    # The snapshot stores clip length in whole milliseconds. A 0.298333s clip
+    # is 0.298s there, and a curve target that keeps the extra fraction fails
+    # the capacity check by that remainder.
+    if duration > 0 and not still:
+        duration = math.floor(duration * 1000) / 1000
     cap = duration if duration > 0 else hi
     note = None
     if still:
@@ -177,6 +183,7 @@ def steady_nominals(clips: Sequence[Any]) -> list[CutNominal]:
         duration = float(getattr(clip, "duration_s", 0.0) or 0.0)
         still = getattr(clip, "kind", "video") == "image"
         if 0 < duration < MIN_VIDEO_CUT_S and not still:
+            duration = math.floor(duration * 1000) / 1000
             out.append(CutNominal("phrase", duration, duration, duration, "clip"))
             continue
         fitted = _fit(target, lo, hi, duration, still=still, still_cap=3.0)
@@ -205,15 +212,10 @@ def nominals_for(curve_id: str, clips: Sequence[Any]) -> list[CutNominal]:
 
 
 def explicit_burst_ask(strategy: dict | None) -> bool:
+    """The planner pins ``pacing_curve`` before approval. The worker reads that pin."""
     if not strategy:
         return False
-    if strategy.get("pacing_curve") == "clustered_burst":
-        return True
-    blob = " ".join(
-        str(strategy.get(key) or "")
-        for key in ("rationale", "summary", "creator_request", "pacing_note")
-    ).lower()
-    return "build in bursts" in blob or "fast bursts" in blob
+    return strategy.get("pacing_curve") == "clustered_burst"
 
 
 def select_pacing_curve(
@@ -271,12 +273,16 @@ def disclosure_pair(
     from app.services.length_policy import effective_pace, story_direction  # noqa: PLC0415
 
     data = strategy or {}
+    clip_count = data.get("clip_count")
     skipped = (
         not settings.glossary_pacing_curves_enabled
         or effective_pace(data) is not None
         or bool(data.get("target_duration_requested") or data.get("target_duration_s"))
         or story_direction(data) is not None
         or bool(data.get("montage_cadence") or data.get("mixed_media_timing"))
+        or bool(data.get("shot_labels"))
+        or bool(data.get("hold_requirements") or data.get("holds"))
+        or (isinstance(clip_count, int) and clip_count < 6 and not data.get("pacing_curve"))
     )
     if skipped:
         return FAST_DISCLOSURE, FAST_DIRECTION
