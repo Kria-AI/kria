@@ -174,6 +174,15 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
             return
         }
+        // `KRIA_CHAT_DECIDE_DELAY` (KRI-1862): the create card's approve/deny POST answers late, so a test can tap while
+        // the decision is in flight.
+        if request.httpMethod == "POST", request.url?.pathComponents.dropLast(2).last == "approvals",
+           let delay = ProcessInfo.processInfo.environment["KRIA_CHAT_DECIDE_DELAY"].flatMap(Double.init), delay > 0 {
+            let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
+            delayedResponse = work
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
+            return
+        }
         if PerfFixture.isFullProjectionRead(request) {
             Perf.mark("fixture.full.arrived")
             PerfCounters.shared.setOnce("fixture fullDelayMS", Int(PerfFixture.delay(for: request) * 1000))
@@ -498,6 +507,8 @@ final class CreationChatFixture: @unchecked Sendable {
     Checking which moment of the clip the title should land on.
     """
     private let approvalID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    /// KRI-1862 (`KRIA_CHAT_CLIP_ORDER=reissue`): the create card "Use this order" brings back after a deny.
+    private static let reissuedApprovalID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
     /// `KRIA_CHAT_STEER_NOW` (Steer now): a message sent while Kria works on a turn waits behind it, like the server's
     /// one queue slot (`runtime.submit_turn`), and `POST …/turns/{id}/cancel {"steer": true}` hands over to it. Modes:
     /// `planning` (the first turn stays planning), `card` (its card is up), `rendering` (its approved video is being made),
@@ -1522,6 +1533,16 @@ final class CreationChatFixture: @unchecked Sendable {
                     events.append(["id": UUID().uuidString, "sequence": events.count, "revision": revision, "role": "assistant", "event_type": "clip_order_card",
                                    "content": NSNull(), "payload": ["clip_order_card": card, "turn_id": turnID], "created_at": "2026-09-10T10:00:00Z"])
                 }
+                // `reissue` (KRI-1862): "Use this order" after "I don’t want this plan" brings the same create card back as a new
+                // pending approval, announced after the card event (`runtime._reissue_closed_approval`).
+                let lastDecision = events.last { ($0["event_type"] as? String ?? "").hasPrefix("approval_") }
+                if clipOrderMode == "reissue", clipOrderConfirmed, lastDecision?["event_type"] as? String == "approval_denied",
+                   let closed = lastDecision?["payload"] as? [String: Any] {
+                    append("approval_requested", role: "system", payload: [
+                        "approval_id": Self.reissuedApprovalID, "turn_id": closed["turn_id"] ?? turnID,
+                        "draft_id": closed["draft_id"] ?? id, "draft_revision": closed["draft_revision"] ?? 1,
+                        "reissued_from_approval_id": closed["approval_id"] ?? approvalID])
+                }
                 if ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_ORDER_ECHO"] == "1" {
                     append("status_update", text: "Got it. order[turn=\(clipOrderTurns) confirm=\(ops["confirm"] as? Bool ?? false) retry=\(turnID == clipOrderLostKey) ids=\(asked.joined(separator: "+"))]")
                 }
@@ -2122,6 +2143,17 @@ final class CreationChatFixture: @unchecked Sendable {
                     planStages[id] = 0; planTicks[id] = 0
                     planTurnIDs[id] = approved?["turn_id"] as? String ?? id
                 }
+            } else if parts.last == "deny", ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_ORDER"] == "reissue" {
+                // KRI-1862: "I don’t want this plan" closes the card; the real POST writes `approval_denied` and nothing else.
+                let requested = events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any]
+                let denied = requested?["approval_id"] as? String ?? approvalID
+                let turn = requested?["turn_id"] as? String ?? id
+                append("approval_denied", role: "system", payload: [
+                    "approval_id": denied, "turn_id": turn, "draft_id": requested?["draft_id"] ?? id,
+                    "draft_revision": requested?["draft_revision"] ?? 1, "render_dispatched": false])
+                thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
+                return response(["approval_id": denied, "turn_id": turn, "status": "denied", "thread_revision": revision,
+                                 "render_dispatched": false])
             } else {
                 let approvalPayload = events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any]
                 let turnID = approvalPayload?["turn_id"] as? String ?? id

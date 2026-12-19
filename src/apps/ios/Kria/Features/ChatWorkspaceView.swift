@@ -1080,7 +1080,7 @@ private struct CreationWorkspaceView: View {
     private func currentClipOrderStrip(_ card: ClipOrderCard) -> ClipOrderStripInput {
         let interactive = transcriptIsFresh && capabilities?.clipOrderCards != false && card.editable
         return ClipOrderStripInput(card: card, previous: clipOrderThread.previous, coordinator: clipOrder, interactive: interactive,
-                                   media: clipOrderMedia(ids: card.orderedMediaIDs), pool: clipPool) { order, moved in
+                                   media: clipOrderMedia(ids: card.orderedMediaIDs), pool: clipPool, busy: isActing) { order, moved in
             confirmClipOrder(order: order, moved: moved, card: card)
         }
     }
@@ -1151,6 +1151,7 @@ private struct CreationWorkspaceView: View {
     /// One `clip_order_ops` turn with the whole order. It is not a chat send: no bubble, no thinking row, no draft
     /// receipt, and it never waits behind a running turn (the server fences a turn that planned on an older order).
     private func confirmClipOrder(order: [String], moved: Set<String>, card: ClipOrderCard) {
+        guard !isActing else { return }  // KRI-1862: a decision on the create card is in flight.
         let api = model.api, threadID = project.id
         clipOrder.confirm(order: order, moved: moved, card: card, transport: .init(
             revision: { threadRevision },
@@ -3075,6 +3076,7 @@ private struct CreationWorkspaceView: View {
                     awaitsResearchChoice: awaitsResearchChoice,
                     replyLanguage: ClipAnswerLanguage(threadState: threadState),
                     isBusy: isActing || pendingUploadCount > 0,
+                    holdsChangeDirection: clipOrder.status == .sending,
                     waitsForFootage: capabilities?.heldSendEnabled == true && pendingUploadCount > 0,
                     responseStartedAt: activeProposalEvent.flatMap { responsePresentation.startTime(for: $0.id) },
                     decide: decide,
@@ -4608,6 +4610,11 @@ private struct CreationWorkspaceView: View {
         // tells the creator why, so "Create this video" never appears dead.
         guard !isActing else {
             logCreationAction("decide", "returned:double-tap-fence", "decision:\(decision);")
+            return
+        }
+        // KRI-1862: "Use this order" may bring this card back; a deny sent while it is on its way would race it.
+        if decision == "deny", clipOrder.status == .sending {
+            logCreationAction("decide", "returned:order-sending", "decision:\(decision);")
             return
         }
         guard let approval else {
