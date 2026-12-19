@@ -265,14 +265,15 @@ import XCTest
     /// FM1: offline the POST never arrives; when the connection is back the frozen request goes once, same id and body.
     func testUnconfirmedMessageIsResentOnceWhenTheConnectionComesBack() async throws {
         let net = FakeConnectivity(online: false)
-        let (dispatcher, drafts, _, api) = Self.make(net: net, stored: [Self.chat: Self.unconfirmed(id: "offline-1")])
+        let stored = Self.unconfirmed(id: "offline-1")
+        let (dispatcher, drafts, _, api) = Self.make(net: net, stored: [Self.chat: stored])
         await dispatcher.settle()
         XCTAssertEqual(api.posts.count, 0, "nothing is posted while the phone is offline")
 
         net.goOnline()
         await dispatcher.settle()
         XCTAssertEqual(api.posts.map(\.clientEventID), ["offline-1"])
-        XCTAssertEqual(api.bodies.first, Self.frozenBody(id: "offline-1"), "the frozen request is sent as it was")
+        XCTAssertEqual(api.bodies.first, stored.requestBody, "the frozen request is sent byte for byte")
         XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .accepted)
         XCTAssertEqual(drafts.submission(for: Self.chat)?.turnID, "turn-1")
 
@@ -524,7 +525,7 @@ import XCTest
     func goOnline() { online = true; changes.send(true) }
 
     var connectivity: ChatSendConnectivity {
-        ChatSendConnectivity(isOnline: { [unowned self] in online }, onlineChanges: changes.eraseToAnyPublisher(),
+        ChatSendConnectivity(isOnline: { self.online }, onlineChanges: changes.eraseToAnyPublisher(),
                              foreground: foreground.eraseToAnyPublisher())
     }
 }
@@ -537,9 +538,9 @@ import XCTest
     var advancePerWait: TimeInterval?
 
     var clock: ChatSendClock {
-        ChatSendClock(now: { [unowned self] in now }, wait: { [unowned self] seconds in
-            waits.append(seconds)
-            now += advancePerWait ?? seconds
+        ChatSendClock(now: { self.now }, wait: { seconds in
+            self.waits.append(seconds)
+            self.now += self.advancePerWait ?? seconds
         })
     }
 }
@@ -593,7 +594,7 @@ final class FakeTurnAPI: KriaAPIClient, @unchecked Sendable {
     func submitTurn(threadID: UUID, request: SubmitTurnRequest) async throws -> TurnAccepted {
         posts.append(Post(clientEventID: request.clientEventID, expectedThreadRevision: request.expectedThreadRevision,
                           outcomeContext: request.outcomeContext))
-        bodies.append(request.frozenBody ?? (try JSONEncoder().encode(request)))
+        bodies.append(try request.frozenBody ?? JSONEncoder().encode(request))
         if suspendPosts { await withCheckedContinuation { suspended.append($0) } }
         if !errors.isEmpty { throw errors.removeFirst() }
         if let conflictsBelow, request.expectedThreadRevision < conflictsBelow { throw APIError.conflict }
