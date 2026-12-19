@@ -24,6 +24,32 @@ extension CreationFormat {
     }
 }
 
+/// Compact format control under the chat title. The visible capsule stays ~26pt; the hit area is 44×44.
+struct FormatHeaderPill: View {
+    let format: CreationFormat
+    let change: () -> Void
+
+    var body: some View {
+        Button(action: change) {
+            HStack(spacing: 4) {
+                Text(format.title).kriaType(.label).foregroundStyle(KriaColor.ink)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(KriaColor.ink)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(KriaColor.fill, in: Capsule())
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KriaControlPressStyle())
+        .accessibilityLabel(String(localized: "Change video type"))
+        .accessibilityValue(format.title)
+        .accessibilityIdentifier("change-video-type")
+    }
+}
+
 /// The video type the chat is working on, first in the transcript so the timeline reads in order (Paper S3.02).
 struct VideoTypeRow: View {
     let format: CreationFormat

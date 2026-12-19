@@ -1660,13 +1660,9 @@ private struct CreationWorkspaceView: View {
         return (rows[..<start], rows[start...])
     }
 
-    private var showsVideoTypeRow: Bool { workspaceStage == .footage && selectedFormat != nil }
-
-    /// The video type leads the transcript while footage is being chosen, so the timeline reads in order.
+    /// The format lives in the header pill, so the transcript no longer leads with a video-type banner.
     @ViewBuilder private var conversationLeading: some View {
-        if showsVideoTypeRow, let selectedFormat {
-            VideoTypeRow(format: selectedFormat) { isChoosingFormat = true }
-        }
+        EmptyView()
     }
 
     /// `echoes` walks the whole timeline: read it once per redraw, not once per row.
@@ -1685,16 +1681,139 @@ private struct CreationWorkspaceView: View {
     }
 
     @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, echoes: Set<String>, entersWithMotion: Bool) -> some View {
-        if let index = row.mediaIndex {
-            if !isBeingRemoved(row.entry, index: index) {
-                mediaReceipt(row.entry, index: index)
-                    .padding(.top, row.joinsMediaAbove ? ChatConversationSpacing.mediaStrip - ChatConversationSpacing.row : 0)
+        if row.isFile {
+            if isAudioFileRow(row) {
+                audioFileRow(row)
+            } else if isFootageStripLead(row) {
+                mediaStrip(startingAt: row)
             }
         } else if case .message(let message) = row.entry.content {
             messageBlock(message, rowID: row.entry.id, thoughts: row.entry.thoughts, echoes: echoes, entersWithMotion: entersWithMotion)
         } else {
             timelineRow(row.entry, echoes: echoes)
-                .padding(.top, row.isFile && row.joinsMediaAbove ? ChatConversationSpacing.mediaStrip - ChatConversationSpacing.row : 0)
+        }
+    }
+
+    /// One unboxed strip for a consecutive run of uploaded footage, drawn on the run's first footage row.
+    @ViewBuilder private func mediaStrip(startingAt row: ChatTimelineRow) -> some View {
+        let items = mediaStripItems(startingAt: row)
+        if !items.isEmpty {
+            ChatMediaStrip(items: items, showsAdd: canAttachMedia, add: { openAttachments() })
+        }
+    }
+
+    private func isFootageStripLead(_ row: ChatTimelineRow) -> Bool {
+        let rows = timelineRows
+        guard let index = rows.firstIndex(where: { $0.id == row.id }) else { return true }
+        guard index > 0 else { return true }
+        let previous = rows[index - 1]
+        return !previous.isFile || isAudioFileRow(previous)
+    }
+
+    private func isAudioFileRow(_ row: ChatTimelineRow) -> Bool {
+        if let index = row.mediaIndex, case .media(let event) = row.entry.content {
+            let received = CreationAttachedMedia.parse(event.payload ?? [:])
+            guard received.indices.contains(index) else { return false }
+            let attachment = CreationAttachedMedia.parse(threadState).last { $0.id == received[index].id } ?? received[index]
+            return attachment.isSong || attachment.isVoiceover
+        }
+        if case .pendingUpload(let recordID) = row.entry.content {
+            let role = uploadRecords.first { $0.id == recordID }?.role
+            return role == .song || role == .voiceover
+        }
+        return false
+    }
+
+    @ViewBuilder private func audioFileRow(_ row: ChatTimelineRow) -> some View {
+        if let index = row.mediaIndex {
+            if !isBeingRemoved(row.entry, index: index) {
+                mediaReceipt(row.entry, index: index)
+            }
+        } else {
+            timelineRow(row.entry, echoes: [])
+        }
+    }
+
+    private func mediaStripItems(startingAt row: ChatTimelineRow) -> [ChatMediaStripItem] {
+        let rows = timelineRows
+        guard let start = rows.firstIndex(where: { $0.id == row.id }) else { return [] }
+        var end = start
+        while end + 1 < rows.count, rows[end + 1].isFile, !isAudioFileRow(rows[end + 1]) { end += 1 }
+        return rows[start...end].compactMap(mediaStripItem)
+    }
+
+    private func mediaStripItem(_ row: ChatTimelineRow) -> ChatMediaStripItem? {
+        if let index = row.mediaIndex {
+            guard !isBeingRemoved(row.entry, index: index), case .media(let event) = row.entry.content else { return nil }
+            let received = CreationAttachedMedia.parse(event.payload ?? [:])
+            guard received.indices.contains(index) else { return nil }
+            let attachment = CreationAttachedMedia.parse(threadState).last { $0.id == received[index].id } ?? received[index]
+            guard !attachment.isSong, !attachment.isVoiceover else { return nil }
+            let photo = attachment.kind == "image"
+            return ChatMediaStripItem(
+                id: attachment.id,
+                kind: photo ? .photo : .video,
+                durationS: attachment.durationS,
+                accessibilityID: "chat-media-\(attachment.id)",
+                thumbnail: AnyView(CreationAttachmentThumbnail(
+                    media: attachment,
+                    width: ChatMediaStripLayout.thumbWidth,
+                    height: ChatMediaStripLayout.thumbHeight
+                )),
+                remove: workspaceStage == .rendering ? nil : { removeMedia(attachment.id) }
+            )
+        }
+        switch row.entry.content {
+        case .photo(let assetID):
+            let asset = photoPool.first { $0.id == assetID }
+            let recordID = row.entry.id.hasPrefix("upload-") ? UUID(uuidString: String(row.entry.id.dropFirst("upload-".count))) : nil
+            return ChatMediaStripItem(
+                id: assetID,
+                kind: asset?.kind == "video" ? .video : .photo,
+                durationS: asset?.durationS,
+                accessibilityID: "chat-photo-\(assetID)",
+                thumbnail: AnyView(photoStripThumbnail(asset: asset, recordID: recordID)),
+                remove: workspaceStage == .rendering ? nil : { removePhoto(assetID) }
+            )
+        case .pendingUpload(let recordID):
+            let record = uploadRecords.first { $0.id == recordID }
+            let filename = record?.filename ?? uploadInFlight[recordID]?.filename ?? ""
+            let photo = filename.lowercased().hasSuffix(".jpg") || filename.lowercased().hasSuffix(".jpeg")
+                || filename.lowercased().hasSuffix(".png") || filename.lowercased().hasSuffix(".heic")
+            return ChatMediaStripItem(
+                id: recordID.uuidString,
+                kind: photo ? .photo : .video,
+                durationS: record?.durationS,
+                accessibilityID: "chat-upload-\(recordID.uuidString)",
+                thumbnail: AnyView(CreationRecordThumbnail(
+                    recordID: recordID, version: previewVersion,
+                    width: ChatMediaStripLayout.thumbWidth, height: ChatMediaStripLayout.thumbHeight
+                ))
+            )
+        default:
+            return nil
+        }
+    }
+
+    @ViewBuilder private func photoStripThumbnail(asset: CreationVisual?, recordID: UUID?) -> some View {
+        if let asset, let url = asset.thumbnailURL, let key = asset.thumbnailCacheKey {
+            CachedPosterImage(url: url, key: key, variant: .thumb) { phase in
+                if let image = phase.image { image.resizable().scaledToFill() }
+                else if let recordID {
+                    CreationRecordThumbnail(
+                        recordID: recordID, version: previewVersion,
+                        width: ChatMediaStripLayout.thumbWidth, height: ChatMediaStripLayout.thumbHeight
+                    )
+                }
+                else { KriaThumbnailPlaceholder(systemImage: "photo") }
+            }
+        } else if let recordID {
+            CreationRecordThumbnail(
+                recordID: recordID, version: previewVersion,
+                width: ChatMediaStripLayout.thumbWidth, height: ChatMediaStripLayout.thumbHeight
+            )
+        } else {
+            KriaThumbnailPlaceholder(systemImage: "photo")
         }
     }
 
@@ -2880,6 +2999,8 @@ private struct CreationWorkspaceView: View {
                 project: currentProject,
                 // Local playback remains usable while cloud publication is pending.
                 showsEditorSwitch: hasAccessibleVideo && canOpenVideoEditor,
+                format: selectedFormat,
+                changeFormat: selectedFormat == nil ? nil : { isChoosingFormat = true },
                 openProjects: openProjects,
                 openEditor: openEditor,
                 openAccount: openAccount

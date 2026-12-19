@@ -264,13 +264,15 @@ final class DesignPickerUITests: XCTestCase {
         let app = launch(options: "rows")
         let first = app.buttons["choice-option-A1"]
         XCTAssertTrue(first.waitForExistence(timeout: 20))
-        XCTAssertFalse(element(app, "design-preview-strip").exists, "no previews, no strip")
-        XCTAssertFalse(app.buttons["choice-use-style"].exists)
-        XCTAssertTrue(app.buttons["answer-let-kria-decide"].exists, "rows keep their own controls")
+        XCTAssertTrue(element(app, "chat-style-carousel").waitForExistence(timeout: 5), "text looks without stills still use the visual carousel")
+        XCTAssertTrue(app.buttons["choice-use-style"].exists)
+        XCTAssertFalse(app.buttons["answer-let-kria-decide"].exists)
         attach(app, "ca4-rows")
         app.buttons["choice-option-A2"].tap()
-        XCTAssertTrue(element(app, "choice-card-answered").waitForExistence(timeout: 15), "a row still answers on tap")
-        XCTAssertNotEqual(element(app, "choice-card-answered").value as? String, "Preview drawn over your clip", "a row's receipt is the capsule")
+        XCTAssertTrue(app.buttons["choice-option-A2"].isSelected)
+        app.buttons["choice-use-style"].tap()
+        XCTAssertTrue(element(app, "choice-card-answered").waitForExistence(timeout: 15), "Use sends the selected look")
+        XCTAssertNotEqual(element(app, "choice-card-answered").value as? String, "Preview drawn over your clip", "a look without a still uses the capsule")
         app.terminate()
     }
 

@@ -44,6 +44,7 @@ struct BrandPreviewHost: View {
             case "reply": ChatTasteScreen(kind: .reply)
             case "answered": ChatTasteScreen(kind: .answered)
             case "composer": ChatTasteScreen(kind: .composer)
+            case "five-item": ChatFiveItemPreview()
             case "fade": TranscriptFadePreview()
             case "editor": NativeEditorView(project: PreviewFixtures.editorProject, initialDraft: PreviewFixtures.editorDraft, initialPlaybackURL: Bundle.main.url(forResource: "montage", withExtension: "mp4"), onBack: {})
             case let value where value.hasPrefix("generate-"): GenerateImagePreviewHost(state: value)
@@ -191,6 +192,98 @@ private struct TasteComposer: View {
     }
 }
 
+/// Screen 1 of the five-item chat upgrade, built from the real header, strip, bubbles and look carousel.
+private struct ChatFiveItemPreview: View {
+    @FocusState private var composerFocused: Bool
+    @State private var text = ""
+
+    private var project: ProjectSummary {
+        var named = PreviewFixtures.projects[1]
+        named.title = "Fenerbahce LASK Away Vlog"
+        return named
+    }
+
+    private var lookMessage: ChatTranscriptMessage {
+        var message = ChatTranscriptMessage(id: "look", role: .assistant, content: "Pick a text look")
+        message.choiceQuestion = lookQuestion
+        return message
+    }
+
+    private var lookQuestion: ChoiceQuestion {
+        ChoiceQuestion(
+            version: 1,
+            questionID: "preview-look",
+            options: [
+                .init(key: "A1", label: "Editorial serif", detail: nil, recommended: true),
+                .init(key: "A2", label: "Bold labels", detail: nil, recommended: false),
+                .init(key: "A3", label: "Centred display serif", detail: nil, recommended: false),
+                .init(key: "B1", label: "Word pop", detail: nil, recommended: false),
+            ],
+            allowFreeText: true,
+            kind: "text_design"
+        )
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            WorkspaceHeader(
+                project: project,
+                showsEditorSwitch: false,
+                format: .montage,
+                changeFormat: {},
+                openProjects: {},
+                openEditor: {},
+                openAccount: {}
+            )
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    ChatMediaStrip(items: previewItems, showsAdd: true, add: {})
+                    ChatMessageRow(message: ChatTranscriptMessage(
+                        id: "you",
+                        role: .user,
+                        content: "Last week I went to fenerbahce away against lask in champions league. Add details from the match and create a vlog. Fast switch between images I first landed in Salzburg and took some of these pictures before going to Linz for the game."
+                    ))
+                    ChatMessageRow(
+                        message: lookMessage,
+                        projectID: project.id,
+                        choiceAsk: AskCardState(phase: .open, isBusy: false, submit: { _, _ in })
+                    )
+                    KriaYouChose(text: "Centred display serif")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 16)
+            }
+            ChatComposer(
+                text: $text, isSending: false, canAttach: true,
+                placeholder: String(localized: "Message Kria"),
+                isFocused: $composerFocused, attach: {}, send: {}
+            )
+        }
+        .background(KriaColor.paper)
+        .accessibilityIdentifier("five-item-preview")
+    }
+
+    private var previewItems: [ChatMediaStripItem] {
+        let colors: [Color] = [
+            Color(red: 0x8A / 255, green: 0xA0 / 255, blue: 0xB8 / 255),
+            Color(red: 0xC4 / 255, green: 0x5C / 255, blue: 0x4A / 255),
+            Color(red: 0xD9 / 255, green: 0xC2 / 255, blue: 0x7A / 255),
+            Color(red: 0x6E / 255, green: 0x8B / 255, blue: 0x74 / 255),
+            Color(red: 0x4F / 255, green: 0x62 / 255, blue: 0x78 / 255),
+            Color(red: 0xB7 / 255, green: 0xC4 / 255, blue: 0xB0 / 255),
+        ]
+        return (0..<19).map { index in
+            ChatMediaStripItem(
+                id: "preview-\(index)",
+                kind: index < 4 ? .video : .photo,
+                durationS: index < 4 ? Double(8 + index * 3) : nil,
+                accessibilityID: "chat-media-preview-\(index)",
+                thumbnail: AnyView(colors[index % colors.count])
+            )
+        }
+    }
+}
+
 /// A long transcript under the real composer, held away from the end so the bottom fade is live.
 private struct TranscriptFadePreview: View {
     private let lines = [
@@ -221,7 +314,7 @@ private struct TranscriptFadePreview: View {
                                 .foregroundStyle(KriaColor.ink)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 10)
-                                .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                                .background(KriaColor.selectionSoft, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         }
                     } else {
                         Text(verbatim: line)
