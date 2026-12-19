@@ -3354,35 +3354,49 @@ def _redo_offer_words() -> dict[str, str]:
     }
 
 
+def _is_redo_word(message: str) -> bool:
+    """The whole message is a word one of our offers asks for ("redo", "yeniden yap")."""
+    words = {loose_text(word) for word in _redo_offer_words().values()}
+    return loose_text(message).strip(" .!?") in words
+
+
 async def _accepts_redo_offer(db: AsyncSession, thread_id: uuid.UUID, message: str) -> bool:
-    """KRI-1392: the creator replied with the exact word the previous reply asked for.
+    """KRI-1392: the creator replied with the exact word one of our replies asked for.
 
     The one re-plan no model reads first. The copilot cannot rebuild, so its refusal and the
     unopenable-draft replies offer a fresh version; the word the offer quotes is our own, so
     matching it answers our question instead of guessing at free text. Any other wording is the
     brief extractor's or the copilot's to read, in any language.
+
+    KRI-1864: the offer stands after later replies (a chat edit, a question), since nothing after
+    it un-teaches the word. An undo after it does: "redo" may then mean the undone change, so the
+    model reads it.
     """
-    offers = _redo_offer_words()
-    if loose_text(message).strip(" .!?") not in {loose_text(word) for word in offers.values()}:
+    if not _is_redo_word(message):
         return False
+    from app.services.kria_editor_undo import is_undo_receipt  # noqa: PLC0415
+
+    offers = _redo_offer_words()
     rows = (
-        (
-            await db.execute(
-                select(CreationThreadEvent.content)
-                .where(
-                    CreationThreadEvent.thread_id == thread_id,
-                    CreationThreadEvent.role == "assistant",
-                    CreationThreadEvent.event_type == "assistant_response",
-                    CreationThreadEvent.content.is_not(None),
-                )
-                .order_by(CreationThreadEvent.sequence.desc())
-                .limit(1)
+        await db.execute(
+            select(CreationThreadEvent.event_type, CreationThreadEvent.content)
+            .where(
+                CreationThreadEvent.thread_id == thread_id,
+                CreationThreadEvent.role == "assistant",
+                CreationThreadEvent.event_type.in_(
+                    ("assistant_response", "draft_applied", "draft_undone")
+                ),
+                CreationThreadEvent.content.is_not(None),
             )
+            .order_by(CreationThreadEvent.sequence.desc())
         )
-        .scalars()
-        .all()
-    )
-    return bool(rows) and any(offer in str(rows[0]) for offer in offers)
+    ).all()
+    for event_type, content in rows:
+        if event_type == "draft_undone" or is_undo_receipt(str(content)):
+            return False
+        if any(offer in str(content) for offer in offers):
+            return True
+    return False
 
 
 _WEB_PROPOSED_REPLY = "I prepared this edit. The editor will check it and apply it."
@@ -10395,15 +10409,19 @@ async def _plan_live_turn(
             # A retry that cannot be distinguished from a remake must not mutate
             # the ledger or fall through to an editor/default rebuild decision.
             if semantic_request_scope == "clarify":
+                question = clarification or say(
+                    en="What would you like me to change?",
+                    tr="Neyi değiştirmemi istersin?",
+                )
+                if _is_redo_word(user_message):
+                    # KRI-1864: her redo word reached the model (no offer in this chat, or an
+                    # undo after it); its question names the reply that starts a fresh version.
+                    question += _redo_offer()
                 return PlannedKriaTurn(
                     plan=KriaTurnPlan(
                         mode="respond",
                         turn_value="question",
-                        response=clarification
-                        or say(
-                            en="What would you like me to change?",
-                            tr="Neyi değiştirmemi istersin?",
-                        ),
+                        response=question,
                     ),
                     manifest_hash=manifest.manifest_hash,
                     context_hash=manifest.context_hash,
