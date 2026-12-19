@@ -3653,6 +3653,12 @@ class Settings(BaseSettings):
     # behaviour, prompts, ops and receipts byte-identical. Apply: fly secret + restart api and
     # worker.
     kria_clip_order_ledger_enabled: bool = False
+    # KRI-1862: "Use this order" on the clip-order card, after the create card was denied or timed
+    # out, brings that same card back (same turn, draft and render; a fresh 30-minute expiry) when
+    # nothing has moved since: no video, no card pending, no turn running or queued, the draft
+    # still the head. false = the order turn writes exactly what it wrote before (no approval
+    # read, no lock, no card). Apply: fly secret + restart api.
+    kria_order_confirm_reissues_approval_enabled: bool = True
     # KRI-1593 story sequencer (needs the ledger flag): on a first draft, where the creator did
     # not say where a clip goes, a small separate model ranks those clips into the order that
     # tells the story; the server keeps every clip the creator placed where it is, writes the
