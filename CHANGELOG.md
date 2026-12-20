@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.22.0] - 2026-12-20
+
+### Changed
+- fix(kria): part searches bounded and only where a line can go, under her order too (KRI-1887, KRI-1859) (#2838) <!-- release-pr: 2838 -->
+
 ## [0.92.21.0] - 2026-12-20
 
 ### Changed
