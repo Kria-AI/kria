@@ -54,6 +54,15 @@ def _native(native_client, client_protocol):
         raise HTTPException(426, "Update Kria to continue")
 
 
+def _operation(db, operation_id, *, owner_id, item_id):
+    """Apps from before cutaways cannot read a take's capability or states, so these routes do not
+    have one. `routes.cutaways` does."""
+    operation = get_generated_operation(db, operation_id, owner_id=owner_id, item_id=item_id)
+    if operation.capability == "video":
+        raise ValueError("Generated asset not found")
+    return operation
+
+
 def _run(action):
     try:
         with sync_session() as db:
@@ -143,7 +152,7 @@ async def generated_media_status(
     return await run_in_threadpool(
         _run,
         lambda db: operation_response(
-            get_generated_operation(db, operation_id, owner_id=user.id, item_id=item_id)
+            _operation(db, operation_id, owner_id=user.id, item_id=item_id)
         ),
     )
 
@@ -157,12 +166,14 @@ async def retry_media_storage(
     client_protocol: KriaClientProtocol = None,
 ):
     _native(native_client, client_protocol)
-    return await run_in_threadpool(
-        _run,
-        lambda db: operation_response(
+
+    def retry(db):
+        _operation(db, operation_id, owner_id=user.id, item_id=item_id)
+        return operation_response(
             retry_generated_storage(db, operation_id, owner_id=user.id, item_id=item_id)
-        ),
-    )
+        )
+
+    return await run_in_threadpool(_run, retry)
 
 
 @router.post("/{item_id}/generated-media/{operation_id}/accept")
@@ -175,9 +186,11 @@ async def accept_media(
     client_protocol: KriaClientProtocol = None,
 ):
     _native(native_client, client_protocol)
-    return await run_in_threadpool(
-        _run,
-        lambda db: operation_response(
+
+    def accept(db):
+        _operation(db, operation_id, owner_id=user.id, item_id=item_id)
+        return operation_response(
             accept_generated_media(db, operation_id, owner_id=user.id, item_id=item_id, body=body)
-        ),
-    )
+        )
+
+    return await run_in_threadpool(_run, accept)

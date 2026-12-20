@@ -1292,7 +1292,11 @@ final class CreationChatFixture: @unchecked Sendable {
             }
             let turn = parts.count >= 4 ? parts[3] : id
             append("render_cancelled", role: "system", payload: ["turn_id": turn, "job_id": id])
-            thread["job"] = ["id": id, "status": "cancelled", "variants": []]
+            // The projection of a creator's Stop as production sent it (KRI-1843, job c01f0724): `cancel_render`
+            // stamps `cancelled_by_user`, and the server had no sentence for it, so it sent its generic line.
+            thread["job"] = ["id": id, "status": "cancelled", "failure_reason": "cancelled_by_user",
+                             "failure_message": "Something went wrong and this video didn't finish. Your plan and clips are still saved, so try again.",
+                             "variants": []]
             planStages[id] = nil; renders[id] = nil
             thread["events"] = events; thread["revision"] = revision; threads[id] = thread
             return response(["turn_id": turn, "thread_revision": revision, "status": "cancelled", "approval_ids": [String]()])

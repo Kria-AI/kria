@@ -64,6 +64,7 @@ from app.services.ai_cost_control import (
     reserve_paid_call,
 )
 from app.services.generated_media import (
+    get_generated_operation,
     operation_response,
     reconcile_generated_media,
     retry_generated_storage,
@@ -1705,9 +1706,8 @@ def test_an_operation_is_found_only_by_its_creator_under_its_own_post(world, wro
     op = world.submit()
     world.drain()
     op = _assert_ready(world, op)
-    path = "/plan-items/{}/generated-media/{}"
-    own = _over_http(world, "GET", path.format(world.item.id, op.id))
-    assert own.status_code == 200 and own.json()["preview_url"].startswith("https://signed.test/")
+    own = {"owner_id": world.user.id, "item_id": world.item.id}
+    assert get_generated_operation(world.db, op.id, **own).id == op.id
     world.db.execute(  # so that a retry or a cancel would change something
         text("UPDATE generated_media_operations SET state = 'provider_complete' WHERE id = :id"),
         {"id": op.id},
@@ -1725,10 +1725,10 @@ def test_an_operation_is_found_only_by_its_creator_under_its_own_post(world, wro
     world.user = caller
     asked, before = len(world.fake.requests), world.op(op.id).request_metadata
     try:
-        for method, tail in (("GET", ""), ("POST", "/retry-storage")):
-            answer = _over_http(world, method, path.format(item.id, op.id) + tail)
-            assert answer.status_code == 404, (method, tail)
-            assert "signed.test" not in answer.text and "http" not in answer.text
+        for read in (get_generated_operation, retry_generated_storage):
+            with pytest.raises(ValueError, match="not found"):
+                read(world.db, op.id, owner_id=caller.id, item_id=item.id)
+            world.db.rollback()
         for state in ("provider_complete", "queued"):
             world.op(op.id).state = state
             world.db.commit()

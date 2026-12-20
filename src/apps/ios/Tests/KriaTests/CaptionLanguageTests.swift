@@ -158,7 +158,10 @@ import KriaMediaEngine
     func testArabicHighlightedCaptionRunsRightToLeft() throws {
         let parity = try parity(), compiler = try compiler()
         let words = Array(parity.text("ar-0").split(separator: " ").prefix(4).map(String.init))
-        let karaoke = try captionProgram(compiler, cues: [words.joined(separator: " ")], meta: ["style": .string("word")])
+        // Mid-frame, clear of the Kria mark, so the four words stay one row (at the default height the mark narrows
+        // the box and they are two, as in the saved video; KRI-1844).
+        let karaoke = try captionProgram(compiler, cues: [words.joined(separator: " ")],
+                                         meta: ["style": .string("word"), "y_frac": .number(0.5)])
         let layer = try XCTUnwrap(karaoke.recipe.textLayers.first)
         XCTAssertNotNil(layer.karaoke)
         XCTAssertEqual(layer.runs.map(\.text), words, "runs keep reading order; the highlight follows it")

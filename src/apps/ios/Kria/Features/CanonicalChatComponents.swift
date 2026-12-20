@@ -1448,6 +1448,27 @@ struct FailedStage: View {
     }
 }
 
+/// The creator stopped the render herself (KRI-1843): her choice, so no failure title and none of the server's
+/// failure lines. Her approved edit is saved; she can ask for a change. No remake button: a remake does not yet keep
+/// her chat edits, and the card cannot warn what would be lost.
+struct StoppedStage: View {
+    let replyInChat: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            AssistantHeading(
+                title: String(localized: "You stopped this video"),
+                bodyText: String(localized: "Your edit and footage are saved. Tell me what to change.")
+            )
+            Button("Reply to Kria", action: replyInChat)
+                .buttonStyle(CanonicalPrimaryButtonStyle())
+                .accessibilityIdentifier("stopped-stage-reply")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("stopped-stage")
+    }
+}
+
 struct ThinkingRow: View {
     var body: some View {
         KriaShimmerText(String(localized: "Thinking"), font: KriaFont.body(12), color: KriaColor.zinc)

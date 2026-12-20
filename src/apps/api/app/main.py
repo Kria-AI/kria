@@ -44,6 +44,7 @@ from app.routes import (
     creation_threads,
     creator_agent,
     creator_workspace,
+    cutaways,
     dev_qa_storage,
     device_render,
     dictation,
@@ -452,6 +453,7 @@ app.include_router(intro_styles.router, prefix="/plan-items", tags=["plan-items"
 app.include_router(slide_post_ai_requests.router, prefix="/plan-items", tags=["plan-items"])
 app.include_router(editor_sources.router, prefix="/plan-items", tags=["plan-items"])
 app.include_router(generated_media.router, prefix="/plan-items", tags=["generated-media"])
+app.include_router(cutaways.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(overlay_generation.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(
     overlay_generation.thread_router, prefix="/creation-threads", tags=["generated-media"]
