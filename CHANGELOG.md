@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.10.0] - 2026-12-20
+
+### Changed
+- fix(intro): never pick a title split whose line wraps on screen (KRI-1848 PR D) (#2828) <!-- release-pr: 2828 -->
+
 ## [0.92.9.0] - 2026-12-20
 
 ### Fixed
