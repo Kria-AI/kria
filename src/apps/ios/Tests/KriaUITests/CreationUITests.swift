@@ -1806,6 +1806,38 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(pill.waitForNonExistence(timeout: 5), "at rest the Latest pill leaves")
     }
 
+    /// AX3 must keep +, mic, send, and Latest on screen without clipping the composer.
+    func testComposerAndLatestStayOnScreenAtAX3() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-chat", "-perf-reset",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ]
+        app.launchEnvironment = [
+            "KRIA_CHAT_CREATION_FLOW": "v2",
+            "KRIA_CHAT_SEED_THREADS": "3",
+            "KRIA_CHAT_LONG_HISTORY": "12",
+            "KRIA_VOICE_DICTATION": "1",
+        ]
+        app.launch()
+        let field = app.textFields["Message Kria"]
+        let composer = field.waitForExistence(timeout: 40) ? field : app.textViews["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        app.scrollViews.firstMatch.swipeDown()
+        let pill = app.buttons["chat-jump-to-latest"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 5))
+        let window = app.windows.firstMatch.frame
+        for id in ["chat-attach", "chat-dictate", "chat-send-message", "chat-jump-to-latest"] {
+            let control = app.buttons[id]
+            XCTAssertTrue(control.waitForExistence(timeout: 3), id)
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44, id)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44, id)
+            XCTAssertTrue(window.contains(control.frame), "\(id) stays on screen at AX3")
+        }
+        XCTAssertTrue(window.contains(composer.frame), "the composer stays on screen at AX3")
+        XCTAssertLessThanOrEqual(pill.frame.maxY, app.buttons["chat-send-message"].frame.minY - 4)
+    }
+
     func testTypedPromptAppearsBetweenMediaReceiptAndAssistantResponse() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat"]
