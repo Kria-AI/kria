@@ -46,7 +46,7 @@ from app.agents.music_matcher import _sanitize_text
 from app.auth import SYNTHETIC_USER_ID, CurrentUser, KriaClientProtocol, NativeClient
 from app.config import settings
 from app.database import get_db
-from app.db_locks import CONTENT_PLAN_LOCK
+from app.db_locks import CONTENT_PLAN_LOCK, lock_creator
 from app.kria.brief_binding import BriefBinding
 from app.kria.creator_cues import turkish_mixed_timing_review
 from app.kria.media_sources import (
@@ -1204,6 +1204,7 @@ async def delete_idea(
     - The item has an active (non-failed/non-done) job attached.
     - The item has clips attached (clips are not automatically cleaned up from GCS).
     """
+    await lock_creator(db, user.id)  # `app.db_locks`: before any post row (KRI-1865)
     # Preserve the existing fast 404/409 behavior before taking write locks.
     item = await _load_owned_item(item_id, user.id, db)
 
@@ -8190,6 +8191,7 @@ async def _editor_commit_item(
     on a different table than the variant job-JSON, but both rows are written in
     the SAME database transaction here, so the commit stays all-or-nothing.
     """
+    await lock_creator(db, user.id)  # `app.db_locks`: before any post row (KRI-1865)
     item, _, _ = await _load_owned_item_context(item_id, user.id, db, for_update=True)
     job_id = item.current_job_id or (item.current_job.id if item.current_job is not None else None)
     locked_job = (
@@ -10015,6 +10017,8 @@ async def _delete_verified_pool_upload(
 class PoolAssetOut(BaseModel):
     generation_prompt: str | None = None
     generated_scene: bool = False
+    # KRI-1822: this generated video is a clip. No scene route knows it.
+    cutaway: bool = False
     generation: str | None = None
     library_asset_id: uuid.UUID | None = None
     library_source_id: uuid.UUID | None = None
@@ -10201,6 +10205,7 @@ def _asset_out(asset: PlanItemAsset, *, deduped: bool = False) -> PoolAssetOut:
     return PoolAssetOut(
         generation_prompt=prompt if is_generated(analysis) and isinstance(prompt, str) else None,
         generated_scene=is_generated_scene(analysis),
+        cutaway=is_generated_scene(analysis) and analysis.get("cutaway") is True,
         generation=str(asset.gcs_generation) if asset.gcs_generation else None,
         library_asset_id=getattr(asset, "library_asset_id", None),
         library_source_id=getattr(asset, "library_source_id", None),

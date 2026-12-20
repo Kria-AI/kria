@@ -1,9 +1,7 @@
 """A deleted generated take queues its stored files for deletion (KRI-1866).
 
 Revision ID: 0147
-Revises: 0145
-
-Renumber and re-chain if another migration lands on main first (0146 is taken by an open PR).
+Revises: 0146
 
 Posts, personas and accounts delete `generated_media_operations` rows by cascade, and none of
 those routes touched storage, so a deleted post left its takes' files in the bucket. Like the fal
@@ -25,7 +23,7 @@ uploaded just before the row was deleted is already there when the folder is emp
 from alembic import op
 
 revision = "0147"
-down_revision = "0145"
+down_revision = "0146"
 branch_labels = None
 depends_on = None
 

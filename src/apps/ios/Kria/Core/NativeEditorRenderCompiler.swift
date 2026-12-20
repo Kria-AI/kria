@@ -1093,12 +1093,19 @@ enum CaptionGuides {
             let explicitHighlight = appearance["highlight_spoken_word"]?.boolValue
             let captionAlignment = AuthoredTextLayout.Alignment(rawValue: appearance["alignment"]?.stringValue ?? "center") ?? .center
             let captionX = appearance["position_x_frac"]?.numberValue ?? CaptionGuides.x(for: captionAlignment.rawValue)
+            // KRI-1844: in the talking frame the server compiles the saved captions
+            // (`phone_captions.caption_look_from_variant`), and every y there is the block's centre: the
+            // style's own y, the lane-wide y and the default spot (1 - 384/1920). Hanging a lane-only y from
+            // the block's bottom edge drew the preview about half a block above the saved video. A cloud
+            // burn (ASS MarginV) does hang the block from its bottom edge, so outside the talking frame the
+            // lane y and the default keep doing so.
+            let centredCaptionY = appearance["position_y_frac"] != nil || talkingCaptionFrame
             var defaultCaptionStyle = AuthoredTextLayout.Style(fontAssetID: fontID, size: meta["size_px"]?.numberValue ?? 78,
-                widthFraction: CaptionGuides.widthFraction(stored: appearance["max_width_frac"]?.numberValue, alignment: captionAlignment.rawValue), xFraction: captionX, yFraction: appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? (talkingCaptionFrame ? 0.82 : 1740.0 / 1920),
+                widthFraction: CaptionGuides.widthFraction(stored: appearance["max_width_frac"]?.numberValue, alignment: captionAlignment.rawValue), xFraction: captionX, yFraction: appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? (talkingCaptionFrame ? 1 - 384.0 / 1920 : 1740.0 / 1920),
                 alignment: captionAlignment,
                 color: try ink(meta["color"], fallback: "#FFFFFF"), stroke: try ink(appearance["stroke_color"], fallback: "#000000"), strokeWidth: meta["stroke_width"]?.numberValue ?? 4,
                 shadows: meta["shadow_enabled"] == .bool(false) ? [] : [TextBlurLayer(color: try ink(appearance["shadow_color"], fallback: "#000000", alpha: appearance["shadow_opacity"]?.numberValue ?? 0.5), sigma: 0, dx: 1, dy: 1)],
-                bottomAligned: appearance["position_y_frac"] == nil, fontVariations: fontInstances[defaultFace] ?? [:])
+                bottomAligned: !centredCaptionY, fontVariations: fontInstances[defaultFace] ?? [:])
             defaultCaptionStyle.usesFontKerning = document.usesShapedCaptionLayout
             // KRI-1007: a cue's own phases win over the all-captions default (`phone_captions.compile_caption_layers`).
             let defaultCaptionPhases = Self.captionPhases(meta["animation_phases"])

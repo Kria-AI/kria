@@ -27,7 +27,7 @@ from app import storage
 from app.auth import CurrentUser
 from app.config import settings
 from app.database import get_db
-from app.db_locks import CONTENT_PLAN_LOCK
+from app.db_locks import CONTENT_PLAN_LOCK, lock_creator
 from app.kria.device_render import (
     BRAND_TAIL_SECONDS,
     DeviceAssetDownloadBody,
@@ -1998,6 +1998,8 @@ async def _complete_device_export(
     ``server_initiated``: the upload reached storage but the phone never sent this call
     (KRI-1693, `tasks.finalize_device_export`). No phone build is in context, so the
     phone-build gate below does not apply; every other check is the phone's own."""
+    # Learning locks her row at the end: take it before the media lock (KRI-1865).
+    await lock_creator(db, user_id)
     job = await _owned_job(db, user_id, job_id)
     try:
         record, status = _record(job, body.identity, contract_advisory=[])
@@ -2179,6 +2181,7 @@ async def _complete_device_export(
         if integrity_failure is None
         else None
     )
+    await lock_creator(db, user_id)  # a new transaction: her row first again (KRI-1865)
     job = await _owned_job(db, user_id, job_id)
     contract_changes: list[CreatorRenderContractError] = []
     try:

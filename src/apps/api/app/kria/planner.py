@@ -1188,6 +1188,9 @@ class PlannedKriaTurn:
     prepared_research: dict | None = None
     # The basis inputs research read that the persisted draft does not hold.
     prepared_research_terms: dict | None = None
+    # The background research a "checking sources" reply waits on
+    # (`research_preview.ResearchInputs`), started only once the turn is really continued.
+    research_enqueue: Any = field(default=None, compare=False, repr=False)
     # KRI-1068: what the turn just withdrew ("skip that" about the clip the last reply was
     # stuck on), said by the draft or by whatever reply holds it back.
     pin_notices: tuple[str, ...] = ()
@@ -2533,6 +2536,21 @@ async def _copilot_clip_context(
                 context["chat_scenes"] = scenes
     except Exception:  # noqa: BLE001 - fail closed: no section => no scene ops
         log.warning("kria_copilot_chat_scenes_unavailable", thread_id=str(thread_id), exc_info=True)
+    try:
+        # KRI-1822: offer a generated clip over speech. Nothing is read unless clips are
+        # available to the account, so every other turn reads exactly what it read.
+        from app.services.cutaways import available as cutaways_available  # noqa: PLC0415
+
+        if cutaways_available(thread.creator_id) and job.id == item.current_job_id:
+            from app.kria import cutaway_chat  # noqa: PLC0415
+
+            clips = await cutaway_chat.view(db, thread=thread, item_id=item.id, variant=variant)
+            if clips is not None:
+                context["chat_cutaways"] = clips
+    except Exception:  # noqa: BLE001 - fail closed: no section => no clip ops
+        log.warning(
+            "kria_copilot_chat_cutaways_unavailable", thread_id=str(thread_id), exc_info=True
+        )
     return context
 
 
@@ -3354,35 +3372,49 @@ def _redo_offer_words() -> dict[str, str]:
     }
 
 
+def _is_redo_word(message: str) -> bool:
+    """The whole message is a word one of our offers asks for ("redo", "yeniden yap")."""
+    words = {loose_text(word) for word in _redo_offer_words().values()}
+    return loose_text(message).strip(" .!?") in words
+
+
 async def _accepts_redo_offer(db: AsyncSession, thread_id: uuid.UUID, message: str) -> bool:
-    """KRI-1392: the creator replied with the exact word the previous reply asked for.
+    """KRI-1392: the creator replied with the exact word one of our replies asked for.
 
     The one re-plan no model reads first. The copilot cannot rebuild, so its refusal and the
     unopenable-draft replies offer a fresh version; the word the offer quotes is our own, so
     matching it answers our question instead of guessing at free text. Any other wording is the
     brief extractor's or the copilot's to read, in any language.
+
+    KRI-1864: the offer stands after later replies (a chat edit, a question), since nothing after
+    it un-teaches the word. An undo after it does: "redo" may then mean the undone change, so the
+    model reads it.
     """
-    offers = _redo_offer_words()
-    if loose_text(message).strip(" .!?") not in {loose_text(word) for word in offers.values()}:
+    if not _is_redo_word(message):
         return False
+    from app.services.kria_editor_undo import is_undo_receipt  # noqa: PLC0415
+
+    offers = _redo_offer_words()
     rows = (
-        (
-            await db.execute(
-                select(CreationThreadEvent.content)
-                .where(
-                    CreationThreadEvent.thread_id == thread_id,
-                    CreationThreadEvent.role == "assistant",
-                    CreationThreadEvent.event_type == "assistant_response",
-                    CreationThreadEvent.content.is_not(None),
-                )
-                .order_by(CreationThreadEvent.sequence.desc())
-                .limit(1)
+        await db.execute(
+            select(CreationThreadEvent.event_type, CreationThreadEvent.content)
+            .where(
+                CreationThreadEvent.thread_id == thread_id,
+                CreationThreadEvent.role == "assistant",
+                CreationThreadEvent.event_type.in_(
+                    ("assistant_response", "draft_applied", "draft_undone")
+                ),
+                CreationThreadEvent.content.is_not(None),
             )
+            .order_by(CreationThreadEvent.sequence.desc())
         )
-        .scalars()
-        .all()
-    )
-    return bool(rows) and any(offer in str(rows[0]) for offer in offers)
+    ).all()
+    for event_type, content in rows:
+        if event_type == "draft_undone" or is_undo_receipt(str(content)):
+            return False
+        if any(offer in str(content) for offer in offers):
+            return True
+    return False
 
 
 _WEB_PROPOSED_REPLY = "I prepared this edit. The editor will check it and apply it."
@@ -3554,7 +3586,11 @@ async def _plan_editor_revision(
                     tr="Önce hangi görseli değiştirmek istersin?",
                 ),
             )
-        if not ops and not getattr(response, "scene_actions", None):
+        if (
+            not ops
+            and not getattr(response, "scene_actions", None)
+            and not getattr(response, "cutaway_actions", None)
+        ):
             return KriaTurnPlan(
                 mode="respond",
                 turn_value="question",
@@ -3588,10 +3624,40 @@ async def _plan_editor_revision(
                 if visual_request
                 else scenes.plan()
             )
+    cutaways = None
+    cutaway_asks = getattr(response, "cutaway_actions", None)
+    if not preview_only and isinstance(cutaway_asks, list) and cutaway_asks:
+        from app.kria import cutaway_chat  # noqa: PLC0415
+
+        cutaways = await cutaway_chat.check(
+            db,
+            thread_id=thread_id,
+            item_id=item_id,
+            asks=cutaway_asks,
+            snapshot=target.snapshot,
+        )
+        if (
+            not ops
+            and title_answer is None
+            and cutaways.sentences
+            and _answers_only_scenes(response)
+            and not (scenes is not None and scenes.sentences)
+        ):
+            planned = cutaways.plan()
+            return (
+                planned.model_copy(update={"visual_request": visual_request})
+                if visual_request
+                else planned
+            )
     carries_scenes = scenes is not None and bool(scenes.sentences)
+    carries_cutaways = cutaways is not None and bool(cutaways.sentences)
 
     def finish(plan: KriaTurnPlan) -> KriaTurnPlan:
-        return scenes.carry(plan) if carries_scenes else plan
+        if carries_scenes:
+            plan = scenes.carry(plan)
+        if carries_cutaways:
+            plan = cutaways.carry(plan)
+        return plan
 
     if title_answer is not None:
         ops = _with_settled_title(ops, title_answer.state, target.snapshot)
@@ -3713,6 +3779,7 @@ async def _plan_editor_revision(
         and is_overlay_display_ask(user_message)
         and not placement_asks
         and not carries_scenes
+        and not carries_cutaways
     ):
         # KRI-297: a display-mode change (full-screen overlays) is not an in-place
         # editor op. Decline the copilot refusal so the planner re-plans it as a
@@ -10395,15 +10462,19 @@ async def _plan_live_turn(
             # A retry that cannot be distinguished from a remake must not mutate
             # the ledger or fall through to an editor/default rebuild decision.
             if semantic_request_scope == "clarify":
+                question = clarification or say(
+                    en="What would you like me to change?",
+                    tr="Neyi değiştirmemi istersin?",
+                )
+                if _is_redo_word(user_message):
+                    # KRI-1864: her redo word reached the model (no offer in this chat, or an
+                    # undo after it); its question names the reply that starts a fresh version.
+                    question += _redo_offer()
                 return PlannedKriaTurn(
                     plan=KriaTurnPlan(
                         mode="respond",
                         turn_value="question",
-                        response=clarification
-                        or say(
-                            en="What would you like me to change?",
-                            tr="Neyi değiştirmemi istersin?",
-                        ),
+                        response=question,
                     ),
                     manifest_hash=manifest.manifest_hash,
                     context_hash=manifest.context_hash,

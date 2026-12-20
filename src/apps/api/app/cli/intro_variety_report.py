@@ -557,9 +557,12 @@ def controls(pool: Picker, realized: Picker | None) -> list[dict[str, Any]]:
             40,
             ("",),
         ),
+        # KRI-1848: a collapse in Turkish starves the issued options. It no longer also shows as
+        # dominance: the longest Turkish title has no split that fits on one line per run, so
+        # four titles share the collapsed picks and none of them leads an axis.
         (
             "pool_collapses_in_turkish",
-            "dominance",
+            "starved",
             "pool/tr",
             _collapses_in_turkish(pool),
             "pool",
