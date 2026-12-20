@@ -292,6 +292,8 @@ def build_card(
     rebased: bool = False,
     parts: Mapping[str, str] | None = None,
     story: bool = False,
+    ordering_basis: str | None = None,
+    placed: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The card for ``state`` (the order as it stands now), against what the creator last saw.
 
@@ -303,7 +305,10 @@ def build_card(
     name. ``parts`` names the story part each item belongs to (``story_parts.part_labels``): the
     card's ``part``, and its ``group`` where the creator gave none. ``story``: the order nobody
     moved is the story-parts order (``story_parts.LedgerBase.story``), so a place nobody chose
-    reads as the AI's, not as the upload order.
+    reads as the AI's, not as the upload order. ``ordering_basis`` (the base's, when the AI
+    ordered it: ``story_parts`` or ``planner_order``) and ``placed`` (an undated item's
+    ``story_parts.Placement``, on the cards still where the AI put them) say why, for the debug
+    view; absent otherwise, so every other card is byte-identical.
     """
     previous = last_card(events)
     order = [m for m in state.order if only is None or m in only]
@@ -349,6 +354,11 @@ def build_card(
             "source": sources[media_id],
             "moved": media_id in moved,
             **({"part": (parts or {})[media_id]} if media_id in (parts or {}) else {}),
+            **(
+                {"placed": placed[media_id]}
+                if placed and media_id in placed and sources[media_id] == ledger.AI_STORY
+                else {}
+            ),
         }
         for position, media_id in enumerate(order, start=1)
     ]
@@ -369,6 +379,7 @@ def build_card(
         # KRIA_STORY_SEQUENCER_ENABLED: the story sequencer chose some of these places (their
         # cards read `ai_story`). Absent otherwise, so every other card is byte-identical.
         **({"story": True} if story or state.story_ids.intersection(order) else {}),
+        **({"ordering_basis": ordering_basis} if ordering_basis else {}),
     }
 
 
@@ -453,8 +464,7 @@ def card_for(
         stated=stated_ids(strategy),
         only=frozenset(pin) if pin else card_ids(strategy, state.order),
         editable=editable,
-        parts=base.labels,
-        story=base.story,
+        **base.card_fields(),
     )
 
 
