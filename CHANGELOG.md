@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.7.0] - 2026-12-20
+
+### Changed
+- fix(ios): the empty chat header closes the keyboard again (KRI-1881) (#2821) <!-- release-pr: 2821 -->
+
 ## [0.92.6.0] - 2026-12-20
 
 ### Fixed
