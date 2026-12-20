@@ -902,6 +902,15 @@ def _second_card(world, card_id):
     world.put_back(payload)
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_c57_her_visuals_say_which_video_is_a_clip(world, monkeypatch, enabled):
+    world.make()
+    monkeypatch.setattr(settings, "generated_cutaways_enabled", enabled)
+    listed = world.http("GET", f"/plan-items/{world.edit.item_id}/assets").json()["assets"]
+    (clip,) = [row for row in listed if row["generated_scene"]]
+    assert clip.get("cutaway") is True
+
+
 def test_c37_the_visual_is_named_by_the_words_and_the_prompt_stays_here(world):
     card = world.make()
     (asset,) = world.visuals()
@@ -982,6 +991,24 @@ def test_c41_undo_brings_the_earlier_take_back_on_the_same_frames(world):
     back = world.undo(second)
     assert back["active_take_id"] == card["active_take_id"]
     assert {key: world.cards()[0][key] for key in trimmed} == pytest.approx(trimmed)
+
+
+@pytest.mark.parametrize("by_undo", [False, True])
+def test_c56_a_version_comes_back_on_the_frames_it_was_left_on(world, by_undo):
+    card = world.make()
+    start, end = _window(card)
+    trimmed = {"start_s": start + 0.3, "end_s": end, "clip_trim_start_s": 0.3}
+    _change_card(world, card["card_id"], **trimmed)
+    second = world.another(card["cutaway_id"])
+    assert world.cards()[0]["clip_trim_start_s"] == 0.0, "a new version starts at its beginning"
+    _change_card(world, card["card_id"], start_s=start + 0.5, clip_trim_start_s=0.2)
+    world.undo(second) if by_undo else world.choose(second, 0)
+    assert world.cards()[0]["clip_trim_start_s"] == pytest.approx(0.3)
+    world.choose(second, 1)
+    shown = world.cards()[0]
+    assert shown["clip_trim_start_s"] == pytest.approx(0.2)
+    longest = float(world.operations()[1].duration_s)
+    assert shown["clip_trim_start_s"] + shown["end_s"] - shown["start_s"] <= longest + 1e-6
 
 
 def test_c42_a_card_trimmed_short_is_made_longer_before_another_take(world):
