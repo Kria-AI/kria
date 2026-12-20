@@ -9,10 +9,22 @@ aborts one of them with ``40P01``, which surfaced in production as a 500 on
 The order below is the one already documented in ``app/tasks/kria_runtime.py``
 ("Global mutation order: Plan -> PlanItem -> Job -> Session -> Turn -> Draft ->
 Approval -> Execution -> Thread"), extended at the front with the ownership
-rows (``User`` -> ``Persona``) and with ``PlanItemAsset`` between ``PlanItem``
-and ``Job``.  It follows ownership: a parent row is locked before its children,
-and the ``CreationThread`` projection is locked last because it is derived
-state that trails the rows it points at.
+rows (``User`` -> ``Persona``), with ``PlanItemAsset`` between ``PlanItem``
+and ``Job``, and with ``GeneratedMediaOperation`` after ``Job``.  It follows
+ownership: a parent row is locked before its children, and the
+``CreationThread`` projection is locked last because it is derived state that
+trails the rows it points at.
+
+Two advisory locks sit in the same order (KRI-1865)::
+
+    account lock (account_lifecycle_lock_key) -> User
+        -> media lock (project_media_reference_lock_key) -> Persona -> ...
+
+The media lock is also taken by the database: the migration-0103 trigger takes
+it on every write to a post row (plan, persona, plan item, asset, job, clip).
+So a path that takes the media lock before the creator deadlocks with every
+path that locks the creator and then writes a post.  Lock the creator with
+:func:`lock_creator` first.
 
 Rules:
 
@@ -20,6 +32,9 @@ Rules:
   transaction already holds is a no-op and is always allowed.
 * Locking a *subset* is fine -- skipping ranks never inverts the order.
 * A ``commit()``/``rollback()`` releases everything, so ordering restarts.
+* A path that writes a creator's post rows *and* locks or writes her ``users``
+  row (learning, onboarding status, account deletion) calls
+  :func:`lock_creator` before anything else.
 
 ``tests/routes/test_lock_order.py`` statically enforces this over the route,
 task, and service modules; use :func:`acquire_locked_rows` when a code path
@@ -47,6 +62,7 @@ from app.models import (
     CreatorAgentSession,
     CreatorAgentTurn,
     CreatorEditDraft,
+    GeneratedMediaOperation,
     Job,
     Persona,
     PlanItem,
@@ -63,6 +79,7 @@ CANONICAL_LOCK_ORDER: tuple[type, ...] = (
     PlanItem,
     PlanItemAsset,
     Job,
+    GeneratedMediaOperation,
     CreatorAgentSession,
     CreatorAgentTurn,
     CreatorEditDraft,
@@ -91,6 +108,36 @@ _RANK: dict[type, int] = {model: index for index, model in enumerate(CANONICAL_L
 #: ``tests/routes/test_content_plan_lock_mode.py`` enforces this for every
 #: ContentPlan lock under ``app/``.
 CONTENT_PLAN_LOCK: dict[str, bool] = {"key_share": True}
+
+#: How :func:`lock_creator` locks the ``users`` row: ``FOR NO KEY UPDATE``.  It
+#: serializes every writer of the creator against every other, and still lets
+#: the ``FOR KEY SHARE`` of a foreign-key check through: 57 tables name
+#: ``users.id``, and inserting into any of them must not wait behind a request
+#: that holds the creator (the lesson of KRI-1818, #2790).
+CREATOR_LOCK: dict[str, bool] = {"key_share": True}
+
+
+async def lock_creator(db: AsyncSession, user_id: uuid.UUID) -> bool:
+    """Lock the creator's ``users`` row, first in the transaction (KRI-1865).
+
+    Returns False when the row is gone (the account was deleted meanwhile).
+    Only the key is selected, so no ORM state is loaded or refreshed.  A later
+    ``FOR UPDATE`` of the same row in this transaction is an upgrade of a lock
+    this transaction already holds.
+    """
+
+    locked = await db.execute(
+        select(User.id).where(User.id == user_id).with_for_update(**CREATOR_LOCK)
+    )
+    return locked.scalar_one_or_none() is not None
+
+
+def lock_creator_sync(db: Session, user_id: uuid.UUID) -> bool:
+    """Synchronous :func:`lock_creator`, for Celery task sessions."""
+
+    locked = db.execute(select(User.id).where(User.id == user_id).with_for_update(**CREATOR_LOCK))
+    return locked.scalar_one_or_none() is not None
+
 
 T = TypeVar("T")
 

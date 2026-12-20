@@ -140,6 +140,14 @@ class _MemoryRedis:
     def delete(self, key: str) -> int:
         return int(self.data.pop(key, None) is not None)
 
+    def incr(self, key: str) -> int:
+        value = int(self.data.get(key) or 0) + 1
+        self.data[key] = str(value).encode()
+        return value
+
+    def expire(self, key: str, seconds: int) -> bool:  # noqa: ARG002
+        return key in self.data
+
 
 # -- recorded provider transport ------------------------------------------------------------
 
