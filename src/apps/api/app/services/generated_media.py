@@ -361,6 +361,13 @@ def retry_generated_storage(db, operation_id, *, owner_id, item_id):
         if stored is not None:
             storage.delete_object_generation_best_effort(stored.path, generation=stored.generation)
         raise
+    if stored is not None and operation.state != "provider_complete":
+        # It expired, or another store made it ready, while the bytes uploaded: keep that
+        # outcome, and drop the bytes unless they are the ones it now names.
+        if operation.output_path != stored.path:
+            storage.delete_object_generation_best_effort(stored.path, generation=stored.generation)
+        db.commit()
+        return operation
     try:
         record_generated_asset(db, operation, stored, owner_id=owner_id, plan_item_id=item_id)
     except (OSError, ValueError, SQLAlchemyError, GoogleAPIError) as exc:

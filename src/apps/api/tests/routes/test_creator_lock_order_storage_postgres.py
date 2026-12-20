@@ -13,6 +13,8 @@ S2  The account is deleted while the bytes upload: the record finds no post, and
     file stays in the bucket. ``deletion`` order checks the file is gone.
 S3  The operation changed while its bytes uploaded (another store made it ready): the record
     must not add a second Visual. Covered by the state re-check under the lock.
+S4  Its bytes expired while they uploaded (the sweep marked it ``result_expired``): the record
+    must keep that outcome, add no Visual, and leave no file behind.
 """
 
 from __future__ import annotations
@@ -101,3 +103,25 @@ def test_an_account_deletion_never_deadlocks_with_a_picture_being_stored(
     # A picture stored before the deletion is the account purge's to remove (stubbed here).
     left = [path for path in world.objects if f"/pool/{operation_id}/" in path]
     assert len(left) == (1 if first == "store" else 0), left
+
+
+def test_a_picture_that_expires_while_it_uploads_keeps_its_outcome(world, monkeypatch):
+    from app import storage
+    from app.services.generated_media_admission import cleanup_expired_generated_media
+
+    operation_id = _made_picture(world)
+    upload = storage.upload_local_file_immutable
+
+    def upload_then_expire(*args, **kwargs):
+        stored = upload(*args, **kwargs)
+        with Session(sync_engine) as sweeper:
+            cleanup_expired_generated_media(sweeper, now=datetime.now(UTC) + timedelta(days=1))
+            sweeper.commit()
+        return stored
+
+    monkeypatch.setattr(storage, "upload_local_file_immutable", upload_then_expire)
+    assert _store(world, operation_id)() == "failed"
+    world.db.expire_all()
+    operation = world.db.get_one(GeneratedMediaOperation, operation_id)
+    assert (operation.failure_code, operation.asset_id) == ("result_expired", None)
+    assert not [path for path in world.objects if f"/pool/{operation_id}/" in path]

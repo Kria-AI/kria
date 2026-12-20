@@ -83,6 +83,11 @@ After a `commit()` or `rollback()` the order starts again, so a route that
 opens a second transaction takes the creator lock again
 (`_complete_device_export`).
 
+Never hold a row lock across a bucket upload. Generated picture and narration
+storage (`retry_generated_storage`) uploads with no lock, commits, then records
+the bytes in one short transaction (her row, media lock, post, operation) and
+re-checks the operation; bytes nothing names are deleted.
+
 Routes that lock the creator first (KRI-1865): `DELETE /plan-items/{id}`,
 editor Save (`_editor_commit_item`), `DELETE /creation-threads/{id}`,
 `POST /personas/reset`, `PATCH /personas/{id}`, phone export completion
@@ -156,7 +161,6 @@ advisory locks). Each is planned separately:
 | Path | Order today | Plan |
 | --- | --- | --- |
 | `tasks/content_plan_build.py::generate_content_plan` (final transaction) | plan rows → `onboarding_status` write (implicit `users` lock) | Move the status bump into a second short transaction (KRI-1865 PR B) |
-| `services/generated_media.py` image storage | `GeneratedMediaOperation` → bucket upload → `PlanItem` | Upload with no lock, then one short ordered transaction (KRI-1865 PR C) |
 | `routes/creator_agent.py::_execute_creator_craft` | job edit → `stage_prepared_style_edit` (`users FOR UPDATE`) | Not yet planned; learning accounts only |
 | `tasks/kria_runtime.py` (`stage_prepared_style_edit_sync`) | not traced | Not yet planned |
 
