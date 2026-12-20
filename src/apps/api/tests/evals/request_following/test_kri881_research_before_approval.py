@@ -282,8 +282,9 @@ class _Recorded(ModelClient):
             try:
                 evidence = evidence_from_response(_grounding(self.grounding))
                 raw = evidence.model_dump_json()
-            except researched_text.ResearchUnavailable as exc:
-                raw = json.dumps({"unavailable": str(exc)})
+            except researched_text.ResearchUnavailable:
+                # What `ResearchSearchClient` answers when nothing is cited.
+                raw = json.dumps({"facts": [], "retrieved_at": "", "search_entry_html": ""})
             return ModelInvocation(raw_text=raw)
         if prompt.startswith("Write SHORT researched"):
             self.calls["copy"] += 1
@@ -421,6 +422,14 @@ class _FakeRedis:
 
     def delete(self, key: str) -> int:
         return int(self.data.pop(key, None) is not None)
+
+    def incr(self, key: str) -> int:
+        value = int(self.data.get(key) or 0) + 1
+        self.data[key] = str(value).encode()
+        return value
+
+    def expire(self, key: str, seconds: int) -> bool:  # noqa: ARG002
+        return key in self.data
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -843,11 +852,12 @@ async def test_kill_switch_off_holds_the_researched_animation_ask_as_before(
 
 
 @pytest.mark.asyncio
-async def test_unproven_research_still_holds_a_researched_animation_ask(
+async def test_unproven_research_is_left_out_of_a_researched_animation_ask(
     monkeypatch, readiness_on
 ) -> None:
-    """The fix never weakens research: with no institutional source there is no proof, so the
-    precise limit and the choice come first, animation ask or not."""
+    """The fix never weakens research: with no institutional source there is no proof, so no
+    sourced text is shown, animation ask or not. The draft goes ahead without it and says why
+    (prod b165db1a held every draft back instead)."""
     _record(monkeypatch, NO_CITED_FACTS)
     result, accepted, thread_id = await _turn(
         monkeypatch,
@@ -856,10 +866,13 @@ async def test_unproven_research_still_holds_a_researched_animation_ask(
         through_readiness=True,
     )
 
-    assert result["status"] == "completed", result
-    assert _approved_binding(accepted.turn_id)[0] == []
+    assert result["status"] == "awaiting_approval", result
+    approvals, binding = _approved_binding(accepted.turn_id)
+    assert len(approvals) == 1
+    assert binding.prepared_research["waived"] is True
+    assert binding.prepared_research["status"] == "ready"
     content = str(_reply(thread_id).content)
-    assert "Sources could not be confirmed before approval" in content
+    assert "The source search found no cited facts for this topic." in content
     assert "Sourced on-screen explanations" not in content
 
 
@@ -954,23 +967,31 @@ def test_a_truncated_model_answer_is_never_filed_as_a_source_limit() -> None:
 
 
 @pytest.mark.asyncio
-async def test_no_cited_source_is_a_precise_limit_before_approval(monkeypatch) -> None:
+async def test_no_cited_source_leaves_the_sourced_text_out_and_says_why(monkeypatch) -> None:
+    """F3: no cited source is never shown as sourced text, and never strands the creator: the
+    draft goes ahead without it, the reply says why, and the render never searches it after
+    approval (prod b165db1a held every draft back for 14 minutes)."""
     calls = _record(monkeypatch, NO_CITED_FACTS)
     result, accepted, thread_id = await _turn(monkeypatch)
 
-    # F3: no ready card; the reason and the choice come first.
-    assert result["status"] == "completed", result
-    assert _approved_binding(accepted.turn_id)[0] == []
-    reply = _reply(thread_id)
-    content = str(reply.content)
-    assert "Sources could not be confirmed before approval" in content
-    assert "no usable cited facts" in content
-    assert content.endswith(
-        "Should I make it without these, or do you want to change your request?"
-    )
-    question = (reply.payload or {}).get("choice_question") or {}
-    assert {option["key"] for option in question.get("options", [])} >= {"simpler_version"}
+    assert result["status"] == "awaiting_approval", result
+    approvals, binding = _approved_binding(accepted.turn_id)
+    assert len(approvals) == 1
+    content = str(_reply(thread_id).content)
+    assert "Here's the simpler version." in content
+    assert "The source search found no cited facts for this topic." in content
+    assert "Sourced on-screen explanations" not in content
     assert (calls["copy"], calls["review"]) == (0, 0)
+    pinned = binding.prepared_research
+    assert pinned["status"] == "ready" and pinned["waived"] is True and not pinned["texts"]
+
+    strategy = KriaDraftDocument.model_validate(_draft_snapshot(approvals[0].draft_id)).strategy
+    before = dict(calls)
+    seen = _render_worker(monkeypatch, binding, strategy)
+    assert "refusal" not in seen, seen.get("refusal")
+    assert calls["search"] == before["search"]  # left out as the reply said, never re-searched
+    texts = _rendered_texts(seen["composed"])
+    assert not [row for row in texts if (row.get("source_params") or {}).get("research")]
     _REPORT["no_cited_source"] = {"verdict": "pass", "reply": content, "calls": calls}
 
 
@@ -1235,6 +1256,38 @@ async def test_a_background_timeout_is_not_cached_and_the_next_run_researches_ag
     assert "could not be confirmed" not in content
     assert "Sourced on-screen explanations" in content
     _REPORT["timeout_not_cached"] = {"verdict": "pass", "calls": calls}
+
+
+@pytest.mark.asyncio
+async def test_a_turn_cancelled_while_it_researched_starts_no_background_research(
+    monkeypatch,
+) -> None:
+    """Prod b165db1a: the creator steered away from turn 8d0ef40e at 05:35:46 while its
+    research ran. Deferring had already queued the background task, which approved copy for
+    the cancelled turn at 05:37:57, after the newer turn's reply. Research starts only for a
+    turn that really continues."""
+    from app.kria import research_preview  # noqa: PLC0415
+    from app.models import CreatorAgentTurn  # noqa: PLC0415
+
+    calls = _record(monkeypatch, INSTITUTIONAL)
+    tasks = _defer_to_background(monkeypatch)
+    real = research_preview.with_research
+
+    def cancelled_meanwhile(planned, snapshot, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        got = real(planned, snapshot, **kwargs)
+        with sync_session() as db:
+            db.get(CreatorAgentTurn, kwargs["turn_id"]).status = "cancelled"
+            db.commit()
+        return got
+
+    monkeypatch.setattr(research_preview, "with_research", cancelled_meanwhile)
+    result, accepted, _thread_id = await _turn(monkeypatch)
+
+    assert result["status"] == "ignored", result
+    assert tasks == []
+    assert sum(calls.values()) == 0
+    assert _approved_binding(accepted.turn_id)[0] == []
+    _REPORT["cancelled_while_researching"] = {"verdict": "pass", "tasks": len(tasks)}
 
 
 @pytest.mark.asyncio

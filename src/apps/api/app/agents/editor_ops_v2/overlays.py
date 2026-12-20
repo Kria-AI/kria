@@ -391,7 +391,8 @@ def _op_replace_overlay_media(state: Any, op: dict[str, Any]) -> None:
         raise KriaEditorOpError("That card already shows it")
     if asset.kind == "scene":
         # An existing scene may have been resized and placed over the take in the editor.
-        card.update(kind="video", src_gcs_path=asset.gcs_path, clip_trim_start_s=0.0)
+        trim = float(op.get("trim_start_s") or 0.0)
+        card.update(kind="video", src_gcs_path=asset.gcs_path, clip_trim_start_s=trim)
     else:
         card.update(kind="image", src_gcs_path=asset.gcs_path)
         card.pop("clip_trim_start_s", None)

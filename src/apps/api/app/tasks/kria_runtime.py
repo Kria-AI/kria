@@ -136,6 +136,7 @@ from app.kria.route_disclosure import (
     Disclosure,
     approval_card_disclosures,
     approval_card_text,
+    asks_declined_on_card,
     card_disclosures,
     card_text,
     card_text_within,
@@ -402,27 +403,13 @@ def _with_recorded_refusals_sync(  # noqa: ANN001
     if db is None or not any(receipt.verification == "unchecked" for receipt in receipts):
         # A review built with no session (a unit caller) has no stored verdicts to read.
         return receipts
-    from app.kria.recorded_refusals import with_recorded_refusals  # noqa: PLC0415
+    from app.kria.recorded_refusals import (  # noqa: PLC0415
+        load_recorded_refusal_ids_sync,
+        with_said_cant_before,
+    )
 
-    payload = CreationThreadEvent.payload
-    rows = db.execute(
-        select(
-            CreationThreadEvent.event_type,
-            payload["turn_id"].astext,
-            payload["turn_value"].astext,
-            payload["requirement_receipts"],
-        )
-        .where(CreationThreadEvent.thread_id == thread_id)
-        .order_by(CreationThreadEvent.sequence)
-    ).all()
-    events = [
-        (
-            event_type,
-            {"turn_id": turn_id, "turn_value": turn_value, "requirement_receipts": stored},
-        )
-        for event_type, turn_id, turn_value, stored in rows
-    ]
-    return with_recorded_refusals(receipts, requirements, events)
+    refused = load_recorded_refusal_ids_sync(db, thread_id=thread_id, requirements=requirements)
+    return with_said_cant_before(receipts, requirements, refused)
 
 
 def _marks_route_sync(  # noqa: ANN001
@@ -2359,8 +2346,49 @@ def _policy_text_reasons(
     }
 
 
-def _automatic_omission_reason(req: BriefRequirement, strategy: Mapping[str, Any]) -> str | None:
-    """Prove a supported fallback from a known capability, not a missing draft field."""
+def held_draft_state(*, has_head: bool, head_offered: bool) -> str:
+    """The line a held-back draft ends with: what the creator still has.
+
+    "Unchanged" only while the current draft can still be approved: a steer that cancelled its
+    card leaves nothing to approve (prod b165db1a, 05:37:51, said "unchanged" after the card
+    was cancelled at 05:33:47)."""
+    if not has_head:
+        # KRI-613: the receipt lines describe "this draft", so the state line says it was
+        # held back rather than denying it exists.
+        return say(en="I held this first draft back.", tr="Bu ilk taslağı şimdilik beklettim.")
+    if head_offered:
+        return say(en="Your current draft is unchanged.", tr="Mevcut taslağın değişmedi.")
+    return say(
+        en="I didn't make a new draft. The last one is no longer waiting for your approval.",
+        tr="Yeni bir taslak yapmadım. Son taslak artık onayını beklemiyor.",
+    )
+
+
+def _head_still_offered(db: Any, draft_id: uuid.UUID) -> bool:
+    """The draft has no approval card yet, or its latest card is still open or was approved
+    (not denied, cancelled or expired)."""
+    status = db.execute(
+        select(CreatorAgentApproval.status)
+        .where(CreatorAgentApproval.draft_id == draft_id)
+        .order_by(CreatorAgentApproval.created_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return status is None or status in {"pending", "approved", "consumed"}
+
+
+def _automatic_omission_reason(
+    req: BriefRequirement, strategy: Mapping[str, Any], research: Any = None
+) -> str | None:
+    """Prove a supported fallback from a known capability, not a missing draft field.
+
+    ``research``: the result of research before approval. When it failed for ``req``, the
+    draft goes ahead without the sourced text and says why, never held back (prod b165db1a
+    held every draft for 14 minutes). A format limit still asks (`omission_line`)."""
+    from app.kria.research_failure import omission_line  # noqa: PLC0415
+
+    left_out = omission_line(research, req.id)
+    if left_out is not None:
+        return left_out
     if (
         req.kind not in {"text", "style"}
         or _wants_source_sound_kept(req)
@@ -2414,6 +2442,7 @@ def _automatic_omission_ids(
     readiness_report: Mapping[str, Any] | None,
     *,
     strategy: Mapping[str, Any] | None = None,
+    research: Any = None,
 ) -> tuple[str, ...]:
     """Return only deterministic text/style requirements safe to omit automatically.
 
@@ -2435,7 +2464,7 @@ def _automatic_omission_ids(
         req.id: req
         for req in brief.live()
         if not (req.kind == "text" and req.literal and not wants_light_change(req))
-        and _automatic_omission_reason(req, strategy or {}) is not None
+        and _automatic_omission_reason(req, strategy or {}, research) is not None
     }
     if readiness_report is not None:
         if readiness_report.get("policy_problem"):
@@ -3226,6 +3255,9 @@ def _complete_draft_turn(
         route_disclosures: list = []  # route_disclosure: what that route does not read
         phone_blockers: list = []  # KRI-775
         draft_research = None  # KRI-881
+        # KRI-1843 D: under approval readiness, the asks the chat already refused, decided once
+        # for this draft: its receipts, its readiness and every re-check (the brief binding).
+        recorded_refusals: list[str] | None = None
         if planned.brief_route is not None:
             # KRI-188: persist this turn's requirements (idempotent per turn),
             # then check each one deterministically against what was drafted.
@@ -3589,10 +3621,21 @@ def _complete_draft_turn(
                         receipts = with_route_declines(
                             receipts, answered, document.strategy, route=route_name
                         )
-                    if not editor_turn and not readiness_required:
+                    if not editor_turn and readiness_required:
                         # KRI-1843 D: a re-plan has no checker for an ask the chat refused.
-                        # Not under approval readiness: its six re-assessments would each need the
-                        # thread's verdicts to agree with the saved report (open, KRI-1843).
+                        # Readiness approves the same ids (`assess_readiness`), pinned below;
+                        # none while `KRIA_PINNED_REFUSALS_WRITE_ENABLED` is off.
+                        from app.kria.recorded_refusals import (  # noqa: PLC0415
+                            pinned_refusal_ids_sync,
+                            with_said_cant_before,
+                        )
+
+                        recorded_refusals = pinned_refusal_ids_sync(
+                            db, thread_id=thread.id, requirements=brief.live()
+                        )
+                        receipts = with_said_cant_before(receipts, brief.live(), recorded_refusals)
+                    elif not editor_turn:
+                        # KRI-1843 D: a re-plan has no checker for an ask the chat refused.
                         receipts = _with_recorded_refusals_sync(
                             db, thread_id=thread.id, receipts=receipts, requirements=brief.live()
                         )
@@ -3600,6 +3643,17 @@ def _complete_draft_turn(
                     if editor_turn and not compiled.diff.unavailable:
                         try:
                             unmet_items = [item.model_dump() for item in arguments.unmet_requests]
+                            # KRI-1845: an ask this turn amended is judged on what it added,
+                            # never on the parts an earlier turn asked and did.
+                            prior_asks = (
+                                {
+                                    req.id: req
+                                    for req in current_brief.live()
+                                    if req.source_turn_id != str(turn.id)
+                                }
+                                if current_brief is not None
+                                else {}
+                            )
                             ledger = None
                             if ask_ledger_enabled():
                                 # KRI-1563: every part ends done / declined / waiting, and
@@ -3610,6 +3664,7 @@ def _complete_draft_turn(
                                     compiled.diff,
                                     facts.text_styles or (),
                                     unmet=unmet_items,
+                                    prior=prior_asks,
                                 )
                                 bound_receipts = list(ledger.receipts)
                                 also_changed = list(ledger.extras)
@@ -3620,6 +3675,7 @@ def _complete_draft_turn(
                                     compiled.diff,
                                     facts.text_styles or (),
                                     unmet=unmet_items,
+                                    prior=prior_asks,
                                 )
                                 also_changed = describe_diff(
                                     unbound,
@@ -3663,6 +3719,16 @@ def _complete_draft_turn(
                         receipts, draft_notices = reconcile_notices(
                             answered, receipts, planned.policy_notices
                         )
+                        # KRI-1878: a length the card's heads-up declines is said there once,
+                        # never also under "Have a look". The same rule as the card lines below.
+                        declined_on_card = (
+                            asks_declined_on_card(
+                                brief.live(), document.strategy, route=route_name, media=_card_media
+                            )
+                            if route_name is not None
+                            and (readiness_required or decoupled_from_readiness())
+                            else frozenset()
+                        )
                         receipt_parts = reply_parts_from_receipts(
                             CreativeBrief(version=brief.version, requirements=answered),
                             receipts,
@@ -3677,6 +3743,7 @@ def _complete_draft_turn(
                             and not readiness_required
                             and not editor_turn
                             and decoupled_from_readiness(),
+                            declined_on_card=declined_on_card,
                         )
                         reply_text = receipt_parts.text
                         receipt_reply = (reply_text, receipt_parts.lead)
@@ -3790,6 +3857,17 @@ def _complete_draft_turn(
                 if document.editor_payload is None
                 else []
             )
+            if recorded_refusals is None:
+                # KRI-1843 D: a draft with no receipts above still has its brief's refusals.
+                from app.kria.recorded_refusals import (  # noqa: PLC0415
+                    pinned_refusal_ids_sync,
+                )
+
+                recorded_refusals = (
+                    pinned_refusal_ids_sync(db, thread_id=thread.id, requirements=brief.live())
+                    if brief is not None and document.editor_payload is None
+                    else []
+                )
             readiness_report = assess_readiness_sync(
                 db,
                 thread_id=thread.id,
@@ -3803,6 +3881,7 @@ def _complete_draft_turn(
                 marks_route=_marks_route,
                 protected_regions=_readiness_marks,
                 plan_blockers=_readiness_blockers,
+                recorded_refusals=recorded_refusals,
                 editor_payload=document.editor_payload,
                 editor_text_diff=document.editor_text_diff,
                 creator_request=_readiness_request,
@@ -3889,11 +3968,17 @@ def _complete_draft_turn(
                 for row in readiness_report["requirements"]
                 if row["disposition"] not in APPROVABLE
             ]
+        failed_draft_research = (
+            draft_research.prepared
+            if draft_research is not None and not draft_research.ready
+            else None
+        )
         automatic_omission_ids = _automatic_omission_ids(
             brief,
             requirement_receipts,
             readiness_report,
             strategy=document.strategy,
+            research=failed_draft_research,
         )
         # A removed title can have an unchecked/missing receipt precisely because
         # the compiler removed it. Its exact server proof supersedes that absence,
@@ -3994,8 +4079,23 @@ def _complete_draft_turn(
         receipts_before_omission = requirement_receipts
         # KRI-1236: the endings the simpler version keeps, without their arrow.
         kept_arrow_ids = arrow_only_ids if simpler_version_chosen else frozenset()
+        # The research ask this draft leaves out, pinned as waived so the render never
+        # searches it after approval (the reply said it is left out).
+        omitted_research_pin: dict | None = None
         if simpler_version_chosen or automatic_omission:
             omitted = [req for req in brief.live() if req.id in unmet_ids]
+            if draft_research is not None and draft_research.requirement.id in unmet_ids:
+                omitted_research_pin = draft_research.prepared.model_copy(
+                    update={
+                        "status": "ready",
+                        "texts": [],
+                        "layers": [],
+                        "evidence_facts": [],
+                        "waived": True,
+                        "reason": "",
+                        "failure": None,
+                    }
+                ).model_dump(mode="json")
             omission_reasons = {
                 str(row["requirement_id"]): str(row.get("reason") or "")
                 for row in (
@@ -4006,7 +4106,9 @@ def _complete_draft_turn(
                 omission_reasons.update(
                     {
                         req.id: _policy_text_omission_reason(req, planned.policy_omitted_texts)
-                        or _automatic_omission_reason(req, document.strategy or {})
+                        or _automatic_omission_reason(
+                            req, document.strategy or {}, failed_draft_research
+                        )
                         for req in omitted
                     }
                 )
@@ -4091,9 +4193,10 @@ def _complete_draft_turn(
                     marks_route=_marks_route,
                     protected_regions=_readiness_marks,
                     plan_blockers=_readiness_blockers,
+                    recorded_refusals=recorded_refusals,
                     creator_request=_readiness_request,
                     prepared_collection_story=document.prepared_collection_story,
-                    prepared_research=_readiness_research,
+                    prepared_research=omitted_research_pin or _readiness_research,
                 )
             requirement_receipts = [
                 {**receipt, "brief_version": brief.version} for receipt in requirement_receipts
@@ -4219,14 +4322,9 @@ def _complete_draft_turn(
             # at approval) is reported in the receipt instead and never asks.
             _refuse_repair_reply(planned)
             db.rollback()
-            draft_state = (
-                say(en="Your current draft is unchanged.", tr="Mevcut taslağın değişmedi.")
-                if head is not None
-                # KRI-613: the receipt lines above describe "this draft", so the state
-                # line says it was held back rather than denying it exists.
-                else say(
-                    en="I held this first draft back.", tr="Bu ilk taslağı şimdilik beklettim."
-                )
+            draft_state = held_draft_state(
+                has_head=head is not None,
+                head_offered=head is not None and _head_still_offered(db, head.id),
             )
             policy_problem = (readiness_report or {}).get("policy_problem")
             if simpler_version_chosen and readiness_report is not None:
@@ -4402,7 +4500,8 @@ def _complete_draft_turn(
                 media=planned.media_snapshot
                 if planned.media_snapshot is not None
                 else _snapshot_media(item),
-                has_draft=head is not None,
+                # "Your current draft is unchanged" only while it can still be approved.
+                has_draft=head is not None and _head_still_offered(db, head.id),
                 creator_id=thread.creator_id,
                 client_protocol=client_protocol,
             )
@@ -4546,8 +4645,11 @@ def _complete_draft_turn(
                         prepared_research=(
                             draft_research.prepared.model_dump(mode="json")
                             if draft_research is not None and draft_research.ready
-                            else None
+                            else omitted_research_pin
                         ),
+                        # KRI-1843 D: the refusals readiness judged this draft on (none, and
+                        # so today's format, while `KRIA_PINNED_REFUSALS_WRITE_ENABLED` is off).
+                        recorded_refusal_ids=recorded_refusals if readiness_required else None,
                     ),
                     "brief_coverage": coverage,
                 }
@@ -6454,6 +6556,7 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                             snapshot,
                             turn_id=identifier,
                             deadline=turn_started + float(run_kria_turn.soft_time_limit or 200),
+                            last_run=lease_epoch >= int(settings.kria_turn_auto_continue_max_runs),
                         )
                     from app.kria.editor_repair import with_editor_review  # noqa: PLC0415
 
@@ -6478,6 +6581,12 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                 if outcome == "lost":
                     return {"turn_id": turn_id, "status": "ignored"}
                 if outcome == "continued":
+                    if planned.research_enqueue is not None:
+                        # Started only now: a turn steered away while it planned starts
+                        # nothing (prod b165db1a approved copy for a cancelled turn).
+                        from app.kria.research_preview import enqueue  # noqa: PLC0415
+
+                        enqueue(planned.research_enqueue)
                     try:
                         run_kria_turn.apply_async(
                             args=[turn_id],

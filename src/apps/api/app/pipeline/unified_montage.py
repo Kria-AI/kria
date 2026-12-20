@@ -254,6 +254,8 @@ class UnifiedClip:
     source_filename: str = ""
     user_context: str = ""
     content_hash: str | None = None
+    # The camera's number in the phone file name (``story_parts.camera_number``), for story parts.
+    camera_number: int | None = None
 
     @property
     def ref_id(self) -> str:
@@ -947,7 +949,10 @@ class UnifiedMontagePlan:
             **(
                 {
                     "story_parts": [
-                        part.model_dump(mode="json", exclude={"creator_label"})
+                        part.model_dump(
+                            mode="json",
+                            exclude={"creator_label", *(() if part.placed else ("placed",))},
+                        )
                         for part in self.story_parts
                     ]
                 }
@@ -1999,6 +2004,7 @@ def _story_record(clip: UnifiedClip) -> MediaRecord:
         capture_time=clip.capture_time,
         place=clip.place,
         theme=theme_of(clip.analysis),
+        camera_number=clip.camera_number,
     )
 
 
@@ -2202,9 +2208,10 @@ def plan_unified_montage(
     ``story_default`` (``STORY_PARTS_ORDER_ENABLED``, prod thread b44103a6) says nothing outside
     this plan fixed the order: no order the creator's clip-order ledger carries, no order the
     render contract pins. Then, where the brief asks nothing about the order either (no order
-    ask, hand reorder, seed or ordering answer), the clips and the dated Visuals play part by
-    part in filming time (``story_parts.story_order``) and only undated Visuals are spread;
-    ``ordering_basis`` is ``story_parts`` and ``story_parts`` records the parts. Fewer than two
+    ask, hand reorder, seed or ordering answer), the clips and the Visuals play part by part in
+    filming time (``story_parts.story_order``; an undated one where its camera number or its
+    look places it, prod thread b165db1a); ``ordering_basis`` is ``story_parts`` and
+    ``story_parts`` records the parts and why each undated item sits where it does. Fewer than two
     dated items, the planner's own story order where it may stand (``story_parts.planner_ids``,
     prod thread 88edb12f; ``ordering_basis`` ``planner_order``, every Visual placed by it). Off,
     the order is byte-identical.
@@ -2298,16 +2305,15 @@ def plan_unified_montage(
     choice = _ordering_choice(strategy, clip_intents_enabled)
     story_parts: list[StoryPart] = []
     if story_default and basis == "attachment" and not view.order_said and choice is None:
-        dated = [visual for visual in visuals if visual.capture_time is not None]
         records = [_story_record(clip) for clip in clips]
-        story_parts = story_order(records, [_story_record(visual) for visual in dated]) or []
+        story_parts = story_order(records, [_story_record(visual) for visual in visuals]) or []
         # Her words for each part (KRI-1816) name it; they never become a clip's label (that
         # stays the place or landmark it would be: context is not a command).
         story_parts = label_parts(story_parts, creator_labels(strategy.get("choice_answers")))
         if story_parts:
-            by_ref = {item.ref_id: item for item in (*clips, *dated)}
+            by_ref = {item.ref_id: item for item in (*clips, *visuals)}
             ordered = [by_ref[media_id] for part in story_parts for media_id in part.media_ids]
-            basis, timed_visuals = "story_parts", dated
+            basis, timed_visuals = "story_parts", list(visuals)
         elif (
             listed := planner_order(
                 [_story_record(item) for item in (*clips, *visuals)], planner_ids(strategy)

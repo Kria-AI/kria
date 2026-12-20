@@ -12,7 +12,11 @@ Because every photo then carries a fact, and because the thread holds the questi
 asked twice, whether the card was tapped, skipped or ignored.
 
 Nothing here asks when overlays cannot be drawn, when the creator already said where photos go
-(a global fact or any photo's own fact), or when the edit lacks a photo or a video to put it on.
+(a global fact or any photo's own fact), when the edit lacks a photo or a video to put it on, or
+when the photos outnumber the videos (the photos are the story, so they play as cuts). The
+creator's own words about photos that are the cuts ("fast switch between images") reach this gate
+as that same global fact: the model records it (`PHOTO_PLACEMENT_BRIEF_SECTION`), the server
+never guesses it from wording.
 """
 
 from __future__ import annotations
@@ -103,6 +107,10 @@ def photo_overlay_question(
         return None
     evidence = draft_photo_placement(strategy, manifest, brief)
     if evidence is None or not evidence.expected or not evidence.overlay_available:
+        return None
+    # More photos than videos: the photos are the edit and play as its cuts. A card is a photo
+    # that supports a video, so there is nothing for most of them to sit on.
+    if len(evidence.expected) > evidence.base_videos:
         return None
     live = brief.live() if brief is not None else []
     if photo_placement_of(brief) is not None or own_photo_placements(live, evidence.expected):
