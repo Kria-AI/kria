@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.40.0] - 2026-12-20
+
+### Changed
+- chore(research): weekly TikTok artifact refresh 2026-12-06 (#2721) <!-- release-pr: 2721 -->
+
 ## [0.92.39.0] - 2026-12-20
 
 ### Changed
