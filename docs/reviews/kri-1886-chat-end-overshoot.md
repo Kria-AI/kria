@@ -84,6 +84,20 @@ correction (a reply arriving) goes through the existing paths: each conversation
 calls `scrollToEnd()` again, and the `BottomLayout` height budget covers rows being
 measured.
 
+## Second race, found on the probe run (50633244366, `9fdd745ca`)
+
+`testEditorChatDraftPersistsWhenReturningToTheMainChat` failed on attempt 1 and passed on attempt 2.
+
+- **The recording:** the chat rests correctly at 7.0-7.5 s. By 8.0 s, right when XCUITest's existence check snapshots the app and the lazy rows get measured, the chat sits 70 pt up and 16 pt left. It stays there. The tap at 8.55 s lands at (245.5, 599.3), on empty space.
+- **The final accessibility snapshot:** the content frame is at (-16, -560) with a height of 1266. That is exactly the edge overshoot, so the bottom edge is the position again.
+- **Likely cause:** the measured rows change the content height. The `BottomLayout` follow handler and the overshoot watcher both act in that same layout. If the watcher's correction runs first and the follow handler then sets the bottom edge again, the overshoot comes back with the same offset and end. The watcher's value does not change, so it never acts again. This was inferred from the code and the final state, not logged.
+
+**Change (`ChatConversationScroll`):**
+- The follow handler now goes to the end it just measured, as a point (content height − visible height), instead of the bottom edge. A geometry callback never sets the edge, so the watcher's correction cannot be undone in the same layout.
+- The other callers (load, conversation updates, the "Latest" pill, the deferred resize) keep the edge, and the watcher corrects it.
+- When scrolling settles (phase idle), the last overshoot the watcher saw is corrected. This covers one that landed while the scroll view was moving, which the watcher skips.
+- The changed file was type-checked locally against stand-ins for the app's own types. The fix has not been run yet.
+
 ## Tests (KRI-1886, after review)
 
 In `CreationUITests`:
