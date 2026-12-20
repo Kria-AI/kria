@@ -1948,16 +1948,17 @@ part (`creator_label`) lead only when every content word of them is in this requ
 "city streets in Linz, Áustria, December 2026". No city or no setting: no query, the part stays
 bare. A label that is not a valid research topic (an @, an address) is left out.
 
-**Privacy boundary.** A part's search sees the city and country, the month, at most three setting
-phrases from the fixed list, and her own words only when typed in this request. Never the
-neighbourhood, a shop's name, a person, a sign read in a photo, or a model's description: those
-only choose which setting phrase is sent and where the line goes. On-screen text still comes only
-from cited facts.
+**Privacy boundary.** A part's search prompt is the search agent's fixed instructions, today's
+date and the query: the city and country, the month, at most three setting phrases from the fixed
+list, and her own words only when typed in this request (the replay asserts the whole prompt).
+Never the neighbourhood, a shop's name, a person, a sign read in a photo, a model's description,
+her request's quote or an event window: those only choose which setting phrase is sent and where
+the line goes. On-screen text still comes only from cited facts.
 
 **When it is searched.** Only once the windows are known (`_chosen_part_searches`, in
 `run_researched_revision`): the layout is worked out as if every part with a query were found,
 with the function the final layout uses (`design_windows` / `research_windows`), and only a part
-that would get a window, or the hook over the part the video opens on, is searched. At most
+that would get a window is searched (the hook alone carries no part's facts). At most
 `MAX_PART_SEARCHES` = 2, the most footage first; two parts asking the same words are one search.
 Each part off the topic gets a receipt (`PreparedResearch.part_searches`, `PartSearch`):
 `found`, `no_sources`, `search_failed`, `timed_out`, `refused` (cost guard), `service_error`, or

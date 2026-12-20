@@ -28,7 +28,7 @@ Failure modes (written before the fix; each is a check below):
 2. A part's search hangs: the turn waits on it with no bound and the match text never comes.
 3. A part's search fails, finds nothing or is refused by the cost guard: more than that part is
    lost, or the reason is not recorded.
-4. A part is searched although no window or hook would carry its line (A designs hold 5
+4. A part is searched although no window would carry its line (A designs hold 5
    captions; legacy windows join Linz to the stadium): a paid search for nothing.
 5. The query is the phone's neighbourhood label, or a model's words (a shop's name, a person):
    facts about another place than the footage, or private detail sent to search.
@@ -45,6 +45,7 @@ and the real search, writer and reviewer, every call reserved under one test run
 development cost ledger (a scratch database whose name ends in ``_test``):
 
     cd src/apps/api && AI_COST_CONTROL_ENABLED=true AI_USAGE_ENVIRONMENT=development \
+      AI_OPENAI_MONTHLY_BUDGET_USD=2 AI_OPENAI_EVALUATION_BUDGET_USD=2 \
       DATABASE_URL=postgresql://<you>@localhost:5432/<scratch>_test \
       .venv/bin/python ../../../scripts/kria/score_fenerbahce_lask_part_research.py --live \
       --test-run-id kri-1859-part-research-<date> --max-cost-usd 2 --approve-reservation
@@ -180,6 +181,8 @@ class Run:
         self.searched: list[tuple[str, float | None]] = []
         self.waits: list[float] = []
         self.hanging: list[str] = []
+        # (topic, the exact prompt the search provider would be sent)
+        self.prompts: list[tuple[str, str]] = []
         self.elapsed_s = 0.0
         self.search_phase_s = 0.0
 
@@ -344,6 +347,7 @@ def prepare(
 
     def search(_self: Any, request: Any, ctx: Any = None) -> Any:
         run.searched.append((request.topic, getattr(ctx, "timeout_override_s", None)))
+        run.prompts.append((request.topic, _self.render_prompt(request)))
         if request.topic == topic:
             clock.now += topic_latency
             run.search_phase_s = clock.now - 1000.0
@@ -484,19 +488,15 @@ def part_queries(run: Run, topic: str) -> list[str]:
 
 
 def offered_parts(run: Run) -> set[str]:
-    """The parts off the topic the writer was offered a window or the hook over."""
+    """The parts off the topic the writer was offered a window over (a part's facts reach the
+    writer only with a window of its own; the hook alone carries none)."""
     if not run.calls:
         return set()
-    snapshot = run.calls[0].snapshot
-    found = {
+    return {
         window["part"]["part_id"]
-        for window in snapshot["research_windows"]
+        for window in run.calls[0].snapshot["research_windows"]
         if window.get("part") and not window["part"]["topic_relevant"]
     }
-    hook = (snapshot.get("hook_window") or {}).get("part") or {}
-    if hook and not hook.get("topic_relevant", True):
-        found.add(hook["part_id"])
-    return found
 
 
 def _check(name: str, why: str | None, detail: dict | None = None) -> dict:
@@ -605,14 +605,38 @@ def run_checks(monkeypatch: Any, mixed: Any, fixtures: dict) -> list[dict]:
     checks.append(_guarded("parts_found_under_her_order", parts_under_her_order))
 
     def searches_name_the_footage() -> dict:
+        from datetime import date
+
+        ResearchRequest = researched_text.ResearchRequest
+
         run = prepare(monkeypatch, trip, "A2")
         queries = part_queries(run, topic)
         caps = [cap for query, cap in run.searched if query != topic]
-        leaked = [w for w in expected["never_searched"] for q in queries if w in q]
+        # What leaves the server for a part: the whole prompt, not only its query. It must be
+        # the fixed instructions, today's date and the query, nothing else (no event window, no
+        # quote of her request, no clip record).
+        sent = [prompt for query, prompt in run.prompts if query != topic]
+        fixed = researched_text.GroundedResearchAgent.render_prompt(
+            None,
+            ResearchRequest(
+                topic="topic",
+                request_quote="quote",
+                today=date.fromisoformat(fx["asked_on"]),
+            ),
+        ).removesuffix('"topic"')
+        extra = [
+            prompt
+            for prompt in sent
+            if prompt
+            not in {fixed + json.dumps(q, ensure_ascii=False) for q in queries}
+        ]
+        leaked = [w for w in expected["never_searched"] for p in sent if w in p]
         got = receipts(run)
         why = None
         if sorted(queries) != sorted(expected["queries"].values()):
             why = f"searched {queries}"
+        elif len(sent) != len(queries) or extra:
+            why = f"a part's search is sent more than its query and today: {extra}"
         elif leaked:
             why = f"a neighbourhood or a model's word reached the search: {leaked}"
         elif any(cap is None or cap > 55 for cap in caps):
@@ -625,7 +649,12 @@ def run_checks(monkeypatch: Any, mixed: Any, fixtures: dict) -> list[dict]:
         return _check(
             "searches_name_what_the_footage_shows",
             why,
-            {"queries": queries, "own_limit_s": caps, "receipt": got},
+            {
+                "queries": queries,
+                "own_limit_s": caps,
+                "receipt": got,
+                "sent": [prompt.split("(UTC). ")[-1] for prompt in sent],
+            },
         )
 
     checks.append(
@@ -907,28 +936,7 @@ def run_checks(monkeypatch: Any, mixed: Any, fixtures: dict) -> list[dict]:
         undated = query(
             p1.model_copy(update={"start_at": None, "end_at": None}), slots, ""
         )
-        snapshot = {
-            "slots": [{**slot, "media_id": f"x{i}"} for i, slot in enumerate(slots)],
-            "story_parts": [
-                {
-                    **row,
-                    "place": None,
-                    "theme": "",
-                    "creator_label": None,
-                    "topic_relevant": row["part_id"] == "c",
-                }
-                for row in (
-                    {
-                        "part_id": "a",
-                        "media_ids": ["x0", "x1", "x2", "x3"],
-                        "query": "q",
-                    },
-                    {"part_id": "b", "media_ids": ["x4", "x5"], "query": "q"},
-                    {"part_id": "c", "media_ids": ["x6", "x7"]},
-                )
-            ],
-        }
-        twins = _twins(researched_text, snapshot)
+        twins = _twins(researched_text, trip, topic)
         why = None
         if no_city is not None:
             why = f"a part with no city is searched: {no_city}"
@@ -936,7 +944,7 @@ def run_checks(monkeypatch: Any, mixed: Any, fixtures: dict) -> list[dict]:
             why = f"a part showing no public setting is searched: {no_setting}"
         elif undated != expected["queries"]["p1"].removesuffix(", December 2026"):
             why = f"an undated part is not searched without its month: {undated}"
-        elif twins != {"a": "searched", "b": "same_query"}:
+        elif twins != {"p1": "searched", "p2": "same_query"}:
             why = f"two parts with the same words are searched twice: {twins}"
         return _check(
             "nothing_searched_the_footage_does_not_show",
@@ -965,8 +973,18 @@ def _part_of(query: str, expected: dict) -> str:
     )
 
 
-def _twins(researched_text: Any, snapshot: dict) -> dict:
-    chosen, skipped = researched_text._chosen_part_searches(snapshot, "B1")
+def _twins(researched_text: Any, trip: Trip, topic: str) -> dict:
+    """What becomes of the Linz streets' search when it asks Salzburg's words (B1)."""
+    tagged = researched_text.with_story_parts(_model(trip), trip.parts(), topic)
+    asked = {row["part_id"]: row.get("query") for row in tagged["story_parts"]}
+    twins = {
+        **tagged,
+        "story_parts": [
+            {**row, "query": asked["p1"]} if row["part_id"] == "p2" else row
+            for row in tagged["story_parts"]
+        ],
+    }
+    chosen, skipped = researched_text._chosen_part_searches(twins, "B1")
     out = {
         row["part_id"]: "searched" for row in chosen["story_parts"] if row.get("search")
     }
@@ -974,7 +992,8 @@ def _twins(researched_text: Any, snapshot: dict) -> dict:
     return out
 
 
-def _part_slots(trip: Trip, part: Any) -> list[dict]:
+def _model(trip: Trip) -> dict:
+    """The snapshot research reads for the trip's plan, before its parts are tagged."""
     from app.pipeline.guided_story import compile_proposal_execution_plan
     from app.services.creation_text_composition import (
         _lanes,
@@ -984,16 +1003,19 @@ def _part_slots(trip: Trip, part: Any) -> list[dict]:
 
     execution = compile_proposal_execution_plan(trip.plan.snapshot)
     texts, slots = _lanes(execution)
-    model = creation_model_snapshot(
+    return creation_model_snapshot(
         trip.plan.snapshot,
         texts=texts,
         slots=slots,
         constraints=snapshot_copy_constraints(trip.plan.snapshot, execution),
         text_requirements=None,
     )
+
+
+def _part_slots(trip: Trip, part: Any) -> list[dict]:
     from app.services.researched_text import _part_members
 
-    return _part_members(model, [part]).get(part.part_id, [])
+    return _part_members(_model(trip), [part]).get(part.part_id, [])
 
 
 def _refused() -> Any:
@@ -1052,6 +1074,10 @@ def _live_refusal(args: argparse.Namespace) -> str | None:
         return "DATABASE_URL must name a scratch database ending in _test"
     if not args.dry_run and not os.environ.get("OPENAI_API_KEY"):
         return "the search needs OPENAI_API_KEY"
+    for budget in ("AI_OPENAI_MONTHLY_BUDGET_USD", "AI_OPENAI_EVALUATION_BUDGET_USD"):
+        # OpenAI is a credit provider: at the default of 0 the ledger refuses every search.
+        if not args.dry_run and float(os.environ.get(budget) or 0) < args.max_cost_usd:
+            return f"set {budget} to at least --max-cost-usd (OpenAI's credit budget)"
     if not args.dry_run and not os.environ.get("GEMINI_API_KEY"):
         return "the writer and the reviewer need GEMINI_API_KEY"
     return None
@@ -1140,6 +1166,8 @@ def live(args: argparse.Namespace) -> int:
             test_run_id=args.test_run_id,
             estimated_max_cost_usd=args.max_cost_usd,
             reservation_approved=not args.dry_run,
+            # As the live evals (`eval_runner`): nothing leaves for a trace service.
+            extra={"skip_langfuse_trace": True, "skip_agent_run_persist": True},
         )
         started = time.monotonic()
         try:
@@ -1171,6 +1199,15 @@ def live(args: argparse.Namespace) -> int:
     out = _LIVE_OUT / f"{args.test_run_id}.json"
     out.write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str) + "\n")
     print(f"wrote {out}")
+    refused = [
+        row["part_id"]
+        for row in (report["prepared"] or {}).get("part_searches") or []
+        if row["outcome"] == "refused"
+    ]
+    if refused:
+        # The ledger refused a part's search: the run measured nothing for that part.
+        print(f"the cost ledger refused the search of {refused}", file=sys.stderr)
+        return 1
     return 0 if prepared is not None and prepared.status == "ready" else 1
 
 

@@ -1523,24 +1523,21 @@ def _chosen_part_searches(snapshot: dict, text_design: str | None) -> tuple[dict
 
     Decided once the windows are known: the layout is worked out as if every part with a query
     were found, with the function the final layout uses, and only a part that would get a window
-    there (or the hook, over the part the video opens on) is searched, at most
-    ``MAX_PART_SEARCHES`` of them, the most footage first. Two parts asking the same words are
-    one search."""
+    there is searched, at most ``MAX_PART_SEARCHES`` of them, the most footage first. Two parts
+    asking the same words are one search."""
     rows = [row for row in snapshot.get("story_parts") or [] if not row["topic_relevant"]]
     if not settings.story_part_research_enabled or not rows:
         return snapshot, []
     queried = [row for row in rows if row.get("query")]
     trial = _with_researched(snapshot, {row["part_id"] for row in queried})
     windows = design_windows(trial, text_design) if text_design else research_windows(trial)
+    # A window, not the hook alone: a part's facts reach the writer only with a window of its
+    # own (`_with_part_facts`), and the hook may then use them.
     placed = {
         window["part"]["part_id"]
         for window in windows
         if window.get("part") and not window["part"]["topic_relevant"]
     }
-    if text_design is not None:
-        hook = (_hook_part(trial, design_opening(trial)[0]) or {}).get("part")
-        if hook and not hook["topic_relevant"]:
-            placed.add(hook["part_id"])
     receipts = {
         row["part_id"]: PartSearch(part_id=row["part_id"], outcome=PartSearchOutcome.NO_QUERY)
         for row in rows

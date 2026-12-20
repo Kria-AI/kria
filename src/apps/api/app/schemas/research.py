@@ -197,7 +197,7 @@ class PartSearchOutcome(StrEnum):
     REFUSED = "refused"  # the cost guard refused it before the provider was called
     SERVICE_ERROR = "service_error"  # the model service refused or failed the call
     NO_QUERY = "no_query"  # no city, or nothing it shows is a public setting: not searched
-    NO_WINDOW = "no_window"  # no window or hook would carry its line: not searched
+    NO_WINDOW = "no_window"  # no window would carry its line: not searched
     SAME_QUERY = "same_query"  # a bigger part was searched for the same words: not searched
     OVER_CAP = "over_cap"  # MAX_PART_SEARCHES bigger parts were searched: not searched
 
