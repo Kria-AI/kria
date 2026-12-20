@@ -8,6 +8,7 @@ Failure list:
   H3 after a pause cut, start_s is on the edited-video clock.
   H4 collision (no_room): refuse, no event, no pay.
   H5 suitable creator footage: name the clip, skip generation.
+  H5b a generated scene whose words match is not creator footage; the turn still offers.
   H6 flag off: no family, no offer, request_cutaway dropped.
   H7 stored prompt is used on the later quote; digest stays stable.
   H8 a writer prompt with a logo or a named player is sanitized before it is stored.
@@ -148,6 +149,34 @@ async def test_h5_suitable_footage_skips_generation(world, rig):
     assert "I scored 12 goals this season" in (turn["reply"] or "")
     assert not turn["cutaway_actions"]
     assert cc.events(world) == []
+    assert world.fake.submits == []
+
+
+async def test_h5_a_generated_scene_is_not_creator_footage(world, rig):
+    with sync_session() as db:
+        db.add(
+            PlanItemAsset(
+                user_id=world.edit.user_id,
+                plan_item_id=world.edit.item_id,
+                kind="video",
+                status="ready",
+                media_status="ready",
+                gcs_path=f"users/{world.edit.user_id}/scene-goals.mp4",
+                source_filename="scene-goals.mp4",
+                user_context="I scored 12 goals this season",
+                analysis={
+                    "source": "generated_scene",
+                    "subject": "scored goals",
+                    "description": "player scores",
+                },
+            )
+        )
+        db.commit()
+    turn = await cc.chat(world, rig, EN)
+    assert turn["status"] == "completed", turn
+    assert "Make clip" in (turn["reply"] or "")
+    assert turn["cutaway_actions"] and turn["enqueued"] == 1
+    assert "already have a clip" not in (turn["reply"] or "").lower()
     assert world.fake.submits == []
 
 

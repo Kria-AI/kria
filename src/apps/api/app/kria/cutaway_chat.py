@@ -37,6 +37,7 @@ from app.kria.reply_language import say
 from app.kria.text_trim import trim_at_word
 from app.models import CreationThread, CreationThreadEvent, CreatorAgentTurn, PlanItemAsset
 from app.services.cutaways import CutawayRefused, available, quote_cutaway
+from app.services.generated_scenes import is_generated_scene, not_a_scene
 from app.text_fold import word_key
 
 log = structlog.get_logger()
@@ -223,7 +224,7 @@ def matching_footage(
         analysis = asset.analysis if isinstance(asset.analysis, dict) else {}
         if asset.kind != "video" or asset.status != "ready":
             continue
-        if analysis.get("cutaway") or analysis.get("source") == "generated_scene":
+        if analysis.get("cutaway") or is_generated_scene(analysis):
             continue
         hay = " ".join(
             str(part)
@@ -292,6 +293,7 @@ async def check(
                 select(PlanItemAsset).where(
                     PlanItemAsset.plan_item_id == item_id,
                     PlanItemAsset.user_id == owner_id,
+                    not_a_scene(),  # KRI-1727: a scene is no creator footage
                 )
             )
         )
