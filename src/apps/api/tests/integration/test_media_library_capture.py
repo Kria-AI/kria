@@ -382,6 +382,10 @@ async def test_reused_trip_footage_plays_in_story_parts(world):
         expected_parts = [
             (label, members & reused) for label, members in card.ANSWER_PARTS if members & reused
         ]
+        # The orphans carry no capture, no camera number and no analysis: they end the last part
+        # (prod thread b165db1a), never spread over the parts.
+        last_label, last_members = expected_parts[-1]
+        expected_parts[-1] = (last_label, last_members | {"orphan"})
 
         def scored(found):
             return found and [

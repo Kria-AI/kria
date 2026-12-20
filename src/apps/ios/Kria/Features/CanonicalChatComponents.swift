@@ -1472,6 +1472,27 @@ struct FailedStage: View {
     }
 }
 
+/// The creator stopped the render herself (KRI-1843): her choice, so no failure title and none of the server's
+/// failure lines. Her approved edit is saved; she can ask for a change. No remake button: a remake does not yet keep
+/// her chat edits, and the card cannot warn what would be lost.
+struct StoppedStage: View {
+    let replyInChat: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            AssistantHeading(
+                title: String(localized: "You stopped this video"),
+                bodyText: String(localized: "Your edit and footage are saved. Tell me what to change.")
+            )
+            Button("Reply to Kria", action: replyInChat)
+                .buttonStyle(CanonicalPrimaryButtonStyle())
+                .accessibilityIdentifier("stopped-stage-reply")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("stopped-stage")
+    }
+}
+
 struct ThinkingRow: View {
     var body: some View {
         KriaShimmerText(String(localized: "Thinking"), font: KriaFont.body(12), color: KriaColor.zinc)
@@ -1570,6 +1591,8 @@ struct ChatComposer: View {
     let canAttach: Bool
     var canSendWithoutText = false
     var blocksSubmission = false
+    /// The workspace's terms behind `blocksSubmission`, named in the release log when Send is off (KRI-1841).
+    var sendBlock: ChatSendBlockTerms? = nil
     var placeholder = String(localized: "Describe your video")
     /// The message ID for the open question, not a second copy of its text.
     var answering: String? = nil
@@ -1596,6 +1619,14 @@ struct ChatComposer: View {
             && !ChatSubmission.isBareCorrectionStub(text) && !dictationIsBusy
     }
 
+    /// KRI-1841: every term of `canSend` while Send is off with text in the box, nil otherwise. Flags only.
+    private var disabledSendLine: String? {
+        ChatSendDiagnostics.composerLine(
+            hasText: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, canSendWithoutText: canSendWithoutText,
+            isSending: isSending, blocksSubmission: blocksSubmission, block: sendBlock,
+            bareCorrectionStub: ChatSubmission.isBareCorrectionStub(text), dictationBusy: dictationIsBusy)
+    }
+
     /// 26pt matches a 52pt capsule, and stays 26pt once the field grows past one line.
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 26, style: .continuous) }
 
@@ -1618,6 +1649,9 @@ struct ChatComposer: View {
             PerfCounters.shared.set("composer.canSend", enabled ? 1 : 0)
             #endif
             if enabled { Perf.endOpenOnNextFrame("upload.pick.toSendEnabled") }
+        }
+        .onChange(of: disabledSendLine, initial: true) { _, line in
+            if let line { ChatSendDiagnostics.logComposer(line) }
         }
     }
 

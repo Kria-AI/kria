@@ -56449,6 +56449,54 @@
         }
       }
     },
+    "You stopped this video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Du hast dieses Video gestoppt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu videoyu sen durdurdun"
+          }
+        }
+      }
+    },
+    "Your edit and footage are saved. Tell me what to change." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dein Edit und dein Material sind gespeichert. Sag mir, was ich ändern soll."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Düzenlemen ve çekimlerin kayıtlı. Neyi değiştireceğimi söyle."
+          }
+        }
+      }
+    },
+    "Stopped" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Gestoppt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Durduruldu"
+          }
+        }
+      }
+    },
     "1 clip" : {
       "localizations" : {
         "de" : {
