@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.18.0] - 2026-12-20
+
+### Changed
+- fix(captions): one meaning for caption height on phone and server (KRI-1844 PR B) (#2826) <!-- release-pr: 2826 -->
+
 ## [0.92.17.0] - 2026-12-20
 
 ### Changed
