@@ -72,8 +72,10 @@ struct NativeSceneTrim: Equatable {
     }
 
     /// What the timeline says while the finger is held at a limit.
-    var hint: String? {
+    func hint(clip: Bool) -> String? {
         switch limit {
+        case .sceneStart where clip: String(localized: "Start of the clip", comment: "Timeline hint: a generated clip's edge can't be dragged past its first frame")
+        case .sceneEnd where clip: String(localized: "End of the clip", comment: "Timeline hint: a generated clip's edge can't be dragged past its last frame")
         case .sceneStart: String(localized: "Start of the scene", comment: "Timeline hint: a scene's edge can't be dragged past its first frame")
         case .sceneEnd: String(localized: "End of the scene", comment: "Timeline hint: a scene's edge can't be dragged past its last frame")
         case .card: String(localized: "Another visual is here", comment: "Timeline hint: a scene's edge stopped at another visual it may not overlap")

@@ -78,6 +78,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     /// KRI-1846: whether the transcript shows no row, and the timer that reports it.
     @State private var blankWatch = ChatBlankViewportWatch()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         ScrollViewReader { proxy in scroll(proxy) }
@@ -216,8 +217,8 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             watchBlank { $0.isCovered = new }
         }
         .onDisappear { blankWatch.stop() }
-        .kriaScrollEdgeFade(length: 56, aboveBottomInset: true)
-        .overlay(alignment: .bottomTrailing) {
+        .kriaScrollEdgeFade(length: ScrollEdgeFadeMetrics.ChatPaperScrim.height, aboveBottomInset: true, paperBottomScrim: true)
+        .overlay(alignment: .bottom) {
             ZStack {
                 if !followsLatest {
                     Button {
@@ -229,20 +230,30 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                             .padding(.horizontal, 16)
                             .frame(minHeight: 44)
                             .foregroundStyle(KriaColor.ink)
-                            .background(KriaColor.fill, in: Capsule())
-                            .shadow(color: KriaColor.ink.opacity(0.12), radius: 8, y: 3)
+                            .background { latestPillFill }
+                            .overlay(Capsule().stroke(KriaColor.ink.opacity(0.08), lineWidth: 1))
+                            .shadow(color: KriaColor.ink.opacity(0.08), radius: 8, x: 0, y: 4)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Jump to latest message")
                     .accessibilityIdentifier("chat-jump-to-latest")
-                    .padding(16)
-                    .transition(reduceMotion ? .opacity : .scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
+                    .padding(.bottom, ScrollEdgeFadeMetrics.ChatPaperScrim.latestPillBottomPadding)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.85, anchor: .bottom).combined(with: .opacity))
                 }
             }
             .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: followsLatest)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Conversation history")
+    }
+
+    @ViewBuilder private var latestPillFill: some View {
+        if KriaTransparency.isReduced(reduceTransparency) {
+            Capsule().fill(KriaColor.paper)
+        } else {
+            Capsule().fill(.ultraThinMaterial)
+            Capsule().fill(KriaColor.paper.opacity(0.88))
+        }
     }
 
     @ViewBuilder private var transcript: some View {
