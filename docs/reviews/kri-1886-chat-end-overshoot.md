@@ -98,6 +98,13 @@ measured.
 - When scrolling settles (phase idle), the last overshoot the watcher saw is corrected. This covers one that landed while the scroll view was moving, which the watcher skips.
 - The changed file was type-checked locally against stand-ins for the app's own types. The fix has not been run yet.
 
+## Third path, found on the repeat probe (50677135997, `959e00179`)
+
+`testJumpingToLatestTwiceAtTheSameHeightRestsAtTheEnd` passed iterations 1 and 3 but failed iteration 2 on jump 1. After the "Latest" tap, "Open editor" rested at (101, 505.3) instead of the hand-scrolled end at (117, 575.3): 16 pt sideways and 70 pt past the end. It was still there a second later. The tap came 3.8 s after the last swipe, so the reader was not scrolling.
+
+- **Likely cause:** the pill glides with an animated bottom edge, which overshoots. The watcher corrects mid-glide (to a point), but the glide carries on to its old target. Once it stops, the position is the point, not the edge, so neither the watcher nor the settle check acts again. Whether a run passes depends on when the correction lands in the glide, which explains passing on iterations 1 and 3. This was inferred from the code and the frames, not logged.
+- **Change:** the pill glides to the end the watcher last measured, as a point. No animated edge is left. The watcher records the measured end on every offset or size change, and it falls back to the edge only if nothing has been measured yet.
+
 ## Tests (KRI-1886, after review)
 
 In `CreationUITests`:

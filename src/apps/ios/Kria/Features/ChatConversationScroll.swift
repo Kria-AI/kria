@@ -69,8 +69,8 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     @State private var heightFollows = HeightFollowBudget()
     /// Bumped by each resize that `pinsEndAfterResize` defers; the latest one pins the end.
     @State private var resizesToPin = 0
-    /// The end the scroll view went past, as last reported; nil while it rests within the content.
-    @State private var overshoot = ChatEndOvershoot()
+    /// The end as last measured, and the end the scroll view went past (nil while it rests within the content).
+    @State private var scrollEnd = ChatScrollEnd()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -117,7 +117,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 followsLatest = nearBottom
                 heightFollows.refill()
                 // An overshoot that landed while the scroll view was moving was skipped below; settle it now.
-                returnToEnd(overshoot.end)
+                returnToEnd(scrollEnd.overshot)
             }
         }
         .onScrollGeometryChange(for: BottomLayout.self) { geometry in
@@ -159,7 +159,8 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             // the editor chat UI test). Once it overshoots, the clamped end becomes the position, so a redraw keeps the
             // chat there. The placement carries the offset, so each new jump to the end is seen, even one that lands
             // where the last one did.
-            overshoot.end = placement.overshootEnd
+            scrollEnd.measured = placement.end
+            scrollEnd.overshot = placement.overshootEnd
             returnToEnd(placement.overshootEnd)
         }
         .onChange(of: ConversationUpdate(token: updateToken, request: scrollRequest)) { old, new in
@@ -194,7 +195,10 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 if !followsLatest {
                     Button {
                         followsLatest = true
-                        scrollToEnd(animated: true)
+                        // KRI-1886: glide to the measured end. An animated bottom edge overshoots and keeps going
+                        // after the correction lands mid-glide, and then the position is no longer the edge, so it
+                        // rests past the end (#2844 repeat probe, jump 1).
+                        scrollToEnd(animated: true, to: scrollEnd.measured)
                     } label: {
                         Label("Latest", systemImage: "arrow.down")
                             .font(KriaFont.body(12).weight(.semibold))
@@ -246,15 +250,19 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     /// Where the scroll view rests, and the end it should rest at when it has gone past it.
     private struct EndPlacement: Equatable {
         let offset: CGPoint
-        /// The end as a scroll position, when the offset is past it or off to the side. A position's point is
-        /// measured from the content's top; the offset is measured from under the top inset.
-        let overshootEnd: CGPoint?
+        /// The end as a scroll position. A position's point is measured from the content's top; the offset is
+        /// measured from under the top inset.
+        let end: CGPoint
+        let overshoots: Bool
+
+        /// The end, when the offset is past it or off to the side.
+        var overshootEnd: CGPoint? { overshoots ? end : nil }
 
         init(_ geometry: ScrollGeometry) {
             offset = geometry.contentOffset
-            let end = max(0, geometry.contentSize.height - geometry.containerSize.height)
-            let overshoots = offset.y > end - geometry.contentInsets.top + 0.5 || abs(offset.x) > 0.5
-            overshootEnd = overshoots ? CGPoint(x: 0, y: end) : nil
+            let endY = max(0, geometry.contentSize.height - geometry.containerSize.height)
+            end = CGPoint(x: 0, y: endY)
+            overshoots = offset.y > endY - geometry.contentInsets.top + 0.5 || abs(offset.x) > 0.5
         }
     }
 
@@ -331,8 +339,9 @@ enum ChatConversationSpacing {
 }
 
 /// Kept outside SwiftUI's state like `HeightFollowBudget`: recording it inside a geometry callback must not redraw.
-final class ChatEndOvershoot {
-    var end: CGPoint?
+final class ChatScrollEnd {
+    var measured: CGPoint?
+    var overshot: CGPoint?
 }
 
 /// A count kept outside SwiftUI's state on purpose: spending it inside a geometry callback must not redraw the
