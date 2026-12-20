@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.29.0] - 2026-12-20
+
+### Changed
+- Paper-white chat scrim and floating frosted composer (#2845) <!-- release-pr: 2845 -->
+
 ## [0.92.28.0] - 2026-12-20
 
 ### Changed
