@@ -59,6 +59,18 @@ POST_CAPTION_TIMEOUT_S = 8.0
 _EVENT_SCAN_LIMIT = 600
 
 
+def _look_label(style_id: object) -> str:
+    """KRI-1845: a look as the creator reads it, never its style id ("Guided story v2")."""
+    known = {
+        "guided_story_v1": lambda: say(en="Story style", tr="Hikâye stili"),
+        "guided_story_v2": lambda: say(en="Story style", tr="Hikâye stili"),
+    }
+    name = known.get(str(style_id))
+    if name is not None:
+        return name()
+    return re.sub(r"_v\d+$", "", str(style_id)).replace("_", " ").capitalize()
+
+
 def block(
     section_id: str,
     state: str,
@@ -1097,7 +1109,7 @@ def _summary_block(plan: dict[str, Any], section: str) -> dict[str, Any]:
         typography = plan.get("typography")
         style_id = typography.get("style_id") if isinstance(typography, dict) else None
         if style_id:
-            return block("look", "decided", str(style_id).replace("_", " ").capitalize())
+            return block("look", "decided", _look_label(style_id))
         return _skipped("look")
     if section == "post_caption":
         caption = plan.get("post_caption")
@@ -1235,9 +1247,7 @@ def blocks_from_phone_recipe(
     )
     clean_look = str(look or "").strip()
     by_section["look"] = (
-        block("look", "decided", clean_look.replace("_", " ").capitalize())
-        if clean_look
-        else _skipped("look")
+        block("look", "decided", _look_label(clean_look)) if clean_look else _skipped("look")
     )
     by_section["post_caption"] = pending_post_caption()
     if enabled():
@@ -1332,7 +1342,7 @@ def cloud_decision_blocks(
         else block("title", "decided", "Not used", skipped=True)
     )
     look = (
-        block("look", "decided", str(style_set_id).replace("_", " ").capitalize())
+        block("look", "decided", _look_label(style_set_id))
         if style_set_id
         else block("look", "decided", "Not used", skipped=True)
     )

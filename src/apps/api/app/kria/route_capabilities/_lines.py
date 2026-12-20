@@ -101,13 +101,25 @@ def story(value: Any, _s: Mapping[str, Any]) -> str | None:
     )
 
 
+def caption_style_name(value: Any) -> str:
+    """KRI-1845: a caption style as the creator reads it ("Temiz"), never its id ("clean")."""
+    names = {
+        "clean": lambda: say(en="Clean", tr="Temiz"),
+        "kinetic": lambda: say(en="Kinetic", tr="Hareketli"),
+        "karaoke": lambda: say(en="Karaoke", tr="Karaoke"),
+        "editorial": lambda: say(en="Editorial", tr="Editoryal"),
+    }
+    name = names.get(str(value))
+    return name() if name is not None else str(value).replace("_", " ").capitalize()
+
+
 def caption_style(value: Any, _s: Mapping[str, Any]) -> str | None:
     if not value or value in {"auto", "none"}:
         return None
     return say(
         en="I can't apply the {value} caption style on this video yet, so it won't be used",
         tr="{value} altyazı stilini bu videoda henüz uygulayamıyorum, kullanılmayacak",
-        value=value,
+        value=caption_style_name(value),
     )
 
 
