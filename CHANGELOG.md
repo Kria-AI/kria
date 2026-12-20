@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.32.0] - 2026-12-20
+
+### Changed
+- fix(editor-chat): count clips as the screen plays them and name the one removed (KRI-1848 PR A) (#2818) <!-- release-pr: 2818 -->
+
 ## [0.92.31.0] - 2026-12-20
 
 ### Changed
