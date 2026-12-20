@@ -4605,6 +4605,11 @@
    "app/tasks/kria_runtime.py",
    "I didn't make a new draft. The last one is no longer waiting for your approval.",
    "Yeni bir taslak yapmadım. Son taslak artık onayını beklemiyor."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "You stopped this video before it finished. Your edit and footage are saved. Tell me what to change.",
+   "Bu videoyu bitmeden sen durdurdun. Düzenlemen ve çekimlerin kayıtlı. Neyi değiştireceğimi söyle."
   ]
  ],
  "retired": [

@@ -3762,6 +3762,46 @@ final class CreationUITests: XCTestCase {
         attach(app, "plan-feed-stopped")
     }
 
+    /// KRI-1843 A: a Stop is the creator's own choice. The server sends the stopped job as `cancelled` +
+    /// `cancelled_by_user` with its generic English failure line; the chat says she stopped it and keeps a way to reply,
+    /// never "Your video wasn’t made" or the server's line. No remake offer: a remake does not yet keep her chat edits.
+    func testLivePlanFeedStopIsNotShownAsAFailure() {
+        let app = launchLivePlanFeed(reduceMotion: true)
+        let stop = app.buttons["plan-feed-stop"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 30))
+        stop.tap()
+        XCTAssertTrue(eventually(timeout: 20) { !app.otherElements["plan-feed"].exists }, "a stopped render leaves the feed")
+        func text(_ fragment: String) -> XCUIElement {
+            app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
+        }
+        let stopped = text("You stopped this video"), failed = text("Your video wasn’t made")
+        XCTAssertTrue(eventually(timeout: 10) { stopped.exists || failed.exists }, app.debugDescription)
+        attach(app, "plan-feed-stopped-card")
+        XCTAssertTrue(stopped.exists, "the stop reads as hers")
+        XCTAssertFalse(failed.exists, "a stop is not a failure")
+        XCTAssertFalse(text("went wrong").exists, "the server's failure line stays off the card")
+        XCTAssertFalse(app.buttons["stopped-stage-make-again"].exists, "no remake offer on a stopped card")
+        XCTAssertFalse(text("again").exists, "the card copy offers no remake either")
+        let reply = app.buttons["stopped-stage-reply"]
+        XCTAssertTrue(reply.exists)
+        assertTouchTarget(reply.frame.height)
+        XCTAssertFalse(app.buttons["Open editor"].exists)
+
+        // The projects drawer agrees with the card: her stop, not "Needs attention".
+        app.buttons["Open projects"].tap()
+        func labelled(_ fragment: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
+        }
+        XCTAssertTrue(eventually(timeout: 10) { labelled("Stopped").exists }, app.debugDescription)
+        XCTAssertFalse(labelled("Needs attention").exists)
+        app.buttons["Close projects"].tap()
+        XCTAssertTrue(eventually(timeout: 5) { !app.buttons["drawer-new-chat"].exists })
+
+        // "Reply to Kria" puts her in the chat box to say what to change.
+        app.buttons["stopped-stage-reply"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Reply opens the keyboard on the chat box")
+    }
+
     func testLivePlanFeedStopHidesWhenTheRenderCannotBeCancelled() {
         let app = launchLivePlanFeed(reduceMotion: true, cancel: "unavailable")
         let stop = app.buttons["plan-feed-stop"]
