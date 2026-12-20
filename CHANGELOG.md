@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.21.0] - 2026-12-20
+
+### Changed
+- iOS chat: header format pill, footage strip, look carousel (#2798) <!-- release-pr: 2798 -->
+
 ## [0.92.20.0] - 2026-12-20
 
 ### Fixed
