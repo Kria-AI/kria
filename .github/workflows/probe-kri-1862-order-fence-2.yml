@@ -1,0 +1,83 @@
+# Temporary probe for Kria-AI/kria#2806 (KRI-1862). Lives only on probe/kri-1862-order-fence-2; never merged.
+# PR CI runs only the UI smoke set for this PR (ChatWorkspaceView.swift selects `full`), so the two targeted
+# ClipOrderUITests run here: three times with the fence, then once with the fence patched out (red control).
+name: Probe KRI-1862 order fence
+on:
+  push:
+    branches: [probe/kri-1862-order-fence-2]
+concurrency:
+  group: probe-kri-1862-order-fence-2
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - name: The tree under test is the PR head exactly (only the probe files differ)
+        env:
+          PR_HEAD: af3a75fb099d73d5aaba717b7813f6dc1cfc7a62
+        run: |
+          test "$(git rev-parse HEAD~1)" = "$PR_HEAD"
+          git diff --exit-code --stat "$PR_HEAD" HEAD -- . ':!.github/probe' ':!.github/workflows/probe-kri-1862-order-fence-2.yml'
+          git diff --stat "$PR_HEAD" HEAD
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Start simulator boot early
+        run: |
+          mkdir -p test-results/ios
+          nohup env KRIA_IOS_TEST_MODE=boot bash scripts/ios/verify.sh > test-results/ios/early-boot.log 2>&1 &
+      - run: brew install xcodegen
+      - name: Identify Xcode cache
+        id: xcode-cache
+        run: |
+          echo "image=${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+          echo "toolchain=$({ xcode-select -p; xcodebuild -version; } | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Hash Xcode cache inputs
+        id: xcode-inputs
+        run: |
+          git ls-files -z -- src/apps/ios/project.yml ':(glob)src/apps/ios/**/Package.resolved' ':(glob)src/apps/ios/**/Package.swift' > "$RUNNER_TEMP/xcode-inputs"
+          echo "hash=$(xargs -0 shasum -a 256 < "$RUNNER_TEMP/xcode-inputs" | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Restore Xcode build data (read only)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            src/apps/ios/.derived-data/Build
+            src/apps/ios/.derived-data/SourcePackages
+            src/apps/ios/.derived-data/ModuleCache.noindex
+            src/apps/ios/.derived-data/SDKStatCaches.noindex
+            src/apps/ios/.derived-data/CompilationCache.noindex
+          key: probe-never-saved-${{ github.sha }}
+          restore-keys: |
+            ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-
+      - name: Build the PR head (with the fence)
+        env:
+          KRIA_IOS_TEST_MODE: prepare-ui
+          KRIA_RESTORE_INPUT_TIMES: "1"
+          KRIA_IOS_UNIT_TESTS: "0"
+        run: bash scripts/ios/verify.sh
+      - name: Both tap orders with the fence, three times (both tests must pass)
+        run: bash .github/probe/kri-1862-run.sh fence 3
+      - name: Build with the fence patched out
+        env:
+          KRIA_IOS_TEST_MODE: prepare-ui
+          KRIA_IOS_UNIT_TESTS: "0"
+        run: |
+          git apply .github/probe/kri-1862-no-fence.patch
+          git diff --stat -- src/apps/ios
+          bash scripts/ios/verify.sh
+      - name: Without the fence (the wait test must fail, the card-back test must pass)
+        run: bash .github/probe/kri-1862-run.sh no-fence 1
+      - name: Upload probe logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-kri-1862-order-fence-2-logs
+          path: |
+            test-results/ios/probe-*/ui.log
+          retention-days: 14
+          if-no-files-found: ignore
