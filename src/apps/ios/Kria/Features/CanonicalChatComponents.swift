@@ -1567,6 +1567,8 @@ struct ChatComposer: View {
     let canAttach: Bool
     var canSendWithoutText = false
     var blocksSubmission = false
+    /// The workspace's terms behind `blocksSubmission`, named in the release log when Send is off (KRI-1841).
+    var sendBlock: ChatSendBlockTerms? = nil
     var placeholder = String(localized: "Describe your video")
     /// The message ID for the open question, not a second copy of its text.
     var answering: String? = nil
@@ -1593,6 +1595,14 @@ struct ChatComposer: View {
             && !ChatSubmission.isBareCorrectionStub(text) && !dictationIsBusy
     }
 
+    /// KRI-1841: every term of `canSend` while Send is off with text in the box, nil otherwise. Flags only.
+    private var disabledSendLine: String? {
+        ChatSendDiagnostics.composerLine(
+            hasText: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, canSendWithoutText: canSendWithoutText,
+            isSending: isSending, blocksSubmission: blocksSubmission, block: sendBlock,
+            bareCorrectionStub: ChatSubmission.isBareCorrectionStub(text), dictationBusy: dictationIsBusy)
+    }
+
     /// 26pt matches a 52pt capsule, and stays 26pt once the field grows past one line.
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 26, style: .continuous) }
 
@@ -1615,6 +1625,9 @@ struct ChatComposer: View {
             PerfCounters.shared.set("composer.canSend", enabled ? 1 : 0)
             #endif
             if enabled { Perf.endOpenOnNextFrame("upload.pick.toSendEnabled") }
+        }
+        .onChange(of: disabledSendLine, initial: true) { _, line in
+            if let line { ChatSendDiagnostics.logComposer(line) }
         }
     }
 
