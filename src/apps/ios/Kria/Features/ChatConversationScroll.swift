@@ -142,19 +142,17 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             guard !Task.isCancelled, followsLatest, !userIsScrolling else { return }
             scrollToEnd()
         }
-        .onScrollGeometryChange(for: CGPoint?.self) { geometry in
+        .onScrollGeometryChange(for: EndPlacement.self) { geometry in
+            EndPlacement(geometry)
+        } action: { _, placement in
             // KRI-1886: `scrollTo(edge: .bottom)` places the edge by the lazy stack (the scroll-target layout), not
             // the content: it lands 16 pt to the side and past the end by the bottom inset less the 28 pt padding. The
             // scroll view clamps that a frame later but keeps the edge as its position, so a later redraw puts the
             // overshoot back and the chat rests there, shifted; a tap aimed a moment before misses ("Open editor" in
             // the editor chat UI test). Once it overshoots, the clamped end becomes the position, so a redraw keeps the
-            // chat there. A position's point is measured from the content's top, the offset from under the top inset.
-            let end = max(0, geometry.contentSize.height - geometry.containerSize.height)
-            let overshoots = geometry.contentOffset.y > end - geometry.contentInsets.top + 0.5
-                || abs(geometry.contentOffset.x) > 0.5
-            return overshoots ? CGPoint(x: 0, y: end) : nil
-        } action: { _, end in
-            guard let end, scrollPosition.edge == .bottom, !userIsScrolling else { return }
+            // chat there. The placement carries the offset, so each new jump to the end is seen, even one that lands
+            // where the last one did.
+            guard let end = placement.overshootEnd, scrollPosition.edge == .bottom, !userIsScrolling else { return }
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) { scrollPosition.scrollTo(point: end) }
@@ -235,6 +233,21 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         let height: CGFloat
         let inset: CGFloat
         let viewport: CGFloat
+    }
+
+    /// Where the scroll view rests, and the end it should rest at when it has gone past it.
+    private struct EndPlacement: Equatable {
+        let offset: CGPoint
+        /// The end as a scroll position, when the offset is past it or off to the side. A position's point is
+        /// measured from the content's top; the offset is measured from under the top inset.
+        let overshootEnd: CGPoint?
+
+        init(_ geometry: ScrollGeometry) {
+            offset = geometry.contentOffset
+            let end = max(0, geometry.contentSize.height - geometry.containerSize.height)
+            let overshoots = offset.y > end - geometry.contentInsets.top + 0.5 || abs(offset.x) > 0.5
+            overshootEnd = overshoots ? CGPoint(x: 0, y: end) : nil
+        }
     }
 
     private struct ConversationUpdate: Equatable {

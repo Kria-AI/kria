@@ -72,13 +72,44 @@ A position's point is measured from the content's top, and the offset is measure
 under the top inset. The first local try passed the end offset (490) as the point and
 landed at 326, which is 164 short and equals the top inset.
 
-From then on, a redraw re-applies the exact end. User scrolling and the question jump
-never hold the edge position, so the fix leaves them alone.
+From then on, a redraw re-applies the exact end. The value the scroll view reports
+carries the offset itself, not only the end. So a second jump that overshoots to the same
+end at the same content height still changes the value and is corrected. With only the end
+as the value, the change callback would not fire for it (review on #2844).
+
+The correction acts only while the position is the bottom edge that `scrollToEnd()` set
+and the reader is not scrolling. The question jump puts a message at the top by its id, so
+it is expected to be untouched; its UI test in the full suite checks that. Growth after a
+correction (a reply arriving) goes through the existing paths: each conversation update
+calls `scrollToEnd()` again, and the `BottomLayout` height budget covers rows being
+measured.
+
+## Tests (KRI-1886, after review)
+
+In `CreationUITests`:
+
+- **`testJumpingToLatestTwiceAtTheSameHeightRestsAtTheEnd`:** the editor chat fixture.
+  The reader scrolls back to the end by hand, which gives the true resting frame of
+  "Open editor". Then three jumps run via the "Latest" pill, each from the same content
+  height. After jumps 1 and 2 the frame must match the hand-scrolled end, sideways and
+  vertically, once settled and a second later. After jump 3 the test taps at once, like
+  the editor chat test, and the editor must open.
+- **`testJumpingToLatestAtALargeTextSizeRestsAtTheEnd`:** the same at AccessibilityXL.
+- **`testReplyArrivingAfterTheJumpToTheEndStaysInView`:** long history with a slow reply.
+  Send jumps to the end, and the reply arrives after the clamp. The reply must be in view
+  (hittable, not under the composer), and the "Latest" pill must not show.
+- **Question jump:** `testCreativeCopyQuestionShowsOneQuestionAndCompactReturnLink`, which
+  already exists, covers it.
+- **Reader anchoring:** `testIncomingResponseDoesNotPullReaderFromScrolledHistory`, which
+  already exists, covers it. Its launch and send moved into a shared helper, and its
+  checks are unchanged.
 
 ## Remaining gaps
 
-- **Local check of the final version:** the build that passes y = content height −
-  visible height was not run locally. The shared Mac ran out of disk while linking,
-  and local iPhone builds were then paused. Its evidence is this PR's full native UI
-  suite and a manual full CI run on the branch.
+- **Local check of the final version:** not run locally. The shared Mac ran out of disk
+  while linking, and local iPhone builds were then paused. The new tests were only
+  type-checked locally (`swiftc -typecheck` over `Tests/KriaUITests`). Their evidence is
+  this PR's full native UI suite.
+- **Red first:** the new tests were not shown failing on main. That would take a
+  tests-only CI run without the fix.
 - **Physical iPhone:** not tried.
