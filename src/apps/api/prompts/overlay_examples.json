@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-29-research-23",
+  "version": "2026-12-13-research-24",
   "examples": [
     {
       "id": "pov-surprise-karaoke-01",
@@ -439,6 +439,17 @@
       "highlight_color": "#A3E635",
       "niche": "lifestyle & taste education",
       "source": "tiktok market research 2026-11-22"
+    },
+    {
+      "id": "beauty-struggle-karaoke-01",
+      "content_profile": "first-person relatable problem statement tied to a season or physical condition, before a product or routine solution — beauty, skincare, or health context",
+      "effect": "karaoke-line",
+      "text": "having dry skin in winter is a whole other battle",
+      "highlight_word": "battle",
+      "position": "center",
+      "size_class": "large",
+      "text_color": "#FFFFFF",
+      "highlight_color": "#FF6B6B"
     }
   ]
 }

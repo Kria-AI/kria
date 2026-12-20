@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-29-research-23",
+  "version": "2026-12-13-research-24",
   "_comment": "Idea bank mined by the weekly /research-tiktok agent from high-performing posts. Templated for adaptation, niche-tagged. Seeded 2026-05-29 from 4 public accounts; 2026-05-30 added optional `performance` (view_index = views / account median, engagement_rate) so the runtime ranking prefers ideas that actually performed. CONTENT_PLAN_PROMPT_VERSION is a fingerprint of this file, so an edit needs no prompt-version bump.",
   "ideas": [
     {
@@ -371,7 +371,7 @@
       "filming_context": "candid or portrait footage from the moment it happened — the unplanned energy shows; 15-30s or longer as a travel-day diary if warranted",
       "source": "tiktok:@izzsiomoi (2026-11)",
       "performance": {
-        "engagement_rate": 0.200,
+        "engagement_rate": 0.2,
         "view_index": 2.81,
         "sampled_at": "2026-11-01"
       }
@@ -528,6 +528,34 @@
         "engagement_rate": 0.0237,
         "view_index": 2.3,
         "sampled_at": "2026-11-22"
+      }
+    },
+    {
+      "id": "seasonal-struggle-solution-01",
+      "niche": "beauty & skincare",
+      "pillar": "seasonal skincare struggles",
+      "idea": "open with a candid first-person statement about a seasonal skin or body struggle, then reveal the product or routine that actually helped",
+      "hook_pattern": "having [condition] in [season] is a whole separate battle",
+      "filming_context": "start tight on the problem area or a frustrated-but-relatable expression, cut to the solution product, then a brief before-and-after or application moment",
+      "source": "tiktok:@nermozdemir (2026-12)",
+      "performance": {
+        "engagement_rate": 0.0004,
+        "view_index": 48.3,
+        "sampled_at": "2026-12"
+      }
+    },
+    {
+      "id": "solo-city-portrait-moment-01",
+      "niche": "travel & lifestyle",
+      "pillar": "solo travel",
+      "idea": "a single beautiful, fleeting moment in a foreign city — 10-15 seconds, one clip, feeling as caption",
+      "hook_pattern": "[city] in [season]",
+      "filming_context": "one handheld clip of a street, square or café at the right light; caption names only the feeling or the month, not the place",
+      "source": "tiktok:@allexmarielle (2026-12)",
+      "performance": {
+        "engagement_rate": 0.1948,
+        "view_index": 3.2,
+        "sampled_at": "2026-12"
       }
     }
   ]
