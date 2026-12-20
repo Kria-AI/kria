@@ -1030,7 +1030,6 @@ def _refused() -> Any:
 
 def run() -> dict:
     mixed = _load("score_fenerbahce_lask_mixed_capture", MIXED)
-    mixed._bootstrap()
     fixtures = {
         "part": json.loads(FIXTURE.read_text()),
         "mixed": json.loads(mixed.FIXTURE.read_text()),
@@ -1229,6 +1228,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.live or args.dry_run:
         return live(args)
+    # Offline env and blocked sockets for this process only: under pytest the wrapper blocks
+    # sockets itself, and the test run's environment (DATABASE_URL) stays as it is.
+    _load("score_fenerbahce_lask_mixed_capture", MIXED)._bootstrap()
     report = run()
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False, default=str))
