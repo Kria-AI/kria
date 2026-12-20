@@ -661,14 +661,20 @@ def caption_y_fields(variant: dict, y_frac: float) -> dict:
     A phone variant keeps that spot twice: ``caption_margin_v`` and, once a generation
     resolved its geometry, ``caption_editor_style.position_y_frac`` -- which
     `caption_look_from_variant` and the iOS editor read first. Moving only the margin
-    leaves the drawn captions where they were (KRI-1008). A variant without a style y
-    keeps the margin-only shape.
+    leaves the drawn captions where they were (KRI-1008).
+
+    KRI-1844: a device variant without a style y gets one too. This module centres the
+    block on either value, but iPhone builds before KRI-1844 hang a lane-only y from the
+    block's bottom edge, so their preview sat about half a block above the saved video.
+    A cloud-burned variant keeps the margin-only shape: its ASS burn hangs the block from
+    MarginV and reads no style y.
     """
     from app.pipeline.captions import y_frac_to_margin_v
 
     fields: dict = {"caption_margin_v": y_frac_to_margin_v(y_frac)}
     style = variant.get("caption_editor_style")
-    if isinstance(style, dict) and style.get("position_y_frac") is not None:
+    style = style if isinstance(style, dict) else {}
+    if style.get("position_y_frac") is not None or variant.get("render_destination") == "device":
         fields["caption_editor_style"] = {**style, "position_y_frac": y_frac}
     return fields
 

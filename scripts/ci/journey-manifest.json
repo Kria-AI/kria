@@ -1268,10 +1268,11 @@
     {
       "id": "kri-1843-remake-after-chat-edits",
       "needs_native": false,
-      "api_tests": "tests/kria/test_kri1843_remake_after_chat_edits_postgres.py tests/kria/test_kri1843_recorded_refusals.py tests/kria/test_kri1843_title_after_skip.py",
+      "api_tests": "tests/kria/test_kri1843_remake_after_chat_edits_postgres.py tests/kria/test_kri1843_recorded_refusals.py tests/kria/test_kri1843_title_after_skip.py tests/kria/test_kri1843_readiness_refusals.py",
       "paths": [
         "src/apps/api/app/kria/recorded_refusals.py",
         "src/apps/api/tests/kria/test_kri1843_recorded_refusals.py",
+        "src/apps/api/tests/kria/test_kri1843_readiness_refusals.py",
         "src/apps/api/tests/kria/test_kri1843_title_after_skip.py",
         "src/apps/api/tests/kria/test_kri1843_remake_after_chat_edits_postgres.py"
       ]
@@ -4469,6 +4470,68 @@
       ]
     },
     {
+      "id": "kri-1822-generated-clip-iphone",
+      "needs_native": true,
+      "api_tests": "tests/services/test_cutaways_postgres.py tests/test_client_protocol_single_source.py",
+      "xctests": [
+        "KriaTests/CutawayTests/testD7AnUnknownStateIsListedAndDoesNotSpin",
+        "KriaTests/CutawayTests/testD19OnlyAWholeFirstVersionOfferOfThisEditIsDrawnAndOnlyOnce",
+        "KriaTests/CutawayTests/testD8EveryRefusalShowsTheServersSentence",
+        "KriaTests/CutawayTests/testD1TwoTapsSendOneApproval",
+        "KriaTests/CutawayTests/testD2D9ALostAnswerSendsTheSameDigestAgain",
+        "KriaTests/CutawayTests/testD9WithNoConnectionTheButtonComesBackWithTheSameQuote",
+        "KriaTests/CutawayTests/testD3AStaleQuoteAsksAgainAndSendsNothingByItself",
+        "KriaTests/CutawayTests/testD4D5WithoutConsentNothingIsSentAndOnlyAFailureIsSaid",
+        "KriaTests/CutawayTests/testARefusedQuoteSaysWhyAndATapAsksAgain",
+        "KriaTests/CutawayTests/testD6D10ARelaunchFindsTheClipAndKeepsAskingThroughABadConnection",
+        "KriaTests/CutawayTests/testAnOfferWhoseClipExistsAsksForNoQuote",
+        "KriaTests/CutawayTests/testD15AnotherVersionIsOneTapOneQuoteAndOneApproval",
+        "KriaTests/CutawayTests/testD13TheEditIsSettledBeforeAMoveAndAFailedSaveSendsNothing",
+        "KriaTests/CutawayTests/testARefusedMoveSaysWhyAndReadsTheListAgain",
+        "KriaTests/CutawayTests/testAnotherEditForgetsThisOne",
+        "KriaTests/CutawayTests/testD21ARefusedCheckEndsTheSpinnerAndCheckingAgainBuysNothing",
+        "KriaTests/CutawayTests/testD21AnAnswerThatCannotBeReadEndsTheSpinnerToo",
+        "KriaTests/CutawayTests/testD10WithNoConnectionTheChecksEnd",
+        "KriaTests/CutawayTests/testD22TheChecksEndWithTheLastScreenAndGoOnWhenOneComesBack",
+        "KriaTests/CutawayTests/testD22AScreenThatGoesAwayLetsItsClipsGo",
+        "KriaTests/NativeEditorSessionTests/testB1ASavedVersionGoesOnPlayingItsOwnFileAndTheEarlierOneItsOwn",
+        "KriaTests/NativeEditorSessionTests/testB1AReplacedPictureGoesOnPlayingAfterSave",
+        "KriaTests/NativeEditorSessionTests/testB1TheSavedVersionPlaysOnceItsVideoIsFinished",
+        "KriaTests/NativeEditorSessionTests/testB1TheSavedVersionPlaysWhenThePreviewIsKeptThroughTheSave",
+        "KriaTests/NativeEditorSessionTests/testB2AnUnsavedTrimComesBackWithItsVersion",
+        "KriaTests/NativeEditorSessionTests/testB2ATrimComesBackToAVersionThatWasNeverSaved",
+        "KriaTests/NativeEditorSessionTests/testB2ASaveBetweenTheVersionsKeepsTheHiddenTrim",
+        "KriaTests/NativeEditorSessionTests/testB2AVersionNeverPlaysPastItsOwnLastFrame",
+        "KriaTests/NativeEditorSessionTests/testB2ATrimSheUndidDoesNotComeBack",
+        "KriaUITests/CutawayUITests/testD21ARefusedCheckOffersToCheckAgainInsteadOfSpinning",
+        "KriaUITests/CutawayUITests/testD18AClipToCheckKeepsItsActionsInWholeWords",
+        "KriaUITests/CutawayUITests/testD18AClipToCheckKeepsItsActionsInWholeWordsAtTheLargestText",
+        "KriaUITests/CutawayUITests/testD1D16MakeClipIsMadeOnceAndUndoLeavesTheVersionToUseAgain",
+        "KriaUITests/CutawayUITests/testD3AStaleQuoteShowsTheNewPlaceAndWaitsForANewTap",
+        "KriaUITests/CutawayUITests/testD6ARelaunchGoesOnWithTheClipBeingMade",
+        "KriaUITests/CutawayUITests/testD7D8AFailedVersionSaysWhyAndAnotherCanBeMade",
+        "KriaUITests/CutawayUITests/testD7AStateThisAppDoesNotKnowShowsTheServersSentenceAndDoesNotSpin",
+        "KriaUITests/CutawayUITests/testD17AnAccountWithoutClipsSeesNoCard",
+        "KriaUITests/CutawayUITests/testD18TurkishARightToLeftQuoteAndTheLargestTextKeepTheActionsOnTheCard",
+        "KriaUITests/CutawayUITests/testD11D15VersionsAreChosenMadeCheckedAndUndoneWithoutASceneAction",
+        "KriaUITests/CutawayUITests/testD24AClipWhoseListCannotBeReadOffersNoSceneAction",
+        "KriaUITests/CutawayUITests/testD11AClipsEdgeStopsAtItsLastFrameAndSaysClip",
+        "KriaUITests/CutawayUITests/testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed"
+      ],
+      "paths": [
+        "src/apps/api/app/services/cutaways.py",
+        "src/apps/api/app/routes/cutaways.py",
+        "src/apps/api/tests/kria/cutaway_chain.py",
+        "src/apps/api/tests/services/test_cutaways_postgres.py",
+        "src/apps/ios/Kria/Core/Cutaway.swift",
+        "src/apps/ios/Kria/Core/CutawayCoordinator.swift",
+        "src/apps/ios/Kria/Features/CutawayCards.swift",
+        "src/apps/ios/Kria/Features/CutawayUITestFixture.swift",
+        "src/apps/ios/Tests/KriaTests/CutawayTests.swift",
+        "src/apps/ios/Tests/KriaUITests/CutawayUITests.swift"
+      ]
+    },
+    {
       "id": "kri-1818-fal-video-jobs",
       "needs_native": false,
       "api_tests": "tests/services/test_fal_video_jobs_postgres.py tests/services/test_fal_transport.py tests/services/test_ai_cost_control.py tests/services/test_generated_scenes.py tests/routes/test_me_account.py tests/tasks/test_task_time_limits.py tests/test_encoder_policy.py tests/test_content_plan_schema.py",
@@ -4856,12 +4919,13 @@
     {
       "id": "kri-1816-story-parts-order",
       "needs_native": false,
-      "api_tests": "tests/kria/test_fenerbahce_lask_trip_replay.py tests/kria/test_fenerbahce_lask_research_replay.py tests/kria/test_fenerbahce_lask_mixed_capture_replay.py tests/kria/test_clip_order_shown_pin_postgres.py tests/kria/test_fenerbahce_lask_undated_replay.py tests/kria/test_leverkusen_m1_simpler_keeps_filming_order.py tests/kria/test_story_answer_not_a_request_postgres.py tests/services/test_event_window.py",
+      "api_tests": "tests/kria/test_fenerbahce_lask_trip_replay.py tests/kria/test_fenerbahce_lask_part_research_replay.py tests/kria/test_fenerbahce_lask_research_replay.py tests/kria/test_fenerbahce_lask_mixed_capture_replay.py tests/kria/test_clip_order_shown_pin_postgres.py tests/kria/test_fenerbahce_lask_undated_replay.py tests/kria/test_leverkusen_m1_simpler_keeps_filming_order.py tests/kria/test_story_answer_not_a_request_postgres.py tests/services/test_event_window.py",
       "paths": [
         "scripts/kria/score_fenerbahce_lask_trip.py",
         "scripts/kria/score_fenerbahce_lask_undated.py",
         "scripts/kria/score_fenerbahce_lask_mixed_capture.py",
         "scripts/kria/score_fenerbahce_lask_research.py",
+        "scripts/kria/score_fenerbahce_lask_part_research.py",
         "src/apps/api/app/kria/research_preview.py",
         "src/apps/api/app/kria/research_failure.py",
         "src/apps/api/app/services/researched_text.py",
@@ -4871,7 +4935,9 @@
         "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-undated/",
         "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-mixed-capture/",
         "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-research/",
+        "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-part-research/",
         "src/apps/api/tests/kria/test_fenerbahce_lask_trip_replay.py",
+        "src/apps/api/tests/kria/test_fenerbahce_lask_part_research_replay.py",
         "src/apps/api/tests/kria/test_fenerbahce_lask_undated_replay.py",
         "src/apps/api/tests/kria/test_fenerbahce_lask_mixed_capture_replay.py",
         "src/apps/api/tests/kria/test_fenerbahce_lask_research_replay.py",
@@ -4879,6 +4945,37 @@
         "src/apps/api/tests/kria/test_story_answer_not_a_request_postgres.py",
         "src/apps/api/app/services/event_window.py",
         "src/apps/api/tests/services/test_event_window.py"
+      ]
+    },
+    {
+      "id": "kri-1820-effect-routing",
+      "needs_native": false,
+      "api_tests": "tests/services/test_effect_routing.py",
+      "paths": [
+        "src/apps/api/app/services/effect_routing.py",
+        "src/apps/api/tests/services/test_effect_routing.py",
+        "src/apps/api/tests/fixtures/effect_routing/"
+      ]
+    },
+    {
+      "id": "kri-1822-cutaway-chat",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_cutaway_chat_postgres.py tests/agents/test_cutaway_chat_ops.py tests/agents/test_cutaway_prompt.py tests/services/test_cutaways_postgres.py",
+      "paths": [
+        "src/apps/api/app/kria/cutaway_chat.py",
+        "src/apps/api/app/agents/cutaway_prompt.py",
+        "src/apps/api/app/agents/editor_ops_v2/cutaway_chat.py",
+        "src/apps/api/app/services/cutaways.py",
+        "src/apps/api/prompts/cutaway_prompt.txt",
+        "src/apps/api/prompts/edit_copilot_ops/cutaway_chat.txt",
+        "src/apps/api/app/migrations/versions/0146_creator_agent_turn_cutaway_actions_index.py",
+        "src/apps/api/tests/agents/test_cutaway_chat_ops.py",
+        "src/apps/api/tests/agents/test_cutaway_prompt.py",
+        "src/apps/api/tests/kria/cutaway_chat_chain.py",
+        "src/apps/api/tests/kria/test_cutaway_chat_postgres.py",
+        "src/apps/api/tests/fixtures/agent_evals/cutaway_prompt/",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_en.json",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_tr.json"
       ]
     }
   ]
