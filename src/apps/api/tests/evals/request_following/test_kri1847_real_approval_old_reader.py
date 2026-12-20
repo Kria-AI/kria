@@ -22,6 +22,7 @@ R3  The stored binding differs from what this code's reader returns (the old rea
     changes the research the creator approved).
 R4  The test leaves its creator behind in the shared database, so a later test in the same
     worker that counts every account (the creator attempts report) counts one creator too many.
+    The harness's ``_forget_seeded_creators`` removes it.
 """
 
 from __future__ import annotations
@@ -31,10 +32,9 @@ from enum import StrEnum
 
 import pytest
 from pydantic import Field
-from sqlalchemy import delete, update
 
 from app.database import sync_session
-from app.models import CreationThread, CreatorEditDraft, Job, User, VideoFeedback
+from app.models import CreatorEditDraft
 from app.schemas.research import PreparedResearch, ResearchFailure
 from app.services import researched_text
 from tests.evals.request_following.test_kri881_research_before_approval import (
@@ -42,6 +42,7 @@ from tests.evals.request_following.test_kri881_research_before_approval import (
     _approved_binding,
     _dispose_async_engine,  # noqa: F401 - autouse
     _flags,  # noqa: F401 - autouse: prod flags and an in-memory research cache
+    _forget_seeded_creators,  # noqa: F401 - autouse: removes the creator _turn seeds
     _record,
     _reply,
     _turn,
@@ -64,25 +65,6 @@ class _OldPreparedResearch(PreparedResearch):
     failure: _OldFailure | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
-@pytest.fixture
-def forget_creators():
-    """R4: removes each thread's creator after the test, whether it passed or not."""
-    threads: list = []
-    yield threads
-    with sync_session() as db:
-        owners = [db.get(CreationThread, thread_id).creator_id for thread_id in threads]
-        # Jobs reference users without a cascade; the thread references its job back.
-        db.execute(
-            update(CreationThread)
-            .where(CreationThread.creator_id.in_(owners))
-            .values(active_job_id=None)
-        )
-        db.execute(delete(VideoFeedback).where(VideoFeedback.user_id.in_(owners)))
-        db.execute(delete(Job).where(Job.user_id.in_(owners)))
-        db.execute(delete(User).where(User.id.in_(owners)))
-        db.commit()
-
-
 def _stored_binding(draft_id) -> dict:  # noqa: ANN001
     """The approval's binding exactly as Postgres stores it, through a JSON round trip."""
     with sync_session() as db:
@@ -93,7 +75,7 @@ def _stored_binding(draft_id) -> dict:  # noqa: ANN001
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", list(_NEW), ids=[f.value for f in _NEW])
 async def test_the_previous_render_worker_reads_a_real_approval_after_each_new_failure(
-    monkeypatch, failure, forget_creators
+    monkeypatch, failure
 ) -> None:
     from app.tasks.generative_build import _approved_research
 
@@ -106,7 +88,6 @@ async def test_the_previous_render_worker_reads_a_real_approval_after_each_new_f
 
     monkeypatch.setattr(researched_text, "run_researched_revision", refuse)
     result, accepted, thread_id = await _turn(monkeypatch)
-    forget_creators.append(thread_id)
 
     # R2: research really ran and failed, and the draft went ahead to an approval.
     assert seen == [failure.value]

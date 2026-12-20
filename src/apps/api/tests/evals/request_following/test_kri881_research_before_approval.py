@@ -60,7 +60,7 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 
 from app.agents._runtime import ModelClient, ModelInvocation
 from app.config import settings
@@ -75,7 +75,11 @@ from app.models import (
     CreationThreadEvent,
     CreatorAgentApproval,
     CreatorEditDraft,
+    Job,
+    JobClip,
     PlanItem,
+    User,
+    VideoFeedback,
 )
 from app.services import creation_text_composition as text_lane
 from app.services import researched_text
@@ -445,8 +449,45 @@ def _write_report():
     REPORT.write_text(json.dumps(_REPORT, indent=2, ensure_ascii=False, default=str))
 
 
+# Every creator ``_seed`` makes, removed by ``_forget_seeded_creators`` when its test ends.
+_SEEDED: list[uuid.UUID] = []
+
+
+@pytest.fixture(autouse=True)
+def _forget_seeded_creators():
+    """Delete the creators this harness seeded once each test ends, pass or fail.
+
+    The test database is shared by every test on a CI worker. A creator left behind (a chat
+    project with an approval and no video) is counted by a later test that reads every
+    account: the creator attempts report failed its ``attempts >= creators`` check that way.
+    Modules that import ``_turn`` import this fixture too.
+    """
+    yield
+    owners, _SEEDED[:] = list(_SEEDED), []
+    if not owners:
+        return
+    with sync_session() as db:
+        # Jobs reference users without a cascade, and the thread and plan item point back at
+        # their job without one either.
+        jobs = select(Job.id).where(Job.user_id.in_(owners)).scalar_subquery()
+        db.execute(
+            update(CreationThread)
+            .where(CreationThread.creator_id.in_(owners))
+            .values(active_job_id=None)
+        )
+        db.execute(
+            update(PlanItem).where(PlanItem.current_job_id.in_(jobs)).values(current_job_id=None)
+        )
+        db.execute(delete(JobClip).where(JobClip.job_id.in_(jobs)))
+        db.execute(delete(VideoFeedback).where(VideoFeedback.user_id.in_(owners)))
+        db.execute(delete(Job).where(Job.user_id.in_(owners)))
+        db.execute(delete(User).where(User.id.in_(owners)))
+        db.commit()
+
+
 def _seed(render: dict) -> tuple[uuid.UUID, uuid.UUID]:
     user_id, thread_id, _session = _seed_runtime_project()
+    _SEEDED.append(user_id)
     media = render["media_snapshot"]
     with sync_session() as db:
         thread = db.get(CreationThread, thread_id)
