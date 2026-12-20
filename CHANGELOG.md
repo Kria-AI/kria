@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.20.0] - 2026-12-20
+
+### Fixed
+- fix(kria): refused asks stay "Couldn't" under approval readiness (KRI-1843) (#2785) <!-- release-pr: 2785 -->
+
 ## [0.92.19.0] - 2026-12-20
 
 ### Changed
