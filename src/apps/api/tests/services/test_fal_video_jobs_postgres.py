@@ -29,7 +29,7 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
-from sqlalchemy import event, func, select, text
+from sqlalchemy import Text, cast, event, func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -49,6 +49,8 @@ from app.models import (
     CreatorEditorialTasteExample,
     FalRequestDeletion,
     GeneratedMediaOperation,
+    Job,
+    JobStorageDeletion,
     Persona,
     PlanItem,
     PlanItemAsset,
@@ -69,12 +71,16 @@ from app.services.generated_media import (
     reconcile_generated_media,
     retry_generated_storage,
 )
+from app.services.generated_media_admission import admit_generated_asset, persist_generated_asset
 from app.services.generated_media_consent import GENERATED_MEDIA_CONSENT_VERSION
 from app.services.generated_scenes import scenes_started_today
 from app.services.job_storage_paths import project_media_reference_lock_key
+from app.services.phone_sources import PHONE_VISUALS_FIELD
 from app.services.visual_pool_capacity import VisualsFull
+from app.tasks.account_lifecycle import purge_job_storage
 from app.tasks.fal_video_jobs import poll_fal_video_job
 from tests.fixtures.fake_fal import FAKE_FAL_KEY, FakeFal, fake_clip, truncated_clip
+from tests.services.test_generated_media_admission import png
 
 if not (make_url(settings.database_url).database or "").endswith("_test"):
     pytest.skip("requires a *_test database", allow_module_level=True)
@@ -311,8 +317,13 @@ def world(monkeypatch, clip, own_database):
         objects.pop(path, None)
         return True
 
-    def delete_prefix(prefix, **_options):
-        kept = [path for path in list(objects) if path.startswith(prefix) and not delete(path)]
+    def delete_prefix(prefix, *, exclude_paths=None, **_options):
+        """Like GCS: protected keys stay and do not count against an empty folder."""
+        kept = [
+            path
+            for path in list(objects)
+            if path.startswith(prefix) and path not in (exclude_paths or ()) and not delete(path)
+        ]
         status = "partial" if kept else "verified_empty"
         return storage.PrefixDeletionResult(status, remaining=len(kept))
 
@@ -365,6 +376,11 @@ def world(monkeypatch, clip, own_database):
         db.execute(
             text("DELETE FROM fal_request_deletions WHERE request_id = ANY(:ids)"),
             {"ids": world.fake.request_ids},
+        )
+        # The storage deletions this creator's takes queued as their rows went.
+        db.execute(
+            text("DELETE FROM job_storage_deletions WHERE object_prefixes::text LIKE :mine"),
+            {"mine": f'%"users/{user_id}/%'},
         )
         db.commit()
     # Checked last: what a failed run leaves behind uses up the next one's budget.
@@ -2505,6 +2521,234 @@ def test_an_erasure_during_the_submit_still_deletes_the_payload(world):
     assert refused.value.code == "operation_removed"
     assert world.db.get(FalRequestDeletion, world.fake.request_ids[0]) is not None
     assert world.queue == []
+
+
+# Row 17: the stored files follow the row (KRI-1866). What can go wrong, written before the code:
+# the bucket is down during the sweep (the outbox retries, as for every project deletion); a late
+# upload lands after the delete commits (the folder is emptied only 15 minutes later); a kept
+# finished video still uses the clip (the reference guard keeps that file); new code deletes
+# operation rows but keeps their Visuals (tests/test_generated_media_row_deletion.py); the path
+# layout changes in Python only (each kind of take is checked against the folder it is stored in);
+# narration is stored outside the post (not covered, the docs say so).
+# Added for the review hold: another edit still shows the clip as an overlay card (`src_gcs_path`)
+# or a pinned phone picture (`gcs_path`), in the post's own kept video or in an unrelated one, and
+# the sweep deletes it; keeping that one file keeps the whole folder; a card the creator never
+# accepted (a pending suggestion) keeps the clip forever.
+
+
+def _take_cleanups(world) -> list[JobStorageDeletion]:
+    """The storage deletions queued for this creator's take folders, oldest first."""
+    world.db.expire_all()
+    mine = cast(JobStorageDeletion.object_prefixes, Text).like(f'%"users/{world.user_id}/plan/%')
+    return list(
+        world.db.scalars(
+            select(JobStorageDeletion).where(mine).order_by(JobStorageDeletion.created_at)
+        )
+    )
+
+
+def _sweep_after_the_wait(world, cleanups) -> None:
+    """As the sweep does once a deletion is due: every one runs to its end."""
+    world.db.execute(
+        update(JobStorageDeletion)
+        .where(JobStorageDeletion.id.in_([cleanup.id for cleanup in cleanups]))
+        .values(next_attempt_at=func.now() - timedelta(seconds=1))
+    )
+    world.db.commit()
+    for cleanup in cleanups:
+        assert purge_job_storage.run(str(cleanup.id))["status"] == "completed"
+
+
+def _left_without_a_visual(world, take):
+    """Both files stored, then the worker dies: `provider_complete`, and no row names them."""
+    op = world.submit(take)
+    world.drain(polls_only=True)
+    with patch.object(jobs, "require_room_sync", _die), pytest.raises(WorkerCrash):
+        world.drain()
+    op = world.op(op.id)
+    assert (op.state, op.original_path, op.output_path) == ("provider_complete", None, None)
+    return op
+
+
+def _folder_of(path: str) -> str:
+    return f"{path.rpartition('/')[0]}/"
+
+
+@pytest.mark.parametrize(
+    "method, path, status", [("DELETE", "/plan-items/{}", 204), ("POST", "/personas/reset", 200)]
+)
+def test_deleting_the_post_empties_every_take_folder(world, method, path, status):
+    """The take that never became a Visual goes too: its paths were never written on the row."""
+    ready = world.submit()
+    world.drain()
+    ready = _assert_ready(world, ready)
+    left = _left_without_a_visual(world, "take-2")
+    folders = {jobs._folder(ready), jobs._folder(left)}
+    assert len(world.objects) == 4 and {_folder_of(key) for key in world.objects} == folders
+    response = _over_http(world, method, path.format(world.item.id))
+    assert response.status_code == status, response.text
+    assert world.only_operation() is None
+    cleanups = _take_cleanups(world)
+    assert sorted(prefix for cleanup in cleanups for prefix in cleanup.object_prefixes) == sorted(
+        folders
+    )
+    _sweep_after_the_wait(world, cleanups)
+    assert world.objects == {}
+
+
+def test_the_folder_is_emptied_only_after_a_late_upload_has_landed(world):
+    op = world.submit()
+    world.drain()
+    folder = jobs._folder(_assert_ready(world, op))
+    deleted_at = datetime.now(UTC)
+    assert _over_http(world, "DELETE", f"/plan-items/{world.item.id}").status_code == 204
+    (cleanup,) = _take_cleanups(world)
+    wait = cleanup.next_attempt_at - deleted_at
+    assert timedelta(minutes=14) < wait < timedelta(minutes=16), wait
+    world.objects[f"{folder}late.mp4"] = b"a worker that outlived the delete"
+    stored = dict(world.objects)
+    assert purge_job_storage.run(str(cleanup.id))["status"] == "skipped"
+    assert world.objects == stored
+    _sweep_after_the_wait(world, [cleanup])
+    assert world.objects == {}
+
+
+def test_a_clip_a_kept_finished_video_still_uses_survives(world):
+    """Deleting the post keeps its finished video (U1): the file that video lists stays."""
+    op = world.submit()
+    world.drain()
+    op = _assert_ready(world, op)
+    kept = op.output_path
+    video = Job(
+        user_id=world.user_id,
+        status="done",
+        raw_storage_path=f"users/{world.user_id}/plan/{world.item.id}/pool/{uuid.uuid4()}-a.mov",
+        all_candidates={"clip_paths": [kept]},
+        content_plan_item_id=world.item.id,
+    )
+    world.db.add(video)
+    world.db.flush()
+    world.item.current_job_id = video.id
+    world.db.commit()
+    try:
+        assert _over_http(world, "DELETE", f"/plan-items/{world.item.id}").status_code == 204
+        cleanups = _take_cleanups(world)
+        _sweep_after_the_wait(world, cleanups)
+        assert set(world.objects) == {kept}
+        world.db.expire_all()
+        assert world.db.get(Job, video.id).content_plan_item_id is None
+        assert [world.db.get(JobStorageDeletion, c.id).status for c in cleanups] == ["completed"]
+    finally:
+        world.db.rollback()
+        world.db.execute(text("DELETE FROM jobs WHERE id = :id"), {"id": video.id})
+        world.db.commit()
+
+
+def _a_card(path: str) -> dict:
+    return {"variants": [{"id": "v1", "overlays": [{"kind": "image", "src_gcs_path": path}]}]}
+
+
+def _a_pinned_picture(path: str) -> dict:
+    return {PHONE_VISUALS_FIELD: [{"media_id": "m1", "gcs_path": path, "kind": "video"}]}
+
+
+def _a_pending_suggestion(path: str) -> dict:
+    return {"variants": [{"id": "v1", "overlay_suggestions": [{"src_gcs_path": path}]}]}
+
+
+@pytest.mark.parametrize(
+    "edit, its_post, survives",
+    [
+        (_a_card, True, True),
+        (_a_pinned_picture, True, True),
+        (_a_card, False, True),
+        (_a_pending_suggestion, True, False),
+    ],
+    ids=[
+        "a card in the post's kept video",
+        "a pinned picture in the post's kept video",
+        "a card in another edit",
+        "a suggestion nobody accepted",
+    ],
+)
+def test_a_clip_another_edit_still_shows_survives_the_post(world, edit, its_post, survives):
+    """Only the shown file stays; the rest of its folder goes. Pending cards hold nothing."""
+    op = world.submit()
+    world.drain()
+    op = _assert_ready(world, op)
+    shown = op.output_path
+    assert set(world.objects) == {op.original_path, shown}
+    video = Job(
+        user_id=world.user_id,
+        status="done",
+        raw_storage_path=f"users/{world.user_id}/plan/{uuid.uuid4()}/pool/{uuid.uuid4()}-a.mov",
+        assembly_plan=edit(shown),
+        content_plan_item_id=world.item.id if its_post else None,
+    )
+    world.db.add(video)
+    world.db.flush()
+    if its_post:
+        world.item.current_job_id = video.id
+    world.db.commit()
+    try:
+        assert _over_http(world, "DELETE", f"/plan-items/{world.item.id}").status_code == 204
+        cleanups = _take_cleanups(world)
+        _sweep_after_the_wait(world, cleanups)
+        assert set(world.objects) == ({shown} if survives else set())
+        world.db.expire_all()
+        assert [world.db.get(JobStorageDeletion, c.id).status for c in cleanups] == ["completed"]
+    finally:
+        world.db.rollback()
+        world.db.execute(text("DELETE FROM jobs WHERE id = :id"), {"id": video.id})
+        world.db.commit()
+
+
+@pytest.mark.parametrize(
+    "capability, queued",
+    [("video", True), ("scene", True), ("image", True), ("image_edit", True), ("narration", False)],
+)
+def test_each_kind_of_take_queues_the_folder_it_is_stored_in(world, capability, queued):
+    """Videos and scenes are stored by `scene_video_path`, which `_folder` reads. Narration is
+    stored outside the post (`voiceover-uploads/direct/`), so its files are not covered yet."""
+    own = {"video": {"take_key": "kri-1866"}, "scene": {"scene_doc": {}}}.get(capability, {})
+    op = GeneratedMediaOperation(
+        user_id=world.user_id,
+        plan_item_id=world.item.id,
+        client_event_id=f"kri-1866-{capability}",
+        request_digest="0" * 64,
+        capability=capability,
+        **own,
+    )
+    world.db.add(op)
+    world.db.commit()
+    folder = jobs._folder(op)
+    world.delete_row("plan_items", world.item.id)
+    queued_prefixes = [
+        prefix for cleanup in _take_cleanups(world) for prefix in cleanup.object_prefixes
+    ]
+    assert queued_prefixes == ([folder] if queued else [])
+
+
+def test_a_generated_picture_goes_with_its_post(world):
+    """A picture's path is written in `admit_generated_asset`, not by `scene_video_path`."""
+    op = GeneratedMediaOperation(
+        user_id=world.user_id,
+        plan_item_id=world.item.id,
+        client_event_id="kri-1866-picture",
+        request_digest="0" * 64,
+        capability="image",
+        state="submitting",
+    )
+    world.db.add(op)
+    world.db.flush()
+    owner = {"owner_id": world.user_id, "plan_item_id": world.item.id}
+    persist_generated_asset(world.db, op, png(), **owner)
+    admit_generated_asset(world.db, op, **owner)
+    world.db.commit()
+    assert list(world.objects) == [op.output_path]
+    assert _over_http(world, "DELETE", f"/plan-items/{world.item.id}").status_code == 204
+    _sweep_after_the_wait(world, _take_cleanups(world))
+    assert world.objects == {}
 
 
 # Row 18
