@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.5.0] - 2026-12-20
+
+### Changed
+- Read-only thread tracker for phone verification runs (KRI-1802) (#2804) <!-- release-pr: 2804 -->
+
 ## [0.92.4.0] - 2026-12-20
 
 ### Changed
