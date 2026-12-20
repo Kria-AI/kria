@@ -12,6 +12,9 @@ The CLI writes `report.json`. Exit 0 means the harness accepted the cached
 regression set: 01 and 04 rejected, 03 and 08 kept, edge cases matched, paid
 calls zero. The release decision in the report is still `hold`.
 
+The harness shells out to `ffmpeg` and `ffprobe`. The Agent evals structural
+job installs `ffmpeg` with the Skia runtime libraries before `pytest tests/evals/`.
+
 Do not set `KRIA_EFFECT_EVAL_LIVE` in CI. The suite refuses fal hosts.
 See `.env.example` for the three live-run flags.
 
