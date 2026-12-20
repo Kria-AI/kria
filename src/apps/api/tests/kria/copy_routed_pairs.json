@@ -4635,6 +4635,26 @@
    "app/services/kria_editor_ops_diff.py",
    "clip {number} ({name})",
    "{number}. klip ({name})"
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "An undo has to come first, and only once. Nothing was changed.",
+   "Geri alma en başta ve yalnızca bir kez olmalı. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "I didn't do this part: {request}.",
+   "Bu kısmı yapmadım: {request}."
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "I undid my last change ({what}). Then: {then}. Save when you're happy with it.",
+   "Son değişikliğimi geri aldım ({what}). Ardından: {then}. Memnun kaldığında kaydet."
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "That change can't follow an undo in the same message. Nothing was changed.",
+   "Bu değişiklik aynı mesajda bir geri almanın ardından yapılamıyor. Hiçbir şey değişmedi."
   ]
  ],
  "retired": [
@@ -5907,6 +5927,11 @@
    "app/services/choice_questions.py",
    "A title, then one line on every clip, as if you were telling it.",
    "Bir başlık, ardından her klipte sanki sen anlatıyormuşsun gibi bir satır."
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "Undo has to be its own request. Nothing was changed.",
+   "Geri alma ayrı bir istek olmalı. Hiçbir şey değişmedi."
   ]
  ]
 }

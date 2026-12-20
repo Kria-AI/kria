@@ -1,0 +1,205 @@
+"""KRI-1848 PR C: "No, not that. Only make the title yellow" is one turn: undo, then the change.
+
+Rule (U1, Yasin, 2026-12-19, Tadic's narrower version): Kria undoes its last change on its own
+only when the creator clearly rejects that change and no later changes would be lost. The second
+half is the existing undo offer (KRI-1384: the head is still that turn's draft and the editor
+still holds what it wrote); the first is the copilot's reading, told in the prompt. No word
+matching decides it (KRI-667).
+
+Failure modes, written before the code:
+
+C1  "undo + change" is refused as "Undo has to be its own request", so the wrong guess stays and
+    the creator must send two messages. Must compile as ONE draft: the last turn's lanes put
+    back, then the change applied on top.
+C2  The change touches the row the undo restores (the ticket's title): the undo must restore the
+    whole row (font, the shadow the 12-18 comment saw left behind) and the change must still
+    land on it.
+C3  Undo not first, or twice in one bundle: order is the meaning ("undo, then"), so it is
+    refused and nothing is written.
+C4  The undo went stale between planning and commit (a hand edit on what the chat changed): the
+    whole bundle is refused with the honest "I can't undo that" reply. The change alone would
+    leave the wrong guess under it, which is the bug.
+C5  The change after the undo is invalid on the undone editor: the whole bundle is refused.
+C6  The receipt claims only the undo, or only the change: it names both ("I undid ... Then: ...").
+C7  The undo+change turn becomes undoable and a later "undo" walks back past the creator's
+    correction: an undo turn stores no restore record (KRI-1384 F4), so nothing chains.
+C8  The prompt still tells the copilot to emit undo alone, or gives it a word list.
+
+The only fakes are the copilot model (its JSON answers go through the real parser on the real
+snapshot) and the render queue; planner, compiler, drafts and locks run for real.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from app.agents.edit_copilot import EditCopilotAgent, EditCopilotInput
+from app.database import engine as async_engine
+from tests.kria.test_chat_undo_postgres import (  # noqa: F401 - fixtures
+    UNDO,
+    UNDONE,
+    Copilot,
+    _drafts,
+    _flags,
+    _force,
+    _head,
+    _hook,
+    _record,
+    _reply,
+    _say,
+    _seed_job,
+    _seed_runtime_project,
+    _staged,
+    copilot,
+)
+from tests.kria.test_editor_state_turns_postgres import HOOK
+
+# The wrong guess: a font change with a shadow (the 12-18 comment saw a shadow left behind).
+GUESS = {
+    "op": "patch_text_style",
+    "bar_index": 0,
+    "patch": {"font_family": "Bebas Neue", "shadow_enabled": True},
+}
+YELLOW = {"op": "patch_text_style", "bar_index": 0, "patch": {"color": "#FFD600"}}
+
+
+def _start() -> tuple[Any, Any]:
+    user_id, thread_id, session_id = _seed_runtime_project()
+    _seed_job(user_id, session_id)
+    return user_id, thread_id
+
+
+@pytest.mark.asyncio
+async def test_undo_and_a_new_change_compile_as_one_draft(copilot: Copilot) -> None:  # noqa: F811
+    user_id, thread_id = _start()
+    copilot.answers = {
+        "Change the title look": [GUESS],
+        "No, not that. Make it yellow": [UNDO, YELLOW],
+    }
+    try:
+        await _say(user_id, thread_id, "Change the title look")
+        guess = _head(thread_id)
+        assert _hook(guess)["font_family"] == "Bebas Neue"
+
+        await _say(user_id, thread_id, "No, not that. Make it yellow", _staged(guess, sid="s1"))
+        assert copilot.snapshots["No, not that. Make it yellow"]["history_state"] == {
+            "can_undo_last_turn": True
+        }
+        done = _head(thread_id)
+        assert done["rev"] > guess["rev"] and done["gen"] == guess["gen"], "C1: a new draft"
+        hook = _hook(done)
+        assert hook["font_family"] == HOOK["font_family"], "C2: the guess is undone"
+        assert not hook.get("shadow_enabled"), "C2: its shadow too"
+        assert hook["color"] == "#FFD600", "C2: the change landed on the undone row"
+        receipt = _reply(thread_id)
+        assert receipt.event_type == "draft_applied"
+        assert receipt.content.startswith("I undid my last change"), receipt.content
+        assert "Then:" in receipt.content and "#FFD600" in receipt.content, "C6"
+        assert _record(done["id"]) is None, "C7: never chains"
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ops", [[YELLOW, UNDO], [UNDO, UNDO, YELLOW]], ids=["last", "twice"])
+async def test_undo_must_come_first_and_once(copilot: Copilot, monkeypatch, ops) -> None:  # noqa: F811
+    user_id, thread_id = _start()
+    copilot.answers = {"Change the title look": [GUESS]}
+    try:
+        await _say(user_id, thread_id, "Change the title look")
+        guess = _head(thread_id)
+        _force(monkeypatch, ops)
+        await _say(user_id, thread_id, "No, not that. Make it yellow", _staged(guess, sid="s1"))
+        assert _head(thread_id)["id"] == guess["id"], "C3: nothing was written"
+        reply = _reply(thread_id)
+        assert reply.event_type == "assistant_response"
+        assert "Nothing was changed" in reply.content, reply.content
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_stale_undo_takes_the_change_with_it(copilot: Copilot, monkeypatch) -> None:  # noqa: F811
+    user_id, thread_id = _start()
+    copilot.answers = {"Change the title look": [GUESS]}
+    try:
+        await _say(user_id, thread_id, "Change the title look")
+        guess = _head(thread_id)
+        moved = [{**_hook(guess), "x_frac": 0.2}]
+        _force(monkeypatch, [UNDO, YELLOW])
+        await _say(
+            user_id,
+            thread_id,
+            "No, not that. Make it yellow",
+            _staged(guess, sid="s1", edit={"text_elements": moved}),
+        )
+        assert _head(thread_id)["id"] == guess["id"], "C4: nothing was written"
+        reply = _reply(thread_id)
+        assert reply.event_type == "assistant_response" and reply.content.startswith(UNDONE)
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_an_invalid_change_after_the_undo_refuses_the_whole_turn(
+    copilot: Copilot,  # noqa: F811
+    monkeypatch,
+) -> None:
+    user_id, thread_id = _start()
+    copilot.answers = {"Change the title look": [GUESS]}
+    try:
+        await _say(user_id, thread_id, "Change the title look")
+        guess = _head(thread_id)
+        drafts = len(_drafts(thread_id))
+        _force(monkeypatch, [UNDO, {**YELLOW, "bar_index": 9}])
+        await _say(user_id, thread_id, "No, not that. Make it yellow", _staged(guess, sid="s1"))
+        assert len(_drafts(thread_id)) == drafts, "C5: nothing was written"
+        assert _head(thread_id)["id"] == guess["id"]
+    finally:
+        await async_engine.dispose()
+
+
+def test_the_prompt_says_undo_first_then_the_change_only_on_a_clear_rejection() -> None:
+    snapshot = {
+        "allowed_op_families": ["text", "style", "history"],
+        "history_state": {"can_undo_last_turn": True},
+        "text_bars": [],
+        "slots": [],
+    }
+    prompt = EditCopilotAgent(None).render_prompt(
+        EditCopilotInput(utterance="x", prior_turns=[], variant_snapshot=snapshot)
+    )
+    undo_rule = prompt.split("undo_last_edit reverses", 1)[1].split("\n\n", 1)[0]
+    assert "ALONE" not in undo_rule and "FIRST op" in undo_rule, "C8"
+    assert "CORRECTIONS" in prompt and "undo_last_edit FIRST" in prompt, "C8"
+
+
+def test_a_part_the_copilot_dropped_is_said_in_the_undo_receipt() -> None:
+    """C5b: the copilot's per-op check (KRI-1387) keeps the undo and drops a change the editor
+    refuses, as an unmet request. The undo receipt used to replace every note, so the dropped
+    change vanished silently; it now says that part was not done, in the chat's language."""
+    from app.kria.reply_language import reply_language_for
+    from app.services.kria_editor_undo import CompiledUndo, undo_reply
+
+    compiled = CompiledUndo(payload={}, changes=["Undid: Font → Bebas Neue on the title"])
+    unmet = [{"request": "make the title huge", "reason": "too large"}]
+    assert undo_reply(compiled, unmet).endswith("I didn't do this part: make the title huge.")
+    with reply_language_for("tr"):
+        assert "Bu kısmı yapmadım: make the title huge." in undo_reply(compiled, unmet)
+    assert "didn't do" not in undo_reply(compiled)
+
+
+def test_an_undo_bundle_keeps_the_pool_and_preserve_text(monkeypatch) -> None:
+    """C9: the ops after an undo compile with the same pool assets (a picture of hers) and
+    preserve_text as any other bundle, or "no, not that, use my photo" is refused."""
+    from app.services import kria_editor_ops, kria_editor_undo
+
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(kria_editor_undo, "compile_undo", lambda *a, **kw: seen.update(kw))
+    pool = {"asset-1": object()}
+    kria_editor_ops.compile_editor_ops(
+        object(), {}, [UNDO, YELLOW], preserve_text=True, pool_assets=pool
+    )
+    assert seen == {"preserve_text": True, "pool_assets": pool}

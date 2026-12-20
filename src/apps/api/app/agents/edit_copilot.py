@@ -208,7 +208,9 @@ log = structlog.get_logger()
 # where the snapshot offers the `cutaway` family, so every other prompt is byte-identical.
 # v149 (KRI-1848): CLIP SLOTS lists the clips on screen as `position=k/N slot_index=i
 # [last=true]` and names removed rows once, so every prompt with clips changes.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-20-v149"
+# v150 (KRI-1848 PR C): CORRECTIONS — undo_last_edit may lead an ops list ("no, not that, do X"),
+# only when the creator clearly rejects the change just made and can_undo_last_turn is true.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-21-v150"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).

@@ -106,5 +106,5 @@
     "source": "hand_written_not_recorded",
     "case": "EN ask for a clip over quoted words. HAND-WRITTEN answer, not recorded model output (KRI-1822)."
   },
-  "prompt_sha": "c61b1ba7dda1d0ba"
+  "prompt_sha": "86800d6d75bfef9b"
 }

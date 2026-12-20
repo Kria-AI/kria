@@ -1523,7 +1523,6 @@
     "Two of your clips show \"{label}\". Which one should I use for it? Keep that one ticked and untick the other.": "Zwei deiner Clips zeigen \"{label}\". Welchen soll ich dafür nehmen? Lass ihn angehakt und nimm den Haken beim anderen weg.",
     "Two people on camera are too far apart for one vertical crop to hold both": "Zwei Personen vor der Kamera sind zu weit auseinander für einen einzigen Hochformat-Ausschnitt",
     "Undid: {what}": "Rückgängig gemacht: {what}",
-    "Undo has to be its own request. Nothing was changed.": "Rückgängig machen muss eine eigene Anfrage sein. Es wurde nichts geändert.",
     "Updated split-screen layout and panels": "Split-Screen-Layout und Felder aktualisiert",
     "Updated the captions": "Untertitel aktualisiert",
     "Updated the edit.": "Edit aktualisiert.",
@@ -2433,6 +2432,10 @@
     "Checking the sources took longer than I can wait.": "Die Prüfung der Quellen hat länger gedauert, als ich warten kann.",
     "The AI service failed while the sources were being checked.": "Der KI-Dienst ist bei der Prüfung der Quellen ausgefallen.",
     "You chose the version without the sourced facts.": "Du hast die Version ohne die belegten Fakten gewählt.",
-    "I didn't make a new draft. The last one is no longer waiting for your approval.": "Ich habe keinen neuen Entwurf erstellt. Der letzte wartet nicht mehr auf deine Freigabe."
+    "I didn't make a new draft. The last one is no longer waiting for your approval.": "Ich habe keinen neuen Entwurf erstellt. Der letzte wartet nicht mehr auf deine Freigabe.",
+    "An undo has to come first, and only once. Nothing was changed.": "Ein Rückgängigmachen muss zuerst kommen, und nur einmal. Es wurde nichts geändert.",
+    "I didn't do this part: {request}.": "Diesen Teil habe ich nicht gemacht: {request}.",
+    "I undid my last change ({what}). Then: {then}. Save when you're happy with it.": "Ich habe meine letzte Änderung rückgängig gemacht ({what}). Danach: {then}. Speichere, wenn du zufrieden bist.",
+    "That change can't follow an undo in the same message. Nothing was changed.": "Diese Änderung kann in derselben Nachricht nicht auf ein Rückgängigmachen folgen. Es wurde nichts geändert."
   }
 }
