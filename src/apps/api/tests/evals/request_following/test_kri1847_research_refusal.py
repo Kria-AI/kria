@@ -41,6 +41,17 @@ F13 A Talking edit with a design, creator text in every pause: told as a source-
     not as no free spot (the design's pauses were already filtered when the refusal was told).
 F14 A running guide (B1) clip whose window is blocked gets no line and the "no sourced line"
     note does not count it, so a bare clip goes unsaid.
+
+Rolling deploy (review, #prs 2026-12-20): API and workers on this code write ``no_room`` and
+``no_pause``, while a worker still on the previous code (whose ``ResearchFailure`` lacks them)
+reads the same Redis keys and approvals. Written before the proof:
+F15 The old worker's research cache read raises on a result failed with a new value, instead
+    of treating it as a miss and researching again.
+F16 The old worker's "why it did not finish" note read raises on a new value.
+F17 The old readiness check or omission line raises on a failed result with a new value,
+    instead of judging the ask without it.
+F18 An approval pins a result that carries a new value, and the old render worker (whose
+    pinned-research read has no guard) fails the render.
 """
 
 from __future__ import annotations
@@ -50,8 +61,10 @@ import copy
 import json
 import time
 import uuid
+from enum import StrEnum
 
 import pytest
+from pydantic import Field
 
 from app.agents._runtime import (
     AiBudgetExceededError,
@@ -525,3 +538,128 @@ def test_a_blocked_guide_clip_is_counted_as_bare():
 
     # Stairs (8-13 s) and square (13-15 s) sit under the 8.12-15 s label: no line there.
     assert [(row["start_s"], row["end_s"]) for row in bare] == [(8.0, 13.0), (13.0, 15.0)]
+
+
+# -- rolling deploy: a worker on the previous code reads what this code writes ------------------
+
+_NEW_FAILURES = (ResearchFailure.NO_ROOM, ResearchFailure.NO_PAUSE)
+# The previous code's values: this PR only adds the two above.
+_OldFailure = StrEnum(
+    "ResearchFailure", {m.name: m.value for m in ResearchFailure if m not in _NEW_FAILURES}
+)
+
+
+class _OldPreparedResearch(PreparedResearch):
+    failure: _OldFailure | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+def _failed(failure: ResearchFailure) -> PreparedResearch:
+    return PreparedResearch(
+        status="failed",
+        requirement_id="r3",
+        topic="Galatasaray last match",
+        request_quote=QUOTE,
+        basis_digest="b" * 64,
+        reason="The explanation overlaps protected text; the edit is unchanged",
+        failure=failure,
+    )
+
+
+@pytest.fixture
+def old_worker(monkeypatch):
+    """The readers as the previous release runs them: same code, the enum without the new values."""
+    import app.schemas.research as research_schema
+    from app.kria import research_failure
+
+    monkeypatch.setattr(research_preview, "PreparedResearch", _OldPreparedResearch)
+    monkeypatch.setattr(research_preview, "ResearchFailure", _OldFailure)
+    monkeypatch.setattr(research_failure, "PreparedResearch", _OldPreparedResearch)
+    # brief_checks and generative_build import it inside the function.
+    monkeypatch.setattr(research_schema, "PreparedResearch", _OldPreparedResearch)
+
+
+class _Redis:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self, key):
+        return self.value
+
+
+@pytest.mark.parametrize("failure", _NEW_FAILURES)
+def test_the_previous_release_cannot_parse_the_new_values(failure):
+    """Control: without its guards the old worker would fail on what this code writes."""
+    with pytest.raises(ValueError):
+        _OldPreparedResearch.model_validate(_failed(failure).model_dump(mode="json"))
+
+
+@pytest.mark.parametrize("failure", _NEW_FAILURES)
+def test_an_old_worker_reads_a_new_failure_in_the_cache_as_a_miss(monkeypatch, old_worker, failure):
+    """F15, F16: a miss only means researching again; nothing raises."""
+    written = _failed(failure).model_dump_json()
+    monkeypatch.setattr(research_preview, "_redis", lambda: _Redis(written.encode()))
+    assert research_preview.cache_get("thread", "b" * 64) is None
+
+    monkeypatch.setattr(research_preview, "_redis", lambda: _Redis(failure.value.encode()))
+    assert research_preview._unfinished(uuid.uuid4(), "b" * 64) is None
+
+
+@pytest.mark.parametrize("failure", _NEW_FAILURES)
+def test_an_old_readiness_check_judges_the_ask_without_a_new_failure(old_worker, failure):
+    """F17: the old check reads it as no research (``None``), the old omission line as none."""
+    from app.kria.brief import BriefRequirement
+    from app.kria.brief_checks import PlanFacts, _check_research
+    from app.kria.research_failure import omission_line
+
+    written = _failed(failure).model_dump(mode="json")
+    req = BriefRequirement(
+        id="r3",
+        kind="text",
+        scope="global",
+        facts={
+            research_preview.RESEARCH_FACT: {
+                "topic": "Galatasaray last match",
+                "request_quote": QUOTE,
+            }
+        },
+    )
+
+    assert _check_research(req, PlanFacts(research=written)) is None
+    assert omission_line(written, "r3") is None
+
+
+@pytest.mark.parametrize("failure", _NEW_FAILURES)
+def test_an_approval_never_pins_a_new_failure_value(old_worker, failure):
+    """F18: what an approval pins is a ready result or the left-out pin (`kria_runtime`), whose
+    ``failure`` is cleared, so the old render worker reads it as before."""
+    from app.kria.brief import CreativeBrief
+    from app.kria.brief_binding import BriefBinding
+    from app.tasks.generative_build import _approved_research
+
+    left_out = (
+        _failed(failure)
+        .model_copy(
+            update={
+                "status": "ready",
+                "texts": [],
+                "layers": [],
+                "evidence_facts": [],
+                "waived": True,
+                "reason": "",
+                "failure": None,
+            }
+        )
+        .model_dump(mode="json")
+    )
+    assert "failure" not in left_out
+    binding = BriefBinding.create(
+        "thread-1",
+        CreativeBrief(requirements=[]),
+        latest_message=REQUEST,
+        prepared_research=left_out,
+    )
+
+    approved = _approved_research({"creator_brief_binding": binding.model_dump(mode="json")})
+
+    assert isinstance(approved, _OldPreparedResearch)
+    assert approved.waived is True
