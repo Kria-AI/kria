@@ -4881,6 +4881,27 @@
         "src/apps/api/app/services/event_window.py",
         "src/apps/api/tests/services/test_event_window.py"
       ]
+    },
+    {
+      "id": "kri-1822-cutaway-chat",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_cutaway_chat_postgres.py tests/agents/test_cutaway_chat_ops.py tests/agents/test_cutaway_prompt.py tests/services/test_cutaways_postgres.py",
+      "paths": [
+        "src/apps/api/app/kria/cutaway_chat.py",
+        "src/apps/api/app/agents/cutaway_prompt.py",
+        "src/apps/api/app/agents/editor_ops_v2/cutaway_chat.py",
+        "src/apps/api/app/services/cutaways.py",
+        "src/apps/api/prompts/cutaway_prompt.txt",
+        "src/apps/api/prompts/edit_copilot_ops/cutaway_chat.txt",
+        "src/apps/api/app/migrations/versions/0146_creator_agent_turn_cutaway_actions_index.py",
+        "src/apps/api/tests/agents/test_cutaway_chat_ops.py",
+        "src/apps/api/tests/agents/test_cutaway_prompt.py",
+        "src/apps/api/tests/kria/cutaway_chat_chain.py",
+        "src/apps/api/tests/kria/test_cutaway_chat_postgres.py",
+        "src/apps/api/tests/fixtures/agent_evals/cutaway_prompt/",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_en.json",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_tr.json"
+      ]
     }
   ]
 }

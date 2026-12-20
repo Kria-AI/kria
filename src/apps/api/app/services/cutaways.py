@@ -148,13 +148,34 @@ def _in_the_way(take: SceneTake, passage: Passage) -> str:
     return "video_ends" if ends else "no_room"
 
 
-def _prompt(quote: str) -> str:
+def template_prompt(quote: str) -> str:
+    """The fixed prompt used when chat has not stored a passage-specific one."""
     return (
         "Realistic cinematic cutaway for a spoken video. One continuous shot that illustrates "
         f"these words: “{quote}”. One clear subject, one simple action, one setting. Natural "
         "light, shallow depth of field, vertical framing. Any person is anonymous, with no face "
         "in view. No text, captions, logos, brand names or watermarks."
     )
+
+
+def _prompt(quote: str) -> str:
+    return template_prompt(quote)
+
+
+def stored_prompt(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, cutaway_id: uuid.UUID
+) -> str | None:
+    """The prompt chat wrote for this offer, so a later quote keeps the same digest."""
+    thread = db.scalar(
+        select(CreationThread).where(
+            CreationThread.active_plan_item_id == item_id,
+            CreationThread.creator_id == owner_id,
+        )
+    )
+    offers = (thread.state or {}).get("cutaway_offers") if thread is not None else None
+    rec = offers.get(str(cutaway_id)) if isinstance(offers, dict) else None
+    prompt = rec.get("prompt") if isinstance(rec, dict) else None
+    return prompt if isinstance(prompt, str) and prompt.strip() else None
 
 
 def _edit(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:
@@ -305,7 +326,7 @@ def quote_cutaway(
     if not has_room_sync(db, item_id):
         raise CutawayRefused(VISUALS_FULL)
     payload = {
-        "prompt": _prompt(quote),
+        "prompt": stored_prompt(db, owner_id, item_id, cutaway_id) or _prompt(quote),
         "duration": SHORTEST_CLIP_S if length_s <= SHORTEST_CLIP_S else LONGEST_CLIP_S,
         "resolution": "720p",
         "aspect_ratio": "9:16",
@@ -389,7 +410,11 @@ def approve_take(
         "quote": offer.quote,
         "said_at_s": offer.said_at_s,
         "replaces_card": offer.replaces_card,
-        "prompt_version": PROMPT_VERSION,
+        "prompt_version": (
+            "cutaway-writer.v1"
+            if stored_prompt(db, owner_id, item_id, offer.cutaway_id)
+            else PROMPT_VERSION
+        ),
     }
     try:
         submit_video_job(

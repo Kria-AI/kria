@@ -3467,4 +3467,7 @@ def run_structural(
     if agent_name == "nova.creator.brief_extractor":
         # KRI-1189: the output schema is the check; fixtures add `meta.restart_brief`.
         return []
+    if agent_name == "nova.plan.cutaway_prompt":
+        prompt = getattr(output, "prompt", "")
+        return [] if isinstance(prompt, str) and prompt.strip() else ["empty cutaway prompt"]
     raise ValueError(f"no structural checks registered for agent {agent_name!r}")

@@ -1227,3 +1227,40 @@ Tests: `tests/services/test_cutaways_postgres.py`. "Submits" counts paid request
 | C52 | `quote` holds a NUL, another control character or half a surrogate pair | 422 at quote and make, so it never reaches the database or its error log. A line break or a tab is a space | 0 |
 | C53 | A scene or her own inserted clip pauses the video at the words | `no_room` names a card, a scene and a clip, with a step that works for each | 0 |
 | C54 | A Talking edit has no stored words (one made from several clips keeps none) | 409 `talking_words_unavailable`, with no next step: a new one like it keeps none either | 0 |
+
+### Asking in chat (KRI-1822)
+
+A creator can ask in chat for a clip over a spoken passage. The copilot answers
+`request_cutaway {quote, said_at_s?, idea?}` only while `GENERATED_CUTAWAYS_ENABLED` is on for
+the account, the edit is Talking or Voiceover, and the sending build is at the minimum client
+protocol. Closed: no `cutaway` family and no `cutaways` section, so the copilot prompt is
+byte-identical.
+
+The turn never pays. It finds the quoted words on the edited-video clock (including after a
+pause cut), refuses a collision, and prefers a suitable clip already in Visuals. After the
+commit, `tasks.run_chat_cutaway_actions` writes a passage-specific prompt (titles, logos and
+named players stripped; the fixed template if the writer fails), stores it so the later quote
+digest stays stable, and posts one `cutaway_offer` event:
+
+```json
+{"event_type":"cutaway_offer","payload":{"v":1,"item_id":"...","cutaway_id":"...","quote":"...","said_at_s":9.8}}
+```
+
+The phone hides that event on a build that cannot show the card. Make clip is still the paid
+step. The clip is a muted overlay; captions and the original audio stay.
+
+Tests: `tests/kria/test_cutaway_chat_postgres.py`, `tests/agents/test_cutaway_chat_ops.py`,
+`tests/agents/test_cutaway_prompt.py`.
+
+| # | What goes wrong | What must happen | Submits |
+| --- | --- | --- | --- |
+| H1 | EN ask over quoted words | Offer event; nothing paid | 0 |
+| H2 | TR ask | Turkish reply and the same offer | 0 |
+| H3 | Pause cut before the words | `start_s` on the edited-video clock | 0 |
+| H4 | Collision (`no_room`) | Chat refusal; no event | 0 |
+| H5 | Suitable creator footage | Name the clip; skip generation | 0 |
+| H6 | Flag off | No family, no offer, op dropped | 0 |
+| H7 | Quote after the offer | Stored prompt; digest stable | 0 |
+| H8 | Writer names a logo or a player | Sanitized before store | 0 |
+| H9 | Host is neither Talking nor Voiceover | No family, no offer | 0 |
+| H10 | Task redelivered | One offer | 0 |
