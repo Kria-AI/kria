@@ -1,0 +1,25 @@
+{
+  "effect_id": "03",
+  "template_version": "fal-effect-routing.v1",
+  "endpoint": "alibaba/happy-wan/image-to-video",
+  "required_inputs": [
+    "prompt",
+    "start_image_url",
+    "end_image_url"
+  ],
+  "settings": {
+    "duration": 2,
+    "resolution": "720p",
+    "aspect_ratio": "9:16",
+    "audio": false
+  },
+  "resolved_input": {
+    "prompt": "A single continuous cinematic shot in Istanbul. Both ornate white iron gate leaves swing quickly apart on their side hinges exposing brilliant blue sea behind them. The camera accelerates forward through the opening, beyond the stone arch and out over the sunlit Bosphorus, slowing down at ferry deck height facing the distant waterfront and Galata Tower in the final image. The stone arch remains rigid. Realistic perspective, fast parallax, no cuts or dissolve.",
+    "duration": 2,
+    "resolution": "720p",
+    "aspect_ratio": "9:16",
+    "audio": false,
+    "start_image_url": "fixture://cleared/03/start-gate",
+    "end_image_url": "fixture://cleared/03/end-bosphorus"
+  }
+}

@@ -1,0 +1,110 @@
+{
+  "agent": "nova.edit.copilot",
+  "prompt_version": "2026-12-20-v148",
+  "input": {
+    "utterance": "12 gol attım derken bir klip göster",
+    "prior_turns": [],
+    "variant_snapshot": {
+      "allowed_op_families": [
+        "caption",
+        "overlay",
+        "text",
+        "title",
+        "video_shape",
+        "cutaway"
+      ],
+      "base_generation": "first",
+      "has_narrated_captions": true,
+      "max_duration_s": 240,
+      "remaining_duration_s": 230.0,
+      "slots": [
+        {
+          "key": "clip-0",
+          "slot_id": "clip-0",
+          "parent_segment_id": null,
+          "clip_index": 0,
+          "in_s": 0.0,
+          "duration_s": 10.0,
+          "duration_beats": null,
+          "source_duration_s": 10.0,
+          "output_start_s": 0.0,
+          "output_end_s": 10.0,
+          "removed": false,
+          "transition_after": "cut",
+          "transition_duration_s": null,
+          "look_preset": "none",
+          "media_kind": "video",
+          "media_id": "clip-0",
+          "read_only": true
+        }
+      ],
+      "text_bars": [],
+      "total_duration_s": 10.0,
+      "spoken_edit": true,
+      "editor_limits": {
+        "max_timeline_slots": 120
+      },
+      "captions": {
+        "cues": [
+          {
+            "text": "Merhaba arkadaşlar",
+            "start_s": 0.0,
+            "end_s": 1.5
+          },
+          {
+            "text": "Bu sezon 12 gol attım",
+            "start_s": 8.8,
+            "end_s": 10.0
+          }
+        ],
+        "cues_editable": true,
+        "meta": {
+          "enabled": true,
+          "style": "sentence",
+          "font": null,
+          "y_frac": null,
+          "size_px": null,
+          "color": null,
+          "highlight_color": null,
+          "stroke_width": null,
+          "shadow_enabled": null,
+          "appearance": null
+        },
+        "total_cues": 2,
+        "truncated": false
+      },
+      "cutaways": {
+        "open": true,
+        "offers": []
+      },
+      "editor_ops_version": 2
+    },
+    "original_request": null
+  },
+  "raw_text": "{\"intent\": \"edit\", \"confidence\": 0.9, \"reply\": \"Tamam.\", \"claimed_ops\": [], \"ops\": [{\"op\": \"request_cutaway\", \"quote\": \"Bu sezon 12 gol attım\"}]}",
+  "output": {
+    "intent": "edit",
+    "ops": [
+      {
+        "op": "request_cutaway",
+        "quote": "Bu sezon 12 gol attım"
+      }
+    ],
+    "confidence": 0.9,
+    "reply": "Tamam.",
+    "suggestions": [],
+    "needs_clarification": false,
+    "outcome": "proposed",
+    "rejection_reasons": [],
+    "clarification_context": null,
+    "pending_actions": [],
+    "unmet_requests": [],
+    "reply_notes": "",
+    "claimed_ops": []
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "TR ask for a clip over quoted words. HAND-WRITTEN answer, not recorded model output (KRI-1822)."
+  },
+  "prompt_sha": "6f07c042b8ebe3bb"
+}

@@ -1,0 +1,409 @@
+"""Offer a generated clip over speech from chat (KRI-1822).
+
+The copilot reads the creator's message. Where chat clips are open (``view``), it may answer
+with ``request_cutaway {quote, said_at_s?, idea?}``. The model decides what she asked for;
+nothing here reads her words.
+
+The ask is no draft edit and never pays. A turn only starts an offer:
+
+1. ``check`` finds the quoted words on the edited-video clock (including after a pause cut),
+   refuses a collision or a missing quote, and prefers a suitable clip already in Visuals.
+2. After the commit, ``run`` writes a passage-specific prompt (or the template), stores it so
+   the later quote digest stays stable, and posts one ``cutaway_offer`` event. Make clip is
+   still the paid step.
+
+Gate (``view``): ``cutaways.available``, a Talking or Voiceover host, and ``cutaways.build_ok``
+on the sending build. Closed: no ``cutaway`` family and no ``cutaways`` section, so the
+copilot's prompt is what it was.
+
+Failure list and guard: ``tests/kria/test_cutaway_chat_postgres.py``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+import structlog
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.cutaway_prompt import prompt_for, write_prompt
+from app.kria.contracts import MAX_PLAN_RESPONSE_CHARS, KriaTurnPlan
+from app.kria.reply_language import say
+from app.kria.text_trim import trim_at_word
+from app.models import CreationThread, CreationThreadEvent, CreatorAgentTurn, PlanItemAsset
+from app.services.cutaways import CutawayRefused, available, build_ok, quote_cutaway
+from app.services.generated_scenes import is_generated_scene, not_a_scene
+from app.text_fold import word_key
+
+log = structlog.get_logger()
+
+EVENT_TYPE = "cutaway_offer"
+STATE_KEY = "cutaway_offers"
+CHAT_NAMESPACE = uuid.UUID("9c2a7e14-5b80-4d31-a6f2-1e8c0b4d7a95")
+_STOP = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "this",
+        "that",
+        "from",
+        "when",
+        "show",
+        "clip",
+        "over",
+        "bir",
+        "bu",
+        "ve",
+        "ile",
+        "icin",
+        "için",
+    }
+)
+
+
+class OfferCutaway(BaseModel):
+    """One offered clip over quoted words. Nothing is paid here."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: str = "offer"
+    offer_id: uuid.UUID
+    cutaway_id: uuid.UUID
+    quote: str = Field(min_length=1, max_length=300)
+    said_at_s: float
+    start_s: float
+    idea: str = ""
+
+
+_ACTIONS = TypeAdapter(list[OfferCutaway])
+
+
+@dataclass(frozen=True)
+class CutawayTurn:
+    actions: tuple[OfferCutaway, ...]
+    sentences: tuple[str, ...]
+
+    @property
+    def reply(self) -> str:
+        return " ".join(self.sentences)
+
+    def payload(self) -> list[dict[str, Any]] | None:
+        return [action.model_dump(mode="json") for action in self.actions] or None
+
+    def plan(self) -> KriaTurnPlan:
+        from app.kria.turn_outcome import refusal_diagnostics  # noqa: PLC0415
+
+        return KriaTurnPlan(
+            mode="respond",
+            turn_value="progress" if self.actions else "recovery",
+            response=self.reply,
+            cutaway_actions=self.payload(),
+            diagnostics=None if self.actions else refusal_diagnostics("cutaway_chat_not_started"),
+        )
+
+    def carry(self, plan: KriaTurnPlan) -> KriaTurnPlan:
+        update: dict[str, Any] = {
+            "cutaway_actions": self.payload(),
+            "cutaway_reply": self.reply,
+        }
+        if plan.mode == "respond":
+            room = MAX_PLAN_RESPONSE_CHARS - len(self.reply) - 1
+            update["response"] = f"{trim_at_word(plan.response or '', room)} {self.reply}"
+        return plan.model_copy(update=update)
+
+
+def visible_events(rows: list[Any]) -> list[Any]:
+    """Hide ``cutaway_offer`` from a build or account that cannot show the card."""
+    from app.config import settings  # noqa: PLC0415
+    from app.services.client_protocol import current_client_protocol  # noqa: PLC0415
+
+    if settings.generated_cutaways_enabled and build_ok(current_client_protocol()):
+        return rows
+    return [row for row in rows if row.event_type != EVENT_TYPE]
+
+
+async def _sending_build_ok(db: AsyncSession) -> bool:
+    """The message this turn answers came from a build that draws clips (its stamp)."""
+    from app.services.client_protocol import parse_client_features  # noqa: PLC0415
+    from app.services.phone_rollout import stamped_client_protocol  # noqa: PLC0415
+    from app.services.turn_checkpoint import turn_run_id  # noqa: PLC0415
+
+    turn_id = turn_run_id.get()
+    turn = await db.get(CreatorAgentTurn, uuid.UUID(str(turn_id))) if turn_id else None
+    source = (
+        await db.get(CreationThreadEvent, turn.source_event_id)
+        if turn is not None and turn.source_event_id is not None
+        else None
+    )
+    stamp = source.payload if source is not None and isinstance(source.payload, dict) else {}
+    return build_ok(
+        stamped_client_protocol(stamp.get("client_protocol")),
+        parse_client_features(stamp.get("client_features")),
+    )
+
+
+def _host_ok(variant: dict[str, Any]) -> bool:
+    from app.services.scene_host import scene_host  # noqa: PLC0415
+
+    host = scene_host(variant)
+    return host in {"talking", "voiceover"}
+
+
+async def view(
+    db: AsyncSession,
+    *,
+    thread: CreationThread,
+    item_id: uuid.UUID,
+    variant: dict[str, Any],
+) -> dict[str, Any] | None:
+    """The ``cutaways`` section of the copilot snapshot, or None while chat clips are closed."""
+    if not (available(thread.creator_id) and _host_ok(variant) and await _sending_build_ok(db)):
+        return None
+    offers = (thread.state or {}).get(STATE_KEY) or {}
+    listed = []
+    for rec in offers.values() if isinstance(offers, dict) else []:
+        if not isinstance(rec, dict) or rec.get("item_id") != str(item_id):
+            continue
+        listed.append(
+            {
+                "cutaway_id": rec.get("cutaway_id"),
+                "quote": rec.get("quote"),
+                "said_at_s": rec.get("said_at_s"),
+                "start_s": rec.get("start_s"),
+            }
+        )
+    return {"open": True, "offers": listed}
+
+
+def _refusal(code: str) -> str:
+    from app.routes.cutaways import _message  # noqa: PLC0415
+
+    try:
+        return _message(code)
+    except Exception:  # noqa: BLE001
+        return say(
+            en="Kria cannot offer a clip for those words. Try other words.",
+            tr="Kria bu sözler için klip öneremiyor. Başka sözler dene.",
+        )
+
+
+def _tokens(text: str) -> set[str]:
+    return {
+        key for key in map(word_key, text.split()) if key and key not in _STOP and len(key) >= 3
+    }
+
+
+@dataclass(frozen=True)
+class FootageRow:
+    """Asset fields copied before the session rolls back, so matching needs no later load."""
+
+    kind: str
+    status: str
+    analysis: dict[str, Any]
+    user_context: str | None
+    source_filename: str | None
+
+
+def matching_footage(
+    assets: list[FootageRow] | list[PlanItemAsset], quote: str, idea: str = ""
+) -> FootageRow | PlanItemAsset | None:
+    """A ready creator video whose words overlap the quote. Generated cutaways never match."""
+    wanted = _tokens(f"{quote} {idea}")
+    if not wanted:
+        return None
+    best: tuple[int, FootageRow | PlanItemAsset] | None = None
+    for asset in assets:
+        analysis = asset.analysis if isinstance(asset.analysis, dict) else {}
+        if asset.kind != "video" or asset.status != "ready":
+            continue
+        if analysis.get("cutaway") or is_generated_scene(analysis):
+            continue
+        hay = " ".join(
+            str(part)
+            for part in (
+                analysis.get("subject"),
+                analysis.get("description"),
+                asset.user_context,
+                asset.source_filename,
+            )
+            if part
+        )
+        score = len(wanted & _tokens(hay))
+        if score and (best is None or score > best[0]):
+            best = (score, asset)
+    return best[1] if best else None
+
+
+def _footage_line(asset: FootageRow | PlanItemAsset) -> str:
+    name = (
+        (asset.user_context or "").strip()
+        or (asset.source_filename or "").strip()
+        or say(en="your clip", tr="senin klibin")
+    )
+    return say(
+        en="You already have a clip that fits those words: {name}. I won't make a new one.",
+        tr="Bu sözlere uyan bir klibin zaten var: {name}. Yenisini yapmayacağım.",
+        name=name,
+    )
+
+
+def _quote_sync(
+    owner_id: uuid.UUID, item_id: uuid.UUID, quote: str, said_at_s: float | None
+) -> Any:  # noqa: ANN401
+    from app.database import sync_session  # noqa: PLC0415
+
+    with sync_session() as db:
+        return quote_cutaway(db, owner_id, item_id, quote=quote, said_at_s=said_at_s)
+
+
+async def check(
+    db: AsyncSession,
+    *,
+    thread_id: uuid.UUID,
+    item_id: uuid.UUID,
+    asks: list[dict[str, Any]],
+    snapshot: dict[str, Any],
+) -> CutawayTurn:
+    from app.services.turn_checkpoint import turn_run_id  # noqa: PLC0415
+
+    turn_id = turn_run_id.get()
+    thread = await db.get(CreationThread, thread_id, populate_existing=True)
+    if thread is None or turn_id is None:
+        await db.rollback()
+        return CutawayTurn((), ())
+    owner_id = thread.creator_id
+    assets = [
+        FootageRow(
+            kind=asset.kind,
+            status=asset.status,
+            analysis=asset.analysis if isinstance(asset.analysis, dict) else {},
+            user_context=asset.user_context,
+            source_filename=asset.source_filename,
+        )
+        for asset in (
+            await db.execute(
+                select(PlanItemAsset).where(
+                    PlanItemAsset.plan_item_id == item_id,
+                    PlanItemAsset.user_id == owner_id,
+                    not_a_scene(),  # KRI-1727: a scene is no creator footage
+                )
+            )
+        )
+        .scalars()
+        .all()
+    ]
+    await db.rollback()
+    if not isinstance(snapshot.get("cutaways"), dict):
+        return CutawayTurn((), ())
+    actions: list[OfferCutaway] = []
+    sentences: list[str] = []
+    for ask in asks:
+        if ask.get("op") != "request_cutaway" or actions:
+            continue
+        quote = ask["quote"]
+        idea = ask.get("idea") or ""
+        footage = matching_footage(assets, quote, idea)
+        if footage is not None:
+            sentences.append(_footage_line(footage))
+            continue
+        try:
+            offer = await asyncio.to_thread(
+                _quote_sync, owner_id, item_id, quote, ask.get("said_at_s")
+            )
+        except CutawayRefused as exc:
+            sentences.append(_refusal(exc.code))
+            continue
+        actions.append(
+            OfferCutaway(
+                offer_id=uuid.uuid5(CHAT_NAMESPACE, f"{turn_id}:offer"),
+                cutaway_id=offer.cutaway_id,
+                quote=offer.quote,
+                said_at_s=offer.said_at_s,
+                start_s=offer.start_s,
+                idea=idea,
+            )
+        )
+        sentences.append(
+            say(
+                en="I can make a clip for those words. Tap Make clip when you want it.",
+                tr="Bu sözler için bir klip yapabilirim. İstediğinde Klip yap'a dokun.",
+            )
+        )
+    return CutawayTurn(tuple(actions), tuple(sentences))
+
+
+def started(action: OfferCutaway, offers: dict[str, Any]) -> bool:
+    rec = offers.get(str(action.cutaway_id)) if isinstance(offers, dict) else None
+    return isinstance(rec, dict) and rec.get("offer_id") == str(action.offer_id)
+
+
+def unstarted(payload: list[dict[str, Any]], offers: dict[str, Any]) -> bool:
+    return any(not started(action, offers) for action in _ACTIONS.validate_python(payload))
+
+
+async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
+    from app.kria.reply_language import current_reply_language  # noqa: PLC0415
+    from app.kria.runtime import _append_event  # noqa: PLC0415
+
+    turn = await db.get(CreatorAgentTurn, turn_id)
+    thread = await db.get(CreationThread, turn.thread_id) if turn is not None else None
+    payload = ((turn.plan_json if turn is not None else None) or {}).get("cutaway_actions")
+    if thread is None or not payload:
+        return []
+    thread_id, owner_id, item_id = thread.id, thread.creator_id, thread.active_plan_item_id
+    await db.rollback()
+    outcomes = []
+    language = current_reply_language() or ""
+    for action in _ACTIONS.validate_python(payload):
+        thread = await db.get(CreationThread, thread_id, populate_existing=True)
+        if thread is None or item_id is None:
+            outcomes.append("gone")
+            continue
+        if not available(owner_id):
+            outcomes.append("off")
+            continue
+        offers = dict((thread.state or {}).get(STATE_KEY) or {})
+        if started(action, offers):
+            outcomes.append("exists")
+            continue
+        written = await asyncio.to_thread(
+            write_prompt, quote=action.quote, idea=action.idea, language=language
+        )
+        prompt = prompt_for(action.quote, written)
+        rec = {
+            "offer_id": str(action.offer_id),
+            "cutaway_id": str(action.cutaway_id),
+            "item_id": str(item_id),
+            "quote": action.quote,
+            "said_at_s": action.said_at_s,
+            "start_s": action.start_s,
+            "prompt": prompt,
+            "idea": action.idea,
+        }
+        offers[str(action.cutaway_id)] = rec
+        thread.state = {**(thread.state or {}), STATE_KEY: offers}
+        await _append_event(
+            db,
+            thread,
+            role="assistant",
+            event_type=EVENT_TYPE,
+            content=None,
+            payload={
+                "v": 1,
+                "item_id": str(item_id),
+                "cutaway_id": str(action.cutaway_id),
+                "quote": action.quote,
+                "said_at_s": action.said_at_s,
+            },
+            client_event_id=f"{EVENT_TYPE}:{action.offer_id}",
+        )
+        await db.commit()
+        outcomes.append("offered")
+    log.info("cutaway_chat_actions", turn_id=str(turn_id), outcomes=outcomes)
+    return outcomes

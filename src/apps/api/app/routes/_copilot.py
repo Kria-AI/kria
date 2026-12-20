@@ -35,6 +35,7 @@ from app.agents.edit_copilot import (
     EditCopilotInput,
     EditCopilotOutput,
 )
+from app.agents.editor_ops_v2.cutaway_chat import SERVER_ACTIONS as CUTAWAY_ACTIONS
 from app.agents.editor_ops_v2.scene_chat import SERVER_ACTIONS as SCENE_ACTIONS
 from app.kria.brief_route import loose_text
 from app.kria.photo_placement import PhotoPlacement
@@ -96,6 +97,8 @@ class CopilotTurnResponse(BaseModel):
     # Read by the chat planner only; kept out of the HTTP body.
     visual_reviews: list[dict] = Field(default_factory=list, exclude=True)
     scene_actions: list[dict] = Field(default_factory=list, exclude=True)
+    # KRI-1822: the clip offers of this turn (`request_cutaway`), never draft ops.
+    cutaway_actions: list[dict] = Field(default_factory=list, exclude=True)
 
 
 # Edit verbs a reply uses to claim the draft changed. Stem-based so past and
@@ -591,13 +594,18 @@ async def run_copilot_turn(
     ops = [] if (output.needs_clarification or output.intent != "edit") else output.ops
     # KRI-1730: a scene action is no draft edit; the chat planner starts it on its own.
     scene_actions = [op for op in ops if op.get("op") in SCENE_ACTIONS]
+    cutaway_actions = [op for op in ops if op.get("op") in CUTAWAY_ACTIONS]
     visual_reviews = [
         op
         for op in ops
         if op.get("op")
         in {"request_visual_variation", "review_library_visuals", "request_new_picture"}
     ]
-    ops = [op for op in ops if op not in scene_actions and op not in visual_reviews]
+    ops = [
+        op
+        for op in ops
+        if op not in scene_actions and op not in cutaway_actions and op not in visual_reviews
+    ]
     outcome, reply = _honest_outcome(
         output,
         ops,
@@ -621,6 +629,7 @@ async def run_copilot_turn(
         reply_notes=output.reply_notes,
         visual_reviews=visual_reviews,
         scene_actions=scene_actions,
+        cutaway_actions=cutaway_actions,
         length_options=output.length_options if outcome == "clarification" else [],
         advice=(
             output.intent == "describe"
