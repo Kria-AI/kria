@@ -1,0 +1,84 @@
+# KRI-1886: the chat rests past its end after scrolling to the newest message
+
+## Symptom
+
+`CreationUITests/testEditorChatDraftPersistsWhenReturningToTheMainChat` fails at
+`kria.waitForExistence(timeout: 15)`: the editor never opens after the test taps
+"Open editor".
+
+| Run | Leg | Result |
+| --- | --- | --- |
+| main nightly full iOS run 50542014783 (`6308e3abe`) | ui leg, job 155953362115 | 3/3 failed |
+| #2831, run 50513097075 | ui-3 | 3/3 failed |
+| #2696, run 50468256731 | ui-3 | 2/3 failed, 3rd passed |
+| 12-13, 12-15 full runs | ui-3 | passed |
+
+Main's push CI does not run this test; only the nightly full iOS run on main does.
+
+## What the CI attachments show (#2831, ui-3, iteration 1)
+
+- **The tap:** the synthesized tap was at (245.5, 599.33) in all three iterations, read
+  from the "Synthesized Event" plists.
+- **Before the jump:** in the screen recording, "Open editor" is centred at y ≈ 599
+  until about 5.4 s.
+- **The jump:** at about 6.0 s the transcript moves 70 pt up and 16 pt left, and the
+  text then touches the screen edge. This happens after XCUITest found the button and
+  before it touched.
+- **The miss:** the tap at about 6.35 s lands on empty space. The transcript stays
+  shifted for the rest of the test.
+- **Final accessibility snapshot:** it still shows the main chat, and the scroll
+  content's frame is at x = -16.
+
+## Measured mechanism (iPhone 17 Pro simulator, iOS 26, local)
+
+The debug build logged `onScrollGeometryChange` (content size, offset, container,
+insets), every `scrollToEnd()` call, the `ScrollPosition` value, and SwiftUI
+`_logChanges()`. In the main chat, the header inset is 164 and the composer inset
+is 98.
+
+1. **Rows get measured.** XCUITest's accessibility snapshot makes the lazy stack
+   measure rows it had only guessed, so the content shrinks from 1466 to 1266 pt.
+   `BottomLayout` sees the height change and calls `scrollToEnd()`.
+2. **The scroll overshoots.** `scrollPosition.scrollTo(edge: .bottom)` lands at
+   offset **(16, 560)**. The real end is (0, 1266 − 612 − 164) = **(0, 490)**.
+3. **SwiftUI clamps.** About 25 ms later the offset is clamped to (0, 490), but the
+   binding still holds `edge: .bottom`.
+4. **A redraw puts it back.** About 20 ms after that, `CreationWorkspaceView:
+   _eventLog changed` re-renders `ChatConversationScroll`. The offset goes back to
+   **(16, 560)** without any `scrollToEnd()` call, and stays there.
+
+| Build | Overshoot after `scrollTo(edge:)` | Stuck at the overshoot after a redraw |
+| --- | --- | --- |
+| main (`6308e3abe`) | (16, +70): inset 98 − padding 28 | 4 of 6 runs |
+| before #2787 (`71d21046b`) | (16, +88): inset 116 − padding 28 | 0 of 5 runs |
+| main, lazy stack not a scroll-target layout | none: lands at (0, 490) | — |
+| main, `scrollTo(id: newest rows, anchor: .bottom)` | 28 pt short; editor sheet with keyboard leaves the ready card under the keyboard (test fails at the sheet's "Open editor") | — |
+
+The overshoot is older than #2787. The scroll-target layout has been there since #2575,
+and the edge scroll since before that. #2787 is what makes a redraw land in the window
+right after the clamp. Locally the shrink happens before XCUITest's Find, so local runs
+pass. On CI it happens between Find and the tap.
+
+The lazy stack stays the scroll-target layout. The question jump needs it
+(`scrollPosition.scrollTo(id:)`), and KRI-1780 depends on it to keep a reader's row
+in place when a row above changes.
+
+## Fix
+
+`ChatConversationScroll` watches for an offset past the end, or off to the side, while
+the position is still the programmatic bottom edge. When it sees one, it makes the
+clamped end the position: `scrollTo(point:)` with y = content height − visible height.
+A position's point is measured from the content's top, and the offset is measured from
+under the top inset. The first local try passed the end offset (490) as the point and
+landed at 326, which is 164 short and equals the top inset.
+
+From then on, a redraw re-applies the exact end. User scrolling and the question jump
+never hold the edge position, so the fix leaves them alone.
+
+## Remaining gaps
+
+- **Local check of the final version:** the build that passes y = content height −
+  visible height was not run locally. The shared Mac ran out of disk while linking,
+  and local iPhone builds were then paused. Its evidence is this PR's full native UI
+  suite and a manual full CI run on the branch.
+- **Physical iPhone:** not tried.

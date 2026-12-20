@@ -142,6 +142,23 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             guard !Task.isCancelled, followsLatest, !userIsScrolling else { return }
             scrollToEnd()
         }
+        .onScrollGeometryChange(for: CGPoint?.self) { geometry in
+            // KRI-1886: `scrollTo(edge: .bottom)` places the edge by the lazy stack (the scroll-target layout), not
+            // the content: it lands 16 pt to the side and past the end by the bottom inset less the 28 pt padding. The
+            // scroll view clamps that a frame later but keeps the edge as its position, so a later redraw puts the
+            // overshoot back and the chat rests there, shifted; a tap aimed a moment before misses ("Open editor" in
+            // the editor chat UI test). Once it overshoots, the clamped end becomes the position, so a redraw keeps the
+            // chat there. A position's point is measured from the content's top, the offset from under the top inset.
+            let end = max(0, geometry.contentSize.height - geometry.containerSize.height)
+            let overshoots = geometry.contentOffset.y > end - geometry.contentInsets.top + 0.5
+                || abs(geometry.contentOffset.x) > 0.5
+            return overshoots ? CGPoint(x: 0, y: end) : nil
+        } action: { _, end in
+            guard let end, scrollPosition.edge == .bottom, !userIsScrolling else { return }
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { scrollPosition.scrollTo(point: end) }
+        }
         .onChange(of: ConversationUpdate(token: updateToken, request: scrollRequest)) { old, new in
             // A lazy stack can replace a pending row with a tall reply before its estimated
             // height changes. Re-anchor once per update, including a simultaneous local send.
