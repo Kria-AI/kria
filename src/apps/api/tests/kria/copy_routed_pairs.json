@@ -4540,6 +4540,96 @@
    "app/services/scene_placement.py",
    "Took the clip out",
    "Klip çıkarıldı"
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The source search found no cited facts for this topic.",
+   "Kaynak araması bu konu için kaynaklı bir bilgi bulamadı."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The source search didn't return an answer I could use.",
+   "Kaynak araması kullanabileceğim bir yanıt döndürmedi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "Sources were found, but the text written from them came back malformed.",
+   "Kaynaklar bulundu ama onlardan yazılan metin hatalı geldi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The source check found a line its cited facts don't fully support.",
+   "Kaynak kontrolü, kaynaklı bilgilerin tam desteklemediği bir satır buldu."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "A written line gave a number its sources don't state.",
+   "Yazılan bir satır, kaynaklarında geçmeyen bir sayı verdi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The written text didn't pass the source checks.",
+   "Yazılan metin kaynak kontrollerini geçemedi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The sources found don't cover what you asked for.",
+   "Bulunan kaynaklar istediğin şeyi kapsamıyor."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "No sourced fact matched what your clips show.",
+   "Hiçbir kaynaklı bilgi kliplerinde görünenle eşleşmedi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The draft changed while its sources were being checked.",
+   "Kaynaklar kontrol edilirken taslak değişti."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "Checking the sources took longer than I can wait.",
+   "Kaynakları kontrol etmek bekleyebileceğimden uzun sürdü."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The AI service failed while the sources were being checked.",
+   "Kaynaklar kontrol edilirken yapay zekâ hizmeti hata verdi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "You chose the version without the sourced facts.",
+   "Kaynaklı bilgiler olmadan sürümü seçtin."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I didn't make a new draft. The last one is no longer waiting for your approval.",
+   "Yeni bir taslak yapmadım. Son taslak artık onayını beklemiyor."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "You stopped this video before it finished. Your edit and footage are saved. Tell me what to change.",
+   "Bu videoyu bitmeden sen durdurdun. Düzenlemen ve çekimlerin kayıtlı. Neyi değiştireceğimi söyle."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "I can make a clip for those words. Tap Make clip when you want it.",
+   "Bu sözler için bir klip yapabilirim. İstediğinde Klip yap'a dokun."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "Kria cannot offer a clip for those words. Try other words.",
+   "Kria bu sözler için klip öneremiyor. Başka sözler dene."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "You already have a clip that fits those words: {name}. I won't make a new one.",
+   "Bu sözlere uyan bir klibin zaten var: {name}. Yenisini yapmayacağım."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "your clip",
+   "senin klibin"
   ]
  ],
  "retired": [

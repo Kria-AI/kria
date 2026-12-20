@@ -120,6 +120,7 @@ struct ChatTimelineEntry: Identifiable {
         case photo(String)
         case overlaySet(OverlaySetEntry)
         case sceneSet(SceneSetEntry)
+        case cutaway(CutawayOffer)
         /// The live stage card, under its anchor's message (nil when the card stands for that message or the anchor
         /// has none).
         case stage(ChatTranscriptMessage?)
@@ -176,7 +177,9 @@ enum ChatTimeline {
         photos: [ChatPhotoEntry] = [],
         thoughtSummaries: [String: [KriaThoughtSummary]] = [:],
         showsOverlaySets: Bool = false,
-        showsSceneSets: Bool = false
+        showsSceneSets: Bool = false,
+        /// The edit whose clip offers are drawn; nil draws none.
+        cutawayItemID: String? = nil
     ) -> [ChatTimelineEntry] {
         let events = ChatTranscriptHistory.merge([], with: events)
         let removals = removalSequences(events)
@@ -234,6 +237,9 @@ enum ChatTimeline {
             for set in SceneSetThread.fold(events) {
                 place(ChatTimelineEntry(id: set.id, sequence: set.sequence, position: 0, content: .sceneSet(set)))
             }
+        }
+        for offer in CutawayOffer.offers(in: events, itemID: cutawayItemID) {
+            place(ChatTimelineEntry(id: offer.id, sequence: offer.sequence, position: 0, content: .cutaway(offer)))
         }
         if let stage, stage.eventID.map({ id in !events.contains { $0.id == id } }) ?? true {
             place(ChatTimelineEntry(id: "stage", sequence: stage.afterSequence, position: 1, content: .stage(nil)))

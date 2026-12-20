@@ -1942,6 +1942,12 @@ class Settings(BaseSettings):
     # Existing stamped assessments remain mandatory when enrollment is disabled.
     kria_approval_readiness_enabled: bool = False
     kria_approval_readiness_user_ids: Annotated[list[str], NoDecode] = []
+    # KRI-1843 D: a readiness draft pins the asks the chat already refused on its brief binding
+    # (`BriefBinding.recorded_refusal_ids`), so the redo says "Couldn't ... as I said earlier".
+    # A release without that field rejects such a binding, and Fly rolls machines one by one:
+    # turn on only after every api + worker machine runs this release. false = no new pinned
+    # writes, byte-identical to before; readers always honor bindings already saved with them.
+    kria_pinned_refusals_write_enabled: bool = False
     # NoDecode: pydantic-settings would otherwise JSON-decode the env string
     # before the validator below runs, crashing boot on a bare id or CSV.
     kria_creative_brief_user_ids: Annotated[list[str], NoDecode] = []
@@ -3653,6 +3659,12 @@ class Settings(BaseSettings):
     # behaviour, prompts, ops and receipts byte-identical. Apply: fly secret + restart api and
     # worker.
     kria_clip_order_ledger_enabled: bool = False
+    # KRI-1862: "Use this order" on the clip-order card, after the create card was denied or timed
+    # out, brings that same card back (same turn, draft and render; a fresh 30-minute expiry) when
+    # nothing has moved since: no video, no card pending, no turn running or queued, the draft
+    # still the head. false = the order turn writes exactly what it wrote before (no approval
+    # read, no lock, no card). Apply: fly secret + restart api.
+    kria_order_confirm_reissues_approval_enabled: bool = True
     # KRI-1593 story sequencer (needs the ledger flag): on a first draft, where the creator did
     # not say where a clip goes, a small separate model ranks those clips into the order that
     # tells the story; the server keeps every clip the creator placed where it is, writes the
@@ -3673,12 +3685,14 @@ class Settings(BaseSettings):
     # byte-identical. Needs the order switch (no parts without it). Apply: fly secret + restart
     # api and worker.
     story_parts_text_enabled: bool = True
-    # The story parts the research topic is not about get sourced text of their own (KRI-1857):
-    # at most two more searches, run beside the topic's, for her words about a part (the story
-    # question) else the place and month the phone recorded, and written only over that part.
-    # A part with neither, or whose search finds nothing, stays bare. false = those parts stay
-    # bare, byte-identical. Default false until a live run measures the writer with the parts'
-    # facts. Needs STORY_PARTS_TEXT_ENABLED. Apply: fly secret + restart api and worker.
+    # The story parts the research topic is not about get sourced text of their own (KRI-1857,
+    # KRI-1859), also under her own order (the footage's parts): at most two more searches, only
+    # for parts a line can go over, for what the part shows in its city and month (her words
+    # when typed in this request), bounded by the turn (10 s past the topic's search at most),
+    # and written only over that part. A part with no city or setting, or whose search fails,
+    # stays bare. false = no footage parts, those parts stay bare, byte-identical. Default false
+    # until a live run measures the writer with the parts' facts. Needs STORY_PARTS_TEXT_ENABLED.
+    # Apply: fly secret + restart api and worker.
     story_part_research_enabled: bool = False
     # KRI-1358 (de1): approval readiness reads the same "the phone Voiceover compiler renders
     # this" fact the draft turn reads, so one clip's own sound under the voice is judged on the
