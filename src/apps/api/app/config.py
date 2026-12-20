@@ -1942,6 +1942,12 @@ class Settings(BaseSettings):
     # Existing stamped assessments remain mandatory when enrollment is disabled.
     kria_approval_readiness_enabled: bool = False
     kria_approval_readiness_user_ids: Annotated[list[str], NoDecode] = []
+    # KRI-1843 D: a readiness draft pins the asks the chat already refused on its brief binding
+    # (`BriefBinding.recorded_refusal_ids`), so the redo says "Couldn't ... as I said earlier".
+    # A release without that field rejects such a binding, and Fly rolls machines one by one:
+    # turn on only after every api + worker machine runs this release. false = no new pinned
+    # writes, byte-identical to before; readers always honor bindings already saved with them.
+    kria_pinned_refusals_write_enabled: bool = False
     # NoDecode: pydantic-settings would otherwise JSON-decode the env string
     # before the validator below runs, crashing boot on a bare id or CSV.
     kria_creative_brief_user_ids: Annotated[list[str], NoDecode] = []

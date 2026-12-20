@@ -403,27 +403,13 @@ def _with_recorded_refusals_sync(  # noqa: ANN001
     if db is None or not any(receipt.verification == "unchecked" for receipt in receipts):
         # A review built with no session (a unit caller) has no stored verdicts to read.
         return receipts
-    from app.kria.recorded_refusals import with_recorded_refusals  # noqa: PLC0415
+    from app.kria.recorded_refusals import (  # noqa: PLC0415
+        load_recorded_refusal_ids_sync,
+        with_said_cant_before,
+    )
 
-    payload = CreationThreadEvent.payload
-    rows = db.execute(
-        select(
-            CreationThreadEvent.event_type,
-            payload["turn_id"].astext,
-            payload["turn_value"].astext,
-            payload["requirement_receipts"],
-        )
-        .where(CreationThreadEvent.thread_id == thread_id)
-        .order_by(CreationThreadEvent.sequence)
-    ).all()
-    events = [
-        (
-            event_type,
-            {"turn_id": turn_id, "turn_value": turn_value, "requirement_receipts": stored},
-        )
-        for event_type, turn_id, turn_value, stored in rows
-    ]
-    return with_recorded_refusals(receipts, requirements, events)
+    refused = load_recorded_refusal_ids_sync(db, thread_id=thread_id, requirements=requirements)
+    return with_said_cant_before(receipts, requirements, refused)
 
 
 def _marks_route_sync(  # noqa: ANN001
@@ -3269,6 +3255,9 @@ def _complete_draft_turn(
         route_disclosures: list = []  # route_disclosure: what that route does not read
         phone_blockers: list = []  # KRI-775
         draft_research = None  # KRI-881
+        # KRI-1843 D: under approval readiness, the asks the chat already refused, decided once
+        # for this draft: its receipts, its readiness and every re-check (the brief binding).
+        recorded_refusals: list[str] | None = None
         if planned.brief_route is not None:
             # KRI-188: persist this turn's requirements (idempotent per turn),
             # then check each one deterministically against what was drafted.
@@ -3632,10 +3621,21 @@ def _complete_draft_turn(
                         receipts = with_route_declines(
                             receipts, answered, document.strategy, route=route_name
                         )
-                    if not editor_turn and not readiness_required:
+                    if not editor_turn and readiness_required:
                         # KRI-1843 D: a re-plan has no checker for an ask the chat refused.
-                        # Not under approval readiness: its six re-assessments would each need the
-                        # thread's verdicts to agree with the saved report (open, KRI-1843).
+                        # Readiness approves the same ids (`assess_readiness`), pinned below;
+                        # none while `KRIA_PINNED_REFUSALS_WRITE_ENABLED` is off.
+                        from app.kria.recorded_refusals import (  # noqa: PLC0415
+                            pinned_refusal_ids_sync,
+                            with_said_cant_before,
+                        )
+
+                        recorded_refusals = pinned_refusal_ids_sync(
+                            db, thread_id=thread.id, requirements=brief.live()
+                        )
+                        receipts = with_said_cant_before(receipts, brief.live(), recorded_refusals)
+                    elif not editor_turn:
+                        # KRI-1843 D: a re-plan has no checker for an ask the chat refused.
                         receipts = _with_recorded_refusals_sync(
                             db, thread_id=thread.id, receipts=receipts, requirements=brief.live()
                         )
@@ -3857,6 +3857,17 @@ def _complete_draft_turn(
                 if document.editor_payload is None
                 else []
             )
+            if recorded_refusals is None:
+                # KRI-1843 D: a draft with no receipts above still has its brief's refusals.
+                from app.kria.recorded_refusals import (  # noqa: PLC0415
+                    pinned_refusal_ids_sync,
+                )
+
+                recorded_refusals = (
+                    pinned_refusal_ids_sync(db, thread_id=thread.id, requirements=brief.live())
+                    if brief is not None and document.editor_payload is None
+                    else []
+                )
             readiness_report = assess_readiness_sync(
                 db,
                 thread_id=thread.id,
@@ -3870,6 +3881,7 @@ def _complete_draft_turn(
                 marks_route=_marks_route,
                 protected_regions=_readiness_marks,
                 plan_blockers=_readiness_blockers,
+                recorded_refusals=recorded_refusals,
                 editor_payload=document.editor_payload,
                 editor_text_diff=document.editor_text_diff,
                 creator_request=_readiness_request,
@@ -4181,6 +4193,7 @@ def _complete_draft_turn(
                     marks_route=_marks_route,
                     protected_regions=_readiness_marks,
                     plan_blockers=_readiness_blockers,
+                    recorded_refusals=recorded_refusals,
                     creator_request=_readiness_request,
                     prepared_collection_story=document.prepared_collection_story,
                     prepared_research=omitted_research_pin or _readiness_research,
@@ -4634,6 +4647,9 @@ def _complete_draft_turn(
                             if draft_research is not None and draft_research.ready
                             else omitted_research_pin
                         ),
+                        # KRI-1843 D: the refusals readiness judged this draft on (none, and
+                        # so today's format, while `KRIA_PINNED_REFUSALS_WRITE_ENABLED` is off).
+                        recorded_refusal_ids=recorded_refusals if readiness_required else None,
                     ),
                     "brief_coverage": coverage,
                 }

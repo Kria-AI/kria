@@ -3142,7 +3142,6 @@ async def _rebind_dragged_order(
         resolve_readiness_manifest,
         saved_protected_marks,
     )
-    from app.kria.brief_binding import BriefBinding  # noqa: PLC0415
     from app.kria.drafts import canonical_snapshot  # noqa: PLC0415
     from app.services import clip_order_card as card_mod  # noqa: PLC0415
     from app.services import clip_order_ledger as ledger  # noqa: PLC0415
@@ -3225,6 +3224,7 @@ async def _rebind_dragged_order(
                 prepared_collection_story=document.prepared_collection_story,
                 creator_id=thread.creator_id,
                 prepared_research=binding.prepared_research,
+                recorded_refusals=binding.recorded_refusal_ids,
             )
         if not fresh["ready"] or any(
             fresh.get(key) != saved.get(key)
@@ -3238,21 +3238,7 @@ async def _rebind_dragged_order(
         ):
             await _close_approval_over_dragged_order(db, **close)
         coverage[READINESS_KEY] = fresh
-    rebuilt = binding.model_copy(
-        update={
-            "media_snapshot": media,
-            "digest": BriefBinding._digest(
-                binding.thread_id,
-                binding.state,
-                binding.brief,
-                binding.creator_request,
-                media,
-                binding.choice_answers,
-                binding.protected_regions,
-                binding.prepared_research,
-            ),
-        }
-    )
+    rebuilt = binding.rebound(media_snapshot=media)
     new_document = document.model_copy(
         update={"strategy": strategy, "brief_binding": rebuilt, "brief_coverage": coverage or None}
     )
@@ -4210,6 +4196,8 @@ async def decide_approval(
                             # KRI-945: the route and the research the draft was judged on.
                             creator_id=creator_id,
                             prepared_research=copy_document.brief_binding.prepared_research,
+                            # KRI-1843 D: the chat's refusals the draft was judged on.
+                            recorded_refusals=copy_document.brief_binding.recorded_refusal_ids,
                         )
                     ready = (
                         digest(media_identity(snapshot_media(copy_item)))

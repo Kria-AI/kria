@@ -364,6 +364,7 @@ async def _readiness(
         prepared_collection_story=document.prepared_collection_story,
         creator_id=thread.creator_id,
         prepared_research=research,
+        recorded_refusals=binding.recorded_refusal_ids,
     )
     if not fresh["ready"] or any(
         fresh.get(key) != saved.get(key)
@@ -399,21 +400,7 @@ async def _mint(
     from app.tasks.kria_runtime import _APPROVAL_TTL  # noqa: PLC0415
 
     research = kept.model_dump(mode="json")
-    rebound = binding.model_copy(
-        update={
-            "prepared_research": research,
-            "digest": BriefBinding._digest(
-                binding.thread_id,
-                binding.state,
-                binding.brief,
-                binding.creator_request,
-                binding.media_snapshot,
-                binding.choice_answers,
-                binding.protected_regions,
-                research,
-            ),
-        }
-    )
+    rebound = binding.rebound(prepared_research=research)
     readiness = await _readiness(
         db, thread=thread, item=item, document=document, binding=binding, research=research
     )
