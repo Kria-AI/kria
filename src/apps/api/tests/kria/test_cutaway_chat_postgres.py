@@ -9,7 +9,7 @@ Failure list:
   H4 collision (no_room): refuse, no event, no pay.
   H5 suitable creator footage: name the clip, skip generation.
   H5b a generated scene whose words match is not creator footage; the turn still offers.
-  H6 flag off: no family, no offer, request_cutaway dropped.
+  H6 flag off, or a build without protocol 78 and generatedCutaways: no family, no offer.
   H7 stored prompt is used on the later quote; digest stays stable.
   H8 a writer prompt with a logo or a named player is sanitized before it is stored.
   H9 Voiceover host can offer; a host that is neither Talking nor Voiceover cannot.
@@ -194,7 +194,7 @@ async def test_h7_the_later_quote_uses_the_stored_prompt(world, rig):
     await cc.run_enqueued(rig)
     stored = next(iter(cc.offers(world).values()))
     token = bind_sending_build(99)
-    set_client_features("")
+    set_client_features("sceneSets,generatedCutaways")
     try:
         with sync_session() as db:
             offer = cutaways.quote_cutaway(db, world.edit.user_id, world.edit.item_id, quote=QUOTE)
@@ -244,3 +244,59 @@ def test_h6_visible_events_hide_the_offer_when_the_flag_is_off(monkeypatch):
     row = type("E", (), {"event_type": cutaway_chat.EVENT_TYPE})()
     other = type("E", (), {"event_type": "assistant_message"})()
     assert cutaway_chat.visible_events([row, other]) == [other]
+
+
+async def test_h6_an_older_build_starts_nothing(world, rig):
+    turn = await cc.chat(world, rig, EN, protocol=77)
+    assert not turn["cutaway_actions"]
+    assert turn["enqueued"] == 0
+    assert cc.events(world) == []
+    assert "GENERATED CLIPS FROM CHAT" not in "".join(rig.copilot.prompts)
+
+
+async def test_h6_a_build_without_the_token_starts_nothing(world, rig):
+    set_client_features("sceneSets")
+    turn = await cc.chat(world, rig, EN, protocol=99)
+    assert not turn["cutaway_actions"]
+    assert turn["enqueued"] == 0
+    assert cc.events(world) == []
+    assert "GENERATED CLIPS FROM CHAT" not in "".join(rig.copilot.prompts)
+
+
+def test_h6_visible_events_hide_the_offer_from_an_older_build(monkeypatch):
+    monkeypatch.setattr(settings, "generated_cutaways_enabled", True)
+    token = bind_sending_build(77)
+    set_client_features("sceneSets,generatedCutaways")
+    try:
+        row = type("E", (), {"event_type": cutaway_chat.EVENT_TYPE})()
+        other = type("E", (), {"event_type": "assistant_message"})()
+        assert cutaway_chat.visible_events([row, other]) == [other]
+    finally:
+        clear_request_context()
+        del token
+
+
+def test_h6_visible_events_hide_the_offer_without_the_token(monkeypatch):
+    monkeypatch.setattr(settings, "generated_cutaways_enabled", True)
+    token = bind_sending_build(99)
+    set_client_features("sceneSets")
+    try:
+        row = type("E", (), {"event_type": cutaway_chat.EVENT_TYPE})()
+        other = type("E", (), {"event_type": "assistant_message"})()
+        assert cutaway_chat.visible_events([row, other]) == [other]
+    finally:
+        clear_request_context()
+        del token
+
+
+def test_h6_visible_events_keep_the_offer_for_a_qualifying_build(monkeypatch):
+    monkeypatch.setattr(settings, "generated_cutaways_enabled", True)
+    token = bind_sending_build(99)
+    set_client_features("sceneSets,generatedCutaways")
+    try:
+        row = type("E", (), {"event_type": cutaway_chat.EVENT_TYPE})()
+        other = type("E", (), {"event_type": "assistant_message"})()
+        assert cutaway_chat.visible_events([row, other]) == [row, other]
+    finally:
+        clear_request_context()
+        del token

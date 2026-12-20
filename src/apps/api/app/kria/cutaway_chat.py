@@ -12,8 +12,8 @@ The ask is no draft edit and never pays. A turn only starts an offer:
    the later quote digest stays stable, and posts one ``cutaway_offer`` event. Make clip is
    still the paid step.
 
-Gate (``view``): ``cutaways.available``, a Talking or Voiceover host, and a sending build at
-the minimum client protocol. Closed: no ``cutaway`` family and no ``cutaways`` section, so the
+Gate (``view``): ``cutaways.available``, a Talking or Voiceover host, and ``cutaways.build_ok``
+on the sending build. Closed: no ``cutaway`` family and no ``cutaways`` section, so the
 copilot's prompt is what it was.
 
 Failure list and guard: ``tests/kria/test_cutaway_chat_postgres.py``.
@@ -36,7 +36,7 @@ from app.kria.contracts import MAX_PLAN_RESPONSE_CHARS, KriaTurnPlan
 from app.kria.reply_language import say
 from app.kria.text_trim import trim_at_word
 from app.models import CreationThread, CreationThreadEvent, CreatorAgentTurn, PlanItemAsset
-from app.services.cutaways import CutawayRefused, available, quote_cutaway
+from app.services.cutaways import CutawayRefused, available, build_ok, quote_cutaway
 from app.services.generated_scenes import is_generated_scene, not_a_scene
 from app.text_fold import word_key
 
@@ -118,13 +118,6 @@ class CutawayTurn:
         return plan.model_copy(update=update)
 
 
-def build_ok(protocol: int | None) -> bool:
-    """The sending build can receive a cutaway offer. The iPhone PR tightens this with its token."""
-    from app.config import settings  # noqa: PLC0415
-
-    return protocol is not None and protocol >= settings.kria_minimum_client_protocol
-
-
 def visible_events(rows: list[Any]) -> list[Any]:
     """Hide ``cutaway_offer`` from a build or account that cannot show the card."""
     from app.config import settings  # noqa: PLC0415
@@ -136,6 +129,8 @@ def visible_events(rows: list[Any]) -> list[Any]:
 
 
 async def _sending_build_ok(db: AsyncSession) -> bool:
+    """The message this turn answers came from a build that draws clips (its stamp)."""
+    from app.services.client_protocol import parse_client_features  # noqa: PLC0415
     from app.services.phone_rollout import stamped_client_protocol  # noqa: PLC0415
     from app.services.turn_checkpoint import turn_run_id  # noqa: PLC0415
 
@@ -147,7 +142,10 @@ async def _sending_build_ok(db: AsyncSession) -> bool:
         else None
     )
     stamp = source.payload if source is not None and isinstance(source.payload, dict) else {}
-    return build_ok(stamped_client_protocol(stamp.get("client_protocol")))
+    return build_ok(
+        stamped_client_protocol(stamp.get("client_protocol")),
+        parse_client_features(stamp.get("client_features")),
+    )
 
 
 def _host_ok(variant: dict[str, Any]) -> bool:

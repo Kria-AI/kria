@@ -17,7 +17,6 @@ from app.models import CreationThread, CreationThreadEvent, CreatorAgentTurn
 from app.tasks import scene_sets as scene_set_tasks
 from tests.kria import cutaway_chain
 from tests.kria import scene_chat_chain as sc
-from tests.kria import scene_set_chain as chain
 
 WRITTEN = (
     "Close tracking shot of anonymous football boots striking a ball on wet grass at dusk. "
@@ -26,6 +25,9 @@ WRITTEN = (
 
 
 def install(world: cutaway_chain.Cutaways, monkeypatch) -> SimpleNamespace:  # noqa: ANN001
+    from app.services.client_protocol import set_client_features
+
+    set_client_features(world.features)
     rig = sc.install(world.edit, monkeypatch)
     monkeypatch.setattr(
         scene_set_tasks.run_chat_cutaway_actions,
@@ -42,7 +44,7 @@ async def chat(
     rig: SimpleNamespace,
     spec: dict[str, Any],
     *,
-    protocol: int | None = chain.PROTOCOL,
+    protocol: int | None = 99,
 ) -> dict[str, Any]:
     rig.copilot.answers.append(spec["copilot"])
     sc.speak(world.edit, spec.get("language"))

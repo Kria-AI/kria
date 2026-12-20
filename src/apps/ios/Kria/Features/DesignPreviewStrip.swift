@@ -388,7 +388,7 @@ struct DesignYouChose: View {
                         .padding(.bottom, 4)
                 }
                 .padding(8)
-                .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(KriaColor.selectionSoft, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityElement(children: .ignore)
