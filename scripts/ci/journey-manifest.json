@@ -4946,6 +4946,16 @@
         "src/apps/api/app/services/event_window.py",
         "src/apps/api/tests/services/test_event_window.py"
       ]
+    },
+    {
+      "id": "kri-1820-effect-routing",
+      "needs_native": false,
+      "api_tests": "tests/services/test_effect_routing.py",
+      "paths": [
+        "src/apps/api/app/services/effect_routing.py",
+        "src/apps/api/tests/services/test_effect_routing.py",
+        "src/apps/api/tests/fixtures/effect_routing/"
+      ]
     }
   ]
 }
