@@ -109,8 +109,10 @@ def _statement(  # noqa: ANN202
             )
         )
     if generated_scenes_available(user_id):
+        # A cutaway's take belongs to its own words, so only a caller that names it may have it.
+        made = ("scene", "video") if ids or paths else ("scene",)
         kinds.append(
-            and_(GeneratedMediaOperation.capability == "scene", PlanItemAsset.kind == "video")
+            and_(GeneratedMediaOperation.capability.in_(made), PlanItemAsset.kind == "video")
         )
     if not kinds:
         return None

@@ -437,7 +437,92 @@ def _cases() -> list[dict[str, Any]]:
         montage(4.0, 6.0, 3),
     )
 
+    # KRI-1848: a two-line title is `guided-title` + `guided-title-line-N`. Every line is the
+    # title: it keeps the title's window through a trim or a reorder (line 2 used to fall back to
+    # free text and shrink into the trimmed first clip), and an accent line keeps its declared
+    # delay inside that window.
+    trim_first = _base_slots([0.2, 2.0, 2.0, 2.0, 2.0])
+    swap_first = [base[1], base[0], base[2], base[3], base[4]]
+    add(
+        "two_line_title_keeps_its_window_when_clip_1_is_trimmed_to_0_2",
+        base,
+        trim_first,
+        flush,
+        "both lines stay up for the title's length; line 2 used to shrink to the 0.2 s clip",
+        title_stack(0.0, 2.0),
+    )
+    add(
+        "accent_line_keeps_its_delay_when_clip_1_is_trimmed",
+        base,
+        trim_first,
+        flush,
+        "the late accent line still enters 0.6 s after the title and leaves with it",
+        title_stack(0.0, 2.0, accent=True),
+    )
+    add(
+        "two_line_title_stays_at_the_start_when_clip_1_moves",
+        base,
+        swap_first,
+        flush,
+        "a stale segment_id on line 2 never makes it travel with clip 1",
+        title_stack(0.0, 2.0),
+    )
+    add(
+        "inset_two_line_title_moves_as_one_on_reorder",
+        base,
+        reorder,
+        flush,
+        extra=title_stack(2.5, 3.5, segment="s2", accent=True),
+    )
+    add(
+        "inset_two_line_title_dropped_with_its_only_clip",
+        base,
+        delete,
+        flush,
+        extra=title_stack(2.5, 3.5, segment="s2"),
+    )
+    squeezed = title_stack(0.0, 2.0)
+    squeezed[1]["end_s"] = 0.2  # what an older build saved after trimming clip 1 to 0.2 s
+    add(
+        "squeezed_title_line_heals_on_the_next_clip_edit",
+        trim_first,
+        _base_slots([0.2, 2.0, 2.5, 2.0, 2.0]),
+        _windows(trim_first),
+        "a line an older build shrank into clip 1 takes the title's window back",
+        squeezed,
+    )
+
     return cases
+
+
+def title_stack(
+    start: float, end: float, *, segment: str = "s1", accent: bool = False
+) -> list[dict[str, Any]]:
+    """A montage title on two rows, as `intro_styles.remap_to_route("montage")` stores it."""
+
+    def look(line: int, style: str, **extra: Any) -> dict[str, Any]:
+        return {"title_look": {"line": line, "lines": 2, "style": style, **extra}}
+
+    return [
+        {
+            "id": "guided-title",
+            "text": "Kutsal",
+            "start_s": start,
+            "end_s": end,
+            "segment_id": segment,
+            "source_params": look(1, "intro_solid"),
+        },
+        {
+            "id": "guided-title-line-2",
+            "text": "Vadi",
+            "start_s": start + (0.6 if accent else 0.0),
+            "end_s": end,
+            "segment_id": segment,
+            "source_params": look(2, "intro_accent", stagger="accent_after")
+            if accent
+            else look(2, "intro_solid"),
+        },
+    ]
 
 
 def compute(case: dict[str, Any]) -> list[dict[str, Any]]:
@@ -502,6 +587,46 @@ def test_incident_vector_shifts_every_later_label() -> None:
     for index in range(1, 5):
         row = after[f"clip-label-media-m{index}"]
         assert row["start_s"] == pytest.approx(2.533 + 2.0 * (index - 1), abs=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        # The title was [0, 2] over clip 1; the anchored title keeps its start and its length.
+        (
+            "two_line_title_keeps_its_window_when_clip_1_is_trimmed_to_0_2",
+            {"guided-title": (0.0, 2.0), "guided-title-line-2": (0.0, 2.0)},
+        ),
+        (
+            "accent_line_keeps_its_delay_when_clip_1_is_trimmed",
+            {"guided-title": (0.0, 2.0), "guided-title-line-2": (0.6, 2.0)},
+        ),
+        (
+            "two_line_title_stays_at_the_start_when_clip_1_moves",
+            {"guided-title": (0.0, 2.0), "guided-title-line-2": (0.0, 2.0)},
+        ),
+        # Clips 2 and 3 swap: the footage under [2.5, 3.5] now plays at [4.5, 5.5].
+        (
+            "inset_two_line_title_moves_as_one_on_reorder",
+            {"guided-title": (4.5, 5.5), "guided-title-line-2": (5.1, 5.5)},
+        ),
+        ("inset_two_line_title_dropped_with_its_only_clip", {}),
+        (
+            "squeezed_title_line_heals_on_the_next_clip_edit",
+            {"guided-title": (0.0, 2.0), "guided-title-line-2": (0.0, 2.0)},
+        ),
+    ],
+)
+def test_title_lines_stay_with_the_title_after_a_trim(
+    name: str, expected: dict[str, tuple[float, float]]
+) -> None:
+    case = next(c for c in _cases() if c["name"] == name)
+    after = {
+        row["id"]: (round(row["start_s"], 2), round(row["end_s"], 2))
+        for row in compute(case)
+        if row["id"].startswith("guided-title")
+    }
+    assert after == expected
 
 
 if __name__ == "__main__":  # pragma: no cover - regeneration entry point

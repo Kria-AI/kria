@@ -44,6 +44,7 @@ from app.db_locks import (
     CONTENT_PLAN_LOCK,
     acquire_key_share_rows,
     acquire_locked_rows,
+    lock_creator,
     transient_sqlstate,
 )
 from app.kria import overlay_set, scene_set
@@ -122,6 +123,7 @@ from app.routes.plan_items import (
 from app.schemas.creation_formats import CREATION_FORMATS
 from app.schemas.edit_proposal import SNAPSHOT_FALLBACK_TITLE, EditProposal, parse_edit_proposal
 from app.schemas.slide_post import parse_slide_post, sticker_asset_ids
+from app.services import cutaways
 from app.services.creation_thread_titles import (
     matches_conversation_revision,
     prepare_message_title,
@@ -507,6 +509,8 @@ class CreationCapabilitiesOut(BaseModel):
     # KRI-1709: scene ideas are proposed, picked and made in the chat (`scene_set` events).
     scene_sets: bool = False
     scene_previews: bool = False
+    # KRI-1817: the app may offer generated clips over her words (`/plan-items/{id}/cutaways`).
+    cutaways: bool = False
     # KRI-443: plan_block events follow Create and cancel-render is available.
     live_plan_review_enabled: bool = False
     # KRI-439: 2 = structured payloads, GET /plan, scoped turns and undo; 1 = the feed only.
@@ -4671,6 +4675,7 @@ async def capabilities(
         "scene_sets": scene_set.capability(user.id, native_client, client_protocol),
         "scene_previews": scene_set.capability(user.id, native_client, client_protocol)
         and scene_alpha_client_supported(),
+        "cutaways": cutaways.capability(user.id, native_client, client_protocol),
         "live_plan_review_enabled": bool(settings.live_plan_review_enabled),
         "live_plan_review_version": CONTRACT_VERSION if settings.live_plan_review_enabled else 1,
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),
@@ -8339,6 +8344,7 @@ async def delete_thread(
         request, native_client=native_client, client_protocol=client_protocol
     ):
         return rejected
+    await lock_creator(db, user.id)  # `app.db_locks`: before any post row (KRI-1865)
     try:
         identifier = uuid.UUID(thread_id)
     except ValueError as exc:
