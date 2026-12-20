@@ -32,6 +32,7 @@ from app.kria.brief import BriefRequirement, CreativeBrief
 from app.kria.brief_binding import BriefBinding
 from app.kria.planner import PlannedKriaTurn
 from app.services.choice_questions import (
+    CONTENT_KEY,
     answered_brief,
     ask_user_choice,
     collect_conflicts,
@@ -117,6 +118,16 @@ async def _gate(
     monkeypatch.setattr(type(planner.settings), "creative_brief_for", lambda _s, _i: True)
     monkeypatch.setattr(type(planner.settings), "brief_binding_for", lambda _s, _i: True)
     monkeypatch.setattr(planner, "_load_thread_events", AsyncMock(return_value=list(events)))
+    # Her whole request, read from the same thread rows (`_load_raw_creator_request`, used
+    # under INFORMATIVE_TEXT_DESIGNS_ENABLED, on in production): every user message, in order.
+    written = [
+        str(payload[CONTENT_KEY])
+        for role, payload in events
+        if role == "user" and isinstance(payload, dict) and payload.get(CONTENT_KEY)
+    ]
+    monkeypatch.setattr(
+        planner, "_load_raw_creator_request", AsyncMock(return_value="\n".join(written))
+    )
     planned = replace(planned, media_snapshot={"clip_assignments": rows})
     return await planner._gate_unresolved_choices(
         SimpleNamespace(), planned, thread_id=uuid.uuid4(), creator_id=uuid.uuid4()

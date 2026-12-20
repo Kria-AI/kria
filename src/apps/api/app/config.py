@@ -755,6 +755,7 @@ class Settings(BaseSettings):
     ai_fal_monthly_budget_usd: float = Field(default=100, ge=0, le=1000)
     ai_fal_video_budget_usd: float = Field(default=100, ge=0, le=1000)
     ai_fal_max_request_usd: float = Field(default=1.0, ge=0, le=10)
+    ai_fal_music_budget_usd: float = Field(default=100, ge=0, le=1000)
     creator_comparison_capture_enabled: bool = False
     creator_comparison_capture_dir: str = ""
     creator_comparison_holdout_capture_dir: str = ""
@@ -814,6 +815,11 @@ class Settings(BaseSettings):
     # and save. Apply: fly secret + restart api and worker.
     generated_cutaways_enabled: bool = False
     generated_cutaways_user_ids: list[str] = []
+    # KRI-1825: a generated instrumental mixed under original voice and crowd audio. Paid from
+    # the fal budget. Per-account JSON list of ids, ["*"] admits every account. Off = the
+    # instrumental routes are 404. Apply: fly secret + restart api and worker.
+    generated_instrumentals_enabled: bool = False
+    generated_instrumentals_user_ids: list[str] = []
     # KRI-1714: generated pictures inside scenes, the paid part. Also needs every image gate above
     # (`generated_media_enabled("image")`) and the scene gate, and a creator who agreed to
     # pictures on the scene card. Each picture spends the `image` capability under the ledger
@@ -1001,6 +1007,12 @@ class Settings(BaseSettings):
         if not self.generated_cutaways_enabled or user_id is None:
             return False
         allowed = {value.strip() for value in self.generated_cutaways_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
+    def generated_instrumentals_for(self, user_id: object) -> bool:
+        if not self.generated_instrumentals_enabled or user_id is None:
+            return False
+        allowed = {value.strip() for value in self.generated_instrumentals_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
     # Daily comparison of delayed Standard Usage Cost export with Nova's

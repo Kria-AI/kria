@@ -4632,6 +4632,11 @@
    "senin klibin"
   ],
   [
+   "app/services/kria_editor_ops_diff.py",
+   "clip {number} ({name})",
+   "{number}. klip ({name})"
+  ],
+  [
    "app/agents/editor_ops_v2/caption_lines.py",
    "I stopped the captions just under your face so they don't cover it.",
    "Altyazıları yüzünü kapatmasın diye yüzünün hemen altında durdurdum."

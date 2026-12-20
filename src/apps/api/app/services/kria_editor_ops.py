@@ -2290,6 +2290,25 @@ def _speech_snapshot(variant: dict[str, Any], duration_s: float) -> dict[str, An
     }
 
 
+def _note_clip_order_divergence(job: Any, variant: dict[str, Any], slots: list[dict]) -> None:
+    """KRI-1848: say when the slot rows' output times disagree with their list order, so a wrong
+    "last clip" can be traced to it. The chat counts clips in list order either way."""
+    from app.services.editor_clip_order import canonical_clip_order, clip_order_diverges  # noqa: PLC0415
+    from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
+
+    if not clip_order_diverges(slots):
+        return
+    data = {
+        "variant_id": variant.get("variant_id"),
+        "list_order": [i for i, row in enumerate(slots) if not row.get("removed")],
+        "time_order": sorted(
+            canonical_clip_order(slots), key=lambda i: float(slots[i]["output_start_s"])
+        ),
+    }
+    log.info("kria_editor.clip_order_divergence", job_id=str(getattr(job, "id", "")), **data)
+    record_pipeline_event("editor_chat", "clip_order_divergence", data)
+
+
 def build_editor_snapshot(
     job: Any,
     variant: dict[str, Any],
@@ -2416,6 +2435,7 @@ def build_editor_snapshot(
         for row in variant.get("caption_cues") or []
         if isinstance(row, dict)
     ]
+    _note_clip_order_divergence(job, variant, slots)
     families = _allowed_families(job, variant)
     caps = _editor_capabilities(job, variant)
     song_lyric_captions = _has_song_lyric_captions(job, variant)

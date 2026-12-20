@@ -21,6 +21,7 @@ deleted synchronously (cheap), the GCS bytes are swept here (potentially slow).
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -28,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 
 import structlog
 from billiard.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import Text, and_, cast, delete, func, or_, select
 
 from app.config import settings
 from app.database import sync_session
@@ -42,6 +43,7 @@ from app.services.job_storage_paths import (
     normalize_job_storage_path,
     project_media_reference_lock_key,
 )
+from app.services.pool_asset_refs import plan_source_paths
 from app.services.video_poster_cleanup import (
     jobs_with_video_poster_cleanup_receipts,
     reconcile_video_poster_cleanup_receipts,
@@ -180,6 +182,31 @@ def _project_storage_references(db, owner_id: uuid.UUID) -> set[str]:
     return references
 
 
+def _edit_plan_storage_references(db, owner_id: uuid.UUID, targets: list[str]) -> set[str]:
+    """Files another edit still shows, among the ones being deleted (KRI-1866).
+
+    A generated clip placed as an overlay card, or pinned as a phone visual, is named only in that
+    job's plan. Only plans whose text mentions a target are read, so a sweep never loads every
+    plan the creator has. The needle is the target as it appears inside JSON text.
+    """
+    needles = [json.dumps(target, ensure_ascii=False)[1:-1] for target in targets if target]
+    if not needles:
+        return set()
+    plan_text = cast(Job.assembly_plan, Text)
+    plans = db.scalars(
+        select(Job.assembly_plan).where(
+            Job.user_id == owner_id,
+            or_(*(func.strpos(plan_text, needle) > 0 for needle in needles)),
+        )
+    ).all()
+    return {
+        candidate
+        for plan in plans
+        for value in plan_source_paths(plan)
+        if (candidate := normalize_job_storage_path(value)) is not None
+    }
+
+
 def _library_storage_references(db, owner_id: uuid.UUID) -> set[str]:
     # Adoption transfers cleanup responsibility to the library's generation-
     # pinned retention policy, even when the original project is removed.
@@ -220,8 +247,10 @@ def _guard_project_storage_targets(
             db.execute(
                 select(func.pg_advisory_xact_lock(project_media_reference_lock_key(owner_id)))
             )
+        targets = [*object_paths, *object_prefixes]
         for owner_id in sorted(owner_ids):
             references.update(_project_storage_references(db, owner_id))
+            references.update(_edit_plan_storage_references(db, owner_id, targets))
             references.update(_library_storage_references(db, owner_id))
         paths, prefixes = _filter_referenced_project_storage(
             object_paths, object_prefixes, references
