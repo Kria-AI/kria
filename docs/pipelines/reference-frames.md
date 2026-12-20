@@ -13,7 +13,8 @@ later client task; this module samples whatever file the caller supplies.
 ## Sample order
 
 1. Read presentation timestamps. Variable-frame-rate sources pick the last frame
-   whose PTS is on screen at the requested time, never `index / fps`.
+   whose PTS is on screen at the requested time, never `index / fps`. A NaN,
+   infinite or negative requested timestamp is rejected.
 2. Decode upright (Display Matrix applied).
 3. Convert HDR (HLG `arib-std-b67`, PQ `smpte2084`) to SDR. bt2020 primaries
    with a missing or `bt709` transfer are treated as HLG, matching `probe_video`.
@@ -45,6 +46,7 @@ rotation, framing, color conversion and pixel hash.
 | `overlaid_source_title` | A high-contrast edged band sits in the top of the frame |
 | `unsupported_crop` | Crop is outside the upright frame |
 | `unsupported_aspect` | Mixed aspects, or an unframed source that is not the target canvas |
+| `frame_out_of_range` | A trim moved the selected frame outside the kept source range; the sample is clamped into that range |
 
 Flags do not buy or replace a take.
 
@@ -56,9 +58,11 @@ or pixel hash rejects the result. The store offers `clean_cut`,
 `keep_independent` and `quote_replacement`. `purchase_count` stays 0.
 `automatic_purchase` and `silent_replacement` stay false.
 
-Trim, reorder or replace rechecks every join that used that source. Undo
-restores the earlier frame pair. Removing a join keeps both original source
-ranges.
+Trim, reorder or replace rechecks every join that used that source. Each join
+keeps the `target_aspect` it was created with. Undo restores the earlier frame
+pair and the source path, revision, range and framing. Removing a join keeps
+both original source ranges. When a later edit returns the dependency digest to
+the join's original digest, `stale` and the replacement options clear.
 
 Title, grade and volume edits leave the dependency digest unchanged, so an
 in-flight result can still be accepted.

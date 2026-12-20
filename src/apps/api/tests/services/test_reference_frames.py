@@ -16,6 +16,8 @@ Failure modes written before the implementation:
 6. Short handles / insufficient footage, abrupt motion, overlaid source titles,
    and unsupported crops or mixed aspects are flagged.
 7. Logs never contain signed URLs or raw pixel/media bytes.
+8. NaN or negative requested timestamps must be rejected instead of silently
+   selecting the first frame.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from app.services.effect_joins import inspect_join_risks
 from app.services.reference_frames import (
     TWO_FRAME_ENTRIES,
     Framing,
+    ReferenceFrameError,
     bind_two_frame_inputs,
     extract_frame_pair,
     extract_reference_frame,
@@ -535,3 +538,16 @@ def test_logs_never_include_signed_urls_or_raw_media(tmp_path: Path) -> None:
     assert raw[:8] != b""  # file exists
     assert raw.hex() not in blob
     assert "\\x89PNG" not in blob
+
+
+@pytest.mark.parametrize("requested", [float("nan"), float("-inf"), -0.1])
+def test_invalid_presentation_timestamps_are_rejected(tmp_path: Path, requested: float) -> None:
+    clip = _color_clip(tmp_path / "pts.mp4", color="red", duration=0.4)
+    with pytest.raises(ReferenceFrameError, match="timestamp"):
+        extract_reference_frame(
+            clip,
+            source_id="src-pts",
+            revision="r1",
+            presentation_pts_s=requested,
+            out_dir=tmp_path / "pts-out",
+        )

@@ -64,6 +64,8 @@ class JoinRecord:
     options: list[dict[str, str]] = field(default_factory=list)
     risks: list[str] = field(default_factory=list)
     dependency_digest: str = ""
+    baseline_digest: str = ""
+    target_aspect: float = 9 / 16
     history: list[dict[str, Any]] = field(default_factory=list)
     automatic_purchase: bool = False
     silent_replacement: bool = False
@@ -270,7 +272,18 @@ class EffectJoinStore:
             end_source_end_s=end_src.source_end_s,
         )
 
+    def _source_snapshot(self, source: SourceRecord) -> dict[str, Any]:
+        return {
+            "path": source.path,
+            "revision": source.revision,
+            "source_start_s": source.source_start_s,
+            "source_end_s": source.source_end_s,
+            "framing": source.framing,
+        }
+
     def _snapshot(self, join: JoinRecord) -> dict[str, Any]:
+        start_src = self.sources[join.start.source_id]
+        end_src = self.sources[join.end.source_id]
         return {
             "start": join.start,
             "end": join.end,
@@ -279,8 +292,15 @@ class EffectJoinStore:
             "start_range": join.start_range,
             "end_range": join.end_range,
             "digest": join.dependency_digest,
+            "baseline_digest": join.baseline_digest,
+            "target_aspect": join.target_aspect,
             "stale": join.stale,
             "options": list(join.options),
+            "risks": list(join.risks),
+            "sources": {
+                start_src.source_id: self._source_snapshot(start_src),
+                end_src.source_id: self._source_snapshot(end_src),
+            },
         }
 
     def create_join(
@@ -334,6 +354,8 @@ class EffectJoinStore:
             end_range=(end_src.source_start_s, end_src.source_end_s),
             risks=risks,
             dependency_digest=dependency_digest(pair.start, pair.end),
+            baseline_digest=dependency_digest(pair.start, pair.end),
+            target_aspect=float(target_aspect),
         )
         self.joins[join_id] = join
         log.info(
@@ -404,7 +426,13 @@ class EffectJoinStore:
         source.source_start_s = float(source_start_s)
         source.source_end_s = float(source_end_s)
         source.revision = f"{source.revision}+trim"
-        return [self._refresh_join(join, reason="trim") for join in affected]
+        refreshed: list[JoinRecord] = []
+        for join in affected:
+            out_of_range = self._clamp_join_pts_to_sources(join)
+            refreshed.append(
+                self._refresh_join(join, reason="trim", frame_out_of_range=out_of_range)
+            )
+        return refreshed
 
     def reorder_sources(self, order: list[str]) -> list[JoinRecord]:
         self._order = list(order)
@@ -504,17 +532,18 @@ class EffectJoinStore:
         join.start_range = snap["start_range"]
         join.end_range = snap["end_range"]
         join.dependency_digest = snap["digest"]
+        join.baseline_digest = snap.get("baseline_digest", snap["digest"])
+        join.target_aspect = float(snap.get("target_aspect", join.target_aspect))
         join.stale = snap["stale"]
         join.options = list(snap["options"])
-        # Restore source framing/revision from the snapshotted frames.
-        start_src = self.sources[join.start.source_id]
-        end_src = self.sources[join.end.source_id]
-        start_src.framing = join.start.framing
-        end_src.framing = join.end.framing
-        start_src.revision = join.start.revision
-        end_src.revision = join.end.revision
-        start_src.source_start_s, start_src.source_end_s = join.start_range
-        end_src.source_start_s, end_src.source_end_s = join.end_range
+        join.risks = list(snap.get("risks", join.risks))
+        for source_id, state in snap["sources"].items():
+            source = self.sources[source_id]
+            source.path = Path(state["path"])
+            source.revision = state["revision"]
+            source.source_start_s = state["source_start_s"]
+            source.source_end_s = state["source_end_s"]
+            source.framing = state["framing"]
         log.info(
             "effect_join_undo",
             join_id=join_id,
@@ -558,10 +587,34 @@ class EffectJoinStore:
         pair = self._extract_pair(join)
         return dependency_digest(pair.start, pair.end)
 
+    def _clamp_join_pts_to_sources(self, join: JoinRecord) -> bool:
+        start_src = self.sources[join.start.source_id]
+        end_src = self.sources[join.end.source_id]
+        out_of_range = False
+        if (
+            join.start_pts_s < start_src.source_start_s - 1e-6
+            or join.start_pts_s > start_src.source_end_s + 1e-6
+        ):
+            out_of_range = True
+            join.start_pts_s = min(
+                max(join.start_pts_s, start_src.source_start_s), start_src.source_end_s
+            )
+        if (
+            join.end_pts_s < end_src.source_start_s - 1e-6
+            or join.end_pts_s > end_src.source_end_s + 1e-6
+        ):
+            out_of_range = True
+            join.end_pts_s = min(max(join.end_pts_s, end_src.source_start_s), end_src.source_end_s)
+        return out_of_range
+
     def _refresh_join(
-        self, join: JoinRecord, *, reason: str, force_stale: bool = False
+        self,
+        join: JoinRecord,
+        *,
+        reason: str,
+        force_stale: bool = False,
+        frame_out_of_range: bool = False,
     ) -> JoinRecord:
-        previous_hashes = (join.start.pixel_hash, join.end.pixel_hash)
         pair = self._extract_pair(join)
         start_src = self.sources[pair.start.source_id]
         end_src = self.sources[pair.end.source_id]
@@ -575,12 +628,14 @@ class EffectJoinStore:
             end=pair.end,
             start_source_end_s=start_src.source_end_s,
             end_source_start_s=end_src.source_start_s,
-            target_aspect=9 / 16,
+            target_aspect=join.target_aspect,
             start_framing=start_src.framing,
             end_framing=end_src.framing,
         )
-        pixels_changed = (pair.start.pixel_hash, pair.end.pixel_hash) != previous_hashes
-        join.stale = force_stale or pixels_changed or reason in {"trim", "reorder", "replace"}
+        if frame_out_of_range and "frame_out_of_range" not in join.risks:
+            join.risks.append("frame_out_of_range")
+        digest_changed = join.dependency_digest != join.baseline_digest
+        join.stale = force_stale or digest_changed or frame_out_of_range
         join.options = _options() if join.stale else []
         log.info(
             "effect_join_rechecked",

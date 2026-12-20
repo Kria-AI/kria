@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -342,10 +343,13 @@ def extract_reference_frame(
 ) -> ExtractedReferenceFrame:
     """Extract one reference frame. Title, grade and volume are ignored on purpose."""
     del title, color_grade, volume  # editable downstream fields never enter the sample
+    requested = float(presentation_pts_s)
+    if not math.isfinite(requested) or requested < 0:
+        raise ReferenceFrameError("presentation timestamp must be a finite non-negative number")
     path = Path(media_path)
     probe = _probe(path)
     pts: list[float] = probe["pts"]
-    index = _select_index(pts, float(presentation_pts_s))
+    index = _select_index(pts, requested)
     upright = _upright_size(probe["width"], probe["height"], probe["rotation"])
     rgb, width, height, conversion = _decode_rgb(
         path,
@@ -374,7 +378,7 @@ def extract_reference_frame(
     frame = ExtractedReferenceFrame(
         source_id=source_id,
         revision=revision,
-        requested_pts_s=float(presentation_pts_s),
+        requested_pts_s=requested,
         presentation_pts_s=selected,
         rotation_degrees=float(probe["rotation"]),
         framing=framing,

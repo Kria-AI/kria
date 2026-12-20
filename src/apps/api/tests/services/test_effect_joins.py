@@ -10,6 +10,12 @@ Failure modes written before the implementation:
    pixels change, offers clean cut / keep independent / quote replacement.
 5. Removing a join preserves both original source ranges.
 6. Logs never contain signed URLs or raw media.
+7. Undo after replace must restore the source path, so the pre-replace digest
+   and generation ticket still match.
+8. A join created for 16:9 must keep that target aspect on later rechecks.
+9. Removing a crop that restored the original digest must clear stale.
+10. A trim that drops the selected frame outside the new range must flag it
+    and sample inside the kept range.
 """
 
 from __future__ import annotations
@@ -260,3 +266,106 @@ def test_join_logs_redact_signed_urls_and_raw_media(tmp_path: Path) -> None:
     raw = start.read_bytes()
     assert raw[:32].hex() not in blob
     assert join.start.pixel_hash in blob or join.start.source_id in blob
+
+
+def test_undo_after_replace_restores_source_path_and_original_ticket(tmp_path: Path) -> None:
+    store, start, _end = _store(tmp_path)
+    join = store.create_join(
+        "join-1",
+        start_source_id="src-start",
+        end_source_id="src-end",
+        start_pts_s=1.0,
+        end_pts_s=0.2,
+        entry="06",
+        target_aspect=16 / 9,
+    )
+    earlier = (join.start.pixel_hash, join.end.pixel_hash)
+    digest = join.dependency_digest
+    ticket = store.begin_generation("join-1")
+    replacement = _clip(tmp_path / "white.mp4", "white")
+    store.replace_source("src-start", path=replacement, revision="r2")
+    restored = store.undo("join-1")
+    assert store.sources["src-start"].path == start
+    assert store.sources["src-start"].revision == "r1"
+    assert (restored.start.pixel_hash, restored.end.pixel_hash) == earlier
+    assert restored.dependency_digest == digest
+    assert store._current_digest(restored) == digest
+    accepted = store.accept_generation_result(ticket.generation_id, result_token="pre-replace")
+    assert accepted.accepted is True
+    assert accepted.stale is False
+    assert accepted.purchase_count == 0
+
+
+def test_refresh_keeps_the_join_target_aspect(tmp_path: Path) -> None:
+    store = EffectJoinStore(out_dir=tmp_path / "joins")
+    start = _clip(tmp_path / "land-a.mp4", "red", size="320x180")
+    end = _clip(tmp_path / "land-b.mp4", "blue", size="320x180")
+    store.add_source(
+        "src-start",
+        path=start,
+        revision="r1",
+        source_start_s=0.0,
+        source_end_s=1.2,
+    )
+    store.add_source(
+        "src-end",
+        path=end,
+        revision="r1",
+        source_start_s=0.0,
+        source_end_s=1.2,
+    )
+    join = store.create_join(
+        "join-1",
+        start_source_id="src-start",
+        end_source_id="src-end",
+        start_pts_s=1.0,
+        end_pts_s=0.2,
+        entry="07",
+        target_aspect=16 / 9,
+    )
+    assert join.risks == []
+    selected = store.select_frames("join-1", start_pts_s=1.0, end_pts_s=0.2)
+    assert selected.target_aspect == pytest.approx(16 / 9)
+    assert "unsupported_aspect" not in selected.risks
+    trimmed = store.trim_source("src-end", source_start_s=0.0, source_end_s=1.1)
+    assert trimmed[0].target_aspect == pytest.approx(16 / 9)
+    assert "unsupported_aspect" not in trimmed[0].risks
+
+
+def test_removing_a_crop_clears_stale_when_the_digest_returns(tmp_path: Path) -> None:
+    store, _start, _end = _store(tmp_path)
+    join = store.create_join(
+        "join-1",
+        start_source_id="src-start",
+        end_source_id="src-end",
+        start_pts_s=1.0,
+        end_pts_s=0.2,
+        entry="08",
+        target_aspect=16 / 9,
+    )
+    digest = join.dependency_digest
+    store.set_framing("src-end", Framing(x=0.5, y=0.0, width=0.5, height=1.0))
+    cropped = store.get_join("join-1")
+    assert cropped.stale is True
+    restored = store.set_framing("src-end", None)[0]
+    assert restored.dependency_digest == digest
+    assert restored.stale is False
+    assert restored.options == []
+
+
+def test_trim_flags_and_clamps_a_frame_outside_the_new_range(tmp_path: Path) -> None:
+    store, _start, _end = _store(tmp_path)
+    store.create_join(
+        "join-1",
+        start_source_id="src-start",
+        end_source_id="src-end",
+        start_pts_s=1.0,
+        end_pts_s=0.2,
+        entry="01",
+        target_aspect=16 / 9,
+    )
+    trimmed = store.trim_source("src-start", source_start_s=0.0, source_end_s=0.5)[0]
+    assert "frame_out_of_range" in trimmed.risks
+    assert trimmed.start_pts_s <= 0.5 + 1e-6
+    assert trimmed.start.presentation_pts_s <= 0.5 + 1e-6
+    assert trimmed.stale is True
