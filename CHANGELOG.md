@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.19.0] - 2026-12-20
+
+### Changed
+- fix(locks): lock the creator before her media lock and her posts (KRI-1865 PR A) (#2819) <!-- release-pr: 2819 -->
+
 ## [0.92.18.0] - 2026-12-20
 
 ### Changed
