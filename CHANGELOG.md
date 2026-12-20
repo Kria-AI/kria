@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.17.0] - 2026-12-20
+
+### Changed
+- test(prod-profile): record approval readiness as on in the prod flag snapshot (#2803) <!-- release-pr: 2803 -->
+
 ## [0.92.16.0] - 2026-12-20
 
 ### Changed
