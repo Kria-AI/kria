@@ -155,6 +155,7 @@ enum EditorOpenIntent { case warm, open }
             // pending text) schedules its own rebuild through its own explicit call, not through this observer.
             guard document != oldValue else { return }
             documentChangeCount &+= 1
+            rememberVersionsLeft(in: oldValue)
             if let options = captionDisplays, !options.contains(document) { clearCaptionDisplays() }
             if let receipt = visualPlacementReceipt, receipt.result != document { visualPlacementReceipt = nil }
             if let offer = pendingGestureOffer, document != offer.result { pendingGestureOffer = nil }
@@ -1316,6 +1317,8 @@ enum EditorOpenIntent { case warm, open }
     /// a changed scene or an undo can put another file behind the same id; keying by id would draw the old file.
     private var cardMediaByPath: [String: ResolvedEditorSource] = [:]
     private var cardMediaUnreadable: Set<String> = []
+    /// The seconds of each file a card showed when the creator left that file for another version, by card id and path.
+    private var versionsLeft: [String: [String: (from: Double, to: Double)]] = [:]
     /// How many of the edit's cards the live preview is not drawing (a non-blocking note, never an error).
     @Published private(set) var previewSkippedMediaCount = 0
     /// Cards loaded for the preview at once. Each file keeps its own request/resource timeouts.
@@ -2098,6 +2101,7 @@ enum EditorOpenIntent { case warm, open }
     }
     private func beginEditorLoad() -> UInt64 {
         clipIDsBySlot.removeAll()
+        versionsLeft = [:]
         editorLoadEpoch &+= 1
         previewRecoveryPending = false
         previewReadPublishedGeneration = nil
@@ -2159,6 +2163,7 @@ enum EditorOpenIntent { case warm, open }
         changedSections.removeAll(); explicitlyDirtySections.removeAll()
         chatStagedDocument = nil; chatStagedSections = []; chatStagedHasNoManualBase = false
         document = cleanDocument
+        versionsLeft = [:]
         refreshDirtyState()
         if case .failed = saveState, pendingRenderRetrySections.isEmpty { saveState = .idle }
         if let selected = selection, !selectionExists(selected) { select(nil) }
@@ -3309,8 +3314,13 @@ enum EditorOpenIntent { case warm, open }
     /// The clean baseline stays on the undo stack, so one Undo discards it.
     private func applyStagedChatDocument(_ staged: (document: EditorDocument, sections: Set<EditorSection>), revision: Int) {
         chatStagedHasNoManualBase = !hasUnsavedChanges || hasOnlyChatStagedChanges
+        // A version she goes back to on a newer saved video also starts where she left it.
+        let version = staged.sections.contains(.mediaOverlays)
+            ? replacingVideo(from: document.mediaOverlays, to: staged.document.mediaOverlays, in: document) : nil
         appendUndo(document); redoStack.removeAll()
-        document = staged.document
+        var next = staged.document
+        if let version { next.mediaOverlays = version.mediaOverlays }
+        document = next
         changedSections.formUnion(staged.sections)
         appliedChatDraftRevision = revision
         refreshDirtyState()
@@ -3323,22 +3333,28 @@ enum EditorOpenIntent { case warm, open }
 
     /// KRI-1384: a newer chat head put these lanes back to the saved video (chat "undo that"). Each one
     /// the chat staged and the creator has not touched since returns to the clean document; a lane the
-    /// creator edited after staging keeps their edit. The editor's Undo brings the chat edit back.
+    /// creator edited after staging keeps their edit, except that a card going back to the saved version takes that
+    /// version's file (`replacingVideo`). The editor's Undo brings the chat edit back.
     private func dropRestoredChatSections(_ restored: Set<EditorSection>, revision: Int) -> Bool {
         guard var staged = chatStagedDocument else { return false }
         let untouched = restored.intersection(chatStagedSections)
             // No snapshot carries the song edit, so its lane compares the edit itself.
             .filter { $0 == .userSong ? document.userSong == staged.userSong : document.snapshot(for: $0) == staged.snapshot(for: $0) }
-        guard !untouched.isEmpty else { return false }
+        let version = restored.contains(.mediaOverlays) && chatStagedSections.contains(.mediaOverlays)
+            ? replacingVideo(from: staged.mediaOverlays, to: cleanDocument.mediaOverlays, in: document) : nil
+        let returned = version == nil ? untouched : untouched.union([.mediaOverlays])
+        guard !returned.isEmpty else { return false }
         appendUndo(document); redoStack.removeAll()
-        for section in untouched {
-            copy(section, from: cleanDocument, into: &document)
+        var next = document
+        for section in returned {
+            copy(section, from: cleanDocument, into: &next)
             copy(section, from: cleanDocument, into: &staged)
         }
-        document = withScenePauses(document)
+        if let version { next.mediaOverlays = version.mediaOverlays }
+        document = withScenePauses(next)
         staged = withScenePauses(staged)
         chatStagedDocument = staged
-        chatStagedSections.subtract(untouched)
+        chatStagedSections.subtract(returned)
         appliedChatDraftRevision = revision
         refreshDirtyState()
         scheduleSourcePreviewUpdate()
@@ -3455,6 +3471,11 @@ enum EditorOpenIntent { case warm, open }
             let restored = conversationRuntimeVersion == 2 && sameTarget
                 ? snapshot.restoredChatSections(over: Self.snapshotPreservingClipMetadata(nextDraft), variant: variant,
                                                 appliedRevision: appliedChatDraftRevision) : []
+            // A version that lands in a window she changed must end inside its own file, and her Visuals know its length.
+            if hasUnsavedChanges, staged?.document.mediaOverlays.contains(where: sceneKindUnknown) == true {
+                for _ in 0..<40 where visualLibraryLoading { try? await Task.sleep(for: .milliseconds(50)) }
+                if staged?.document.mediaOverlays.contains(where: sceneKindUnknown) == true { await refreshVisualLibrary(quiet: true) }
+            }
             guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner, sequence == promptRefreshSequence, !Task.isCancelled else { return }
             // A save/load completed while this request was suspended. Its newer
             // authority wins, even when the local document is now clean.
@@ -12136,35 +12157,65 @@ enum EditorOpenIntent { case warm, open }
         guard target.stagedSections.subtracting([.mediaOverlays]).allSatisfy({
             lanesEqual($0, previous, target.latest)
         }) else { return nil }
-        let old = previous.mediaOverlays
-        let new = target.latest.mediaOverlays
+        return replacingVideo(from: previous.mediaOverlays, to: target.latest.mediaOverlays, in: local)
+    }
+
+    /// `local` with the one video the server put on a card in place of another; nil when the server changed anything else.
+    /// The window belongs to the card, so one she changed stays. Where it starts in the file belongs to the file: a
+    /// version she goes back to starts where she left it, any other where the server starts it. Either way it ends
+    /// inside the file.
+    private func replacingVideo(from old: [EditorTimedEffect], to new: [EditorTimedEffect], in local: EditorDocument) -> EditorDocument? {
+        // A retime in the editor leaves the times in `raw` behind, also once it is saved.
+        func timed(_ card: EditorTimedEffect) -> EditorTimedEffect {
+            var card = card
+            card.raw["start_s"] = .number(card.startS); card.raw["end_s"] = .number(card.endS)
+            return card
+        }
+        let old = old.map(timed), new = new.map(timed)
         guard old.count == new.count else { return nil }
         let changed = old.indices.filter { old[$0] != new[$0] }
         guard changed.count == 1, let index = changed.first else { return nil }
         let from = old[index], to = new[index]
-        guard from.id == to.id, from.kind == "video", !from.isSceneSegment,
-              let path = from.raw["src_gcs_path"]?.stringValue,
-              let next = to.raw["src_gcs_path"]?.stringValue, next != path,
+        let path = Self.cardPath(from), next = Self.cardPath(to)
+        guard from.kind == "video", !from.isSceneSegment, !path.isEmpty, !next.isEmpty, next != path,
               let slot = local.mediaOverlays.firstIndex(where: { $0.id == from.id }),
-              local.mediaOverlays[slot].raw["src_gcs_path"] == .string(path) else { return nil }
+              Self.cardPath(local.mediaOverlays[slot]) == path else { return nil }
+        var replaced = from
+        replaced.endS = to.endS
+        for key in ["src_gcs_path", "clip_trim_start_s", "end_s"] { replaced.raw[key] = to.raw[key] }
+        guard replaced == to else { return nil }
 
-        func swap(_ card: EditorTimedEffect) -> EditorTimedEffect {
-            var result = card
-            result.raw["src_gcs_path"] = .string(next)
-            result.raw["clip_trim_start_s"] = to.raw["clip_trim_start_s"]
-            if from.endS != to.endS {
-                result.endS = to.endS
-                result.raw["end_s"] = to.raw["end_s"]
-            }
-            return result
+        var card = local.mediaOverlays[slot]
+        card.raw["src_gcs_path"] = to.raw["src_gcs_path"]
+        card.raw["clip_trim_start_s"] = to.raw["clip_trim_start_s"]
+        let left = versionsLeft[card.id]?[next]
+        if let left, left.from != Self.sourceStart(to) { card.raw["clip_trim_start_s"] = .number(left.from) }
+        if card.startS == from.startS, card.endS == from.endS {
+            card.endS = to.endS
+            card.raw["end_s"] = to.raw["end_s"]
         }
-        // Any other server-side edit, or a conflicting local retime, needs the normal merge.
-        guard swap(from) == to, from.endS == to.endS ||
-            (local.mediaOverlays[slot].startS == from.startS && local.mediaOverlays[slot].endS == from.endS)
-        else { return nil }
+        // Until the file's length is known, only the seconds the server or the creator already played are surely there.
+        let played = max(Self.sourceStart(to) + to.endS - to.startS, left?.to ?? 0)
+        let lastFrame = max(played, visualLibrary.first { $0.gcsPath == next }?.durationS ?? 0)
+        card.endS = min(card.endS, card.startS + lastFrame - Self.sourceStart(card))
         var result = local
-        result.mediaOverlays[slot] = swap(local.mediaOverlays[slot])
+        result.mediaOverlays[slot] = card
         return result
+    }
+
+    private static func sourceStart(_ card: EditorTimedEffect) -> Double {
+        max(0, (card.raw["clip_trim_start_s"] ?? card.raw["source_start_s"])?.numberValue ?? 0)
+    }
+
+    private func rememberVersionsLeft(in old: EditorDocument) {
+        guard loadState == .loaded, old.mediaOverlays != document.mediaOverlays else { return }
+        for card in document.mediaOverlays where card.kind == "video" {
+            guard let before = old.mediaOverlays.first(where: { $0.id == card.id }), before.kind == "video" else { continue }
+            let path = Self.cardPath(before)
+            guard !path.isEmpty, path != Self.cardPath(card) else { continue }
+            let from = Self.sourceStart(before)
+            versionsLeft[card.id, default: [:]][path] = (from, from + before.endS - before.startS)
+        }
     }
 
     /// Always lands: the editor shows `target.latest` plus the creator's own edits that apply cleanly. The
@@ -12182,7 +12233,9 @@ enum EditorOpenIntent { case warm, open }
         let target = local != nil && sameDestination ? withNarratedHydration(proposed) : proposed
         let before = document
         let converged: NativeEditorMerge.Converged
-        if sameDestination, let local, let updated = applyingVideoReplacement(target, to: local) {
+        // Without unsaved edits the latest draft is shown as it is, unless she left this version trimmed.
+        if sameDestination, let updated = applyingVideoReplacement(target, to: local ?? before),
+           local != nil || updated.mediaOverlays != target.latest.mediaOverlays {
             converged = NativeEditorMerge.Converged(document: updated, undo: nil, replacedCreatorEdits: false)
         } else if replaysAssistant {
             // Lane by lane: a lane the latest changed is the latest's (it may be a render of this very edit), and a
