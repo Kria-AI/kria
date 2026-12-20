@@ -18,7 +18,7 @@ Commands (run from ``src/apps/api``)::
     python scripts/prod_flag_snapshot.py check            # snapshot matches Settings; exit 1 if not
     python scripts/prod_flag_snapshot.py refresh          # re-derive from Settings, keep evidence
     python scripts/prod_flag_snapshot.py refresh --live   # also read prod phone-render-config
-    python scripts/prod_flag_snapshot.py refresh --fly-digests  # compare prod Fly secret digests
+    python scripts/prod_flag_snapshot.py refresh --fly-digests  # live read + Fly secret digests
     python scripts/prod_flag_snapshot.py set NAME=VALUE ... --source "why and when"
     python scripts/prod_flag_snapshot.py unverified       # flags still at an unconfirmed default
 """
@@ -59,6 +59,7 @@ LIVE_SOURCE = "live:phone-render-config"
 LIVE_FIELDS = {
     "phone_rendering_enabled": "phone_rendering_enabled",
     "phone_render_verified_features": "verified_features",
+    "cloud_render_execution_enabled": "cloud_render_execution_enabled",
 }
 
 
@@ -161,8 +162,8 @@ def apply_evidence(
 
 FLY_APP = "nova-video"
 FLY_DIGEST_PREFIX = "fly-digest:"
-# Settings whose production value other evidence establishes; every other boolean is read by
-# digest equality with them. The false one must not rest on a digest comparison itself.
+# Settings the production API reports (``read_live_phone_config``); every other boolean is read
+# by digest equality with them. Both are read in the same run, never taken from the snapshot.
 TRUE_REFERENCE = "phone_rendering_enabled"
 FALSE_REFERENCE = "cloud_render_execution_enabled"
 
@@ -199,14 +200,17 @@ def read_fly_secret_digests(run: Callable[..., Any] = subprocess.run) -> list[di
 
 
 def fly_digest_evidence(
-    snapshot: dict[str, Any], secrets: list[dict[str, str]]
+    snapshot: dict[str, Any], secrets: list[dict[str, str]], live: dict[str, Any]
 ) -> tuple[dict[str, bool], list[str]]:
     """Boolean values the Fly secret digests show production running, and what was left alone.
 
     Equal digests mean equal values, so each deployed secret reads as ``TRUE_REFERENCE``'s or
-    ``FALSE_REFERENCE``'s value, and an unset secret as the code default. Only an entry that
-    disagrees and holds a default or an earlier digest comparison is returned; stronger
-    evidence (job data, a live read, a decision record) is kept and the conflict reported.
+    ``FALSE_REFERENCE``'s value, and an unset secret as the code default. ``live`` is this run's
+    ``read_live_phone_config()``: it must report the true reference ``true`` and the false one
+    ``false``, so a reference that changed in production since it was recorded stops the run
+    instead of relabelling every flag that shares its digest. Only an entry that disagrees and
+    holds a default or an earlier digest comparison is returned; stronger evidence (job data, a
+    live read, a decision record) is kept and the conflict reported.
     Failure modes: docs/reviews/prod-snapshot-fly-digests-2026-12.md.
     """
 
@@ -220,14 +224,11 @@ def fly_digest_evidence(
     entries = snapshot["settings"]
     reads_as: dict[str, bool] = {}
     for value, name in ((True, TRUE_REFERENCE), (False, FALSE_REFERENCE)):
-        entry, secret = entries.get(name, {}), secret_of.get(name)
-        source = entry.get("source", DEFAULT_SOURCE)
-        trusted = source == LIVE_SOURCE if value else not _owned_by_digests(source)
-        if entry.get("value") is not value or not trusted or not secret:
+        secret, reported = secret_of.get(name), live.get(LIVE_FIELDS[name], "not reported")
+        if reported is not value or not secret:
             raise SystemExit(
-                f"{name} cannot be the {str(value).lower()} reference: recorded "
-                f"{entry.get('value')!r} from {source!r}, Fly secret "
-                f"{'present' if secret else 'missing'}"
+                f"{name} cannot be the {str(value).lower()} reference: the production API "
+                f"reports {reported!r} this run, Fly secret {'present' if secret else 'missing'}"
             )
         if secret["status"] != "Deployed":
             raise SystemExit(f"{name} cannot be a reference: its secret is {secret['status']}")
@@ -264,15 +265,14 @@ def fly_digest_evidence(
     return changes, notes
 
 
-def fly_digest_description(snapshot: dict[str, Any], day: str) -> str:
-    false_source = snapshot["settings"][FALSE_REFERENCE]["source"]
+def fly_digest_description(day: str) -> str:
     return (
         f"fly secrets list -a {FLY_APP} --json on {day}: names, statuses and digests only, no "
         "value read. Each deployed boolean secret's digest was compared with "
-        f"{TRUE_REFERENCE.upper()}'s (true per {LIVE_SOURCE}) and {FALSE_REFERENCE.upper()}'s "
-        f"(false per {false_source}); an equal digest is an equal value and an unset secret is "
-        "the code default. Written where the earlier entry was a code default or an older "
-        "digest comparison and disagreed (refresh --fly-digests)."
+        f"{TRUE_REFERENCE.upper()}'s and {FALSE_REFERENCE.upper()}'s, read as true and false "
+        f"from {LIVE_SOURCE} in the same run; an equal digest is an equal value and an unset "
+        "secret is the code default. Written where the earlier entry was a code default or an "
+        "older digest comparison and disagreed (refresh --fly-digests)."
     )
 
 
@@ -404,7 +404,10 @@ def main(argv: list[str] | None = None) -> int:
     refresh.add_argument(
         "--fly-digests",
         action="store_true",
-        help="compare prod Fly secret digests with the true/false references (no value read)",
+        help=(
+            "read prod phone-render-config, then compare prod Fly secret digests with the "
+            "true/false references it reports (no secret value read)"
+        ),
     )
     setter = sub.add_parser("set")
     setter.add_argument("assignments", nargs="+")
@@ -435,11 +438,15 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     snapshot = build(previous)
-    if args.command == "refresh" and args.live:
+    live: dict[str, Any] = {}
+    if args.command == "refresh" and (args.live or args.fly_digests):
         live = read_live_phone_config()
+        for name, key in LIVE_FIELDS.items():
+            if key not in live:
+                print(f"{name}: the production API does not report it; left as recorded")
         apply_evidence(
             snapshot,
-            {name: live[key] for name, key in LIVE_FIELDS.items()},
+            {name: live[key] for name, key in LIVE_FIELDS.items() if key in live},
             source=LIVE_SOURCE,
             description=(
                 "GET /admin/kria/phone-render-config on the production API (names only, "
@@ -447,7 +454,7 @@ def main(argv: list[str] | None = None) -> int:
             ),
         )
     if args.command == "refresh" and args.fly_digests:
-        changes, notes = fly_digest_evidence(snapshot, read_fly_secret_digests())
+        changes, notes = fly_digest_evidence(snapshot, read_fly_secret_digests(), live)
         for line in notes:
             print(line, file=sys.stderr)
         if changes:
@@ -456,7 +463,7 @@ def main(argv: list[str] | None = None) -> int:
                 snapshot,
                 changes,
                 source=f"{FLY_DIGEST_PREFIX}{day}",
-                description=fly_digest_description(snapshot, day),
+                description=fly_digest_description(day),
             )
         print(f"Fly digests changed {len(changes)} settings: {', '.join(sorted(changes))}")
     if args.command == "set":

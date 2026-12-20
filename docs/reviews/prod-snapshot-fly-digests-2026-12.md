@@ -19,9 +19,9 @@ it could go wrong, each ruled out by the code and checked by
 1. It reads or prints a secret value. It may only run `fly secrets list --json`, keep the
    name, status and digest of each secret, and never print or store a digest.
 2. Its "true" reference is not true, so every flag it reads as on is wrong. The reference must
-   be `PHONE_RENDERING_ENABLED` with the value the live `phone-render-config` read recorded.
-3. Its "false" reference is not false. `CLOUD_RENDER_EXECUTION_ENABLED` must be recorded
-   `false` from evidence other than a digest comparison (it cannot vouch for itself).
+   be `PHONE_RENDERING_ENABLED`, read as `true` from production in the same run (13).
+3. Its "false" reference is not false. `CLOUD_RENDER_EXECUTION_ENABLED` must be read as
+   `false` from production in the same run (13); a digest comparison cannot vouch for it.
 4. Both references share a digest, so nothing can be told apart. It must stop.
 5. A secret holds another spelling (`1`, `True`, `yes`): its digest matches neither reference.
    It must not guess; the entry stays and the name is reported.
@@ -39,6 +39,23 @@ it could go wrong, each ruled out by the code and checked by
     disagreement changes an entry.
 12. `fly` is missing, logged out or prints something other than JSON: it must stop before
     writing anything.
+
+Added after review on #2822 (written before the change):
+
+13. A reference changed in production after it was recorded. The snapshot still says `true` /
+    `false` from a trusted source, so a check of the recorded entry passes and every flag that
+    shares the reference's digest is silently relabelled. Both references must come from the
+    running production API in the same run (`GET /admin/kria/phone-render-config`, which now
+    also reports `cloud_render_execution_enabled`), never from the snapshot.
+14. The production API does not report a reference (a deploy from before that field existed) or
+    reports it with the other value: stop. Never fall back to the recorded entry.
+15. The live read fails (not logged in, network): stop before writing anything.
+16. `refresh --live` alone breaks against a production API that does not report
+    `cloud_render_execution_enabled` yet. It must record what the API does report and leave that
+    entry as recorded.
+
+Accepted: the live read and `fly secrets list` run seconds apart, so a secret changed between the
+two is not caught by this run; the next refresh sees it.
 
 ## Failure modes of the test updates (written before each update)
 

@@ -74,6 +74,12 @@ ANCHOR_SECRETS = [
     _secret("PHONE_RENDERING_ENABLED", ON),
     _secret("CLOUD_RENDER_EXECUTION_ENABLED", OFF),
 ]
+# What GET /admin/kria/phone-render-config answers in the same run (13).
+LIVE = {
+    "phone_rendering_enabled": True,
+    "cloud_render_execution_enabled": False,
+    "verified_features": [],
+}
 
 
 def test_fly_digests_change_only_entries_that_disagree_with_production() -> None:
@@ -100,7 +106,7 @@ def test_fly_digests_change_only_entries_that_disagree_with_production() -> None
         _secret("MAIN_CREATOR_MODEL", OFF),  # (10) a model name, not compared
     ]
 
-    changes, notes = prod_flag_snapshot.fly_digest_evidence(snapshot, secrets)
+    changes, notes = prod_flag_snapshot.fly_digest_evidence(snapshot, secrets, LIVE)
 
     assert changes == {
         "kria_approval_readiness_enabled": True,
@@ -119,25 +125,98 @@ def test_fly_digests_change_only_entries_that_disagree_with_production() -> None
         assert digest not in reported
 
 
-def test_fly_digests_stop_without_trustworthy_references() -> None:
-    unproven = _anchored_snapshot()  # (2) the true reference only has its code default
-    unproven["settings"]["phone_rendering_enabled"] = {"value": False, "source": "default"}
-    circular = _anchored_snapshot()  # (3) the false reference may not vouch for itself
-    circular["settings"]["cloud_render_execution_enabled"]["source"] = "fly-digest:2026-12-19"
-    for snapshot, secrets in (
-        (unproven, ANCHOR_SECRETS),
-        (circular, ANCHOR_SECRETS),
-        (_anchored_snapshot(), [_secret("PHONE_RENDERING_ENABLED", ON)]),
+def test_fly_digests_stop_unless_this_run_read_both_references() -> None:
+    for live, secrets in (
+        ({**LIVE, "phone_rendering_enabled": False}, ANCHOR_SECRETS),  # (2)(13) turned off since
+        ({**LIVE, "cloud_render_execution_enabled": True}, ANCHOR_SECRETS),  # (3)(13) turned on
+        (  # (14) an API from before the field: the recorded `false` must not stand in
+            {k: v for k, v in LIVE.items() if k != "cloud_render_execution_enabled"},
+            ANCHOR_SECRETS,
+        ),
+        ({k: v for k, v in LIVE.items() if k != "phone_rendering_enabled"}, ANCHOR_SECRETS),
+        ({**LIVE, "cloud_render_execution_enabled": "false"}, ANCHOR_SECRETS),  # not a boolean
+        (LIVE, [_secret("PHONE_RENDERING_ENABLED", ON)]),  # no false secret to compare with
         (  # (4) one digest for both
-            _anchored_snapshot(),
+            LIVE,
             [_secret("PHONE_RENDERING_ENABLED", ON), _secret("CLOUD_RENDER_EXECUTION_ENABLED", ON)],
+        ),
+        (  # (6) a reference that is staged, not deployed
+            LIVE,
+            [
+                _secret("PHONE_RENDERING_ENABLED", ON),
+                _secret("CLOUD_RENDER_EXECUTION_ENABLED", OFF, status="Staged"),
+            ],
         ),
     ):
         try:
-            prod_flag_snapshot.fly_digest_evidence(snapshot, secrets)
+            prod_flag_snapshot.fly_digest_evidence(_anchored_snapshot(), secrets, live)
         except SystemExit:
             continue
-        raise AssertionError("compared digests without a trustworthy true and false reference")
+        raise AssertionError(f"compared digests without both references read this run: {live}")
+
+
+class _Refresh:
+    """`main(["refresh", ...])` with production reads and the file write replaced."""
+
+    def __init__(self, monkeypatch, live) -> None:
+        self.written: list[dict] = []
+        self.live_reads = 0
+
+        def read_live() -> dict:
+            self.live_reads += 1
+            if isinstance(live, BaseException):
+                raise live
+            return dict(live)
+
+        monkeypatch.setattr(prod_flag_snapshot, "read_live_phone_config", read_live)
+        monkeypatch.setattr(prod_flag_snapshot, "read_fly_secret_digests", lambda: ANCHOR_SECRETS)
+        monkeypatch.setattr(prod_flag_snapshot, "write", lambda snap, *a: self.written.append(snap))
+
+
+def _recorded_features() -> list[str]:
+    return prod_flag_snapshot.load()["settings"]["phone_render_verified_features"]["value"]
+
+
+def test_refresh_fly_digests_reads_production_in_the_same_run(monkeypatch) -> None:  # (13)
+    live = {**LIVE, "verified_features": _recorded_features()}
+    refresh = _Refresh(monkeypatch, live)
+
+    assert prod_flag_snapshot.main(["refresh", "--fly-digests"]) == 0
+
+    assert refresh.live_reads == 1
+    (written,) = refresh.written
+    live_source = prod_flag_snapshot.LIVE_SOURCE
+    for name, value in (
+        ("phone_rendering_enabled", True),
+        ("cloud_render_execution_enabled", False),
+    ):
+        assert written["settings"][name] == {"value": value, "source": live_source}
+
+
+def test_refresh_fly_digests_writes_nothing_without_both_references(monkeypatch) -> None:
+    old_api = {k: v for k, v in LIVE.items() if k != "cloud_render_execution_enabled"}
+    for live in (old_api, SystemExit("prod phone-render-config read failed")):  # (14)(15)
+        refresh = _Refresh(monkeypatch, live)
+        try:
+            prod_flag_snapshot.main(["refresh", "--fly-digests"])
+        except SystemExit:
+            assert refresh.written == []
+            continue
+        raise AssertionError(f"refresh --fly-digests wrote the snapshot after live read {live}")
+
+
+def test_refresh_live_alone_keeps_working_on_an_older_production_api(monkeypatch) -> None:  # (16)
+    recorded = prod_flag_snapshot.load()["settings"]["cloud_render_execution_enabled"]
+    old_api = {
+        "phone_rendering_enabled": True,
+        "verified_features": _recorded_features(),
+    }
+    refresh = _Refresh(monkeypatch, old_api)
+
+    assert prod_flag_snapshot.main(["refresh", "--live"]) == 0
+
+    (written,) = refresh.written
+    assert written["settings"]["cloud_render_execution_enabled"] == recorded
 
 
 def test_fly_secret_list_keeps_names_statuses_and_digests_only() -> None:

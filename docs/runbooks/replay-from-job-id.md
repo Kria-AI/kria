@@ -444,7 +444,7 @@ Refresh without reading a Fly secret value:
 ```bash
 cd src/apps/api
 python scripts/prod_flag_snapshot.py refresh --live      # re-reads phone-render-config, keeps recorded evidence
-python scripts/prod_flag_snapshot.py refresh --live --fly-digests  # also compares every boolean Fly secret's digest
+python scripts/prod_flag_snapshot.py refresh --fly-digests  # same live read, then every boolean Fly secret's digest
 python scripts/prod_flag_snapshot.py set KRIA_FOO_ENABLED=true \
   --source "claude-md:2026-11-13" --describe "CLAUDE.md says ON in prod"
 python scripts/prod_flag_snapshot.py check                # exit 1 if Settings and snapshot disagree
