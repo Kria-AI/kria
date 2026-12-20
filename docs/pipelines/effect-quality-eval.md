@@ -92,3 +92,9 @@ Written before the harness:
 - F11 public reports contain no creator media
 - F12 zero-kept cohorts are flagged
 - F13 the listed edge cases are covered
+- F14 a clean 01 take passes when the hard-cut defect is removed
+- F15 invented clock fails on digit glyphs, not on the sunset disc
+- F16 embedded source marks are read from decoded frames; a clean frame passes
+- F17 truncated input fails decode; a valid clip passes
+- F18 a late snap-hold or a hold that matches neither source fails; a blend passes
+- F19 speech masking reports the measured face band

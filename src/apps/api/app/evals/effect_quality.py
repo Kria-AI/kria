@@ -179,10 +179,16 @@ def evaluate_example(example: dict[str, Any], work: Path) -> dict[str, Any]:
             "temporal_jump": checks.temporal_jump(decoded)
             if generated and example["id"] == "04"
             else checks.check("passed", skipped=treatment != "generated"),
-            "invented_clock": checks.invented_clock_detail(decoded, start_dec)
+            "invented_clock": checks.invented_clock_detail(decoded, start_dec, end_dec)
             if generated and example["id"] == "04"
             else checks.check("passed", skipped=example["id"] != "04"),
-            "holds": checks.source_holds(decoded, meta["fps"]),
+            "holds": checks.source_holds(
+                decoded,
+                meta["fps"],
+                allow_late_hold=treatment in {"unchanged_cut", "animated_still"},
+                start=start_dec,
+                end=end_dec,
+            ),
             "motion_jumps": checks.motion_jumps(decoded),
             "intermediate_frames": checks.intermediate_frames(decoded),
             "timing": checks.check(
@@ -207,16 +213,7 @@ def evaluate_example(example: dict[str, Any], work: Path) -> dict[str, Any]:
                 ),
             ),
         }
-        # Speech cutaways cover the speaker by design; a missing face region is not a fail.
-        if family == "speech_cutaway":
-            row_checks["speech_masking"] = checks.check(
-                "passed", reason="cutaway_covers_picture_audio_kept"
-            )
         verdict = checks.combine(row_checks)
-        if generated and example["role"] == "negative":
-            # Negatives must fail even when endpoints look good.
-            if row_checks["endpoints"]["status"] == "passed" and verdict == "passed":
-                verdict = "failed"
         treatments[treatment] = {
             "verdict": verdict,
             "checks": row_checks,
@@ -285,13 +282,12 @@ def evaluate_edges(work: Path) -> list[dict[str, Any]]:
             decoded, _meta = decode_video(path)
             result = checks.caption_legibility(decoded[0], case["caption"], ocr=True)
         elif kind == "embedded_captions":
-            frames = treatment_frames(catalog["05"], "generated", caption=case["caption"])
+            caption = case.get("caption")
+            frames = treatment_frames(catalog["05"], "generated", caption=caption)
             path = work / f"edge-{case['id']}.mp4"
             encode_video(frames, path, 30)
             decoded, _meta = decode_video(path)
-            # Embedded source marks are a fail: generated text is never ground truth.
-            result = checks.check("failed", reason="embedded_source_mark", caption=case["caption"])
-            _ = decoded
+            result = checks.embedded_source_mark(decoded)
         elif kind == "faces":
             size = canvas_for("9:16")
             reference = draw_anchor("09", "start", size, face=True)
@@ -330,10 +326,32 @@ def evaluate_edges(work: Path) -> list[dict[str, Any]]:
             encode_video(frames, good, 30)
             write_truncated(bad, good)
             try:
-                decode_video(bad)
-                result = checks.check("failed", reason="truncated_clip_decoded")
+                decode_video(good)
             except ValueError:
-                result = checks.check("failed", reason="compromised_input")
+                result = checks.check("unverified", reason="valid_clip_failed_to_decode")
+            else:
+                try:
+                    decode_video(bad)
+                except ValueError:
+                    result = checks.check("failed", reason="compromised_input")
+                else:
+                    # Truncated bytes decoded: the compromised input was accepted.
+                    result = checks.check("passed", reason="truncated_clip_decoded")
+        elif kind == "valid_input":
+            frames = treatment_frames(portrait, "generated")
+            path = work / f"edge-{case['id']}.mp4"
+            encode_video(frames, path, 30)
+            try:
+                decoded, meta = decode_video(path)
+            except ValueError:
+                result = checks.check("failed", reason="valid_clip_rejected")
+            else:
+                intact = meta["frames"] >= 2 and len(decoded) == meta["frames"]
+                result = checks.check(
+                    "passed" if intact else "failed",
+                    frames=meta["frames"],
+                    reason="valid_clip_decoded" if intact else "incomplete_valid_clip",
+                )
         elif kind == "legibility":
             frames = treatment_frames(portrait, "generated", caption="Hold")
             result = checks.caption_legibility(frames[0], "Hold", ocr=bool(case.get("ocr")))

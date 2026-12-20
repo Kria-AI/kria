@@ -15,6 +15,12 @@ Failure modes written before the harness:
 - F12 zero-kept cohorts are flagged; cost per accepted take is not reported as zero
 - F13 Turkish, English, short handles, captions, faces, logos, portrait, landscape,
   mixed frame rates and compromised input are covered
+- F14 a clean 01 take with the hard-cut defect removed passes every check
+- F15 invented clock fails only when digit glyphs are present, not on the sunset
+- F16 embedded source marks are measured from decoded frames; a clean frame passes
+- F17 a truncated clip fails decode; a valid clip passes
+- F18 a late snap-hold fails; a continuous blend does not
+- F19 speech masking uses the measured face band, not a hardcoded pass
 """
 
 from __future__ import annotations
@@ -24,6 +30,20 @@ from pathlib import Path
 
 import pytest
 
+from app.evals.effect_checks import (
+    embedded_source_mark,
+    invented_clock_detail,
+    source_holds,
+    speech_masking,
+)
+from app.evals.effect_media import (
+    canvas_for,
+    decode_video,
+    draw_anchor,
+    encode_video,
+    treatment_frames,
+    write_truncated,
+)
 from app.evals.effect_quality import (
     DEFAULT_JUDGE,
     EndpointLocked,
@@ -31,6 +51,8 @@ from app.evals.effect_quality import (
     PaidLedger,
     admit_take,
     default_judge,
+    evaluate_edges,
+    evaluate_example,
     harness_passed,
     load_catalog,
     require_live_approval,
@@ -234,6 +256,155 @@ def test_accounting_and_release_hold(report: dict):
         "KRIA_EFFECT_EVAL_APPROVED",
         "KRIA_EFFECT_EVAL_BUDGET_USD",
     ]
+
+
+def _example(example_id: str) -> dict:
+    return dict(next(example for example in CATALOG["examples"] if example["id"] == example_id))
+
+
+def _decoded_still(frame, tmp_path: Path, name: str):
+    path = tmp_path / f"{name}.mp4"
+    encode_video([frame, frame], path, 30)
+    decoded, _meta = decode_video(path)
+    return decoded[0]
+
+
+def test_clean_negative_fixture_passes_when_defect_removed(tmp_path: Path):
+    clean = _example("01")
+    clean["generated_defect"] = None
+    row = evaluate_example(clean, tmp_path)
+    generated = row["treatments"]["generated"]
+    assert generated["checks"]["endpoints"]["status"] == "passed"
+    assert generated["checks"]["hard_cut"]["status"] == "passed"
+    assert generated["verdict"] == "passed"
+    assert all(item["status"] == "passed" for item in generated["checks"].values())
+
+
+def test_invented_clock_detects_digits_not_the_sunset(tmp_path: Path):
+    size = canvas_for("9:16")
+    start = _decoded_still(draw_anchor("04", "start", size), tmp_path, "clock-start")
+    end = _decoded_still(draw_anchor("04", "end", size), tmp_path, "clock-end")
+    clean = _example("04")
+    clean["generated_defect"] = None
+    clean_row = evaluate_example(clean, tmp_path)
+    assert clean_row["treatments"]["generated"]["checks"]["invented_clock"]["status"] == "passed"
+    assert clean_row["treatments"]["generated"]["verdict"] == "passed"
+
+    plain_end = invented_clock_detail([end, end, end], start, end)
+    assert plain_end["status"] == "passed"
+
+    shipped = evaluate_example(_example("04"), tmp_path)
+    invented = shipped["treatments"]["generated"]["checks"]["invented_clock"]
+    assert invented["status"] == "failed"
+    assert invented["sunset_glyphs"] >= 6
+
+    digit_end = _decoded_still(
+        draw_anchor("04", "end", size, clock_digits=True), tmp_path, "clock-digits"
+    )
+    digits = invented_clock_detail([digit_end, digit_end, digit_end], start, end)
+    assert digits["status"] == "failed"
+
+    raw_start = draw_anchor("04", "start", size).astype("float32")
+    raw_digit_end = draw_anchor("04", "end", size, clock_digits=True).astype("float32")
+    blend_frames = []
+    for i in range(12):
+        t = i / 11
+        mixed = raw_start * (1.0 - t) + raw_digit_end * t
+        blend_frames.append(mixed.clip(0, 255).astype("uint8"))
+    blend_path = tmp_path / "digit-blend.mp4"
+    encode_video(blend_frames, blend_path, 30)
+    blend_decoded, _meta = decode_video(blend_path)
+    blend_digits = invented_clock_detail(blend_decoded, start, end)
+    assert blend_digits["status"] == "failed"
+    assert blend_digits["sunset_glyphs"] >= 6
+
+
+def test_embedded_captions_are_measured_from_decoded_frames(tmp_path: Path):
+    captioned = treatment_frames(_example("05"), "generated", caption="KAYNAK YAZI")
+    clean = treatment_frames(_example("05"), "generated")
+    captioned_path = tmp_path / "captioned.mp4"
+    clean_path = tmp_path / "clean.mp4"
+    encode_video(captioned, captioned_path, 30)
+    encode_video(clean, clean_path, 30)
+    captioned_decoded, _ = decode_video(captioned_path)
+    clean_decoded, _ = decode_video(clean_path)
+    assert embedded_source_mark(captioned_decoded)["status"] == "failed"
+    assert embedded_source_mark(clean_decoded)["status"] == "passed"
+
+    edges = {row["id"]: row for row in evaluate_edges(tmp_path)}
+    assert edges["embedded-captions"]["status"] == "failed"
+    assert edges["embedded-captions"]["detail"]["reason"] == "embedded_source_mark"
+    assert edges["clean-uncaptioned"]["status"] == "passed"
+    assert edges["clean-uncaptioned"]["detail"]["reason"] == "no_embedded_mark"
+
+
+def test_compromised_input_depends_on_decode(tmp_path: Path):
+    frames = treatment_frames(_example("01"), "generated")
+    good = tmp_path / "good.mp4"
+    bad = tmp_path / "truncated.mp4"
+    encode_video(frames, good, 30)
+    write_truncated(bad, good)
+    decoded, meta = decode_video(good)
+    assert meta["frames"] >= 2
+    assert len(decoded) == meta["frames"]
+    try:
+        decode_video(bad)
+        truncated_decoded = True
+    except ValueError:
+        truncated_decoded = False
+    assert truncated_decoded is False
+
+    edges = {row["id"]: row for row in evaluate_edges(tmp_path)}
+    assert edges["valid-clip"]["status"] == "passed"
+    assert edges["compromised-truncated"]["status"] == "failed"
+    assert edges["compromised-truncated"]["detail"]["reason"] == "compromised_input"
+
+
+def test_source_holds_fail_a_late_snap_and_pass_a_blend(tmp_path: Path):
+    late = evaluate_example(_example("02"), tmp_path)
+    blend = evaluate_example(_example("03"), tmp_path)
+    assert late["treatments"]["generated"]["checks"]["holds"]["status"] == "failed"
+    assert late["treatments"]["generated"]["checks"]["holds"]["late_hold"] is True
+    assert blend["treatments"]["generated"]["checks"]["holds"]["status"] == "passed"
+    frames = treatment_frames(_example("03"), "generated")
+    path = tmp_path / "blend.mp4"
+    encode_video(frames, path, 30)
+    decoded, meta = decode_video(path)
+    start = decoded[0]
+    end = decoded[-1]
+    assert source_holds(decoded, meta["fps"], start=start, end=end)["status"] == "passed"
+
+    held = [frame.copy() for frame in decoded]
+    for frame in held[4:8]:
+        frame[:] = 0
+    broken = source_holds(held, meta["fps"], start=start, end=end)
+    assert broken["status"] == "failed"
+    assert broken["broken_hold"] is True
+
+
+def test_speech_masking_uses_the_measured_face_band(report: dict, tmp_path: Path):
+    by_id = {effect["id"]: effect for effect in report["effects"]}
+    for example_id in ("09", "10"):
+        measured = by_id[example_id]["treatments"]["generated"]["checks"]["speech_masking"]
+        assert "covered_frames" in measured
+        assert measured.get("reason") != "cutaway_covers_picture_audio_kept"
+        assert measured["status"] == "passed"
+
+    frames = treatment_frames(_example("09"), "generated")
+    path = tmp_path / "speech.mp4"
+    encode_video(frames, path, 24)
+    decoded, _meta = decode_video(path)
+    box = (
+        int(decoded[0].shape[1] * 0.30),
+        int(decoded[0].shape[0] * 0.18),
+        int(decoded[0].shape[1] * 0.70),
+        int(decoded[0].shape[0] * 0.52),
+    )
+    masked = [frame.copy() for frame in decoded]
+    for frame in masked:
+        frame[box[1] : box[3], box[0] : box[2]] = 0
+    assert speech_masking(masked, speech=True, face_box=box)["status"] == "failed"
+    assert speech_masking(decoded, speech=True, face_box=box)["status"] == "passed"
 
 
 def test_public_report_has_no_creator_media(report: dict, tmp_path: Path):

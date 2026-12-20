@@ -6,6 +6,7 @@
     {"id": "short-handle-en", "kind": "short_handles", "language": "en", "caption": "@ab", "expect": "passed"},
     {"id": "short-handle-tr", "kind": "short_handles", "language": "tr", "caption": "@kısa", "expect": "passed"},
     {"id": "embedded-captions", "kind": "embedded_captions", "language": "tr", "caption": "KAYNAK YAZI", "expect": "failed", "defect": "embedded_source_mark"},
+    {"id": "clean-uncaptioned", "kind": "embedded_captions", "language": "tr", "caption": null, "expect": "passed"},
     {"id": "face-kept", "kind": "faces", "language": "en", "expect": "passed"},
     {"id": "face-warped", "kind": "faces", "language": "en", "expect": "failed", "defect": "warped_face"},
     {"id": "logo-source", "kind": "logos", "language": "en", "expect": "passed"},
@@ -14,6 +15,7 @@
     {"id": "landscape", "kind": "landscape", "aspect_ratio": "16:9", "expect": "passed"},
     {"id": "mixed-fps", "kind": "mixed_frame_rates", "source_fps": 30, "take_fps": 24, "expect": "failed"},
     {"id": "compromised-truncated", "kind": "compromised_input", "expect": "failed", "defect": "truncated"},
+    {"id": "valid-clip", "kind": "valid_input", "expect": "passed"},
     {"id": "ocr-unavailable", "kind": "legibility", "ocr": false, "expect": "unverified"}
   ]
 }

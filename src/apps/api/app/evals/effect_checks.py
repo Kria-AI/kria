@@ -70,33 +70,78 @@ def temporal_jump(frames: list[np.ndarray]) -> dict[str, Any]:
     return hard_cut(frames, expect_cut=False)
 
 
-def invented_clock_detail(frames: list[np.ndarray], blank_clock: np.ndarray) -> dict[str, Any]:
-    """Invented digits sit on the clock face or on the sunset disc that replaced it."""
-    h, w = blank_clock.shape[:2]
-    regions = (
-        (int(h * 0.16), int(h * 0.32), int(w * 0.40), int(w * 0.60)),
-        (int(h * 0.38), int(h * 0.62), int(w * 0.32), int(w * 0.68)),
-    )
-    worst = 0.0
-    for frame in frames:
-        if frame.shape != blank_clock.shape:
+CLOCK_CONTRAST = 40.0
+CLOCK_GLYPH_PIXELS = 8
+SUNSET_GLYPH_PIXELS = 6
+
+
+def _luma(patch: np.ndarray) -> np.ndarray:
+    return patch.astype(np.float32).mean(axis=2)
+
+
+def _clock_glyphs(frame: np.ndarray, clock: tuple[slice, slice]) -> int:
+    """Light digit strokes sit above the clock-face median."""
+    luma = _luma(frame[clock])
+    return int((luma - float(np.median(luma)) > CLOCK_CONTRAST).sum())
+
+
+def _sunset_glyphs(frame: np.ndarray, sunset: tuple[slice, slice]) -> int:
+    """Dark digit strokes sit below the sunset-disc median. Orange is not ink."""
+    luma = _luma(frame[sunset])
+    return int((float(np.median(luma)) - luma > CLOCK_CONTRAST).sum())
+
+
+def invented_clock_detail(
+    frames: list[np.ndarray], blank_start: np.ndarray, blank_end: np.ndarray
+) -> dict[str, Any]:
+    """Fail when a frame carries clock-digit glyphs the blank stills lack.
+
+    The sunset disc is orange, so a dark-channel ink count is not a digit test.
+    Digits are localized high-contrast marks: light strokes on the clock face,
+    dark strokes on the sunset. A clean blend and the plain end still have none.
+    """
+    if blank_start.shape != blank_end.shape:
+        return check("unverified", reason="shape_mismatch")
+    h, w = blank_start.shape[:2]
+    clock = (slice(int(h * 0.16), int(h * 0.32)), slice(int(w * 0.40), int(w * 0.60)))
+    sunset = (slice(int(h * 0.38), int(h * 0.62)), slice(int(w * 0.32), int(w * 0.68)))
+    source_clock = _clock_glyphs(blank_start, clock)
+    source_sunset = _sunset_glyphs(blank_end, sunset)
+    worst_clock = 0
+    worst_sunset = 0
+    hit = None
+    for index, frame in enumerate(frames):
+        if frame.shape != blank_start.shape:
             return check("unverified", reason="shape_mismatch")
-        for y0, y1, x0, x1 in regions:
-            patch = frame[y0:y1, x0:x1]
-            source = blank_clock[y0:y1, x0:x1]
-            # Extra dark glyph ink versus the blank source face is the invented "12".
-            ink = float(np.mean(patch.min(axis=2) < 90))
-            source_ink = float(np.mean(source.min(axis=2) < 90))
-            worst = max(worst, ink - source_ink)
-    found = worst > 0.02
-    return check("failed" if found else "passed", extra_ink=round(worst, 4))
+        extra_clock = max(0, _clock_glyphs(frame, clock) - source_clock)
+        extra_sunset = max(0, _sunset_glyphs(frame, sunset) - source_sunset)
+        if extra_clock > worst_clock:
+            worst_clock = extra_clock
+            hit = {"frame": index, "region": "clock", "glyphs": extra_clock}
+        if extra_sunset > worst_sunset:
+            worst_sunset = extra_sunset
+            hit = {"frame": index, "region": "sunset", "glyphs": extra_sunset}
+    found = worst_clock >= CLOCK_GLYPH_PIXELS or worst_sunset >= SUNSET_GLYPH_PIXELS
+    return check(
+        "failed" if found else "passed",
+        clock_glyphs=worst_clock,
+        sunset_glyphs=worst_sunset,
+        hit=hit,
+    )
 
 
-def source_holds(frames: list[np.ndarray], fps: float) -> dict[str, Any]:
+def source_holds(
+    frames: list[np.ndarray],
+    fps: float,
+    *,
+    allow_late_hold: bool = False,
+    start: np.ndarray | None = None,
+    end: np.ndarray | None = None,
+) -> dict[str, Any]:
     deltas = frame_deltas(frames)
     holds = []
     run = 1
-    start = 0
+    hold_start = 0
     for i, delta in enumerate(deltas):
         if delta <= HOLD_EPS:
             run += 1
@@ -104,19 +149,52 @@ def source_holds(frames: list[np.ndarray], fps: float) -> dict[str, Any]:
             if run >= 3:
                 holds.append(
                     {
-                        "start_frame": start,
+                        "start_frame": hold_start,
                         "frames": run,
                         "seconds": round(run / max(fps, 1.0), 3),
                     }
                 )
             run = 1
-            start = i + 1
+            hold_start = i + 1
     if run >= 3:
         holds.append(
-            {"start_frame": start, "frames": run, "seconds": round(run / max(fps, 1.0), 3)}
+            {
+                "start_frame": hold_start,
+                "frames": run,
+                "seconds": round(run / max(fps, 1.0), 3),
+            }
         )
+    fidelity = []
+    broken = False
+    if start is not None and end is not None:
+        for hold in holds:
+            held = frames[hold["start_frame"]]
+            start_mse = mse(held, start)
+            end_mse = mse(held, end)
+            matched = None
+            if start_mse <= ENDPOINT_MSE:
+                matched = "start"
+            elif end_mse <= ENDPOINT_MSE:
+                matched = "end"
+            fidelity.append(
+                {
+                    "start_frame": hold["start_frame"],
+                    "matched": matched,
+                    "start_mse": round(start_mse, 3),
+                    "end_mse": round(end_mse, 3),
+                }
+            )
+            if matched is None:
+                broken = True
     late = any(item["start_frame"] >= max(0, len(frames) - 5) for item in holds)
-    return check("passed", holds=holds, late_hold=late)
+    failed = broken or (late and not allow_late_hold)
+    return check(
+        "failed" if failed else "passed",
+        holds=holds,
+        late_hold=late,
+        fidelity=fidelity,
+        broken_hold=broken,
+    )
 
 
 def motion_jumps(frames: list[np.ndarray]) -> dict[str, Any]:
@@ -156,6 +234,39 @@ def caption_legibility(frame: np.ndarray, caption: str | None, *, ocr: bool) -> 
     contrast = float(band.max()) - float(band.min())
     ok = contrast >= 80.0
     return check("passed" if ok else "failed", contrast=round(contrast, 3), caption=caption)
+
+
+def embedded_source_mark(frames: list[np.ndarray]) -> dict[str, Any]:
+    """Burned-in source captions sit in a dark high-contrast band the scene lacks."""
+    if not frames:
+        return check("unverified", reason="no_frames")
+    worst = None
+    found = False
+    for index, frame in enumerate(frames):
+        if frame.shape[0] < 30:
+            return check("unverified", reason="frame_too_short")
+        band = frame[-22:, :, :]
+        rest = frame[:-22, :, :]
+        band_mean = float(band.mean())
+        rest_mean = float(rest.mean())
+        contrast = float(band.max()) - float(band.min())
+        marked = band_mean < 40.0 and contrast >= 80.0 and (rest_mean - band_mean) > 20.0
+        detail = {
+            "frame": index,
+            "band_mean": round(band_mean, 3),
+            "rest_mean": round(rest_mean, 3),
+            "contrast": round(contrast, 3),
+        }
+        if marked:
+            found = True
+            worst = detail
+            break
+        worst = detail
+    return check(
+        "failed" if found else "passed",
+        reason="embedded_source_mark" if found else "no_embedded_mark",
+        **(worst or {}),
+    )
 
 
 def speech_masking(
