@@ -51,6 +51,7 @@ LANES: tuple[str, ...] = (
     "split_full_screen",
     "scene_segments",
     "scene_chat",
+    "cutaway_chat",
     "visual_layout",
 )
 # Lanes whose prompt fragment is appended ONLY on the named surface, so video
@@ -86,6 +87,9 @@ FAMILY_FRAGMENTS: dict[str, str] = {
     # KRI-1730: ask for scenes and change a made one, only where chat scenes are open for this
     # account, its build and this edit (`app.kria.scene_chat.view`).
     "scene": "scene_chat.txt",
+    # KRI-1822: offer a generated clip over speech, only where chat clips are open for this
+    # account, its build and this edit (`app.kria.cutaway_chat.view`).
+    "cutaway": "cutaway_chat.txt",
     # KRI-1784: place and size uploaded pictures, only on an edit that has some to move.
     "visual_media": "visual_layout.txt",
 }
@@ -121,6 +125,7 @@ _GATED_LANES = (
     "split_full_screen",
     "scene_segments",
     "scene_chat",
+    "cutaway_chat",
     "visual_layout",
 )
 

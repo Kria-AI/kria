@@ -1,0 +1,25 @@
+{
+  "effect_id": "01",
+  "template_version": "fal-effect-routing.v1",
+  "endpoint": "alibaba/happy-wan/image-to-video",
+  "required_inputs": [
+    "prompt",
+    "start_image_url",
+    "end_image_url"
+  ],
+  "settings": {
+    "duration": 2,
+    "resolution": "720p",
+    "aspect_ratio": "9:16",
+    "audio": false
+  },
+  "resolved_input": {
+    "prompt": "One uninterrupted live-action FPV speed ramp. Accelerate hard forward and slightly down, aiming directly into the shadowed road tunnel under the central stone arch. Masonry rushes over the lens with strong natural radial motion blur, deep shade briefly fills the frame. Shoot out of the far end into bright daylight, now gliding forward on the sunny marina walkway in the exact end image. Smoothly decelerate. The architecture stays solid. No cuts, fades, titles or graphic effects.",
+    "duration": 2,
+    "resolution": "720p",
+    "aspect_ratio": "9:16",
+    "audio": false,
+    "start_image_url": "fixture://cleared/01/start-arch",
+    "end_image_url": "fixture://cleared/01/end-marina"
+  }
+}

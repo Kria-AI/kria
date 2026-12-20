@@ -27,6 +27,7 @@ from app.routes import (
     admin_creation_threads,
     admin_creator_memory,
     admin_creator_style,
+    admin_creators,
     admin_edit_feedback,
     admin_generated_media,
     admin_generative,
@@ -53,6 +54,7 @@ from app.routes import (
     generated_media,
     generated_media_consent,
     generative_jobs,
+    instrumentals,
     intro_styles,
     kria_runtime,
     landing,
@@ -408,6 +410,7 @@ app.include_router(
     prefix="/admin/creation-threads",
     tags=["admin-creation-threads"],
 )
+app.include_router(admin_creators.router, prefix="/admin/creators", tags=["admin-creators"])
 app.include_router(admin_plan_items.router, prefix="/admin/plan-items", tags=["admin-plan-items"])
 app.include_router(admin_music.router, prefix="/admin/music-tracks", tags=["admin-music"])
 app.include_router(
@@ -454,6 +457,7 @@ app.include_router(slide_post_ai_requests.router, prefix="/plan-items", tags=["p
 app.include_router(editor_sources.router, prefix="/plan-items", tags=["plan-items"])
 app.include_router(generated_media.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(cutaways.router, prefix="/plan-items", tags=["generated-media"])
+app.include_router(instrumentals.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(overlay_generation.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(
     overlay_generation.thread_router, prefix="/creation-threads", tags=["generated-media"]

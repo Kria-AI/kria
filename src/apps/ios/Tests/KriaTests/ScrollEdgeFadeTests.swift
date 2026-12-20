@@ -109,4 +109,26 @@ final class ScrollEdgeFadeTests: XCTestCase {
         XCTAssertEqual(metrics(content: 0, container: 0), ScrollEdgeFadeMetrics())
         XCTAssertFalse(ScrollEdgeFadeMetrics.strength(hidden: .infinity, length: 24).isNaN)
     }
+
+    func testChatPaperScrimIsA24ptFadeThatTheLatestPillClears() {
+        let scrim = ScrollEdgeFadeMetrics.ChatPaperScrim.self
+        XCTAssertEqual(scrim.height, 24)
+        XCTAssertEqual(scrim.midStop, 0.5, "0.45 opacity lands at 12pt of the 24pt band")
+        XCTAssertEqual(scrim.startOpacity, 0)
+        XCTAssertEqual(scrim.midOpacity, 0.45)
+        XCTAssertEqual(scrim.endOpacity, 0.92)
+        XCTAssertEqual(scrim.dockOpacity, 0.86)
+        XCTAssertEqual(scrim.latestPillGap, 8)
+        XCTAssertEqual(scrim.latestPillBottomPadding, 32, "8pt above the 24pt scrim")
+        XCTAssertLessThanOrEqual(scrim.height, 28, "the light-mode transition stays ≤28pt")
+    }
+
+    func testChatPaperScrimDrawsNothingAtRestAndFullStrengthMidScroll() {
+        let insets = EdgeInsets(top: 92, leading: 0, bottom: 84, trailing: 0)
+        let atRest = metrics(offset: 600, content: 1000, container: 400, insets: insets)
+        XCTAssertEqual(atRest.bottom, 0, "scrolled to the bottom, the paper scrim is not drawn")
+        let mid = metrics(offset: 200, content: 1000, container: 400, insets: insets)
+        XCTAssertEqual(mid.bottom, 1)
+        XCTAssertEqual(mid.insetBottom, 84, "the scrim continues behind the composer inset")
+    }
 }

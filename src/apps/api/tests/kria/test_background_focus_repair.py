@@ -116,10 +116,13 @@ def test_unused_fields_are_omitted_from_every_dump():
 
 
 def test_capability_is_advertised_per_protocol(monkeypatch, build):
-    _open_focus(monkeypatch)
-    before = _manifest()
+    _open_focus(monkeypatch, enabled=False)
     assert capabilities.CAPABILITY_BACKGROUND_FOCUS == "background_focus"
     build(41)
+    # The same build with focus off: other lanes are also gated by build (the full opening,
+    # on in production, recorded by KRI-1879), so "no build" is not the baseline.
+    before = _manifest()
+    monkeypatch.setattr(settings, "background_focus_enabled", True)
     old = _manifest()
     assert not capabilities.background_focus_open(old)
     assert capabilities.CAPABILITY_BACKGROUND_FOCUS not in old.capabilities
