@@ -195,6 +195,8 @@ NEVER_IN_SCOPE = frozenset(
         # KRI-1730: a scene ask starts work outside the draft, never a section edit.
         "request_scenes",
         "change_scene",
+        # KRI-1822: a clip offer starts work outside the draft, never a section edit.
+        "request_cutaway",
         # Opening the library or a prompt review is a separate creator action.
         "request_new_picture",
         "request_visual_variation",

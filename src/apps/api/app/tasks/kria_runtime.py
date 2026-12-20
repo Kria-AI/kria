@@ -4785,6 +4785,11 @@ def _complete_draft_turn(
             tail.add(plan.scene_reply)
             if reply_lead:
                 reply_lead = f"{reply_lead} {plan.scene_reply}"
+        if plan.cutaway_reply:
+            reply_text = f"{reply_text}\n{plan.cutaway_reply}"
+            tail.add(plan.cutaway_reply)
+            if reply_lead:
+                reply_lead = f"{reply_lead} {plan.cutaway_reply}"
         if receipt_reply is not None and reply_lead is None and reply_text == receipt_reply[0]:
             reply_lead = receipt_reply[1] or None
         collapsed_reply = tail.collapsed(
@@ -4792,7 +4797,7 @@ def _complete_draft_turn(
             reply_text,
             receipts=requirement_receipts,
             client_protocol=client_protocol,
-            lead_suffix=plan.scene_reply or "",
+            lead_suffix=" ".join(part for part in (plan.scene_reply, plan.cutaway_reply) if part),
         )
         # KRI-1262: a chat that opened with the stock "Suggest an edit." is named from this plan.
         release_deferred_title(thread, arguments.summary)
@@ -6816,6 +6821,10 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                 from app.tasks.scene_sets import enqueue_chat_scene_actions  # noqa: PLC0415
 
                 enqueue_chat_scene_actions(identifier, creator_id=snapshot["creator_id"])
+            if planned.plan.cutaway_actions:
+                from app.tasks.scene_sets import enqueue_chat_cutaway_actions  # noqa: PLC0415
+
+                enqueue_chat_cutaway_actions(identifier, creator_id=snapshot["creator_id"])
             if planned.defer_brief:
                 try:
                     extract_kria_brief.apply_async(
