@@ -225,7 +225,7 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 - `FREEHAND_DRAWING_ENABLED` (min protocol `6`) / `SLIDE_POST_DRAWING_ENABLED` (`7`) — default `true`, KRI-589 kill switches. Video needs `freehandDrawing` in `PHONE_RENDER_VERIFIED_FEATURES`, old builds 426 (slides never). `false` ⇒ no new drawings; never roll code back. `docs/pipelines/drawing.md`.
 - `SLIDE_POST_RICH_TEXT_ENABLED` / `SLIDE_POST_CHAT_EDIT_ENABLED` — default `false`. Styled slide text (off = drawtext) / slide chat-edit route (404 off; needs rich text); caps `slide_post_*`.
 - `KRIA_SUGGESTION_CHIPS_ENABLED` / `_USER_IDS` — default `false` / `[]` (KRI-756, iOS): footage-aware chat chips; `KRIA_SUGGESTER_MAX_RUNS_PER_THREAD=0` ⇒ template labels. `docs/pipelines/suggestion-chips.md`.
-- `CREATOR_INCIDENTS_REFRESH_ENABLED` — `false` (KRI-1809): repeat-failure flags; `docs/runbooks/creator-attempts-report.md`.
+- `CREATOR_INCIDENTS_REFRESH_ENABLED` — off (KRI-1809): failure groups; `docs/runbooks/creator-attempts-report.md`.
 - `REVIEWER_LOGIN_ENABLED` — `false`; gates `POST /auth/mobile/reviewer-login` (404 off). Secrets: `docs/runbooks/testflight.md`.
 
 ## Agent evals
