@@ -4347,3 +4347,9 @@ the fingerprint).
 **Rejected:** `FOR UPDATE` for the new lock (it blocks the `FOR KEY SHARE` of foreign-key checks on 57 tables, the #2790 lesson); the strongest lock at the start of account deletion (owner decision U2, kept #2790's lighter lock); converting the existing `FOR UPDATE` creator locks (message, direction service) in this change.
 **Known limits:** the plan-build task and generated image storage still take the creator late (KRI-1865 PRs B and C); `creator_agent._execute_creator_craft` and `stage_prepared_style_edit_sync` are not yet traced. A route that later locks the creator `FOR UPDATE` upgrades its own lock; a transaction that holds only a foreign-key share lock on the creator and then waits for that route's posts can still make the upgrade wait. Editor Save and phone export are held by an ordering test (first lock is the creator), not a full pair test: reaching their learning lock needs a full phone-render project.
 
+## [2026-12-20] The plan tasks take the creator and her media lock before the plan (KRI-1865 PR B)
+
+**Context:** `generate_content_plan` wrote the plan (the migration-0103 trigger then takes the creator's media lock) and last her `onboarding_status`. Since #2819 account deletion takes her row, then the media lock, then the plan. Both orders deadlocked on `92a86645b` (`test_an_account_deletion_never_deadlocks_with_a_plan_build`).
+**Decision:** `_lock_owned_plan_persona`, which every plan-task transaction calls first, reads the plan's owner without a lock, then takes `lock_creator_sync` and the media lock before the plan and persona. The status bump stays in the same transaction, now under a lock the transaction already holds.
+**Rejected:** the plan's D5 (move the status bump into a second short transaction). Tried: it fixes the order where the task writes first, but the deletion-first order still deadlocks on the media lock against the plan row, because the task takes the media lock only when it writes.
+
