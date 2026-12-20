@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.38.0] - 2026-12-20
+
+### Changed
+- Add a pstack verification skill for the Kria web app and iOS simulator (#2761) <!-- release-pr: 2761 -->
+
 ## [0.92.37.0] - 2026-12-20
 
 ### Fixed
