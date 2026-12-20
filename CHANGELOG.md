@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.16.0] - 2026-12-20
+
+### Changed
+- fix(billing): reconcile only Google-billed AI spend against Cloud Billing (KRI-1867) (#2825) <!-- release-pr: 2825 -->
+
 ## [0.92.15.0] - 2026-12-20
 
 ### Changed
