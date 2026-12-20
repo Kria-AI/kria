@@ -530,6 +530,7 @@
     "I checked the finished video against your request. One thing didn't match, and a fix is ready for you to approve.": "Bitmiş videoyu isteğinle karşılaştırdım. Bir şey uyuşmadı; onaylaman için bir düzeltme hazır.",
     "I checked the finished video. Something may not match your request. I didn't change anything.": "Bitmiş videoyu kontrol ettim. Bir şey isteğinle uyuşmuyor olabilir. Hiçbir şeyi değiştirmedim.",
     "I checked the new video: the fix worked. You can still undo it.": "Yeni videoyu kontrol ettim: düzeltme işe yaradı. İstersen hâlâ geri alabilirsin.",
+    "I closed that plan. Working on your newer message instead.": "O planı kapattım. Bunun yerine yeni mesajın üzerinde çalışıyorum.",
     "I confirmed where my clips go on the song timeline.": "Kliplerimin şarkıda nereye geleceğini onayladım.",
     "I could fit {planned} moment, not {count}.": "{count} değil, {planned} an sığdırabildim.",
     "I could fit {planned} moments, not {count}.": "{count} değil, {planned} an sığdırabildim.",

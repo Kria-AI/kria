@@ -4610,6 +4610,11 @@
    "app/services/job_failure_reasons.py",
    "You stopped this video before it finished. Your edit and footage are saved. Tell me what to change.",
    "Bu videoyu bitmeden sen durdurdun. Düzenlemen ve çekimlerin kayıtlı. Neyi değiştireceğimi söyle."
+  ],
+  [
+   "app/kria/runtime.py",
+   "I closed that plan. Working on your newer message instead.",
+   "O planı kapattım. Bunun yerine yeni mesajın üzerinde çalışıyorum."
   ]
  ],
  "retired": [
