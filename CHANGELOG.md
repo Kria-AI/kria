@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.8.0] - 2026-12-20
+
+### Changed
+- fix(kria): "Use this order" after a denied or timed-out create card brings it back (KRI-1862) (#2813) <!-- release-pr: 2813 -->
+
 ## [0.92.7.0] - 2026-12-20
 
 ### Changed
