@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.39.0] - 2026-12-20
+
+### Changed
+- fix(ios): render a slide's exact tilt preview once the drag rests, not once per step (KRI-1885) (#2837) <!-- release-pr: 2837 -->
+
 ## [0.92.38.0] - 2026-12-20
 
 ### Changed
