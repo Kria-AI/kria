@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.33.0] - 2026-12-20
+
+### Changed
+- feat(api): admin list of every signup and what they tried to make (KRI-1807) (#2808) <!-- release-pr: 2808 -->
+
 ## [0.92.32.0] - 2026-12-20
 
 ### Changed
