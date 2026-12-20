@@ -4641,7 +4641,7 @@ class GeneratedMediaOperation(Base):
             "user_id", "plan_item_id", "client_event_id", name="uq_generated_media_event"
         ),
         CheckConstraint(
-            "capability IN ('image', 'image_edit', 'narration', 'scene', 'video')",
+            "capability IN ('image', 'image_edit', 'narration', 'scene', 'video', 'music')",
             name="ck_generated_media_capability",
         ),
         CheckConstraint(
@@ -4650,7 +4650,8 @@ class GeneratedMediaOperation(Base):
             name="ck_generated_media_state",
         ),
         CheckConstraint(
-            "(capability = 'video') = (take_key IS NOT NULL)", name="ck_generated_media_take"
+            "(capability IN ('video', 'music')) = (take_key IS NOT NULL)",
+            name="ck_generated_media_take",
         ),
         Index(
             "uq_generated_media_take",
@@ -4703,7 +4704,7 @@ class GeneratedMediaOperation(Base):
     # KRI-1706: the checked document a `scene` operation renders, kept so the scene can be remade
     # or reworded later. Its prompt is `request_metadata["prompt"]`.
     scene_doc: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    # KRI-1818: a `video` operation is one paid fal job (`services/fal_video_jobs.py`).
+    # KRI-1818 / KRI-1825: a `video` or `music` operation is one paid fal job.
     take_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     approved_digest: Mapped[str | None] = mapped_column(Text, nullable=True)
     price_version: Mapped[str | None] = mapped_column(Text, nullable=True)
