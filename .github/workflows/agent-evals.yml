@@ -46,6 +46,8 @@ on:
       - "src/apps/api/app/agents/**"
       - "src/apps/api/tests/evals/**"
       - "src/apps/api/tests/fixtures/agent_evals/**"
+      - "src/apps/api/app/evals/**"
+      - "src/apps/api/app/cli/evaluate_effects.py"
       - ".github/workflows/agent-evals.yml"
 
 jobs:

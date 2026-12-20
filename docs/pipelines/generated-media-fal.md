@@ -81,6 +81,10 @@ Effect, model and prompt choice from the creator's footage is
 `app/services/effect_routing.py` (KRI-1820, `docs/pipelines/effect-routing.md`). Suggestions
 never quote or submit. Live exposure stays behind `GENERATED_CUTAWAYS_ENABLED`.
 
+Quality evaluation of the 11 prototype examples against native edits is
+[`effect-quality-eval`](effect-quality-eval.md) (KRI-1833). Routine CI uses cached
+synthetic fixtures and makes zero paid calls.
+
 ### Verify
 
 ```bash

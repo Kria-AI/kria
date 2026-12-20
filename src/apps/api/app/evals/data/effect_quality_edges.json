@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {"id": "en-caption", "kind": "english", "language": "en", "caption": "Hold the marina", "expect": "passed"},
+    {"id": "tr-caption", "kind": "turkish", "language": "tr", "caption": "İskelede kal", "expect": "passed"},
+    {"id": "short-handle-en", "kind": "short_handles", "language": "en", "caption": "@ab", "expect": "passed"},
+    {"id": "short-handle-tr", "kind": "short_handles", "language": "tr", "caption": "@kısa", "expect": "passed"},
+    {"id": "embedded-captions", "kind": "embedded_captions", "language": "tr", "caption": "KAYNAK YAZI", "expect": "failed", "defect": "embedded_source_mark"},
+    {"id": "face-kept", "kind": "faces", "language": "en", "expect": "passed"},
+    {"id": "face-warped", "kind": "faces", "language": "en", "expect": "failed", "defect": "warped_face"},
+    {"id": "logo-source", "kind": "logos", "language": "en", "expect": "passed"},
+    {"id": "logo-invented", "kind": "logos", "language": "en", "expect": "failed", "defect": "invented_logo"},
+    {"id": "portrait", "kind": "portrait", "aspect_ratio": "9:16", "expect": "passed"},
+    {"id": "landscape", "kind": "landscape", "aspect_ratio": "16:9", "expect": "passed"},
+    {"id": "mixed-fps", "kind": "mixed_frame_rates", "source_fps": 30, "take_fps": 24, "expect": "failed"},
+    {"id": "compromised-truncated", "kind": "compromised_input", "expect": "failed", "defect": "truncated"},
+    {"id": "ocr-unavailable", "kind": "legibility", "ocr": false, "expect": "unverified"}
+  ]
+}
