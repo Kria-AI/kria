@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.31.0] - 2026-12-20
+
+### Changed
+- fix(api): delete a generated take's files when its post is deleted (KRI-1866) (#2820) <!-- release-pr: 2820 -->
+
 ## [0.92.30.0] - 2026-12-20
 
 ### Changed
