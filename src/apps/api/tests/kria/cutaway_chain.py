@@ -54,6 +54,7 @@ class Cutaways:
     run_id: str
     queue: list[tuple[str, uuid.UUID, int]] = field(default_factory=list)
     protocol: int = 99
+    features: str = "sceneSets,generatedCutaways"
 
     def http(self, method: str, path: str, *, user_id: uuid.UUID | None = None, **kwargs: Any):  # noqa: ANN201
         from app.auth import get_current_user, is_native_client, kria_client_protocol
@@ -64,7 +65,9 @@ class Cutaways:
         app.dependency_overrides[is_native_client] = lambda: True
         app.dependency_overrides[kria_client_protocol] = lambda: self.protocol
         try:
-            return TestClient(app).request(method, path, **kwargs)
+            return TestClient(app, headers={"X-Kria-Client-Features": self.features}).request(
+                method, path, **kwargs
+            )
         finally:
             app.dependency_overrides.clear()
 

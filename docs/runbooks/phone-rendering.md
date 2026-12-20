@@ -943,10 +943,14 @@ narrated Voiceover (`_run_phone_narrated_job`). Flag `PHONE_TIMED_CARDS_ENABLED`
   compiled video clock without displacing existing timed cards. If the card lane is unavailable
   or the photos cannot fit, approval reports the limit.
 - **The photo question**: an edit with at least one photo and one base video, where the prompt
-  said nothing about where photos go, asks once before approval (`kria/photo_placement_ask.py`):
-  the clip picker with one `op: "photo_overlay"` row, "On top of a video", nothing pre-picked.
-  The tap becomes one per-photo fact (on top for the chosen, full screen for the rest, so
-  "None" is never asked again). It can only fire where the `timed_cards` capability is open:
+  said nothing about where photos go and the photos do not outnumber the videos, asks once before
+  approval (`kria/photo_placement_ask.py`). More photos than videos means the photos are the
+  story and play as cuts, so nothing is asked. Photos described as the cuts ("fast switch between
+  images") are recorded by the model as global `sequence` (`PHOTO_PLACEMENT_BRIEF_SECTION`); the
+  server never reads the wording. The card is the clip picker with one `op: "photo_overlay"` row,
+  "On top of a video", nothing pre-picked (no per-photo data ranks them, and a skip records every
+  photo full screen). The tap becomes one per-photo fact (on top for the chosen, full screen for
+  the rest, so "None" is never asked again). It can only fire where the `timed_cards` capability is open:
   `PHONE_TIMED_CARDS_ENABLED` and `MEDIA_OVERLAYS_ENABLED` and every `PHONE_TIMED_CARD_FEATURES`
   entry in `PHONE_RENDER_VERIFIED_FEATURES`, on a montage without a voiceover, plus
   `KRIA_CHOICE_QUESTIONS_ENABLED`, `KRIA_CLIP_SELECTION_QUESTIONS_ENABLED` and a brief binding.

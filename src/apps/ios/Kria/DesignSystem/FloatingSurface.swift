@@ -27,23 +27,31 @@ private struct KriaFloatingSurface<S: Shape>: ViewModifier {
     }
 }
 
-/// The composer's one shadow: a tight contact shadow, a soft lift, and a hairline.
-/// `emphasized` draws the Sky ring used while answering a question.
+/// The composer's frosted pill: ultra-thin material over paper, a 1pt hairline,
+/// and one soft lift. `emphasized` draws the Sky ring used while answering a
+/// question. Under Reduce Transparency the pill is solid paper with the same hairline.
 private struct KriaFieldSurface<S: Shape>: ViewModifier {
     let shape: S
     var emphasized = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         content
             .background {
-                shape.fill(KriaColor.paper)
-                    .shadow(color: KriaColor.ink.opacity(0.04), radius: 3, y: 3)
-                    .shadow(color: KriaColor.ink.opacity(0.05), radius: 20, y: 4)
+                Group {
+                    if KriaTransparency.isReduced(reduceTransparency) {
+                        shape.fill(KriaColor.paper)
+                    } else {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(KriaColor.paper.opacity(0.72))
+                    }
+                }
+                .shadow(color: KriaColor.ink.opacity(0.08), radius: 8, x: 0, y: 4)
             }
             .overlay {
                 shape.stroke(
-                    emphasized ? KriaColor.sky : KriaColor.ink.opacity(0.18),
-                    lineWidth: emphasized ? 1.5 : 0.5
+                    emphasized ? KriaColor.sky : KriaColor.ink.opacity(0.08),
+                    lineWidth: emphasized ? 1.5 : 1
                 )
             }
     }

@@ -246,6 +246,9 @@ class UnifiedClip:
     kind: str = "video"
     # Where it was filmed (``ClipPlace.label``), for story parts. None without a geocoded place.
     place: str | None = None
+    # Its city and country without the neighbourhood (``story_parts.city_of``), for a story
+    # part's own search (KRI-1859). None without a geocoded city.
+    city: str | None = None
     # The creator manifest's id (``asset-<uuid>`` for a Visual), which brief
     # scopes and resolved clip intents use. None means ``media_id``.
     manifest_id: str | None = None
@@ -254,6 +257,8 @@ class UnifiedClip:
     source_filename: str = ""
     user_context: str = ""
     content_hash: str | None = None
+    # The camera's number in the phone file name (``story_parts.camera_number``), for story parts.
+    camera_number: int | None = None
 
     @property
     def ref_id(self) -> str:
@@ -701,6 +706,10 @@ class UnifiedMontagePlan:
     visual_ids: list[str] = field(default_factory=list)
     # The parts the order followed (``ordering_basis == "story_parts"``), else empty.
     story_parts: list[StoryPart] = field(default_factory=list)
+    # KRI-1859: the parts the footage was filmed in when another order plays (hers, a carried
+    # ledger order): what a part's own search writes over (``STORY_PART_RESEARCH_ENABLED``),
+    # never the order. Empty with story parts, or with the switch off.
+    footage_parts: list[StoryPart] = field(default_factory=list)
     # Explicit photo placement is recorded separately from ``visual_ids`` because overlay
     # images never become primary-track cuts. Pins are private worker inputs that bind the
     # exact bytes after the real recipe clock exists.
@@ -807,6 +816,11 @@ class UnifiedMontagePlan:
     # wording they asked for, so the video was made as planned: {"question", "unmet"}. None (every
     # plan the composer did not ask about) is not recorded.
     text_question: dict[str, Any] | None = None
+
+    @property
+    def text_parts(self) -> list[StoryPart]:
+        """The parts researched text is written over: the order's, else the footage's."""
+        return self.story_parts or self.footage_parts
 
     @property
     def cuts(self) -> list[FastMontageCut]:
@@ -947,7 +961,14 @@ class UnifiedMontagePlan:
             **(
                 {
                     "story_parts": [
-                        part.model_dump(mode="json", exclude={"creator_label"})
+                        part.model_dump(
+                            mode="json",
+                            exclude={
+                                "creator_label",
+                                "city",
+                                *(() if part.placed else ("placed",)),
+                            },
+                        )
                         for part in self.story_parts
                     ]
                 }
@@ -1999,6 +2020,8 @@ def _story_record(clip: UnifiedClip) -> MediaRecord:
         capture_time=clip.capture_time,
         place=clip.place,
         theme=theme_of(clip.analysis),
+        camera_number=clip.camera_number,
+        city=clip.city,
     )
 
 
@@ -2202,9 +2225,10 @@ def plan_unified_montage(
     ``story_default`` (``STORY_PARTS_ORDER_ENABLED``, prod thread b44103a6) says nothing outside
     this plan fixed the order: no order the creator's clip-order ledger carries, no order the
     render contract pins. Then, where the brief asks nothing about the order either (no order
-    ask, hand reorder, seed or ordering answer), the clips and the dated Visuals play part by
-    part in filming time (``story_parts.story_order``) and only undated Visuals are spread;
-    ``ordering_basis`` is ``story_parts`` and ``story_parts`` records the parts. Fewer than two
+    ask, hand reorder, seed or ordering answer), the clips and the Visuals play part by part in
+    filming time (``story_parts.story_order``; an undated one where its camera number or its
+    look places it, prod thread b165db1a); ``ordering_basis`` is ``story_parts`` and
+    ``story_parts`` records the parts and why each undated item sits where it does. Fewer than two
     dated items, the planner's own story order where it may stand (``story_parts.planner_ids``,
     prod thread 88edb12f; ``ordering_basis`` ``planner_order``, every Visual placed by it). Off,
     the order is byte-identical.
@@ -2298,16 +2322,15 @@ def plan_unified_montage(
     choice = _ordering_choice(strategy, clip_intents_enabled)
     story_parts: list[StoryPart] = []
     if story_default and basis == "attachment" and not view.order_said and choice is None:
-        dated = [visual for visual in visuals if visual.capture_time is not None]
         records = [_story_record(clip) for clip in clips]
-        story_parts = story_order(records, [_story_record(visual) for visual in dated]) or []
+        story_parts = story_order(records, [_story_record(visual) for visual in visuals]) or []
         # Her words for each part (KRI-1816) name it; they never become a clip's label (that
         # stays the place or landmark it would be: context is not a command).
         story_parts = label_parts(story_parts, creator_labels(strategy.get("choice_answers")))
         if story_parts:
-            by_ref = {item.ref_id: item for item in (*clips, *dated)}
+            by_ref = {item.ref_id: item for item in (*clips, *visuals)}
             ordered = [by_ref[media_id] for part in story_parts for media_id in part.media_ids]
-            basis, timed_visuals = "story_parts", dated
+            basis, timed_visuals = "story_parts", list(visuals)
         elif (
             listed := planner_order(
                 [_story_record(item) for item in (*clips, *visuals)], planner_ids(strategy)
@@ -2316,6 +2339,16 @@ def plan_unified_montage(
             by_ref = {item.ref_id: item for item in (*clips, *visuals)}
             ordered = [by_ref[media_id] for media_id in listed]
             basis, timed_visuals = "planner_order", list(visuals)
+    footage_parts: list[StoryPart] = []
+    if not story_parts and settings.story_part_research_enabled:
+        # KRI-1859 (prod thread b165db1a): her own order plays, so there are no story parts, but
+        # the footage was still filmed in parts. Each keeps its members whatever order they play
+        # in, so a part's own search writes only over the part it is about.
+        records = [_story_record(clip) for clip in clips]
+        footage_parts = label_parts(
+            story_order(records, [_story_record(visual) for visual in visuals]) or [],
+            creator_labels(strategy.get("choice_answers")),
+        )
     timed_ids = {visual.media_id for visual in timed_visuals}
     spread_visuals = [visual for visual in visuals if visual.media_id not in timed_ids]
     if choice == "group_first":
@@ -3257,6 +3290,7 @@ def plan_unified_montage(
         ordering_basis=basis,
         ordering_fallback_clip_ids=fallback_ids,
         story_parts=story_parts,
+        footage_parts=footage_parts,
         duration_s=total_s,
         brief_version=view.version,
         wants_per_clip_text=labels_requested,

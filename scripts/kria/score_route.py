@@ -763,12 +763,26 @@ def approval_card(fx: dict) -> dict[str, Any]:
         if "declines_after_summary" in inspect.signature(reply_from_receipts).parameters
         else {}
     )
+    try:  # KRI-1878: a length the card's heads-up declines is not also under "Have a look"
+        from app.kria.route_disclosure import asks_declined_on_card
+    except ImportError:  # code that predates it
+        asks_declined_on_card = None
+    declined = (
+        {
+            "declined_on_card": asks_declined_on_card(
+                brief.live(), strategy, route=route, media=media
+            )
+        }
+        if shown and asks_declined_on_card is not None
+        else {}
+    )
     reply = reply_from_receipts(
         CreativeBrief(version=brief.version, requirements=answered),
         receipts,
         summary=str(fx.get("planner_summary") or ""),
         notices=(),
         **after_summary,
+        **declined,
     )
     disclosures = (
         card_disclosures(brief.live(), strategy, route=route, media=media) if shown else []
