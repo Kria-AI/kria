@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-29-research-23",
+  "version": "2026-12-20-research-24",
   "_comment": "Idea bank mined by the weekly /research-tiktok agent from high-performing posts. Templated for adaptation, niche-tagged. Seeded 2026-05-29 from 4 public accounts; 2026-05-30 added optional `performance` (view_index = views / account median, engagement_rate) so the runtime ranking prefers ideas that actually performed. CONTENT_PLAN_PROMPT_VERSION is a fingerprint of this file, so an edit needs no prompt-version bump.",
   "ideas": [
     {
@@ -514,6 +514,48 @@
         "engagement_rate": 0.022,
         "view_index": 2.0,
         "sampled_at": "2026-11-22"
+      }
+    },
+    {
+      "id": "airport-departure-aesthetic-01",
+      "niche": "aesthetic mood diary",
+      "pillar": "mood diaries",
+      "idea": "a 5-6 second atmospheric clip at a recognizable airport hub — gate, terminal, or boarding corridor — captioned with nothing but the city and airport location hashtags",
+      "hook_pattern": "#[city] #[airport]",
+      "filming_context": "5-6s, natural terminal light — the visual texture of departures sells the mood; no on-screen text or narration needed; the specificity of the airport name is the entire caption",
+      "source": "tiktok:@patricia.turchin (2026-12)",
+      "performance": {
+        "view_index": 62.5,
+        "engagement_rate": 0.026,
+        "sampled_at": "2026-12-20"
+      }
+    },
+    {
+      "id": "seasonal-emoji-vibe-01",
+      "niche": "city lifestyle & food",
+      "pillar": "seasonal moments",
+      "idea": "a short city clip whose entire caption is a season word, a single emoji, and a city hashtag — no explanation, no hook text; the visual carries the season and the caption confirms it",
+      "hook_pattern": "[Month/season] [single emoji] #[city]",
+      "filming_context": "10-15s natural-light clip that visually communicates the season — autumn leaves, winter markets, spring blossoms — let the emoji do emotional shorthand; no on-screen text overlay needed",
+      "source": "tiktok:@allexmarielle (2026-12)",
+      "performance": {
+        "view_index": 2.6,
+        "engagement_rate": 0.232,
+        "sampled_at": "2026-12-20"
+      }
+    },
+    {
+      "id": "off-work-day-contrast-01",
+      "niche": "professional lifestyle & city aesthetics",
+      "pillar": "morning rituals before the office",
+      "idea": "a day-in-life montage explicitly framed as the day you're not working your 9-to-5 — the contrast with your work identity makes the leisure feel earned and aspirational",
+      "hook_pattern": "a day in my life when I'm not working my 9-5",
+      "filming_context": "45-60s POV montage — coffee, a gallery, a park, an errand — handheld; the work contrast lives only in the caption, not on screen; the content doesn't need to reference work at all",
+      "source": "tiktok:@allexmarielle (2026-12)",
+      "performance": {
+        "view_index": 2.4,
+        "engagement_rate": 0.178,
+        "sampled_at": "2026-12-20"
       }
     },
     {
