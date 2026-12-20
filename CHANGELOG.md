@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.15.0] - 2026-12-20
+
+### Changed
+- iOS: record each chat's send state for the stuck-send export (KRI-1841, 1/2) (#2805) <!-- release-pr: 2805 -->
+
 ## [0.92.14.0] - 2026-12-20
 
 ### Fixed
