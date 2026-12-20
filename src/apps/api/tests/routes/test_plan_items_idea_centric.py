@@ -42,6 +42,14 @@ def _result(value) -> MagicMock:  # noqa: ANN001
     return r
 
 
+@pytest.fixture(autouse=True)
+def _creator_lock_answered(monkeypatch):
+    """The scripted sessions below answer each statement in turn. The creator lock each delete
+    takes first (KRI-1865) is answered here; its order is tested on real Postgres in
+    ``tests/routes/test_creator_lock_order_postgres.py``."""
+    monkeypatch.setattr(plan_items, "lock_creator", AsyncMock(return_value=True))
+
+
 class _QueuedModelClient:
     def __init__(self, *responses: dict) -> None:
         self.responses = deque(responses)

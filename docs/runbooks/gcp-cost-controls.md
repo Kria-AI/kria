@@ -123,6 +123,31 @@ breaks each environment total down by purpose and principal, so customer,
 internal, live-eval, release-canary, and Omni spend remain independently auditable
 even though Cloud Billing can only verify their shared project total.
 
+Only spend that this export bills is reconciled. The ledger also records OpenAI,
+Anthropic, fal, and Cloud Vision calls; none of their bills is fetched, so
+comparing them with the Gemini projects' bill would report a difference on every
+day they are used (KRI-1867). `CLOUD_BILLED_PROVIDERS` in
+`app/services/billing_reconciliation.py` lists the providers that are compared,
+today only `google` (Gemini). The environment total and its purpose and principal
+breakdowns hold only that spend. Every other provider's settled spend is listed
+for information under `ledger_costs_usd` as
+`<environment>:no_bill_source:<provider>`, for example
+`production:no_bill_source:fal`; it never enters `differences`, the status, or
+the alert decision. A new provider value is listed there automatically until
+someone adds it to `CLOUD_BILLED_PROVIDERS`, which only belongs there once its
+spend is billed to a mapped AI project. Cloud Vision (`google-cloud-vision`)
+stays listed until the owner confirms which project its usage is billed to. If
+that is a mapped AI project, add it to the list: until then its cost there shows
+as Cloud spend with no matching ledger amount. If it is the `excluded` storage
+project, leave it listed. A Pub/Sub consumer that
+reads `ledger_costs_usd` sees these extra keys; `schema_version` stays `1.0`
+because they are only added.
+
+fal's ledger rows overstate its bill: until 2027-01-14 fal charges half of its
+list price, and the ledger books the full list price
+(`app/services/fal_video_jobs.py`, `docs/pipelines/generated-media-fal.md`).
+Nothing reconciles that difference, because no fal bill is fetched.
+
 ## 4. Dark launch and enforcement
 
 Deploy migrations `0101`–`0103` before enabling any writer. `0102` builds the
