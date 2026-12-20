@@ -2,6 +2,7 @@
 
 import ipaddress
 import re
+from enum import StrEnum
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -164,6 +165,53 @@ class PreparedResearchLayer(BaseModel):
 MAX_PREPARED_TEXTS = 12
 
 
+class ResearchFailure(StrEnum):
+    """Why research before approval produced no sourced text (prod thread b165db1a).
+
+    The creator is told this, in her language (`app.kria.research_failure`), never the English
+    check text in ``reason``, which stays for logs and support."""
+
+    NO_SOURCES = "no_sources"  # the search cited no fact for the topic
+    SEARCH_FAILED = "search_failed"  # the search answer could not be read
+    WRITER_FAILED = "writer_failed"  # sources found; the writer's answer was malformed
+    REVIEW_REJECTED = "review_rejected"  # the reviewer found a line its facts do not support
+    UNSOURCED_NUMBER = "unsourced_number"  # a line states a number its facts do not
+    CHECK_FAILED = "check_failed"  # another server check on the written text
+    UNMET = "unmet"  # the facts found do not cover what she asked
+    NO_MATCH = "no_match"  # no sourced line fits what the clips show
+    FORMAT = "format"  # this edit format cannot show sourced text before approval
+    STALE = "stale"  # the draft changed while its sources were checked
+    TIMED_OUT = "timed_out"  # the search, writer or reviewer did not answer in time
+    SERVICE_ERROR = "service_error"  # the model service refused or failed the call
+    LEFT_OUT = "left_out"  # she chose the version without the sourced facts
+
+
+class PartSearchOutcome(StrEnum):
+    """What became of one story part's own search (KRI-1859). Only ``found`` gives the part text;
+    every other outcome leaves that part bare and nothing else."""
+
+    FOUND = "found"  # the search cited facts for the part
+    NO_SOURCES = "no_sources"  # the search cited no fact for it
+    SEARCH_FAILED = "search_failed"  # the answer could not be read
+    TIMED_OUT = "timed_out"  # no answer within its own time limit or the turn's
+    REFUSED = "refused"  # the cost guard refused it before the provider was called
+    SERVICE_ERROR = "service_error"  # the model service refused or failed the call
+    NO_QUERY = "no_query"  # no city, or nothing it shows is a public setting: not searched
+    NO_WINDOW = "no_window"  # no window would carry its line: not searched
+    SAME_QUERY = "same_query"  # a bigger part was searched for the same words: not searched
+    OVER_CAP = "over_cap"  # MAX_PART_SEARCHES bigger parts were searched: not searched
+
+
+class PartSearch(BaseModel):
+    """One story part off the topic, what it was searched for, and what became of it."""
+
+    model_config = ConfigDict(extra="forbid")
+    part_id: str = Field(min_length=1, max_length=24)
+    query: str | None = Field(default=None, max_length=200, exclude_if=lambda value: value is None)
+    outcome: PartSearchOutcome
+    facts: int = Field(default=0, ge=0, le=MAX_PART_FACTS, exclude_if=lambda value: not value)
+
+
 class PreparedResearch(BaseModel):
     """Research done before approval and pinned to it (KRI-881).
 
@@ -199,3 +247,10 @@ class PreparedResearch(BaseModel):
     # CA-5: the creator kept none of the facts. Still pinned (``ready``, no texts), so the render
     # shows no sourced text and never researches again. Omitted when false.
     waived: bool = Field(default=False, exclude_if=lambda value: not value)
+    # Why a ``failed`` result failed. Omitted when unset, so every earlier result keeps its digest.
+    failure: ResearchFailure | None = Field(default=None, exclude_if=lambda value: value is None)
+    # KRI-1859: each story part off the topic, its own search and what became of it. Omitted
+    # when empty (switch off, or no such part), so every earlier result keeps its digest.
+    part_searches: list[PartSearch] = Field(
+        default_factory=list, max_length=12, exclude_if=lambda value: not value
+    )
