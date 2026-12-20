@@ -55,7 +55,17 @@ _CREATOR_FIRST = "kri1865_creator_first"
 
 #: App functions that still lock or write the creator after a post row, each with its reason.
 #: Delete an entry once its path is fixed.
-KNOWN_LATE_CREATOR: dict[str, str] = {}
+KNOWN_LATE_CREATOR: dict[str, str] = {
+    "services/creator_comparison_persistence.py::verify_saved_candidate": (
+        "Scratch-database CLI (require_scratch_database) deleting the throwaway account it made; "
+        "never runs where another request can hold her rows."
+    ),
+    "services/finished_style_learning.py::stage_prepared_style_edit": (
+        "Only a test calls it outside a route (test_finished_style_learning). Its production "
+        "callers lock the creator first: editor Save and creator craft (lock_creator), the chat "
+        "copilot edit (message_thread)."
+    ),
+}
 
 _found: list[tuple[str, str, str]] = []
 
@@ -75,11 +85,16 @@ def _frames():
 
 
 def _app_frame() -> str | None:
-    for frame in _frames():
-        path = frame.f_code.co_filename
-        if path.startswith(APP_ROOT) and not path.startswith(_SKIPPED):
-            return f"{path[len(APP_ROOT) :]}::{frame.f_code.co_name}"
-    return None
+    """The entry point (outermost app frame), and where the statement ran (innermost)."""
+    names = [
+        f"{frame.f_code.co_filename[len(APP_ROOT) :]}::{frame.f_code.co_name}"
+        for frame in _frames()
+        if frame.f_code.co_filename.startswith(APP_ROOT)
+        and not frame.f_code.co_filename.startswith(_SKIPPED)
+    ]
+    if not names:
+        return None
+    return names[-1] if len(names) == 1 else f"{names[-1]} (via {names[0]})"
 
 
 def _before_execute(conn, _cursor, statement, *_rest) -> None:
@@ -112,11 +127,15 @@ def pytest_configure(config) -> None:  # noqa: ARG001
     event.listen(Pool, "checkin", _forget_record)
 
 
+def _entry(blamed: str) -> str:
+    return blamed.split(" (via ", 1)[0]
+
+
 @pytest.fixture(autouse=True)
-def _creator_locked_first():
+def _creator_locked_first(request):
     _found.clear()
     yield
-    late = sorted({f for f in _found if f[0] not in KNOWN_LATE_CREATOR})
+    late = sorted({f for f in _found if _entry(f[0]) not in KNOWN_LATE_CREATOR})
     _found.clear()
     if not late:
         return
@@ -125,7 +144,8 @@ def _creator_locked_first():
         for blamed, post, sql in late
     ]
     if os.environ.get("LOCK_ORDER_RECORDER") == "report":
-        print("\nLOCK_ORDER_RECORDER " + "\nLOCK_ORDER_RECORDER ".join(lines))
+        prefix = f"\nLOCK_ORDER_RECORDER {request.node.nodeid} :: "
+        print(prefix + prefix.join(lines))
         return
     pytest.fail(
         "creator locked after a post row in one transaction (deadlock risk; app.db_locks puts "

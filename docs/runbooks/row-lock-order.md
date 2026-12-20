@@ -134,6 +134,25 @@ Two tests:
 `KNOWN_INVERSIONS` is a closed debt list of pre-existing sites, each with a
 rationale. Adding to it should be a deliberate, reviewed decision.
 
+The static guard also counts the creator locks (KRI-1865): `lock_creator(_sync)`,
+`db.get(type(user), ...)`, `CreatorDirectionService._user(lock=True)` and the
+services that lock her row (taste `lock_owner`, the learning services). It does
+not follow calls across modules or see implicit writes, so a second guard runs
+at test time.
+
+## The runtime recorder (KRI-1865)
+
+`tests/_lock_order_recorder.py`, loaded from `tests/conftest.py`, watches every
+statement a Postgres-backed test runs. App code that locks or writes `users`
+after a post-level row (`plan_items`, `content_plans`, `jobs`,
+`creation_threads`, `generated_media_operations`, `personas`) in the same
+transaction, without having locked her row first, fails the test and names the
+app entry point. It sees what the static guard cannot: an implicit
+`UPDATE users` at commit, locks taken in other modules, async routes.
+`KNOWN_LATE_CREATOR` is its debt list, each entry with a reason.
+`LOCK_ORDER_RECORDER=report` prints findings instead of failing. A survey of
+~3,000 Postgres tests found two entries, both outside production request paths.
+
 ## Remaining known inversions
 
 Each needs its own restructuring; none is on the media-attach path.
