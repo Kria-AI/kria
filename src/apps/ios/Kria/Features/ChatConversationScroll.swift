@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 
 /// The identity of the newest rows' block in the transcript.
@@ -5,6 +6,9 @@ private let newestRowsID = "chat-newest-rows"
 
 /// Less room than this (pt, between the insets) cannot show one row of the transcript.
 private let squeezedViewport: CGFloat = 120
+
+/// KRI-1846: one line per blank stretch of the transcript, in every build. Numbers and names only.
+private let chatLayoutLog = Logger(subsystem: Perf.subsystem, category: "chat-layout")
 
 /// Incoming replies follow the bottom only while the creator is reading there.
 /// Text reveal changes opacity, not geometry, and never drives this scroll view.
@@ -29,12 +33,12 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     let scrollRequest: Int
     var questionJump: ChatQuestionJump? = nil
     var dismissKeyboard: () -> Void = {}
-    /// KRI-1842: pin the end after a resize on the next main-actor turn, once the layout that resized it is over, not
-    /// inside it. The editor's chat sheet, raised to full height by the app, lays the transcript out at two heights in
-    /// turn while the keyboard comes up (274 and 366 pt on the iPhone 15 simulator). Pinned again inside each of those
-    /// layouts, the scroll view and the lazy stack ended on different content heights (2,353 and 1,960 pt) and no row
-    /// was drawn above the keyboard. The main chat keeps pinning inside the layout, so its end follows the keyboard.
-    var pinsEndAfterResize = false
+    /// Names the layout log line; never changes how the transcript scrolls.
+    var surface = ChatScrollSurface.main
+    /// Hidden under the editor (the main chat stays alive behind it). Not watched for blank while covered.
+    var isCovered = false
+    /// The timeline rows: an empty chat is never blank. Also in the layout log.
+    var rowCount = 0
     let drawsLatest: Bool
     /// Drawn above the history, as the lazy stack's first row (the video type row).
     @ViewBuilder let leading: () -> Leading
@@ -42,7 +46,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     @ViewBuilder let latest: () -> Latest
 
     init(isLoaded: Bool, updateToken: String, scrollRequest: Int, questionJump: ChatQuestionJump? = nil,
-         dismissKeyboard: @escaping () -> Void = {}, pinsEndAfterResize: Bool = false,
+         dismissKeyboard: @escaping () -> Void = {}, surface: ChatScrollSurface = .main, isCovered: Bool = false, rowCount: Int = 0,
          @ViewBuilder leading: @escaping () -> Leading, @ViewBuilder content: @escaping () -> Content,
          @ViewBuilder latest: @escaping () -> Latest) {
         self.isLoaded = isLoaded
@@ -50,7 +54,9 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         self.scrollRequest = scrollRequest
         self.questionJump = questionJump
         self.dismissKeyboard = dismissKeyboard
-        self.pinsEndAfterResize = pinsEndAfterResize
+        self.surface = surface
+        self.isCovered = isCovered
+        self.rowCount = rowCount
         self.drawsLatest = true
         self.leading = leading
         self.content = content
@@ -67,8 +73,10 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
     /// How many more content-height changes may scroll to the end before the transcript itself changes again.
     @State private var heightFollows = HeightFollowBudget()
-    /// Bumped by each resize that `pinsEndAfterResize` defers; the latest one pins the end.
+    /// Bumped by each resize; the latest one pins the end on the next main-actor turn.
     @State private var resizesToPin = 0
+    /// KRI-1846: whether the transcript shows no row, and the timer that reports it.
+    @State private var blankWatch = ChatBlankViewportWatch()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -89,8 +97,10 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .opacity(isLoaded ? 1 : 0)
         .task(id: isLoaded) {
+            watchBlank { $0.isLoaded = isLoaded }
             guard isLoaded else { return }
             heightFollows.refill()
+            blankWatch.trigger = .load
             scrollToEnd()
         }
         .scrollDismissesKeyboard(.interactively)
@@ -111,7 +121,9 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             }
         }
         .onScrollPhaseChange { _, phase in
-            userIsScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+            let scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+            userIsScrolling = scrolling
+            watchBlank { $0.userIsScrolling = scrolling }
             if phase == .idle {
                 followsLatest = nearBottom
                 heightFollows.refill()
@@ -128,10 +140,16 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             // KRI-1842: laid out (insets known) with less room than a row, the lazy stack cannot settle: it guesses the
             // rows it cannot see from the one it can, and the pinned end moves with every guess. Counted for UI tests.
             if new.viewport < squeezedViewport, new.inset > 0 { Perf.event("chat.squeezedLayout") }
+            watchBlank { $0.contentHeight = new.height }
             guard followsLatest, !userIsScrolling else { return }
             let viewportChanged = old.inset != new.inset || old.viewport != new.viewport
             guard viewportChanged || (old.height != new.height && heightFollows.take()) else { return }
-            if viewportChanged && pinsEndAfterResize {
+            blankWatch.trigger = viewportChanged ? .resize : .growth
+            // KRI-1842, KRI-1846: a resize (keyboard, answering capsule, waiting bar, sheet height) pins the end on the
+            // next main-actor turn, once the layout that resized the transcript is over, never inside it. Pinned inside
+            // each of two layouts in a row, the scroll view and the lazy stack ended on different content heights
+            // (2,353 and 1,960 pt in the editor sheet) and no row was drawn: the white chat.
+            if viewportChanged {
                 resizesToPin &+= 1
                 return
             }
@@ -147,6 +165,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             // A lazy stack can replace a pending row with a tall reply before its estimated
             // height changes. Re-anchor once per update, including a simultaneous local send.
             heightFollows.refill()
+            blankWatch.trigger = old.request != new.request ? .request : .update
             if old.request != new.request {
                 followsLatest = true
                 scrollToEnd()
@@ -157,6 +176,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         .onChange(of: questionJump) { _, jump in
             guard let jump else { return }
             followsLatest = false
+            blankWatch.trigger = .questionJump
             // The scroll position knows only the lazy stack's own rows, and places one it has not drawn by its guess
             // of the rows above. Bring the question's row in (through the newest rows' block when it is one of them),
             // then, once it is drawn, put it at the top.
@@ -169,6 +189,34 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) { proxy.scrollTo(jump.messageID, anchor: .top) }
             }
         }
+        .onScrollGeometryChange(for: ChatBlankViewportWatch.Layout.self) { geometry in
+            .init(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height, bottomInset: geometry.contentInsets.bottom)
+        } action: { old, layout in
+            blankWatch.layout = layout
+            #if DEBUG
+            // KRI-1846: what the transcript measures as its room, for UI tests (only when it changes, not per scrolled frame).
+            if old.viewport != layout.viewport || old.bottomInset != layout.bottomInset {
+                PerfCounters.shared.set("chat.\(surface.rawValue).viewport", Int(layout.viewport.rounded()))
+                PerfCounters.shared.set("chat.\(surface.rawValue).bottomInset", Int(layout.bottomInset.rounded()))
+            }
+            #endif
+        }
+        // KRI-1846: a row counts as on screen with any part of it drawn there (the newest rows' block can be several
+        // screens tall). Only the transcripts with the newest rows' block are watched: their rows are named by strings.
+        .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.001) { visible in
+            #if DEBUG
+            PerfCounters.shared.set("chat.visibleRows", visible.count)
+            #endif
+            watchBlank { $0.visibleRows = visible.count }
+        }
+        .onChange(of: rowCount, initial: true) { _, count in
+            watchBlank { $0.rowCount = count }
+        }
+        .onChange(of: isCovered, initial: true) { old, new in
+            if old, !new { blankWatch.trigger = .editorReturn }
+            watchBlank { $0.isCovered = new }
+        }
+        .onDisappear { blankWatch.stop() }
         .kriaScrollEdgeFade(length: ScrollEdgeFadeMetrics.ChatPaperScrim.height, aboveBottomInset: true, paperBottomScrim: true)
         .overlay(alignment: .bottom) {
             ZStack {
@@ -234,6 +282,22 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     private struct ConversationUpdate: Equatable {
         let token: String
         let request: Int
+    }
+
+    /// Watching never changes SwiftUI state: a redraw started by the watch, at the moment the transcript shows no row,
+    /// would run another layout of the very transcript it watches.
+    private func watchBlank(_ change: (inout ChatBlankViewportWatch.State) -> Void) {
+        guard drawsLatest, let arm = blankWatch.update(change) else { return }
+        blankWatch.startTimer(arm: arm) { reportBlankViewport() }
+    }
+
+    /// The chat shows no row: count it for UI tests and the bench, and leave one line a phone's diagnostics carry.
+    private func reportBlankViewport() {
+        Perf.event("chat.blankViewport")
+        let fields = blankWatch.fields(surface: surface, followsLatest: followsLatest, budgetLeft: heightFollows.left)
+        let line = fields.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+        chatLayoutLog.error("chat.blankViewport \(line, privacy: .public)")
+        NativePreviewDiagnostics.record("chat-blank-viewport", fields: fields)
     }
 
     /// Streaming auto-follow stays instant (it must not fight the reader); only the
@@ -304,4 +368,111 @@ final class HeightFollowBudget {
     }
 
     func refill() { remaining = Self.limit }
+
+    var left: Int { remaining }
+}
+
+/// Which chat a transcript is, for the layout log only: it never changes how the transcript scrolls.
+enum ChatScrollSurface: String {
+    case main
+    case editorSheet = "editor-sheet"
+}
+
+/// What last asked the transcript to move to its end, for the layout log.
+enum ChatLayoutTrigger: String {
+    case none
+    case load
+    /// The viewport changed: keyboard, answering capsule, waiting bar, device-render panel, sheet height.
+    case resize
+    /// The content grew while the reader follows the end (`HeightFollowBudget`).
+    case growth
+    /// The conversation changed (a reply, a card, a stage).
+    case update
+    /// The app asked for the end (a send).
+    case request
+    case questionJump = "question-jump"
+    /// The chat showed again after the editor covered it.
+    case editorReturn = "editor-return"
+}
+
+/// KRI-1846: decides when the transcript is blank: loaded, with content, no row on screen for 300 ms, while the reader
+/// is not swiping it and nothing covers it. Each blank stretch (until a row is on screen again) is reported once.
+///
+/// A class outside SwiftUI's state, like `HeightFollowBudget`: it is fed from scroll callbacks that fire every frame of
+/// a swipe, and redrawing the transcript for each would cost what the KRI-1239 loop cost. The view owns the clock: an
+/// update that makes the chat look blank returns an arm, and the view asks again with that arm 300 ms later.
+final class ChatBlankViewportWatch {
+    static let threshold: Duration = .milliseconds(300)
+
+    struct State: Equatable {
+        var isLoaded = false
+        /// The timeline's rows: the content height alone counts the transcript's padding in an empty chat.
+        var rowCount = 0
+        var contentHeight: CGFloat = 0
+        var visibleRows = 0
+        var userIsScrolling = false
+        var isCovered = false
+    }
+
+    struct Layout: Equatable {
+        var offset: CGFloat = 0
+        var viewport: CGFloat = 0
+        var bottomInset: CGFloat = 0
+    }
+
+    private(set) var state = State()
+    /// Bumped each time the transcript starts to look blank; a timer only reports for the arm it was started with.
+    private(set) var arm = 0
+    /// The running timer, held here rather than in SwiftUI state so starting it redraws nothing.
+    private var timer: Task<Void, Never>?
+    private var reportedThisStretch = false
+    var layout = Layout()
+    var trigger = ChatLayoutTrigger.none
+
+    var looksBlank: Bool {
+        state.isLoaded && state.rowCount > 0 && state.contentHeight > 0 && state.visibleRows == 0 && !state.userIsScrolling && !state.isCovered
+    }
+
+    /// Applies a change. Returns the new arm when this change made the transcript start to look blank, nil otherwise.
+    func update(_ change: (inout State) -> Void) -> Int? {
+        let wasBlank = looksBlank
+        change(&state)
+        // A row on screen ends the stretch; a swipe or the editor covering it does not.
+        if state.visibleRows > 0 { reportedThisStretch = false }
+        guard looksBlank, !wasBlank else { return nil }
+        arm &+= 1
+        return arm
+    }
+
+    /// Starts the timer for `arm` (replacing any earlier one); `report` runs if the stretch lasts the threshold.
+    @MainActor func startTimer(arm: Int, report: @escaping @MainActor () -> Void) {
+        timer?.cancel()
+        timer = Task { @MainActor [weak self] in
+            let start = ContinuousClock.now
+            try? await Task.sleep(for: Self.threshold)
+            guard let self, !Task.isCancelled, self.shouldReport(arm: arm, elapsed: ContinuousClock.now - start) else { return }
+            report()
+        }
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
+    }
+
+    /// The timer started with `arm` ran for `elapsed`. True once per blank stretch, when it is still blank.
+    func shouldReport(arm: Int, elapsed: Duration) -> Bool {
+        guard arm == self.arm, looksBlank, elapsed >= Self.threshold, !reportedThisStretch else { return false }
+        reportedThisStretch = true
+        return true
+    }
+
+    /// The log line's fields: numbers and names, never chat text.
+    func fields(surface: ChatScrollSurface, followsLatest: Bool, budgetLeft: Int) -> [String: String] {
+        func points(_ value: CGFloat) -> String { String(Int(value.rounded())) }
+        return ["surface": surface.rawValue, "trigger": trigger.rawValue, "height": points(state.contentHeight),
+                "offset": points(layout.offset), "viewport": points(layout.viewport), "inset": points(layout.bottomInset),
+                "follows": followsLatest ? "1" : "0", "budget": String(budgetLeft), "rows": String(state.rowCount),
+                "visible": String(state.visibleRows)]
+    }
 }
