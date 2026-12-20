@@ -5,10 +5,10 @@
 evidence was the Fly digest comparison of 2026-10-08, so switches turned on since then still
 read `false` with `source: default`, and those tests ran with them off.
 
-This branch also includes PR #2803 (`KRIA_APPROVAL_READINESS_ENABLED`), merged in rather than
-stacked, so the snapshot here differs from `main` in 110 settings: the 109 below and #2803's
-one. The merge took #2803's entry and source through `prod_flag_snapshot.py set`. Once #2803
-merges, `main` is merged in here (no rebase).
+PR #2803 (`KRIA_APPROVAL_READINESS_ENABLED`) was merged into this branch while both were open,
+then landed on `main` (2026-12-20), and `main` was merged in here. The snapshot now differs from
+`main` in exactly the 109 settings below. Each snapshot merge conflict was resolved with the
+script (`set` for readiness, `refresh` for settings `main` added), never by hand.
 
 ## Failure modes of `refresh --fly-digests` (written before the code)
 
