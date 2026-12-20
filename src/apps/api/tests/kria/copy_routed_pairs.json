@@ -4655,6 +4655,46 @@
    "app/agents/editor_ops_v2/caption_lines.py",
    "The captions would cover your face if they moved that way",
    "Altyazılar o yöne giderse yüzünü kapatır"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "that would move the captions lower, and you asked for them higher",
+   "bu altyazıları aşağı taşırdı, sen yukarı istedin"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "that would move the captions higher, and you asked for them lower",
+   "bu altyazıları yukarı taşırdı, sen aşağı istedin"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "the captions are already as high as they go",
+   "altyazılar zaten olabildiğince yukarıda"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "the captions are already as low as they go",
+   "altyazılar zaten olabildiğince aşağıda"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions up a little",
+   "Altyazılar biraz yukarı taşındı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions down a little",
+   "Altyazılar biraz aşağı taşındı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions higher",
+   "Altyazılar daha yukarı taşındı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions lower",
+   "Altyazılar daha aşağı taşındı"
   ]
  ],
  "retired": [

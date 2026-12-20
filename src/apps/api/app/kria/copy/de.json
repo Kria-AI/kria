@@ -2437,6 +2437,14 @@
     "I didn't make a new draft. The last one is no longer waiting for your approval.": "Ich habe keinen neuen Entwurf erstellt. Der letzte wartet nicht mehr auf deine Freigabe.",
     "I stopped the captions just under your face so they don't cover it.": "Ich habe die Untertitel nur bis knapp unter dein Gesicht verschoben, damit sie es nicht verdecken.",
     "I stopped the captions just above your face so they don't cover it.": "Ich habe die Untertitel nur bis knapp über dein Gesicht verschoben, damit sie es nicht verdecken.",
-    "The captions would cover your face if they moved that way": "Die Untertitel würden dein Gesicht verdecken, wenn sie in diese Richtung gingen"
+    "The captions would cover your face if they moved that way": "Die Untertitel würden dein Gesicht verdecken, wenn sie in diese Richtung gingen",
+    "Moved the captions up a little": "Untertitel ein wenig nach oben verschoben",
+    "Moved the captions down a little": "Untertitel ein wenig nach unten verschoben",
+    "Moved the captions higher": "Untertitel weiter nach oben verschoben",
+    "Moved the captions lower": "Untertitel weiter nach unten verschoben",
+    "that would move the captions lower, and you asked for them higher": "damit wären die Untertitel weiter unten, du wolltest sie aber weiter oben",
+    "that would move the captions higher, and you asked for them lower": "damit wären die Untertitel weiter oben, du wolltest sie aber weiter unten",
+    "the captions are already as high as they go": "die Untertitel sind schon ganz oben",
+    "the captions are already as low as they go": "die Untertitel sind schon ganz unten"
   }
 }
