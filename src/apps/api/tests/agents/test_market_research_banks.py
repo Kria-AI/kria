@@ -216,8 +216,10 @@ def test_success_factor_bank_version_couples_to_intro_prompt_version():
     # together. Bump 2026-11-15-research-22: added routine-reset-motivation-corpus-17.
     # Bump 2026-11-29-research-23: added serial-tutorial-promise-corpus-18 and
     #                  classic-destination-phrase-corpus-19.
-    assert success_factors_version() == "2026-11-29-research-23"
-    assert IntroTextWriterAgent.spec.prompt_version == "2026-11-29-research-23"
+    # Bump 2026-12-20-research-24: added airport-aesthetic-corpus-20 and
+    #                  minimal-caption-seasonal-emoji-corpus-21.
+    assert success_factors_version() == "2026-12-20-research-24"
+    assert IntroTextWriterAgent.spec.prompt_version == "2026-12-20-research-24"
 
 
 def test_overlay_bank_version_couples_to_agent_versions():
@@ -257,8 +259,11 @@ def test_overlay_bank_version_couples_to_agent_versions():
     #                  (warm "hope it helps" product review hook form).
     # Bump 2026-11-15-research-22: added routine-motivation-reveal-popin-01.
     # Bump 2026-11-29-research-23: added luxury-dupe-reveal-popin-01 (new dupe reveal hook form).
+    # Note: intro_writer bumped independently to 2026-12-20-research-24 for a
+    #       success_factors-only change (airport-aesthetic-corpus-20,
+    #       minimal-caption-seasonal-emoji-corpus-21); overlay bank + matcher unchanged.
     assert library_version() == "2026-11-29-research-23"
-    assert IntroTextWriterAgent.spec.prompt_version == "2026-11-29-research-23"
+    assert IntroTextWriterAgent.spec.prompt_version == "2026-12-20-research-24"
     assert OverlayFormatMatcherAgent.spec.prompt_version == "2026-11-29-research-23"
 
 
