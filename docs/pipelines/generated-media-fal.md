@@ -73,7 +73,7 @@ returned a result, the row and the admin view say that the charge is an estimate
 
 **Erasure.** A database trigger (migration 0145) copies the fal request id of every deleted video
 operation to `fal_request_deletions`, whether a post, a persona or the account was deleted. A second
-trigger (migration 0147, KRI-1866) queues the take's storage folder in `job_storage_deletions` for
+trigger (migration 0148, KRI-1866) queues the take's storage folder in `job_storage_deletions` for
 video, scene, image and image-edit takes, with a first try 15 minutes later, longer than a storing
 task may run. `tasks.sweep_job_storage_deletions` (every 5 minutes) deletes it under the same
 reference guard as a deleted chat, so a file a kept finished video lists in its clip paths, a file
@@ -95,6 +95,24 @@ fal's copy only, so the notice must say the partner receives the prompt and any 
 Effect, model and prompt choice from the creator's footage is
 `app/services/effect_routing.py` (KRI-1820, `docs/pipelines/effect-routing.md`). Suggestions
 never quote or submit. Live exposure stays behind `GENERATED_CUTAWAYS_ENABLED`.
+
+## Music jobs (KRI-1825)
+
+Service: `app/services/fal_music_jobs.py`. Mix: `app/pipeline/instrumental_audio.py`. Creator
+routes: `app/routes/instrumentals.py`. Dark until `GENERATED_INSTRUMENTALS_ENABLED`.
+
+Generation starts only after picture timing is known. The London Away request is
+`elevenlabs/music/v2.5` with `music_length_ms`, `force_instrumental: true` and
+`output_format: mp3_44100_192`. fal's list price is $0.60 per output minute, rounded up
+(`fal-list-2026-12-20.v1`). A request with no known price is refused and is never shown as free.
+The owned MP3 is measured for duration, tempo and beat times before cues are aligned. The mix
+keeps the original voice and crowd, applies volume, mute, trim, slip, fades and speech ducking,
+and never returns instrument stems. Locked cuts stay where they were. Mute, trim, replace and
+undo reuse the retained file and recipe and do not call the model. A composition change needs a
+new approval. A failed take leaves the original audio in the mix.
+
+**Budgets.** `AI_FAL_MUSIC_BUDGET_USD` (100) sits inside `AI_FAL_MONTHLY_BUDGET_USD`. Migration
+0147 lets a `music` take use the same fal columns and erasure trigger as a video take.
 
 ### Verify
 

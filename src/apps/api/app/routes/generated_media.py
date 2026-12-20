@@ -58,7 +58,7 @@ def _operation(db, operation_id, *, owner_id, item_id):
     """Apps from before cutaways cannot read a take's capability or states, so these routes do not
     have one. `routes.cutaways` does."""
     operation = get_generated_operation(db, operation_id, owner_id=owner_id, item_id=item_id)
-    if operation.capability == "video":
+    if operation.capability in {"video", "music"}:
         raise ValueError("Generated asset not found")
     return operation
 
@@ -133,7 +133,7 @@ async def generated_media_by_event(
                 GeneratedMediaOperation.client_event_id == str(client_event_id),
             )
         )
-        if operation is None:
+        if operation is None or operation.capability in {"video", "music"}:
             raise ValueError("Generated asset not found")
         return operation_response(operation)
 

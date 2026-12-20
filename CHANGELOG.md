@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.28.0] - 2026-12-20
+
+### Changed
+- Generate a fal instrumental and mix it under original audio (KRI-1825) (#2841) <!-- release-pr: 2841 -->
+
+## [0.92.27.0] - 2026-12-20
+
+### Changed
+- Extract reference frames and flag stale effect joins (KRI-1821) (#2840) <!-- release-pr: 2840 -->
+
+## [0.92.26.0] - 2026-12-20
+
+### Changed
+- ci: run shared export-verification tests once in journey-offline (#2843) <!-- release-pr: 2843 -->
+
 ## [0.92.25.0] - 2026-12-20
 
 ### Changed

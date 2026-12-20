@@ -1,6 +1,6 @@
 """A generated take's row is deleted only with its post, persona or account (KRI-1866).
 
-Deleting a `generated_media_operations` row queues its take folder for deletion (migration 0147).
+Deleting a `generated_media_operations` row queues its take folder for deletion (migration 0148).
 The reference guard reads finished videos and library sources, not the post's Visuals, so a row
 deleted while its Visual lives would take the Visual's file with it. Product code therefore
 never deletes these rows itself: they go by cascade, together with the Visual. This scan fails
