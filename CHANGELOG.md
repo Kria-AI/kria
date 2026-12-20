@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.41.0] - 2026-12-20
+
+### Changed
+- Light worker restarts itself when its embedded Beat dies or goes silent (KRI-1650) (#2810) <!-- release-pr: 2810 -->
+
+## [0.92.40.0] - 2026-12-20
+
+### Changed
+- chore(research): weekly TikTok artifact refresh 2026-12-06 (#2721) <!-- release-pr: 2721 -->
+
+## [0.92.39.0] - 2026-12-20
+
+### Changed
+- fix(ios): render a slide's exact tilt preview once the drag rests, not once per step (KRI-1885) (#2837) <!-- release-pr: 2837 -->
+
+## [0.92.38.0] - 2026-12-20
+
+### Changed
+- Add a pstack verification skill for the Kria web app and iOS simulator (#2761) <!-- release-pr: 2761 -->
+
+## [0.92.37.0] - 2026-12-20
+
+### Fixed
+- fix(kria): never announce the previous video as ready before a remake is queued (KRI-1863) (#2823) <!-- release-pr: 2823 -->
+
 ## [0.92.36.0] - 2026-12-20
 
 ### Changed
