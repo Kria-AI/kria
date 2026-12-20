@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.30.0] - 2026-12-20
+
+### Changed
+- Evaluate fal transitions against native edits and reject broken takes (KRI-1833) (#2846) <!-- release-pr: 2846 -->
+
 ## [0.92.29.0] - 2026-12-20
 
 ### Changed
