@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.11.0] - 2026-12-20
+
+### Changed
+- fix(editor): a two-line title's lines follow the title through clip edits (KRI-1848 PR B) (#2827) <!-- release-pr: 2827 -->
+
 ## [0.92.10.0] - 2026-12-20
 
 ### Changed
