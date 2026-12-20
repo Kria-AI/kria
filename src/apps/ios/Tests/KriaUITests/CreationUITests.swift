@@ -921,11 +921,11 @@ final class CreationUITests: XCTestCase {
             }
         }
         XCTAssertTrue(reveal(failure, timeout: 60), app.debugDescription)
-        XCTAssertEqual(ready.label, "3 clips ready")
+        XCTAssertEqual(ready.label, "3 clips · 3 videos")
         capture("Three ready and five failed")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "couldn’t be read")).firstMatch.exists)
 
-        let receipts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-media-"))
+        let receipts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@ AND identifier != %@", "chat-media-", "media-strip", "media-strip-add"))
         func collect(_ wanted: Int) -> Set<String> {
             var ids = Set<String>()
             for _ in 0..<12 {
@@ -939,7 +939,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertEqual(first.count, 3)
         XCTAssertTrue(reveal(failure, timeout: 15))
         app.buttons["Retry"].tap()
-        XCTAssertTrue(eventually(timeout: 90) { ready.exists && ready.label == "8 clips ready" }, app.debugDescription)
+        XCTAssertTrue(eventually(timeout: 90) { ready.exists && ready.label == "8 clips · 8 videos" }, app.debugDescription)
         XCTAssertFalse(failure.exists)
         _ = reveal(ready, timeout: 15)
         let all = collect(8)
@@ -1013,7 +1013,7 @@ final class CreationUITests: XCTestCase {
         // All fifteen landed, not just some: a failed upload never blocks Send, so fewer receipts would quietly
         // shrink this below the case that blanked. The rows are lazy, so read them while scrolling up to the
         // footage card, which states the server's count.
-        let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat-media-'"))
+        let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat-media-' AND identifier != 'media-strip' AND identifier != 'media-strip-add'"))
         let readyCount = app.descendants(matching: .any)["footage-ready-count"]
         var receipts = Set<String>()
         func collectReceipts() { receipts.formUnion(clips.allElementsBoundByIndex.map(\.identifier)) }
@@ -1024,7 +1024,7 @@ final class CreationUITests: XCTestCase {
             collectReceipts()
         }
         XCTAssertTrue(readyCount.exists, "the footage card is reachable above the clips\n\(app.debugDescription)")
-        XCTAssertEqual(readyCount.label, "\(picks) clips ready")
+        XCTAssertEqual(readyCount.label, "\(picks) clips · \(picks) videos")
         XCTAssertEqual(receipts.count, picks, "one receipt per uploaded file: \(receipts.sorted())")
         // Back to the end, where the reader was: the newest clips sit above the composer again.
         let latest = app.buttons["chat-jump-to-latest"]

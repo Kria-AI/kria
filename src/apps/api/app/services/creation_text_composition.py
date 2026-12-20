@@ -2429,7 +2429,9 @@ def _compose_creation_text(
         )
 
         asked_research = output.research_request
-        research_snapshot = with_story_parts(model_snapshot, story_parts, asked_research.topic)
+        research_snapshot = with_story_parts(
+            model_snapshot, story_parts, asked_research.topic, creator_request
+        )
         text_design = stamped_text_design(
             snapshot.text_design,
             f"{asked_research.request_quote}\n{creator_request}",

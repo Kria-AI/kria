@@ -3696,12 +3696,14 @@ class Settings(BaseSettings):
     # byte-identical. Needs the order switch (no parts without it). Apply: fly secret + restart
     # api and worker.
     story_parts_text_enabled: bool = True
-    # The story parts the research topic is not about get sourced text of their own (KRI-1857):
-    # at most two more searches, run beside the topic's, for her words about a part (the story
-    # question) else the place and month the phone recorded, and written only over that part.
-    # A part with neither, or whose search finds nothing, stays bare. false = those parts stay
-    # bare, byte-identical. Default false until a live run measures the writer with the parts'
-    # facts. Needs STORY_PARTS_TEXT_ENABLED. Apply: fly secret + restart api and worker.
+    # The story parts the research topic is not about get sourced text of their own (KRI-1857,
+    # KRI-1859), also under her own order (the footage's parts): at most two more searches, only
+    # for parts a line can go over, for what the part shows in its city and month (her words
+    # when typed in this request), bounded by the turn (10 s past the topic's search at most),
+    # and written only over that part. A part with no city or setting, or whose search fails,
+    # stays bare. false = no footage parts, those parts stay bare, byte-identical. Default false
+    # until a live run measures the writer with the parts' facts. Needs STORY_PARTS_TEXT_ENABLED.
+    # Apply: fly secret + restart api and worker.
     story_part_research_enabled: bool = False
     # KRI-1358 (de1): approval readiness reads the same "the phone Voiceover compiler renders
     # this" fact the draft turn reads, so one clip's own sound under the voice is judged on the
