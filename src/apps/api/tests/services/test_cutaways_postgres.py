@@ -18,6 +18,7 @@ from app.kria.reply_language import reply_language_for
 from app.models import CreatorAgentTurn, Job, PlanItem, PlanItemAsset, User
 from app.routes.cutaways import _message
 from app.services import cutaways
+from app.services.client_protocol import GENERATED_CUTAWAYS_PROTOCOL
 from tests.fixtures.fake_fal import fake_clip
 from tests.kria import cutaway_chain
 from tests.kria import scene_set_chain as chain
@@ -452,8 +453,29 @@ def _app_is_told(world):
 
 def test_c22_the_app_is_told_when_it_may_make_clips(world):
     assert _app_is_told(world)
-    world.protocol = settings.kria_minimum_client_protocol - 1
+
+
+@pytest.mark.parametrize("older", ["protocol", "feature"])
+def test_c55_an_app_without_the_clip_screens_is_offered_nothing(world, older):
+    card = world.make()
+    cutaway_id, take_id = card["cutaway_id"], card["takes"][0]["take_id"]
+    digest = world.ok("/quote", {"cutaway_id": cutaway_id})["digest"]
+    if older == "protocol":
+        world.protocol = GENERATED_CUTAWAYS_PROTOCOL - 1
+    else:
+        world.features = "sceneSets,storyContext"  # another branch's build with the same number
     assert not _app_is_told(world)
+    for path, body, method in (
+        ("", None, "GET"),
+        ("/quote", {"quote": QUOTE}, "POST"),
+        ("", {"quote": QUOTE, "digest": digest}, "POST"),
+        (f"/{cutaway_id}/takes", {"digest": digest}, "POST"),
+        (f"/{cutaway_id}/poll", None, "POST"),
+        (f"/{cutaway_id}/takes/{take_id}/choose", None, "POST"),
+        (f"/{cutaway_id}/changes/{card['undo_change_id']}/undo", None, "POST"),
+    ):
+        assert world.call(path, body, method).status_code == 426, path
+    assert (len(world.fake.submits), world.drafts()) == (1, 1)
 
 
 def test_c22_a_saved_clip_plays_with_cutaways_off(world, monkeypatch):
@@ -880,6 +902,15 @@ def _second_card(world, card_id):
     world.put_back(payload)
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_c57_her_visuals_say_which_video_is_a_clip(world, monkeypatch, enabled):
+    world.make()
+    monkeypatch.setattr(settings, "generated_cutaways_enabled", enabled)
+    listed = world.http("GET", f"/plan-items/{world.edit.item_id}/assets").json()["assets"]
+    (clip,) = [row for row in listed if row["generated_scene"]]
+    assert clip.get("cutaway") is True
+
+
 def test_c37_the_visual_is_named_by_the_words_and_the_prompt_stays_here(world):
     card = world.make()
     (asset,) = world.visuals()
@@ -960,6 +991,24 @@ def test_c41_undo_brings_the_earlier_take_back_on_the_same_frames(world):
     back = world.undo(second)
     assert back["active_take_id"] == card["active_take_id"]
     assert {key: world.cards()[0][key] for key in trimmed} == pytest.approx(trimmed)
+
+
+@pytest.mark.parametrize("by_undo", [False, True])
+def test_c56_a_version_comes_back_on_the_frames_it_was_left_on(world, by_undo):
+    card = world.make()
+    start, end = _window(card)
+    trimmed = {"start_s": start + 0.3, "end_s": end, "clip_trim_start_s": 0.3}
+    _change_card(world, card["card_id"], **trimmed)
+    second = world.another(card["cutaway_id"])
+    assert world.cards()[0]["clip_trim_start_s"] == 0.0, "a new version starts at its beginning"
+    _change_card(world, card["card_id"], start_s=start + 0.5, clip_trim_start_s=0.2)
+    world.undo(second) if by_undo else world.choose(second, 0)
+    assert world.cards()[0]["clip_trim_start_s"] == pytest.approx(0.3)
+    world.choose(second, 1)
+    shown = world.cards()[0]
+    assert shown["clip_trim_start_s"] == pytest.approx(0.2)
+    longest = float(world.operations()[1].duration_s)
+    assert shown["clip_trim_start_s"] + shown["end_s"] - shown["start_s"] <= longest + 1e-6
 
 
 def test_c42_a_card_trimmed_short_is_made_longer_before_another_take(world):
