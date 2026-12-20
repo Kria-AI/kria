@@ -2,6 +2,116 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.21.0] - 2026-12-20
+
+### Changed
+- iOS chat: header format pill, footage strip, look carousel (#2798) <!-- release-pr: 2798 -->
+
+## [0.92.20.0] - 2026-12-20
+
+### Fixed
+- fix(kria): refused asks stay "Couldn't" under approval readiness (KRI-1843) (#2785) <!-- release-pr: 2785 -->
+
+## [0.92.19.0] - 2026-12-20
+
+### Changed
+- fix(locks): lock the creator before her media lock and her posts (KRI-1865 PR A) (#2819) <!-- release-pr: 2819 -->
+
+## [0.92.18.0] - 2026-12-20
+
+### Changed
+- fix(captions): one meaning for caption height on phone and server (KRI-1844 PR B) (#2826) <!-- release-pr: 2826 -->
+
+## [0.92.17.0] - 2026-12-20
+
+### Changed
+- test(prod-profile): record approval readiness as on in the prod flag snapshot (#2803) <!-- release-pr: 2803 -->
+
+## [0.92.16.0] - 2026-12-20
+
+### Changed
+- fix(billing): reconcile only Google-billed AI spend against Cloud Billing (KRI-1867) (#2825) <!-- release-pr: 2825 -->
+
+## [0.92.15.0] - 2026-12-20
+
+### Changed
+- iOS: record each chat's send state for the stuck-send export (KRI-1841, 1/2) (#2805) <!-- release-pr: 2805 -->
+
+## [0.92.14.0] - 2026-12-20
+
+### Fixed
+- fix(kria): never label a plan or a finished correction "Partly done" (KRI-1845) (#2830) <!-- release-pr: 2830 -->
+
+## [0.92.13.0] - 2026-12-20
+
+### Changed
+- fix(ios): a remake never shows the replaced job's phone render state (KRI-1849) (#2835) <!-- release-pr: 2835 -->
+
+## [0.92.12.0] - 2026-12-20
+
+### Fixed
+- fix(kria): "redo" works after later replies, and a "what do you mean?" names it (KRI-1864) (#2816) <!-- release-pr: 2816 -->
+
+## [0.92.11.0] - 2026-12-20
+
+### Changed
+- fix(editor): a two-line title's lines follow the title through clip edits (KRI-1848 PR B) (#2827) <!-- release-pr: 2827 -->
+
+## [0.92.10.0] - 2026-12-20
+
+### Changed
+- fix(intro): never pick a title split whose line wraps on screen (KRI-1848 PR D) (#2828) <!-- release-pr: 2828 -->
+
+## [0.92.9.0] - 2026-12-20
+
+### Fixed
+- fix(kria): a length the route declines is named once, and approvable (KRI-1878) (#2814) <!-- release-pr: 2814 -->
+
+## [0.92.8.0] - 2026-12-20
+
+### Changed
+- fix(kria): "Use this order" after a denied or timed-out create card brings it back (KRI-1862) (#2813) <!-- release-pr: 2813 -->
+
+## [0.92.7.0] - 2026-12-20
+
+### Changed
+- fix(ios): the empty chat header closes the keyboard again (KRI-1881) (#2821) <!-- release-pr: 2821 -->
+
+## [0.92.6.0] - 2026-12-20
+
+### Fixed
+- fix(ios): show a creator's Stop as 'You stopped this video', not a failure (KRI-1843) (#2783) <!-- release-pr: 2783 -->
+
+## [0.92.5.0] - 2026-12-20
+
+### Changed
+- Read-only thread tracker for phone verification runs (KRI-1802) (#2804) <!-- release-pr: 2804 -->
+
+## [0.92.4.0] - 2026-12-20
+
+### Changed
+- fix(scripts): creator report writes the private key only when asked (KRI-1800) (#2802) <!-- release-pr: 2802 -->
+
+## [0.92.3.0] - 2026-12-19
+
+### Fixed
+- fix(kria): researched text never strands the creator, and says why it failed (KRI-1876) (#2799) <!-- release-pr: 2799 -->
+
+## [0.92.2.0] - 2026-12-19
+
+### Fixed
+- fix(kria): do not ask which photos go on top when the photos are the cuts (KRI-1868) (#2796) <!-- release-pr: 2796 -->
+
+## [0.92.1.0] - 2026-12-19
+
+### Changed
+- fix(kria): undated photos play beside their filming neighbours, not spread (KRI-1871) (#2800) <!-- release-pr: 2800 -->
+
+## [0.92.0.0] - 2026-12-19
+
+### Added
+- feat(cutaways): place a generated clip over spoken words (KRI-1817) (#2795) <!-- release-pr: 2795 -->
+
 ## [0.91.246.0] - 2026-12-19
 
 ### Changed

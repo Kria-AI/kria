@@ -808,6 +808,12 @@ class Settings(BaseSettings):
     generated_scenes_enabled: bool = False
     generated_scenes_user_ids: list[str] = []
     generated_scenes_daily_limit: int = Field(default=20, ge=0, le=200)
+    # KRI-1817: a model-made clip over the creator's words (`services/cutaways.py`). Paid, so it
+    # also needs the fal budget, and her scene gate above. Per-account JSON list of ids, ["*"]
+    # admits every account. Off = the cutaway routes are 404; cards already in an edit still play
+    # and save. Apply: fly secret + restart api and worker.
+    generated_cutaways_enabled: bool = False
+    generated_cutaways_user_ids: list[str] = []
     # KRI-1714: generated pictures inside scenes, the paid part. Also needs every image gate above
     # (`generated_media_enabled("image")`) and the scene gate, and a creator who agreed to
     # pictures on the scene card. Each picture spends the `image` capability under the ledger
@@ -989,6 +995,12 @@ class Settings(BaseSettings):
         if not self.generated_scenes_enabled or user_id is None:
             return False
         allowed = {value.strip() for value in self.generated_scenes_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
+    def generated_cutaways_for(self, user_id: object) -> bool:
+        if not self.generated_cutaways_enabled or user_id is None:
+            return False
+        allowed = {value.strip() for value in self.generated_cutaways_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
     # Daily comparison of delayed Standard Usage Cost export with Nova's
@@ -1930,6 +1942,12 @@ class Settings(BaseSettings):
     # Existing stamped assessments remain mandatory when enrollment is disabled.
     kria_approval_readiness_enabled: bool = False
     kria_approval_readiness_user_ids: Annotated[list[str], NoDecode] = []
+    # KRI-1843 D: a readiness draft pins the asks the chat already refused on its brief binding
+    # (`BriefBinding.recorded_refusal_ids`), so the redo says "Couldn't ... as I said earlier".
+    # A release without that field rejects such a binding, and Fly rolls machines one by one:
+    # turn on only after every api + worker machine runs this release. false = no new pinned
+    # writes, byte-identical to before; readers always honor bindings already saved with them.
+    kria_pinned_refusals_write_enabled: bool = False
     # NoDecode: pydantic-settings would otherwise JSON-decode the env string
     # before the validator below runs, crashing boot on a bare id or CSV.
     kria_creative_brief_user_ids: Annotated[list[str], NoDecode] = []
@@ -3641,6 +3659,12 @@ class Settings(BaseSettings):
     # behaviour, prompts, ops and receipts byte-identical. Apply: fly secret + restart api and
     # worker.
     kria_clip_order_ledger_enabled: bool = False
+    # KRI-1862: "Use this order" on the clip-order card, after the create card was denied or timed
+    # out, brings that same card back (same turn, draft and render; a fresh 30-minute expiry) when
+    # nothing has moved since: no video, no card pending, no turn running or queued, the draft
+    # still the head. false = the order turn writes exactly what it wrote before (no approval
+    # read, no lock, no card). Apply: fly secret + restart api.
+    kria_order_confirm_reissues_approval_enabled: bool = True
     # KRI-1593 story sequencer (needs the ledger flag): on a first draft, where the creator did
     # not say where a clip goes, a small separate model ranks those clips into the order that
     # tells the story; the server keeps every clip the creator placed where it is, writes the

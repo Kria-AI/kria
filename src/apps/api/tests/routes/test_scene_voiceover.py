@@ -54,7 +54,9 @@ require_test_database()
 VOICE_S = chain.TAKE_S
 
 
-def _narrated_plan(world: Any, *, video_s: float = VOICE_S) -> dict[str, Any]:
+def _narrated_plan(
+    world: Any, *, video_s: float = VOICE_S, sentences: Any = chain.SENTENCES
+) -> dict[str, Any]:
     """A Voiceover edit as ``_run_phone_narrated_job`` leaves it, with the two cards the first
     render compiled into the recipe only (a full-screen photo late on, a corner photo in the
     hook). ``video_s`` below the voiceover is a timeline Save that cut the video, and the voice
@@ -77,7 +79,7 @@ def _narrated_plan(world: Any, *, video_s: float = VOICE_S) -> dict[str, Any]:
         voiceover_duration_s=video_s,
         caption_cues=[
             {k: c[k] for k in ("text", "start_s", "end_s")}
-            for c in chain.cues()
+            for c in chain.cues(sentences)
             if c["start_s"] < video_s
         ],
     )
@@ -118,12 +120,12 @@ def _narrated_plan(world: Any, *, video_s: float = VOICE_S) -> dict[str, Any]:
                     "render_status": "awaiting_device",
                     "render_generation_id": chain.GENERATION,
                     "duration_s": recipe.duration,
-                    "caption_cues": chain.cues(),
+                    "caption_cues": chain.cues(sentences),
                     "voiceover_caption_style": "sentence",
                     "caption_language": "en",
                     "narration_words": [
                         {"word": w["text"], "start_s": w["start_s"], "end_s": w["end_s"]}
-                        for w in chain.words()
+                        for w in chain.words(sentences)
                     ],
                     "ok": False,
                 }
@@ -146,9 +148,7 @@ def _pin(world: Any, **kwargs: Any) -> None:
         db.commit()
 
 
-@pytest.fixture
-def world(monkeypatch):  # noqa: ANN001, ANN201
-    built = chain.seed(monkeypatch)
+def allow_voiceover(monkeypatch) -> None:  # noqa: ANN001
     monkeypatch.setattr(settings, "phone_voiceover_editor_lanes_enabled", True)
     monkeypatch.setattr(settings, "phone_narrated_caption_edits_enabled", True)
     monkeypatch.setattr(
@@ -159,6 +159,12 @@ def world(monkeypatch):  # noqa: ANN001, ANN201
             | {"narrationAudio", "audioDucking", "variableSpeed"}
         ),
     )
+
+
+@pytest.fixture
+def world(monkeypatch):  # noqa: ANN001, ANN201
+    built = chain.seed(monkeypatch)
+    allow_voiceover(monkeypatch)
     _pin(built)
     yield built
     scene_backend.register_backend(None)

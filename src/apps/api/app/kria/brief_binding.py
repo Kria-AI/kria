@@ -86,6 +86,15 @@ class BriefBinding(BaseModel):
     prepared_research: SkipJsonSchema[dict | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # KRI-1843 D: the asks the chat had already answered "I can't" when approval readiness
+    # judged this draft (`recorded_refusals`). Every re-check of the draft reads these, never the
+    # thread again, so its report matches the saved one. Server-owned like the fields above, in
+    # the digest only when non-empty, so every stored binding keeps its digest and wire shape.
+    # Written only while `KRIA_PINNED_REFUSALS_WRITE_ENABLED` is on (an older release rejects
+    # it); read whatever the switch says.
+    recorded_refusal_ids: SkipJsonSchema[list[str]] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     digest: str
 
     @staticmethod
@@ -98,6 +107,7 @@ class BriefBinding(BaseModel):
         choice_answers: list[dict] | None = None,
         protected_regions: list[dict] | None = None,
         prepared_research: dict | None = None,
+        recorded_refusal_ids: list[str] | None = None,
     ) -> str:
         payload = {
             "thread_id": thread_id,
@@ -113,6 +123,8 @@ class BriefBinding(BaseModel):
             payload["protected_regions"] = protected_regions
         if prepared_research is not None:
             payload["prepared_research"] = prepared_research
+        if recorded_refusal_ids:
+            payload["recorded_refusal_ids"] = recorded_refusal_ids
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
         ).hexdigest()
@@ -129,6 +141,7 @@ class BriefBinding(BaseModel):
         choice_answers: list[dict] | None = None,
         protected_regions: list[dict] | None = None,
         prepared_research: dict | None = None,
+        recorded_refusal_ids: list[str] | None = None,
     ) -> BriefBinding:
         snapshot = brief.model_copy(deep=True) if brief is not None else None
         state = "pinned" if snapshot is not None else "none"
@@ -141,6 +154,7 @@ class BriefBinding(BaseModel):
         answers = copy.deepcopy(list(choice_answers or []))
         regions = copy.deepcopy(list(protected_regions or []))
         research = copy.deepcopy(prepared_research) if prepared_research is not None else None
+        refused = list(recorded_refusal_ids or [])
         return cls(
             thread_id=str(thread_id),
             state=state,
@@ -150,16 +164,14 @@ class BriefBinding(BaseModel):
             choice_answers=answers,
             protected_regions=regions,
             prepared_research=research,
+            recorded_refusal_ids=refused,
             digest=cls._digest(
-                str(thread_id), state, snapshot, request, media, answers, regions, research
+                str(thread_id), state, snapshot, request, media, answers, regions, research, refused
             ),
         )
 
-    @model_validator(mode="after")
-    def _verify(self) -> BriefBinding:
-        if (self.state == "pinned") != (self.brief is not None):
-            raise ValueError("Brief binding state disagrees with snapshot")
-        if self.digest != self._digest(
+    def _own_digest(self) -> str:
+        return self._digest(
             self.thread_id,
             self.state,
             self.brief,
@@ -168,7 +180,20 @@ class BriefBinding(BaseModel):
             self.choice_answers,
             self.protected_regions,
             self.prepared_research,
-        ):
+            self.recorded_refusal_ids,
+        )
+
+    def rebound(self, **update: object) -> BriefBinding:
+        """This binding with ``update`` applied (a server-owned field such as the media snapshot
+        or the prepared research) and its digest worked out again over every field."""
+        changed = self.model_copy(update=update)
+        return changed.model_copy(update={"digest": changed._own_digest()})
+
+    @model_validator(mode="after")
+    def _verify(self) -> BriefBinding:
+        if (self.state == "pinned") != (self.brief is not None):
+            raise ValueError("Brief binding state disagrees with snapshot")
+        if self.digest != self._own_digest():
             raise ValueError("Brief binding digest mismatch")
         return self
 

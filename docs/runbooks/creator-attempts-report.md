@@ -16,15 +16,15 @@ KRI-1807 (admin list) and KRI-1809 (automatic flags) will replace it.
         └─ creation_thread_deletions
                  │  one REPEATABLE READ, READ ONLY transaction, 60 s statement timeout
                  v
-   creators.csv   attempts.csv   key.csv (private)   summary.json      (mode 600)
+   creators.csv   attempts.csv   summary.json   [key.csv, only with --with-key]   (mode 600)
 ```
 
 ## What it never reads
 
 Chat text and payloads, thread titles, prompts, plan ideas, error messages and details,
 feedback notes, model inputs or outputs, storage paths and media. Only statuses, codes,
-counts and times. `key.csv` is the only file with account ids, emails and names; it never
-goes to Linear, Slack or git. A test (`tests/integration/test_creator_attempts_report_cli.py`)
+counts and times. `key.csv` is the only file with account ids, emails and names; it is written
+only when the run asks for it with `--with-key`, and it never goes to Linear, Slack or git. A test (`tests/integration/test_creator_attempts_report_cli.py`)
 plants a marker sentence in the free-text fields (chat events, titles, ideas, error messages
 and details, feedback notes, file names, model reply text on the turn) and fails if it reaches
 any output.
@@ -50,6 +50,12 @@ Production needs an explicit go-ahead from Yasin for each run:
 2. From the repo root, with `DATABASE_URL` pointing at `localhost:15432`:
    `src/apps/api/.venv/bin/python scripts/kria/creator-attempts-report.py --out-dir ~/kria-private/kri-1800 --allow-prod`
 
+The key is opt-in. Run without `--with-key` first: the rows, codes and summary are enough to
+count and sort creators. Add `--with-key` only for the run that matches rows to people, in the
+same `--out-dir` (same `.salt`, so the codes are the same), and delete `key.csv` once the
+matching is done. A run without the flag never writes or changes `key.csv`; if one is still in
+the folder from an earlier run, it says so on stderr.
+
 Guards: a database that is not `localhost:5432` is refused without `--allow-prod` (the prod
 proxy is localhost on another port, and a host or port given in the URL's query string counts
 as non-local); a folder inside a git checkout is refused; an unreachable database or a settings
@@ -62,7 +68,7 @@ proxy still accepts connections and then drops them. Run `fly auth login` and st
 Keep the `.salt` file in the output folder. Codes (`K-…`, `P-…`) are a salted hash of the
 account or project id, so a re-run with the same salt gives the same codes and rows already
 in Linear keep pointing at the same person. Losing the salt changes every code; `key.csv`
-still maps codes to accounts, so old rows can be re-coded by hand.
+still maps codes to accounts (if one was written), so old rows can be re-coded by hand.
 
 ## Buckets (first match wins)
 
@@ -93,7 +99,7 @@ attempts" and "creators with 2+ failures" skip those rows. The pairing is by pro
 reason, so a turn that failed with a different code than its Job still counts as a second
 failure. Staff are accounts with an active internal grant that has already started; own
 accounts without a grant (personal test accounts, the App Store reviewer) are listed as
-creators and must be marked by hand from `key.csv`.
+creators and must be marked by hand from `key.csv` (a `--with-key` run).
 
 `no_video_projects` counts projects that have an attempt, no finished video and nothing
 running, including projects whose render failed. `last_seen_day` is the latest record change
@@ -110,7 +116,8 @@ running, including projects whose render failed. `last_seen_day` is the latest r
 
 ## Matching people to rows
 
-Match each person from the WhatsApp groups by sign-up email, then by name plus sign-up day,
+Matching needs `key.csv`, so this is the one step that runs with `--with-key`. Match each
+person from the WhatsApp groups by sign-up email, then by name plus sign-up day,
 else mark them "not found". Confirm the blocker type (failed generation, AI misunderstanding,
 hidden feature, would not post) from what they said; the bucket only suggests it. To read one
 unclear project, open just that one, using the row's `thread_ref` from `attempts.csv` (blank
