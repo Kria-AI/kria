@@ -97,7 +97,7 @@ from __future__ import annotations
 import math
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -140,7 +140,8 @@ _PASSAGE_WORD_CHARS = 48
 @dataclass(frozen=True)
 class SceneTake:
     """The take as the scene set sees it. ``words`` are ``{text, start_s, end_s}`` the video plays,
-    on the speech clock (``clock``), ``occupied`` the windows of every card on that clock (a
+    on the speech clock (``clock``), with ``said_at_s``, the word's second on the recording (a
+    Talking edit only), ``occupied`` the windows of every card on that clock (a
     full-screen scene may overlap none, on top of the video or full screen). ``job_id`` is None
     before the thread's first video (KRI-1716): the words are then the clip's own understanding,
     on its own seconds, with nothing to place onto (and no ``clock``)."""
@@ -162,6 +163,8 @@ class SceneTake:
     look: Any = None
     # KRI-1773: the edit's `scene_placement.Clock` after the first video (not on a Montage).
     clock: Any = None
+    # The edit these were read from, after the first video (not on a Montage).
+    edit: dict[str, Any] | None = field(default=None, repr=False)
 
 
 def _in_flight(db, item_id: uuid.UUID) -> int:  # noqa: ANN001
@@ -277,7 +280,12 @@ def load_take(
         words, take_s = voiceover_take(ed.job.assembly_plan or {}, ed.variant)
     else:
         on_take = tuple(
-            {"text": w["word"], "start_s": float(w["start_s"]), "end_s": float(w["end_s"])}
+            {
+                "text": w["word"],
+                "start_s": float(w["start_s"]),
+                "end_s": float(w["end_s"]),
+                "said_at_s": float(w["start_s"]),
+            }
             for w in validated_words(edit.get("overlay_transcript"), key="text") or []
         )
         words = on_speech.words(on_take)
@@ -292,6 +300,7 @@ def load_take(
         host=ed.host,
         look=edit_look(edit, (base.prior_payload or {}).get("caption_meta")),
         clock=on_speech,
+        edit=edit,
     )
 
 

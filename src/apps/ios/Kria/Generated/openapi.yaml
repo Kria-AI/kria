@@ -1960,6 +1960,11 @@
             "title": "Creation Mode",
             "type": "string"
           },
+          "cutaways": {
+            "default": false,
+            "title": "Cutaways",
+            "type": "boolean"
+          },
           "delta_carries_state": {
             "default": false,
             "title": "Delta Carries State",
