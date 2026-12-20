@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.41.0] - 2026-12-20
+
+### Changed
+- Light worker restarts itself when its embedded Beat dies or goes silent (KRI-1650) (#2810) <!-- release-pr: 2810 -->
+
 ## [0.92.40.0] - 2026-12-20
 
 ### Changed
