@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.25.0] - 2026-12-20
+
+### Changed
+- Offer generated cutaways from chat over quoted speech (KRI-1822) (#2842) <!-- release-pr: 2842 -->
+
 ## [0.92.24.0] - 2026-12-20
 
 ### Changed
