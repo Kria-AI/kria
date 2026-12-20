@@ -304,6 +304,7 @@ import XCTest
     func retryUpload(recordID: UUID) async { retried.append(recordID); onRetry(recordID) }
     func dropFailedUpload(recordID: UUID) async { dropped.append(recordID); failed.remove(recordID) }
     func turnAccepted(projectID: UUID) {}
+    var uploadProjectIDs: Set<UUID> = []
 }
 
 /// Only the calls a held send makes; everything else is unsupported.

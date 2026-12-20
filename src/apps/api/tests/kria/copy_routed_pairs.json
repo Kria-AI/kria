@@ -4607,6 +4607,11 @@
    "Yeni bir taslak yapmadım. Son taslak artık onayını beklemiyor."
   ],
   [
+   "app/services/job_failure_reasons.py",
+   "You stopped this video before it finished. Your edit and footage are saved. Tell me what to change.",
+   "Bu videoyu bitmeden sen durdurdun. Düzenlemen ve çekimlerin kayıtlı. Neyi değiştireceğimi söyle."
+  ],
+  [
    "app/services/kria_editor_ops_diff.py",
    "clip {number} ({name})",
    "{number}. klip ({name})"
