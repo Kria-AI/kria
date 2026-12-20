@@ -72,7 +72,7 @@ returned a result, the row and the admin view say that the charge is an estimate
 
 **Erasure.** A database trigger (migration 0145) copies the fal request id of every deleted video
 operation to `fal_request_deletions`, whether a post, a persona or the account was deleted. A second
-trigger (migration 0147, KRI-1866) queues the take's storage folder in `job_storage_deletions` for
+trigger (migration 0148, KRI-1866) queues the take's storage folder in `job_storage_deletions` for
 video, scene, image and image-edit takes, with a first try 15 minutes later, longer than a storing
 task may run. `tasks.sweep_job_storage_deletions` (every 5 minutes) deletes it under the same
 reference guard as a deleted chat, so a file a kept finished video lists in its clip paths, a file
