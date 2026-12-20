@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.36.0] - 2026-12-20
+
+### Changed
+- ios(chat): pin after a resize everywhere, report a blank chat (KRI-1846) (#2815) <!-- release-pr: 2815 -->
+
 ## [0.92.35.0] - 2026-12-20
 
 ### Changed
