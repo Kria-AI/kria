@@ -136,7 +136,7 @@ def _library_storage_owner(path: str) -> uuid.UUID | None:
 def _take_folder_waits(prefix: str, outbox_job_id: uuid.UUID, protected_paths: set[str]) -> bool:
     """Whether a deleted take's folder stays queued because an edit still shows a file in it.
 
-    Migration 0147 queues `users/{owner}/plan/{post}/pool/{take}/` under the take's own id. Its
+    Migration 0148 queues `users/{owner}/plan/{post}/pool/{take}/` under the take's own id. Its
     cleanup ends only once the last edit lets go of the file (KRI-1866). Every other deletion
     still leaves its protected files for good.
     """
