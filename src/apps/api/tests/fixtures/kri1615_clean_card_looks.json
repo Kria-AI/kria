@@ -390,11 +390,12 @@
           "behind_subject": false,
           "effect": "fade-in",
           "end_s": 2.5,
-          "font_family": "Playfair Display",
+          "font_family": "Inter",
           "id": "opening-title",
           "position": "custom",
           "removed": false,
           "role": "generative_intro",
+          "shadow_enabled": false,
           "size_class": "large",
           "size_px": "<measured>",
           "source_params": {
@@ -403,7 +404,7 @@
           "start_s": 0.0,
           "text": "the biggest design trend right now",
           "x_frac": 0.5,
-          "y_frac": 0.15
+          "y_frac": 0.1796
          }
         ],
         "version": 1,
@@ -902,11 +903,12 @@
           "behind_subject": false,
           "effect": "fade-in",
           "end_s": 2.5,
-          "font_family": "Playfair Display",
+          "font_family": "Inter",
           "id": "opening-title",
           "position": "custom",
           "removed": false,
           "role": "generative_intro",
+          "shadow_enabled": false,
           "size_class": "large",
           "size_px": "<measured>",
           "source_params": {
@@ -915,7 +917,7 @@
           "start_s": 0.0,
           "text": "the biggest design trend right now",
           "x_frac": 0.5,
-          "y_frac": 0.15
+          "y_frac": 0.1796
          }
         ],
         "version": 1,
@@ -1346,11 +1348,12 @@
           "behind_subject": false,
           "effect": "fade-in",
           "end_s": 2.5,
-          "font_family": "Playfair Display",
+          "font_family": "Inter",
           "id": "opening-title",
           "position": "custom",
           "removed": false,
           "role": "generative_intro",
+          "shadow_enabled": false,
           "size_class": "large",
           "size_px": "<measured>",
           "source_params": {
@@ -1840,11 +1843,12 @@
           "behind_subject": false,
           "effect": "fade-in",
           "end_s": 2.5,
-          "font_family": "Playfair Display",
+          "font_family": "Inter",
           "id": "opening-title",
           "position": "custom",
           "removed": false,
           "role": "generative_intro",
+          "shadow_enabled": false,
           "size_class": "large",
           "size_px": "<measured>",
           "source_params": {

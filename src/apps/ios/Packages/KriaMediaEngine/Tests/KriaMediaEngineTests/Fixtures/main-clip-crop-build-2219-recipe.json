@@ -21,13 +21,13 @@
       },
       {
         "catalog": "font",
-        "catalog_id": "PlayfairDisplay-Bold.ttf",
+        "catalog_id": "Inter-Bold.ttf",
         "fingerprint": {
-          "byte_count": 123536,
-          "sha256": "adefc53e7b3d483f1fa5e85edd82b7689ca79db25a1f6786bd7949cdcfeec601"
+          "byte_count": 326468,
+          "sha256": "b37284b5701b6b168dfc770aa1a4ac492106422fd3ba76bc7641e37434e8019c"
         },
-        "generation": "adefc53e7b3d483f1fa5e85edd82b7689ca79db25a1f6786bd7949cdcfeec601",
-        "id": "font-PlayfairDisplay-Bold.ttf",
+        "generation": "b37284b5701b6b168dfc770aa1a4ac492106422fd3ba76bc7641e37434e8019c",
+        "id": "font-Inter-Bold.ttf",
         "kind": "library"
       }
     ],
@@ -72,15 +72,15 @@
       "duration": null,
       "fingerprint": {
         "algorithm": "sha256",
-        "byte_count": 123536,
-        "hex": "adefc53e7b3d483f1fa5e85edd82b7689ca79db25a1f6786bd7949cdcfeec601"
+        "byte_count": 326468,
+        "hex": "b37284b5701b6b168dfc770aa1a4ac492106422fd3ba76bc7641e37434e8019c"
       },
       "frame_rate": null,
-      "id": "font-PlayfairDisplay-Bold.ttf",
+      "id": "font-Inter-Bold.ttf",
       "is_proxy_available": false,
       "natural_size": null,
       "orientation_degrees": 0,
-      "relative_path": "font-PlayfairDisplay-Bold.ttf"
+      "relative_path": "font-Inter-Bold.ttf"
     }
   ],
   "audio": {
@@ -124,68 +124,55 @@
       "rotation_degrees": 0.0,
       "runs": [
         {
-          "baseline_y": 794.3181457519531,
-          "blur_layers": [
-            {
-              "alpha_power": 1,
-              "color": {
-                "alpha": 0.6274509803921569,
-                "blue": 0.0,
-                "green": 0.0,
-                "red": 0.0
-              },
-              "dx": 0.0,
-              "dy": 6.0,
-              "sigma": 12.0
-            }
-          ],
+          "baseline_y": 798.78125,
+          "blur_layers": [],
           "fill": {
             "alpha": 1.0,
             "blue": 1.0,
             "green": 1.0,
             "red": 1.0
           },
-          "font_asset_id": "font-PlayfairDisplay-Bold.ttf",
+          "font_asset_id": "font-Inter-Bold.ttf",
           "font_size": 199.0,
           "glyphs": [
             {
-              "glyph_id": 132,
+              "glyph_id": 397,
               "x": 0.0,
               "y": 0.0
             },
             {
-              "glyph_id": 225,
-              "x": 116.21600341796875,
+              "glyph_id": 614,
+              "x": 130.0,
               "y": 0.0
             },
             {
-              "glyph_id": 280,
-              "x": 216.51200103759766,
+              "glyph_id": 736,
+              "x": 248.0,
               "y": 0.0
             },
             {
-              "glyph_id": 225,
-              "x": 278.4010009765625,
+              "glyph_id": 614,
+              "x": 302.0,
               "y": 0.0
             },
             {
-              "glyph_id": 215,
-              "x": 378.6969985961914,
+              "glyph_id": 586,
+              "x": 420.0,
               "y": 0.0
             },
             {
-              "glyph_id": 334,
-              "x": 477.4010009765625,
+              "glyph_id": 888,
+              "x": 537.0,
               "y": 0.0
             },
             {
-              "glyph_id": 225,
-              "x": 547.4489974975586,
+              "glyph_id": 614,
+              "x": 610.0,
               "y": 0.0
             },
             {
-              "glyph_id": 221,
-              "x": 647.7449951171875,
+              "glyph_id": 597,
+              "x": 728.0,
               "y": 0.0
             }
           ],
@@ -200,61 +187,48 @@
           },
           "stroke_width": 0.0,
           "text": "Selected",
-          "x": 156.62649536132812
+          "x": 113.5
         },
         {
-          "baseline_y": 1099.3181457519531,
-          "blur_layers": [
-            {
-              "alpha_power": 1,
-              "color": {
-                "alpha": 0.6274509803921569,
-                "blue": 0.0,
-                "green": 0.0,
-                "red": 0.0
-              },
-              "dx": 0.0,
-              "dy": 6.0,
-              "sigma": 12.0
-            }
-          ],
+          "baseline_y": 1074.78125,
+          "blur_layers": [],
           "fill": {
             "alpha": 1.0,
             "blue": 1.0,
             "green": 1.0,
             "red": 1.0
           },
-          "font_asset_id": "font-PlayfairDisplay-Bold.ttf",
+          "font_asset_id": "font-Inter-Bold.ttf",
           "font_size": 199.0,
           "glyphs": [
             {
-              "glyph_id": 190,
+              "glyph_id": 507,
               "x": 0.0,
               "y": 0.0
             },
             {
-              "glyph_id": 215,
-              "x": 103.08200073242188,
+              "glyph_id": 586,
+              "x": 116.0,
               "y": 0.0
             },
             {
-              "glyph_id": 334,
-              "x": 201.78600311279297,
+              "glyph_id": 888,
+              "x": 233.0,
               "y": 0.0
             },
             {
-              "glyph_id": 259,
-              "x": 271.83399963378906,
+              "glyph_id": 689,
+              "x": 306.0,
               "y": 0.0
             },
             {
-              "glyph_id": 294,
-              "x": 334.5190010070801,
+              "glyph_id": 790,
+              "x": 360.0,
               "y": 0.0
             },
             {
-              "glyph_id": 287,
-              "x": 446.9539985656738,
+              "glyph_id": 773,
+              "x": 482.0,
               "y": 0.0
             }
           ],
@@ -269,7 +243,7 @@
           },
           "stroke_width": 0.0,
           "text": "action",
-          "x": 255.42999267578125
+          "x": 237.5
         }
       ],
       "smooth_reveal": null,

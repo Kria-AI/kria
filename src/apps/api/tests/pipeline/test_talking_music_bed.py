@@ -148,7 +148,7 @@ def test_no_music_compiles_byte_identical_to_before():
     decision, bindings = voiceover_fixture(music_track_id="track1", music_start_s=30.5, mix=0.7)
     voiceover = compile_voiceover(decision, bindings, music=music)
     assert _digest_without_font_measurements(voiceover) == (
-        "708e63c0dc3dc0f25190299d632d72391caa5bc4babb7bd686655f069a5a848b"
+        "4688b0ec2b47833e24251e72d59a48d6f1f80524f0d7aa54ed0f8bdd99227853"
     )
 
 

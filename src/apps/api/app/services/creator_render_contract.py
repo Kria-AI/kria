@@ -398,6 +398,24 @@ FIELD_MATRIX: dict[str, FieldRule] = {
     ),
     **_rules(
         "upstream_resolved",
+        "glossary_pacing:planner_pin",
+        "pacing_curve",
+        note=(
+            "server-owned: the planner pins clustered_burst from the creator's own words; "
+            "the montage worker reads the pin and the render contract does not project it"
+        ),
+    ),
+    **_rules(
+        "upstream_resolved",
+        "transitions:planner_pin",
+        "transition_creator_asked",
+        note=(
+            "server-owned: the planner pins that the creator asked for a transition; "
+            "template renders read the pin and the render contract does not project it"
+        ),
+    ),
+    **_rules(
+        "upstream_resolved",
         "turn_visuals:selection_author",
         "selection_author",
         note="server-owned: who wrote the pick (read by turn_visuals; never a render input)",
