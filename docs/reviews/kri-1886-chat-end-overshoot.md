@@ -105,6 +105,15 @@ measured.
 - **Likely cause:** the pill glides with an animated bottom edge, which overshoots. The watcher corrects mid-glide (to a point), but the glide carries on to its old target. Once it stops, the position is the point, not the edge, so neither the watcher nor the settle check acts again. Whether a run passes depends on when the correction lands in the glide, which explains passing on iterations 1 and 3. This was inferred from the code and the frames, not logged.
 - **Change:** the pill glides to the end the watcher last measured, as a point. No animated edge is left. The watcher records the measured end on every offset or size change, and it falls back to the edge only if nothing has been measured yet.
 
+## Fourth change, after repeat probe 50683835927 (`01d645ae1`)
+
+The same test failed again on one iteration, at jump 2 this time, with byte-identical numbers: "Open editor" at (101, 505.3) instead of (117, 575.3). Those are the edge-overshoot numbers (16 pt sideways, past the end by the bottom inset less the 28 pt padding), not a mid-glide frame. The frame moved about 1.9 s after the tap, between two settle reads.
+
+- **Ruled out:** the glide hypothesis behind `01d645ae1` (the pill now sets a point). A point scroll cannot shift x.
+- **What it implies:** something left the chat in the edge overshoot after the pill had set a point. The correction then stood aside, because the position was no longer `.bottom`. What did it is not known yet.
+- **Change:** the correction now acts whenever the chat follows the end (`followsLatest`) and the reader is not scrolling, as well as while the position is the edge. A rest past the end or sideways is never right while following. Reading history (`followsLatest == false`) and question jumps are unchanged.
+- **Evidence for next time:** Debug perf counters name every scroll-to-end call (`chat.end.load|follow|resize|request|update|pill`, `chat.end.edge|point`) and every correction (`chat.overshoot.fix.edge|point|view|other|byUser`, `chat.overshoot.skip.scrolling|reading`). The jump test prints them per jump as an activity, and in its failure messages.
+
 ## Tests (KRI-1886, after review)
 
 In `CreationUITests`:

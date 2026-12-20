@@ -4284,7 +4284,7 @@ final class CreationUITests: XCTestCase {
         if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_CHAT_SEED_THREADS": "3",
                                  "KRIA_PERF_DISK_STORE": "1", "KRIA_CHAT_LONG_HISTORY": "12",
-                                 "KRIA_EDITOR_FIXTURE": "1", "UI_TEST_REDUCE_MOTION": "1"]
+                                 "KRIA_EDITOR_FIXTURE": "1", "UI_TEST_REDUCE_MOTION": "1", "KRIA_PERF_COUNTERS": "1"]
         app.launch()
         let openEditor = app.buttons["Open editor"]
         XCTAssertTrue(openEditor.waitForExistence(timeout: 30))
@@ -4298,6 +4298,17 @@ final class CreationUITests: XCTestCase {
         conversation.swipeUp(velocity: .fast)
         XCTAssertTrue(latest.waitForNonExistence(timeout: 5), "the reader is back at the end")
         let end = settledFrame(of: openEditor)
+        // The app's scroll-to-end calls and overshoot corrections since the last read, in the log for every jump.
+        var counted = perfCounters(app)
+        func scrollCalls(_ jump: Int) -> String {
+            let now = perfCounters(app)
+            defer { counted = now }
+            let moved = now.filter { $0.key.hasPrefix("chat.end.") || $0.key.hasPrefix("chat.overshoot.") }
+                .compactMap { key, value in value == counted[key, default: 0] ? nil : "\(key)+\(value - counted[key, default: 0])" }
+                .sorted().joined(separator: " ")
+            XCTContext.runActivity(named: "jump \(jump) scroll calls: \(moved.isEmpty ? "none" : moved)") { _ in }
+            return moved
+        }
         for jump in 1...3 {
             conversation.swipeDown(velocity: .slow)
             XCTAssertTrue(latest.waitForExistence(timeout: 5), "jump \(jump): the reader left the end")
@@ -4312,11 +4323,13 @@ final class CreationUITests: XCTestCase {
                 break
             }
             let landed = settledFrame(of: openEditor)
-            XCTAssertEqual(landed.minX, end.minX, accuracy: 1, "jump \(jump): the chat rests shifted sideways")
-            XCTAssertEqual(landed.minY, end.minY, accuracy: 2, "jump \(jump): the chat rests past its end or short of it")
+            let calls = scrollCalls(jump)
+            XCTAssertEqual(landed.minX, end.minX, accuracy: 1, "jump \(jump): the chat rests shifted sideways (\(calls))")
+            XCTAssertEqual(landed.minY, end.minY, accuracy: 2, "jump \(jump): the chat rests past its end or short of it (\(calls))")
         }
-        XCTAssertTrue(app.buttons["native-editor-conversation"].waitForExistence(timeout: 15),
-                      "the tap aimed right after the jump opened the editor")
+        let editorOpened = app.buttons["native-editor-conversation"].waitForExistence(timeout: 15)
+        let calls = scrollCalls(3)
+        XCTAssertTrue(editorOpened, "the tap aimed right after the jump opened the editor (\(calls))")
         app.terminate()
     }
 
