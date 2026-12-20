@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.12.0] - 2026-12-20
+
+### Fixed
+- fix(kria): "redo" works after later replies, and a "what do you mean?" names it (KRI-1864) (#2816) <!-- release-pr: 2816 -->
+
 ## [0.92.11.0] - 2026-12-20
 
 ### Changed
