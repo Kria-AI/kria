@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.23.0] - 2026-12-20
+
+### Changed
+- feat(ios): make, swap and trim generated clips (KRI-1822) (#2817) <!-- release-pr: 2817 -->
+
 ## [0.92.22.0] - 2026-12-20
 
 ### Changed
