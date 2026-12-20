@@ -774,6 +774,7 @@ final class CreationChatFixture: @unchecked Sendable {
             if OverlaySetUITestFixture.isEnabled { capabilities["overlay_sets"] = true }
             // `KRIA_CHAT_SCENE_SETS_CAPABILITY=0`: the events arrive but the server does not offer the card.
             if SceneSetUITestFixture.isEnabled, ProcessInfo.processInfo.environment["KRIA_CHAT_SCENE_SETS_CAPABILITY"] != "0" { capabilities["scene_sets"] = true; capabilities["scene_previews"] = true }
+            if CutawayUITestFixture.isAvailable { capabilities["cutaways"] = true }
             // A server that still advertises the removed place-hint capability: the app must ignore it.
             if ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_SCREEN_RECORDING"] == "1" { capabilities["upload_place_hint"] = true }
             // KRIA_CHAT_VOICEOVER_SCRIPT (KRI-815): "1" = server advertises voiceover_script_cards; "legacy" = it still
@@ -936,6 +937,12 @@ final class CreationChatFixture: @unchecked Sendable {
                 return response(["overlays": [row], "unplaced": [:] as [String: String], "message": "",
                     "document_fingerprint": body["document_fingerprint"] ?? "", "base_generation": body["base_generation"] ?? ""])
             }
+        }
+        if parts.count >= 3, parts[0] == "plan-items", parts[2] == "cutaways", var clip = threads[parts[1]]?["cutaway_fixture"] as? [String: Any] {
+            let reply = CutawayUITestFixture.respond(method: request.httpMethod ?? "GET", path: Array(parts.dropFirst(3)), body: body,
+                                                     features: request.value(forHTTPHeaderField: KriaClientProtocolContract.featuresHeader), clip: &clip)
+            threads[parts[1]]?["cutaway_fixture"] = clip
+            return response(reply.1, status: reply.0)
         }
         // `KRIA_CHAT_CLIP_ORDER=photos*`: the plan item's Visuals hold the pool photos the order card names. The card event
         // carries no picture URL, so this read is the only way a photo tile gets its picture. `display_url` is the
@@ -2230,6 +2237,7 @@ final class CreationChatFixture: @unchecked Sendable {
         }
         if let ideas = SceneSetUITestFixture.openIfVideoReady(thread: &thread) { append("scene_set", payload: ideas) }
         if let placed = SceneSetUITestFixture.settleIfVideoReady(thread: &thread) { append("scene_set", payload: placed) }
+        if let offer = CutawayUITestFixture.offerIfVideoReady(thread: &thread, itemID: id) { append(CutawayOffer.eventType, payload: offer) }
         thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
         if reviewEnabled, parts.count == 3, parts[2] == "plan" {
             // First render still deciding = planning; once the staged feed has finished, the plan is ready to review.
