@@ -77,6 +77,10 @@ expire only by the lifecycle header set at upload time. Deleting the Visual dele
 Partner API models (Happy Wan, ElevenLabs Music) are hosted by the partner. fal's controls cover
 fal's copy only, so the notice must say the partner receives the prompt and any input media.
 
+Effect, model and prompt choice from the creator's footage is
+`app/services/effect_routing.py` (KRI-1820, `docs/pipelines/effect-routing.md`). Suggestions
+never quote or submit. Live exposure stays behind `GENERATED_CUTAWAYS_ENABLED`.
+
 ### Verify
 
 ```bash
