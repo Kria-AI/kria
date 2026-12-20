@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.35.0] - 2026-12-20
+
+### Changed
+- test(prod-profile): record 109 production-on switches in the prod flag snapshot (KRI-1879) (#2822) <!-- release-pr: 2822 -->
+
 ## [0.92.34.0] - 2026-12-20
 
 ### Changed
