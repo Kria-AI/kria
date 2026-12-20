@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.34.0] - 2026-12-20
+
+### Changed
+- fix(ios): "I don't want this plan" and "Use this order" never race (KRI-1862) (#2806) <!-- release-pr: 2806 -->
+
 ## [0.92.33.0] - 2026-12-20
 
 ### Changed
