@@ -294,13 +294,19 @@ def test_one_messages_done_asks_are_one_row_in_her_words() -> None:
     assert len(parts.row_ids) == 1
 
 
-def test_the_finished_videos_rows_are_her_whole_message() -> None:
-    """Event 36 (the review): all three done, listed as three rows."""
+def test_the_finished_video_says_each_sentence_once() -> None:
+    """Event 36 (the review): all three done, listed as three rows. Her two sentences are two
+    rows: the phone draws a row from one ask's own title, so a merge across sentences would hide
+    the length ask behind the montage's title."""
     with reply_language_for("tr"):
         parts = bc.reply_parts_from_receipts(
             SPLIT, [_met("r1"), _met("r2"), _met("r3")], messages={TURN: MESSAGE}
         )
-    assert _rows(parts.text) == [f"- Yapıldı: {MESSAGE}"]
+    assert _rows(parts.text) == [
+        "- Yapıldı: Bu videolardan Kutsal Vadi gezimin montajını yap.",
+        "- Yapıldı: 15 saniye olsun.",
+    ]
+    assert len(parts.row_ids) == 2 and "r3" in parts.row_ids
 
 
 def test_a_part_not_done_keeps_its_own_row() -> None:

@@ -19664,15 +19664,16 @@ def _one_row_per_message(
     messages: Mapping[str, str],
     planned_ids: Collection[str],
 ) -> tuple[list[RequirementReceipt], dict[str, str]]:
-    """KRI-1845: the done asks of one message are one "Done" row, in her own words.
+    """KRI-1845: the done pieces of one sentence she wrote are one "Done" row, in her words.
 
     The brief can file one sentence as pieces ("Bu videolardan Kutsal Vadi gezimin montajını
     yap." became "Kutsal Vadi gezimin montajını yap." and "Bu videolardan"), and each piece read
-    as a finished item of its own. Every done piece whose words stand in her message joins one
-    row, whose text is the part of the message they cover (pieces that touch or overlap read as
-    one stretch). A part not done keeps its own row, so a miss is never hidden; a message any of
-    whose done pieces is not in its words (a paraphrase) keeps every row as it was. Returns the
-    rows and, per merged row, the text it shows.
+    as a finished item of its own. Done pieces whose words touch or overlap in her message, with
+    no sentence ending between them, are one row whose text is that stretch of the message. A
+    sentence of its own (a title, a length) keeps its row: the phone draws a row from one ask's
+    title, so folding it into another would hide it. A part not done keeps its own row (a miss
+    is never hidden), and a message any of whose done pieces is not in its words (a paraphrase)
+    keeps every row as it was. Returns the rows and, per merged row, the text it shows.
     """
     pieces: dict[str, list[RequirementReceipt]] = {}
     for receipt in judged:
@@ -19689,22 +19690,33 @@ def _one_row_per_message(
     folded: set[str] = set()
     for turn_id, group in pieces.items():
         message = messages[turn_id]
-        spans = [_message_span(message, by_id[r.requirement_id]) for r in group]
-        if len(group) < 2 or any(span is None for span in spans):
+        spans = {r.requirement_id: _message_span(message, by_id[r.requirement_id]) for r in group}
+        if len(group) < 2 or any(span is None for span in spans.values()):
             continue
-        stretches: list[list[int]] = []
-        for start, end in sorted(span for span in spans if span is not None):
-            if stretches and not message[stretches[-1][1] : start].strip(" ,;"):
-                stretches[-1][1] = max(stretches[-1][1], end)
-            else:
-                stretches.append([start, end])
-        head, *rest = group
-        reasons = [r.full_reason.rstrip(". ") for r in group if r.full_reason]
-        texts[head.requirement_id] = " ".join(message[a:b].strip() for a, b in stretches)
-        folded.update(r.requirement_id for r in rest)
-        if reasons:
-            merged = head.with_reason("; ".join(dict.fromkeys(reasons)))
-            judged = [merged if r is head else r for r in judged]
+        order = {r.requirement_id: i for i, r in enumerate(group)}
+        stretches: list[tuple[list[int], list[str]]] = []
+        for rid, (start, end) in sorted(spans.items(), key=lambda item: item[1]):
+            if stretches:
+                (bounds, ids) = stretches[-1]
+                gap = message[bounds[1] : start]
+                ends_sentence = message[: bounds[1]].rstrip().endswith((".", "!", "?", "…"))
+                if not gap.strip(" ,;") and not (ends_sentence and start >= bounds[1]):
+                    bounds[1] = max(bounds[1], end)
+                    ids.append(rid)
+                    continue
+            stretches.append(([start, end], [rid]))
+        by_rid = {r.requirement_id: r for r in group}
+        for (a, b), ids in stretches:
+            if len(ids) < 2:
+                continue
+            members = sorted((by_rid[rid] for rid in ids), key=lambda r: order[r.requirement_id])
+            head = members[0]
+            texts[head.requirement_id] = message[a:b].strip()
+            folded.update(r.requirement_id for r in members[1:])
+            reasons = [r.full_reason.rstrip(". ") for r in members if r.full_reason]
+            if reasons:
+                merged = head.with_reason("; ".join(dict.fromkeys(reasons)))
+                judged = [merged if r is head else r for r in judged]
     return [r for r in judged if r.requirement_id not in folded], texts
 
 
