@@ -15,8 +15,9 @@ Output, all mode 600 in a folder outside any git checkout:
   creators.csv  one row per creator: salted code, bucket, counts, UTC days. No names or emails.
   attempts.csv  one row per record: code, project code, kind, format, outcome, reason code, day,
                 recovered later, evidence, internal reference (job / turn / thread id), the
-                project's thread id, and whether a failed chat turn is the same event as a
-                failed render (those are shown but counted once).
+                project's thread id, whether a failed chat turn is the same event as a
+                failed render (those are shown but counted once), and the code-shaped
+                detail of a failed chat turn (why a render was refused before any Job).
   summary.json  totals; also printed. accounts = excluded + one bucket per creator, or exit 3.
   key.csv       only with --with-key. PRIVATE: code -> account id, email, name, sign-in,
                 KRI-1808 support code. A run without the flag never writes or changes it.
@@ -66,7 +67,7 @@ CREATOR_FIELDS = [
 ]  # fmt: skip
 ATTEMPT_FIELDS = [
     "code", "project", "kind", "format", "outcome", "reason", "day", "recovered_later",
-    "from_retry_log", "same_event_as_render", "evidence", "ref", "thread_ref",
+    "from_retry_log", "same_event_as_render", "evidence", "ref", "thread_ref", "detail",
 ]  # fmt: skip
 KEY_FIELDS = [
     "code", "account_id", "email", "name", "signup_day", "auth_provider", "support_code",
@@ -92,26 +93,12 @@ def day(moment: datetime | None) -> str:
 
 
 async def read_all(now: datetime) -> tuple[dict, dict[str, Creator], dict[str, list]]:
-    from sqlalchemy import Integer, cast, exists, func, select, text
+    from sqlalchemy import func, select, text
 
     from app.auth import SYNTHETIC_USER_ID
     from app.database import AsyncSessionLocal
-    from app.models import (
-        ContentPlan,
-        CreationThread,
-        CreationThreadDeletion,
-        CreationThreadEvent,
-        CreatorAgentTurn,
-        InternalAccountGrant,
-        Job,
-        MobileIdentity,
-        MobileSession,
-        PlanItem,
-        User,
-        VideoFeedback,
-    )
-    from app.services.creation_health import RENDER_NOT_AN_ATTEMPT
-    from app.services.creator_attempts import CHAT_ERROR_EVENTS, Creator
+    from app.models import InternalAccountGrant, User
+    from app.services.creator_attempts import Creator, active_grant_conditions, read_raw
 
     async with AsyncSessionLocal() as db:
         # One consistent snapshot, and Postgres itself refuses any write.
@@ -122,11 +109,7 @@ async def read_all(now: datetime) -> tuple[dict, dict[str, Creator], dict[str, l
         internal = {
             str(r)
             for r in await db.scalars(
-                select(InternalAccountGrant.creator_id).where(
-                    InternalAccountGrant.status == "active",
-                    InternalAccountGrant.revoked_at.is_(None),
-                    InternalAccountGrant.effective_at <= func.now(),
-                )
+                select(InternalAccountGrant.creator_id).where(*active_grant_conditions())
             )
         }
         creators: dict[str, Creator] = {}
@@ -141,123 +124,10 @@ async def read_all(now: datetime) -> tuple[dict, dict[str, Creator], dict[str, l
                 excluded["internal"] += 1
             else:
                 creators[uid] = Creator(uid, r.email, r.name or "", r.auth_provider, r.created_at)
-
-        def seen(uid, *moments):
-            if uid in creators:
-                creators[uid].seen.extend(m for m in moments if m)
-
-        for r in await db.execute(
-            select(
-                MobileSession.user_id,
-                func.max(func.coalesce(MobileSession.last_used_at, MobileSession.created_at)),
-            ).group_by(MobileSession.user_id)
-        ):
-            seen(str(r[0]), r[1])
-        for r in await db.execute(
-            select(MobileIdentity.user_id, func.max(MobileIdentity.last_seen_at)).group_by(
-                MobileIdentity.user_id
-            )
-        ):
-            seen(str(r[0]), r[1])
-
-        threads = (
-            await db.execute(
-                select(
-                    CreationThread.id,
-                    CreationThread.creator_id,
-                    CreationThread.active_plan_item_id,
-                    CreationThread.active_job_id,
-                    CreationThread.created_at,
-                    CreationThread.updated_at,
-                    CreationThread.state["edit_format"].astext,
-                    cast(CreationThread.state["media_count"].astext, Integer),
-                    PlanItem.edit_format,
-                ).outerjoin(PlanItem, PlanItem.id == CreationThread.active_plan_item_id)
-            )
-        ).all()
-        events = (
-            await db.execute(
-                select(CreationThreadEvent.thread_id, CreationThreadEvent.event_type, func.count())
-                .where(CreationThreadEvent.event_type.in_(("user_message", *CHAT_ERROR_EVENTS)))
-                .group_by(CreationThreadEvent.thread_id, CreationThreadEvent.event_type)
-            )
-        ).all()
-        diagnostics = CreatorAgentTurn.plan_json["diagnostics"]
-        turns = (
-            await db.execute(
-                select(
-                    CreatorAgentTurn.id,
-                    CreatorAgentTurn.thread_id,
-                    CreatorAgentTurn.status,
-                    CreatorAgentTurn.created_at,
-                    CreatorAgentTurn.error["code"].astext,
-                    diagnostics["outcome"]["kind"].astext,
-                    diagnostics["outcome"]["code"].astext,
-                    diagnostics["cleared_failures"],
-                )
-            )
-        ).all()
-        jobs = (
-            await db.execute(
-                select(
-                    Job.id,
-                    Job.user_id,
-                    Job.status,
-                    Job.created_at,
-                    func.coalesce(Job.finished_at, Job.updated_at, Job.created_at),
-                    Job.failure_reason,
-                    Job.content_plan_item_id,
-                    Job.assembly_plan["cleared_failures"],
-                    PlanItem.edit_format,
-                )
-                .outerjoin(PlanItem, PlanItem.id == Job.content_plan_item_id)
-                .where(Job.user_id != SYNTHETIC_USER_ID)
-            )
-        ).all()
-        legacy_items = (
-            await db.execute(
-                select(
-                    PlanItem.id, ContentPlan.user_id, PlanItem.edit_format, ContentPlan.created_at
-                )
-                .join(ContentPlan, ContentPlan.id == PlanItem.content_plan_id)
-                .where(
-                    func.jsonb_array_length(PlanItem.clip_gcs_paths) > 0,
-                    # A cancelled or draft Job is not an attempt, so it does not hide the item.
-                    ~exists().where(
-                        Job.content_plan_item_id == PlanItem.id,
-                        Job.status.notin_(RENDER_NOT_AN_ATTEMPT),
-                    ),
-                    ~exists().where(CreationThread.active_plan_item_id == PlanItem.id),
-                )
-            )
-        ).all()
-        feedback = (
-            await db.execute(
-                select(VideoFeedback.user_id, VideoFeedback.signal, func.count())
-                .where(VideoFeedback.signal.in_(("up", "down")))
-                .group_by(VideoFeedback.user_id, VideoFeedback.signal)
-            )
-        ).all()
-        deletions = (
-            await db.execute(
-                select(
-                    CreationThreadDeletion.thread_id,
-                    CreationThreadDeletion.creator_id,
-                    CreationThreadDeletion.created_at,
-                )
-            )
-        ).all()
+        # The same reads as the admin creator list, for every account at once.
+        raw = await read_raw(db)
         await db.rollback()
 
-    raw = {
-        "threads": threads,
-        "events": events,
-        "turns": turns,
-        "jobs": jobs,
-        "legacy_items": legacy_items,
-        "feedback": feedback,
-        "deletions": deletions,
-    }
     accounts = {
         "total": total,
         "excluded_synthetic": excluded["synthetic"],
@@ -285,11 +155,11 @@ def build(accounts, creators, now, salt):
     from app.services.creator_attempts import (
         AFFECTED,
         BUCKETS,
-        FULL_EVIDENCE_DAYS,
+        LIMITS,
         PROBLEM_OUTCOMES,
-        bucket,
         evidence,
-        project_states,
+        summarize,
+        support_code,
     )
 
     codes = codes_for(sorted(creators), salt, "K")
@@ -303,54 +173,38 @@ def build(accounts, creators, now, salt):
     repeaters = 0
     for uid in sorted(creators, key=lambda u: codes[u]):
         c = creators[uid]
-        b = bucket(c)
-        buckets[b] += 1
+        counts = summarize(c, now)
+        buckets[counts.bucket] += 1
         code = codes[uid]
-        records = [a for a in c.attempts if a.kind != "deleted_project"]
-        # Counts never add a failed turn to the failed render it mirrors.
-        live = [a for a in records if not a.same_event]
-        dated = sorted(a.at for a in live if a.at)
-        ev = [evidence(a.at, now) for a in live]
-        failed = [a for a in live if a.outcome == "failed"]
-        reasons = Counter(a.reason for a in failed)
-        problem_attempts += sum(a.outcome in PROBLEM_OUTCOMES for a in live)
-        repeaters += len(failed) >= 2
+        reasons = Counter(a.reason for a in counts.failed)
+        problem_attempts += sum(a.outcome in PROBLEM_OUTCOMES for a in counts.live)
+        repeaters += len(counts.failed) >= 2
         creator_rows.append(
             {
                 "code": code,
-                "bucket": b,
-                "affected": AFFECTED[b],
+                "bucket": counts.bucket,
+                "affected": counts.affected,
                 "signup_day": day(c.signup),
-                "last_seen_day": day(max([*c.seen, *dated], default=None)),
-                "projects": len([p for p in c.projects if not p.startswith("deleted:")]),
-                "deleted_projects": len(c.attempts) - len(records),
-                "formats": "|".join(sorted(set(c.projects.values()) - {"unknown"})),
-                "attempts": len(live),
-                "failed": len(failed),
-                "failed_recovered": sum(a.recovered_later for a in failed),
-                "refused_blocked": sum(
-                    a.outcome in ("refused", "blocked", "recovery") for a in live
-                ),
-                "no_video_projects": project_states(c)["no_video"],
-                "finished_videos": sum(a.kind == "render" and a.outcome == "success" for a in live),
-                "in_progress": sum(a.outcome == "in_progress" for a in live),
+                "last_seen_day": day(counts.last_seen),
+                "projects": counts.projects,
+                "deleted_projects": counts.deleted_projects,
+                "formats": "|".join(counts.formats),
+                "attempts": len(counts.live),
+                "failed": len(counts.failed),
+                "failed_recovered": sum(a.recovered_later for a in counts.failed),
+                "refused_blocked": counts.refused_blocked,
+                "no_video_projects": counts.no_video_projects,
+                "finished_videos": counts.finished_videos,
+                "in_progress": counts.in_progress,
                 "thumbs_down": c.thumbs["down"],
                 "thumbs_up": c.thumbs["up"],
                 "failure_codes": "|".join(
                     f"{r}:{n}" for r, n in sorted(reasons.items(), key=lambda x: (-x[1], x[0]))
                 ),
                 "chat_errors_shown": c.chat_errors,
-                "first_attempt_day": day(dated[0]) if dated else "",
-                "last_attempt_day": day(dated[-1]) if dated else "",
-                "evidence": (
-                    "partial_older_than_30d"
-                    if "partial_older_than_30d" in ev
-                    else "full"
-                    if live
-                    else "tombstone_only"
-                    if c.attempts
-                    else "none"
-                ),
+                "first_attempt_day": day(counts.first_attempt),
+                "last_attempt_day": day(counts.last_attempt),
+                "evidence": counts.evidence,
             }
         )
         for a in sorted(c.attempts, key=lambda a: (a.at or now, a.kind, a.ref)):
@@ -374,6 +228,8 @@ def build(accounts, creators, now, salt):
                     # The thread id when the project is a chat project; item-only and
                     # job-only projects have none.
                     "thread_ref": "" if ":" in a.project else a.project,
+                    # Why a failed chat turn failed when its code is generic (KRI-1692).
+                    "detail": a.detail,
                 }
             )
         key_rows.append(
@@ -384,9 +240,7 @@ def build(accounts, creators, now, salt):
                 "name": c.name,
                 "signup_day": day(c.signup),
                 "auth_provider": c.auth_provider,
-                "support_code": hashlib.sha256(f"Kria support {uid}".encode())
-                .hexdigest()[:6]
-                .upper(),
+                "support_code": support_code(uid),
             }
         )
     summary = {
@@ -403,15 +257,7 @@ def build(accounts, creators, now, salt):
             "creators_with_two_or_more_failures": repeaters,
         },
         "attempts": {kind: dict(sorted(c.items())) for kind, c in sorted(by_kind.items())},
-        "limits": [
-            "Errors shown only on the phone, failed uploads and save to Photos are not stored.",
-            f"Older than {FULL_EVIDENCE_DAYS} days: tool receipts and approvals are purged; "
-            "jobs, turns and chat events remain.",
-            "A Job keeps at most its last 20 retried failures.",
-            "A failed chat turn and a failed render are one event only when project and reason "
-            "match; other pairs count as two.",
-            "Deleted projects and deleted accounts leave little or nothing.",
-        ],
+        "limits": list(LIMITS),
     }
     return creator_rows, attempt_rows, key_rows, summary
 

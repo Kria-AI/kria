@@ -28,6 +28,7 @@ from app.routes import (
     admin_creator_incidents,
     admin_creator_memory,
     admin_creator_style,
+    admin_creators,
     admin_edit_feedback,
     admin_generated_media,
     admin_generative,
@@ -414,6 +415,7 @@ app.include_router(
     prefix="/admin/creation-threads",
     tags=["admin-creation-threads"],
 )
+app.include_router(admin_creators.router, prefix="/admin/creators", tags=["admin-creators"])
 app.include_router(admin_plan_items.router, prefix="/admin/plan-items", tags=["admin-plan-items"])
 app.include_router(admin_music.router, prefix="/admin/music-tracks", tags=["admin-music"])
 app.include_router(
