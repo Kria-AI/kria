@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.6.0] - 2026-12-20
+
+### Fixed
+- fix(ios): show a creator's Stop as 'You stopped this video', not a failure (KRI-1843) (#2783) <!-- release-pr: 2783 -->
+
 ## [0.92.5.0] - 2026-12-20
 
 ### Changed
