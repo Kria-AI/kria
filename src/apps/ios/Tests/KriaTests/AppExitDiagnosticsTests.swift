@@ -1,0 +1,165 @@
+import XCTest
+@testable import Kria
+
+/// KRI-1849: the app closed twice on the way from the editor back to the chat and left nothing anyone could read. The
+/// marker says whether the last run ended while the app was on screen (iOS ended it: a crash, a watchdog or a memory
+/// kill) and what it was doing; iOS's own reports arrive through MetricKit at the next launch.
+///
+/// Written down before the code, the ways this could fail:
+/// - the marker is cleared before it is read, so a close is never reported;
+/// - a run that left the screen first (pressed Home, swiped to the app switcher, force-quit) is reported as a close;
+/// - one close is reported at every launch after it;
+/// - a missing or damaged marker file crashes the launch or reports a close that did not happen;
+/// - a step from long ago blames a later, unrelated close on the editor;
+/// - an iOS report whose shape is unexpected crashes the parser;
+/// - the frames come from a thread other than the one iOS blamed;
+/// - the record carries more than codes, iOS's reason and binary names with offsets (never anything a creator made);
+/// - normal exits alone write a row that pushes a failure out of the diagnostics ring.
+final class AppExitDiagnosticsTests: XCTestCase {
+    private var directory: URL!
+    private let launch = Date(timeIntervalSince1970: 1_800_000_000)
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("app-run-\(UUID().uuidString)")
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// A new store reads what the last one wrote, as the next launch does.
+    private func nextLaunch() -> AppRunMarkerStore { AppRunMarkerStore(directory: directory) }
+
+    func testARunThatEndedOnScreenIsReportedAtTheNextLaunchWithItsBuildAndLastStep() {
+        let first = nextLaunch()
+        XCTAssertNil(first.beginRun(build: "2240", now: launch), "a first launch has nothing to report")
+        first.setOnScreen(true)
+        first.step("editor-return", now: launch.addingTimeInterval(412))
+
+        let previous = nextLaunch().beginRun(build: "2241", now: launch.addingTimeInterval(900))
+
+        XCTAssertEqual(previous?.build, "2240")
+        XCTAssertEqual(previous?.step, "editor-return")
+        let fields = previous.map { AppExitReport.endedOnScreenFields($0, build: "2241") }
+        XCTAssertEqual(fields, ["build": "2240", "thisBuild": "2241", "step": "editor-return", "stepAtRunS": "412"])
+    }
+
+    func testARunThatLeftTheScreenFirstIsNotReported() {
+        let first = nextLaunch()
+        _ = first.beginRun(build: "2240", now: launch)
+        first.setOnScreen(true)
+        first.step("editor-return", now: launch.addingTimeInterval(5))
+        first.setOnScreen(false)
+
+        XCTAssertNil(nextLaunch().beginRun(build: "2240", now: launch.addingTimeInterval(60)),
+                     "leaving the screen (Home, the app switcher, a force-quit after it) is not a close")
+    }
+
+    func testAReportedCloseIsReportedOnceNotAtEveryLaunchAfterIt() {
+        let first = nextLaunch()
+        _ = first.beginRun(build: "2240", now: launch)
+        first.setOnScreen(true)
+        XCTAssertNotNil(nextLaunch().beginRun(build: "2240", now: launch.addingTimeInterval(60)))
+
+        XCTAssertNil(nextLaunch().beginRun(build: "2240", now: launch.addingTimeInterval(120)),
+                     "the launch that reported the close started a fresh marker, and that run never came on screen")
+    }
+
+    func testADamagedMarkerReportsNothingAndIsReplaced() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("{\"build\":".utf8).write(to: directory.appendingPathComponent("kria-app-run.json"))
+
+        let store = nextLaunch()
+        XCTAssertNil(store.beginRun(build: "2240", now: launch))
+        store.setOnScreen(true)
+        XCTAssertNotNil(nextLaunch().beginRun(build: "2240", now: launch.addingTimeInterval(60)),
+                        "the damaged file was replaced by a readable marker")
+    }
+
+    func testClearingAStepLeavesALaterStepInPlace() {
+        let store = nextLaunch()
+        _ = store.beginRun(build: "2240", now: launch)
+        store.setOnScreen(true)
+        store.step("editor-return", now: launch.addingTimeInterval(1))
+        store.clearStep("editor-return")
+        store.step("export", now: launch.addingTimeInterval(2))
+        store.clearStep("editor-return")
+
+        let previous = nextLaunch().beginRun(build: "2240", now: launch.addingTimeInterval(60))
+        XCTAssertEqual(previous?.step, "export", "clearing the editor's step must not wipe a step set after it")
+        XCTAssertEqual(previous.map { AppExitReport.endedOnScreenFields($0, build: "2240") }?["stepAtRunS"], "2")
+    }
+
+    func testAClearedStepIsReportedAsNone() {
+        let store = nextLaunch()
+        _ = store.beginRun(build: "2240", now: launch)
+        store.setOnScreen(true)
+        store.step("editor-return", now: launch.addingTimeInterval(1))
+        store.clearStep("editor-return")
+
+        let previous = nextLaunch().beginRun(build: "2240", now: launch.addingTimeInterval(60))
+        XCTAssertEqual(previous.map { AppExitReport.endedOnScreenFields($0, build: "2240") },
+                       ["build": "2240", "thisBuild": "2240", "step": "none"])
+    }
+
+    // MARK: - iOS's reports (MetricKit)
+
+    /// The shape of `MXCallStackTree.jsonRepresentation()`: a root frame is where the thread was, its sub-frames
+    /// the callers below it.
+    private func callStacks(attributedIndex: Int?) -> Data {
+        func frame(_ binary: String, _ offset: Int, _ callers: [[String: Any]] = []) -> [String: Any] {
+            ["binaryUUID": "70B89F27-1634-3580-A695-57CDB41D7743", "offsetIntoBinaryTextSegment": offset,
+             "sampleCount": 1, "binaryName": binary, "address": 7_210_909_624, "subFrames": callers]
+        }
+        let background = frame("libsystem_kernel.dylib", 0x1234, [frame("libdispatch.dylib", 0x99)])
+        let main = frame("SwiftUI", 0x3a_bc10, [frame("SwiftUICore", 0x51_0000, [frame("Kria", 0x1f_2e40,
+            [frame("UIKitCore", 0x88, [frame("CoreFoundation", 0x77, [frame("GraphicsServices", 0x66,
+            [frame("Kria", 0x10)])])])])])])
+        let stacks = [background, main].enumerated().map { index, root in
+            ["threadAttributed": index == attributedIndex, "callStackRootFrames": [root]] as [String: Any]
+        }
+        return try! JSONSerialization.data(withJSONObject: ["callStackPerThread": true, "callStacks": stacks])
+    }
+
+    func testTheFramesComeFromTheThreadIOSBlamedTopFirst() {
+        XCTAssertEqual(AppExitReport.topFrames(callStackJSON: callStacks(attributedIndex: 1), limit: 4),
+                       "SwiftUI+0x3abc10 SwiftUICore+0x510000 Kria+0x1f2e40 UIKitCore+0x88")
+    }
+
+    func testWithNoThreadBlamedTheFirstThreadIsUsed() {
+        XCTAssertEqual(AppExitReport.topFrames(callStackJSON: callStacks(attributedIndex: nil), limit: 6),
+                       "libsystem_kernel.dylib+0x1234 libdispatch.dylib+0x99")
+    }
+
+    func testAReportOfAnUnexpectedShapeGivesNoFramesAndDoesNotCrash() {
+        XCTAssertEqual(AppExitReport.topFrames(callStackJSON: Data("not json".utf8)), "")
+        XCTAssertEqual(AppExitReport.topFrames(callStackJSON: Data("{\"callStacks\":[{\"callStackRootFrames\":[{}]}]}".utf8)), "")
+        XCTAssertEqual(AppExitReport.topFrames(callStackJSON: Data("[1,2]".utf8)), "")
+    }
+
+    func testACrashReportKeepsCodesIOSReasonAndFramesOnly() {
+        let reason = "Namespace FRONTBOARD, Code 0x8badf00d, Description: scene-update watchdog transgression: "
+            + String(repeating: "x", count: 200)
+        let fields = AppExitReport.crashFields(signal: 9, exceptionType: 10, exceptionCode: 0, reason: reason,
+                                               build: "2240", frames: "SwiftUI+0x3abc10")
+        XCTAssertEqual(Set(fields.keys), ["signal", "exceptionType", "exceptionCode", "reason", "build", "frames"])
+        XCTAssertEqual(fields["signal"], "9")
+        XCTAssertEqual(fields["reason"]?.count, 160, "iOS's reason is cut short")
+        XCTAssertTrue(fields["reason"]?.hasPrefix("Namespace FRONTBOARD, Code 0x8badf00d") == true)
+        XCTAssertEqual(AppExitReport.crashFields(signal: nil, exceptionType: nil, exceptionCode: nil, reason: nil,
+                                                 build: nil, frames: ""),
+                       ["build": "unknown", "frames": "none"])
+    }
+
+    func testAHangReportKeepsItsLengthAndFrames() {
+        XCTAssertEqual(AppExitReport.hangFields(seconds: 9.64, build: "2240", frames: "SwiftUI+0x3abc10"),
+                       ["hangMs": "9640", "build": "2240", "frames": "SwiftUI+0x3abc10"])
+    }
+
+    func testOnlyAbnormalForegroundExitsWriteARow() {
+        XCTAssertNil(AppExitReport.foregroundExitFields(["normal": 14, "watchdog": 0, "memoryLimit": 0]),
+                     "normal exits alone write nothing")
+        XCTAssertEqual(AppExitReport.foregroundExitFields(["normal": 14, "watchdog": 2, "memoryLimit": 0, "badAccess": 1]),
+                       ["watchdog": "2", "badAccess": "1"])
+    }
+}
