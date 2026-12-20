@@ -1,0 +1,25 @@
+{
+  "effect_id": "08",
+  "template_version": "fal-effect-routing.v1",
+  "endpoint": "alibaba/happy-wan/image-to-video",
+  "required_inputs": [
+    "prompt",
+    "start_image_url",
+    "end_image_url"
+  ],
+  "settings": {
+    "duration": 3,
+    "resolution": "720p",
+    "aspect_ratio": "16:9",
+    "audio": false
+  },
+  "resolved_input": {
+    "prompt": "A magical handcrafted Portuguese travel postcard. Zoom straight into the creamy white gelato, the white surface turns into glossy ivory ceramic hand-painted with intricate cobalt blue Portuguese azulejo tiles. The blue brush lines form the outlines of a Lisbon street in perspective. Camera travels into the painting until it seamlessly becomes the real street in the final image. Playful and very fluid. No cuts, no titles.",
+    "duration": 3,
+    "resolution": "720p",
+    "aspect_ratio": "16:9",
+    "audio": false,
+    "start_image_url": "fixture://cleared/08/start-gelato",
+    "end_image_url": "fixture://cleared/08/end-lisbon"
+  }
+}

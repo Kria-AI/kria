@@ -445,11 +445,14 @@ async def test_the_first_run_never_reads_a_failure_older_than_30_days(fresh_curs
         await db.execute(delete(CreatorIncidentCursor))
         await db.commit()
     # One row per run: the first row a fresh cursor reads is the oldest one it will ever read.
+    # The floor is taken before the run: with nothing to read, the cursor stays at the run's
+    # own `now - 30 days`, which a floor taken after the run would be microseconds past.
     monkeypatch.setattr(ci, "BATCH_SIZE", 1)
+    async with AsyncSessionLocal() as db:
+        floor = await db.scalar(select(func.now() - timedelta(days=30)))
     await run()
     async with AsyncSessionLocal() as db:
         cursor = await db.get(CreatorIncidentCursor, 1)
-        floor = await db.scalar(select(func.now() - timedelta(days=30)))
     assert cursor.turns_after_updated_at >= floor
     assert await incidents(owner) == []
 

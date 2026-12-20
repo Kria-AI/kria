@@ -371,6 +371,35 @@ class JourneyRegistryTests(unittest.TestCase):
             self.tree.manifest.write_text(json.dumps(rows))
             self.assertEqual(self.tree.check(), [], live)
 
+    def test_skip_step_drops_files_a_prior_step_already_ran(self):
+        camera = registry.api_tests("kri-729-camera-roll-recommendations")
+        overlap = set(camera) & set(registry.step_files("kri-492-length-ownership"))
+        self.assertTrue(
+            overlap, "camera-roll no longer shares export files with KRI-492"
+        )
+        kept = registry.tests_for_ids(
+            ["kri-729-camera-roll-recommendations"],
+            skip_step="kri-492-length-ownership",
+        )
+        self.assertEqual(set(kept), set(camera) - overlap)
+        self.assertTrue(kept)
+        self.assertEqual(
+            registry.tests_for_ids(["kri-729-camera-roll-recommendations"]),
+            camera,
+        )
+
+    def test_camera_roll_workflow_skips_export_files_only_after_kri492(self):
+        workflow = (SCRIPT.parents[2] / ".github/workflows/ci.yml").read_text()
+        step = workflow.split(
+            "Verify camera-roll ideas, item states and export proof on the server", 1
+        )[1].split("Verify informative text roles", 1)[0]
+        self.assertIn("--skip-step kri-492-length-ownership", step)
+        self.assertIn("kri-492-length-ownership", step)
+        self.assertIn(
+            "tests kri-729-camera-roll-recommendations",
+            step,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

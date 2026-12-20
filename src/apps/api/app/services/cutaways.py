@@ -25,6 +25,12 @@ from app.agents._runtime import RunContext
 from app.config import settings
 from app.models import CreationThread, GeneratedMediaOperation, Job, PlanItem, User
 from app.services import scene_placement
+from app.services.client_protocol import (
+    GENERATED_CUTAWAYS_FEATURE,
+    GENERATED_CUTAWAYS_PROTOCOL,
+    current_client_features,
+    parse_client_features,
+)
 from app.services.fal_video_jobs import (
     HAPPY_WAN_PRIME_T2V,
     MAX_ADMISSION_TRIES,
@@ -63,14 +69,23 @@ def available(user_id: uuid.UUID) -> bool:
     return settings.generated_cutaways_for(user_id) and generated_scenes_available(user_id)
 
 
+def build_ok(protocol: int | None, features: object = None) -> bool:
+    """Does the calling app draw clips? The number alone also admits another branch's build.
+
+    ``features`` is the calling request's tokens, or a turn's stamped ``client_features``.
+    Omitted, the current request's tokens are used.
+    """
+    declared = current_client_features() if features is None else parse_client_features(features)
+    return bool(
+        protocol is not None
+        and protocol >= max(GENERATED_CUTAWAYS_PROTOCOL, settings.kria_minimum_client_protocol)
+        and GENERATED_CUTAWAYS_FEATURE in declared
+    )
+
+
 def capability(user_id: uuid.UUID, native_client: bool, protocol: int | None) -> bool:
     """May the app offer clips to this account? The same gate as every route here."""
-    return bool(
-        native_client
-        and protocol is not None
-        and protocol >= settings.kria_minimum_client_protocol
-        and available(user_id)
-    )
+    return bool(native_client and build_ok(protocol) and available(user_id))
 
 
 class Passage(NamedTuple):
@@ -148,13 +163,34 @@ def _in_the_way(take: SceneTake, passage: Passage) -> str:
     return "video_ends" if ends else "no_room"
 
 
-def _prompt(quote: str) -> str:
+def template_prompt(quote: str) -> str:
+    """The fixed prompt used when chat has not stored a passage-specific one."""
     return (
         "Realistic cinematic cutaway for a spoken video. One continuous shot that illustrates "
         f"these words: “{quote}”. One clear subject, one simple action, one setting. Natural "
         "light, shallow depth of field, vertical framing. Any person is anonymous, with no face "
         "in view. No text, captions, logos, brand names or watermarks."
     )
+
+
+def _prompt(quote: str) -> str:
+    return template_prompt(quote)
+
+
+def stored_prompt(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, cutaway_id: uuid.UUID
+) -> str | None:
+    """The prompt chat wrote for this offer, so a later quote keeps the same digest."""
+    thread = db.scalar(
+        select(CreationThread).where(
+            CreationThread.active_plan_item_id == item_id,
+            CreationThread.creator_id == owner_id,
+        )
+    )
+    offers = (thread.state or {}).get("cutaway_offers") if thread is not None else None
+    rec = offers.get(str(cutaway_id)) if isinstance(offers, dict) else None
+    prompt = rec.get("prompt") if isinstance(rec, dict) else None
+    return prompt if isinstance(prompt, str) and prompt.strip() else None
 
 
 def _edit(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:
@@ -305,7 +341,7 @@ def quote_cutaway(
     if not has_room_sync(db, item_id):
         raise CutawayRefused(VISUALS_FULL)
     payload = {
-        "prompt": _prompt(quote),
+        "prompt": stored_prompt(db, owner_id, item_id, cutaway_id) or _prompt(quote),
         "duration": SHORTEST_CLIP_S if length_s <= SHORTEST_CLIP_S else LONGEST_CLIP_S,
         "resolution": "720p",
         "aspect_ratio": "9:16",
@@ -389,7 +425,11 @@ def approve_take(
         "quote": offer.quote,
         "said_at_s": offer.said_at_s,
         "replaces_card": offer.replaces_card,
-        "prompt_version": PROMPT_VERSION,
+        "prompt_version": (
+            "cutaway-writer.v1"
+            if stored_prompt(db, owner_id, item_id, offer.cutaway_id)
+            else PROMPT_VERSION
+        ),
     }
     try:
         submit_video_job(
@@ -632,6 +672,12 @@ def _settle(db: Session, takes: list[GeneratedMediaOperation]) -> None:
             _note(db, take, settled=True)
 
 
+def _leave(db: Session, shown: tuple[GeneratedMediaOperation, dict[str, Any]] | None) -> None:
+    """Keep where in its video a take started, for when the creator goes back to it."""
+    if shown:
+        _note(db, shown[0], left_trim_s=shown[1].get("clip_trim_start_s"))
+
+
 def _show(
     db: Session,
     owner_id: uuid.UUID,
@@ -653,6 +699,7 @@ def _show(
         _settle(db, takes)
         _note(db, chosen, settled=True, refused=None, standing=standing)
         return None
+    trim_s = float(_facts(chosen).get("left_trim_s") or 0.0)
     before_s = float(shown[1]["end_s"]) - float(shown[1]["start_s"]) if shown else None
     change = {
         "id": str(uuid.uuid4()),
@@ -665,6 +712,7 @@ def _show(
 
     def written(card: dict[str, Any]) -> None:
         _settle(db, takes)
+        _leave(db, shown)
         _note(
             db,
             chosen,
@@ -703,7 +751,8 @@ def _show(
             from_asset_id=None,
             from_path=shown[0].output_path,
             to_asset_id=chosen.asset_id,
-            length_s=min(before_s, float(chosen.duration_s)),
+            length_s=min(before_s, float(chosen.duration_s) - trim_s),
+            trim_start_s=trim_s,
             clip=True,
             on_write=written,
         )
@@ -744,7 +793,8 @@ def undo_change(
     if found is None:
         raise CutawayRefused("not_found")
     take, change = found
-    if _scene(db, owner_id, item_id).newest_change(take) != change:
+    scene = _scene(db, owner_id, item_id)
+    if scene.newest_change(take) != change:
         if change["undone"]:
             db.rollback()
             return read_cutaway(db, owner_id, item_id, cutaway_id)
@@ -752,6 +802,7 @@ def undo_change(
 
     def written(_card: dict[str, Any] | None) -> None:
         _settle(db, takes)
+        _leave(db, scene.card_of([take]))
         changes = [
             {**c, "undone": True} if c["id"] == change["id"] else c for c in _facts(take)["changes"]
         ]

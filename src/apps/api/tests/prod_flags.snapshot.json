@@ -473,6 +473,14 @@
       "source": "default",
       "value": false
     },
+    "generated_instrumentals_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "generated_instrumentals_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "generated_media_live_approved": {
       "source": "default",
       "value": false
