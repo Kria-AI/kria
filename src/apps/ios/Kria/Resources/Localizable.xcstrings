@@ -6278,6 +6278,22 @@
         }
       }
     },
+    "Couldn’t check this version" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Version konnte nicht geprüft werden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu sürüm kontrol edilemedi"
+          }
+        }
+      }
+    },
     "Couldn’t reach Kria. Try again." : {
       "localizations" : {
         "de" : {

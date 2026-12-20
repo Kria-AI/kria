@@ -190,6 +190,84 @@ import XCTest
         XCTAssertTrue(clips.isClip(asset: "asset-\(Self.first)"))
     }
 
+    func testD21ARefusedCheckEndsTheSpinnerAndCheckingAgainBuysNothing() async {
+        let refused = APIError.conflict(detail: ConflictDetail("This clip can’t be read now.", code: "not_now"))
+        let client = FakeCutawayClient(lists: [[Self.making]], polls: [Self.placed], pollFailures: 1, pollError: refused)
+        let clips = rig(client)
+        await clips.load()
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["list", "poll"])
+        XCTAssertTrue(clips.isUnchecked(Self.id), "the server still said it was being made")
+        XCTAssertEqual(clips.problem(Self.id), "This clip can’t be read now.")
+        clips.checkAgain(Self.id)
+        clips.checkAgain(Self.id)
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls.dropFirst(2), ["list", "poll", "draft"])
+        XCTAssertFalse(clips.isUnchecked(Self.id))
+        XCTAssertNil(clips.problem(Self.id))
+        XCTAssertEqual(clips.cutaway(Self.id), Self.placed)
+    }
+
+    func testD21AnAnswerThatCannotBeReadEndsTheSpinnerToo() async {
+        let unreadable = DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: ""))
+        let client = FakeCutawayClient(lists: [[Self.making]], polls: [Self.placed], pollFailures: 1, pollError: unreadable)
+        let clips = rig(client)
+        await clips.load()
+        await clips.waitForIdle()
+        XCTAssertTrue(clips.isUnchecked(Self.id))
+    }
+
+    func testD10WithNoConnectionTheChecksEnd() async {
+        let client = FakeCutawayClient(lists: [[Self.making]], polls: [Self.placed], pollFailures: 1000)
+        let clips = rig(client)
+        await clips.load()
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls.filter { $0 == "poll" }.count, 20)
+        XCTAssertTrue(clips.isUnchecked(Self.id))
+    }
+
+    func testD22TheChecksEndWithTheLastScreenAndGoOnWhenOneComesBack() async {
+        let client = FakeCutawayClient(lists: [[Self.making]], polls: [Self.making])
+        let clips = rig(client)
+        await clips.load()
+        let chat = Task { await clips.watch() }, editor = Task { await clips.watch() }
+        await polls(client, past: 2)
+        chat.cancel()
+        await chat.value
+        await polls(client, past: client.calls.count + 2)
+        editor.cancel()
+        await editor.value
+        let closed = client.calls.count
+        await clips.load()
+        try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertLessThanOrEqual(client.calls.count, closed + 2, "the list, and a check that was already sent")
+        let again = Task { await clips.watch() }
+        await polls(client, past: client.calls.count + 2)
+        again.cancel()
+        await again.value
+    }
+
+    func testD22AScreenThatGoesAwayLetsItsClipsGo() async {
+        let client = FakeCutawayClient(lists: [[Self.making]], polls: [Self.making])
+        weak var gone: CutawayCoordinator?
+        do {
+            let clips = rig(client)
+            gone = clips
+            await clips.load()
+            let screen = Task { [weak clips] in await clips?.watch() }
+            await polls(client, past: 2)
+            screen.cancel()
+            await screen.value
+        }
+        for _ in 0..<100 where gone != nil { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertNil(gone)
+    }
+
+    private func polls(_ client: FakeCutawayClient, past count: Int) async {
+        for _ in 0..<1000 where client.calls.count <= count { try? await Task.sleep(for: .milliseconds(2)) }
+        XCTAssertGreaterThan(client.calls.count, count, "the checks go on")
+    }
+
     func testAnOfferWhoseClipExistsAsksForNoQuote() async {
         let client = FakeCutawayClient(lists: [[Self.placed]])
         let clips = rig(client)
@@ -258,11 +336,12 @@ private final class FakeCutawayClient: CutawayClient, @unchecked Sendable {
     private var recorded: [String] = []
     private var lists: [[Cutaway]], quoteFailures: [Error], quotes: [CutawayQuote]
     private var makes: [Result<Cutaway, Error>], moves: [Result<Cutaway, Error>], polls: [Cutaway], pollFailures: Int
+    private let pollError: Error
 
     init(lists: [[Cutaway]] = [], quoteFailures: [Error] = [], quotes: [CutawayQuote] = [], makes: [Result<Cutaway, Error>] = [],
-         moves: [Result<Cutaway, Error>] = [], polls: [Cutaway] = [], pollFailures: Int = 0) {
+         moves: [Result<Cutaway, Error>] = [], polls: [Cutaway] = [], pollFailures: Int = 0, pollError: Error = APIError.offline) {
         (self.lists, self.quoteFailures, self.quotes, self.makes) = (lists, quoteFailures, quotes, makes)
-        (self.moves, self.polls, self.pollFailures) = (moves, polls, pollFailures)
+        (self.moves, self.polls, self.pollFailures, self.pollError) = (moves, polls, pollFailures, pollError)
     }
 
     var calls: [String] { lock.withLock { recorded } }
@@ -296,7 +375,7 @@ private final class FakeCutawayClient: CutawayClient, @unchecked Sendable {
     func pollCutaway(itemID: String, cutawayID: String) async throws -> Cutaway {
         record("poll")
         return try lock.withLock {
-            if pollFailures > 0 { pollFailures -= 1; throw APIError.offline }
+            if pollFailures > 0 { pollFailures -= 1; throw pollError }
             return try next(&polls)
         }
     }

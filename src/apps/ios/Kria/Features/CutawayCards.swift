@@ -10,6 +10,8 @@ enum CutawayText {
 
     static func version(_ index: Int) -> String { String(localized: "Version \(index + 1)") }
 
+    static var unchecked: String { String(localized: "Couldn’t check this version") }
+
     /// The server's own sentence when it has one; a version that is ready and not shown needs none.
     static func state(_ take: Cutaway.Take) -> String? {
         if let message = take.message, !message.isEmpty { return message }
@@ -65,8 +67,15 @@ struct CutawayRow: View {
 
     private func progress(_ clip: Cutaway) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) { state(clip); Spacer(minLength: 0); actions(clip) }
-            VStack(alignment: .leading, spacing: 8) { state(clip); actions(clip) }
+            // At its own width, or the row counts as fitting with its words broken.
+            HStack(spacing: 12) { state(clip); Spacer(minLength: 0); HStack(spacing: 8) { actions(clip) }.fixedSize() }
+            VStack(alignment: .leading, spacing: 8) {
+                state(clip)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { actions(clip) }.fixedSize()
+                    VStack(alignment: .leading, spacing: 8) { actions(clip) }
+                }
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
@@ -75,7 +84,9 @@ struct CutawayRow: View {
 
     @ViewBuilder private func state(_ clip: Cutaway) -> some View {
         Group {
-            if clip.isMaking || clip.isFirstOnItsWay {
+            if clips.isUnchecked(clip.id) {
+                Text(CutawayText.unchecked).foregroundStyle(KriaColor.ink)
+            } else if clip.isMaking || clip.isFirstOnItsWay {
                 HStack(spacing: 6) {
                     KriaActivity(size: 14)
                     Text(clip.activeTakeID == nil ? String(localized: "Making") : String(localized: "Making a new version"))
@@ -103,17 +114,16 @@ struct CutawayRow: View {
     }
 
     @ViewBuilder private func actions(_ clip: Cutaway) -> some View {
+        if clips.isUnchecked(clip.id) { CutawayCheckAgainButton(id: clip.id, clips: clips) }
         if let card = clip.cardID {
-            HStack(spacing: 8) {
-                Button("Open") { open(card) }
-                    .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
-                    .accessibilityIdentifier("cutaway-open")
-                if clip.undoChangeID != nil {
-                    Button("Undo") { clips.undo(id) }
-                        .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, isLoading: step == .undoing))
-                        .disabled(step != nil)
-                        .accessibilityIdentifier("cutaway-undo")
-                }
+            Button("Open") { open(card) }
+                .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
+                .accessibilityIdentifier("cutaway-open")
+            if clip.undoChangeID != nil {
+                Button("Undo") { clips.undo(id) }
+                    .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, isLoading: step == .undoing))
+                    .disabled(step != nil)
+                    .accessibilityIdentifier("cutaway-undo")
             }
         } else if !clip.pending {
             if let ready = clip.takes.last(where: \.canChoose) {
@@ -125,6 +135,20 @@ struct CutawayRow: View {
                 CutawayAnotherButton(id: id, clips: clips)
             }
         }
+    }
+}
+
+/// The checks stopped with a version still on its way. Asking again buys nothing.
+private struct CutawayCheckAgainButton: View {
+    let id: String
+    @ObservedObject var clips: CutawayCoordinator
+    var fullWidth = false
+
+    var body: some View {
+        Button("Check again") { clips.checkAgain(id) }
+            .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: fullWidth, isLoading: clips.step(id) == .checking))
+            .disabled(clips.step(id) != nil)
+            .accessibilityIdentifier("cutaway-check-again")
     }
 }
 
@@ -173,6 +197,7 @@ struct CutawayVersions: View {
             if let problem = clips.problem(clip.id) {
                 KriaInlineFailure(text: problem).accessibilityIdentifier("cutaway-problem")
             }
+            if clips.isUnchecked(clip.id) { CutawayCheckAgainButton(id: clip.id, clips: clips, fullWidth: true) }
             CutawayAnotherButton(id: clip.id, clips: clips, fullWidth: true)
             if clip.undoChangeID != nil, !isBehind {
                 Button("Undo") { clips.undo(clip.id, settle: settle) }
@@ -214,7 +239,7 @@ struct CutawayVersions: View {
             }
         }
         .accessibilityLabel(CutawayText.version(index))
-        .accessibilityValue(CutawayText.state(take) ?? "")
+        .accessibilityValue(state(take) ?? "")
         .accessibilityIdentifier("cutaway-version-\(index)")
     }
 
@@ -228,14 +253,14 @@ struct CutawayVersions: View {
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text(CutawayText.version(index)).kriaType(.button).foregroundStyle(KriaColor.ink)
-                if let state = CutawayText.state(take) {
+                if let state = state(take) {
                     Text(state).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
                 }
             }
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            if take.state == .making || step == .choosing(take.id) {
+            if take.state == .making && !clips.isUnchecked(clip.id) || step == .choosing(take.id) {
                 KriaActivity(size: 16).accessibilityHidden(true)
             } else if shown {
                 Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(KriaColor.ink).accessibilityHidden(true)
@@ -245,6 +270,10 @@ struct CutawayVersions: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .contentShape(Rectangle())
+    }
+
+    private func state(_ take: Cutaway.Take) -> String? {
+        take.state == .making && clips.isUnchecked(clip.id) ? CutawayText.unchecked : CutawayText.state(take)
     }
 
     private func choose(_ take: String) { clips.choose(clip.id, take: take, settle: settle) }

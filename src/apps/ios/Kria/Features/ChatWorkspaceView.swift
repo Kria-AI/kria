@@ -3537,9 +3537,11 @@ private struct CreationWorkspaceView: View {
 
     private func loadCutaways() async {
         guard let cutawayItemID else { return }
-        cutaways.configure(client: model.api, itemID: cutawayItemID, consent: { await auth.generatedMediaConsent.answer() },
-                           draftChanged: { await editorSession.synchronizePromptRevision() })
+        // `self` would keep the whole chat: it holds `cutaways`.
+        cutaways.configure(client: model.api, itemID: cutawayItemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
+                           draftChanged: { [weak editorSession] in await editorSession?.synchronizePromptRevision() })
         await cutaways.load()
+        await cutaways.watch()
     }
 
     @ViewBuilder private func sceneSetRow(_ entry: SceneSetEntry) -> some View {

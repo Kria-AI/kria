@@ -5,6 +5,9 @@ import XCTest
 /// docs/pipelines/generated-scenes.md, "On the iPhone".
 @MainActor
 final class CutawayUITests: XCTestCase {
+    private static let sceneActions = ["native-editor-scene-changes", "native-editor-scene-edit-words", "native-editor-scene-edit-prompt",
+                                       "visuals-edit-scene-copy", "native-editor-visual-display"]
+
     override func setUp() { continueAfterFailure = false }
 
     private func launch(_ environment: [String: String] = [:], language: String? = nil, largestText: Bool = false,
@@ -19,12 +22,16 @@ final class CutawayUITests: XCTestCase {
         return app
     }
 
-    private func launchEditor(language: String? = nil, textSize: String? = nil) -> XCUIApplication {
+    private func launchEditor(language: String? = nil, textSize: String? = nil, unread: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-scene-trim"]
         if let language { app.launchArguments += ["-AppleLanguages", "(\(language))", "-AppleLocale", "\(language)_\(language.uppercased())"] }
         app.launchEnvironment = ["UI_TEST_REDUCE_MOTION": "1", "KRIA_CHAT_SCENE_SETS": "1", "KRIA_EDITOR_SCENE_CARD": "upload-on-top",
                                  "KRIA_EDITOR_CUTAWAY_CARD": "scene-cover"]
+        if unread {
+            app.launchEnvironment["KRIA_EDITOR_CUTAWAY_CARD"] = nil
+            app.launchEnvironment["KRIA_EDITOR_CUTAWAY_UNREAD"] = "1"
+        }
         if let textSize { app.launchEnvironment["UI_TEST_DYNAMIC_TYPE_SIZE"] = textSize }
         app.launch()
         let card = element(app, "native-editor-timeline-media_overlay-scene-cover")
@@ -146,6 +153,32 @@ final class CutawayUITests: XCTestCase {
         XCTAssertTrue(app.buttons["cutaway-another"].isEnabled)
     }
 
+    func testD21ARefusedCheckOffersToCheckAgainInsteadOfSpinning() {
+        let app = launch(["KRIA_CHAT_CUTAWAY_REFUSE": "1"])
+        openOffer(app).tap()
+        wait(for: element(app, "cutaway-state"), "label CONTAINS %@", "Couldn’t check this version")
+        shot(app, "cutaway-unchecked")
+        app.buttons["cutaway-check-again"].tap()
+        wait(for: element(app, "cutaway-state"), "label CONTAINS %@", "Added")
+        XCTAssertFalse(element(app, "cutaway-problem").exists)
+    }
+
+    func testD18AClipToCheckKeepsItsActionsInWholeWords() {
+        for (language, largest) in [(nil, false), ("de", false), ("tr", true), ("de", true)] as [(String?, Bool)] {
+            let app = launch(["KRIA_CHAT_CUTAWAY_REVIEW": "1"], language: language, largestText: largest)
+            openOffer(app, language: language).tap()
+            let open = app.buttons["cutaway-open"], undo = app.buttons["cutaway-undo"]
+            XCTAssertTrue(open.waitForExistence(timeout: 40))
+            reveal(undo, in: app)
+            shot(app, "cutaway-check-chat-\(language ?? "en")\(largest ? "-largest" : "")")
+            for button in [open, undo] {
+                XCTAssertLessThanOrEqual(button.frame.height, largest ? 100 : 48, "\(button.label) is on one line")
+                XCTAssertLessThanOrEqual(button.frame.maxX, element(app, "cutaway-card").frame.maxX)
+            }
+            app.terminate()
+        }
+    }
+
     func testD17AnAccountWithoutClipsSeesNoCard() {
         let app = launch(["KRIA_CHAT_CUTAWAY_CAPABILITY": "0", "KRIA_CHAT_SCENE_SETS": "1"])
         let openProjects = app.buttons["Open projects"]
@@ -188,10 +221,7 @@ final class CutawayUITests: XCTestCase {
         let first = app.buttons["cutaway-version-0"], second = app.buttons["cutaway-version-1"], third = app.buttons["cutaway-version-2"]
         XCTAssertTrue(second.isSelected)
         XCTAssertEqual(first.label, "Version 1")
-        for id in ["native-editor-scene-changes", "native-editor-scene-edit-words", "native-editor-scene-edit-prompt", "visuals-edit-scene-copy",
-                   "native-editor-visual-display"] {
-            XCTAssertFalse(element(app, id).exists, "\(id) is for scenes")
-        }
+        for id in Self.sceneActions { XCTAssertFalse(element(app, id).exists, "\(id) is for scenes") }
         XCTAssertTrue(element(app, "cutaway-check").exists)
         shot(app, "cutaway-check")
         app.buttons["cutaway-keep"].tap()
@@ -212,6 +242,14 @@ final class CutawayUITests: XCTestCase {
         XCTAssertTrue(third.waitForExistence(timeout: 10))
         wait(for: third, "selected == true")
         XCTAssertTrue(another.isEnabled)
+    }
+
+    func testD24AClipWhoseListCannotBeReadOffersNoSceneAction() {
+        let app = launchEditor(unread: true)
+        XCTAssertTrue(app.staticTexts["Edit clip"].waitForExistence(timeout: 15))
+        shot(app, "cutaway-unread")
+        XCTAssertFalse(element(app, "cutaway-versions").exists)
+        for id in Self.sceneActions { XCTAssertFalse(element(app, id).exists, "\(id) is for scenes") }
     }
 
     func testD11AClipsEdgeStopsAtItsLastFrameAndSaysClip() {

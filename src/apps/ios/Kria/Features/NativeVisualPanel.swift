@@ -126,7 +126,7 @@ struct NativeVisualPanel: View {
     // about adding a visual at all.
     private var selectedClip: Cutaway? { selected.flatMap { cutaways.cutaway(card: $0.id) } }
     /// A generated clip, or a duplicate of one: no scene route knows it.
-    private var selectedIsClip: Bool { selectedClip != nil || selectedAsset.map { cutaways.isClip(asset: $0.id) } ?? false }
+    private var selectedIsClip: Bool { selectedClip != nil || selectedAsset.map { $0.cutaway == true || cutaways.isClip(asset: $0.id) } ?? false }
 
     private var editorHeading: String? {
         if let selected {

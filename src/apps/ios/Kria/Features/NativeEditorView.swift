@@ -379,7 +379,7 @@ struct NativeEditorView: View {
                 }
             }
             #endif
-            .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports() }
+            .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports(); await (cutaways ?? ownCutaways).watch() }
             // KRI-1787: the looks (and their stills) are fetched before she taps "Try intro styles", once the editor has
             // finished opening; sooner when the Text tool shows the entry.
             .task(id: introStylesPrefetch) {
@@ -1214,8 +1214,8 @@ struct NativeEditorView: View {
     private func loadOwnCutaways() async {
         guard cutaways == nil, let itemID = session.visualItemID,
               (try? await model.api.creationCapabilities())?.cutawaysEnabled == true, !Task.isCancelled else { return }
-        ownCutaways.configure(client: model.api, itemID: itemID, consent: { await auth.generatedMediaConsent.answer() },
-                              draftChanged: { await session.synchronizePromptRevision() })
+        ownCutaways.configure(client: model.api, itemID: itemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
+                              draftChanged: { [weak session] in await session?.synchronizePromptRevision() })
         await ownCutaways.load()
     }
 

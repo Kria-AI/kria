@@ -383,6 +383,8 @@ extension CreationVisual {
 struct CreationVisual: Codable, Sendable, Identifiable {
     var generationPrompt: String? = nil
     var generatedScene: Bool? = nil
+    /// This generated video is a clip (KRI-1822), which no scene route knows.
+    var cutaway: Bool? = nil
     var sceneVersion: Int? = nil
     var subject: String? = nil
     var userContext: String? = nil
@@ -440,7 +442,7 @@ struct CreationVisual: Codable, Sendable, Identifiable {
         return displayURL
     }
     enum CodingKeys: String, CodingKey {
-        case generationPrompt = "generation_prompt", generatedScene = "generated_scene"
+        case generationPrompt = "generation_prompt", generatedScene = "generated_scene", cutaway
         case subject, userContext = "user_context"
         case sourceGeneration = "generation"
         case libraryAssetID = "library_asset_id"

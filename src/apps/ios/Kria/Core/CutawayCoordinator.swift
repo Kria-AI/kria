@@ -4,7 +4,7 @@ import Foundation
 /// versions. The server's list is the state; this holds only what is on its way. A clip takes one request at a time, and
 /// every request is safe to repeat, so a lost answer sends the same one again.
 @MainActor final class CutawayCoordinator: ObservableObject {
-    enum Step: Equatable { case quoting, making, choosing(String), undoing }
+    enum Step: Equatable { case quoting, making, choosing(String), undoing, checking }
 
     private struct Edit {
         let client: any CutawayClient
@@ -15,6 +15,8 @@ import Foundation
     }
 
     private static let attempts = 3
+    /// About a minute without any connection. Then the screen says so, and the creator checks again.
+    private static let unansweredPolls = 20
 
     @Published private(set) var isLoaded = false
     /// The list was asked for once, with or without an answer.
@@ -23,11 +25,16 @@ import Foundation
     @Published private var quotes: [String: CutawayQuote] = [:]
     @Published private var steps: [String: Step] = [:]
     @Published private var problems: [String: String] = [:]
+    /// Clips the server still called `pending` when their checks stopped: refused, unreadable, or no connection for too long.
+    @Published private var unchecked: Set<String> = []
 
     private var edit: Edit?
     private var offers: [String: CutawayOffer] = [:]
     private var tasks: [String: Task<Void, Never>] = [:]
     private let retryDelay: Duration
+    private var watchers = 0
+    /// Every screen that showed the clips went away, so nothing is polled for them.
+    private var isClosed = false
 
     init(retryDelay: Duration = .seconds(3)) { self.retryDelay = retryDelay }
 
@@ -37,7 +44,7 @@ import Foundation
                    draftChanged: @escaping () async -> Void) {
         if edit?.itemID != itemID {
             tasks.values.forEach { $0.cancel() }
-            (tasks, offers, cutaways, quotes, steps, problems, isLoaded, isSettled) = ([:], [:], [:], [:], [:], [:], false, false)
+            (tasks, offers, cutaways, quotes, steps, problems, unchecked, isLoaded, isSettled) = ([:], [:], [:], [:], [:], [:], [], false, false)
         }
         edit = Edit(client: client, itemID: itemID, consent: consent, draftChanged: draftChanged)
     }
@@ -52,12 +59,27 @@ import Foundation
     func quote(_ id: String) -> CutawayQuote? { quotes[id] }
     func step(_ id: String) -> Step? { steps[id] }
     func problem(_ id: String) -> String? { problems[id] }
+    /// Nobody asks about this clip any more, so it must not look as if it were being made.
+    func isUnchecked(_ id: String) -> Bool { unchecked.contains(id) }
 
     func waitForIdle() async {
         while let task = tasks.values.first { await task.value }
     }
 
     // MARK: What the creator does
+
+    /// Keeps the checks going until the screen that awaits this goes away. The chat and the editor over it share one
+    /// coordinator, so they end with the last of the two.
+    func watch() async {
+        watchers += 1
+        isClosed = false
+        for clip in cutaways.values where clip.pending && !unchecked.contains(clip.id) { poll(clip.id) }
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+        watchers -= 1
+        guard watchers == 0 else { return }
+        isClosed = true
+        for key in tasks.keys where key.hasPrefix("poll/") { tasks.removeValue(forKey: key)?.cancel() }
+    }
 
     /// Reads the list, and goes on with every clip still being made.
     func load() async {
@@ -113,6 +135,20 @@ import Foundation
             } catch {
                 if CutawayProblem(error) != .unreachable { clips.quotes[id] = nil }
                 await clips.refused(id, error)
+            }
+        }
+    }
+
+    /// Asks what became of a clip whose checks stopped. It approves nothing, so it pays nothing.
+    func checkAgain(_ id: String) {
+        guard unchecked.contains(id) else { return }
+        begin(id, .checking) { clips in
+            do {
+                let list = try await clips.send { try await $0.client.cutaways(itemID: $0.itemID) }
+                if let clip = list.first(where: { $0.id == id }) { clips.take(clip) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                clips.problems[id] = CutawayProblem(error).message
             }
         }
     }
@@ -212,27 +248,41 @@ import Foundation
         let before = cutaways[cutaway.id]
         if before != cutaway { cutaways[cutaway.id] = cutaway }
         if before?.takes.count != cutaway.takes.count { quotes[cutaway.id] = nil }
-        if cutaway.pending { poll(cutaway.id) }
+        if cutaway.pending { poll(cutaway.id) } else { clearUnchecked(cutaway.id) }
         if !draftWritten, !cutaway.isPlaced(like: before) { run("draft") { [weak self] in await self?.edit?.draftChanged() } }
     }
 
-    /// Every 3 s while the server says `pending`, through any bad connection. A closed chat has let this go, and it stops.
+    /// Every 3 s while the server says `pending`, through a bad connection but not for ever. `watch` ends it with the screen.
     private func poll(_ id: String) {
-        guard let edit else { return }
+        guard let edit, !isClosed else { return }
+        clearUnchecked(id)
         run("poll/\(id)") { [weak self, retryDelay] in
+            var unanswered = 0
             while self?.cutaways[id]?.pending == true {
                 try? await Task.sleep(for: retryDelay)
                 guard !Task.isCancelled else { return }
                 do {
                     let answer = try await edit.client.pollCutaway(itemID: edit.itemID, cutawayID: id)
+                    unanswered = 0
                     self?.take(answer)
                 } catch {
                     guard !Task.isCancelled else { return }
                     let problem = CutawayProblem(error)
-                    guard problem == .unreachable else { self?.problems[id] = problem.message; return }
+                    unanswered += 1
+                    guard problem == .unreachable, unanswered < Self.unansweredPolls else {
+                        self?.problems[id] = problem.message
+                        self?.unchecked.insert(id)
+                        return
+                    }
                 }
             }
         }
+    }
+
+    private func clearUnchecked(_ id: String) {
+        guard unchecked.contains(id) else { return }
+        unchecked.remove(id)
+        problems[id] = nil
     }
 
     /// The step is set before anything is awaited, so a second tap finds the clip busy.

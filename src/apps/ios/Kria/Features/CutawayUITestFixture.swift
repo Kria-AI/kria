@@ -7,6 +7,7 @@ import Foundation
 ///
 /// `KRIA_CHAT_CUTAWAY_HOLD=1`: a version stays in the making. `_STALE=1`: the edit changes once after the first quote.
 /// `_FAIL=1`: the first version fails. `_STATE=<name>`: the first version ends in a state this app does not know.
+/// `_REFUSE=1`: the first check is refused. `_REVIEW=1`: the first version is to be checked once it is shown.
 /// `_CAPABILITY=0`: the offer arrives but the account has no clips.
 enum CutawayUITestFixture {
     private static var environment: [String: String] { ProcessInfo.processInfo.environment }
@@ -75,6 +76,10 @@ enum CutawayUITestFixture {
             return answer()
         case ("POST", _, "poll"?):
             guard let index = takes.firstIndex(where: { $0["state"] as? String == "making" }) else { return answer() }
+            if flag("REFUSE"), clip["refused"] == nil {
+                clip["refused"] = true
+                return refuse("not_now", "This clip can’t be read now.")
+            }
             let polls = (clip["polls"] as? Int ?? 0) + 1
             clip["polls"] = polls
             guard polls >= 2, !flag("HOLD") else { return answer() }
@@ -86,6 +91,7 @@ enum CutawayUITestFixture {
             } else {
                 takes[index] = take(index, "ready")
                 show(index)
+                if flag("REVIEW") { clip["review"] = true }
             }
             return answer()
         case ("POST", _, "choose"?):
