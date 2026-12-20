@@ -1609,6 +1609,37 @@ behind it (queued) and is planned after the approval, on the order that rendered
 was approved is not recorded (above). Applies to threads whose first drag set `state.clip_order_dragged`;
 others pay no query at approval.
 
+**"Use this order" after the create card was closed (`KRIA_ORDER_CONFIRM_REISSUES_APPROVAL_ENABLED`,
+default `true`, KRI-1862).** "Change direction" denies the create card (`approval_denied`), and a card left
+undecided for 30 minutes expires; either way the order card was the only button left, and "use this order"
+answered with a fresh strip and nothing else: no card, no line, no video (prod thread `d4b205f9`, TestFlight
+2240). Now a `confirm: true` order turn brings the closed card back, in the same request, right after its
+`clip_order_card` event: one `approval_requested` system event (the worker's payload plus
+`reissued_from_approval_id`) for a new pending approval with the closed one's turn, draft, revision,
+targets, render execution and words and a fresh 30-minute expiry; the turn and render execution go back to
+`awaiting_approval` (the render-retry renewal shape, `render_retry.prepare_render_retry`). Same turn, not a
+successor: a turn's `source_event_id` is unique and its source event carries the drafting build's protocol
+(`_render_client_protocol`), and clients anchor the card and its proposal by the approval's `turn_id`, so
+the card comes back where it was. Only when nothing moved since it closed: the newest approval on the thread
+is `denied` or `expired` (a `cancelled` one came with its own line and reason and stays closed), no
+approval is pending, no turn is running or queued, no video exists, is being made or was approved (the
+card's own `editable: false` test), the draft is still the head at the same revision, the edit session and
+its pins are the ones the card was planned on, the render execution still waits on that card with no
+unrestored strategy media, and no staged editor tap (a deny takes that tap back). A drag without
+`confirm`, or any other case, answers exactly as before. Nothing an earlier approve of the closed card
+stashed on the render (`speech_cleanup`, `automatic_repair_grant`, shape, client build) carries over;
+approving the new card re-runs every approve-time check (readiness, media digests, the dragged-order
+rebind) against the item as it stands. Why it stays valid after a deny that restored media: the deny puts
+the item back to the draft-time state and clears `strategy_media_before`, which is what the draft was
+planned on. Locks: `submit_turn` takes the item, job and session `FOR KEY SHARE` (as every drag does), then
+reads the newest approval, then `FOR UPDATE` Turn, Draft, Approval, Execution, then the thread: the order
+`decide_approval` takes them in, so a racing deny either commits first (the confirm then sees it and brings
+the card back) or waits (the confirm changes nothing and the deny is the last word). Off = the order turn
+reads no approval and writes byte-identical events (`test_fm_r9_…`). Logs:
+`kria_order_confirm_reissued_approval` / `kria_order_confirm_reissue_skipped` (with the reason). Apply:
+fly secret + restart api. Guards: `test_fm_r1_…` to `test_fm_r9_…` in
+`tests/kria/test_clip_order_card_turns_postgres.py` (the failure-mode list is above them).
+
 **Reading the thread.** The card event has its own type, so it closes no open question; its user event is
 `inert` with no content. `request_digest`
 excludes `clip_order_ops` when absent (every existing digest holds), duplicate-send and the simpler-version

@@ -597,7 +597,7 @@ def test_reset_no_persona_is_idempotent_200(client: TestClient) -> None:
 
 
 def test_reset_nulls_job_fk_before_persona_delete(client: TestClient) -> None:
-    """Reset locks parents before children and detaches each linked Job."""
+    """Reset locks her row, then parents before children, and detaches each linked Job."""
     user = _fake_user()
     persona = MagicMock(id=uuid.uuid4(), user_id=user.id)
     plan = MagicMock(id=uuid.uuid4(), user_id=user.id, persona_id=persona.id)
@@ -622,11 +622,12 @@ def test_reset_nulls_job_fk_before_persona_delete(client: TestClient) -> None:
     resp = client.post("/personas/reset")
 
     assert resp.status_code == 200
-    lock_statements = [str(call.args[0]).lower() for call in db.execute.call_args_list[:4]]
-    assert "content_plans" in lock_statements[0]
-    assert "personas" in lock_statements[1]
-    assert "plan_items" in lock_statements[2]
-    assert "jobs" in lock_statements[3]
+    lock_statements = [str(call.args[0]).lower() for call in db.execute.call_args_list[:5]]
+    assert "from users" in lock_statements[0]  # KRI-1865: the creator first
+    assert "content_plans" in lock_statements[1]
+    assert "personas" in lock_statements[2]
+    assert "plan_items" in lock_statements[3]
+    assert "jobs" in lock_statements[4]
     assert job.content_plan_item_id is None
 
 

@@ -22,7 +22,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.db_locks import CONTENT_PLAN_LOCK, acquire_key_share_rows
+from app.db_locks import CONTENT_PLAN_LOCK, acquire_key_share_rows, acquire_locked_rows
 from app.kria import overlay_set, scene_set
 from app.kria.api_schemas import (
     ApprovalDecisionBody,
@@ -921,6 +921,270 @@ def _clip_order_retraction(turn_id: uuid.UUID) -> dict[str, Any]:
     return {ledger.LEDGER_KEY: [ledger.retract_turns_row([str(turn_id)])]}
 
 
+#: The closed create cards "use this order" brings back (KRI-1862). A deny or a time-out ends the
+#: card with no way left to make the video from the order card; a cancelled card came with its
+#: own chat line and reason (a newer message, a stale video) and stays closed.
+_REISSUABLE_APPROVAL_STATUSES = ("denied", "expired")
+#: What an approval copies from the card it renews: the render-retry renewal's field list
+#: (`render_retry.prepare_render_retry`). Never ``prepared_execution_id``: approving mints it.
+_REISSUED_APPROVAL_FIELDS = (
+    "creator_id",
+    "thread_id",
+    "session_id",
+    "turn_id",
+    "draft_id",
+    "draft_revision",
+    "target_job_id",
+    "target_variant_id",
+    "target_generation_id",
+    "target_manifest_hash",
+    "target_ownership_epoch",
+    "execution_ids",
+    "consequence_summary",
+    "cost_summary",
+)
+#: The worker's ``_APPROVAL_TTL`` and the render-retry renewal's expiry.
+_REISSUED_APPROVAL_TTL = timedelta(minutes=30)
+#: Keys an approve writes onto the render execution for the claim to read back. A renewed card
+#: starts without them: an earlier, refused approve of the closed card must not leave its speech
+#: cleanup choice or repair grant behind (render shape and client build are set-or-clear anyway).
+_APPROVE_TIME_EXECUTION_KEYS = frozenset(
+    {
+        "render_shape",
+        APPROVAL_CLIENT_PROTOCOL_FIELD,
+        APPROVAL_CLIENT_FEATURES_FIELD,
+        "speech_cleanup",
+        "automatic_repair_grant",
+    }
+)
+
+
+@dataclass(frozen=True)
+class _ClosedApproval:
+    """A denied or timed-out create card and its rows, locked FOR UPDATE (KRI-1862)."""
+
+    approval: CreatorAgentApproval
+    turn: CreatorAgentTurn
+    draft: CreatorEditDraft
+    execution: CreatorAgentExecution
+
+
+async def _lock_closed_approval_for_reissue(
+    db: AsyncSession, *, thread_id: uuid.UUID, creator_id: uuid.UUID
+) -> _ClosedApproval | None:
+    """Lock the thread's newest create card if a deny or a time-out closed it (KRI-1862).
+
+    ``submit_turn`` calls it for a "use this order" tap after the item/job/session KEY SHARE locks
+    and before the thread lock, and takes Turn, Draft, Approval, Execution in the order
+    ``decide_approval`` does. The read that picks the card runs after the session lock, so a deny
+    in flight (it holds the session FOR UPDATE) has committed by then; a deny that starts later
+    waits behind this request. ``_reissue_closed_approval`` redoes every check under the locks.
+    """
+    newest = (
+        await db.execute(
+            select(CreatorAgentApproval)
+            .where(
+                CreatorAgentApproval.thread_id == thread_id,
+                CreatorAgentApproval.creator_id == creator_id,
+            )
+            .order_by(CreatorAgentApproval.created_at.desc(), CreatorAgentApproval.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if (
+        newest is None
+        or newest.status not in _REISSUABLE_APPROVAL_STATUSES
+        or newest.draft_id is None
+        or not newest.execution_ids
+    ):
+        return None
+    execution_id = _optional_uuid(newest.execution_ids[0])
+    if execution_id is None:
+        return None
+    rows = await acquire_locked_rows(
+        db,
+        {
+            CreatorAgentTurn: newest.turn_id,
+            CreatorEditDraft: newest.draft_id,
+            CreatorAgentApproval: newest.id,
+            CreatorAgentExecution: execution_id,
+        },
+        populate_existing=True,
+    )
+    turn, draft = rows[CreatorAgentTurn], rows[CreatorEditDraft]
+    approval, execution = rows[CreatorAgentApproval], rows[CreatorAgentExecution]
+    if turn is None or draft is None or approval is None or execution is None:
+        return None
+    return _ClosedApproval(approval=approval, turn=turn, draft=draft, execution=execution)
+
+
+async def _reissue_closed_approval(
+    db: AsyncSession, *, thread: CreationThread, closed: _ClosedApproval
+) -> CreatorAgentApproval | None:
+    """Bring back the create card a deny or a time-out closed, on its own turn (KRI-1862).
+
+    "Use this order" is the creator saying go, and after a deny the order card was the only button
+    left: it answered with a fresh strip and no way to make the video. The caller holds the thread
+    FOR UPDATE and has already found that no video exists, is being made or was approved. The card
+    comes back only when nothing else has moved since it closed: no card pending, no turn running
+    or queued, this card still the thread's newest, its draft still the head. Its validity, under
+    the same locks: the same edit session with the same pins, the render it authorizes still
+    waiting on it, no strategy media change left unrestored and no staged editor tap (a deny takes
+    that tap back). The new card is the closed one's turn, draft, render and words with a fresh
+    expiry, the shape a render retry renews with, announced by the event every client already
+    draws; nothing the closed card's decision stashed on the render carries over. Approving it
+    re-runs every approve-time check against the item as it stands now.
+    """
+    from app.kria.drafts import staged_tap_footprint  # noqa: PLC0415
+    from app.services.cleared_failures import record_cleared_turn_failure  # noqa: PLC0415
+
+    approval, turn, draft, execution = (
+        closed.approval,
+        closed.turn,
+        closed.draft,
+        closed.execution,
+    )
+    reason: str | None = None
+    session = await db.get(CreatorAgentSession, approval.session_id, populate_existing=True)
+    newest_id = (
+        await db.execute(
+            select(CreatorAgentApproval.id)
+            .where(CreatorAgentApproval.thread_id == thread.id)
+            .order_by(CreatorAgentApproval.created_at.desc(), CreatorAgentApproval.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if approval.status not in _REISSUABLE_APPROVAL_STATUSES:
+        reason = "approval_reopened"
+    elif newest_id != approval.id:
+        reason = "newer_approval"
+    elif (
+        await db.execute(
+            select(CreatorAgentApproval.id)
+            .where(
+                CreatorAgentApproval.thread_id == thread.id,
+                CreatorAgentApproval.status == "pending",
+            )
+            .limit(1)
+        )
+    ).first() is not None:
+        reason = "approval_pending"
+    elif (
+        await db.execute(
+            select(CreatorAgentTurn.id)
+            .where(
+                CreatorAgentTurn.thread_id == thread.id,
+                CreatorAgentTurn.status.in_((*CREATOR_AGENT_RUNNING_TURN_STATUSES, "queued")),
+            )
+            .limit(1)
+        )
+    ).first() is not None:
+        reason = "turn_busy"
+    elif (
+        not draft.is_head
+        or draft.thread_id != thread.id
+        or draft.draft_revision != approval.draft_revision
+    ):
+        reason = "draft_moved"
+    elif turn.thread_id != thread.id or not (
+        (approval.status == "denied" and turn.status == "completed")
+        or (
+            approval.status == "expired"
+            and turn.status == "failed"
+            and (turn.error or {}).get("code") == APPROVAL_EXPIRED_CODE
+        )
+    ):
+        reason = "turn_moved"
+    elif (
+        session is None
+        or thread.active_creator_agent_session_id != session.id
+        or int(session.ownership_epoch) != approval.target_ownership_epoch
+        or (
+            approval.target_manifest_hash is not None
+            and session.manifest_hash != approval.target_manifest_hash
+        )
+        or (approval.target_job_id is not None and session.target_job_id != approval.target_job_id)
+        or (
+            approval.target_variant_id is not None
+            and session.target_variant_id != approval.target_variant_id
+        )
+        or (
+            approval.target_generation_id is not None
+            and session.target_generation_id != approval.target_generation_id
+        )
+    ):
+        reason = "session_moved"
+    elif (
+        execution.turn_id != turn.id
+        or execution.status not in ("awaiting_approval", "stale")
+        or (execution.target_draft_id is not None and execution.target_draft_id != draft.id)
+        or (execution.result or {}).get("approval_id") != str(approval.id)
+        or "strategy_media_before" in (execution.result or {})
+    ):
+        reason = "render_moved"
+    elif await staged_tap_footprint(db, approval) is not None:
+        reason = "staged_tap"
+    if reason is not None:
+        log.info(
+            "kria_order_confirm_reissue_skipped",
+            thread_id=str(thread.id),
+            approval_id=str(approval.id),
+            reason=reason,
+        )
+        return None
+    now = datetime.now(UTC)
+    renewal = CreatorAgentApproval(
+        **{key: getattr(approval, key) for key in _REISSUED_APPROVAL_FIELDS},
+        status="pending",
+        expires_at=now + _REISSUED_APPROVAL_TTL,
+    )
+    db.add(renewal)
+    await db.flush()
+    execution.result = {
+        **{
+            key: value
+            for key, value in (execution.result or {}).items()
+            if key not in _APPROVE_TIME_EXECUTION_KEYS
+        },
+        "approval_id": str(renewal.id),
+    }
+    execution.status = "awaiting_approval"
+    execution.error = None
+    execution.completed_at = None
+    execution.awaiting_approval_at = now
+    record_cleared_turn_failure(turn)
+    turn.status = "awaiting_approval"
+    turn.completed_at = None
+    turn.error = None
+    await _append_event(
+        db,
+        thread,
+        role="system",
+        event_type="approval_requested",
+        content=None,
+        payload={
+            "turn_id": str(turn.id),
+            "approval_id": str(renewal.id),
+            "draft_id": str(draft.id),
+            "draft_revision": draft.draft_revision,
+            "consequence_summary": renewal.consequence_summary,
+            "cost_summary": renewal.cost_summary,
+            "expires_at": renewal.expires_at.isoformat(),
+            "artifact_key": f"approval:{renewal.id}",
+            "reissued_from_approval_id": str(approval.id),
+        },
+    )
+    log.info(
+        "kria_order_confirm_reissued_approval",
+        thread_id=str(thread.id),
+        turn_id=str(turn.id),
+        approval_id=str(renewal.id),
+        reissued_from=str(approval.id),
+        closed_status=approval.status,
+    )
+    return renewal
+
+
 async def _submit_clip_order_turn(
     db: AsyncSession,
     *,
@@ -928,6 +1192,7 @@ async def _submit_clip_order_turn(
     body: SubmitTurnBody,
     digest: str,
     locale: str | None,
+    reissue: _ClosedApproval | None = None,
 ) -> tuple[TurnAccepted, bool]:
     """The order card's drag / "use this order" (``clip_order_ops``): a ledger entry and a
     refreshed ``clip_order_card``, completed in this request.
@@ -939,6 +1204,10 @@ async def _submit_clip_order_turn(
     one exists the timeline is the order, so the card answers with the order as it stands and
     ``editable: false`` instead of recording a change the timeline would overrule. A build or a
     server that cannot take the card (flag off, kill switch, an old build) gets one plain line.
+
+    ``reissue`` (KRI-1862): the denied or timed-out create card ``submit_turn`` locked for a "use
+    this order" tap. Before a video exists it comes back right after the card event, see
+    `_reissue_closed_approval`; the order turn itself answers as it always did.
     """
     from app.kria.planner import _turn_clip_order, draft_ledger_base  # noqa: PLC0415
     from app.services import clip_order_card as card_mod  # noqa: PLC0415
@@ -981,6 +1250,7 @@ async def _submit_clip_order_turn(
     content: str | None = None
     code = "clip_order_card"
     user_extra: dict[str, Any] = {}
+    reissue_order_confirm = False
     if card_mod.card_gate(current_client_protocol()) != "card" or item is None:
         with reply_language_for(language):
             content = card_mod.unavailable_reply()
@@ -1065,6 +1335,7 @@ async def _submit_clip_order_turn(
             },
         )
         user_extra = {card_mod.OPS_KEY: ops.model_dump(mode="json")}
+        reissue_order_confirm = ops.confirm and not rendered
     if answer_payload.get(ledger_key()):
         thread.state = {**(thread.state or {}), CLIP_ORDER_DRAGGED_KEY: True}
     # No `content`: the placeholder message is never stored, so no reader of the transcript (the
@@ -1089,6 +1360,8 @@ async def _submit_clip_order_turn(
         content=content,
         payload=answer_payload,
     )
+    if reissue is not None and reissue_order_confirm:
+        await _reissue_closed_approval(db, thread=thread, closed=reissue)
     with reply_language_for(language):
         stored_note = card_mod.stored_plan_note()
     plan = KriaTurnPlan(
@@ -1168,6 +1441,7 @@ async def submit_turn(
         return await submit_research_selection(
             db, thread_id=thread_id, creator_id=creator_id, body=body, digest=request_digest(body)
         )
+    order_reissue: _ClosedApproval | None = None
     if body.clip_order_ops is not None:
         # The drag writes events and updates the thread row, whose foreign-key checks re-lock the
         # item, job and session. An approval holds those FOR UPDATE while it waits for the thread,
@@ -1190,6 +1464,15 @@ async def submit_turn(
                     CreatorAgentSession: parents.active_creator_agent_session_id,
                 },
             )
+            # KRI-1862: "use this order" after the create card was denied or timed out brings it
+            # back; its rows lock here, in canonical order, between the session and the thread.
+            if (
+                settings.kria_order_confirm_reissues_approval_enabled
+                and body.clip_order_ops.confirm
+            ):
+                order_reissue = await _lock_closed_approval_for_reissue(
+                    db, thread_id=thread_id, creator_id=creator_id
+                )
     thread = await _owned_thread(db, thread_id=thread_id, creator_id=creator_id, lock=True)
     digest = request_digest(body)
     existing = (
@@ -1236,7 +1519,7 @@ async def submit_turn(
         # The order card's drag never plans and never waits behind a running turn or a pending
         # approval; it rebases by media id, so a stale thread revision is no reason to refuse it.
         return await _submit_clip_order_turn(
-            db, thread=thread, body=body, digest=digest, locale=locale
+            db, thread=thread, body=body, digest=digest, locale=locale, reissue=order_reissue
         )
     if not await conversation_revision_matches(
         db,
@@ -2859,7 +3142,6 @@ async def _rebind_dragged_order(
         resolve_readiness_manifest,
         saved_protected_marks,
     )
-    from app.kria.brief_binding import BriefBinding  # noqa: PLC0415
     from app.kria.drafts import canonical_snapshot  # noqa: PLC0415
     from app.services import clip_order_card as card_mod  # noqa: PLC0415
     from app.services import clip_order_ledger as ledger  # noqa: PLC0415
@@ -2942,6 +3224,7 @@ async def _rebind_dragged_order(
                 prepared_collection_story=document.prepared_collection_story,
                 creator_id=thread.creator_id,
                 prepared_research=binding.prepared_research,
+                recorded_refusals=binding.recorded_refusal_ids,
             )
         if not fresh["ready"] or any(
             fresh.get(key) != saved.get(key)
@@ -2955,21 +3238,7 @@ async def _rebind_dragged_order(
         ):
             await _close_approval_over_dragged_order(db, **close)
         coverage[READINESS_KEY] = fresh
-    rebuilt = binding.model_copy(
-        update={
-            "media_snapshot": media,
-            "digest": BriefBinding._digest(
-                binding.thread_id,
-                binding.state,
-                binding.brief,
-                binding.creator_request,
-                media,
-                binding.choice_answers,
-                binding.protected_regions,
-                binding.prepared_research,
-            ),
-        }
-    )
+    rebuilt = binding.rebound(media_snapshot=media)
     new_document = document.model_copy(
         update={"strategy": strategy, "brief_binding": rebuilt, "brief_coverage": coverage or None}
     )
@@ -3927,6 +4196,8 @@ async def decide_approval(
                             # KRI-945: the route and the research the draft was judged on.
                             creator_id=creator_id,
                             prepared_research=copy_document.brief_binding.prepared_research,
+                            # KRI-1843 D: the chat's refusals the draft was judged on.
+                            recorded_refusals=copy_document.brief_binding.recorded_refusal_ids,
                         )
                     ready = (
                         digest(media_identity(snapshot_media(copy_item)))

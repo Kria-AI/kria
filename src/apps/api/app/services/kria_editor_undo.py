@@ -473,6 +473,10 @@ def compile_undo(
     )
 
 
+_UNDO_REPLY = "I undid my last change ({what}). Save when you're happy with it."
+_UNDO_REPLY_TR = "Son değişikliğimi geri aldım ({what}). Memnun kaldığında kaydet."
+
+
 def undo_reply(compiled: CompiledEditorDraft) -> str:
     """The receipt of an undo turn: what it put back, in the diff's words when it has them."""
     phrases = (
@@ -481,8 +485,17 @@ def undo_reply(compiled: CompiledEditorDraft) -> str:
         else []
     )
     what = "; ".join(phrases) if phrases else "; ".join(compiled.changes)
-    return say(
-        en="I undid my last change ({what}). Save when you're happy with it.",
-        tr="Son değişikliğimi geri aldım ({what}). Memnun kaldığında kaydet.",
-        what=what,
-    )
+    return say(en=_UNDO_REPLY, tr=_UNDO_REPLY_TR, what=what)
+
+
+def is_undo_receipt(text: str) -> bool:
+    """Whether a stored reply is an undo turn's receipt (`undo_reply`), in any reply language."""
+    from app.kria.copy_catalog import translate  # noqa: PLC0415
+    from app.kria.reply_language import CATALOG_REPLY_LANGUAGES  # noqa: PLC0415
+
+    templates = {
+        _UNDO_REPLY,
+        _UNDO_REPLY_TR,
+        *(translate(language, _UNDO_REPLY) for language in CATALOG_REPLY_LANGUAGES),
+    }
+    return any(template and text.startswith(template.split("{what}")[0]) for template in templates)

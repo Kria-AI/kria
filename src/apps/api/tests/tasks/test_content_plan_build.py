@@ -48,6 +48,17 @@ def test_humanize_job_failure_reason_never_returns_the_raw_code() -> None:
     assert fallback != "some_new_unmapped_code"
 
 
+def test_a_creator_stop_is_not_described_as_a_failure() -> None:
+    """KRI-1843: `cancel_render` stamps `cancelled_by_user`; the job's line was the default
+    "Something went wrong", shown under the phone's "wasn't made" title."""
+    from app.tasks.content_plan_build import DEFAULT_JOB_FAILURE_MESSAGE
+
+    message = humanize_job_failure_reason("cancelled_by_user")
+    assert message and message != DEFAULT_JOB_FAILURE_MESSAGE
+    assert "You stopped" in message
+    assert "went wrong" not in message.lower()
+
+
 def test_phone_plan_unsupported_copy_asks_for_a_change_not_a_retry() -> None:
     message = humanize_job_failure_reason("phone_plan_unsupported")
     assert message and "try again" not in message.lower()

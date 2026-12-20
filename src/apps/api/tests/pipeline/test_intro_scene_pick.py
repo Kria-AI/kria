@@ -778,3 +778,46 @@ def test_the_pick_offers_each_move_only_where_it_applies():
                 assert scene_mod.check_scene(scene, title, menu) is None, candidate
                 seen.update(scene.moves().items())
     assert seen == {("stagger", "accent_after"), ("stack", "script_over_serif")}
+
+
+# --- KRI-1848: a split whose run wraps on screen is not picked ---------------------------------
+
+_LONG_TITLE = "Kutsal Vadi: sokaklardan teraslara"  # thread 205cf2de, the "Serif + italik" look
+
+
+def _drawn_lines(candidate: dict[str, Any], title: str) -> list[list[str]]:
+    """Each run of ``candidate`` as the burn wraps it at the pair's size on the portrait frame
+    (`text_stack_layout.measure_text_block`: the bundled face, shaped, the title row's width)."""
+    from app.pipeline.phone_title_look import _MAX_WIDTH_FRAC
+    from app.pipeline.text_stack_layout import measure_text_block
+
+    pair = scene_mod.FONT_PAIRS[candidate["font_pair"]]
+    runs = scene_mod._runs(scene_mod.title_words(title), tuple(candidate["voices"]))
+    out = []
+    for run in runs:
+        face = pair.accent if run.voice == "accent" else pair.solid
+        row = {
+            "text": run.text,
+            "font_family": face.family,
+            "size_px": face.size_px,
+            "text_case": face.text_case,
+            "line_spacing": face.line_spacing,
+            "max_width_frac": _MAX_WIDTH_FRAC,
+        }
+        out.append(measure_text_block(row)["lines"])
+    return out
+
+
+def test_the_ticket_split_wraps_when_drawn():
+    """Negative control for the check below: the split that drew four uneven lines wraps."""
+    incident = {"font_pair": "serif_italic", "voices": ["solid", "accent", "accent", "accent"]}
+    assert any(len(lines) > 1 for lines in _drawn_lines(incident, _LONG_TITLE))
+
+
+@pytest.mark.parametrize("title", [_LONG_TITLE, EN, TR, "şehir rehberi: lizbon, ilk gün"])
+def test_a_split_that_would_wrap_is_not_picked(title):
+    picked = [c for seed in map(str, range(12)) for c in pick.pick_candidates(title, seed=seed)]
+    assert picked, "a title with a split that fits still gets a scene"
+    for candidate in picked:
+        lines = _drawn_lines(candidate, title)
+        assert all(len(run) == 1 for run in lines), (candidate["font_pair"], lines)
