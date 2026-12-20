@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.13.0] - 2026-12-20
+
+### Changed
+- fix(ios): a remake never shows the replaced job's phone render state (KRI-1849) (#2835) <!-- release-pr: 2835 -->
+
 ## [0.92.12.0] - 2026-12-20
 
 ### Fixed
