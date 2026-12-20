@@ -817,8 +817,16 @@ struct CreationThread: Codable, Identifiable, Sendable {
             activePlanItemID: activePlanItemID,
             awaitsConfirmation: awaitsNewPlanConfirmation,
             editFormat: state?["format"]?.stringValue ?? state?["edit_format"]?.stringValue,
-            deliveryNeedsAttention: deliveryNeedsAttention
+            deliveryNeedsAttention: deliveryNeedsAttention,
+            stoppedByCreator: isStoppedByCreator
         )
+    }
+
+    /// The project reads as failed only because the creator stopped its current render (KRI-1843). Preparation and
+    /// device delivery outrank the job's status in `projectStatus`, so they outrank this too.
+    var isStoppedByCreator: Bool {
+        projectStatus == .failed && !preparationFailed && !deliveryNeedsAttention && activeJobID != nil
+            && job?.isStoppedByCreator == true
     }
 
     /// Reference-only list projections and failed first renders cannot grant recovery.
@@ -1007,6 +1015,10 @@ struct CreationJob: Codable, Sendable {
         failureMessage = try values.decodeIfPresent(String.self, forKey: .failureMessage)
         variants = try values.decodeIfPresent([CreationVariant].self, forKey: .variants) ?? []
     }
+
+    /// The creator tapped Stop on this render (`cancel_render` stamps `cancelled_by_user`). Her own choice, so the
+    /// app never words it as a failure; an admin cancel and every real failure keep the failed card (KRI-1843).
+    var isStoppedByCreator: Bool { status.lowercased() == "cancelled" && failureReason == "cancelled_by_user" }
 }
 struct ThreadDelta: Codable, Sendable { let threadID: String; let runtimeVersion: Int; let status: String; let threadRevision: Int; let events: [ThreadEvent]; let afterSequence: Int; let nextAfterSequence: Int; let hasMore: Bool; var carried: DeltaCarriedState? = nil; enum CodingKeys: String, CodingKey { case threadID = "thread_id"; case runtimeVersion = "runtime_version"; case status; case threadRevision = "thread_revision"; case events; case afterSequence = "after_sequence"; case nextAfterSequence = "next_after_sequence"; case hasMore = "has_more"; case carried } }
 

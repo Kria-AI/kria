@@ -319,6 +319,10 @@ class _Group:
     # KRI-1563: a caption look group beside typed caption fields only collects the other
     # caption changes for that ask's line; finding none is no miss.
     optional: bool = False
+    # KRI-1845: a dimension the same ask already named before this turn amended it ("move the
+    # captions up", two turns ago; now "... and make them bigger"). This turn need not touch it
+    # again, so finding nothing is no miss; a change that breaks it still is.
+    carried: bool = False
 
 
 @dataclass(frozen=True)
@@ -878,6 +882,30 @@ class _Verdict:
         return not self.matched or bool(self.wrong or self.short)
 
 
+def _misses(group: _Group, verdict: _Verdict) -> bool:
+    """A required group's verdict as a miss of this turn (a carried group only when broken)."""
+    return bool(verdict.wrong or verdict.short) if group.carried else verdict.missed()
+
+
+def _carry_earlier_asks(shape: AskShape, earlier: AskShape) -> AskShape:
+    """KRI-1845: the groups of an amended ask that its version before this turn already named.
+
+    The brief writer files a correction as a change to the ask it corrects, so the turn's
+    requirement still holds the parts an earlier turn asked and did. Judged against this turn's
+    diff alone, those parts read as missed ("Kısmen" over a fully done "just make the captions
+    bigger"). When nothing in the ask is new (the same ask said again), every part is this
+    turn's to answer and the shape is kept whole.
+    """
+    before = {g.label for g in earlier.groups if not g.optional} if earlier.cued else set()
+    groups = tuple(
+        replace(g, carried=True) if not g.optional and g.label in before else g
+        for g in shape.groups
+    )
+    if not shape.cued or all(g.optional or g.carried for g in groups):
+        return shape
+    return replace(shape, groups=groups)
+
+
 def _uncertain_scope_changes(shape: AskShape, verdicts: Sequence[_Verdict]) -> list[DiffEntry]:
     """A named row plus a quantity can name a reference rather than the destination."""
     if not shape.quantified_named_scope or any(v.matched or v.wrong or v.short for v in verdicts):
@@ -991,13 +1019,14 @@ def bind_editor_receipts(
     rows: Sequence[TextStyleRow],
     *,
     unmet: Sequence[Mapping[str, str]] = (),
+    prior: Mapping[str, BriefRequirement] | None = None,
 ) -> tuple[list[RequirementReceipt], list[DiffEntry]]:
     """One receipt per requirement, naming what the turn changed.
 
     Returns the receipts (in requirement order) and the deliberate diff entries no
     requirement claimed, for an "Also changed" line.
     """
-    bound = bind_editor_turn(reqs, receipts, diff, rows, unmet=unmet)
+    bound = bind_editor_turn(reqs, receipts, diff, rows, unmet=unmet, prior=prior)
     return bound.receipts, bound.unbound
 
 
@@ -1115,6 +1144,7 @@ def bind_editor_turn(
     *,
     unmet: Sequence[Mapping[str, str]] = (),
     complete: bool = False,
+    prior: Mapping[str, BriefRequirement] | None = None,
 ) -> EditorBinding:
     """Bind each requirement to what the turn changed (see ``bind_editor_receipts``).
 
@@ -1122,6 +1152,9 @@ def bind_editor_turn(
     proves is named in it (no "first two" cut), and ``unbound`` is computed from what the lines
     name, so a change an ask claimed but its line never mentions is still listed. False is the
     receipts as they were, byte for byte.
+
+    ``prior`` is the brief's requirements as they stood before this turn, by id (KRI-1845): an
+    ask this turn amended is judged on what the amendment added (``_carry_earlier_asks``).
     """
     limit_two = None if complete else 2
     by_id = {r.requirement_id: r for r in receipts}
@@ -1132,6 +1165,10 @@ def bind_editor_turn(
     declines = {req.id: _unmet_reason(req, unmet) for req in reqs}
     if complete:
         shapes = {rid: _opening_text_is_title(shape, rows, real) for rid, shape in shapes.items()}
+    for req in reqs:
+        earlier = (prior or {}).get(req.id)
+        if earlier is not None:
+            shapes[req.id] = _carry_earlier_asks(shapes[req.id], ask_shape(earlier, rows, live))
     verdicts_by_req: dict[str, list[_Verdict]] = {}
     # KRI-1563: a title the turn added (or removed, for "no title") settles a title ask the
     # checker left open, and its change is that ask's alone.
@@ -1445,8 +1482,8 @@ def _bind_by_diff(
     update: dict[str, object] = {"verification": "checked", "stage": "applied"}
     # An optional group (a caption look beside typed caption fields) adds its changes to the
     # line but is never a miss (KRI-1563).
-    required = [v for g, v in zip(shape.groups, verdicts, strict=False) if not g.optional]
-    if required and not any(v.missed() for v in required) and declined is None:
+    required = [(g, v) for g, v in zip(shape.groups, verdicts, strict=False) if not g.optional]
+    if required and not any(_misses(g, v) for g, v in required) and declined is None:
         phrase = "; ".join(_phrases(matched, live, two))
         return base.model_copy(update={**update, "status": "met"}).with_reason(
             phrase or None
@@ -1458,8 +1495,8 @@ def _bind_by_diff(
         done_entries = [e for v in done for e in v.matched]
         notes.append("; ".join(_phrases(done_entries, live, two)))
         named.extend(done_entries)
-    for verdict in required:
-        if verdict.missed():
+    for group, verdict in required:
+        if _misses(group, verdict):
             more, seen = _miss_notes(verdict, live, one)
             notes.extend(more)
             named.extend(seen)
@@ -1468,7 +1505,7 @@ def _bind_by_diff(
     if not notes:
         notes.append(nothing)
     notes = list(dict.fromkeys(notes))  # two fields saying one move are one note
-    partial = bool(done) or any(v.wrong or v.short for v in required)
+    partial = bool(done) or any(v.wrong or v.short for _g, v in required)
     status = "partial" if partial else "not_possible"
     return base.model_copy(update={**update, "status": status}).with_reason("; ".join(notes)), named
 
