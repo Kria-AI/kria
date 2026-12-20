@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2026-12-20-v149",
+  "prompt_version": "2026-12-21-v150",
   "input": {
     "utterance": "make the captions shorter",
     "prior_turns": [],
