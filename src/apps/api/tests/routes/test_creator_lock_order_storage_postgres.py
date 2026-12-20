@@ -15,6 +15,8 @@ S3  The operation changed while its bytes uploaded (another store made it ready)
     must not add a second Visual. Covered by the state re-check under the lock.
 S4  Its bytes expired while they uploaded (the sweep marked it ``result_expired``): the record
     must keep that outcome, add no Visual, and leave no file behind.
+S5  The caller's session cached the operation before its bytes arrived: the unlocked read must
+    see the row as it is now, not refuse it as unfinished.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from PIL import Image
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.database import sync_engine
@@ -125,3 +128,26 @@ def test_a_picture_that_expires_while_it_uploads_keeps_its_outcome(world, monkey
     operation = world.db.get_one(GeneratedMediaOperation, operation_id)
     assert (operation.failure_code, operation.asset_id) == ("result_expired", None)
     assert not [path for path in world.objects if f"/pool/{operation_id}/" in path]
+
+
+def test_a_session_that_saw_the_picture_before_its_bytes_still_stores_it(world):
+    operation_id = _made_picture(world)
+    with Session(sync_engine, expire_on_commit=False) as db:
+        cached = db.get_one(GeneratedMediaOperation, operation_id)
+        world.db.execute(
+            text("UPDATE generated_media_operations SET state = 'submitting' WHERE id = :id"),
+            {"id": operation_id},
+        )
+        world.db.commit()
+        db.refresh(cached)
+        assert cached.state == "submitting"
+        db.commit()  # her session still holds the row as it was
+        world.db.execute(
+            text("UPDATE generated_media_operations SET state = :state WHERE id = :id"),
+            {"state": "provider_complete", "id": operation_id},
+        )
+        world.db.commit()
+        stored = retry_generated_storage(
+            db, operation_id, owner_id=world.user_id, item_id=world.item.id
+        )
+        assert (stored.state, stored.failure_code) == ("ready", None)

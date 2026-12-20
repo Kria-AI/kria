@@ -333,6 +333,7 @@ def _storage_failed(db, operation_id, exc, *, owner_id, item_id):
 
 def retry_generated_storage(db, operation_id, *, owner_id, item_id):
     operation = get_generated_operation(db, operation_id, owner_id=owner_id, item_id=item_id)
+    db.refresh(operation)  # the row as it is now, not as this session last saw it
     if operation.capability in {"scene", "video"}:
         operation = get_generated_operation(
             db, operation_id, owner_id=owner_id, item_id=item_id, lock=True
