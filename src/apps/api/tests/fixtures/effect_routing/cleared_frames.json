@@ -1,0 +1,53 @@
+{
+  "01": {
+    "start_image_url": "fixture://cleared/01/start-arch",
+    "end_image_url": "fixture://cleared/01/end-marina",
+    "start_label": "Stone road arch",
+    "end_label": "Waterfront path"
+  },
+  "02": {
+    "start_image_url": "fixture://cleared/02/start-water",
+    "end_image_url": "fixture://cleared/02/end-balloon",
+    "start_label": "Water surface",
+    "end_label": "Balloon"
+  },
+  "03": {
+    "start_image_url": "fixture://cleared/03/start-gate",
+    "end_image_url": "fixture://cleared/03/end-bosphorus",
+    "start_label": "Closed palace gate",
+    "end_label": "Bosphorus skyline"
+  },
+  "04": {
+    "start_image_url": "fixture://cleared/04/start-clock",
+    "end_image_url": "fixture://cleared/04/end-sunset",
+    "start_label": "Clock tower",
+    "end_label": "Setting sun"
+  },
+  "05": {
+    "start_image_url": "fixture://cleared/05/start-smoke",
+    "end_image_url": "fixture://cleared/05/end-pitch",
+    "start_label": "Red smoke",
+    "end_label": "Pitch"
+  },
+  "06": {
+    "start_image_url": "fixture://cleared/06/start-shirt",
+    "end_image_url": "fixture://cleared/06/end-stadium",
+    "start_label": "Number 10 on shirt",
+    "end_label": "Stadium"
+  },
+  "07": {
+    "start_image_url": "fixture://cleared/07/start-tram",
+    "end_image_url": "fixture://cleared/07/end-gelato",
+    "start_label": "Red tram",
+    "end_label": "Gelato cup"
+  },
+  "08": {
+    "start_image_url": "fixture://cleared/08/start-gelato",
+    "end_image_url": "fixture://cleared/08/end-lisbon",
+    "start_label": "Gelato cup",
+    "end_label": "Lisbon street"
+  },
+  "09": {},
+  "10": {},
+  "11": {}
+}

@@ -1800,6 +1800,11 @@ class CreatorAgentTurn(Base):
             "created_at",
             postgresql_where=text("jsonb_typeof(plan_json -> 'scene_actions') = 'array'"),
         ),
+        Index(
+            "idx_creator_agent_turns_cutaway_actions",
+            "created_at",
+            postgresql_where=text("jsonb_typeof(plan_json -> 'cutaway_actions') = 'array'"),
+        ),
     )
 
 
