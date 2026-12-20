@@ -3035,7 +3035,6 @@ private struct CreationWorkspaceView: View {
                 if let routedKey = routedDeviceRenderKey {
                     routedDeviceRenderPanel(routedKey)
                         .padding(.horizontal, 16).padding(.top, 8)
-                        .background(KriaColor.paper)
                         .accessibilityIdentifier("routed-device-render")
                 }
                 waitingBar

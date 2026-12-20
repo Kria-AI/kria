@@ -327,7 +327,7 @@ private struct TranscriptFadePreview: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 20)
         }
-        .kriaScrollEdgeFade(length: 56, aboveBottomInset: true)
+        .kriaScrollEdgeFade(length: ScrollEdgeFadeMetrics.ChatPaperScrim.height, aboveBottomInset: true, paperBottomScrim: true)
         .safeAreaInset(edge: .top, spacing: 0) {
             WorkspaceHeader(project: PreviewFixtures.projects[1], showsEditorSwitch: false, openProjects: {}, openEditor: {}, openAccount: {})
         }
