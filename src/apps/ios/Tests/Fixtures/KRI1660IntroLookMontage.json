@@ -139,10 +139,10 @@
        "rotation_degrees": 0.0,
        "runs": [
         {
-         "text": "design trend right",
+         "text": "design",
          "font_asset_id": "font-InstrumentSerif-Italic.ttf",
          "font_size": 140.0,
-         "x": 87.65997314453125,
+         "x": 376.6199951171875,
          "baseline_y": 549.6807690429688,
          "letter_spacing": 0.0,
          "shaped": false,
@@ -175,66 +175,6 @@
           {
            "glyph_id": 173,
            "x": 253.81999969482422,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 247,
-           "x": 326.76000213623047,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 202,
-           "x": 350.560001373291,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 192,
-           "x": 388.6400032043457,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 137,
-           "x": 440.1600036621094,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 173,
-           "x": 488.8800048828125,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 133,
-           "x": 561.8200073242188,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 247,
-           "x": 628.1800079345703,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 192,
-           "x": 651.9800071716309,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 153,
-           "x": 703.5000076293945,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 147,
-           "x": 743.8200073242188,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 151,
-           "x": 799.9600067138672,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 202,
-           "x": 866.6000061035156,
            "y": 0.0
           }
          ],
@@ -290,27 +230,87 @@
        "rotation_degrees": 0.0,
        "runs": [
         {
-         "text": "now",
+         "text": "trend right now",
          "font_asset_id": "font-InstrumentSerif-Regular.ttf",
          "font_size": 150.0,
-         "x": 429.375,
+         "x": 139.04998779296875,
          "baseline_y": 765.4328239746094,
          "letter_spacing": 0.0,
          "shaped": false,
          "glyphs": [
           {
-           "glyph_id": 173,
+           "glyph_id": 202,
            "x": 0.0,
            "y": 0.0
           },
           {
+           "glyph_id": 192,
+           "x": 38.849998474121094,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 137,
+           "x": 86.54999923706055,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 173,
+           "x": 139.79999923706055,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 133,
+           "x": 210.29999923706055,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 282,
+           "x": 278.85000228881836,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 192,
+           "x": 304.35000228881836,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 153,
+           "x": 352.0500030517578,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 147,
+           "x": 385.50000381469727,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 151,
+           "x": 445.8000030517578,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 202,
+           "x": 516.3000030517578,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 282,
+           "x": 555.1500015258789,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 173,
+           "x": 580.6500015258789,
+           "y": 0.0
+          },
+          {
            "glyph_id": 179,
-           "x": 70.5,
+           "x": 651.1500015258789,
            "y": 0.0
           },
           {
            "glyph_id": 216,
-           "x": 131.70000076293945,
+           "x": 712.3500022888184,
            "y": 0.0
           }
          ],
@@ -379,15 +379,166 @@
        "start": 0.0,
        "end": 3.0,
        "anchor_x": 540.0,
-       "anchor_y": 446.976,
+       "anchor_y": 257.08799999999997,
        "rotation_degrees": 0.0,
        "runs": [
         {
-         "text": "the",
+         "text": "the biggest design",
+         "font_asset_id": "font-HankenGrotesk-ExtraBold.ttf",
+         "font_size": 100.0,
+         "x": 130.14996337890625,
+         "baseline_y": 292.08799999999997,
+         "letter_spacing": 0.0,
+         "shaped": false,
+         "glyphs": [
+          {
+           "glyph_id": 362,
+           "x": 0.0,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 280,
+           "x": 37.400001525878906,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 253,
+           "x": 94.4000015258789,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 515,
+           "x": 148.60000228881836,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 242,
+           "x": 174.60000228881836,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 283,
+           "x": 231.60000228881836,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 273,
+           "x": 256.8000030517578,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 273,
+           "x": 309.3000030517578,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 253,
+           "x": 361.8000030517578,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 355,
+           "x": 416.00000381469727,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 362,
+           "x": 463.2000045776367,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 515,
+           "x": 500.6000061035156,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 249,
+           "x": 526.6000061035156,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 253,
+           "x": 583.6000061035156,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 355,
+           "x": 637.8000068664551,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 283,
+           "x": 685.0000076293945,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 273,
+           "x": 710.200008392334,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 312,
+           "x": 762.700008392334,
+           "y": 0.0
+          }
+         ],
+         "fill": {
+          "red": 0.984313725490196,
+          "green": 0.9450980392156862,
+          "blue": 0.8470588235294118,
+          "alpha": 1.0
+         },
+         "stroke": {
+          "red": 0.0,
+          "green": 0.0,
+          "blue": 0.0,
+          "alpha": 0.9019607843137255
+         },
+         "stroke_width": 0.0,
+         "blur_layers": [
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.45098039215686275
+           },
+           "sigma": 14.0,
+           "dx": 0.0,
+           "dy": 8.0
+          },
+          {
+           "alpha_power": 1,
+           "color": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.7843137254901961
+           },
+           "sigma": 3.0,
+           "dx": 0.0,
+           "dy": 2.0
+          }
+         ]
+        }
+       ],
+       "effect": "slide-up"
+      },
+      {
+       "id": "preview-1",
+       "start": 0.0,
+       "end": 3.0,
+       "anchor_x": 540.0,
+       "anchor_y": 600.96,
+       "rotation_degrees": 0.0,
+       "runs": [
+        {
+         "text": "trend",
          "font_asset_id": "font-OvertheRainbow-Regular.ttf",
          "font_size": 250.0,
-         "x": 364.462890625,
-         "baseline_y": 536.7025625,
+         "x": 243.61328125,
+         "baseline_y": 690.6865625,
          "letter_spacing": 0.0,
          "shaped": false,
          "glyphs": [
@@ -397,13 +548,23 @@
            "y": 0.0
           },
           {
-           "glyph_id": 75,
+           "glyph_id": 85,
            "x": 108.642578125,
            "y": 0.0
           },
           {
            "glyph_id": 72,
-           "x": 223.14453125,
+           "x": 211.669921875,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 81,
+           "x": 339.599609375,
+           "y": 0.0
+          },
+          {
+           "glyph_id": 71,
+           "x": 463.37890625,
            "y": 0.0
           }
          ],
@@ -451,169 +612,19 @@
        "effect": "fade-in"
       },
       {
-       "id": "preview-1",
+       "id": "preview-2",
        "start": 0.0,
        "end": 3.0,
        "anchor_x": 540.0,
-       "anchor_y": 857.0880000000001,
+       "anchor_y": 945.024,
        "rotation_degrees": 0.0,
        "runs": [
-        {
-         "text": "biggest design trend",
-         "font_asset_id": "font-HankenGrotesk-ExtraBold.ttf",
-         "font_size": 100.0,
-         "x": 79.99996948242188,
-         "baseline_y": 826.0880000000001,
-         "letter_spacing": 0.0,
-         "shaped": false,
-         "glyphs": [
-          {
-           "glyph_id": 242,
-           "x": 0.0,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 283,
-           "x": 57.0,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 273,
-           "x": 82.20000076293945,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 273,
-           "x": 134.70000076293945,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 253,
-           "x": 187.20000076293945,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 355,
-           "x": 241.4000015258789,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 362,
-           "x": 288.60000228881836,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 515,
-           "x": 326.00000381469727,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 249,
-           "x": 352.00000381469727,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 253,
-           "x": 409.00000381469727,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 355,
-           "x": 463.2000045776367,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 283,
-           "x": 510.4000053405762,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 273,
-           "x": 535.6000061035156,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 312,
-           "x": 588.1000061035156,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 515,
-           "x": 645.1000061035156,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 362,
-           "x": 671.1000061035156,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 351,
-           "x": 708.5000076293945,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 253,
-           "x": 751.8000068664551,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 312,
-           "x": 806.0000076293945,
-           "y": 0.0
-          },
-          {
-           "glyph_id": 249,
-           "x": 863.0000076293945,
-           "y": 0.0
-          }
-         ],
-         "fill": {
-          "red": 0.984313725490196,
-          "green": 0.9450980392156862,
-          "blue": 0.8470588235294118,
-          "alpha": 1.0
-         },
-         "stroke": {
-          "red": 0.0,
-          "green": 0.0,
-          "blue": 0.0,
-          "alpha": 0.9019607843137255
-         },
-         "stroke_width": 0.0,
-         "blur_layers": [
-          {
-           "alpha_power": 1,
-           "color": {
-            "red": 0.0,
-            "green": 0.0,
-            "blue": 0.0,
-            "alpha": 0.45098039215686275
-           },
-           "sigma": 14.0,
-           "dx": 0.0,
-           "dy": 8.0
-          },
-          {
-           "alpha_power": 1,
-           "color": {
-            "red": 0.0,
-            "green": 0.0,
-            "blue": 0.0,
-            "alpha": 0.7843137254901961
-           },
-           "sigma": 3.0,
-           "dx": 0.0,
-           "dy": 2.0
-          }
-         ]
-        },
         {
          "text": "right now",
          "font_asset_id": "font-HankenGrotesk-ExtraBold.ttf",
          "font_size": 100.0,
          "x": 324.3999938964844,
-         "baseline_y": 958.0880000000001,
+         "baseline_y": 980.024,
          "letter_spacing": 0.0,
          "shaped": false,
          "glyphs": [
@@ -704,12 +715,12 @@
          ]
         }
        ],
-       "effect": "fade-in"
+       "effect": "slide-up"
       }
      ],
      "fonts": {
-      "font-OvertheRainbow-Regular.ttf": "OvertheRainbow-Regular.ttf",
-      "font-HankenGrotesk-ExtraBold.ttf": "HankenGrotesk-ExtraBold.ttf"
+      "font-HankenGrotesk-ExtraBold.ttf": "HankenGrotesk-ExtraBold.ttf",
+      "font-OvertheRainbow-Regular.ttf": "OvertheRainbow-Regular.ttf"
      }
     }
    },
@@ -728,71 +739,71 @@
        "start": 0.0,
        "end": 3.0,
        "anchor_x": 540.0,
-       "anchor_y": 263.04,
+       "anchor_y": 263.424,
        "rotation_degrees": 0.0,
        "runs": [
         {
-         "text": "the biggest",
-         "font_asset_id": "font-PatrickHand-Regular.ttf",
-         "font_size": 105.0,
-         "x": 327.6374969482422,
-         "baseline_y": 301.4507818603516,
+         "text": "THE BIGGEST",
+         "font_asset_id": "font-HankenGrotesk-ExtraBold.ttf",
+         "font_size": 110.0,
+         "x": 198.39498901367188,
+         "baseline_y": 301.924,
          "letter_spacing": 0.0,
          "shaped": false,
          "glyphs": [
           {
-           "glyph_id": 88,
+           "glyph_id": 143,
            "x": 0.0,
            "y": 0.0
           },
           {
-           "glyph_id": 76,
-           "x": 36.119998931884766,
+           "glyph_id": 65,
+           "x": 64.12999725341797,
            "y": 0.0
           },
           {
-           "glyph_id": 73,
-           "x": 80.21999740600586,
+           "glyph_id": 38,
+           "x": 140.90999603271484,
            "y": 0.0
           },
           {
-           "glyph_id": 4,
-           "x": 122.0099983215332,
+           "glyph_id": 515,
+           "x": 204.15999603271484,
            "y": 0.0
           },
           {
-           "glyph_id": 70,
-           "x": 146.15999794006348,
+           "glyph_id": 27,
+           "x": 232.75999641418457,
            "y": 0.0
           },
           {
-           "glyph_id": 77,
-           "x": 189.41999626159668,
+           "glyph_id": 68,
+           "x": 300.4099979400635,
            "y": 0.0
           },
           {
-           "glyph_id": 75,
-           "x": 212.93999671936035,
+           "glyph_id": 58,
+           "x": 329.99999809265137,
            "y": 0.0
           },
           {
-           "glyph_id": 75,
-           "x": 259.66499519348145,
+           "glyph_id": 58,
+           "x": 411.0699977874756,
            "y": 0.0
           },
           {
-           "glyph_id": 73,
-           "x": 306.38999366760254,
+           "glyph_id": 38,
+           "x": 492.1399974822998,
            "y": 0.0
           },
           {
-           "glyph_id": 87,
-           "x": 348.1799945831299,
+           "glyph_id": 136,
+           "x": 555.3899974822998,
            "y": 0.0
           },
           {
-           "glyph_id": 88,
-           "x": 388.60499382019043,
+           "glyph_id": 143,
+           "x": 619.0799961090088,
            "y": 0.0
           }
          ],
@@ -844,76 +855,76 @@
        "start": 0.0,
        "end": 3.0,
        "anchor_x": 540.0,
-       "anchor_y": 502.464,
+       "anchor_y": 430.08,
        "rotation_degrees": 0.0,
        "runs": [
         {
-         "text": "DESIGN TREND",
-         "font_asset_id": "font-HankenGrotesk-ExtraBold.ttf",
-         "font_size": 110.0,
-         "x": 159.18002319335938,
-         "baseline_y": 467.964,
+         "text": "design trend",
+         "font_asset_id": "font-PatrickHand-Regular.ttf",
+         "font_size": 105.0,
+         "x": 304.1175079345703,
+         "baseline_y": 468.49078186035155,
          "letter_spacing": 0.0,
          "shaped": false,
          "glyphs": [
           {
-           "glyph_id": 34,
+           "glyph_id": 72,
            "x": 0.0,
            "y": 0.0
           },
           {
-           "glyph_id": 38,
-           "x": 73.80999755859375,
+           "glyph_id": 73,
+           "x": 40.95000076293945,
            "y": 0.0
           },
           {
-           "glyph_id": 136,
-           "x": 137.05999755859375,
+           "glyph_id": 87,
+           "x": 82.7400016784668,
            "y": 0.0
           },
           {
-           "glyph_id": 68,
-           "x": 200.74999618530273,
+           "glyph_id": 77,
+           "x": 123.16500091552734,
            "y": 0.0
           },
           {
-           "glyph_id": 58,
-           "x": 230.33999633789062,
+           "glyph_id": 75,
+           "x": 146.68500137329102,
            "y": 0.0
           },
           {
-           "glyph_id": 94,
-           "x": 311.40999603271484,
+           "glyph_id": 82,
+           "x": 193.4099998474121,
            "y": 0.0
           },
           {
-           "glyph_id": 515,
-           "x": 387.74999237060547,
+           "glyph_id": 4,
+           "x": 240.86999893188477,
            "y": 0.0
           },
           {
-           "glyph_id": 143,
-           "x": 416.3499927520752,
+           "glyph_id": 88,
+           "x": 265.01999855041504,
            "y": 0.0
           },
           {
-           "glyph_id": 132,
-           "x": 480.47999000549316,
+           "glyph_id": 86,
+           "x": 301.1399974822998,
            "y": 0.0
           },
           {
-           "glyph_id": 38,
-           "x": 548.2399921417236,
+           "glyph_id": 73,
+           "x": 341.56499671936035,
            "y": 0.0
           },
           {
-           "glyph_id": 94,
-           "x": 611.4899921417236,
+           "glyph_id": 82,
+           "x": 383.3549976348877,
            "y": 0.0
           },
           {
-           "glyph_id": 34,
-           "x": 687.8299884796143,
+           "glyph_id": 72,
+           "x": 430.81499671936035,
            "y": 0.0
           }
          ],
@@ -956,13 +967,24 @@
            "dy": 2.0
           }
          ]
-        },
+        }
+       ],
+       "effect": "fade-in"
+      },
+      {
+       "id": "preview-2",
+       "start": 0.0,
+       "end": 3.0,
+       "anchor_x": 540.0,
+       "anchor_y": 596.544,
+       "rotation_degrees": 0.0,
+       "runs": [
         {
          "text": "RIGHT NOW",
          "font_asset_id": "font-HankenGrotesk-ExtraBold.ttf",
          "font_size": 110.0,
          "x": 232.4949951171875,
-         "baseline_y": 613.9639999999999,
+         "baseline_y": 635.044,
          "letter_spacing": 0.0,
          "shaped": false,
          "glyphs": [
@@ -1057,8 +1079,8 @@
       }
      ],
      "fonts": {
-      "font-PatrickHand-Regular.ttf": "PatrickHand-Regular.ttf",
-      "font-HankenGrotesk-ExtraBold.ttf": "HankenGrotesk-ExtraBold.ttf"
+      "font-HankenGrotesk-ExtraBold.ttf": "HankenGrotesk-ExtraBold.ttf",
+      "font-PatrickHand-Regular.ttf": "PatrickHand-Regular.ttf"
      }
     }
    },
@@ -1182,7 +1204,7 @@
    },
    {
     "id": "guided-title-line-2",
-    "text": "design trend right",
+    "text": "design",
     "start_s": 0.0,
     "end_s": 3.0,
     "role": "generative_intro",
@@ -1219,7 +1241,7 @@
    },
    {
     "id": "guided-title-line-3",
-    "text": "now",
+    "text": "trend right now",
     "start_s": 0.0,
     "end_s": 3.0,
     "role": "generative_intro",
@@ -1258,13 +1280,50 @@
   "grotesk_loop": [
    {
     "id": "guided-title",
-    "text": "the",
+    "text": "the biggest design",
     "start_s": 0.0,
     "end_s": 3.0,
     "role": "generative_intro",
     "position": "custom",
     "x_frac": 0.5,
-    "y_frac": 0.2328,
+    "y_frac": 0.1339,
+    "font_family": "Hanken Grotesk",
+    "size_px": 100.0,
+    "size_class": "large",
+    "color": "#FBF1D8",
+    "shadow_style": "high_visibility",
+    "alignment": "center",
+    "effect": "slide-up",
+    "line_spacing": 1.02,
+    "max_width_frac": 0.88,
+    "source_params": {
+     "title_look": {
+      "line": 1,
+      "lines": 3,
+      "style": "intro_solid",
+      "intro_style": {
+       "version": 1,
+       "offer_id": "ask-ca0af77e435aa590",
+       "key": "grotesk_loop",
+       "font_pair": "grotesk_loop",
+       "entrance": "rise",
+       "zone": "above_head",
+       "ink": "cream"
+      }
+     }
+    },
+    "removed": false,
+    "behind_subject": false
+   },
+   {
+    "id": "guided-title-line-2",
+    "text": "trend",
+    "start_s": 0.0,
+    "end_s": 3.0,
+    "role": "generative_intro",
+    "position": "custom",
+    "x_frac": 0.5,
+    "y_frac": 0.313,
     "font_family": "Over the Rainbow",
     "size_px": 250.0,
     "size_class": "large",
@@ -1276,15 +1335,15 @@
     "max_width_frac": 0.88,
     "source_params": {
      "title_look": {
-      "line": 1,
-      "lines": 2,
+      "line": 2,
+      "lines": 3,
       "style": "intro_accent",
       "intro_style": {
        "version": 1,
        "offer_id": "ask-ca0af77e435aa590",
        "key": "grotesk_loop",
        "font_pair": "grotesk_loop",
-       "entrance": "fade",
+       "entrance": "rise",
        "zone": "above_head",
        "ink": "cream"
       }
@@ -1294,34 +1353,34 @@
     "behind_subject": false
    },
    {
-    "id": "guided-title-line-2",
-    "text": "biggest design trend right now",
+    "id": "guided-title-line-3",
+    "text": "right now",
     "start_s": 0.0,
     "end_s": 3.0,
     "role": "generative_intro",
     "position": "custom",
     "x_frac": 0.5,
-    "y_frac": 0.4464,
+    "y_frac": 0.4922,
     "font_family": "Hanken Grotesk",
     "size_px": 100.0,
     "size_class": "large",
     "color": "#FBF1D8",
     "shadow_style": "high_visibility",
     "alignment": "center",
-    "effect": "fade-in",
+    "effect": "slide-up",
     "line_spacing": 1.02,
     "max_width_frac": 0.88,
     "source_params": {
      "title_look": {
-      "line": 2,
-      "lines": 2,
+      "line": 3,
+      "lines": 3,
       "style": "intro_solid",
       "intro_style": {
        "version": 1,
        "offer_id": "ask-ca0af77e435aa590",
        "key": "grotesk_loop",
        "font_pair": "grotesk_loop",
-       "entrance": "fade",
+       "entrance": "rise",
        "zone": "above_head",
        "ink": "cream"
       }
@@ -1340,43 +1399,7 @@
     "role": "generative_intro",
     "position": "custom",
     "x_frac": 0.5,
-    "y_frac": 0.137,
-    "font_family": "Patrick Hand",
-    "size_px": 105.0,
-    "size_class": "large",
-    "color": "#E6FF00",
-    "shadow_style": "high_visibility",
-    "alignment": "center",
-    "effect": "fade-in",
-    "max_width_frac": 0.88,
-    "source_params": {
-     "title_look": {
-      "line": 1,
-      "lines": 2,
-      "style": "intro_accent",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "grotesk_pen",
-       "font_pair": "grotesk_pen",
-       "entrance": "fade",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
-     }
-    },
-    "removed": false,
-    "behind_subject": false
-   },
-   {
-    "id": "guided-title-line-2",
-    "text": "design trend right now",
-    "start_s": 0.0,
-    "end_s": 3.0,
-    "role": "generative_intro",
-    "position": "custom",
-    "x_frac": 0.5,
-    "y_frac": 0.2617,
+    "y_frac": 0.1372,
     "font_family": "Hanken Grotesk",
     "size_px": 110.0,
     "size_class": "large",
@@ -1389,15 +1412,89 @@
     "max_width_frac": 0.88,
     "source_params": {
      "title_look": {
-      "line": 2,
-      "lines": 2,
+      "line": 1,
+      "lines": 3,
       "style": "intro_solid",
       "intro_style": {
        "version": 1,
        "offer_id": "ask-ca0af77e435aa590",
        "key": "grotesk_pen",
        "font_pair": "grotesk_pen",
-       "entrance": "fade",
+       "entrance": "pop",
+       "zone": "above_head",
+       "ink": "chartreuse"
+      }
+     }
+    },
+    "removed": false,
+    "behind_subject": false
+   },
+   {
+    "id": "guided-title-line-2",
+    "text": "design trend",
+    "start_s": 0.0,
+    "end_s": 3.0,
+    "role": "generative_intro",
+    "position": "custom",
+    "x_frac": 0.5,
+    "y_frac": 0.224,
+    "font_family": "Patrick Hand",
+    "size_px": 105.0,
+    "size_class": "large",
+    "color": "#E6FF00",
+    "shadow_style": "high_visibility",
+    "alignment": "center",
+    "effect": "fade-in",
+    "max_width_frac": 0.88,
+    "source_params": {
+     "title_look": {
+      "line": 2,
+      "lines": 3,
+      "style": "intro_accent",
+      "intro_style": {
+       "version": 1,
+       "offer_id": "ask-ca0af77e435aa590",
+       "key": "grotesk_pen",
+       "font_pair": "grotesk_pen",
+       "entrance": "pop",
+       "zone": "above_head",
+       "ink": "chartreuse"
+      }
+     }
+    },
+    "removed": false,
+    "behind_subject": false
+   },
+   {
+    "id": "guided-title-line-3",
+    "text": "right now",
+    "start_s": 0.0,
+    "end_s": 3.0,
+    "role": "generative_intro",
+    "position": "custom",
+    "x_frac": 0.5,
+    "y_frac": 0.3107,
+    "font_family": "Hanken Grotesk",
+    "size_px": 110.0,
+    "size_class": "large",
+    "color": "#E6FF00",
+    "shadow_style": "high_visibility",
+    "alignment": "center",
+    "effect": "fade-in",
+    "text_case": "upper",
+    "line_spacing": 1.02,
+    "max_width_frac": 0.88,
+    "source_params": {
+     "title_look": {
+      "line": 3,
+      "lines": 3,
+      "style": "intro_solid",
+      "intro_style": {
+       "version": 1,
+       "offer_id": "ask-ca0af77e435aa590",
+       "key": "grotesk_pen",
+       "font_pair": "grotesk_pen",
+       "entrance": "pop",
        "zone": "above_head",
        "ink": "chartreuse"
       }

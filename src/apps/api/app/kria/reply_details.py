@@ -14,7 +14,9 @@ Failure modes this module closes:
   reply is still exactly the receipt reply plus the pieces it recorded here;
 - the model's own summary vanishing: it is the lead when it fits one line, else it is the first
   line of Details;
-- a "Have a look" item cut by the 1,500-character reply cap: the section holds every line whole.
+- a "Have a look" item cut by the 1,500-character reply cap: the section holds every line whole;
+- a plan the render carries out drawn as a "Partly done" row (KRI-1845): its asks are not in
+  `reply_rows`, they are a `planned` section ("Will do at render:").
 """
 
 from __future__ import annotations
@@ -24,12 +26,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.config import settings
-from app.kria.brief_checks import ReplyParts, look_header, outcome_lead
+from app.kria.brief_checks import ReplyParts, look_header, outcome_lead, planned_header
 
 # Longer than this is not "one line": the summary moves into Details and the lead is the outcome.
 LEAD_MAX_CHARS = 200
 
 LOOK = "look"
+PLANNED = "planned"  # KRI-1845: what the render carries out, never a "Partly done" row
 LEFT_OUT = "left_out"
 SOURCED = "sourced"
 HEADS_UP = "heads_up"
@@ -88,6 +91,8 @@ def collapsed_reply_fields(
         return {}
     lead = parts.lead
     shown = [item for item in sections if item is not None]
+    if parts.planned:
+        shown.insert(0, ReplySection(kind=PLANNED, lines=parts.planned, title=planned_header()))
     if parts.look:
         shown.insert(0, ReplySection(kind=LOOK, lines=parts.look, title=look_header()))
     if not lead:
