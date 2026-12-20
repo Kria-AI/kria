@@ -1640,8 +1640,6 @@ struct ChatComposer: View {
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 8)
-        // The field is a capsule. Paper behind the whole bar keeps the transcript from showing through it and below it, so the scroll fade above is the last thing you read.
-        .background(KriaColor.paper)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: dictation?.phase)
         .onDisappear { dictation?.cancel() }
         .onChange(of: canSend, initial: true) { _, enabled in

@@ -1257,7 +1257,7 @@ the editor's versions). The creator reads "version", never "take", and no price.
   of a hidden version that was never saved is lost when the app closes. If she took a version back with the
   editor's own Undo, the server still has the other one. The app saves the edit before the next move.
 
-**The chat's event (proposed, not sent yet).** The smallest event that can draw the card:
+**The chat's event.** The smallest event that can draw the card:
 
 ```json
 {"event_type": "cutaway_offer",
@@ -1301,3 +1301,41 @@ because the offline editor fixture does not read the draft again.
 | D22 | The chat and the editor are closed while a clip is made | The checks end and nothing is kept alive. They go on when one opens |
 | D23 | A chosen version is saved | The preview goes on playing that version, before, while and after the video is finished |
 | D24 | The clips cannot be read, or the switch is off, and a clip is selected | No scene action |
+
+### Asking in chat (KRI-1822)
+
+A creator can ask in chat for a clip over a spoken passage. The copilot answers
+`request_cutaway {quote, said_at_s?, idea?}` only while `GENERATED_CUTAWAYS_ENABLED` is on for
+the account, the edit is Talking or Voiceover, and `cutaways.build_ok` accepts the sending
+build (protocol 78 and the `generatedCutaways` token). Closed: no `cutaway` family and no
+`cutaways` section, so the copilot prompt is byte-identical.
+
+The turn never pays. It finds the quoted words on the edited-video clock (including after a
+pause cut), refuses a collision, and prefers a suitable clip already in Visuals. After the
+commit, `tasks.run_chat_cutaway_actions` writes a passage-specific prompt (titles, logos and
+named players stripped; the fixed template if the writer fails), stores it so the later quote
+digest stays stable, and posts one `cutaway_offer` event:
+
+```json
+{"event_type":"cutaway_offer","payload":{"v":1,"item_id":"...","cutaway_id":"...","quote":"...","said_at_s":9.8}}
+```
+
+`visible_events` leaves that event out of the thread read and the delta read for a build that
+`cutaways.build_ok` refuses. Make clip is still the paid step. The clip is a muted overlay;
+captions and the original audio stay.
+
+Tests: `tests/kria/test_cutaway_chat_postgres.py`, `tests/agents/test_cutaway_chat_ops.py`,
+`tests/agents/test_cutaway_prompt.py`.
+
+| # | What goes wrong | What must happen | Submits |
+| --- | --- | --- | --- |
+| H1 | EN ask over quoted words | Offer event; nothing paid | 0 |
+| H2 | TR ask | Turkish reply and the same offer | 0 |
+| H3 | Pause cut before the words | `start_s` on the edited-video clock | 0 |
+| H4 | Collision (`no_room`) | Chat refusal; no event | 0 |
+| H5 | Suitable creator footage | Name the clip; skip generation | 0 |
+| H6 | Flag off, protocol below 78, or no `generatedCutaways` token | No family, no offer, op dropped; the event is hidden | 0 |
+| H7 | Quote after the offer | Stored prompt; digest stable | 0 |
+| H8 | Writer names a logo or a player | Sanitized before store | 0 |
+| H9 | Host is neither Talking nor Voiceover | No family, no offer | 0 |
+| H10 | Task redelivered | One offer | 0 |

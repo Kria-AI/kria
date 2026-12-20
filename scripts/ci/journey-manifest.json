@@ -4550,6 +4550,22 @@
       ]
     },
     {
+      "id": "kri-1825-generated-instrumental",
+      "needs_native": false,
+      "api_tests": "tests/pipeline/test_instrumental_audio.py tests/services/test_fal_music_jobs.py tests/services/test_fal_music_jobs_postgres.py tests/services/test_fal_transport.py tests/tasks/test_task_time_limits.py",
+      "paths": [
+        "src/apps/api/app/pipeline/instrumental_audio.py",
+        "src/apps/api/app/services/fal_music_jobs.py",
+        "src/apps/api/app/services/instrumentals.py",
+        "src/apps/api/app/routes/instrumentals.py",
+        "src/apps/api/app/tasks/fal_music_jobs.py",
+        "src/apps/api/app/migrations/versions/0147_generated_music_operations.py",
+        "src/apps/api/tests/pipeline/test_instrumental_audio.py",
+        "src/apps/api/tests/services/test_fal_music_jobs.py",
+        "src/apps/api/tests/services/test_fal_music_jobs_postgres.py"
+      ]
+    },
+    {
       "id": "kri-1706-generated-scene-placement",
       "needs_native": false,
       "api_tests": "tests/services/test_generated_scenes.py tests/e2e_suggestions/test_scene_place_fullscreen.py tests/e2e_suggestions/test_r9_place_generated_image.py tests/tasks/test_task_time_limits.py tests/test_worker_prewarm_gate.py",
@@ -4955,6 +4971,27 @@
         "src/apps/api/app/services/effect_routing.py",
         "src/apps/api/tests/services/test_effect_routing.py",
         "src/apps/api/tests/fixtures/effect_routing/"
+      ]
+    },
+    {
+      "id": "kri-1822-cutaway-chat",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_cutaway_chat_postgres.py tests/agents/test_cutaway_chat_ops.py tests/agents/test_cutaway_prompt.py tests/services/test_cutaways_postgres.py",
+      "paths": [
+        "src/apps/api/app/kria/cutaway_chat.py",
+        "src/apps/api/app/agents/cutaway_prompt.py",
+        "src/apps/api/app/agents/editor_ops_v2/cutaway_chat.py",
+        "src/apps/api/app/services/cutaways.py",
+        "src/apps/api/prompts/cutaway_prompt.txt",
+        "src/apps/api/prompts/edit_copilot_ops/cutaway_chat.txt",
+        "src/apps/api/app/migrations/versions/0146_creator_agent_turn_cutaway_actions_index.py",
+        "src/apps/api/tests/agents/test_cutaway_chat_ops.py",
+        "src/apps/api/tests/agents/test_cutaway_prompt.py",
+        "src/apps/api/tests/kria/cutaway_chat_chain.py",
+        "src/apps/api/tests/kria/test_cutaway_chat_postgres.py",
+        "src/apps/api/tests/fixtures/agent_evals/cutaway_prompt/",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_en.json",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_tr.json"
       ]
     }
   ]

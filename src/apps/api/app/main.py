@@ -53,6 +53,7 @@ from app.routes import (
     generated_media,
     generated_media_consent,
     generative_jobs,
+    instrumentals,
     intro_styles,
     kria_runtime,
     landing,
@@ -454,6 +455,7 @@ app.include_router(slide_post_ai_requests.router, prefix="/plan-items", tags=["p
 app.include_router(editor_sources.router, prefix="/plan-items", tags=["plan-items"])
 app.include_router(generated_media.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(cutaways.router, prefix="/plan-items", tags=["generated-media"])
+app.include_router(instrumentals.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(overlay_generation.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(
     overlay_generation.thread_router, prefix="/creation-threads", tags=["generated-media"]

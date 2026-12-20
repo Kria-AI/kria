@@ -469,6 +469,14 @@
       "source": "fly-digest:2026-12-19",
       "value": true
     },
+    "generated_instrumentals_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "generated_instrumentals_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "generated_media_live_approved": {
       "source": "fly-digest:2026-12-19",
       "value": true
