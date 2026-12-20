@@ -574,6 +574,9 @@ private struct CreationWorkspaceView: View {
     @State private var scrollRequest = 0
     @State private var finishedEditSuggestionUpdate = 0
     @State private var finishedEditSuggestionRefresh = 0
+    /// Editor closes, and how many of them have re-read the suggestions (`refreshAfterLeavingTheEditor`).
+    @State private var editorReturns = 0
+    @State private var editorReturnsRefreshed = 0
     /// Values derived from the transcript, kept between redraws (see `ChatDerivedMemo`).
     @State private var derived = ChatDerivedMemo()
     /// KRI-1591: the clip-order strip's optimistic order, its one-at-a-time send and its sheet.
@@ -2414,13 +2417,35 @@ private struct CreationWorkspaceView: View {
 
     private func dismissEditor() {
         editorSession.wantsKriaOverlayChoice = false
+        // KRI-1849: kept until the chat has settled, so a run that ends on screen meanwhile says so at the next launch.
+        AppRunMarkerStore.shared.step("editor-return")
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) { showsResult = false }
-        // A completed device export updates the job without necessarily
-        // advancing the chat revision. Re-read proposals on return.
-        finishedEditSuggestionRefresh += 1
-        suggestionLedger.requestRefresh()
+    }
+
+    /// A completed device export updates the job without necessarily advancing the chat revision, so the suggestions are
+    /// re-read on return. KRI-1849: not in the turn that closes the editor. The editor tears itself down in that turn,
+    /// and changed suggestion rows made the transcript pin its end at the same time; the app was closed twice on this
+    /// switch. Runs from the cover's dismissal (the editor is gone) and one display frame later (the chat has drawn).
+    private func refreshAfterLeavingTheEditor() async {
+        let thisReturn = editorReturns
+        guard thisReturn > editorReturnsRefreshed else { return }
+        editorReturnsRefreshed = thisReturn
+        await Perf.nextFrame()
+        // Cancelled by a newer return, which re-reads in its own turn, or by the chat closing.
+        if !Task.isCancelled {
+            finishedEditSuggestionRefresh += 1
+            suggestionLedger.requestRefresh()
+            Perf.event("chat.returnRefresh")
+            #if DEBUG
+            // How many editor covers were gone when the re-read ran: UI tests check it ran after this one's.
+            PerfCounters.shared.set("chat.returnRefresh.afterCoverGone", PerfCounters.shared.snapshot()["editor.coverGone"] ?? 0)
+            #endif
+            try? await Task.sleep(for: .seconds(5))
+        }
+        // A newer return set the step again and clears it in its own turn.
+        if editorReturns == thisReturn { AppRunMarkerStore.shared.clearStep("editor-return") }
     }
 
     private func attachmentSheet(rerecordTarget: RerecordTarget?) -> some View {
@@ -2970,7 +2995,8 @@ private struct CreationWorkspaceView: View {
         .onChange(of: researchAsk?.question.selectionID) { _, id in
             if let id { researchSelection.cardChanged(to: id) }
         }
-        .fullScreenCover(isPresented: $showsResult) {
+        .task(id: editorReturns) { await refreshAfterLeavingTheEditor() }
+        .fullScreenCover(isPresented: $showsResult, onDismiss: { editorReturns += 1 }) {
             // Chat <-> Editor is a switch, not a page rising from the bottom: the
             // editor cross-dissolves over the chat (see `WorkspaceCrossfade`).
             WorkspaceCrossfade(dismiss: { dismissEditor() }) { close in
@@ -2993,6 +3019,7 @@ private struct CreationWorkspaceView: View {
                 .environmentObject(model)
                 }
             }
+            .onDisappear { Perf.event("editor.coverGone") }
         }
     }
 

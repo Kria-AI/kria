@@ -94,6 +94,7 @@ final class EditorChatSheetUITests: XCTestCase {
 
         chatTab.tap()
 
+        XCTAssertTrue(chatTab.waitForNonExistence(timeout: 10), "the editor closed")
         XCTAssertTrue(app.buttons["workspace-menu-toggle"].waitForExistence(timeout: 10), "the main chat shows again")
         // The chat has settled once the re-read has gone out and come back.
         Thread.sleep(forTimeInterval: 3)
@@ -123,6 +124,8 @@ final class EditorChatSheetUITests: XCTestCase {
         let chatTab = app.buttons["native-editor-chat-tab"]
         XCTAssertTrue(chatTab.waitForExistence(timeout: 20), "the editor opened")
         chatTab.tap()
+        // Gone only once the editor has closed, which is when it names its step.
+        XCTAssertTrue(chatTab.waitForNonExistence(timeout: 10), "the editor closed")
         XCTAssertTrue(app.buttons["workspace-menu-toggle"].waitForExistence(timeout: 10), "the chat is back")
 
         app.terminate()
@@ -140,7 +143,7 @@ final class EditorChatSheetUITests: XCTestCase {
         defer { app.terminate() }
         XCUIDevice.shared.press(.home)
         let backgrounded = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "state != %d", XCUIApplication.State.runningForeground.rawValue), object: app)
+            predicate: NSPredicate(format: "state != %ld", Int(XCUIApplication.State.runningForeground.rawValue)), object: app)
         XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed, "the app left the screen")
 
         app.terminate()
