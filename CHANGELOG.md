@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.26.0] - 2026-12-20
+
+### Changed
+- ci: run shared export-verification tests once in journey-offline (#2843) <!-- release-pr: 2843 -->
+
 ## [0.92.25.0] - 2026-12-20
 
 ### Changed

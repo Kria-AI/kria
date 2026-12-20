@@ -12,7 +12,7 @@ evidence tests that carry no marker) is validated in both directions by
 `check`; `sync` follows git renames into it.
 
     journey_registry.py step NAME [--repo-relative]
-    journey_registry.py tests IDS
+    journey_registry.py tests IDS [--skip-step NAME]
     journey_registry.py check
     journey_registry.py sync [--base REV]
 """
@@ -208,6 +208,31 @@ def api_tests(journey_id: str, root: Path = ROOT) -> list[str]:
     if journey_id not in rows:
         raise ValueError(f"unknown journey {journey_id!r}")
     return split_tests(rows[journey_id].get("api_tests"))
+
+
+def tests_for_ids(
+    ids: list[str], root: Path = ROOT, skip_step: str | None = None
+) -> list[str]:
+    """Journey test files, optionally dropping files a prior CI step already ran.
+
+    `journey-offline` runs the KRI-492 export-verification files and then the
+    camera-roll journey, which lists those same files. When both journeys are
+    selected, the later step can skip the overlap: the earlier step already
+    failed the job if any of those tests failed.
+    """
+    tests = list(
+        dict.fromkeys(
+            test for journey_id in ids for test in api_tests(journey_id, root)
+        )
+    )
+    if skip_step:
+        already = set(step_files(skip_step, root))
+        tests = [test for test in tests if test not in already]
+        if not tests:
+            raise ValueError(
+                f"skipping step {skip_step!r} left no tests for {','.join(ids)}"
+            )
+    return tests
 
 
 def workflow_steps(root: Path = ROOT) -> set[str]:
@@ -523,9 +548,18 @@ def main(argv: list[str]) -> int:
             files = step_files(rest[0])
             prefix = f"{API}/" if "--repo-relative" in rest else ""
             print(" ".join(prefix + f for f in files))
-        elif command == "tests" and len(rest) == 1:
-            ids = rest[0].split(",")
-            print(" ".join(dict.fromkeys(t for i in ids for t in api_tests(i))))
+        elif command == "tests" and rest:
+            skip_step = None
+            args = list(rest)
+            if "--skip-step" in args:
+                index = args.index("--skip-step")
+                if index + 1 >= len(args):
+                    raise ValueError("--skip-step needs a step name")
+                skip_step = args[index + 1]
+                del args[index : index + 2]
+            if len(args) != 1:
+                raise ValueError("tests needs one journey id list")
+            print(" ".join(tests_for_ids(args[0].split(","), skip_step=skip_step)))
         elif command == "check":
             problems = check()
             for problem in problems:
