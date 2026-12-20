@@ -1715,7 +1715,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(clean.waitForExistence(timeout: 15), "the approval card offers the cleanup choice")
 
         // Read the card the way a creator does: scroll up past its buttons, then bring "Clean up" back into
-        // view. On a card taller than the screen, "Keep original" and "Change direction" stay below it, so
+        // view. On a card taller than the screen, "Keep original" and "I don’t want this plan" stay below it, so
         // the reader is still above the follow threshold and the "Latest" pill is up when the button is
         // tapped. Since KRI-1403 the card fits one screen (LongApprovalCardUITests pins that), so there is
         // nothing to scroll past and no pill: both layouts must end with the render stage in view.
