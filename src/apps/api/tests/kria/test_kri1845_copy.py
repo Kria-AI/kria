@@ -32,7 +32,7 @@ from pathlib import Path
 import pytest
 
 from app.config import settings
-from app.kria import plan_blocks
+from app.kria import plan_payloads
 from app.kria.reply_language import reply_language_for
 from app.kria.route_capabilities import _lines
 from app.services.kria_editor_ops_diff import DiffEntry, DiffTarget, describe_entry
@@ -189,9 +189,9 @@ def test_a_caption_style_is_named_not_its_id() -> None:
 
 def test_a_look_never_shows_its_style_id() -> None:
     with reply_language_for("tr"):
-        block = plan_blocks._look_label("guided_story_v2")
+        block = plan_payloads.look_name("guided_story_v2")
     assert "v2" not in block and "_" not in block and "Guided" not in block
 
 
 def test_an_unknown_look_drops_its_version_and_underscores() -> None:
-    assert plan_blocks._look_label("bold_minimal_v3") == "Bold minimal"
+    assert plan_payloads.look_name("bold_minimal_v3") == "Bold minimal"
