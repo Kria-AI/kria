@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.4.0] - 2026-12-20
+
+### Changed
+- fix(scripts): creator report writes the private key only when asked (KRI-1800) (#2802) <!-- release-pr: 2802 -->
+
 ## [0.92.3.0] - 2026-12-19
 
 ### Fixed
