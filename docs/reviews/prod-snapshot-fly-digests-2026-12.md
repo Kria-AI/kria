@@ -161,6 +161,16 @@ Scorecard differences, before vs after (grades and exit codes are the same):
 - `score_route.py --fixture narrated`: 166 route-code calls instead of 170.
 - The rest differ only in random ids, database names and line numbers.
 
+### After merging `main` (`0dd811da0`)
+
+Same guard, same code with this branch's snapshot: the 148 prod-profile files gave 4302 passed,
+39 skipped, 0 failed. The `make verify-kria` set gave 15999 passed and 11 failed: the 8
+Linux-only tests, `test_kri824_photo_hold_e2e.py` (2) with `SimpleNamespace has no attribute
+proposal_version`, and one 30 s timeout in `test_stale_and_expired_approvals.py`. An earlier run
+on `92a86645b` had a different set of 11 with the same `SimpleNamespace` error. Which tests hit it
+changes from run to run, and with `main`'s snapshot on the same code the `kri824` pair failed the
+same way, so it is not caused by any switch recorded here. Filed as KRI-1892.
+
 ## Left as they are
 
 - Tests that set `KRIA_APPROVAL_READINESS_ENABLED` on by hand after `apply_prod_profile` (26
