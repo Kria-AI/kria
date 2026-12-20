@@ -203,7 +203,12 @@ log = structlog.get_logger()
 # (both directions, one or many photos) and the TIMED OVERLAY block prints timed_overlay_photos;
 # only where the snapshot offers the `timed_overlay` family, so every other prompt is
 # byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-19-v148"
+# v148 (KRI-1822): request_cutaway {quote, said_at_s?, idea?} offers a silent clip over quoted
+# words (GENERATED CLIPS FROM CHAT, prompts/edit_copilot_ops/cutaway_chat.txt), printed only
+# where the snapshot offers the `cutaway` family, so every other prompt is byte-identical.
+# v149 (KRI-1848): CLIP SLOTS lists the clips on screen as `position=k/N slot_index=i
+# [last=true]` and names removed rows once, so every prompt with clips changes.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-20-v149"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -2445,6 +2450,20 @@ def _format_snapshot(snapshot: dict) -> str:
                         )
             else:
                 lines.append("  (its words can't be edited: made by an older Kria)")
+        if not rows:
+            lines.append("(none)")
+
+    if isinstance(snapshot.get("cutaways"), dict):
+        # KRI-1822: only where chat clips are open (`app.kria.cutaway_chat.view`).
+        offers = snapshot["cutaways"].get("offers")
+        lines.append("\nOFFERED CLIPS (quote the spoken words; said_at_s is the recording second):")
+        rows = [row for row in offers if isinstance(row, dict)] if isinstance(offers, list) else []
+        for row in rows[:8]:
+            lines.append(
+                f"- quote={_field(row.get('quote'), max_chars=120)!r} "
+                f"said_at_s={_fmt_round3(_first_number(row, ('said_at_s',)))} "
+                f"start_s={_fmt_round3(_first_number(row, ('start_s',)))}"
+            )
         if not rows:
             lines.append("(none)")
 
@@ -5300,11 +5319,19 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
 
     def _compiled_ops(self, ops: list[dict], state: _ParseState) -> list[dict]:
         """Keep the ops the editor compiles; a refused op becomes a rejection in this turn. A
-        scene action (KRI-1730) is no draft edit, so the compiler never sees it."""
+        scene action (KRI-1730) or a clip offer (KRI-1822) is no draft edit, so the compiler
+        never sees it."""
+        from app.agents.editor_ops_v2.cutaway_chat import (  # noqa: PLC0415
+            SERVER_ACTIONS as CUTAWAY_ACTIONS,
+        )
         from app.agents.editor_ops_v2.scene_chat import SERVER_ACTIONS  # noqa: PLC0415
 
         actions = [
-            op for op in ops if op.get("op") in SERVER_ACTIONS or op.get("op") in _VISUAL_REVIEWS
+            op
+            for op in ops
+            if op.get("op") in SERVER_ACTIONS
+            or op.get("op") in CUTAWAY_ACTIONS
+            or op.get("op") in _VISUAL_REVIEWS
         ]
         drafts = [op for op in ops if op not in actions]
         if not drafts:

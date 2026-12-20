@@ -259,6 +259,8 @@ async def _run(
     action: Callable[[Session], _T],
 ) -> _T:
     _native(native_client, client_protocol)
+    if not cutaways.build_ok(client_protocol):
+        raise HTTPException(426, "Update Kria to continue")
 
     def run() -> _T:
         with sync_session() as db:

@@ -1,0 +1,19 @@
+{
+  "effect_id": "11",
+  "template_version": "fal-effect-routing.v1",
+  "endpoint": "elevenlabs/music/v2.5",
+  "required_inputs": [
+    "prompt"
+  ],
+  "settings": {
+    "music_length_ms": 36000,
+    "force_instrumental": true,
+    "output_format": "mp3_44100_192"
+  },
+  "resolved_input": {
+    "prompt": "36 second instrumental stadium anthem for an away fans match-day short film in London. EXACTLY 120 BPM in 4/4 steady throughout. Start immediately with a sharp string ostinato, huge stomping terrace drums and a modern punchy breakbeat with muscular sub bass. At 8 seconds drop into a swaggering bass riff, at 20 seconds introduce an uplifting grand orchestral countermelody on strings over drum breaks. Big decisive final hit at second 35, short decay. Dry, close, gritty, stylish UK sports film, large dynamic contrasts. No vocals or chanting.",
+    "music_length_ms": 36000,
+    "force_instrumental": true,
+    "output_format": "mp3_44100_192"
+  }
+}

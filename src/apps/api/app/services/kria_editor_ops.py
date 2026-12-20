@@ -2792,6 +2792,12 @@ def build_editor_snapshot(
         # scenes open for this account, its build and this edit (`app.kria.scene_chat.view`).
         snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "scene"]
         snapshot["scenes"] = scenes
+    cutaways = clip_context.get("chat_cutaways")
+    if isinstance(cutaways, dict):
+        # KRI-1822: offer a generated clip over speech, only where the planner found chat
+        # clips open (`app.kria.cutaway_chat.view`).
+        snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "cutaway"]
+        snapshot["cutaways"] = cutaways
     # KRI-219: server-built snapshots ONLY (the web drawer builds its own in
     # snapshot.ts and never carries this). Unlocks v2 ops + their prompt
     # fragments in EditCopilot; see app/agents/editor_ops_v2.
