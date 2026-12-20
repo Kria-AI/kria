@@ -163,8 +163,12 @@ final class CutawayUITests: XCTestCase {
         XCTAssertFalse(element(app, "cutaway-problem").exists)
     }
 
-    func testD18AClipToCheckKeepsItsActionsInWholeWords() {
-        for (language, largest) in [(nil, false), ("de", false), ("tr", true), ("de", true)] as [(String?, Bool)] {
+    func testD18AClipToCheckKeepsItsActionsInWholeWords() { checkActions([nil, "de"], largest: false) }
+
+    func testD18AClipToCheckKeepsItsActionsInWholeWordsAtTheLargestText() { checkActions(["tr", "de"], largest: true) }
+
+    private func checkActions(_ languages: [String?], largest: Bool) {
+        for language in languages {
             let app = launch(["KRIA_CHAT_CUTAWAY_REVIEW": "1"], language: language, largestText: largest)
             openOffer(app, language: language).tap()
             let open = app.buttons["cutaway-open"], undo = app.buttons["cutaway-undo"]

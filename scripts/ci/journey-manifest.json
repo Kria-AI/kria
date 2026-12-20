@@ -4503,6 +4503,7 @@
         "KriaTests/NativeEditorSessionTests/testB2ATrimSheUndidDoesNotComeBack",
         "KriaUITests/CutawayUITests/testD21ARefusedCheckOffersToCheckAgainInsteadOfSpinning",
         "KriaUITests/CutawayUITests/testD18AClipToCheckKeepsItsActionsInWholeWords",
+        "KriaUITests/CutawayUITests/testD18AClipToCheckKeepsItsActionsInWholeWordsAtTheLargestText",
         "KriaUITests/CutawayUITests/testD1D16MakeClipIsMadeOnceAndUndoLeavesTheVersionToUseAgain",
         "KriaUITests/CutawayUITests/testD3AStaleQuoteShowsTheNewPlaceAndWaitsForANewTap",
         "KriaUITests/CutawayUITests/testD6ARelaunchGoesOnWithTheClipBeingMade",
