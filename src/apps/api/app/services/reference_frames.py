@@ -115,7 +115,7 @@ def _probe(path: Path) -> dict[str, Any]:
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=width,height,color_transfer,color_trc,duration:"
+            "stream=width,height,color_transfer,color_trc,color_primaries,duration:"
             "stream_side_data=rotation:stream_tags=rotate:"
             "frame=best_effort_timestamp_time",
             str(path),
@@ -148,6 +148,21 @@ def _probe(path: Path) -> dict[str, Any]:
         if tag not in (None, ""):
             rotation = float(tag)
     transfer = str(stream.get("color_transfer") or stream.get("color_trc") or "").lower()
+    primaries = str(stream.get("color_primaries") or "").lower()
+    # Same iPhone HLG mis-tag fix as probe_video: bt2020 primaries with a
+    # missing or SDR transfer cannot be valid SDR.
+    if (
+        transfer not in _HDR_TRANSFERS
+        and primaries == "bt2020"
+        and transfer
+        in {
+            "",
+            "bt709",
+            "unknown",
+            "reserved",
+        }
+    ):
+        transfer = "arib-std-b67"
     duration = float(stream.get("duration") or (pts[-1] - pts[0] if pts else 0.0) or 0.0)
     return {
         "width": int(stream["width"]),

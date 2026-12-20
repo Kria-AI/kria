@@ -27,6 +27,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from structlog.testing import capture_logs
+
 from app.services.effect_joins import inspect_join_risks
 from app.services.reference_frames import (
     TWO_FRAME_ENTRIES,
@@ -36,7 +38,6 @@ from app.services.reference_frames import (
     extract_reference_frame,
     pair_order_is_valid,
 )
-from structlog.testing import capture_logs
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -185,8 +186,9 @@ def _hdr_clip(path: Path, transfer: str) -> Path:
             transfer,
             "-colorspace",
             "bt2020nc",
+            # FFmpeg 8 libx265 ignores -color_trc unless x265 also gets transfer=.
             "-x265-params",
-            "log-level=error",
+            f"log-level=error:colorprim=bt2020:transfer={transfer}:colormatrix=bt2020nc",
             "-an",
             str(path),
         ]

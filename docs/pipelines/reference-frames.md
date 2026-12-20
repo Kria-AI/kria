@@ -15,7 +15,8 @@ later client task; this module samples whatever file the caller supplies.
 1. Read presentation timestamps. Variable-frame-rate sources pick the last frame
    whose PTS is on screen at the requested time, never `index / fps`.
 2. Decode upright (Display Matrix applied).
-3. Convert HDR (HLG `arib-std-b67`, PQ `smpte2084`) to SDR.
+3. Convert HDR (HLG `arib-std-b67`, PQ `smpte2084`) to SDR. bt2020 primaries
+   with a missing or `bt709` transfer are treated as HLG, matching `probe_video`.
 4. Apply the pre-effect crop in upright normalized coordinates.
 5. Hash the rgb24 pixels (SHA-256). Write a PNG for `start_image_url` /
    `end_image_url`.
