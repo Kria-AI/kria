@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.27.0] - 2026-12-20
+
+### Changed
+- Extract reference frames and flag stale effect joins (KRI-1821) (#2840) <!-- release-pr: 2840 -->
+
 ## [0.92.26.0] - 2026-12-20
 
 ### Changed
