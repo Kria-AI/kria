@@ -1298,7 +1298,12 @@ enum EditorOpenIntent { case warm, open }
             currentDuration: duration, durationChanged: durationSourcesInvalidated)
     }
     private var sourceAudioPreserved: Bool { previewVariant["source_audio_preserved"]?.boolValue ?? true }
-    private var sourcePool: NativeEditorSourcePool?
+    private var sourcePool: NativeEditorSourcePool? {
+        didSet { if sourcePool == nil { pooledCardPaths = nil } }
+    }
+    /// The file each card had in the saved edit `sourcePool` was asked for. The pool and `resolvedMedia` belong to that
+    /// edit, not to `cleanDocument`: a Save moves `cleanDocument` at once, and the pool follows only with the next read.
+    private var pooledCardPaths: [String: String]?
     /// The source pool the last preview attempt asked for. `sourcePool` is only set once every source
     /// resolves, so a preview that fails on a missing original has no pool there; this one stays, and
     /// is what "Find original files" derives its targets from (KRI-211).
@@ -5104,6 +5109,7 @@ enum EditorOpenIntent { case warm, open }
             #if DEBUG
             NativePreviewDiagnostics.record("source-pool-request", fields: ["job": jobID.uuidString, "variant": variantKey])
             #endif
+            let poolCards = Self.cardPaths(in: cleanDocument)
             let saved = diskOpenPool.flatMap { $0.jobID == jobID && $0.variantID == variantKey ? $0.pool : nil }
             diskOpenPool = nil
             var pool = if let saved { saved } else { try await api.editorSourcePool(jobID: jobID, variantID: variantKey) }
@@ -5313,7 +5319,7 @@ enum EditorOpenIntent { case warm, open }
             // The compiler is stateless apart from its font fingerprints, so with the identity cache a Save's reload
             // keeps it rather than hashing the bundled fonts again.
             if !resolver.identityKeyed || sourceCompiler == nil { sourceCompiler = try NativeEditorRenderCompiler(fontDirectory: fonts) }
-            sourcePool = pool
+            installSourcePool(pool, cards: poolCards)
             resolvedSources = sources
             previewTalkingCutaways = phoneTalkingIndices == nil ? [] : phoneTalkingCutaways
             let hydratedBaseline = cleanDocument
@@ -5374,13 +5380,14 @@ enum EditorOpenIntent { case warm, open }
     private func keepPreviewThroughSaveRebase(generation: String) {
         guard let api, let jobID, let variantKey else { return refreshRebasedSourcePreview(force: true) }
         let identity = editorOperationIdentity
+        let savedCards = Self.cardPaths(in: cleanDocument)
         saveRebaseSourcesTask?.cancel()
         saveRebaseSourcesTask = Task { @MainActor [weak self] in
             let saved = try? await api.editorSourcePool(jobID: jobID, variantID: variantKey)
             guard let self, !Task.isCancelled, self.editorOperationIdentity == identity,
                   self.document.revision.baseGeneration == generation, self.sourcePreviewGeneration != generation else { return }
             if let saved, saved.baseGeneration == generation, self.saveRebaseKeepsPreview(saved: saved) {
-                self.sourcePool = saved
+                self.installSourcePool(saved, cards: savedCards)
                 self.originalsRecoveryPool = saved
                 await self.rememberOpenSnapshot(pool: saved)
                 self.sourcePreviewGeneration = generation
@@ -5642,13 +5649,37 @@ enum EditorOpenIntent { case warm, open }
 
     private static func cardPath(_ card: EditorTimedEffect) -> String { card.raw["src_gcs_path"]?.stringValue ?? "" }
 
-    /// A card read by its storage path rather than its id: every intro card, and a card whose file is not the saved
-    /// card's (a scene the chat changed keeps its card id and gets a new file; a scene the server placed has no saved
-    /// card). The source pool and the media already resolved for an id belong to the saved card.
+    private static func cardPaths(in document: EditorDocument) -> [String: String] {
+        Dictionary(document.previewMediaOverlays.map { ($0.id, cardPath($0)) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func pooledPath(_ id: String) -> String? {
+        guard let pooledCardPaths else { return cleanDocument.previewMediaOverlays.first { $0.id == id }.map(Self.cardPath) }
+        return pooledCardPaths[id]
+    }
+
+    /// `cards`: the files of the saved edit when the pool was asked for. A card whose file is another one now takes the
+    /// media already read for that file; the file it had stays at hand for an Undo.
+    private func installSourcePool(_ pool: NativeEditorSourcePool, cards: [String: String]) {
+        if let before = pooledCardPaths {
+            for (id, path) in cards where before[id] != path {
+                let key = "overlay:" + id
+                if let old = before[id], let source = resolvedMedia[key] { cardMediaByPath[old] = source }
+                resolvedMedia[key] = cardMediaByPath[path]
+                skippedPreviewMedia.remove(key)
+            }
+        }
+        sourcePool = pool
+        pooledCardPaths = cards
+    }
+
+    /// A card read by its storage path rather than its id: every intro card, and a card whose file is not the one the
+    /// source pool was read for (a scene the chat changed keeps its card id and gets a new file, also once that is saved;
+    /// a scene the server placed is in no pool). The pool and the media already resolved for an id belong to that file.
     private func readsCardByPath(_ card: EditorTimedEffect) -> Bool {
         if IntroStyleCard.isCardID(card.id) { return true }
         let path = Self.cardPath(card)
-        return !path.isEmpty && cleanDocument.previewMediaOverlays.first(where: { $0.id == card.id }).map(Self.cardPath) != path
+        return !path.isEmpty && pooledPath(card.id) != path
     }
 
     /// The file behind each card read by path. A saved card reads from the source pool like any card; one a look just
@@ -5659,8 +5690,8 @@ enum EditorOpenIntent { case warm, open }
         let cards = document.mediaOverlays.filter(readsCardByPath)
         let path = Self.cardPath
         func pooled(_ card: EditorTimedEffect) -> NativeEditorAsset? {
-            // The pool lists the saved edit's cards by id; it is this card's file only while the path is the saved one.
-            guard cleanDocument.mediaOverlays.first(where: { $0.id == card.id }).map(path) == path(card) else { return nil }
+            // The pool lists cards by id; it is this card's file only while the path is the one it was read for.
+            guard pooledPath(card.id) == path(card) else { return nil }
             return sourcePool?.nativeAssets.first { $0.kind == "media_overlay" && $0.id == card.id }
         }
         func visual(at path: String) -> CreationVisual? {
@@ -8340,6 +8371,7 @@ enum EditorOpenIntent { case warm, open }
             guard let api, let jobID, let variantKey else { throw APIError.invalidResponse }
             // Admission and preview must use the same source index/original.
             // Resolve before adding an undo step or changing local duration.
+            let poolCards = Self.cardPaths(in: cleanDocument)
             let pool = try await api.editorSourcePool(jobID: jobID, variantID: variantKey)
             let resolver = await editorSourceResolver(api: api, jobID: jobID)
             guard editorImportsActive, mediaUploads?.containsEditorPlacement(placement.id) == true,
@@ -8362,7 +8394,8 @@ enum EditorOpenIntent { case warm, open }
             guard latestNeeded.subtracting(pendingClipIndices).isSubset(of: Set(sources.keys)),
                   let fonts = Bundle.main.url(forResource: "fonts", withExtension: nil) else { throw APIError.invalidResponse }
             let compiler = try NativeEditorRenderCompiler(fontDirectory: fonts)
-            sourceResolver = resolver; sourcePool = pool; originalsRecoveryPool = pool
+            installSourcePool(pool, cards: poolCards)
+            sourceResolver = resolver; originalsRecoveryPool = pool
             resolvedSources = sources; sourceCompiler = compiler
             sourcePreviewGeneration = placement.target.baseGeneration
             sourcePreviewState = .preparing
@@ -15879,12 +15912,14 @@ extension NativeEditorSession {
             response = try await api.editorSource(itemID: target.itemID, variantID: target.variantID, importID: importID)
         }
         guard response.status == "ready", let index = response.sourceIndex else { throw APIError.invalidResponse }
+        let poolCards = Self.cardPaths(in: cleanDocument)
         let pool = try await api.editorSourcePool(jobID: jobID, variantID: variantKey)
         guard pool.baseGeneration == generation, pool.clips.first(where: { $0.clipIndex == index })?.nativeSource != nil else { throw APIError.invalidResponse }
         let needed = Set(timelineClips.compactMap(\.sourceClipIndex) + document.clipAudio.map(\.sourceClipIndex)).union([index])
         let sources = try await resolver.resolve(pool, generation: generation, requiredIndices: needed.subtracting(pendingClipIndices))
         guard !Task.isCancelled, document.revision.baseGeneration == generation, sources[index] != nil else { throw APIError.invalidResponse }
-        sourcePool = pool; originalsRecoveryPool = pool
+        installSourcePool(pool, cards: poolCards)
+        originalsRecoveryPool = pool
         resolvedSources = (resolvedSources ?? [:]).merging(sources) { _, new in new }
         return index
     }
