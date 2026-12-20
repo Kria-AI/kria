@@ -96,6 +96,7 @@ celery_app = Celery(
         "app.tasks.poster_repair",
         "app.tasks.scene_render",
         "app.tasks.fal_video_jobs",
+        "app.tasks.fal_music_jobs",
         "app.tasks.client_stage_events",
     ],
 )
@@ -122,6 +123,7 @@ MAINTENANCE_TASK_NAMES: tuple[str, ...] = (
     "tasks.deliver_notification",
     "tasks.reconcile_generated_media",
     "tasks.poll_fal_video_job",
+    "tasks.poll_fal_music_job",
     "tasks.reconcile_export_verifications",
     "app.tasks.request_following.collect",
     "tasks.sweep_stale_jobs",
@@ -147,6 +149,7 @@ MAINTENANCE_TASK_NAMES: tuple[str, ...] = (
     "tasks.execute_slide_post_ai_request",
     "tasks.reconcile_generation_reviews",
     "tasks.redrive_chat_scene_actions",
+    "tasks.redrive_chat_cutaway_actions",
     "tasks.reconcile_creator_preparations",
     "tasks.prune_kria_drafts",
     "tasks.execute_kria_approval",
@@ -369,6 +372,10 @@ celery_app.conf.update(
         },
         "redrive-chat-scene-actions-every-5-minutes": {
             "task": "tasks.redrive_chat_scene_actions",
+            "schedule": 300.0,
+        },
+        "redrive-chat-cutaway-actions-every-5-minutes": {
+            "task": "tasks.redrive_chat_cutaway_actions",
             "schedule": 300.0,
         },
         "prune-kria-draft-bodies-daily": {

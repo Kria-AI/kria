@@ -10035,6 +10035,11 @@
             "title": "Brands",
             "type": "array"
           },
+          "cutaway": {
+            "default": false,
+            "title": "Cutaway",
+            "type": "boolean"
+          },
           "deduped": {
             "default": false,
             "title": "Deduped",

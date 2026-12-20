@@ -48,7 +48,7 @@ CHECKS = (
     "part_research_inert_without_facts",
     "part_topics_in_the_basis",
     "kept_sources_follow_the_part",
-    "parts_yield_the_rows_first",
+    "parts_keep_a_window_beside_the_match",
     "every_design_keeps_part_facts_on_their_part",
     "one_search_per_topic",
 )

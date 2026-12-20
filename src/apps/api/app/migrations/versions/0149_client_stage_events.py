@@ -1,22 +1,19 @@
 """Phone stage events: what the iPhone saw when a send or save never reached us (KRI-1810).
 
-Revision ID: 0148
-Revises: 0145
+Revision ID: 0149
+Revises: 0148
 
 Codes only, no text (`app.schemas.client_stage_events`). Owner, chat and video foreign keys
 cascade, so account erasure and chat or video deletion take the rows with them; the daily
 `tasks.prune_client_stage_events` removes rows received more than 30 days ago.
-
-0146 (KRI-1809) and 0147 (KRI-1866) are claimed by open PRs; whichever merges first, the
-others rechain their `down_revision` onto it.
 """
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import UUID
 
-revision = "0148"
-down_revision = "0145"
+revision = "0149"
+down_revision = "0148"
 branch_labels = None
 depends_on = None
 

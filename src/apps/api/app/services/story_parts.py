@@ -7,12 +7,13 @@ every item and went unused.
 
 ``segment_story_parts`` is the one rule: dated items are sorted by when they were filmed and cut
 into parts where more than ``SPLIT_GAP`` passes between two of them or the place changes; an
-undated item joins the part it looks most like. ``default_order`` is the order nobody chose
-(``STORY_PARTS_ORDER_ENABLED``): the parts in time order, Visuals without a capture time spread
-between them, exactly as the unified montage plays it; with nothing dated, the planner's own
-story order where it may stand (``planner_ids``, prod thread 88edb12f). The clip-order card, the
-ledger the card projects and the montage planner all read it from here, over what the draft plays
-(``played_inputs``), so the card shows the order that plays.
+undated item plays where its camera number puts it among the dated ones, else at the end of the
+part it looks most like (prod thread b165db1a). ``default_order`` is the order nobody chose
+(``STORY_PARTS_ORDER_ENABLED``): the parts in time order, exactly as the unified montage plays
+it; with nothing dated, the planner's own story order where it may stand (``planner_ids``, prod
+thread 88edb12f). The clip-order card, the ledger the card projects and the montage planner all
+read it from here, over what the draft plays (``played_inputs``), so the card shows the order
+that plays.
 
 No model call. The one query, the item's Visuals (``_pool_query``), runs only in the loaders.
 """
@@ -20,6 +21,7 @@ No model call. The one query, the item's Visuals (``_pool_query``), runs only in
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -37,6 +39,9 @@ log = structlog.get_logger()
 SPLIT_GAP = timedelta(hours=2)
 
 PartBasis = Literal["time_gap", "place_change", "visual", "attachment"]
+# Why an undated item plays where it does: its camera number sits there among the dated items',
+# it looks like the part, or nothing places it and it ends the last part.
+Placement = Literal["camera_number", "looks_like", "last_part"]
 
 _T = TypeVar("_T")
 
@@ -55,12 +60,26 @@ def story_parts_order_on() -> bool:
     return bool(settings.story_parts_order_enabled)
 
 
+# The iPhone's own file name, as the app sends it (`<asset id>-IMG_7332.HEIC`, `IMG_E7332.JPG`
+# once edited): one counter numbers every photo and video in the order they were taken.
+_CAMERA_NAME = re.compile(r"(?:^|[^A-Za-z0-9])IMG_E?(\d{4})\.[A-Za-z0-9]+$")
+
+
+def camera_number(filename: object) -> int | None:
+    """The camera's sequence number in an iPhone file name (``IMG_7332.HEIC`` -> 7332), else
+    None (a saved image, a screenshot, a renamed file)."""
+    found = _CAMERA_NAME.search(filename) if isinstance(filename, str) else None
+    return int(found.group(1)) if found else None
+
+
 class MediaRecord(BaseModel):
     """What segmentation reads about one item: a clip or a Visuals-pool photo or video.
 
     ``media_id`` is the id the card, the ledger and the render contract use (``asset-<uuid>`` for
     a Visual). ``place`` is the geocoded label (``ClipPlace.label``), ``theme`` the clip record's
-    setting, else its subject.
+    setting, else its subject. ``camera_number`` is the number in its file name
+    (``camera_number``). ``city`` is the place without its neighbourhood (``city_of``): what a
+    part's own search may say of where it was filmed.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -70,6 +89,8 @@ class MediaRecord(BaseModel):
     capture_time: datetime | None = None
     place: str | None = None
     theme: str = ""
+    camera_number: int | None = None
+    city: str | None = None
 
     @field_validator("capture_time", mode="after")
     @classmethod
@@ -89,6 +110,11 @@ class StoryPart(BaseModel):
     basis: PartBasis
     creator_label: str | None = None
     context_known: bool = False
+    # Undated members -> why they play where they do (``Placement``).
+    placed: dict[str, Placement] = {}
+    # The members' most common city (``city_of``), never their neighbourhood. Kept out of the
+    # plan's record: only a part's own search reads it (KRI-1859).
+    city: str | None = None
 
     @property
     def label(self) -> str | None:
@@ -123,29 +149,37 @@ def segment_story_parts(items: Sequence[MediaRecord]) -> list[StoryPart]:
     """``items`` (in upload order) as story parts, in the order they play.
 
     With fewer than two dated items there is no filming order to follow: one ``attachment`` part
-    holds everything in upload order. Otherwise the dated items, sorted by capture time (upload
-    order on a tie), start a new part where the gap to the previous one is over ``SPLIT_GAP``
-    (``time_gap``) or where the place changes (``place_change``). A place change between two
-    placed items is cut at the largest gap between them, so an item with no place goes with the
-    side it was filmed closer to. An undated item joins the part whose themes share the most
-    words with its own, the last part when none share any; inside a part, dated items follow
-    capture time and an undated one keeps its upload slot (``order_by_capture_time``). A repeated
-    media id counts once, at its first position.
-    """
-    from app.services.clip_facts import order_by_capture_time  # noqa: PLC0415
+    holds everything in upload order. Otherwise the dated items, sorted by capture time (camera
+    number, then upload order, on a tie), start a new part where the gap to the previous one is
+    over ``SPLIT_GAP`` (``time_gap``) or where the place changes (``place_change``). A place
+    change between two placed items is cut at the largest gap between them, so an item with no
+    place goes with the side it was filmed closer to.
 
+    An undated item (prod thread b165db1a: library photos whose capture never reached the
+    server) plays where its camera number puts it, right after the dated item numbered just
+    below it (before the one just above when nothing is below), when the dated items' numbers
+    can be trusted (``_numbers_follow_time``); where those two neighbours sit in different parts
+    it joins the one it looks more like, the earlier on a tie. Otherwise it ends the part whose
+    dated items' themes share the most words with its own, the last part when none share any:
+    where it was filmed inside the part is not known, so it never splits two moments that are.
+    A repeated media id counts once, at its first position.
+    """
     seen: set[str] = set()
     records = [r for r in items if not (r.media_id in seen or seen.add(r.media_id))]
     if not records:
         return []
     upload = {record.media_id: index for index, record in enumerate(records)}
-    dated = sorted(
-        (record for record in records if record.capture_time is not None),
-        key=lambda record: (record.capture_time, upload[record.media_id]),
-    )
-    if len(dated) < 2:
+    timed = [record for record in records if record.capture_time is not None]
+    if len(timed) < 2:
         return [_part("p1", records, records, "attachment")]
+    numbered = _numbers_follow_time(timed, records)
 
+    def number(record: MediaRecord) -> float:
+        return record.camera_number if numbered and record.camera_number is not None else math.inf
+
+    dated = sorted(
+        timed, key=lambda record: (record.capture_time, number(record), upload[record.media_id])
+    )
     starts: dict[int, PartBasis] = {0: "time_gap"}
     for k in range(1, len(dated)):
         if dated[k].capture_time - dated[k - 1].capture_time > SPLIT_GAP:  # type: ignore[operator]
@@ -166,29 +200,91 @@ def segment_story_parts(items: Sequence[MediaRecord]) -> list[StoryPart]:
     groups = [
         list(dated[begin:end]) for begin, end in zip(bounds, [*bounds[1:], len(dated)], strict=True)
     ]
+    part_of = {record.media_id: g for g, group in enumerate(groups) for record in group}
+    themes = [content_words(" ".join(record.theme for record in group)) for group in groups]
+    # A dated item sorts by its own time; an undated one by its neighbour's, just after it (1)
+    # or just before it (-1); one nothing places, after every dated item of its part.
+    keys: dict[str, tuple] = {
+        record.media_id: (0, record.capture_time, 0, number(record), upload[record.media_id])
+        for record in dated
+    }
+    members: list[list[MediaRecord]] = [list(group) for group in groups]
+    placements: list[dict[str, Placement]] = [{} for _ in groups]
+    by_number = sorted((r for r in dated if r.camera_number is not None), key=number)
     for record in records:
         if record.capture_time is not None:
             continue
         words = content_words(record.theme)
-        scores = [len(words & content_words(" ".join(m.theme for m in group))) for group in groups]
-        best = max(scores)
-        groups[scores.index(best) if best else len(groups) - 1].append(record)
+        scores = [len(words & theme) for theme in themes]
+        neighbours = _camera_neighbours(record, by_number) if numbered else None
+        if neighbours is not None:
+            below, above = neighbours
+            if below is not None and (
+                above is None
+                or part_of[below.media_id] == part_of[above.media_id]
+                or scores[part_of[below.media_id]] >= scores[part_of[above.media_id]]
+            ):
+                anchor, side = below, 1
+            else:
+                anchor, side = above, -1
+            g = part_of[anchor.media_id]  # type: ignore[union-attr]
+            keys[record.media_id] = (
+                0,
+                anchor.capture_time,  # type: ignore[union-attr]
+                side,
+                record.camera_number,
+                upload[record.media_id],
+            )
+            placements[g][record.media_id] = "camera_number"
+        else:
+            best = max(scores)
+            g = scores.index(best) if best else len(groups) - 1
+            keys[record.media_id] = (1, upload[record.media_id])
+            placements[g][record.media_id] = "looks_like" if best else "last_part"
+        members[g].append(record)
 
     parts: list[StoryPart] = []
-    for number, (begin, group) in enumerate(zip(bounds, groups, strict=True), start=1):
-        in_upload_order = sorted(group, key=lambda record: upload[record.media_id])
-        times = {r.media_id: r.capture_time for r in group if r.capture_time is not None}
-        ordered_ids = order_by_capture_time([r.media_id for r in in_upload_order], times)
-        by_id = {record.media_id: record for record in group}
-        parts.append(
-            _part(
-                f"p{number}",
-                [by_id[media_id] for media_id in ordered_ids.ordered_ids],
-                group,
-                starts[begin],
-            )
-        )
+    for index, (begin, group) in enumerate(zip(bounds, members, strict=True)):
+        ordered = sorted(group, key=lambda record: keys[record.media_id])
+        part = _part(f"p{index + 1}", ordered, group, starts[begin])
+        parts.append(part.model_copy(update={"placed": placements[index]}))
     return parts
+
+
+def _numbers_follow_time(dated: Sequence[MediaRecord], records: Sequence[MediaRecord]) -> bool:
+    """The camera numbers can place an undated item: at least two dated items carry one, and
+    sorted by capture time their numbers only go up (one phone, one camera roll, no wrap). A
+    number shared, or one that goes down, means two devices or a renamed file: never guessed
+    from."""
+    numbered = sorted(
+        (r for r in dated if r.camera_number is not None),
+        key=lambda r: (r.capture_time, r.camera_number),
+    )
+    numbers = [r.camera_number for r in numbered]
+    return (
+        len(numbers) >= 2
+        and all(a < b for a, b in zip(numbers, numbers[1:], strict=False))  # type: ignore[operator]
+        and len({r.camera_number for r in records if r.camera_number is not None})
+        == sum(1 for r in records if r.camera_number is not None)
+    )
+
+
+def _camera_neighbours(
+    record: MediaRecord, by_number: Sequence[MediaRecord]
+) -> tuple[MediaRecord | None, MediaRecord | None] | None:
+    """The dated items numbered just below and just above ``record`` (``by_number`` is the dated
+    numbered items in number order), or None when it has no number or its number is far outside
+    theirs (a photo from another day is not read as one of this trip's)."""
+    n = record.camera_number
+    if n is None:
+        return None
+    low, high = by_number[0].camera_number, by_number[-1].camera_number
+    span = max(high - low, 1)  # type: ignore[operator]
+    if not low - span <= n <= high + span:  # type: ignore[operator]
+        return None
+    below = next((r for r in reversed(by_number) if r.camera_number < n), None)  # type: ignore[operator]
+    above = next((r for r in by_number if r.camera_number > n), None)  # type: ignore[operator]
+    return (below, above) if below is not None or above is not None else None
 
 
 def _part(
@@ -206,6 +302,7 @@ def _part(
         theme=_most_common(record.theme for record in by_time) or "",
         basis=basis,
         context_known=place is not None,
+        city=_most_common(record.city for record in by_time),
     )
 
 
@@ -230,10 +327,11 @@ def scatter(items: Sequence[_T], extras: Sequence[_T]) -> list[_T]:
 def story_order(
     clips: Sequence[MediaRecord], visuals: Sequence[MediaRecord]
 ) -> list[StoryPart] | None:
-    """The parts the clips and the dated Visuals play in, or None when fewer than two of them are
-    dated (then nothing has a filming order and the upload order stands). Undated Visuals are not
-    in any part: they are spread between the parts' items (``scatter``), as before."""
-    parts = segment_story_parts([*clips, *(v for v in visuals if v.capture_time is not None)])
+    """The parts the clips and Visuals play in, or None when fewer than two of them are dated
+    (then nothing has a filming order and the upload order stands). An undated Visual is in a
+    part like an undated clip (prod thread b165db1a: spread evenly over the whole list, two
+    stadium photos played among the morning market's)."""
+    parts = segment_story_parts([*clips, *visuals])
     return parts if parts and parts[0].basis != "attachment" else None
 
 
@@ -312,7 +410,7 @@ def planner_order(items: Sequence[MediaRecord], listed: Sequence[str]) -> list[s
     return [*order, *last]
 
 
-DefaultBasis = Literal["attachment", "story_parts", "planner_order"]
+DefaultBasis = Literal["attachment", "story_parts", "planner_order", "capture_time"]
 
 
 def default_order(
@@ -321,27 +419,43 @@ def default_order(
     *,
     enabled: bool,
     planner: Sequence[str] = (),
+    capture_asked: bool = False,
 ) -> tuple[list[str], list[StoryPart], DefaultBasis]:
     """The order nobody chose: ``(media ids, parts, basis)``.
 
-    ``enabled`` (``story_parts_order_on``): the story parts in time order with undated Visuals
-    spread between them; with fewer than two dated items the planner's story order
+    ``enabled`` (``story_parts_order_on``): the story parts in time order, every Visual in one;
+    with fewer than two dated items the planner's story order
     (``planner_order`` over ``planner``, ``planner_ids``), else the clips in upload order with
     every Visual spread between them (the unified montage's own default, KRI-217). Off: the clips
     in upload order only, the order the clip-order card listed before story parts.
+
+    ``capture_asked`` (the brief asks for filming order): the montage's own capture order
+    (``unified_montage._order``), which the render contract pins: clips and dated Visuals by
+    capture time, undated clips in their upload slot, undated Visuals spread between them. The
+    parts only name them.
     """
     clip_ids = [record.media_id for record in clips]
     if not enabled:
         return clip_ids, [], "attachment"
+    if capture_asked:
+        from app.services.clip_facts import order_by_capture_time  # noqa: PLC0415
+
+        timed = [*clips, *(v for v in visuals if v.capture_time is not None)]
+        chronology = order_by_capture_time(
+            [record.media_id for record in timed],
+            {r.media_id: r.capture_time for r in timed if r.capture_time is not None},
+        )
+        if chronology.basis == "capture_time":
+            undated = [record.media_id for record in visuals if record.capture_time is None]
+            named = story_order(clips, [v for v in visuals if v.capture_time is not None])
+            return scatter(chronology.ordered_ids, undated), named or [], "capture_time"
     parts = story_order(clips, visuals)
     if parts is None:
         listed = planner_order([*clips, *visuals], planner) if planner else None
         if listed is not None:
             return listed, [], "planner_order"
         return scatter(clip_ids, [record.media_id for record in visuals]), [], "attachment"
-    in_parts = [media_id for part in parts for media_id in part.media_ids]
-    undated = [record.media_id for record in visuals if record.capture_time is None]
-    return scatter(in_parts, undated), parts, "story_parts"
+    return [media_id for part in parts for media_id in part.media_ids], parts, "story_parts"
 
 
 def label_parts(parts: Sequence[StoryPart], labels: Mapping[str, str]) -> list[StoryPart]:
@@ -417,6 +531,7 @@ def assignment_record(row: Mapping[str, Any], *, facts_on: bool) -> MediaRecord 
         capture_time=capture_time_from_facts(facts),
         place=place_of(facts),
         theme=theme_of(row.get("analysis")),
+        camera_number=camera_number(row.get("source_filename")),
     )
 
 
@@ -444,7 +559,24 @@ def pool_record(row: object) -> MediaRecord:
         capture_time=visual_capture_time(capture),
         place=visual_place(capture),
         theme=theme_of(_get(row, "analysis")),
+        camera_number=camera_number(_get(row, "source_filename")),
     )
+
+
+def city_of(capture: object) -> str | None:
+    """The city and country the phone geocoded (``ClipCapture.place``), never the neighbourhood,
+    else None: without a city nothing says where a part was (a country alone is no place)."""
+    from app.kria.media_sources import ClipCapture  # noqa: PLC0415
+
+    if not isinstance(capture, ClipCapture):
+        try:
+            capture = ClipCapture.model_validate(capture) if isinstance(capture, Mapping) else None
+        except ValueError:
+            return None
+    place = getattr(capture, "place", None)
+    if place is None or not place.locality:
+        return None
+    return ", ".join(dict.fromkeys(part for part in (place.locality, place.country) if part))
 
 
 def visual_place(capture: object) -> str | None:
@@ -484,6 +616,20 @@ class LedgerBase:
         """The order nobody moved is the AI's (filming time, or the planner's story), not the
         upload order."""
         return self.basis != "attachment"
+
+    @property
+    def placed(self) -> dict[str, Placement]:
+        """Each undated item's ``Placement`` (``StoryPart.placed``)."""
+        return {media_id: why for part in self.parts for media_id, why in part.placed.items()}
+
+    def card_fields(self) -> dict[str, Any]:
+        """What ``clip_order_card.build_card`` reads off the base."""
+        return {
+            "parts": self.labels,
+            "story": self.story,
+            "ordering_basis": self.basis if self.story else None,
+            "placed": self.placed if self.basis == "story_parts" else {},
+        }
 
 
 def played_inputs(
@@ -579,6 +725,7 @@ def ledger_base(
         visuals,
         enabled=True,
         planner=() if _order_stated(brief) else planner_ids(strategy),
+        capture_asked=_capture_asked(brief),
     )
     return LedgerBase(
         tuple(ids), tuple(parts), (*rows, *(card_row(row) for row in pool)), basis=basis
@@ -592,6 +739,17 @@ def _order_stated(brief: Any) -> bool:
     from app.pipeline.unified_montage import brief_view  # noqa: PLC0415
 
     return brief_view(brief).order_said
+
+
+def _capture_asked(brief: Any) -> bool:
+    """The brief asks for filming order, live or kept (the montage then orders by capture time,
+    ``plan_unified_montage``)."""
+    if brief is None:
+        return False
+    from app.pipeline.unified_montage import brief_view  # noqa: PLC0415
+
+    view = brief_view(brief)
+    return bool(view.order_by_capture or view.kept_filming_order)
 
 
 def _pool_query(item: Any) -> Any:

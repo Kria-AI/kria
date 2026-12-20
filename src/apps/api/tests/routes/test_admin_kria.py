@@ -229,6 +229,7 @@ def test_phone_render_config_reports_the_verified_capability_names(client: TestC
         patch("app.routes.admin.settings") as auth_settings,
         patch.object(real_settings, "phone_render_verified_features", ["audioMix", "authoredText"]),
         patch.object(real_settings, "phone_rendering_enabled", True),
+        patch.object(real_settings, "cloud_render_execution_enabled", False),
     ):
         auth_settings.admin_api_key = ADMIN_TOKEN
         response = client.get(
@@ -239,6 +240,8 @@ def test_phone_render_config_reports_the_verified_capability_names(client: TestC
     assert body["verified_features"] == ["audioMix", "authoredText"]
     assert body["authored_text_verified"] is True
     assert body["phone_rendering_enabled"] is True
+    # KRI-1879: `prod_flag_snapshot.py refresh --fly-digests` reads both digest references here.
+    assert body["cloud_render_execution_enabled"] is False
     # The code default is empty: production depends on the secret being set.
     assert body["default_verified_features"] == []
 
