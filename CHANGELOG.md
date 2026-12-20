@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.9.0] - 2026-12-20
+
+### Fixed
+- fix(kria): a length the route declines is named once, and approvable (KRI-1878) (#2814) <!-- release-pr: 2814 -->
+
 ## [0.92.8.0] - 2026-12-20
 
 ### Changed
