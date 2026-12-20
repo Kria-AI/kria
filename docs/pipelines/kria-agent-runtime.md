@@ -1609,6 +1609,37 @@ behind it (queued) and is planned after the approval, on the order that rendered
 was approved is not recorded (above). Applies to threads whose first drag set `state.clip_order_dragged`;
 others pay no query at approval.
 
+**"Use this order" after the create card was closed (`KRIA_ORDER_CONFIRM_REISSUES_APPROVAL_ENABLED`,
+default `true`, KRI-1862).** "Change direction" denies the create card (`approval_denied`), and a card left
+undecided for 30 minutes expires; either way the order card was the only button left, and "use this order"
+answered with a fresh strip and nothing else: no card, no line, no video (prod thread `d4b205f9`, TestFlight
+2240). Now a `confirm: true` order turn brings the closed card back, in the same request, right after its
+`clip_order_card` event: one `approval_requested` system event (the worker's payload plus
+`reissued_from_approval_id`) for a new pending approval with the closed one's turn, draft, revision,
+targets, render execution and words and a fresh 30-minute expiry; the turn and render execution go back to
+`awaiting_approval` (the render-retry renewal shape, `render_retry.prepare_render_retry`). Same turn, not a
+successor: a turn's `source_event_id` is unique and its source event carries the drafting build's protocol
+(`_render_client_protocol`), and clients anchor the card and its proposal by the approval's `turn_id`, so
+the card comes back where it was. Only when nothing moved since it closed: the newest approval on the thread
+is `denied` or `expired` (a `cancelled` one came with its own line and reason and stays closed), no
+approval is pending, no turn is running or queued, no video exists, is being made or was approved (the
+card's own `editable: false` test), the draft is still the head at the same revision, the edit session and
+its pins are the ones the card was planned on, the render execution still waits on that card with no
+unrestored strategy media, and no staged editor tap (a deny takes that tap back). A drag without
+`confirm`, or any other case, answers exactly as before. Nothing an earlier approve of the closed card
+stashed on the render (`speech_cleanup`, `automatic_repair_grant`, shape, client build) carries over;
+approving the new card re-runs every approve-time check (readiness, media digests, the dragged-order
+rebind) against the item as it stands. Why it stays valid after a deny that restored media: the deny puts
+the item back to the draft-time state and clears `strategy_media_before`, which is what the draft was
+planned on. Locks: `submit_turn` takes the item, job and session `FOR KEY SHARE` (as every drag does), then
+reads the newest approval, then `FOR UPDATE` Turn, Draft, Approval, Execution, then the thread: the order
+`decide_approval` takes them in, so a racing deny either commits first (the confirm then sees it and brings
+the card back) or waits (the confirm changes nothing and the deny is the last word). Off = the order turn
+reads no approval and writes byte-identical events (`test_fm_r9_…`). Logs:
+`kria_order_confirm_reissued_approval` / `kria_order_confirm_reissue_skipped` (with the reason). Apply:
+fly secret + restart api. Guards: `test_fm_r1_…` to `test_fm_r9_…` in
+`tests/kria/test_clip_order_card_turns_postgres.py` (the failure-mode list is above them).
+
 **Reading the thread.** The card event has its own type, so it closes no open question; its user event is
 `inert` with no content. `request_digest`
 excludes `clip_order_ops` when absent (every existing digest holds), duplicate-send and the simpler-version
@@ -1741,21 +1772,55 @@ failure-mode list is its docstring; it runs the real contract, readiness and
 Prod thread b44103a6: a day trip's photos and videos played in upload order with the photos
 spread evenly. `services/story_parts.py` is the one rule for the order nobody chose.
 
-**Segmentation** (`segment_story_parts`, pure). Dated items sort by capture time (upload order on
-a tie) and start a new part after a gap over `SPLIT_GAP` (2 h, strictly over) or where the
-geocoded place changes; a place change between two placed items is cut at the largest gap
-between them, so an unplaced item goes with the side it was filmed closer to. Undated items join
-the part whose themes (clip-record setting, else subject) share the most words, else the last
-part. Fewer than two dated items: one `attachment` part, nothing reordered. Naive capture times
-read as undated; repeated ids count once.
+**Segmentation** (`segment_story_parts`, pure). Dated items sort by capture time (camera number,
+then upload order, on a tie) and start a new part after a gap over `SPLIT_GAP` (2 h, strictly
+over) or where the geocoded place changes; a place change between two placed items is cut at the
+largest gap between them, so an unplaced item goes with the side it was filmed closer to. Fewer
+than two dated items: one `attachment` part, nothing reordered. Naive capture times read as
+undated; repeated ids count once.
+
+**Undated items** (prod thread b165db1a), clips and Visuals alike, in this order of evidence:
+
+1. **Camera number.** The iPhone names every photo and video `IMG_NNNN` from one counter, in the
+   order they were taken; the app sends that name (`source_filename`, `story_parts.camera_number`).
+   When at least two dated items carry one and, sorted by time, their numbers only go up (no
+   shared number, no wrap: one phone, `_numbers_follow_time`), an undated item numbered within
+   that range (give or take its width) plays right after the dated item numbered just below it,
+   or right before the one just above when nothing is below. When those two neighbours sit in
+   different parts it joins the one it looks more like (theme words), the earlier on a tie.
+   Placement `camera_number`.
+2. **Looks like.** Otherwise it ends the part whose dated items' themes (clip-record setting, else
+   subject) share the most words with its own (`looks_like`), else the last part (`last_part`).
+   Where it was filmed inside the part is not known, so it never splits two dated moments, and
+   the upload order is not read as filming order (library reuse uploads in library order).
+
+Each part records its undated members' placement (`StoryPart.placed`): the plan record's
+`story_parts[].placed` and the card's `placed` (on cards still where the AI put them), with the
+card's `ordering_basis` (`story_parts`, `planner_order` or `capture_time`, absent on an
+upload-order card). Both are additive keys the app ignores.
+
+An explicit filming-order ask ("in the order I filmed it", live or kept) is not story parts: the
+montage orders clips and dated Visuals by capture time and spreads undated Visuals
+(`unified_montage._order`), and the render contract pins that order. The card base mirrors it
+(`default_order(capture_asked=True)`, basis `capture_time`), so the card stays the order that
+renders; undated photos there are still spread (KRI-1875).
 
 **Where it applies.** `plan_unified_montage(story_default=...)` orders by `story_parts` only when
 the brief has no order ask (live or let go of, `BriefView.order_said`), no hand reorder, seed or
 ordering answer, and `generative_build.story_default_for` finds no carried ledger order and no
-contract that requires an order (KRI-503). The clips and dated Visuals play part by part; undated
-Visuals are spread as before; a described sequence seats on top; spoken roles may still move a
-clip; an approved editorial plan wins. The song montage reads the same gate. Off, or with fewer
-than two dated items, the plan is byte-identical.
+contract that requires an order (KRI-503). The clips and every Visual play part by part (an
+undated Visual is placed like an undated clip, never spread over the whole list: b165db1a's
+stadium photos played among the morning market's); a described sequence seats on top; spoken
+roles may still move a clip; an approved editorial plan wins. The song montage reads the same
+gate. Off, or with fewer than two dated items, the plan is byte-identical.
+
+A sentence that only tells the trip ("I first landed in Salzburg and took some of these pictures
+before going to Linz") is context, not an order. When the clip-intent planner still reads it as
+an order row (b165db1a: `order first "Salzburg pictures"`, seated as `creator_text`), the row
+seats on the filming order and moves nothing, because the parts already open on Salzburg. It is
+still the creator's entry, so that draft carries its order as confirmed: the same order plays, but
+the plan records `attachment` rather than the parts (KRI-1872). An explicit order ("start with
+the stadium photos") and a drag still win over the parts.
 
 **The card and the ledger.** `story_parts.ledger_base` is what the ledger replays over (its
 `attachment_ids`) in the planner (`_turn_clip_order`), the drag turn and the approve-time rebind
@@ -1817,6 +1882,16 @@ Replay: `make kria-replay FIXTURE=fenerbahce-lask-undated`
 (`preflight_montage_plan`) for the incident, a clip subset, a creator pick, a fast montage, a
 videos-only ask, a photo on top, dated and mixed media, a welcome clip and a creator drag; the
 switch off replays production.
+
+Replay: `make kria-replay FIXTURE=fenerbahce-lask-mixed-capture`
+(`tests/kria/test_fenerbahce_lask_mixed_capture_replay.py`): 13 of 19 items dated, 6 photos not
+(prod thread b165db1a). Card, approval pin and worker plan agree on all 19; the order follows the
+camera numbers and capture times (the recorded card is the red control and fails the answer key);
+undated photos sit in their parts with their placement recorded; the trip sentence's order row
+moves nothing; an explicit order and a drag win; an explicit filming-order ask keeps the
+montage's capture order on the card; numbers that do not follow time are ignored;
+naive time, a gap of exactly two hours, a same-second tie, all, none and one dated agree; the
+switch off is the upload order with photos spread.
 
 ### Researched text follows the parts (`STORY_PARTS_TEXT_ENABLED`, KRI-1816 PR 2)
 

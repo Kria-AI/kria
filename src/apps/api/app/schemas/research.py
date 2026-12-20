@@ -2,6 +2,7 @@
 
 import ipaddress
 import re
+from enum import StrEnum
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -164,6 +165,27 @@ class PreparedResearchLayer(BaseModel):
 MAX_PREPARED_TEXTS = 12
 
 
+class ResearchFailure(StrEnum):
+    """Why research before approval produced no sourced text (prod thread b165db1a).
+
+    The creator is told this, in her language (`app.kria.research_failure`), never the English
+    check text in ``reason``, which stays for logs and support."""
+
+    NO_SOURCES = "no_sources"  # the search cited no fact for the topic
+    SEARCH_FAILED = "search_failed"  # the search answer could not be read
+    WRITER_FAILED = "writer_failed"  # sources found; the writer's answer was malformed
+    REVIEW_REJECTED = "review_rejected"  # the reviewer found a line its facts do not support
+    UNSOURCED_NUMBER = "unsourced_number"  # a line states a number its facts do not
+    CHECK_FAILED = "check_failed"  # another server check on the written text
+    UNMET = "unmet"  # the facts found do not cover what she asked
+    NO_MATCH = "no_match"  # no sourced line fits what the clips show
+    FORMAT = "format"  # this edit format cannot show sourced text before approval
+    STALE = "stale"  # the draft changed while its sources were checked
+    TIMED_OUT = "timed_out"  # the search, writer or reviewer did not answer in time
+    SERVICE_ERROR = "service_error"  # the model service refused or failed the call
+    LEFT_OUT = "left_out"  # she chose the version without the sourced facts
+
+
 class PreparedResearch(BaseModel):
     """Research done before approval and pinned to it (KRI-881).
 
@@ -199,3 +221,5 @@ class PreparedResearch(BaseModel):
     # CA-5: the creator kept none of the facts. Still pinned (``ready``, no texts), so the render
     # shows no sourced text and never researches again. Omitted when false.
     waived: bool = Field(default=False, exclude_if=lambda value: not value)
+    # Why a ``failed`` result failed. Omitted when unset, so every earlier result keeps its digest.
+    failure: ResearchFailure | None = Field(default=None, exclude_if=lambda value: value is None)

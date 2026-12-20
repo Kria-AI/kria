@@ -17,7 +17,7 @@ import copy
 import dataclasses
 import math
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -340,6 +340,10 @@ def _card_showing(edit: dict[str, Any], path: str) -> dict[str, Any] | None:
     )
 
 
+# Runs in the transaction of a new draft revision, with the card it wrote (None: taken out).
+OnWrite = Callable[[dict[str, Any] | None], None]
+
+
 class SegmentNotPossible(Exception):
     """The take cannot pause for this scene here; place it as a cover instead."""
 
@@ -353,11 +357,14 @@ def place(
     start_s: float,
     end_s: float,
     segment: bool = False,
+    clip: bool = False,
+    on_write: OnWrite | None = None,
 ) -> str | Literal["busy"]:
     """The id of the card that shows ``asset_id``: full screen over ``start_s``..``end_s``, or,
     with ``segment``, as its own part of the video with the take paused at ``start_s``
     (KRI-1715; `SegmentNotPossible` when the edit cannot pause for it). Both are seconds on the
-    speech clock (`Clock`), the clock the scene's words were quoted and designed on."""
+    speech clock (`Clock`), the clock the scene's words were quoted and designed on. ``clip``: the
+    asset is a cutaway's take (`services.cutaways`), which chat's own pool does not offer."""
     from app.kria.runtime import _thread_say  # noqa: PLC0415
     from app.services import generated_overlay_pool  # noqa: PLC0415
     from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
@@ -366,7 +373,9 @@ def place(
     head = _head(db, ed, lock=True)
     base = projected(db, ed, head)
     pool = generated_overlay_pool.pool_by_asset_id(
-        generated_overlay_pool.load_pool_sync(db, ed.item.id, owner_id)
+        generated_overlay_pool.load_pool_sync(
+            db, ed.item.id, owner_id, ids=(asset_id,) if clip else ()
+        )
     )
     asset = pool.get(str(asset_id))
     if asset is None:
@@ -401,7 +410,14 @@ def place(
     card = _card_showing(payload, asset.gcs_path)
     if card is None:
         raise PlacementRefused("placement_refused", "the editor did not place the scene")
-    _write(db, ed, head, payload, _thread_say(ed.thread, en="Added a scene", tr="Sahne eklendi"))
+    label = (
+        _thread_say(ed.thread, en="Added a clip", tr="Klip eklendi")
+        if clip
+        else _thread_say(ed.thread, en="Added a scene", tr="Sahne eklendi")
+    )
+    _write(db, ed, head, payload, label)
+    if on_write is not None:
+        on_write(card)
     db.commit()
     return str(card["id"])
 
@@ -553,14 +569,20 @@ def replace(
     item_id: uuid.UUID,
     *,
     card_id: str,
-    from_asset_id: uuid.UUID,
+    from_asset_id: uuid.UUID | None,
     to_asset_id: uuid.UUID,
     length_s: float | None = None,
     undo: bool = False,
+    clip: bool = False,
+    from_path: str | None = None,
+    trim_start_s: float | None = None,
+    on_write: OnWrite | None = None,
 ) -> str | Literal["busy"]:
     """The card ``card_id`` shows ``to_asset_id`` instead of ``from_asset_id`` in its own window
     (KRI-1713). A card that already shows it is the replacement, so a repeated poll writes
-    nothing; a card gone or showing anything else is refused (``scene_gone``)."""
+    nothing; a card gone or showing anything else is refused (``scene_gone``). ``from_path`` names
+    the file instead, for a clip whose Visual may be deleted. ``trim_start_s`` is where in its
+    video the card starts, the beginning when not given."""
     from app.kria.runtime import _thread_say  # noqa: PLC0415
     from app.services import generated_overlay_pool  # noqa: PLC0415
     from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
@@ -570,10 +592,11 @@ def replace(
     base = projected(db, ed, head)
     pool = generated_overlay_pool.pool_by_asset_id(
         generated_overlay_pool.load_pool_sync(
-            db, ed.item.id, owner_id, ids=(from_asset_id, to_asset_id)
+            db, ed.item.id, owner_id, ids=tuple(filter(None, (from_asset_id, to_asset_id)))
         )
     )
     before, after = pool.get(str(from_asset_id)), pool.get(str(to_asset_id))
+    expected = from_path or (before.gcs_path if before else None)
     if after is None:
         raise PlacementRefused("placement_refused", "the scene is not in the creator's Visuals")
     index = _card_index(base.projected, card_id)
@@ -583,12 +606,14 @@ def replace(
     if shown == after.gcs_path:
         db.rollback()
         return card_id
-    if index is None or before is None or shown != before.gcs_path:
+    if index is None or expected is None or shown != expected:
         raise PlacementRefused("scene_gone", "the scene is no longer in the edit")
     if thread_busy(db, ed.thread.id):
         db.rollback()
         return BUSY
     ops = [{"op": "replace_overlay_media", "overlay_index": index, "asset_id": str(to_asset_id)}]
+    if trim_start_s:
+        ops[0]["trim_start_s"] = trim_start_s
     if length_s is not None:
         start = float(base.projected["media_overlays"][index]["start_s"])
         ops.append(
@@ -599,18 +624,35 @@ def replace(
             }
         )
     payload = _compile(ed, base, ops, pool)
-    label = (
-        _thread_say(ed.thread, en="Brought back the earlier scene", tr="Önceki sahne geri geldi")
-        if undo
-        else _thread_say(ed.thread, en="Changed the scene", tr="Sahne değiştirildi")
-    )
+    if clip:
+        label = (
+            _thread_say(ed.thread, en="Brought back the earlier clip", tr="Önceki klip geri geldi")
+            if undo
+            else _thread_say(ed.thread, en="Changed the clip", tr="Klip değiştirildi")
+        )
+    else:
+        label = (
+            _thread_say(
+                ed.thread, en="Brought back the earlier scene", tr="Önceki sahne geri geldi"
+            )
+            if undo
+            else _thread_say(ed.thread, en="Changed the scene", tr="Sahne değiştirildi")
+        )
     _write(db, ed, head, payload, label)
+    if on_write is not None:
+        on_write(payload["media_overlays"][index])
     db.commit()
     return card_id
 
 
 def remove(
-    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, card_id: str
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    *,
+    card_id: str,
+    clip: bool = False,
+    on_write: OnWrite | None = None,
 ) -> None | Literal["busy"]:
     """Take the card (on a Montage, the scene's clip) out of the draft. A card that is already
     gone changes nothing."""
@@ -642,8 +684,13 @@ def remove(
         db.rollback()
         return BUSY
     payload = _compile(ed, base, [op])
-    _write(
-        db, ed, head, payload, _thread_say(ed.thread, en="Took the scene out", tr="Sahne çıkarıldı")
+    label = (
+        _thread_say(ed.thread, en="Took the clip out", tr="Klip çıkarıldı")
+        if clip
+        else _thread_say(ed.thread, en="Took the scene out", tr="Sahne çıkarıldı")
     )
+    _write(db, ed, head, payload, label)
+    if on_write is not None:
+        on_write(None)
     db.commit()
     return None
