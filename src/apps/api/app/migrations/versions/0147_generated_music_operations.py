@@ -1,7 +1,7 @@
 """Paid fal music jobs ride the generated-media operation (KRI-1825).
 
-Revision ID: 0146
-Revises: 0145
+Revision ID: 0147
+Revises: 0146
 
 A music take uses the same fal columns as a video take. The take-key check and the
 erasure trigger now cover both capabilities.
@@ -9,8 +9,8 @@ erasure trigger now cover both capabilities.
 
 from alembic import op
 
-revision = "0146"
-down_revision = "0145"
+revision = "0147"
+down_revision = "0146"
 branch_labels = None
 depends_on = None
 

@@ -4559,7 +4559,7 @@
         "src/apps/api/app/services/instrumentals.py",
         "src/apps/api/app/routes/instrumentals.py",
         "src/apps/api/app/tasks/fal_music_jobs.py",
-        "src/apps/api/app/migrations/versions/0146_generated_music_operations.py",
+        "src/apps/api/app/migrations/versions/0147_generated_music_operations.py",
         "src/apps/api/tests/pipeline/test_instrumental_audio.py",
         "src/apps/api/tests/services/test_fal_music_jobs.py",
         "src/apps/api/tests/services/test_fal_music_jobs_postgres.py"

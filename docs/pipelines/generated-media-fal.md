@@ -97,7 +97,7 @@ undo reuse the retained file and recipe and do not call the model. A composition
 new approval. A failed take leaves the original audio in the mix.
 
 **Budgets.** `AI_FAL_MUSIC_BUDGET_USD` (100) sits inside `AI_FAL_MONTHLY_BUDGET_USD`. Migration
-0146 lets a `music` take use the same fal columns and erasure trigger as a video take.
+0147 lets a `music` take use the same fal columns and erasure trigger as a video take.
 
 ### Verify
 
