@@ -3,7 +3,7 @@
         kria-replay kria-replay-job verify-kria verify-kria-turns verify-protected-text verify-phone-render verify-converge \
         local-render local-render-build local-render-up local-render-down \
         local-render-logs local-render-migrate verify-overlays verify-intro-scenes verify-intro-styles verify-motion-performance verify-scenes \
-        carousel-capture carousel-verify verify-editor-timeline \
+        carousel-capture carousel-verify verify-editor-timeline evaluate-effects \
         workspace-pull workspace-push workspace-status \
         check-test-registries sync-test-registries
 
@@ -204,6 +204,12 @@ verify-intro-styles:
 		-e NOVA_IN_PROD_IMAGE=1 \
 		-v "$(INTRO_STYLES_VERIFY_HOST_OUT):/app/.intro-styles-verify" \
 		api python -m app.cli.verify_intro_styles --out /app/.intro-styles-verify
+
+# KRI-1833: cached comparison of the 11 fal examples against native edits. Zero paid calls.
+EFFECT_EVAL_OUT ?= .effect-eval
+evaluate-effects:
+	@mkdir -p $(EFFECT_EVAL_OUT)
+	(cd $(API_DIR) && $(API_LOCAL_PYTHON) -m app.cli.evaluate_effects --out $(abspath $(EFFECT_EVAL_OUT)))
 
 # ── Generated-scene render check (KRI-1705) ──────────────────────────────────
 # Renders the five reference scenes (src/apps/api/prompts/scene_references/) in the prod image

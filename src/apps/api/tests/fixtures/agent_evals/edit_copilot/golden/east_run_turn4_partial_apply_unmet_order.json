@@ -88,5 +88,5 @@
     "source": "hand_authored_golden",
     "case": "KRI-185 P0 East Run turn 4 (hand-authored; prod capture pending): one part of the ask becomes an op (bigger title), two parts do not. The partial apply must still list both unmet parts."
   },
-  "prompt_sha": "1f682d441cedbba8"
+  "prompt_sha": "c6905f4440c6d59b"
 }

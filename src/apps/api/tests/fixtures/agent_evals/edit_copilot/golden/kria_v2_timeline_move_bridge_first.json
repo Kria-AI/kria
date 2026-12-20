@@ -105,5 +105,5 @@
     "case": "moment-anchored reorder keeps using the existing op",
     "lane": "kria-219-timeline"
   },
-  "prompt_sha": "0de5901550432fba"
+  "prompt_sha": "87755a16913bd48e"
 }

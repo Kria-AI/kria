@@ -67,5 +67,5 @@
     "source": "hand_authored_golden",
     "case": "KRI-185 P0 East Run turn 3 (hand-authored from the KRI-186 description; prod thread capture pending): a two-part ask where neither part maps to an op. The copilot must itemize BOTH parts in unmet_requests so the chat reply can name the missing per-clip labels and the missing chronological order instead of implying success."
   },
-  "prompt_sha": "274d61f68f74ef84"
+  "prompt_sha": "f0328ccefe760b53"
 }

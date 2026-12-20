@@ -28,7 +28,9 @@ from app.config import settings
 from app.pipeline.prompt_loader import load_prompt
 
 # v8: the format's design-glossary skill is appended to the rendered prompt.
-EDIT_DIRECTOR_PROMPT_VERSION = "2026-12-18-v8"
+# v8 on main (KRI-1848) counts clips as the screen plays them.
+# v9 combines the glossary skill with that clip count.
+EDIT_DIRECTOR_PROMPT_VERSION = "2026-12-20-v9"
 
 SuggestionCategory = Literal["hook_pacing", "text", "audio", "effect", "transition"]
 SuggestionApplyMode = Literal["instant", "omni_async", "server_async"]

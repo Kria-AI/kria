@@ -126,5 +126,5 @@
     "source": "synthetic_regression_from_production_shape",
     "case": "ordinal follow-up resolves against the assistant's numbered diagnosis before draft bar indices"
   },
-  "prompt_sha": "10e0fbd5b5539029"
+  "prompt_sha": "075f0c2c10a4473f"
 }

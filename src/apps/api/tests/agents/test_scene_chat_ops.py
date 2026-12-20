@@ -48,10 +48,11 @@ MADE = {
         }
     ]
 }
-# Computed on 8c0788db6c (before KRI-1730) by building exactly these inputs.
+# Computed on 8c0788db6c (before KRI-1730) by building exactly these inputs. The prompt was
+# re-pinned by KRI-1848, whose CLIP SLOTS block lists clips in play order (every prompt changed).
 BEFORE = {
     "snapshot": "734d950351e970a8a2cf0493645c4b0b177df78bf01d3cce0f1f0bc94e04c758",
-    "prompt": "05af20663b963f39e8e5ced76ea0c099b04a16476e80f69995fb4dfe16625394",
+    "prompt": "f9101a1b19708b414f845a2168ec2169c0c22d2263e3362d3a456019ed99bc1a",
     "tools": "0df8983296dad3616102ba92e871403ec425db6c3fc3b4f7d6cf88f55daa56d4",
 }
 

@@ -65,5 +65,5 @@
     "source": "hand_authored_golden",
     "case": "caption appearance changes route through set_caption_meta"
   },
-  "prompt_sha": "86b00a202855b54a"
+  "prompt_sha": "86af644ff3757f5c"
 }

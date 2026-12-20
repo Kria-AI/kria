@@ -176,5 +176,5 @@
     "source": "hand_authored_golden",
     "case": "pause ask → at_s copied verbatim from PAUSE MARKS inside the requested 4s window; the 4.05s and leading pauses are correctly excluded"
   },
-  "prompt_sha": "310ba0b2aacff9af"
+  "prompt_sha": "e32fe8d6ae0bdd70"
 }

@@ -91,5 +91,5 @@
     "source": "hand_authored_golden",
     "case": "2026-09-19 phone chat-edit regression (#1093): a six-bar guided story's 'remove the texts that aren't the titles' emitted remove_text bar_index 1..4; popping the text list in place while iterating deleted bars 1, 3, 5 and then rejected bar_index 4 as out of range, so nothing saved. This golden pins that the bundle addresses the ORIGINAL snapshot indices and that exactly the title (bar 0) and closing (bar 5) survive compile_editor_ops. (No `exact_edit_ops` here on purpose: that assertion block unconditionally reads `variant_snapshot.text_appearance`, which this remove_text-only golden doesn't carry — see phone_title_top_left_inter_no_shadow.json for that coverage.)"
   },
-  "prompt_sha": "482e4b67dfc14d0e"
+  "prompt_sha": "ea03b1ad780fea41"
 }

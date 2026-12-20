@@ -137,5 +137,5 @@
     "case": "fill the corners: the zoom that covers an 8 degree tilt on a portrait frame is cos(8)+1.78*sin(8) = 1.24, sent in the same tilt",
     "lane": "kria_v2_timeline_tilt"
   },
-  "prompt_sha": "b565204bfdb5c078"
+  "prompt_sha": "a0b0ae967087eec1"
 }
