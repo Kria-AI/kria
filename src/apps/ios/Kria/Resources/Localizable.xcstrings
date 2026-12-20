@@ -10604,22 +10604,6 @@
         }
       }
     },
-    "Change direction" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Richtung ändern"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Yönü değiştir"
-          }
-        }
-      }
-    },
     "Change its fonts, placement, color or effects. “From All text” means it follows your All text choice." : {
       "localizations" : {
         "de" : {
@@ -21013,6 +20997,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ oluşturamadım"
+          }
+        }
+      }
+    },
+    "I don’t want this plan" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ich will diesen Plan nicht"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu planı istemiyorum"
           }
         }
       }

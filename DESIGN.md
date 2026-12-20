@@ -560,11 +560,17 @@ runbook for the interaction and verification contract.
 The native chat transcript never hard-cuts content at the screen edges:
 `kriaScrollEdgeFade` blurs (an `.ultraThinMaterial`/`.regularMaterial` strip; a
 plain fade under Reduce Transparency) everything that scrolls above the floating
-header block (status bar, header, and the Chat/Editor row when shown), plus a
-thin 6pt band at the bottom edge. Text below the header block stays crisp. Only
-the chat gets this; other scroll surfaces keep their normal clip. The chat header and composer float over the transcript as frosted
-capsules (`kriaFloatingSurface`) and the transcript runs full-bleed beneath
-them, so text scrolls and fades under both instead of ending at an opaque bar.
+header block (status bar, header, and the Chat/Editor row when shown). The chat
+bottom edge is a 24pt paper-white scrim (`KriaColor.paper`: opacity 0 → 0.45 at
+12pt → 0.92 at 24pt, then `paper.opacity(0.86)` behind the composer), scaled by
+how much content is hidden below so nothing is drawn at rest. Reduce
+Transparency keeps that same plain paper fade. Text below the header block stays
+crisp. Only the chat gets this; other scroll surfaces keep their normal clip.
+The chat header floats as a frosted capsule (`kriaFloatingSurface`). The
+composer is a floating frosted pill (`ultraThinMaterial` + `paper.opacity(0.72)`,
+1pt `ink.opacity(0.08)` hairline, solid paper under Reduce Transparency) and the
+transcript runs full-bleed beneath both, so text scrolls and fades under them
+instead of ending at an opaque bar.
 The Kria AI sheets carry no visible "Kria" title. Chat and Editor are a
 switch, not a page rising from the bottom: both share the same floating header
 (`WorkspaceTopRow` + `WorkspaceModeSwitch`, white selected segment) and the

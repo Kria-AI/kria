@@ -53,6 +53,7 @@ from app.schemas.slide_picture_direction import (
     requests_picture_direction,
 )
 from app.services.client_protocol import chat_caption_size_max_px
+from app.services.editor_clip_order import canonical_clip_order
 from app.services.editor_limits import (
     CAPTION_SIZE_MIN_PX,
     EDITOR_MAX_TIMELINE_SLOTS,
@@ -205,7 +206,9 @@ log = structlog.get_logger()
 # v148 (KRI-1822): request_cutaway {quote, said_at_s?, idea?} offers a silent clip over quoted
 # words (GENERATED CLIPS FROM CHAT, prompts/edit_copilot_ops/cutaway_chat.txt), printed only
 # where the snapshot offers the `cutaway` family, so every other prompt is byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-20-v148"
+# v149 (KRI-1848): CLIP SLOTS lists the clips on screen as `position=k/N slot_index=i
+# [last=true]` and names removed rows once, so every prompt with clips changes.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-20-v149"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -1948,11 +1951,19 @@ def _format_snapshot(snapshot: dict) -> str:
             raise ValueError("editor request exceeds 12,000-character limit")
         lines.append(_field(brief_text, max_chars=None))
 
-    lines.append("\nCLIP SLOTS (indices are authoritative for this turn):")
-    if slots:
-        for i, slot in enumerate(slots):
-            if not isinstance(slot, dict):
-                continue
+    # KRI-1848: clips are listed as the screen plays them (live rows only, `canonical_clip_order`),
+    # so "the last clip" / "clip 3" is read off `position`; `slot_index` stays the op handle.
+    lines.append(
+        "\nCLIP SLOTS (in play order; position k/N is how the creator counts clips and last=true "
+        "is the clip that plays last; ops address a clip by its slot_index):"
+    )
+    order = canonical_clip_order(slots) if slots else []
+    removed = [
+        i for i, slot in enumerate(slots or []) if isinstance(slot, dict) and slot.get("removed")
+    ]
+    if order:
+        for position, i in enumerate(order, start=1):
+            slot = slots[i]
             duration = _first_number(slot, ("duration_s", "duration"))
             source = _first_number(slot, ("source_duration_s", "sourceDurationS"))
             in_s = _first_number(slot, ("in_s", "source_start_s", "sourceStartS"))
@@ -1980,8 +1991,10 @@ def _format_snapshot(snapshot: dict) -> str:
                     f" seen={_field(seen.get('text'), max_chars=240)!r}"
                     f"({_field(seen.get('provenance') or 'vision', max_chars=12)})"
                 )
+            last = " last=true" if position == len(order) else ""
             lines.append(
-                f"{i}. media_id={media_id!r} media_kind={media_kind!r}{blank_color} "
+                f"position={position}/{len(order)} slot_index={i}{last} "
+                f"media_id={media_id!r} media_kind={media_kind!r}{blank_color} "
                 f"output={_fmt_range(start, end)} duration={_fmt_num(duration)}s "
                 f"in={_fmt_num(in_s)}s source={_fmt_num(source)}s moment={moment!r} "
                 f"look_preset={look_preset!r} "
@@ -1991,6 +2004,11 @@ def _format_snapshot(snapshot: dict) -> str:
                 f"{_format_slot_dim(slot.get('dim'))}"
                 f"{facts_text}"
                 f"{_context_row_suffix(slot, component_context_enabled)}"
+            )
+        if removed:
+            lines.append(
+                "Removed earlier, not on screen (never target): slot_index="
+                + ", ".join(map(str, removed))
             )
     else:
         lines.append("(none)")
