@@ -1,7 +1,7 @@
 """Store repeat-failure incidents per creator (KRI-1809).
 
-Revision ID: 0146
-Revises: 0145
+Revision ID: 0150
+Revises: 0147
 
 ``creator_incidents`` holds one row per failure occurrence (ids, kinds, codes, times; no text),
 unique per source row and occurrence so a refresh never counts twice. ``creator_incident_cursor``
@@ -15,8 +15,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0146"
-down_revision = "0145"
+revision = "0150"
+down_revision = "0147"
 branch_labels = None
 depends_on = None
 

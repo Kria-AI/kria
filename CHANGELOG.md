@@ -2,6 +2,46 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.28.0] - 2026-12-20
+
+### Changed
+- Generate a fal instrumental and mix it under original audio (KRI-1825) (#2841) <!-- release-pr: 2841 -->
+
+## [0.92.27.0] - 2026-12-20
+
+### Changed
+- Extract reference frames and flag stale effect joins (KRI-1821) (#2840) <!-- release-pr: 2840 -->
+
+## [0.92.26.0] - 2026-12-20
+
+### Changed
+- ci: run shared export-verification tests once in journey-offline (#2843) <!-- release-pr: 2843 -->
+
+## [0.92.25.0] - 2026-12-20
+
+### Changed
+- Offer generated cutaways from chat over quoted speech (KRI-1822) (#2842) <!-- release-pr: 2842 -->
+
+## [0.92.24.0] - 2026-12-20
+
+### Changed
+- feat(api): choose generated effect, model and prompt from footage (KRI-1820) (#2839) <!-- release-pr: 2839 -->
+
+## [0.92.23.0] - 2026-12-20
+
+### Changed
+- feat(ios): make, swap and trim generated clips (KRI-1822) (#2817) <!-- release-pr: 2817 -->
+
+## [0.92.22.0] - 2026-12-20
+
+### Changed
+- fix(kria): part searches bounded and only where a line can go, under her order too (KRI-1887, KRI-1859) (#2838) <!-- release-pr: 2838 -->
+
+## [0.92.21.0] - 2026-12-20
+
+### Changed
+- iOS chat: header format pill, footage strip, look carousel (#2798) <!-- release-pr: 2798 -->
+
 ## [0.92.20.0] - 2026-12-20
 
 ### Fixed
