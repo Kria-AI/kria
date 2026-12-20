@@ -998,7 +998,6 @@ struct DirectionStage: View {
             Button(approval.retryOfExecutionID == nil ? String(localized: "I don’t want this plan") : String(localized: "Cancel retry")) { decide("deny", nil, nil) }
                 .buttonStyle(CanonicalSecondaryButtonStyle())
                 .disabled(isBusy || holdsChangeDirection)
-                .accessibilityIdentifier("direction-deny")
         }
         .accessibilityIdentifier("direction-stage")
     }

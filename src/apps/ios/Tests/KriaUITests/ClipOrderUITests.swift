@@ -507,8 +507,9 @@ final class ClipOrderUITests: XCTestCase {
         waitForStrip(app, count: 4)
         let stage = element(app, "direction-stage")
         XCTAssertTrue(stage.waitForExistence(timeout: 20))
-        let change = app.buttons["direction-deny"].firstMatch
-        XCTAssertEqual(change.label, "I don’t want this plan", "the deny button says what it does (U1)")
+        // Found by its words: "direction-stage" is not a container element, so its identifier covers every control inside.
+        let change = app.buttons["I don’t want this plan"].firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 5), "the deny button says what it does (U1)")
         bringIntoView(change, in: app)
         change.tap()
         XCTAssertTrue(wait("exists == false", on: stage, timeout: 10), "\"I don’t want this plan\" closes the create card")
@@ -527,7 +528,7 @@ final class ClipOrderUITests: XCTestCase {
         waitForStrip(app, count: 4)
         let stage = element(app, "direction-stage")
         XCTAssertTrue(stage.waitForExistence(timeout: 20))
-        let change = app.buttons["direction-deny"].firstMatch
+        let change = app.buttons["I don’t want this plan"].firstMatch
         XCTAssertTrue(change.isEnabled)
         tap("clip-order-use", in: app)
         XCTAssertTrue(wait("enabled == false", on: change, timeout: 3), "a deny waits while the order is on its way")
