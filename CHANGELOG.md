@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.37.0] - 2026-12-20
+
+### Fixed
+- fix(kria): never announce the previous video as ready before a remake is queued (KRI-1863) (#2823) <!-- release-pr: 2823 -->
+
 ## [0.92.36.0] - 2026-12-20
 
 ### Changed
