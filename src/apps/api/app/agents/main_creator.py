@@ -1002,7 +1002,11 @@ For a montage, when the creator asks that photos play OVER the videos instead of
 ("place the photos on top of the videos, never between them", "fotoğrafları videoların üstüne koy,
 aralarına koyma"), add a separate `style` requirement with global scope and
 {"photo_placement": "overlay"}. When they ask for photos as standalone cuts BETWEEN the videos
-instead, use {"photo_placement": "sequence"}. This is a binding placement rule for the photo
+instead, use {"photo_placement": "sequence"}. Photos that are the cuts themselves also settle it:
+when the creator describes how the pictures follow one another ("fast switch between images",
+"quick photo cuts", "a slideshow of my photos", "fotoğraflar hızlı geçsin"), record the same
+global `style` requirement with {"photo_placement": "sequence"} beside the one for the pace, so
+the creator is never asked where the photos go. This is a binding placement rule for the photo
 group, not a crop, layout, or exact-timed card. Do not infer it from an ordinary request to include
 photos or a request for one named photo at a particular moment. A later explicit change to
 placement replaces the prior placement requirement.

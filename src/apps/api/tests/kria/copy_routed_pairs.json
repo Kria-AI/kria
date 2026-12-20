@@ -4405,6 +4405,221 @@
    "app/kria/brief_checks.py",
    "I still can't do this, as I said earlier",
    "Bunu hâlâ yapamıyorum, daha önce söylediğim gibi"
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria cannot make clips right now. Try again later.",
+   "Kria şu anda klip hazırlayamıyor. Daha sonra yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This clip is gone. Pick the words again.",
+   "Bu klip artık yok. Sözleri yeniden seç."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This project is archived, so you cannot add or change clips. Create a new project to make clips.",
+   "Bu proje arşivlendi, bu yüzden klip ekleyemez ya da değiştiremezsin. Klip yapmak için yeni bir proje oluştur."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The video is not ready yet. Finish making it, then try again.",
+   "Video henüz hazır değil. Önce videoyu tamamla, sonra yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Clips do not work on this video. Make a new Talk to camera video to use them.",
+   "Klipler bu videoda çalışmıyor. Onları kullanmak için yeni bir Konuşmalı video yap."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria does not have the words of this video, so clips do not work on it.",
+   "Kria'da bu videonun sözleri yok, bu yüzden klipler bu videoda çalışmıyor."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria does not have the words of this video. Make a new Voiceover video to add clips.",
+   "Kria'da bu videonun sözleri yok. Klip eklemek için yeni bir Seslendirme videosu yap."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The video does not say these words. Pick words it says.",
+   "Videoda bu sözler geçmiyor. Videoda geçen sözleri seç."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Another card, scene or clip is too close. Move it, take it out, or pick other words.",
+   "Başka bir kart, sahne ya da klip çok yakın. Onu taşı, çıkar ya da başka sözler seç."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "These words are too close to the end. Pick earlier words.",
+   "Bu sözler sona çok yakın. Daha önce geçen sözleri seç."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This clip is too short on the video. Make it longer, then try again.",
+   "Bu klip videoda çok kısa kalıyor. Onu uzatıp yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The edit has changed. Check the words and try again.",
+   "Video değişti. Sözleri kontrol edip yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "A clip is already being made here. Try again when it is ready.",
+   "Burada zaten bir klip hazırlanıyor. Hazır olunca yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Your Visuals are full. Remove one, then try again.",
+   "Görsellerin dolu. Birini silip yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This version cannot be used. Pick or make another one.",
+   "Bu sürüm kullanılamıyor. Başka bir sürüm seç ya da yenisini yap."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The clip has changed since then. Open it again, then undo.",
+   "Klip o zamandan beri değişti. Yeniden açıp geri al."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria is working on this edit. Try again in a moment.",
+   "Kria bu video üzerinde çalışıyor. Birazdan yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The clip does not fit here. Check the cards around it, then try again.",
+   "Klip buraya sığmıyor. Çevresindeki kartlara bakıp yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The clip is made but could not be saved. Try again.",
+   "Klip hazır ama kaydedilemedi. Yeniden dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Allow generated media to make clips.",
+   "Klip hazırlamak için oluşturulan medyaya izin ver."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "The clip could not be made. Try another version.",
+   "Klip hazırlanamadı. Başka bir sürüm dene."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "You removed this version from Visuals. Pick or make another one.",
+   "Bu sürümü Görseller'den sildin. Başka bir sürüm seç ya da yenisini yap."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This version is late. It may still arrive, or you can make another one.",
+   "Bu sürüm gecikti. Yine de gelebilir. İstersen yenisini yap."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "This version did not go through. Make another one.",
+   "Bu sürüm hazırlanamadı. Yenisini yap."
+  ],
+  [
+   "app/kria/scene_change.py",
+   "This is a generated clip. Make another version of it instead.",
+   "Bu, oluşturulmuş bir klip. Bunun yerine klibin yeni bir sürümünü yap."
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Added a clip",
+   "Klip eklendi"
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Brought back the earlier clip",
+   "Önceki klip geri geldi"
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Changed the clip",
+   "Klip değiştirildi"
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Took the clip out",
+   "Klip çıkarıldı"
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The source search found no cited facts for this topic.",
+   "Kaynak araması bu konu için kaynaklı bir bilgi bulamadı."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The source search didn't return an answer I could use.",
+   "Kaynak araması kullanabileceğim bir yanıt döndürmedi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "Sources were found, but the text written from them came back malformed.",
+   "Kaynaklar bulundu ama onlardan yazılan metin hatalı geldi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The source check found a line its cited facts don't fully support.",
+   "Kaynak kontrolü, kaynaklı bilgilerin tam desteklemediği bir satır buldu."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "A written line gave a number its sources don't state.",
+   "Yazılan bir satır, kaynaklarında geçmeyen bir sayı verdi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The written text didn't pass the source checks.",
+   "Yazılan metin kaynak kontrollerini geçemedi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The sources found don't cover what you asked for.",
+   "Bulunan kaynaklar istediğin şeyi kapsamıyor."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "No sourced fact matched what your clips show.",
+   "Hiçbir kaynaklı bilgi kliplerinde görünenle eşleşmedi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The draft changed while its sources were being checked.",
+   "Kaynaklar kontrol edilirken taslak değişti."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "Checking the sources took longer than I can wait.",
+   "Kaynakları kontrol etmek bekleyebileceğimden uzun sürdü."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "The AI service failed while the sources were being checked.",
+   "Kaynaklar kontrol edilirken yapay zekâ hizmeti hata verdi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "You chose the version without the sourced facts.",
+   "Kaynaklı bilgiler olmadan sürümü seçtin."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I didn't make a new draft. The last one is no longer waiting for your approval.",
+   "Yeni bir taslak yapmadım. Son taslak artık onayını beklemiyor."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "You stopped this video before it finished. Your edit and footage are saved. Tell me what to change.",
+   "Bu videoyu bitmeden sen durdurdun. Düzenlemen ve çekimlerin kayıtlı. Neyi değiştireceğimi söyle."
   ]
  ],
  "retired": [

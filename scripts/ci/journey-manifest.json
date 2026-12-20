@@ -4,7 +4,7 @@
     {
       "id": "kri-1651-montage-photo-timeline",
       "needs_native": true,
-      "api_tests": "tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py tests/kria/test_photo_placement.py tests/kria/test_photo_per_photo_placement.py tests/kria/test_photo_placement_question.py tests/services/test_photo_placement_op.py tests/tasks/test_photo_placement_answer_dispatch.py tests/pipeline/test_unified_montage.py tests/tasks/test_phone_timed_cards_dispatch.py tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe",
+      "api_tests": "tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py tests/kria/test_photo_placement.py tests/kria/test_photo_per_photo_placement.py tests/kria/test_photo_placement_question.py tests/kria/test_photo_ask_request_following_replay.py tests/services/test_photo_placement_op.py tests/tasks/test_photo_placement_answer_dispatch.py tests/pipeline/test_unified_montage.py tests/tasks/test_phone_timed_cards_dispatch.py tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe",
       "xctests": [
         "KriaTests/NativeSplitScreenRowsTests/testSerialReorderMovesClipLocalLanesButKeepsSongAndSpanningOverlay",
         "KriaUITests/NativeEditorInspectorUITests/testReorderSheetAppliesTheWholeOrderInOneUndoStep",
@@ -72,6 +72,7 @@
         "src/apps/api/tests/kria/test_photo_placement.py",
         "src/apps/api/tests/kria/test_photo_per_photo_placement.py",
         "src/apps/api/tests/kria/test_photo_placement_question.py",
+        "src/apps/api/tests/kria/test_photo_ask_request_following_replay.py",
         "src/apps/api/tests/services/test_photo_placement_op.py",
         "src/apps/api/tests/tasks/test_photo_placement_answer_dispatch.py"
       ]
@@ -1273,10 +1274,11 @@
     {
       "id": "kri-1843-remake-after-chat-edits",
       "needs_native": false,
-      "api_tests": "tests/kria/test_kri1843_remake_after_chat_edits_postgres.py tests/kria/test_kri1843_recorded_refusals.py tests/kria/test_kri1843_title_after_skip.py",
+      "api_tests": "tests/kria/test_kri1843_remake_after_chat_edits_postgres.py tests/kria/test_kri1843_recorded_refusals.py tests/kria/test_kri1843_title_after_skip.py tests/kria/test_kri1843_readiness_refusals.py",
       "paths": [
         "src/apps/api/app/kria/recorded_refusals.py",
         "src/apps/api/tests/kria/test_kri1843_recorded_refusals.py",
+        "src/apps/api/tests/kria/test_kri1843_readiness_refusals.py",
         "src/apps/api/tests/kria/test_kri1843_title_after_skip.py",
         "src/apps/api/tests/kria/test_kri1843_remake_after_chat_edits_postgres.py"
       ]
@@ -4861,18 +4863,28 @@
     {
       "id": "kri-1816-story-parts-order",
       "needs_native": false,
-      "api_tests": "tests/kria/test_fenerbahce_lask_trip_replay.py tests/kria/test_clip_order_shown_pin_postgres.py tests/kria/test_fenerbahce_lask_undated_replay.py tests/kria/test_leverkusen_m1_simpler_keeps_filming_order.py tests/kria/test_story_answer_not_a_request_postgres.py tests/services/test_event_window.py",
+      "api_tests": "tests/kria/test_fenerbahce_lask_trip_replay.py tests/kria/test_fenerbahce_lask_part_research_replay.py tests/kria/test_fenerbahce_lask_research_replay.py tests/kria/test_fenerbahce_lask_mixed_capture_replay.py tests/kria/test_clip_order_shown_pin_postgres.py tests/kria/test_fenerbahce_lask_undated_replay.py tests/kria/test_leverkusen_m1_simpler_keeps_filming_order.py tests/kria/test_story_answer_not_a_request_postgres.py tests/services/test_event_window.py",
       "paths": [
         "scripts/kria/score_fenerbahce_lask_trip.py",
         "scripts/kria/score_fenerbahce_lask_undated.py",
+        "scripts/kria/score_fenerbahce_lask_mixed_capture.py",
+        "scripts/kria/score_fenerbahce_lask_research.py",
+        "scripts/kria/score_fenerbahce_lask_part_research.py",
         "src/apps/api/app/kria/research_preview.py",
+        "src/apps/api/app/kria/research_failure.py",
         "src/apps/api/app/services/researched_text.py",
         "src/apps/api/app/kria/story_context_ask.py",
         "src/apps/api/app/services/story_parts.py",
         "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-trip/",
         "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-undated/",
+        "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-mixed-capture/",
+        "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-research/",
+        "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-part-research/",
         "src/apps/api/tests/kria/test_fenerbahce_lask_trip_replay.py",
+        "src/apps/api/tests/kria/test_fenerbahce_lask_part_research_replay.py",
         "src/apps/api/tests/kria/test_fenerbahce_lask_undated_replay.py",
+        "src/apps/api/tests/kria/test_fenerbahce_lask_mixed_capture_replay.py",
+        "src/apps/api/tests/kria/test_fenerbahce_lask_research_replay.py",
         "src/apps/api/tests/kria/test_clip_order_shown_pin_postgres.py",
         "src/apps/api/tests/kria/test_story_answer_not_a_request_postgres.py",
         "src/apps/api/app/services/event_window.py",

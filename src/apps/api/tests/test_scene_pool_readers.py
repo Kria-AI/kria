@@ -144,7 +144,8 @@ READERS: dict[str, Skips | Accepts] = {
         "the generated pool offers a scene to place on purpose"
     ),
     "app/kria/planner.py::_attach_visual_variations": Accepts(
-        "KRI-1754 chat library: a scene is labelled a scene, offered only where one can be placed"
+        "KRI-1754 chat library: a scene is labelled a scene, offered only where one can be placed; "
+        "a cutaway's take is left out (KRI-1817)"
     ),
     # ── a scene is a video: readers of images only never see one ──
     "app/services/intro_card_pool.py::_statement": Accepts("images only"),

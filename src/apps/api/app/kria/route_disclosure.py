@@ -30,7 +30,7 @@ function is pure and fail-open; the switch is ``settings.kria_route_disclosure_e
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from types import ModuleType
 from typing import Any
 
@@ -422,6 +422,44 @@ def card_disclosures(
     return ([research] if research is not None else []) + strategy_notices(
         strategy, route=route, requirements=requirements, media=media
     )
+
+
+LENGTH_FIELD = "target_duration_s"
+
+
+def asks_declined_on_card(
+    requirements: Iterable[BriefRequirement],
+    strategy: Mapping[str, Any] | None,
+    *,
+    route: str | None,
+    media: Mapping[str, Any] | None = None,
+) -> dict[str, Disclosure]:
+    """The live asks a heads-up line on this route's card already declines, each with that line
+    (KRI-1878).
+
+    The route's length line ("I can't make this video the length you asked for yet: its length
+    follows your voiceover") is the decline of the creator's own length asks
+    (`length_policy.creator_length_asks`). No draft knows its rendered length, so their receipt
+    is unchecked: the reply listed them under "Have a look at these in the video" as well (two
+    lines with opposite meanings), and approval readiness held the draft ("I can't confirm this
+    draft does it yet", then "make it without these?") for a limit of the route. The reply leaves
+    them out of that list (`brief_checks.reply_parts_from_receipts`) and readiness approves them
+    as declined, like an ask `ask_declines` names. Only a line this card builds counts, from the
+    same builder (`strategy_notices`): no line, nothing declined."""
+    live = [req for req in requirements if req.live]
+    line = next(
+        (
+            item
+            for item in strategy_notices(strategy, route=route, requirements=live, media=media)
+            if item.subject == LENGTH_FIELD
+        ),
+        None,
+    )
+    if line is None:
+        return {}
+    from app.services.length_policy import creator_length_asks  # noqa: PLC0415
+
+    return {req.id: replace(line, requirement_id=req.id) for req in creator_length_asks(live)}
 
 
 def card_layout(
