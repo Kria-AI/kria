@@ -17,8 +17,9 @@ Output, all mode 600 in a folder outside any git checkout:
                 recovered later, evidence, internal reference (job / turn / thread id), the
                 project's thread id, and whether a failed chat turn is the same event as a
                 failed render (those are shown but counted once).
-  key.csv       PRIVATE: code -> account id, email, name, sign-in, KRI-1808 support code.
   summary.json  totals; also printed. accounts = excluded + one bucket per creator, or exit 3.
+  key.csv       only with --with-key. PRIVATE: code -> account id, email, name, sign-in,
+                KRI-1808 support code. A run without the flag never writes or changes it.
 
 Never read: chat text and payloads, thread titles, prompts, error messages and details, feedback
 notes, model inputs or outputs, storage paths, media. Only statuses, codes, counts and times.
@@ -768,6 +769,11 @@ def main() -> int:
     parser.add_argument(
         "--allow-prod", action="store_true", help="allow a non-local database (read-only)"
     )
+    parser.add_argument(
+        "--with-key",
+        action="store_true",
+        help="also write key.csv (account id, email, name per code); off by default",
+    )
     args = parser.parse_args()
     try:
         from app.config import settings
@@ -784,7 +790,8 @@ def main() -> int:
     out = args.out_dir.expanduser().resolve()
     if inside_git(out):
         print(
-            "Refusing to write inside a git checkout: the key holds emails. Pick a private folder.",
+            "Refusing to write inside a git checkout: the files hold creator records. "
+            "Pick a private folder.",
             file=sys.stderr,
         )
         return 2
@@ -809,17 +816,26 @@ def main() -> int:
 
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     creator_rows, attempt_rows, key_rows, summary = build(accounts, creators, now, salt_for(out))
-    write_private(
-        out,
-        {
-            "creators.csv": to_csv(CREATOR_FIELDS, creator_rows),
-            "attempts.csv": to_csv(ATTEMPT_FIELDS, attempt_rows),
-            "key.csv": to_csv(KEY_FIELDS, key_rows),
-            "summary.json": json.dumps(summary, indent=2),
-        },
-    )
+    files = {
+        "creators.csv": to_csv(CREATOR_FIELDS, creator_rows),
+        "attempts.csv": to_csv(ATTEMPT_FIELDS, attempt_rows),
+        "summary.json": json.dumps(summary, indent=2),
+    }
+    if args.with_key:
+        files["key.csv"] = to_csv(KEY_FIELDS, key_rows)
+    write_private(out, files)
     print(render(summary))
-    print(f"\nWrote creators.csv, attempts.csv, key.csv (private), summary.json to {out}")
+    if args.with_key:
+        print(f"\nWrote creators.csv, attempts.csv, key.csv (private), summary.json to {out}")
+    else:
+        print(f"\nWrote creators.csv, attempts.csv, summary.json to {out}")
+        print("No key.csv written; add --with-key only when rows must be matched to people.")
+        if (out / "key.csv").exists():
+            print(
+                f"Note: an earlier run's key.csv is still in {out}. "
+                "Delete it when it is no longer needed.",
+                file=sys.stderr,
+            )
     return 0
 
 
