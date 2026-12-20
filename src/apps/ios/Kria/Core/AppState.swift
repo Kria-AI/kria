@@ -351,6 +351,7 @@ enum WorkspaceDestination: Equatable, Sendable {
         }
         Perf.end("cache.load")
         uploads.knownRevision = { [weak self] id in self?.projects.first { $0.id == id }?.serverRevision }
+        sendDispatcher.recordSendState(reason: "launch")
     }
     /// Where the workspace remembers the chat that was open last (`ChatWorkspaceView`'s `@AppStorage`).
     static let lastProjectDefaultsKey = "kria.workspace.last-project-id"
