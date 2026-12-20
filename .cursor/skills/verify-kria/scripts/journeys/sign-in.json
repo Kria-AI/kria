@@ -1,0 +1,26 @@
+{
+  "reinstall": true,
+  "bundle_id": "com.kria.app.dev",
+  "launch_arguments": [],
+  "launch_environment": {
+    "UI_TEST_REDUCE_MOTION": "1"
+  },
+  "success_verdict": "blocked",
+  "success_reason": "Continue with local account cannot write the Keychain on a CODE_SIGNING_ALLOWED=NO simulator build, so AI consent never appears.",
+  "note": "Debug DEV_AUTH build, unsigned. Email sheet is real. Local account stops at the Keychain error. Do not treat verdict=blocked as a finished sign-in.",
+  "steps": [
+    {"op": "launch"},
+    {"op": "wait", "id": "signin.google", "timeout": 25},
+    {"op": "shot", "name": "01-sign-in"},
+    {"op": "tap", "id": "signin.email", "scroll": true},
+    {"op": "wait", "id": "signin.email.field", "timeout": 10},
+    {"op": "type", "id": "signin.email.field", "text": "verify-kria@example.com"},
+    {"op": "shot", "name": "02-email-typed"},
+    {"op": "tap", "id": "signin.email.cancel"},
+    {"op": "wait", "id": "signin.google", "timeout": 10},
+    {"op": "shot", "name": "03-providers"},
+    {"op": "tap", "id": "signin.local", "scroll": true},
+    {"op": "wait", "label_contains": "Secure sign-in storage is unavailable", "timeout": 15},
+    {"op": "shot", "name": "04-keychain-blocked"}
+  ]
+}

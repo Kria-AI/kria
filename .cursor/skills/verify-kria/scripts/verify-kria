@@ -1,0 +1,568 @@
+#!/usr/bin/env bash
+# Isolated Kria web + API verification launcher.
+# Kills only processes this run started. Leaves evidence in place.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+ROOT="$REPO/.dev/verify-kria"
+CURRENT="$ROOT/current"
+
+log() { printf 'verify-kria: %s\n' "$*"; }
+die() { printf 'verify-kria: %s\n' "$*" >&2; exit 1; }
+
+run_dir() {
+  local id="${1:-}"
+  if [[ -z "$id" ]]; then
+    [[ -f "$CURRENT" ]] || die "no current run. Launch one first."
+    id="$(<"$CURRENT")"
+  fi
+  local dir="$ROOT/runs/$id"
+  [[ -d "$dir" ]] || die "unknown run: $id"
+  printf '%s\n' "$dir"
+}
+
+read_meta() {
+  local dir="$1" key="$2"
+  local file="$dir/meta.env"
+  [[ -f "$file" ]] || die "missing $file"
+  local line
+  line="$(grep -E "^${key}=" "$file" | tail -n 1 || true)"
+  printf '%s' "${line#${key}=}"
+}
+
+# lsof and ss are not reliable here: some environments hide their socket
+# tables. /proc/net/tcp is the source doctor and port allocation both use.
+socket_lookup() {
+  python3 - "$1" "$2" <<'PY'
+import os, sys
+port = int(sys.argv[1])
+mode = sys.argv[2]
+hexport = f"{port:04X}"
+inodes = set()
+for name in ("/proc/net/tcp", "/proc/net/tcp6"):
+    try:
+        lines = open(name).read().splitlines()[1:]
+    except OSError:
+        continue
+    for line in lines:
+        parts = line.split()
+        local, state, inode = parts[1], parts[3], parts[9]
+        if state == "0A" and local.rsplit(":", 1)[-1].upper() == hexport:
+            inodes.add(inode)
+if mode == "busy":
+    sys.exit(0 if inodes else 1)
+if not inodes:
+    sys.exit(0)
+for pid in os.listdir("/proc"):
+    if not pid.isdigit():
+        continue
+    fd_dir = f"/proc/{pid}/fd"
+    try:
+        fds = os.listdir(fd_dir)
+    except OSError:
+        continue
+    for fd in fds:
+        try:
+            target = os.readlink(f"{fd_dir}/{fd}")
+        except OSError:
+            continue
+        if target.startswith("socket:[") and target[8:-1] in inodes:
+            print(pid)
+            sys.exit(0)
+sys.exit(0)
+PY
+}
+
+port_busy() {
+  socket_lookup "$1" busy
+}
+
+pick_port() {
+  local port="$1"
+  while port_busy "$port"; do
+    port=$((port + 1))
+    if (( port > 65000 )); then
+      die "no free port at or above $1"
+    fi
+  done
+  printf '%s\n' "$port"
+}
+
+listener_pid() {
+  socket_lookup "$1" pid
+}
+
+pid_in_group() {
+  local root="$1" candidate="$2"
+  [[ -n "$candidate" && -n "$root" ]] || return 1
+  local current="$candidate"
+  local guard=0
+  while [[ -n "$current" && "$current" != "0" && "$current" != "1" ]]; do
+    if [[ "$current" == "$root" ]]; then
+      return 0
+    fi
+    current="$(ps -o ppid= -p "$current" 2>/dev/null | tr -d ' ' || true)"
+    guard=$((guard + 1))
+    if (( guard > 20 )); then
+      return 1
+    fi
+  done
+  return 1
+}
+
+pg_ready() {
+  if command -v pg_isready >/dev/null 2>&1; then
+    pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1
+    return
+  fi
+  port_busy 5432
+}
+
+redis_ready() {
+  if command -v redis-cli >/dev/null 2>&1; then
+    redis-cli -h 127.0.0.1 ping 2>/dev/null | grep -q PONG
+    return
+  fi
+  port_busy 6379
+}
+
+write_meta() {
+  local dir="$1"
+  shift
+  local file="$dir/meta.env"
+  : > "$file"
+  local pair
+  for pair in "$@"; do
+    printf '%s\n' "$pair" >> "$file"
+  done
+}
+
+start_group() {
+  local dir="$1" name="$2"
+  shift 2
+  mkdir -p "$dir/logs"
+  # setsid makes this process the group leader so cleanup can signal the group.
+  setsid "$@" >"$dir/logs/$name.log" 2>&1 < /dev/null &
+  local pid=$!
+  printf '%s\n' "$pid" >> "$dir/pids"
+  printf '%s\n' "$pid"
+}
+
+wait_http() {
+  local url="$1" needle="$2" attempts="${3:-90}"
+  local i body
+  for ((i = 1; i <= attempts; i++)); do
+    body="$(curl -fsS --max-time 5 "$url" 2>/dev/null || true)"
+    if [[ -n "$body" && "$body" == *"$needle"* ]]; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+cmd_launch() {
+  local web_only="${VERIFY_KRIA_WEB_ONLY:-0}"
+  local run_id
+  run_id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  local dir="$ROOT/runs/$run_id"
+  mkdir -p "$dir/evidence" "$dir/logs" "$dir/storage"
+  : > "$dir/pids"
+
+  local reasons=()
+  [[ -d "$REPO/src/apps/web/node_modules" ]] || reasons+=("missing src/apps/web/node_modules (npm ci in src/apps/web)")
+  [[ -x "$REPO/src/apps/web/node_modules/.bin/next" ]] || reasons+=("next is not installed")
+  if [[ "$web_only" != "1" ]]; then
+    [[ -x "$REPO/src/apps/api/.venv/bin/uvicorn" ]] || reasons+=("missing src/apps/api/.venv (python3 -m venv .venv && pip install -e '.[dev]' from src/apps/api; install CPU torch first on Linux)")
+    pg_ready || reasons+=("postgres is not accepting connections on 127.0.0.1:5432")
+    redis_ready || reasons+=("redis is not accepting connections on 127.0.0.1:6379")
+    ffmpeg -hide_banner -h filter=subtitles >/dev/null 2>&1 || reasons+=("ffmpeg has no libass subtitles filter")
+  fi
+
+  local mode="full"
+  if [[ "$web_only" == "1" || ${#reasons[@]} -gt 0 ]]; then
+    mode="web-only"
+  fi
+  if [[ "$mode" == "web-only" && ${#reasons[@]} -eq 0 && "$web_only" == "1" ]]; then
+    reasons+=("VERIFY_KRIA_WEB_ONLY=1")
+  fi
+  if [[ "$mode" == "web-only" ]]; then
+    [[ -d "$REPO/src/apps/web/node_modules" ]] || die "cannot start web-only: ${reasons[*]}"
+  fi
+
+  local web_port api_port
+  web_port="$(pick_port "${VERIFY_KRIA_WEB_PORT:-4310}")"
+  api_port="$(pick_port "${VERIFY_KRIA_API_PORT:-8410}")"
+  local web_url="http://127.0.0.1:${web_port}"
+  local api_url="http://127.0.0.1:${api_port}"
+  local namespace="verify-${run_id,,}"
+  namespace="$(printf '%s' "$namespace" | tr -c 'a-z0-9_.-' '-' | cut -c1-48)"
+  local admin_user="${VERIFY_KRIA_ADMIN_USER:-kria-verify}"
+  local admin_password="${VERIFY_KRIA_ADMIN_PASSWORD:-verify-${run_id}}"
+  local admin_token="${VERIFY_KRIA_ADMIN_TOKEN:-verify-${run_id}}"
+  local db_name="kria_verify_${run_id,,}"
+  db_name="$(printf '%s' "$db_name" | tr -c 'a-z0-9_' '_' | cut -c1-48)"
+
+  local reason_text=""
+  if ((${#reasons[@]})); then
+    reason_text="$(printf '%s; ' "${reasons[@]}")"
+    reason_text="${reason_text%; }"
+  fi
+
+  cat > "$dir/env.sh" <<EOF
+export STORAGE_PROVIDER=local
+export E2E_FIXTURES=true
+export STORAGE_BUCKET=verify-local
+export LOCAL_STORAGE_ROOT=$dir/storage
+export LOCAL_STORAGE_BASE_URL=${api_url}/dev-qa/storage
+export DATABASE_URL=postgresql://postgres@127.0.0.1:5432/${db_name}
+export REDIS_URL=redis://127.0.0.1:6379/0
+export NOVA_CELERY_QUEUE_NAMESPACE=${namespace}
+export API_URL=${api_url}
+export NEXT_PUBLIC_API_URL=${api_url}
+export NEXTAUTH_URL=${web_url}
+export NEXTAUTH_SECRET=verify-nextauth-${run_id}
+export ALLOW_DEV_LOGIN=true
+export INTERNAL_API_KEY=verify-internal-${run_id}
+export ADMIN_API_KEY=${admin_token}
+export ADMIN_TOKEN=${admin_token}
+export ADMIN_BASIC_AUTH_USER=${admin_user}
+export ADMIN_BASIC_AUTH_PASSWORD=${admin_password}
+export CELERY_POOL=\${CELERY_POOL:-prefork}
+EOF
+  chmod 600 "$dir/env.sh"
+
+  local api_pid="" worker_pid="" web_pid="" created_db="0"
+  if [[ "$mode" == "full" ]]; then
+    if sudo -n -u postgres psql -d postgres -c "CREATE DATABASE ${db_name};" >/dev/null; then
+      created_db="1"
+    else
+      mode="web-only"
+      reason_text="${reason_text:+$reason_text; }could not CREATE DATABASE ${db_name} as postgres"
+      log "falling back to web-only: $reason_text"
+    fi
+  fi
+
+  if [[ "$mode" == "full" ]]; then
+    log "migrating ${db_name}"
+    if ! ( set -a; # shellcheck disable=SC1090
+           source "$dir/env.sh"; set +a
+           cd "$REPO/src/apps/api"
+           .venv/bin/alembic upgrade head ) >"$dir/logs/migrate.log" 2>&1; then
+      mode="web-only"
+      reason_text="alembic upgrade head failed; see $dir/logs/migrate.log"
+      log "falling back to web-only: $reason_text"
+    fi
+  fi
+
+  if [[ "$mode" == "full" ]]; then
+    log "starting API on ${api_url}"
+    api_pid="$(
+      start_group "$dir" api bash -c "set -a; source '$dir/env.sh'; set +a; cd '$REPO/src/apps/api'; exec .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port ${api_port}"
+    )"
+    if ! wait_http "${api_url}/health" '"status":"ok"' 60; then
+      mode="web-only"
+      reason_text="API /health did not become ok; see $dir/logs/api.log"
+      log "API failed health; continuing web-only. $reason_text"
+    else
+      log "starting Celery worker namespace ${namespace}"
+      local queues="celery,plan-jobs,overlay-jobs,creator-guided-jobs,creator-render-v2,agent-control,creator-fidelity-v1"
+      worker_pid="$(
+        start_group "$dir" worker bash -c "set -a; source '$dir/env.sh'; set +a; cd '$REPO/src/apps/api'; exec .venv/bin/celery -A app.worker:celery_app worker --loglevel=info --concurrency=2 --pool=\${CELERY_POOL:-prefork} -Q ${queues} -n worker-${namespace}@%h"
+      )"
+    fi
+  fi
+
+  log "starting web on ${web_url}"
+  web_pid="$(
+    start_group "$dir" web bash -c "set -a; source '$dir/env.sh'; set +a; cd '$REPO/src/apps/web'; exec npm run dev -- --hostname 127.0.0.1 --port ${web_port}"
+  )"
+  if ! wait_http "${web_url}/" "short-form content" 120; then
+    die "web did not become ready at ${web_url}/ ; see $dir/logs/web.log"
+  fi
+
+  write_meta "$dir" \
+    "RUN_ID=${run_id}" \
+    "MODE=${mode}" \
+    "WEB_PORT=${web_port}" \
+    "WEB_URL=${web_url}" \
+    "WEB_PID=${web_pid}" \
+    "API_PORT=${api_port}" \
+    "API_URL=${api_url}" \
+    "API_PID=${api_pid}" \
+    "WORKER_PID=${worker_pid}" \
+    "CREATED_DB=${created_db}" \
+    "DB_NAME=${db_name}" \
+    "NAMESPACE=${namespace}" \
+    "ADMIN_USER=${admin_user}" \
+    "ADMIN_PASSWORD=${admin_password}" \
+    "ADMIN_TOKEN=${admin_token}" \
+    "EVIDENCE=${dir}/evidence" \
+    "API_REASON=${reason_text}" \
+    "REPO=${REPO}"
+  printf '%s\n' "$run_id" > "$CURRENT"
+  log "run_id=${run_id}"
+  log "mode=${mode}"
+  log "web=${web_url}"
+  if [[ "$mode" == "full" ]]; then
+    log "api=${api_url}"
+  else
+    log "api=not-started reason=${reason_text}"
+  fi
+  log "evidence=${dir}/evidence"
+}
+
+cmd_doctor() {
+  local dir
+  dir="$(run_dir "${1:-}")"
+  if [[ "$(meta_get "$dir" SURFACE)" == "ios" ]]; then
+    cmd_ios_doctor "$dir"
+    return
+  fi
+  local run_id mode web_url web_pid api_url api_pid worker_pid evidence reason web_port
+  run_id="$(read_meta "$dir" RUN_ID)"
+  mode="$(read_meta "$dir" MODE)"
+  web_url="$(read_meta "$dir" WEB_URL)"
+  web_pid="$(read_meta "$dir" WEB_PID)"
+  web_port="$(read_meta "$dir" WEB_PORT)"
+  api_url="$(read_meta "$dir" API_URL)"
+  api_pid="$(read_meta "$dir" API_PID)"
+  worker_pid="$(read_meta "$dir" WORKER_PID)"
+  evidence="$(read_meta "$dir" EVIDENCE)"
+  reason="$(read_meta "$dir" API_REASON)"
+
+  local ok=1
+  printf 'run_id=%s\n' "$run_id"
+  printf 'mode=%s\n' "$mode"
+  printf 'evidence=%s\n' "$evidence"
+
+  if kill -0 "$web_pid" 2>/dev/null; then
+    printf 'web_pid=%s state=alive\n' "$web_pid"
+  else
+    printf 'web_pid=%s state=dead\n' "$web_pid"
+    ok=0
+  fi
+  local owner
+  owner="$(listener_pid "$web_port" || true)"
+  if pid_in_group "$web_pid" "$owner"; then
+    printf 'web_port_owner=%s expected_group=%s match=yes\n' "$owner" "$web_pid"
+  else
+    printf 'web_port_owner=%s expected_group=%s match=no\n' "${owner:-none}" "$web_pid"
+    ok=0
+  fi
+  local web_body web_code body_file
+  body_file="$dir/logs/doctor-web.html"
+  mkdir -p "$dir/logs"
+  web_code="$(curl -s -o "$body_file" -w '%{http_code}' --max-time 10 "${web_url}/" || true)"
+  web_body="$(cat "$body_file" 2>/dev/null || true)"
+  printf 'web_http=%s\n' "${web_code:-000}"
+  if [[ "$web_code" == "200" && "$web_body" == *"short-form content"* ]]; then
+    printf 'web_title=present\n'
+  else
+    printf 'web_title=missing\n'
+    ok=0
+  fi
+
+  if [[ "$mode" == "full" ]]; then
+    if [[ -n "$api_pid" ]] && kill -0 "$api_pid" 2>/dev/null; then
+      printf 'api_pid=%s state=alive\n' "$api_pid"
+    else
+      printf 'api_pid=%s state=dead\n' "${api_pid:-none}"
+      ok=0
+    fi
+    local api_body
+    api_body="$(curl -fsS --max-time 5 "${api_url}/health" 2>/dev/null || true)"
+    printf 'api_health=%s\n' "${api_body:-unreachable}"
+    if [[ "$api_body" != *'"status":"ok"'* && "$api_body" != *'"status": "ok"'* ]]; then
+      ok=0
+    fi
+    if [[ -n "$worker_pid" ]] && kill -0 "$worker_pid" 2>/dev/null; then
+      printf 'worker_pid=%s state=alive\n' "$worker_pid"
+    else
+      printf 'worker_pid=%s state=dead\n' "${worker_pid:-none}"
+      ok=0
+    fi
+  else
+    printf 'api=not-started\n'
+    printf 'api_reason=%s\n' "$reason"
+  fi
+
+  mkdir -p "$evidence"
+  {
+    printf 'run_id=%s\nmode=%s\nweb_url=%s\n' "$run_id" "$mode" "$web_url"
+    printf 'doctor_ok=%s\n' "$ok"
+  } > "$evidence/doctor.txt"
+
+  if (( ok == 0 )); then
+    exit 1
+  fi
+}
+
+stop_run() {
+  local dir="$1"
+  if [[ "$(meta_get "$dir" SURFACE)" == "ios" ]]; then
+    ios_stop "$dir"
+    return
+  fi
+  if [[ -f "$dir/pids" ]]; then
+    local pid
+    while read -r pid; do
+      [[ -n "$pid" ]] || continue
+      if kill -0 "$pid" 2>/dev/null; then
+        kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+      fi
+    done < "$dir/pids"
+    sleep 1
+    while read -r pid; do
+      [[ -n "$pid" ]] || continue
+      if kill -0 "$pid" 2>/dev/null; then
+        kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+      fi
+    done < "$dir/pids"
+  fi
+  local created db
+  created="$(read_meta "$dir" CREATED_DB 2>/dev/null || true)"
+  db="$(read_meta "$dir" DB_NAME 2>/dev/null || true)"
+  if [[ "$created" == "1" && -n "$db" ]]; then
+    sudo -n -u postgres psql -d postgres -c "DROP DATABASE IF EXISTS ${db};" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$dir/storage"
+}
+
+cmd_cleanup() {
+  local target="${1:-}"
+  if [[ "$target" == "--all" ]]; then
+    local id
+    shopt -s nullglob
+    for dir in "$ROOT/runs"/*; do
+      [[ -d "$dir" ]] || continue
+      id="$(basename "$dir")"
+      log "stopping $id"
+      stop_run "$dir"
+    done
+    rm -f "$CURRENT"
+    log "stopped every verify-kria run. Evidence directories were kept."
+    return
+  fi
+  local dir
+  dir="$(run_dir "$target")"
+  local id
+  id="$(basename "$dir")"
+  stop_run "$dir"
+  if [[ -f "$CURRENT" && "$(<"$CURRENT")" == "$id" ]]; then
+    rm -f "$CURRENT"
+  fi
+  log "stopped $id. Evidence remains at $(read_meta "$dir" EVIDENCE)"
+}
+
+cmd_drive() {
+  local feature="${1:-}"
+  [[ -n "$feature" ]] || die "usage: verify-kria drive <landing|admin-music|chat-first|template-mode|music>"
+  local dir
+  dir="$(run_dir "${VERIFY_KRIA_RUN_ID:-}")"
+  cmd_doctor "$(read_meta "$dir" RUN_ID)"
+  local base evidence mode
+  base="$(read_meta "$dir" WEB_URL)"
+  evidence="$(read_meta "$dir" EVIDENCE)"
+  mode="$(read_meta "$dir" MODE)"
+  export VERIFY_KRIA_BASE_URL="$base"
+  export VERIFY_KRIA_EVIDENCE="$evidence"
+  export VERIFY_KRIA_WEB_ROOT="$REPO/src/apps/web"
+  export VERIFY_KRIA_ADMIN_USER="$(read_meta "$dir" ADMIN_USER)"
+  export VERIFY_KRIA_ADMIN_PASSWORD="$(read_meta "$dir" ADMIN_PASSWORD)"
+  export VERIFY_KRIA_ADMIN_TOKEN="$(read_meta "$dir" ADMIN_TOKEN)"
+  case "$feature" in
+    landing)
+      node "$SCRIPT_DIR/drive-landing.mjs"
+      ;;
+    admin-music)
+      if [[ "$mode" != "full" ]]; then
+        mkdir -p "$evidence/admin-music"
+        printf 'verdict=unreachable\nreason=%s\n' "$(read_meta "$dir" API_REASON)" > "$evidence/admin-music/result.txt"
+        die "admin music unmet precondition: $(read_meta "$dir" API_REASON)"
+      fi
+      node "$SCRIPT_DIR/drive-admin-music.mjs"
+      ;;
+    chat-first)
+      probe_absent "$dir" chat-first /plan "Chat-first creation has no web page in this tree (KRI-1398)."
+      ;;
+    template-mode)
+      probe_absent "$dir" template-mode /templates "The public template creator has no web page in this tree (KRI-1398). Operator templates are /admin."
+      ;;
+    music)
+      probe_absent "$dir" music /music "The public music gallery has no web page in this tree (KRI-1398). Operator music is /admin/music."
+      ;;
+    *)
+      die "unknown feature: $feature"
+      ;;
+  esac
+}
+
+probe_absent() {
+  local dir="$1" name="$2" path="$3" why="$4"
+  local base evidence code body_file
+  base="$(read_meta "$dir" WEB_URL)"
+  evidence="$(read_meta "$dir" EVIDENCE)"
+  mkdir -p "$evidence/$name"
+  body_file="$evidence/$name/body.html"
+  code="$(curl -s -o "$body_file" -w '%{http_code}' --max-time 20 "${base}${path}" || true)"
+  {
+    printf 'verdict=unreachable\n'
+    printf 'url=%s%s\n' "$base" "$path"
+    printf 'http=%s\n' "$code"
+    printf 'reason=%s\n' "$why"
+  } > "$evidence/$name/result.txt"
+  log "verdict=unreachable feature=$name http=$code url=${base}${path}"
+  if [[ "$code" != "404" ]]; then
+    die "$name returned HTTP $code, expected 404. The feature map may be stale."
+  fi
+}
+
+cmd_runs() {
+  shopt -s nullglob
+  local dir
+  for dir in "$ROOT/runs"/*; do
+    [[ -f "$dir/meta.env" ]] || continue
+    printf '%s mode=%s web=%s\n' "$(read_meta "$dir" RUN_ID)" "$(read_meta "$dir" MODE)" "$(read_meta "$dir" WEB_URL)"
+  done
+}
+
+usage() {
+  cat <<EOF
+usage: verify-kria <command>
+  ios-launch          generate, build, boot a verify-kria-* simulator, install, launch
+  ios-doctor [run-id] read-only check that the dedicated simulator is worth driving
+  ios-drive <journey> sign-in | creation | template-mode | music | editor
+  ios-cleanup [run-id]
+  ios-runs
+  launch              start an isolated web instance (full stack, or web-only)
+  doctor [run-id]     web doctor, or the iOS doctor when the current run is iOS
+  drive <feature>     landing | admin-music | chat-first | template-mode | music
+  cleanup [run-id|--all]
+  runs                list web runs
+EOF
+}
+
+main() {
+  local cmd="${1:-}"
+  shift || true
+  case "$cmd" in
+    ios-launch) cmd_ios_launch "$@" ;;
+    ios-doctor) cmd_ios_doctor "$@" ;;
+    ios-drive) cmd_ios_drive "$@" ;;
+    ios-cleanup) cmd_ios_cleanup "$@" ;;
+    ios-runs) cmd_ios_runs "$@" ;;
+    launch) cmd_launch "$@" ;;
+    doctor) cmd_doctor "$@" ;;
+    drive) cmd_drive "$@" ;;
+    cleanup) cmd_cleanup "$@" ;;
+    runs) cmd_runs "$@" ;;
+    *) usage; exit 2 ;;
+  esac
+}
+
+# shellcheck source=ios.sh
+source "$SCRIPT_DIR/ios.sh"
+main "$@"
