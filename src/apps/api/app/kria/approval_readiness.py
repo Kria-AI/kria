@@ -43,7 +43,7 @@ from app.kria.contracts import RequirementReceipt
 from app.kria.order_replacement_receipts import with_verified_order_execution
 from app.kria.order_replacement_sources import OrderReplacementSourceContext
 from app.kria.reply_language import say
-from app.kria.route_disclosure import ask_declines, draft_route
+from app.kria.route_disclosure import ask_declines, asks_declined_on_card, draft_route
 from app.kria.strategy_policy import RefusedStrategy, check_strategy_for_runtime_v2
 from app.models import ContentPlan, Persona
 from app.services.choice_questions import SIMPLER_VERSION_REASON
@@ -1065,7 +1065,15 @@ def assess_readiness(
         else None
     )
     declined = (
-        {d.requirement_id: d for d in ask_declines(requirements, strategy, route=decline_route)}
+        {
+            # KRI-1878: a length the card's heads-up declines (it follows the voiceover, the
+            # song, the slides) is a limit of the route too, never "can't confirm" + a hold.
+            **asks_declined_on_card(requirements, strategy, route=decline_route, media=media),
+            **{
+                d.requirement_id: d
+                for d in ask_declines(requirements, strategy, route=decline_route)
+            },
+        }
         if own_verdicts
         else {}
     )

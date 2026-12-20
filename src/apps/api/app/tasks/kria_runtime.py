@@ -136,6 +136,7 @@ from app.kria.route_disclosure import (
     Disclosure,
     approval_card_disclosures,
     approval_card_text,
+    asks_declined_on_card,
     card_disclosures,
     card_text,
     card_text_within,
@@ -3705,6 +3706,16 @@ def _complete_draft_turn(
                         receipts, draft_notices = reconcile_notices(
                             answered, receipts, planned.policy_notices
                         )
+                        # KRI-1878: a length the card's heads-up declines is said there once,
+                        # never also under "Have a look". The same rule as the card lines below.
+                        declined_on_card = (
+                            asks_declined_on_card(
+                                brief.live(), document.strategy, route=route_name, media=_card_media
+                            )
+                            if route_name is not None
+                            and (readiness_required or decoupled_from_readiness())
+                            else frozenset()
+                        )
                         receipt_parts = reply_parts_from_receipts(
                             CreativeBrief(version=brief.version, requirements=answered),
                             receipts,
@@ -3719,6 +3730,7 @@ def _complete_draft_turn(
                             and not readiness_required
                             and not editor_turn
                             and decoupled_from_readiness(),
+                            declined_on_card=declined_on_card,
                         )
                         reply_text = receipt_parts.text
                         receipt_reply = (reply_text, receipt_parts.lead)
