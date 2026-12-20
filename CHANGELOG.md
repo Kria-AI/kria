@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.14.0] - 2026-12-20
+
+### Fixed
+- fix(kria): never label a plan or a finished correction "Partly done" (KRI-1845) (#2830) <!-- release-pr: 2830 -->
+
 ## [0.92.13.0] - 2026-12-20
 
 ### Changed
