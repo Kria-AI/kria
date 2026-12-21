@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.62.0] - 2026-12-21
+
+### Changed
+- fix(kria): undoing a scene change brings the earlier scene back on its trimmed frames (KRI-1870) (#2866) <!-- release-pr: 2866 -->
+
 ## [0.92.61.0] - 2026-12-21
 
 ### Changed
