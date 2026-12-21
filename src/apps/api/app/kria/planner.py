@@ -7843,7 +7843,7 @@ _EDITOR_STATE_STALE_REPLY_TR = "Videon değişti. Editörü yeniden açıp tekra
 _SPEECH_CUT_NEEDS_SAVE_REPLY_TR = "Önce düzenlemelerini kaydet, sonra sessiz kısımları kesebilirim."
 _EDITOR_STATE_UNSAVED_REPLY_TR = (
     "Kaydedilmemiş düzenlemelerini son değişikliğimle eşleştiremedim, bu yüzden hiçbir şeyi "
-    "değiştirmedim. Düzenlemelerini kaydet ya da editörü yeniden aç, sonra tekrar gönder."
+    "değiştirmedim. Önce düzenlemelerini kaydet, sonra tekrar gönder."
 )
 # Misses on the creator's unsaved editor state, each answered by `_editor_state_miss_reply`.
 _EDITOR_STATE_MISSES = frozenset({"editor_state_stale", "editor_state_unsaved"})

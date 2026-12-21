@@ -3160,9 +3160,10 @@ def project_editor_draft(
 
 EDITOR_STATE_STALE_REPLY = "Your video changed \u2014 reopen the editor and try again."
 SPEECH_CUT_NEEDS_SAVE_REPLY = "Save your edits first, then I can cut the silences."
+# Save only: reopening the editor can discard the very edits this protects (#2872 review).
 EDITOR_STATE_UNSAVED_REPLY = (
     "I couldn't match your unsaved edits to my last change, so I didn't change anything. "
-    "Save your edits or reopen the editor, then send that again."
+    "Save your edits first, then send that again."
 )
 
 
@@ -3188,7 +3189,7 @@ class EditorStateUnsavedEditsError(EditorStateReplyError):
     """A queued turn's unsaved edits cannot be told apart from the head's change (KRI-1883).
 
     The draft the phone last staged is gone, so a lane that differs from the head may be a
-    hand edit or the earlier turn's change: the turn applies nothing and asks.
+    hand edit or the earlier turn's change: the turn applies nothing and asks for a Save.
     """
 
     reply = EDITOR_STATE_UNSAVED_REPLY

@@ -18,8 +18,9 @@ F4  A lane the creator hand-edited AND the predecessor changed (true conflict): 
 F5  The draft the phone last saw cannot be loaded (pruned body, or a build that sends no revision):
     a queued turn cannot tell a hand edit from its predecessor's change. Its unsaved lanes all
     match the head: it builds on the head. Any lane differs (the creator changed a caption by hand
-    after the first send, #2872 review): it pauses and asks the creator to save or reopen the
-    editor, applying nothing and dropping nothing. A turn that did not wait keeps the phone's state.
+    after the first send, #2872 review): it pauses and asks the creator to save first, applying
+    nothing and dropping nothing (never "reopen the editor": that can discard the unsaved edits).
+    A turn that did not wait keeps the phone's state.
 F6  Steer now cancelled the predecessor before it wrote anything: the successor builds on the
     committed head, never on anything from the cancelled turn.
 F7  Talk to Camera: a rebased state is still the phone's state, so the speech-cut guard
@@ -299,7 +300,10 @@ async def test_f5_a_queued_turn_with_a_hand_edit_and_no_seen_draft_pauses_and_as
             "F5: the model planned on a base that silently dropped the creator's caption"
         )
         reply = _replies(thread_id, b.turn_id)[-1]
-        assert "Save your edits" in reply.content, reply.content
+        assert "Save your edits first" in reply.content, reply.content
+        assert "reopen" not in reply.content.lower(), (
+            "reopening the editor can discard the unsaved caption: Save is the only way offered"
+        )
     finally:
         await async_engine.dispose()
 

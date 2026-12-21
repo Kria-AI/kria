@@ -378,7 +378,7 @@ async def test_speech_cut_needs_save_reply(monkeypatch: pytest.MonkeyPatch) -> N
         (
             "editor_state_unsaved",
             "I couldn't match your unsaved edits to my last change, so I didn't change "
-            "anything. Save your edits or reopen the editor, then send that again.",
+            "anything. Save your edits first, then send that again.",
             "Kaydedilmemiş düzenlemelerini son değişikliğimle eşleştiremedim",
         ),
         (
