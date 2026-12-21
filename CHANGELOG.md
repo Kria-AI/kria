@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.62.0] - 2026-12-21
+
+### Changed
+- fix(kria): undoing a scene change brings the earlier scene back on its trimmed frames (KRI-1870) (#2866) <!-- release-pr: 2866 -->
+
+## [0.92.61.0] - 2026-12-21
+
+### Changed
+- fix(kria): a turn that ends in a question stores no clip-order row (KRI-1873) (#2865) <!-- release-pr: 2865 -->
+
+## [0.92.60.0] - 2026-12-21
+
+### Changed
+- fix(ios): record how the app's last run ended; re-read suggestions after the editor is gone (KRI-1849) (#2857) <!-- release-pr: 2857 -->
+
+## [0.92.59.0] - 2026-12-21
+
+### Changed
+- test(kria): a story part with only a blocked window is not searched, a free one still is (KRI-1893) (#2864) <!-- release-pr: 2864 -->
+
+## [0.92.58.0] - 2026-12-21
+
+### Changed
+- fix(kria): read "last week" on the day its message was sent (KRI-1860) (#2868) <!-- release-pr: 2868 -->
+
 ## [0.92.57.0] - 2026-12-21
 
 ### Fixed
