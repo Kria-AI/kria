@@ -28,9 +28,9 @@ on:
         type: number
         default: 20
       repeat_runners:
-        description: Runners that each repeat the named tests
+        description: Runners that each repeat the named tests (each is one hosted Mac; take a CI slot per runner)
         type: choice
-        default: "3"
+        default: "1"
         options: ["1", "2", "3"]
   push:
     branches: [main]

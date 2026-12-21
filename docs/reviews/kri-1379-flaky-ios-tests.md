@@ -163,22 +163,37 @@ Failure modes (written before editing):
 3. A longer leg or a looser rule lets a preview that stopped following pass: the fix makes the test unfailable.
 4. App side: a turn's frames stop coming (the regression the rule exists for).
 
-Cause: 1, with 2 behind the slow legs. In job 155059097812 the first turn after the flick showed its first frame 236 ms
-after the turn, after its 200 ms leg had ended, and the limit was 212 ms. In job 155014462205 two legs had no frame and
-were excused (limit 286 ms). Nothing points at the app: the frames came, late.
+Cause of the CI failures: 1, with 2 behind the slow legs. In job 155059097812 the first turn after the flick showed
+its first frame 236 ms after the turn, after its 200 ms leg had ended, and the limit was 212 ms. In job 155014462205
+two legs had no frame and were excused (limit 286 ms).
 
-Change:
+Change in this PR: the report has a `legs` entry per leg (turn time, length, limit, first new frame, display and finger
+frames, verdict) and the failure message names each failing leg. The pass/fail rule is unchanged.
 
-- Each leg lasts `max(200 ms, 1.5 x two turn renders)` measured on the machine (`Pace`), so every leg is held to the
-  rule and none sits at its limit. A Mac keeps the 200 ms gesture.
-- The first turn after the flick has its own budget, `max(1.5 s, three floors)`, counted to the first frame shown after
-  it. A leg that begins while that turn is still waiting within its budget is part of it; every other leg is held to
-  the rule.
-- The report has a `legs` entry per leg (turn time, length, limit, first new frame, display and finger frames,
-  verdict) and the failure message names each failing leg.
-- Red control, `testTheBackAndForthRuleFailsWhenThePreviewStopsFollowing`: a DEBUG seam
-  (`NativeEditorSession.withholdsScrubStillsForTesting`) stops the drag stills from showing. With leg 4 withheld, leg 4
-  fails as `silent`; with everything from the first turn to release withheld, the first turn fails as `over_budget`.
+What the repeat runs showed (2026-12-21, slower runners than on 2026-12-18):
+
+- On the current rule the test passed 20 of 20, but only 50 of 240 legs were long enough to be held to it: limits were
+  217-783 ms against 200 ms legs, and all 63 legs with no new frame were excused. On a slow runner the rule can hardly fail
+  (mode 3 already holds today); on a runner whose limit is near 200 ms it is the coin toss of the CI failures.
+- A candidate fix sized each leg `max(200 ms, 1.5 x two turn renders)` on the machine and gave the first turn after the
+  flick its own budget (`max(1.5 s, three floors)`), with a red control that withholds frames through a DEBUG seam.
+  Every leg was then held to the rule. It passed 40 of 40 drives with thumbnails off and 36 of 40 with thumbnails
+  loading. In the 4 failing drives the preview showed no new frame for 0.4-1.1 s in legs 2-4, right after the flick.
+  Those drives' flick frames took 0.9-1.6 s (95th percentile) against an idle two-render floor of 0.24-0.42 s.
+- So the remaining failures are not jitter. While the flick's thumbnails decode (one shared tile decoder, software
+  decode on the simulator), the preview sometimes stops following a turn for up to a second. An idle calibration
+  cannot predict it, and the drive's own measures cannot either: at the first turn the flick's delays are not known
+  yet (at most 0.45 s can be observed), and excusing legs shorter than the flick's delay afterwards makes the rule
+  unfailable on a congested runner (its red control would then fail).
+
+Not changed until the owner decides (KRI-1861 PR):
+
+1. Treat it as an app issue: pause or deprioritise tile decoding while a drag is interactive, then hold every leg to
+   the rule as above.
+2. Keep the strict rule for the thumbnails-off drive and only report the legs of the thumbnails-loading drive.
+3. Keep today's rule (a coin toss on runners whose limit is near 200 ms, unfailable on slower ones).
+
+The candidate fix is commit 217ba704b on `claude/kri-1861-flaky-tests-b4be80`.
 
 ### `NativeEditorSessionTests.testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne`
 
@@ -215,13 +230,13 @@ The duplicate conversion (mode 3) is a product improvement, proposed separately:
 
 `ios.yml` has a manual repeat job. It builds like the unit leg and runs only the named unit tests `repeat_count` times
 on each of 1 to 3 runners (at most 2 at once), with no retry and no stop at the first failure; each runner's summary
-gives every test's passes out of runs. It replaces the regression for that dispatch. About 20 to 30 runner minutes
-per runner.
+gives every test's passes out of runs. It replaces the regression for that dispatch. Each runner is one hosted Mac
+for 30 to 60 minutes, so take a CI slot first and start one dispatch at a time.
 
 ```bash
 gh workflow run ios.yml --repo Kria-AI/kria --ref <branch> \
   -f repeat_tests="KriaTests/TimelineScrubFollowTests/testPreviewFollowsDragsAndReversalsAndSettlesOnTheCutFrame,KriaTests/NativeEditorSessionTests/testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne" \
-  -f repeat_count=20 -f repeat_runners=3
+  -f repeat_count=20 -f repeat_runners=1
 ```
 
 For the "before" run the scene test removed its converted copy before each run, so every iteration paid the cold
@@ -229,5 +244,8 @@ conversion the CI failures paid.
 
 | Run | Code | Scrub follow | Changed scene |
 | --- | --- | --- | --- |
-| before | per-leg report and diagnostics only | pending | pending |
-| after | this change | pending | pending |
+| before | `main` at b5e9b647a + the per-leg report; the scene converted cold every run | 20/20 (50 of 240 legs held to the rule) | 20/20, median 10.1 s, slowest 19.9 s against the 20 s wait |
+| after | the scene fix and the candidate scrub fix above | 36/40 (all 4 failures with thumbnails loading) | 40/40, median 2.0 s, slowest 14.9 s |
+
+Runs: before https://github.com/Kria-AI/kria/actions/runs/50704656826, after
+https://github.com/Kria-AI/kria/actions/runs/50704620831 (20 iterations per runner; 1 runner before, 2 after).
