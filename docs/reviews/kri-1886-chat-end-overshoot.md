@@ -124,6 +124,16 @@ The same test failed again on one iteration, at jump 2 this time, with byte-iden
   - That test is compared on main and on this head.
 - **"Passed on retry" label:** in the probe summary it comes from `scripts/ios/ui_tests.py`, which counts every test with more than one Repetition as flaky. Under the probe's `-run-tests-until-failure -test-iterations 3`, three passing iterations are three Repetitions, so all-green tests are labelled "passed after 3 attempts". The raw log shows each iteration passing.
 
+## Touch probes and scope (runs 50706255705 and 50719579370)
+
+- **Two-arm probe (`1fecbc42c` vs main scroll code):** the stable-frame wait did not stop the draft test missing. The immediate tap also missed with main's `ChatConversationScroll.swift`. In every miss the button action ran 0 times.
+- **Touch-landing probe (8 plain runs per arm):** this head opened 5/8, main scroll code 4/8.
+  - Every miss on both arms: the touch began at the button's previous centre, (246, 599). 2–9 ms earlier the button had moved by exactly (−16, −70), offset 490 → 560, with no drag. So the touch began outside it, and the action never ran.
+  - Here the correction had moved it back by touch-up; on main it stayed moved.
+  - Every hit: the button had been still for 143–478 ms.
+- **What it means:** the missed tap predates this change and has the same mechanism on both arms. This change corrects the overshoot after iOS sets it, and it cannot stop the jump that comes before a tap. That is now KRI-1894.
+- **Scope (agreed in review):** this PR keeps the scroll correction and its scroll tests. The immediate-tap test, the draft test's stable-frame wait and the `chat.openEditor` counter moved to KRI-1894. Main's `testEditorChatDraftPersistsWhenReturningToTheMainChat` is unchanged here.
+
 ## Tests (KRI-1886, after review)
 
 In `CreationUITests`:
@@ -152,4 +162,5 @@ In `CreationUITests`:
   this PR's full native UI suite.
 - **Red first:** the new tests were not shown failing on main. That would take a
   tests-only CI run without the fix.
-- **Physical iPhone:** not tried.
+- **Physical iPhone:** a 10-tap check of "Open editor" on today's TestFlight build (main) is owed.
+- **Draft test:** `testEditorChatDraftPersistsWhenReturningToTheMainChat` can still miss its first tap until KRI-1894 lands.

@@ -4240,9 +4240,6 @@ final class CreationUITests: XCTestCase {
         app.launch()
         let openEditor = app.buttons["Open editor"]
         XCTAssertTrue(openEditor.waitForExistence(timeout: 30))
-        // A creator taps what has stopped moving. The tap aimed the moment the card shows has its own test
-        // (testOpenEditorTappedAsSoonAsItShowsOpensTheEditor).
-        _ = stableFrame(of: openEditor)
         openEditor.tap()
         let kria = app.buttons["native-editor-conversation"]
         XCTAssertTrue(kria.waitForExistence(timeout: 15))
@@ -4265,32 +4262,6 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(mainComposer.waitForExistence(timeout: 10))
         XCTAssertEqual(mainComposer.value as? String, message)
         replaceSubmissionText("", in: mainComposer, app: app)
-        app.terminate()
-    }
-
-    /// KRI-1886: "Open editor" tapped the moment it shows, while the chat may still be settling, the way the editor
-    /// chat test tapped it before. Failure modes pinned: the tap misses because the chat moved between reading the
-    /// button's frame and the tap (the action never runs); the action runs and the editor does not open. The log line
-    /// says which, with the chat's overshoot corrections so far.
-    func testOpenEditorTappedAsSoonAsItShowsOpensTheEditor() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
-        app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_CHAT_SEED_THREADS": "3",
-                                 "KRIA_PERF_DISK_STORE": "1", "KRIA_CHAT_LONG_HISTORY": "12",
-                                 "KRIA_EDITOR_FIXTURE": "1", "UI_TEST_REDUCE_MOTION": "1", "KRIA_PERF_COUNTERS": "1"]
-        app.launch()
-        let openEditor = app.buttons["Open editor"]
-        XCTAssertTrue(openEditor.waitForExistence(timeout: 30))
-        openEditor.tap()
-        let opened = app.buttons["native-editor-conversation"].waitForExistence(timeout: 15)
-        let counts = perfCounters(app)
-        let actions = counts["chat.openEditor", default: 0]
-        let corrections = counts.filter { $0.key.hasPrefix("chat.overshoot.") }
-            .map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ")
-        let outcome = "the button action ran \(actions)x, the editor \(opened ? "opened" : "did not open"), "
-            + (corrections.isEmpty ? "no overshoot corrections" : corrections)
-        XCTContext.runActivity(named: "open editor tap: \(outcome)") { _ in }
-        XCTAssertTrue(opened, "the tap aimed as soon as Open editor showed opened the editor (\(outcome))")
         app.terminate()
     }
 
@@ -4378,22 +4349,6 @@ final class CreationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["chat-jump-to-latest"].exists, "the reader never left the end")
         XCTAssertTrue(response.isHittable, "the reply is in view, not under the composer\n\(app.debugDescription)")
         app.terminate()
-    }
-
-    /// The element's frame once three reads in a row agree. No fixed wait: it returns as soon as the frame holds.
-    private func stableFrame(of element: XCUIElement, timeout: TimeInterval = 10,
-                             file: StaticString = #filePath, line: UInt = #line) -> CGRect {
-        var last = element.frame
-        var agreeing = 1
-        let deadline = Date().addingTimeInterval(timeout)
-        while agreeing < 3 && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.2)
-            let now = element.frame
-            agreeing = now == last ? agreeing + 1 : 1
-            last = now
-        }
-        XCTAssertGreaterThanOrEqual(agreeing, 3, "the frame never held for three reads in \(timeout) s", file: file, line: line)
-        return last
     }
 
     /// The element's frame once it has stopped moving, read again a second later so a late redraw is seen.
