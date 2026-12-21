@@ -1,0 +1,21 @@
+{
+  "effect_id": "10",
+  "template_version": "fal-effect-routing.v1",
+  "endpoint": "alibaba/happy-wan/prime/text-to-video",
+  "required_inputs": [
+    "prompt"
+  ],
+  "settings": {
+    "duration": 2,
+    "resolution": "720p",
+    "aspect_ratio": "9:16",
+    "audio": false
+  },
+  "resolved_input": {
+    "prompt": "Top down locked camera. Surreal miniature practical sports design on a dark midnight navy slate table. A perfect little anatomical human brain sculpture entirely covered in vivid short green football pitch grass. Timelapse: bright blades of fresh grass sprout rapidly upwards and thicken on the folds of this little grass brain. White center circle and halfway line painted on the grass. Hard side light casts a long shadow, refined editorial product photography. Object centered, fills 65 percent of frame width. A playful metaphor, no flesh, no people, no words, no typography.",
+    "duration": 2,
+    "resolution": "720p",
+    "aspect_ratio": "9:16",
+    "audio": false
+  }
+}

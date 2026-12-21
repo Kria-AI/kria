@@ -155,6 +155,7 @@ enum EditorOpenIntent { case warm, open }
             // pending text) schedules its own rebuild through its own explicit call, not through this observer.
             guard document != oldValue else { return }
             documentChangeCount &+= 1
+            rememberVersionsLeft(in: oldValue)
             if let options = captionDisplays, !options.contains(document) { clearCaptionDisplays() }
             if let receipt = visualPlacementReceipt, receipt.result != document { visualPlacementReceipt = nil }
             if let offer = pendingGestureOffer, document != offer.result { pendingGestureOffer = nil }
@@ -189,6 +190,9 @@ enum EditorOpenIntent { case warm, open }
     let visualPanelDrafts = NativeEditorPanelDrafts()
     @Published var wantsKriaOverlayChoice = false
     @Published var sceneToOpen: SceneSet.Scene?
+    /// The card of the generated clip the chat's "Open" asked for. The Visuals panel selects it and clears this.
+    @Published var clipToOpen: String?
+    var isClipCard: @MainActor (String) -> Bool = { _ in false }
     var reviewLibraryItemID: String?
     var hasReviewLibrarySelection: Bool { reviewLibraryIDs != nil && reviewLibraryItemID == visualItemID }
     @Published var reviewLibraryIDs: Set<String>? = nil
@@ -1295,7 +1299,12 @@ enum EditorOpenIntent { case warm, open }
             currentDuration: duration, durationChanged: durationSourcesInvalidated)
     }
     private var sourceAudioPreserved: Bool { previewVariant["source_audio_preserved"]?.boolValue ?? true }
-    private var sourcePool: NativeEditorSourcePool?
+    private var sourcePool: NativeEditorSourcePool? {
+        didSet { if sourcePool == nil { pooledCardPaths = nil } }
+    }
+    /// The file each card had in the saved edit `sourcePool` was asked for. The pool and `resolvedMedia` belong to that
+    /// edit, not to `cleanDocument`: a Save moves `cleanDocument` at once, and the pool follows only with the next read.
+    private var pooledCardPaths: [String: String]?
     /// The source pool the last preview attempt asked for. `sourcePool` is only set once every source
     /// resolves, so a preview that fails on a missing original has no pool there; this one stays, and
     /// is what "Find original files" derives its targets from (KRI-211).
@@ -1308,6 +1317,8 @@ enum EditorOpenIntent { case warm, open }
     /// a changed scene or an undo can put another file behind the same id; keying by id would draw the old file.
     private var cardMediaByPath: [String: ResolvedEditorSource] = [:]
     private var cardMediaUnreadable: Set<String> = []
+    /// The seconds of each file a card showed when the creator left that file for another version, by card id and path.
+    private var versionsLeft: [String: [String: (from: Double, to: Double)]] = [:]
     /// How many of the edit's cards the live preview is not drawing (a non-blocking note, never an error).
     @Published private(set) var previewSkippedMediaCount = 0
     /// Cards loaded for the preview at once. Each file keeps its own request/resource timeouts.
@@ -2090,6 +2101,7 @@ enum EditorOpenIntent { case warm, open }
     }
     private func beginEditorLoad() -> UInt64 {
         clipIDsBySlot.removeAll()
+        versionsLeft = [:]
         editorLoadEpoch &+= 1
         previewRecoveryPending = false
         previewReadPublishedGeneration = nil
@@ -2151,6 +2163,7 @@ enum EditorOpenIntent { case warm, open }
         changedSections.removeAll(); explicitlyDirtySections.removeAll()
         chatStagedDocument = nil; chatStagedSections = []; chatStagedHasNoManualBase = false
         document = cleanDocument
+        versionsLeft = [:]
         refreshDirtyState()
         if case .failed = saveState, pendingRenderRetrySections.isEmpty { saveState = .idle }
         if let selected = selection, !selectionExists(selected) { select(nil) }
@@ -3301,8 +3314,13 @@ enum EditorOpenIntent { case warm, open }
     /// The clean baseline stays on the undo stack, so one Undo discards it.
     private func applyStagedChatDocument(_ staged: (document: EditorDocument, sections: Set<EditorSection>), revision: Int) {
         chatStagedHasNoManualBase = !hasUnsavedChanges || hasOnlyChatStagedChanges
+        // A version she goes back to on a newer saved video also starts where she left it.
+        let version = staged.sections.contains(.mediaOverlays)
+            ? replacingVideo(from: document.mediaOverlays, to: staged.document.mediaOverlays, in: document) : nil
         appendUndo(document); redoStack.removeAll()
-        document = staged.document
+        var next = staged.document
+        if let version { next.mediaOverlays = version.mediaOverlays }
+        document = next
         changedSections.formUnion(staged.sections)
         appliedChatDraftRevision = revision
         refreshDirtyState()
@@ -3315,22 +3333,28 @@ enum EditorOpenIntent { case warm, open }
 
     /// KRI-1384: a newer chat head put these lanes back to the saved video (chat "undo that"). Each one
     /// the chat staged and the creator has not touched since returns to the clean document; a lane the
-    /// creator edited after staging keeps their edit. The editor's Undo brings the chat edit back.
+    /// creator edited after staging keeps their edit, except that a card going back to the saved version takes that
+    /// version's file (`replacingVideo`). The editor's Undo brings the chat edit back.
     private func dropRestoredChatSections(_ restored: Set<EditorSection>, revision: Int) -> Bool {
         guard var staged = chatStagedDocument else { return false }
         let untouched = restored.intersection(chatStagedSections)
             // No snapshot carries the song edit, so its lane compares the edit itself.
             .filter { $0 == .userSong ? document.userSong == staged.userSong : document.snapshot(for: $0) == staged.snapshot(for: $0) }
-        guard !untouched.isEmpty else { return false }
+        let version = restored.contains(.mediaOverlays) && chatStagedSections.contains(.mediaOverlays)
+            ? replacingVideo(from: staged.mediaOverlays, to: cleanDocument.mediaOverlays, in: document) : nil
+        let returned = version == nil ? untouched : untouched.union([.mediaOverlays])
+        guard !returned.isEmpty else { return false }
         appendUndo(document); redoStack.removeAll()
-        for section in untouched {
-            copy(section, from: cleanDocument, into: &document)
+        var next = document
+        for section in returned {
+            copy(section, from: cleanDocument, into: &next)
             copy(section, from: cleanDocument, into: &staged)
         }
-        document = withScenePauses(document)
+        if let version { next.mediaOverlays = version.mediaOverlays }
+        document = withScenePauses(next)
         staged = withScenePauses(staged)
         chatStagedDocument = staged
-        chatStagedSections.subtract(untouched)
+        chatStagedSections.subtract(returned)
         appliedChatDraftRevision = revision
         refreshDirtyState()
         scheduleSourcePreviewUpdate()
@@ -3447,6 +3471,11 @@ enum EditorOpenIntent { case warm, open }
             let restored = conversationRuntimeVersion == 2 && sameTarget
                 ? snapshot.restoredChatSections(over: Self.snapshotPreservingClipMetadata(nextDraft), variant: variant,
                                                 appliedRevision: appliedChatDraftRevision) : []
+            // A version that lands in a window she changed must end inside its own file, and her Visuals know its length.
+            if hasUnsavedChanges, staged?.document.mediaOverlays.contains(where: sceneKindUnknown) == true {
+                for _ in 0..<40 where visualLibraryLoading { try? await Task.sleep(for: .milliseconds(50)) }
+                if staged?.document.mediaOverlays.contains(where: sceneKindUnknown) == true { await refreshVisualLibrary(quiet: true) }
+            }
             guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner, sequence == promptRefreshSequence, !Task.isCancelled else { return }
             // A save/load completed while this request was suspended. Its newer
             // authority wins, even when the local document is now clean.
@@ -5101,6 +5130,7 @@ enum EditorOpenIntent { case warm, open }
             #if DEBUG
             NativePreviewDiagnostics.record("source-pool-request", fields: ["job": jobID.uuidString, "variant": variantKey])
             #endif
+            let poolCards = Self.cardPaths(in: cleanDocument)
             let saved = diskOpenPool.flatMap { $0.jobID == jobID && $0.variantID == variantKey ? $0.pool : nil }
             diskOpenPool = nil
             var pool = if let saved { saved } else { try await api.editorSourcePool(jobID: jobID, variantID: variantKey) }
@@ -5310,7 +5340,7 @@ enum EditorOpenIntent { case warm, open }
             // The compiler is stateless apart from its font fingerprints, so with the identity cache a Save's reload
             // keeps it rather than hashing the bundled fonts again.
             if !resolver.identityKeyed || sourceCompiler == nil { sourceCompiler = try NativeEditorRenderCompiler(fontDirectory: fonts) }
-            sourcePool = pool
+            installSourcePool(pool, cards: poolCards)
             resolvedSources = sources
             previewTalkingCutaways = phoneTalkingIndices == nil ? [] : phoneTalkingCutaways
             let hydratedBaseline = cleanDocument
@@ -5371,13 +5401,14 @@ enum EditorOpenIntent { case warm, open }
     private func keepPreviewThroughSaveRebase(generation: String) {
         guard let api, let jobID, let variantKey else { return refreshRebasedSourcePreview(force: true) }
         let identity = editorOperationIdentity
+        let savedCards = Self.cardPaths(in: cleanDocument)
         saveRebaseSourcesTask?.cancel()
         saveRebaseSourcesTask = Task { @MainActor [weak self] in
             let saved = try? await api.editorSourcePool(jobID: jobID, variantID: variantKey)
             guard let self, !Task.isCancelled, self.editorOperationIdentity == identity,
                   self.document.revision.baseGeneration == generation, self.sourcePreviewGeneration != generation else { return }
             if let saved, saved.baseGeneration == generation, self.saveRebaseKeepsPreview(saved: saved) {
-                self.sourcePool = saved
+                self.installSourcePool(saved, cards: savedCards)
                 self.originalsRecoveryPool = saved
                 await self.rememberOpenSnapshot(pool: saved)
                 self.sourcePreviewGeneration = generation
@@ -5639,13 +5670,37 @@ enum EditorOpenIntent { case warm, open }
 
     private static func cardPath(_ card: EditorTimedEffect) -> String { card.raw["src_gcs_path"]?.stringValue ?? "" }
 
-    /// A card read by its storage path rather than its id: every intro card, and a card whose file is not the saved
-    /// card's (a scene the chat changed keeps its card id and gets a new file; a scene the server placed has no saved
-    /// card). The source pool and the media already resolved for an id belong to the saved card.
+    private static func cardPaths(in document: EditorDocument) -> [String: String] {
+        Dictionary(document.previewMediaOverlays.map { ($0.id, cardPath($0)) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func pooledPath(_ id: String) -> String? {
+        guard let pooledCardPaths else { return cleanDocument.previewMediaOverlays.first { $0.id == id }.map(Self.cardPath) }
+        return pooledCardPaths[id]
+    }
+
+    /// `cards`: the files of the saved edit when the pool was asked for. A card whose file is another one now takes the
+    /// media already read for that file; the file it had stays at hand for an Undo.
+    private func installSourcePool(_ pool: NativeEditorSourcePool, cards: [String: String]) {
+        if let before = pooledCardPaths {
+            for (id, path) in cards where before[id] != path {
+                let key = "overlay:" + id
+                if let old = before[id], let source = resolvedMedia[key] { cardMediaByPath[old] = source }
+                resolvedMedia[key] = cardMediaByPath[path]
+                skippedPreviewMedia.remove(key)
+            }
+        }
+        sourcePool = pool
+        pooledCardPaths = cards
+    }
+
+    /// A card read by its storage path rather than its id: every intro card, and a card whose file is not the one the
+    /// source pool was read for (a scene the chat changed keeps its card id and gets a new file, also once that is saved;
+    /// a scene the server placed is in no pool). The pool and the media already resolved for an id belong to that file.
     private func readsCardByPath(_ card: EditorTimedEffect) -> Bool {
         if IntroStyleCard.isCardID(card.id) { return true }
         let path = Self.cardPath(card)
-        return !path.isEmpty && cleanDocument.previewMediaOverlays.first(where: { $0.id == card.id }).map(Self.cardPath) != path
+        return !path.isEmpty && pooledPath(card.id) != path
     }
 
     /// The file behind each card read by path. A saved card reads from the source pool like any card; one a look just
@@ -5656,8 +5711,8 @@ enum EditorOpenIntent { case warm, open }
         let cards = document.mediaOverlays.filter(readsCardByPath)
         let path = Self.cardPath
         func pooled(_ card: EditorTimedEffect) -> NativeEditorAsset? {
-            // The pool lists the saved edit's cards by id; it is this card's file only while the path is the saved one.
-            guard cleanDocument.mediaOverlays.first(where: { $0.id == card.id }).map(path) == path(card) else { return nil }
+            // The pool lists cards by id; it is this card's file only while the path is the one it was read for.
+            guard pooledPath(card.id) == path(card) else { return nil }
             return sourcePool?.nativeAssets.first { $0.kind == "media_overlay" && $0.id == card.id }
         }
         func visual(at path: String) -> CreationVisual? {
@@ -8337,6 +8392,7 @@ enum EditorOpenIntent { case warm, open }
             guard let api, let jobID, let variantKey else { throw APIError.invalidResponse }
             // Admission and preview must use the same source index/original.
             // Resolve before adding an undo step or changing local duration.
+            let poolCards = Self.cardPaths(in: cleanDocument)
             let pool = try await api.editorSourcePool(jobID: jobID, variantID: variantKey)
             let resolver = await editorSourceResolver(api: api, jobID: jobID)
             guard editorImportsActive, mediaUploads?.containsEditorPlacement(placement.id) == true,
@@ -8359,7 +8415,8 @@ enum EditorOpenIntent { case warm, open }
             guard latestNeeded.subtracting(pendingClipIndices).isSubset(of: Set(sources.keys)),
                   let fonts = Bundle.main.url(forResource: "fonts", withExtension: nil) else { throw APIError.invalidResponse }
             let compiler = try NativeEditorRenderCompiler(fontDirectory: fonts)
-            sourceResolver = resolver; sourcePool = pool; originalsRecoveryPool = pool
+            installSourcePool(pool, cards: poolCards)
+            sourceResolver = resolver; originalsRecoveryPool = pool
             resolvedSources = sources; sourceCompiler = compiler
             sourcePreviewGeneration = placement.target.baseGeneration
             sourcePreviewState = .preparing
@@ -12100,35 +12157,65 @@ enum EditorOpenIntent { case warm, open }
         guard target.stagedSections.subtracting([.mediaOverlays]).allSatisfy({
             lanesEqual($0, previous, target.latest)
         }) else { return nil }
-        let old = previous.mediaOverlays
-        let new = target.latest.mediaOverlays
+        return replacingVideo(from: previous.mediaOverlays, to: target.latest.mediaOverlays, in: local)
+    }
+
+    /// `local` with the one video the server put on a card in place of another; nil when the server changed anything else.
+    /// The window belongs to the card, so one she changed stays. Where it starts in the file belongs to the file: a
+    /// version she goes back to starts where she left it, any other where the server starts it. Either way it ends
+    /// inside the file.
+    private func replacingVideo(from old: [EditorTimedEffect], to new: [EditorTimedEffect], in local: EditorDocument) -> EditorDocument? {
+        // A retime in the editor leaves the times in `raw` behind, also once it is saved.
+        func timed(_ card: EditorTimedEffect) -> EditorTimedEffect {
+            var card = card
+            card.raw["start_s"] = .number(card.startS); card.raw["end_s"] = .number(card.endS)
+            return card
+        }
+        let old = old.map(timed), new = new.map(timed)
         guard old.count == new.count else { return nil }
         let changed = old.indices.filter { old[$0] != new[$0] }
         guard changed.count == 1, let index = changed.first else { return nil }
         let from = old[index], to = new[index]
-        guard from.id == to.id, from.kind == "video", !from.isSceneSegment,
-              let path = from.raw["src_gcs_path"]?.stringValue,
-              let next = to.raw["src_gcs_path"]?.stringValue, next != path,
+        let path = Self.cardPath(from), next = Self.cardPath(to)
+        guard from.kind == "video", !from.isSceneSegment, !path.isEmpty, !next.isEmpty, next != path,
               let slot = local.mediaOverlays.firstIndex(where: { $0.id == from.id }),
-              local.mediaOverlays[slot].raw["src_gcs_path"] == .string(path) else { return nil }
+              Self.cardPath(local.mediaOverlays[slot]) == path else { return nil }
+        var replaced = from
+        replaced.endS = to.endS
+        for key in ["src_gcs_path", "clip_trim_start_s", "end_s"] { replaced.raw[key] = to.raw[key] }
+        guard replaced == to else { return nil }
 
-        func swap(_ card: EditorTimedEffect) -> EditorTimedEffect {
-            var result = card
-            result.raw["src_gcs_path"] = .string(next)
-            result.raw["clip_trim_start_s"] = to.raw["clip_trim_start_s"]
-            if from.endS != to.endS {
-                result.endS = to.endS
-                result.raw["end_s"] = to.raw["end_s"]
-            }
-            return result
+        var card = local.mediaOverlays[slot]
+        card.raw["src_gcs_path"] = to.raw["src_gcs_path"]
+        card.raw["clip_trim_start_s"] = to.raw["clip_trim_start_s"]
+        let left = versionsLeft[card.id]?[next]
+        if let left, left.from != Self.sourceStart(to) { card.raw["clip_trim_start_s"] = .number(left.from) }
+        if card.startS == from.startS, card.endS == from.endS {
+            card.endS = to.endS
+            card.raw["end_s"] = to.raw["end_s"]
         }
-        // Any other server-side edit, or a conflicting local retime, needs the normal merge.
-        guard swap(from) == to, from.endS == to.endS ||
-            (local.mediaOverlays[slot].startS == from.startS && local.mediaOverlays[slot].endS == from.endS)
-        else { return nil }
+        // Until the file's length is known, only the seconds the server or the creator already played are surely there.
+        let played = max(Self.sourceStart(to) + to.endS - to.startS, left?.to ?? 0)
+        let lastFrame = max(played, visualLibrary.first { $0.gcsPath == next }?.durationS ?? 0)
+        card.endS = min(card.endS, card.startS + lastFrame - Self.sourceStart(card))
         var result = local
-        result.mediaOverlays[slot] = swap(local.mediaOverlays[slot])
+        result.mediaOverlays[slot] = card
         return result
+    }
+
+    private static func sourceStart(_ card: EditorTimedEffect) -> Double {
+        max(0, (card.raw["clip_trim_start_s"] ?? card.raw["source_start_s"])?.numberValue ?? 0)
+    }
+
+    private func rememberVersionsLeft(in old: EditorDocument) {
+        guard loadState == .loaded, old.mediaOverlays != document.mediaOverlays else { return }
+        for card in document.mediaOverlays where card.kind == "video" {
+            guard let before = old.mediaOverlays.first(where: { $0.id == card.id }), before.kind == "video" else { continue }
+            let path = Self.cardPath(before)
+            guard !path.isEmpty, path != Self.cardPath(card) else { continue }
+            let from = Self.sourceStart(before)
+            versionsLeft[card.id, default: [:]][path] = (from, from + before.endS - before.startS)
+        }
     }
 
     /// Always lands: the editor shows `target.latest` plus the creator's own edits that apply cleanly. The
@@ -12146,7 +12233,9 @@ enum EditorOpenIntent { case warm, open }
         let target = local != nil && sameDestination ? withNarratedHydration(proposed) : proposed
         let before = document
         let converged: NativeEditorMerge.Converged
-        if sameDestination, let local, let updated = applyingVideoReplacement(target, to: local) {
+        // Without unsaved edits the latest draft is shown as it is, unless she left this version trimmed.
+        if sameDestination, let updated = applyingVideoReplacement(target, to: local ?? before),
+           local != nil || updated.mediaOverlays != target.latest.mediaOverlays {
             converged = NativeEditorMerge.Converged(document: updated, undo: nil, replacedCreatorEdits: false)
         } else if replaysAssistant {
             // Lane by lane: a lane the latest changed is the latest's (it may be a render of this very edit), and a
@@ -12690,7 +12779,8 @@ enum EditorOpenIntent { case warm, open }
                 sourceStart: scene.sourceStart, length: scene.length, floor: scene.cardFloor ?? 0, floorIsCard: scene.cardFloor != nil,
                 ceiling: min(scene.cardCeiling ?? videoEnd, videoEnd), ceilingIsCard: (scene.cardCeiling ?? .infinity) < videoEnd)
             start = trimmed.start; end = trimmed.end; sceneTrim = trimmed
-            if splitTrimHint != trimmed.hint { splitTrimHint = trimmed.hint }
+            let hint = trimmed.hint(clip: isClipCard(active.selection.id))
+            if splitTrimHint != hint { splitTrimHint = hint }
         }
         // KRI-1162: a background window snaps to its neighbours' edges and the video ends, never overlaps a
         // neighbour and never shrinks below half a second.
@@ -15875,12 +15965,14 @@ extension NativeEditorSession {
             response = try await api.editorSource(itemID: target.itemID, variantID: target.variantID, importID: importID)
         }
         guard response.status == "ready", let index = response.sourceIndex else { throw APIError.invalidResponse }
+        let poolCards = Self.cardPaths(in: cleanDocument)
         let pool = try await api.editorSourcePool(jobID: jobID, variantID: variantKey)
         guard pool.baseGeneration == generation, pool.clips.first(where: { $0.clipIndex == index })?.nativeSource != nil else { throw APIError.invalidResponse }
         let needed = Set(timelineClips.compactMap(\.sourceClipIndex) + document.clipAudio.map(\.sourceClipIndex)).union([index])
         let sources = try await resolver.resolve(pool, generation: generation, requiredIndices: needed.subtracting(pendingClipIndices))
         guard !Task.isCancelled, document.revision.baseGeneration == generation, sources[index] != nil else { throw APIError.invalidResponse }
-        sourcePool = pool; originalsRecoveryPool = pool
+        installSourcePool(pool, cards: poolCards)
+        originalsRecoveryPool = pool
         resolvedSources = (resolvedSources ?? [:]).merging(sources) { _, new in new }
         return index
     }

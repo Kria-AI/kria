@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -33,6 +34,7 @@ from app.models import (
     CreationThread,
     CreationThreadEvent,
     CreatorAgentApproval,
+    CreatorAgentExecution,
     CreatorAgentTurn,
     CreatorEditDraft,
     Job,
@@ -1113,3 +1115,532 @@ async def test_fm20_the_phone_reads_the_card_and_the_card_event_through_read_del
         assert user_event["payload"][card_mod.OPS_KEY]["confirm"] is True
     finally:
         await async_engine.dispose()
+
+
+# ── KRI-1862: "use this order" after the create card was closed brings the card back ──────────
+# Prod thread d4b205f9 (TestFlight 2240): "Change direction" denied the create card, then "Use this
+# order" answered with a fresh strip and nothing else: no card, no line, no video for 12 minutes.
+# Failure modes, written before the code:
+#   FM-R1 deny, then "use this order" with nothing moved: the same create card comes back in this
+#         request (same turn, draft, render and wording; fresh expiry), approving it renders.
+#   FM-R2 deny, then a drag and "use this order": the card comes back and approving it renders
+#         the dragged order (the approve-time rebind carries it).
+#   FM-R3 the card timed out, then "use this order": the card comes back with a fresh expiry.
+#   FM-R4 a video exists, a message is planning or queued, the card was cancelled (it came with its
+#         own line), or the tap is a drag without "use this order": no card, today's answer.
+#   FM-R5 a deny and "use this order" racing: never a deadlock; deny first brings the card back,
+#         the order first leaves exactly the deny.
+#   FM-R6 a deny that restored the item's media after a failed approve: the card that comes back
+#         still approves and renders.
+#   FM-R7 a planning turn running when the order is confirmed: no card (the turn mints its own).
+#   FM-R8 "use this order" twice, one after the other and together: one pending card.
+#   FM-R9 the switch off: the order turn writes exactly today's events and the re-issue code never
+#         runs.
+
+
+def _approvals(thread_id: uuid.UUID) -> list[CreatorAgentApproval]:
+    with sync_session() as db:
+        rows = list(
+            db.execute(
+                select(CreatorAgentApproval)
+                .where(CreatorAgentApproval.thread_id == thread_id)
+                .order_by(CreatorAgentApproval.created_at, CreatorAgentApproval.id)
+            ).scalars()
+        )
+        for row in rows:
+            db.expunge(row)
+        return rows
+
+
+def _pending_on(thread_id: uuid.UUID) -> CreatorAgentApproval:
+    pending = [a for a in _approvals(thread_id) if a.status == "pending"]
+    assert len(pending) == 1, [(a.id, a.status) for a in _approvals(thread_id)]
+    return pending[0]
+
+
+async def _decide(user_id: uuid.UUID, thread_id: uuid.UUID, approval_id: uuid.UUID, decision: str):  # noqa: ANN202
+    with sync_session() as db:
+        approval = db.get(CreatorAgentApproval, approval_id)
+        token, draft_revision = approval_fingerprint(approval), approval.draft_revision
+    async with AsyncSessionLocal() as db:
+        return await decide_approval(
+            db,
+            thread_id=thread_id,
+            approval_id=approval_id,
+            creator_id=user_id,
+            decision=decision,
+            body=ApprovalDecisionBody(
+                expected_thread_revision=_revision(thread_id),
+                expected_draft_revision=draft_revision,
+                expected_approval_fingerprint=token,
+            ),
+        )
+
+
+async def _render_approval(approval_id: uuid.UUID) -> None:
+    from app.tasks.kria_runtime import execute_kria_approval  # noqa: PLC0415
+
+    result = await asyncio.to_thread(execute_kria_approval.run, str(approval_id))
+    assert result["status"] == "dispatched", result
+
+
+async def _use_this_order(
+    user_id: uuid.UUID, thread_id: uuid.UUID, ordered: list[str] | None = None
+):  # noqa: ANN202
+    card = _cards(thread_id)[-1]
+    shown = [c["media_id"] for c in card["cards"]]
+    return await _drag(
+        user_id, thread_id, ordered or shown, proposal_id=card["proposal_id"], confirm=True
+    )
+
+
+def _no_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _must_not_plan(*_a, **_k):  # noqa: ANN002, ANN003, ANN202
+        raise AssertionError("the order confirm reached the planner")
+
+    monkeypatch.setattr("app.tasks.kria_runtime._plan_with_live_agent", _must_not_plan)
+    monkeypatch.setattr("app.kria.planner.plan_live_turn", _must_not_plan)
+    monkeypatch.setattr(
+        run_kria_turn, "apply_async", lambda *a, **k: pytest.fail("the confirm published a worker")
+    )
+
+
+def _turn_status(turn_id: str) -> str:
+    with sync_session() as db:
+        return db.get(CreatorAgentTurn, uuid.UUID(turn_id)).status
+
+
+def _assert_reissued(thread_id: uuid.UUID, closed: CreatorAgentApproval) -> CreatorAgentApproval:
+    """The card the creator gets back: the closed one's turn, draft, render and words, fresh expiry,
+    announced right after the order card by the event every client already draws."""
+    again = _pending_on(thread_id)
+    assert again.id != closed.id
+    same = (
+        "turn_id",
+        "session_id",
+        "draft_id",
+        "draft_revision",
+        "target_job_id",
+        "target_variant_id",
+        "target_generation_id",
+        "target_manifest_hash",
+        "target_ownership_epoch",
+        "execution_ids",
+        "consequence_summary",
+        "cost_summary",
+    )
+    assert {k: getattr(again, k) for k in same} == {k: getattr(closed, k) for k in same}
+    assert again.expires_at > closed.expires_at
+    tail = _events(thread_id)[-3:]
+    assert [e.event_type for e in tail] == ["user_message", "clip_order_card", "approval_requested"]
+    assert tail[-1].role == "system" and tail[-1].content is None
+    assert tail[-1].payload["approval_id"] == str(again.id)
+    assert tail[-1].payload["turn_id"] == str(closed.turn_id)
+    assert tail[-1].payload["draft_id"] == str(closed.draft_id)
+    assert tail[-1].payload["draft_revision"] == closed.draft_revision
+    assert tail[-1].payload["consequence_summary"] == closed.consequence_summary
+    assert _turn_status(str(closed.turn_id)) == "awaiting_approval"
+    with sync_session() as db:
+        execution = db.get(CreatorAgentExecution, uuid.UUID(again.execution_ids[0]))
+        assert execution.status == "awaiting_approval" and execution.error is None
+        assert execution.result["approval_id"] == str(again.id)
+    return again
+
+
+@pytest.mark.asyncio
+async def test_fm_r1_use_this_order_after_a_deny_brings_the_same_create_card_back(
+    monkeypatch: pytest.MonkeyPatch, bound: None
+) -> None:
+    user_id, thread_id = _seed()
+    try:
+        turn_id = await _draft(user_id, thread_id, monkeypatch, protocol=CLIP_ORDER_CARD_PROTOCOL)
+        closed = _pending_on(thread_id)
+        denied, _ = await _decide(user_id, thread_id, closed.id, "deny")
+        assert denied.status == "denied" and _turn_status(turn_id) == "completed"
+        _no_model(monkeypatch)
+        accepted, should_publish = await _use_this_order(user_id, thread_id)
+        # the order turn itself answers exactly as before: finished in the request, nothing queued
+        assert accepted.status == "completed" and should_publish is False
+        assert _cards(thread_id)[-1]["confirmed"] is True
+        again = _assert_reissued(thread_id, closed)
+        seen = _capture_dispatch(monkeypatch, user_id, thread_id)
+        decision, _ = await _decide(user_id, thread_id, again.id, "approve")
+        assert decision.status == "approved"
+        await _render_approval(again.id)
+        assert len(seen) == 1
+        assert not [e for e in _events(thread_id) if e.event_type == "assistant_error"]
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_fm_r2_a_drag_after_a_deny_brings_the_card_back_and_renders_the_dragged_order(
+    monkeypatch: pytest.MonkeyPatch, bound: None
+) -> None:
+    user_id, thread_id = _seed()
+    dragged = ["m3", "m1", "m2", "m4", "m5"]
+    try:
+        await _draft(user_id, thread_id, monkeypatch, protocol=CLIP_ORDER_CARD_PROTOCOL)
+        closed = _pending_on(thread_id)
+        await _decide(user_id, thread_id, closed.id, "deny")
+        await _use_this_order(user_id, thread_id, dragged)
+        again = _assert_reissued(thread_id, closed)
+        seen = _capture_dispatch(monkeypatch, user_id, thread_id)
+        await _decide(user_id, thread_id, again.id, "approve")
+        await _render_approval(again.id)
+        assert _dispatched_order(seen) == dragged
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_fm_r3_a_timed_out_card_comes_back_with_a_fresh_expiry(
+    monkeypatch: pytest.MonkeyPatch, bound: None
+) -> None:
+    user_id, thread_id = _seed()
+    try:
+        turn_id = await _draft(user_id, thread_id, monkeypatch, protocol=CLIP_ORDER_CARD_PROTOCOL)
+        closed = _pending_on(thread_id)
+        with sync_session() as db:
+            db.get(CreatorAgentApproval, closed.id).expires_at = datetime.now(UTC) - timedelta(
+                minutes=1
+            )
+            db.commit()
+        with pytest.raises(RuntimeFailure) as timed_out:
+            await _decide(user_id, thread_id, closed.id, "approve")
+        assert timed_out.value.code == "approval_expired"
+        assert _turn_status(turn_id) == "failed"
+        closed = next(a for a in _approvals(thread_id) if a.id == closed.id)
+        assert closed.status == "expired"
+        await _use_this_order(user_id, thread_id)
+        again = _assert_reissued(thread_id, closed)
+        assert again.expires_at > datetime.now(UTC) + timedelta(minutes=20)
+        with sync_session() as db:
+            turn = db.get(CreatorAgentTurn, uuid.UUID(turn_id))
+            assert turn.error is None and turn.completed_at is None
+        seen = _capture_dispatch(monkeypatch, user_id, thread_id)
+        await _decide(user_id, thread_id, again.id, "approve")
+        await _render_approval(again.id)
+        assert len(seen) == 1
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["video_exists", "queued_message", "cancelled", "drag_only"])
+async def test_fm_r4_no_card_when_a_video_exists_a_turn_waits_or_the_card_was_cancelled(
+    monkeypatch: pytest.MonkeyPatch, bound: None, case: str
+) -> None:
+    user_id, thread_id = _seed()
+    try:
+        turn_id = await _draft(user_id, thread_id, monkeypatch, protocol=CLIP_ORDER_CARD_PROTOCOL)
+        closed = _pending_on(thread_id)
+        if case == "cancelled":
+            async with AsyncSessionLocal() as db:
+                from app.kria.runtime import cancel_turn  # noqa: PLC0415
+
+                await cancel_turn(
+                    db,
+                    thread_id=thread_id,
+                    turn_id=uuid.UUID(turn_id),
+                    creator_id=user_id,
+                    expected_thread_revision=_revision(thread_id),
+                )
+            assert next(a for a in _approvals(thread_id) if a.id == closed.id).status == (
+                "cancelled"
+            )
+        else:
+            await _decide(user_id, thread_id, closed.id, "deny")
+        if case == "video_exists":
+            with sync_session() as db:
+                item = db.get(PlanItem, db.get(CreationThread, thread_id).active_plan_item_id)
+                job = Job(
+                    user_id=user_id,
+                    status="queued",
+                    mode="generative",
+                    raw_storage_path="",
+                    selected_platforms=["tiktok"],
+                    content_plan_item_id=item.id,
+                    content_plan_ownership_epoch=0,
+                    assembly_plan={"variants": []},
+                )
+                db.add(job)
+                db.flush()
+                item.current_job_id = job.id
+                db.commit()
+        if case == "queued_message":
+            async with AsyncSessionLocal() as db:
+                waiting, _ = await _submit(
+                    db,
+                    user_id,
+                    thread_id,
+                    SubmitTurnBody(
+                        message="Make the title bigger",
+                        client_event_id=f"chat-{uuid.uuid4().hex}",
+                        expected_thread_revision=_revision(thread_id),
+                    ),
+                )
+            assert waiting.status == "pending"
+        before = [(a.id, a.status) for a in _approvals(thread_id)]
+        if case == "drag_only":
+            accepted, _ = await _drag(
+                user_id,
+                thread_id,
+                ["m2", "m1", "m3", "m4", "m5"],
+                proposal_id=_cards(thread_id)[-1]["proposal_id"],
+            )
+        else:
+            accepted, _ = await _use_this_order(user_id, thread_id)
+        assert accepted.status == "completed"
+        assert [(a.id, a.status) for a in _approvals(thread_id)] == before
+        assert [e.event_type for e in _events(thread_id)[-2:]] == [
+            "user_message",
+            "clip_order_card",
+        ]
+        assert _turn_status(turn_id) != "awaiting_approval"
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["deny", "order"])
+async def test_fm_r5_a_deny_and_use_this_order_racing_never_deadlock_and_end_in_one_state(
+    monkeypatch: pytest.MonkeyPatch, bound: None, first: str
+) -> None:
+    """Two sessions, interleaved on purpose: the first request is held INSIDE its transaction (every
+    row lock taken) while the second starts and must wait on a lock, never deadlock. Deny first: the
+    order confirm then sees the closed card and brings it back. Order first: it sees a pending card
+    and changes nothing, then the deny closes it; that deny is the creator's last word."""
+    from app.kria import runtime as runtime_mod  # noqa: PLC0415
+
+    user_id, thread_id = _seed()
+    try:
+        await _draft(user_id, thread_id, monkeypatch, protocol=CLIP_ORDER_CARD_PROTOCOL)
+        closed = _pending_on(thread_id)
+        holding, release = asyncio.Event(), asyncio.Event()
+        if first == "deny":
+            original = runtime_mod._withdraw_staged_tap
+
+            async def _held_deny(db, **kwargs):  # noqa: ANN001, ANN003, ANN202
+                holding.set()
+                await release.wait()
+                return await original(db, **kwargs)
+
+            monkeypatch.setattr(runtime_mod, "_withdraw_staged_tap", _held_deny)
+        else:
+            original_brief = runtime_mod.load_latest_brief
+
+            async def _held_brief(db, thread_id_):  # noqa: ANN001, ANN202
+                brief = await original_brief(db, thread_id_)
+                if not holding.is_set():  # the order turn, every row lock held
+                    holding.set()
+                    await release.wait()
+                return brief
+
+            monkeypatch.setattr(runtime_mod, "load_latest_brief", _held_brief)
+        card = _cards(thread_id)[-1]
+        shown = [c["media_id"] for c in card["cards"]]
+
+        async def _order():  # noqa: ANN202
+            return await _drag(
+                user_id, thread_id, shown, proposal_id=card["proposal_id"], confirm=True
+            )
+
+        async def _deny():  # noqa: ANN202
+            return await _decide(user_id, thread_id, closed.id, "deny")
+
+        lead, follow = (_deny, _order) if first == "deny" else (_order, _deny)
+        lead_task = asyncio.create_task(lead())
+        await asyncio.wait_for(holding.wait(), timeout=20)
+        follow_task = asyncio.create_task(follow())
+        await asyncio.sleep(0.5)
+        assert not follow_task.done(), "the second request waits on a row lock"
+        release.set()
+        done = await asyncio.wait_for(
+            asyncio.gather(lead_task, follow_task, return_exceptions=True), timeout=30
+        )
+        for result in done:
+            assert not isinstance(result, BaseException), result
+        statuses = [a.status for a in _approvals(thread_id)]
+        if first == "deny":
+            assert statuses == ["denied", "pending"]
+            _assert_reissued(thread_id, next(a for a in _approvals(thread_id) if a.id == closed.id))
+        else:
+            assert statuses == ["denied"]
+            assert _events(thread_id)[-1].event_type == "approval_denied"
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_fm_r6_a_card_back_after_a_media_restoring_deny_still_approves(
+    monkeypatch: pytest.MonkeyPatch, bound: None
+) -> None:
+    """A failed approve can commit the strategy's media change and stash what it replaced; the deny
+    puts it back. The card that comes back is checked against that restored state at approve time
+    (readiness, media digest), which is the state its draft was planned on, so it still renders."""
+    user_id, thread_id = _seed()
+    try:
+        await _draft(user_id, thread_id, monkeypatch, protocol=CLIP_ORDER_CARD_PROTOCOL)
+        closed = _pending_on(thread_id)
+        with sync_session() as db:
+            item = db.get(PlanItem, db.get(CreationThread, thread_id).active_plan_item_id)
+            before = {
+                "edit_format": item.edit_format,
+                "audio_mode": item.audio_mode,
+                "voiceover_caption_style": item.voiceover_caption_style,
+                "user_edited": item.user_edited,
+            }
+            execution = db.get(CreatorAgentExecution, uuid.UUID(closed.execution_ids[0]))
+            execution.result = {
+                **(execution.result or {}),
+                "strategy_media_before": before,
+                "speech_cleanup": {"analysis_id": None, "choice": "clean"},
+                "render_shape": {"output_orientation": "landscape", "landscape_fit": "fit"},
+            }
+            item.edit_format = "narrated"
+            item.audio_mode = "voiceover"
+            item.user_edited = True
+            item_id = item.id
+            db.commit()
+        await _decide(user_id, thread_id, closed.id, "deny")
+        with sync_session() as db:
+            item = db.get(PlanItem, item_id)
+            assert (item.edit_format, item.audio_mode) == (
+                before["edit_format"],
+                before["audio_mode"],
+            )
+        await _use_this_order(user_id, thread_id)
+        again = _assert_reissued(thread_id, closed)
+        with sync_session() as db:
+            stash = db.get(CreatorAgentExecution, uuid.UUID(again.execution_ids[0])).result
+            # nothing a decision on the closed card left behind is carried into the new one
+            assert not {"strategy_media_before", "speech_cleanup", "render_shape"} & set(stash)
+        seen = _capture_dispatch(monkeypatch, user_id, thread_id)
+        decision, _ = await _decide(user_id, thread_id, again.id, "approve")
+        assert decision.status == "approved"
+        await _render_approval(again.id)
+        assert len(seen) == 1
+        assert seen[-1].get("speech_cleanup_choice") is None
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_fm_r7_a_planning_turn_running_mints_no_card(
+    monkeypatch: pytest.MonkeyPatch, bound: None
+) -> None:
+    """After the deny the creator typed a message and Kria is planning it: that turn brings its own
+    card, so the order confirm adds none (and never waits for it)."""
+    user_id, thread_id = _seed()
+    try:
+        await _draft(user_id, thread_id, monkeypatch, protocol=CLIP_ORDER_CARD_PROTOCOL)
+        closed = _pending_on(thread_id)
+        await _decide(user_id, thread_id, closed.id, "deny")
+        async with AsyncSessionLocal() as db:
+            busy, _ = await _submit(
+                db,
+                user_id,
+                thread_id,
+                SubmitTurnBody(
+                    message="Use the slower song",
+                    client_event_id=f"busy-{uuid.uuid4().hex}",
+                    expected_thread_revision=_revision(thread_id),
+                ),
+            )
+        with sync_session() as db:
+            db.get(CreatorAgentTurn, uuid.UUID(busy.turn_id)).status = "planning"
+            db.commit()
+        accepted, _ = await _use_this_order(user_id, thread_id)
+        assert accepted.status == "completed"
+        assert [a.status for a in _approvals(thread_id)] == ["denied"]
+        assert _turn_status(busy.turn_id) == "planning"
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_fm_r8_use_this_order_twice_leaves_one_pending_card(
+    monkeypatch: pytest.MonkeyPatch, bound: None
+) -> None:
+    user_id, thread_id = _seed()
+    try:
+        await _draft(user_id, thread_id, monkeypatch, protocol=CLIP_ORDER_CARD_PROTOCOL)
+        closed = _pending_on(thread_id)
+        await _decide(user_id, thread_id, closed.id, "deny")
+        card = _cards(thread_id)[-1]
+        shown = [c["media_id"] for c in card["cards"]]
+        both = await asyncio.wait_for(
+            asyncio.gather(
+                _drag(user_id, thread_id, shown, proposal_id=card["proposal_id"], confirm=True),
+                _drag(user_id, thread_id, shown, proposal_id=card["proposal_id"], confirm=True),
+                return_exceptions=True,
+            ),
+            timeout=30,
+        )
+        for result in both:
+            assert not isinstance(result, BaseException), result
+        assert [a.status for a in _approvals(thread_id)] == ["denied", "pending"]
+        await _use_this_order(user_id, thread_id)
+        assert [a.status for a in _approvals(thread_id)] == ["denied", "pending"]
+        requested = [e for e in _events(thread_id) if e.event_type == "approval_requested"]
+        assert len(requested) == 2  # the draft's own card and the one brought back
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_fm_r9_switch_off_writes_todays_events_and_never_runs_the_reissue(
+    monkeypatch: pytest.MonkeyPatch, bound: None
+) -> None:
+    """KRIA_ORDER_CONFIRM_REISSUES_APPROVAL_ENABLED=false: the dead end as it was, byte for byte.
+    Every re-issue entry point raises if reached, so the flag is checked before any of its reads or
+    locks; the events are compared whole with the same confirm on a thread that never had a deny
+    (the order turn reads no approval status, so today's answer is the same in both)."""
+    from app.kria import runtime as runtime_mod  # noqa: PLC0415
+
+    def _shape(thread_id: uuid.UUID, start: int) -> list[tuple[Any, ...]]:
+        volatile = {"turn_id", "request_digest", "client_event_id"}
+
+        def _clean(value: Any) -> Any:
+            if isinstance(value, dict):
+                return {k: _clean(v) for k, v in value.items() if k not in volatile}
+            if isinstance(value, list):
+                return [_clean(v) for v in value]
+            return value
+
+        return [
+            (e.role, e.event_type, e.content, _clean(e.payload)) for e in _events(thread_id)[start:]
+        ]
+
+    async def _confirm_shape(deny: bool) -> tuple[list[tuple[Any, ...]], list[str], Any]:
+        user_id, thread_id = _seed()
+        try:
+            turn_id = await _draft(
+                user_id, thread_id, monkeypatch, protocol=CLIP_ORDER_CARD_PROTOCOL
+            )
+            if deny:
+                await _decide(user_id, thread_id, _pending_on(thread_id).id, "deny")
+            start = len(_events(thread_id))
+            accepted, should_publish = await _use_this_order(user_id, thread_id)
+            return (
+                _shape(thread_id, start),
+                [a.status for a in _approvals(thread_id)],
+                (accepted.status, should_publish, _turn_status(turn_id)),
+            )
+        finally:
+            await async_engine.dispose()
+
+    monkeypatch.setattr(settings, "kria_order_confirm_reissues_approval_enabled", False)
+    for name in ("_lock_closed_approval_for_reissue", "_reissue_closed_approval"):
+
+        async def _never(*_a, _name=name, **_k):  # noqa: ANN002, ANN003, ANN202
+            raise AssertionError(f"{_name} ran with the switch off")
+
+        monkeypatch.setattr(runtime_mod, name, _never)
+    off_events, off_approvals, off_answer = await _confirm_shape(deny=True)
+    assert off_approvals == ["denied"]
+    assert off_answer == ("completed", False, "completed")
+    assert [row[1] for row in off_events] == ["user_message", "clip_order_card"]
+    pending_events, _pending_statuses, _ = await _confirm_shape(deny=False)
+    assert off_events == pending_events

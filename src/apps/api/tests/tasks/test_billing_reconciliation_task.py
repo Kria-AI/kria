@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+import json
+import uuid
+from datetime import UTC, date, datetime, time, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -10,9 +12,11 @@ from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from app.config import settings
 from app.database import sync_session
-from app.models import BillingReconciliation
-from app.services.billing_reconciliation import ReconciliationResult
+from app.models import AiCostReservation, BillingReconciliation
+from app.services import billing_reconciliation as reconciliation_service
+from app.services.billing_reconciliation import BillingExportResult, ReconciliationResult
 from app.tasks import billing_reconciliation
+from tests.postgres_required import postgres_required
 
 _REAL_RECONCILIATION_DATES = billing_reconciliation._reconciliation_dates
 
@@ -442,3 +446,242 @@ def test_reconciliation_dates_retries_prior_unsent_mismatch(reconciliation_day) 
                 delete(BillingReconciliation).where(BillingReconciliation.usage_date == older)
             )
             db.commit()
+
+
+# KRI-1867. The bill fetched is Google Cloud Billing for the mapped Gemini projects, while the
+# ledger also holds OpenAI, Anthropic, fal and Cloud Vision spend. Each test below runs one closed
+# day through the real per-day task step on Postgres: ledger query, comparison, persisted row and
+# alert claim. Only the BigQuery download and the Pub/Sub send are replaced. Every test owns a
+# distinct day in 2001, which no other test writes, because the ledger query sums every settled
+# row of its day.
+_GEMINI_PROD_PROJECT = "nova-gemini-prod"
+_LEDGER_TEST_KEY = "kri1867-ledger-test"
+
+
+def _ledger_database_problem() -> str | None:
+    name = make_url(settings.database_url).database or ""
+    if not name.endswith("_test"):
+        return f"refusing to write to non-test database {name!r}"
+    try:
+        with sync_session() as probe:
+            probe.execute(
+                text("SELECT 1 FROM ai_cost_reservations, billing_reconciliations LIMIT 0")
+            )
+    except (OperationalError, ProgrammingError) as exc:
+        return f"Postgres not reachable or not migrated for the ledger tests: {exc!r}"
+    return None
+
+
+def _day_bounds(usage_date: date) -> tuple[datetime, datetime]:
+    start = datetime.combine(usage_date, time.min, tzinfo=UTC)
+    return start, start + timedelta(days=1)
+
+
+def _clear_ledger_day(usage_date: date) -> None:
+    start, end = _day_bounds(usage_date)
+    with sync_session() as db:
+        db.execute(
+            delete(AiCostReservation).where(
+                AiCostReservation.idempotency_key.like(f"{_LEDGER_TEST_KEY}:%"),
+                AiCostReservation.provider_started_at >= start,
+                AiCostReservation.provider_started_at < end,
+            )
+        )
+        db.execute(
+            delete(BillingReconciliation).where(BillingReconciliation.usage_date == usage_date)
+        )
+        db.commit()
+
+
+class _LedgerDay:
+    def __init__(self, usage_date: date, bills: dict[date, float], publish: MagicMock) -> None:
+        self.usage_date = usage_date
+        self._bills = bills
+        self.publish = publish
+
+    def settle(
+        self,
+        provider: str,
+        cost_usd: float,
+        *,
+        purpose: str = "production",
+        principal: str = "customer",
+    ) -> None:
+        started = datetime.combine(self.usage_date, time(12), tzinfo=UTC)
+        with sync_session() as db:
+            db.add(
+                AiCostReservation(
+                    idempotency_key=f"{_LEDGER_TEST_KEY}:{uuid.uuid4()}",
+                    environment="production",
+                    usage_purpose=purpose,
+                    feature="kri1867_ledger_test",
+                    provider=provider,
+                    requested_model="test-model",
+                    principal_type=principal,
+                    status="settled",
+                    estimated_cost_usd=cost_usd,
+                    settled_cost_usd=cost_usd,
+                    price_version="test",
+                    period_start=started,
+                    expires_at=started + timedelta(hours=1),
+                    provider_started_at=started,
+                    settled_at=started + timedelta(minutes=1),
+                )
+            )
+            db.commit()
+
+    def reconcile(self, *, google_bill_usd: float) -> dict[str, object]:
+        self._bills[self.usage_date] = google_bill_usd
+        return billing_reconciliation._process_usage_date(self.usage_date)
+
+    def persisted(self) -> BillingReconciliation:
+        with sync_session() as db:
+            row = db.scalar(
+                select(BillingReconciliation).where(
+                    BillingReconciliation.usage_date == self.usage_date
+                )
+            )
+        assert row is not None
+        return row
+
+
+@pytest.fixture
+def ledger_day(monkeypatch: pytest.MonkeyPatch):
+    problem = _ledger_database_problem()
+    if problem and postgres_required():
+        pytest.fail(problem, pytrace=False)
+    if problem:
+        pytest.skip(problem)
+
+    bills: dict[date, float] = {}
+    publish = MagicMock()
+
+    def bigquery_export(_targets, usage_date: date, **_kwargs) -> BillingExportResult:
+        return BillingExportResult(
+            project_costs_usd={_GEMINI_PROD_PROJECT: bills[usage_date]},
+            export_watermark=datetime.now(UTC),
+        )
+
+    account = "AAAAAA-BBBBBB-CCCCCC"
+    monkeypatch.setattr(
+        settings,
+        "billing_export_targets_json",
+        json.dumps(
+            [
+                {
+                    "billing_account_id": account,
+                    "project_id": "nova-finops",
+                    "dataset_id": "all_billing_data",
+                    "table_id": f"gcp_billing_export_v1_{account.replace('-', '_')}",
+                    "location": "EU",
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        settings,
+        "billing_project_environment_map_json",
+        json.dumps({_GEMINI_PROD_PROJECT: "production"}),
+    )
+    monkeypatch.setattr(reconciliation_service, "_query_export", bigquery_export)
+    monkeypatch.setattr(billing_reconciliation, "publish_reconciliation_alert", publish)
+
+    opened: list[date] = []
+
+    def open_day(usage_date: date) -> _LedgerDay:
+        _clear_ledger_day(usage_date)
+        opened.append(usage_date)
+        return _LedgerDay(usage_date, bills, publish)
+
+    yield open_day
+    for usage_date in opened:
+        _clear_ledger_day(usage_date)
+
+
+def test_other_providers_do_not_count_against_the_google_bill(ledger_day) -> None:
+    day = ledger_day(date(2001, 1, 2))
+    day.settle("google", 1.0)
+    day.settle("openai", 0.4)
+    day.settle("anthropic", 0.3)
+    day.settle("fal", 2.0)
+    # Which project bills Cloud Vision is the owner's open question (KRI-1867 U1). Until it is
+    # answered, its spend is listed beside the comparison, never inside it.
+    day.settle("google-cloud-vision", 0.05)
+
+    outcome = day.reconcile(google_bill_usd=1.0)
+
+    assert outcome == {"usage_date": "2001-01-02", "status": "matched", "alerted": False}
+    day.publish.assert_not_called()
+    row = day.persisted()
+    assert row.differences["production"]["cloud_cost_usd"] == 1.0
+    assert row.differences["production"]["ledger_cost_usd"] == 1.0
+    assert row.differences["production"]["threshold_exceeded"] is False
+    assert row.ledger_costs_usd["production"] == 1.0
+    assert row.ledger_costs_usd["production:no_bill_source:openai"] == 0.4
+    assert row.ledger_costs_usd["production:no_bill_source:anthropic"] == 0.3
+    assert row.ledger_costs_usd["production:no_bill_source:fal"] == 2.0
+    assert row.ledger_costs_usd["production:no_bill_source:google-cloud-vision"] == 0.05
+
+
+def test_a_real_google_difference_still_alerts_beside_fal_rows(ledger_day) -> None:
+    # Gemini billed $2 but the ledger recorded $1 of Gemini calls. Mixed in, the $1 of fal spend
+    # would make the totals agree and hide the missing Gemini dollar.
+    day = ledger_day(date(2001, 1, 3))
+    day.settle("google", 1.0)
+    day.settle("fal", 1.0)
+
+    outcome = day.reconcile(google_bill_usd=2.0)
+
+    assert outcome == {"usage_date": "2001-01-03", "status": "mismatch", "alerted": True}
+    day.publish.assert_called_once()
+    published = day.publish.call_args.args[0]
+    assert published.status == "mismatch"
+    assert published.differences["production"] == {
+        "cloud_cost_usd": 2.0,
+        "ledger_cost_usd": 1.0,
+        "absolute_usd": 1.0,
+        "relative": 0.5,
+        "threshold_exceeded": True,
+    }
+    assert published.ledger_costs_usd["production:no_bill_source:fal"] == 1.0
+    assert day.persisted().alerted_at is not None
+
+
+def test_breakdowns_add_up_to_the_compared_total(ledger_day) -> None:
+    day = ledger_day(date(2001, 1, 4))
+    day.settle("google", 1.0, purpose="production", principal="customer")
+    day.settle("google", 0.5, purpose="live_eval", principal="internal")
+    day.settle("fal", 2.0, purpose="production", principal="customer")
+    day.settle("openai", 0.25, purpose="release_canary", principal="system")
+
+    outcome = day.reconcile(google_bill_usd=1.5)
+
+    assert outcome["status"] == "matched"
+    ledger = day.persisted().ledger_costs_usd
+    assert ledger["production"] == 1.5
+    purposes = {k: v for k, v in ledger.items() if k.startswith("production:purpose:")}
+    principals = {k: v for k, v in ledger.items() if k.startswith("production:principal:")}
+    assert purposes == {"production:purpose:production": 1.0, "production:purpose:live_eval": 0.5}
+    assert principals == {
+        "production:principal:customer": 1.0,
+        "production:principal:internal": 0.5,
+    }
+    assert sum(purposes.values()) == pytest.approx(ledger["production"])
+    assert sum(principals.values()) == pytest.approx(ledger["production"])
+
+
+def test_an_unlisted_provider_is_reported_not_compared(ledger_day) -> None:
+    # A provider nobody has decided a bill source for must never be compared with Google's bill.
+    day = ledger_day(date(2001, 1, 5))
+    day.settle("google", 1.0)
+    day.settle("newco", 3.0)
+
+    outcome = day.reconcile(google_bill_usd=1.0)
+
+    assert outcome["status"] == "matched"
+    day.publish.assert_not_called()
+    ledger = day.persisted().ledger_costs_usd
+    assert ledger["production:no_bill_source:newco"] == 3.0
+    assert ledger["production"] == 1.0
+    assert ledger["production:purpose:production"] == 1.0
+    assert ledger["production:principal:customer"] == 1.0

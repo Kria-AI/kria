@@ -42,6 +42,10 @@ the `make verify-intro-scenes` picks section):
 * P10: her whole-title edit leaves old scene lines or repeats the new title per line. A rewrite
   that hits every line of a stack makes line 1 the one plain title and drops the rest
   (`phone_title_look.collapse_title_look`); one line edited stays one line.
+* P11 (KRI-1848): a run too wide for the frame wraps on screen, so rows and wrapped lines mix
+  into an uneven stack ("Kutsal Vadi: sokaklardan teraslara" drew four lines). A split is offered
+  with a pair only when every run fits one line at that pair's size (`split_fits`); a pair with
+  no such split is not offered, and a title with none keeps today's rows.
 """
 
 from __future__ import annotations
@@ -109,6 +113,28 @@ def accent_splits(title: str) -> list[tuple[str, ...]]:
     return found
 
 
+def split_fits(title: str, voices: Sequence[str], font_pair: str) -> bool:
+    """True when every run of ``voices`` is one line at ``font_pair``'s size: its width in the
+    run's face (advance widths, cased as drawn) fits the title row. Kerning only narrows Latin
+    text, so a run that fits here is not wrapped by the burn."""
+    from app.agents._schemas.text_element import apply_text_case  # noqa: PLC0415
+    from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
+    from app.pipeline.phone_title_look import _MAX_WIDTH_FRAC  # noqa: PLC0415
+    from app.pipeline.scene_design_rules import _advances, _word_em  # noqa: PLC0415
+
+    # The title row's width on the portrait frame, the narrowest a title is drawn on.
+    room = PORTRAIT.width * _MAX_WIDTH_FRAC
+    pair = scene_mod.FONT_PAIRS[font_pair]
+    for run in scene_mod._runs(scene_mod.title_words(title), tuple(voices)):
+        face = pair.accent if run.voice == "accent" else pair.solid
+        widths, space = _advances(face.family)
+        words = apply_text_case(run.text, face.text_case, None).split()
+        em = sum(_word_em(word, widths) for word in words) + space * (len(words) - 1)
+        if em * face.size_px > room:
+            return False
+    return True
+
+
 def pair_uses_font(font_pair: str, families: Collection[str]) -> bool:
     """True when either voice of ``font_pair`` is set in a family she excluded."""
     pair = scene_mod.FONT_PAIRS[font_pair]
@@ -131,6 +157,8 @@ def pick_candidates(
     splits = accent_splits(title)
     menu = scene_mod.issue_menu(title)
     allowed = [pair for pair in menu.font_pairs if not pair_uses_font(pair, excluded_fonts)]
+    fitting = {pair: [v for v in splits if split_fits(title, v, pair)] for pair in allowed}
+    allowed = [pair for pair in allowed if fitting[pair]]
     if not splits or not allowed:
         return []
     rng = _rng(seed, "candidates", title)
@@ -145,7 +173,7 @@ def pick_candidates(
         for pair in pairs:
             if len(out) >= MAX_CANDIDATES:
                 break
-            voices = splits[rng.randrange(len(splits))]
+            voices = fitting[pair][rng.randrange(len(fitting[pair]))]
             entrance = rng.choice(menu.entrances_for(pair))
             zones = list(menu.zones)
             rng.shuffle(zones)

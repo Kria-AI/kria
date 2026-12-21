@@ -248,8 +248,10 @@ turns, same commit:
 
 Four workers only gain a third because the tests already use every core
 (FFmpeg): summed test time doubles. The slowest test used 26% of its timeout.
-The same file runs in both steps and in an API shard; running it once per job
-would save more and is not done yet.
+The same export-verification files still run in an API shard. Inside
+`journey-offline`, the camera-roll step skips those files when the earlier
+KRI-492 step already ran them (`journey_registry.py tests … --skip-step
+kri-492-length-ownership`). A camera-roll-only selection still runs the files.
 
 The `iPhone validation` matrix has a `unit` leg (build, unit tests, selected UI
 subset, named-unit gate) plus `creation` and `screens` legs that compile from
