@@ -268,6 +268,19 @@ final class CutawayUITests: XCTestCase {
         XCTAssertEqual(hint?.label, "End of the clip")
     }
 
+    func testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed() {
+        let app = launchEditor(language: "de", textSize: "accessibility5")
+        let second = app.buttons["cutaway-version-1"]
+        XCTAssertTrue(second.waitForExistence(timeout: 15))
+        XCTAssertEqual(app.buttons["cutaway-another"].label, localized("Try another version", "de"))
+        XCTAssertNotEqual(app.buttons["cutaway-another"].label, "Try another version")
+        let first = app.buttons["cutaway-version-0"]
+        reveal(first, in: app)
+        shot(app, "cutaway-versions-de-largest")
+        first.tap()
+        wait(for: first, "selected == true")
+    }
+
     /// KRI-1890: an edit opened from the Gallery reads its clips itself (no chat underneath). The offline server answers
     /// the Gallery's own open path (`GalleryClipUITestFixture`); the clip shows its first version.
     func testAClipIsChangedInAnEditOpenedFromTheGallery() {
@@ -298,18 +311,5 @@ final class CutawayUITests: XCTestCase {
         undo.tap()
         wait(for: first, "selected == true", timeout: 15, "Undo brings the first version back")
         shot(app, "cutaway-gallery-undone")
-    }
-
-    func testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed() {
-        let app = launchEditor(language: "de", textSize: "accessibility5")
-        let second = app.buttons["cutaway-version-1"]
-        XCTAssertTrue(second.waitForExistence(timeout: 15))
-        XCTAssertEqual(app.buttons["cutaway-another"].label, localized("Try another version", "de"))
-        XCTAssertNotEqual(app.buttons["cutaway-another"].label, "Try another version")
-        let first = app.buttons["cutaway-version-0"]
-        reveal(first, in: app)
-        shot(app, "cutaway-versions-de-largest")
-        first.tap()
-        wait(for: first, "selected == true")
     }
 }
