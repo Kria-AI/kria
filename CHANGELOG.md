@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.48.0] - 2026-12-21
+
+### Changed
+- feat(api): record what the iPhone saw when a send or save failed (KRI-1810, server) (#2824) <!-- release-pr: 2824 -->
+
 ## [0.92.47.0] - 2026-12-21
 
 ### Changed
