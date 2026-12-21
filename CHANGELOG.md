@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.46.0] - 2026-12-21
+
+### Fixed
+- fix(kria): name, offer and group Turkish chat replies truthfully (KRI-1845) (#2852) <!-- release-pr: 2852 -->
+
 ## [0.92.45.0] - 2026-12-21
 
 ### Fixed
