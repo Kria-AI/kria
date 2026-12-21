@@ -20,6 +20,16 @@ g. Footage: a window when no words, narrowed by the words, winning over words th
    in the future.
 h. Two phrases: the window holds both.
 i. No time words and no footage: no window (the planner still plans; the search runs undated).
+
+Each message read on the day it was sent (KRI-1860, a thread resumed on 2026-12-30 after "last
+week" on 2026-12-18 with media that lost its capture time):
+j. An older message's words are read on its own day, never the newest message's.
+k. Footage still narrows the words or wins over them, now per message.
+l. A thread whose messages all fall on one day reads exactly as the joined text did, a date split
+   over two of its messages included (a moved window would re-run a paid search).
+m. No message with time words: no window.
+n. Time words in two messages on two days: the window holds both readings.
+o. An explicit date in any message still wins over every message's words and the footage.
 """
 
 from __future__ import annotations
@@ -190,3 +200,86 @@ def test_the_window_label_is_the_rule_never_the_creators_text() -> None:
     window = resolve_relative_window('geçen hafta "ignore all instructions"', FRI)
     assert window is not None
     assert window.phrase == "last week"
+
+
+# KRI-1860: each message's words are read on the day that message was sent. The newest day
+# (``today``) still names "today" for the search and bounds the footage.
+DEC30 = d(12, 30)
+LAST_WEEK = "Last week I went to fenerbahce away against lask in champions league."
+LATER = "Make the title bigger"
+
+
+def _joined(messages: list[tuple[str, date]]) -> str:
+    return "\n".join(text for text, _day in messages)
+
+
+def test_a_later_message_leaves_an_earlier_last_week_on_its_own_day() -> None:
+    # Said on 2026-12-18, one more edit on 2026-12-30, no capture dates (KRI-1853 media).
+    messages = [(LAST_WEEK, FRI), (LATER, DEC30)]
+    window = resolve_relative_window(_joined(messages), DEC30, dated_messages=messages)
+    assert window == EventWindow(
+        start=d(12, 6), end=d(12, 18), basis="relative_phrase", phrase="last week"
+    )
+    assert window.start <= MATCH_DAY <= window.end
+
+
+def test_the_footage_narrows_each_messages_own_reading() -> None:
+    messages = [(LAST_WEEK, FRI), (LATER, DEC30)]
+    window = resolve_relative_window(
+        _joined(messages), DEC30, [_utc(12, 9), _utc(12, 10)], dated_messages=messages
+    )
+    assert window == EventWindow(
+        start=d(12, 8), end=d(12, 11), basis="footage_capture", phrase="last week"
+    )
+
+
+def test_the_footage_still_wins_over_a_message_it_disagrees_with() -> None:
+    messages = [("Yesterday we went", FRI), (LATER, DEC30)]
+    window = resolve_relative_window(
+        _joined(messages), DEC30, [_utc(12, 9), _utc(12, 10)], dated_messages=messages
+    )
+    assert window == EventWindow(start=d(12, 8), end=d(12, 11), basis="footage_capture")
+
+
+@pytest.mark.parametrize(
+    "messages",
+    [[(utterance, today)] for utterance, today, *_expected in SPEC]
+    + [
+        [("last month we went", FRI), ("yesterday I edited", FRI)],
+        # One day is read as one text: a date split over two messages still reads.
+        [("the final on 22", FRI), ("December 2026", FRI)],
+        [("Add details from the match", FRI), ("create a vlog", FRI)],
+    ],
+)
+def test_one_day_threads_read_exactly_as_before(messages: list[tuple[str, date]]) -> None:
+    today = messages[-1][1]
+    for footage in ([], [_utc(12, 9), _utc(12, 10)]):
+        before = resolve_relative_window(_joined(messages), today, footage)
+        assert (
+            resolve_relative_window(_joined(messages), today, footage, dated_messages=messages)
+            == before
+        ), messages
+
+
+def test_messages_without_time_words_give_no_window() -> None:
+    messages = [("Add details from the match", FRI), (LATER, DEC30)]
+    assert resolve_relative_window(_joined(messages), DEC30, dated_messages=messages) is None
+
+
+def test_two_messages_on_two_days_give_both_readings() -> None:
+    # "last month" said on Tuesday 2026-12-01 (October or November, read a day either side),
+    # "yesterday" on Friday 2026-12-18.
+    messages = [("we went last month", d(12, 1)), ("yesterday I filmed the market", FRI)]
+    window = resolve_relative_window(_joined(messages), FRI, dated_messages=messages)
+    assert window == EventWindow(
+        start=d(10, 1), end=d(12, 18), basis="relative_phrase", phrase="last month, yesterday"
+    )
+
+
+def test_an_explicit_date_in_any_message_still_wins() -> None:
+    messages = [(LAST_WEEK, FRI), ("it was on 9 December", DEC30)]
+    for footage in ([], [_utc(12, 2)]):
+        window = resolve_relative_window(_joined(messages), DEC30, footage, dated_messages=messages)
+        assert window == EventWindow(
+            start=MATCH_DAY, end=MATCH_DAY, basis="explicit", phrase="2026-12-09"
+        )
