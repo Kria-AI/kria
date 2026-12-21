@@ -86,7 +86,7 @@ def look_name(style_id: object) -> str:
     name = known.get(str(style_id))
     if name is not None:
         return name()
-    return humanize(re.sub(r"_v\d+$", "", str(style_id)))
+    return humanize(re.sub(r"_v\d+$", "", str(style_id)))  # kri667: style id shape, no meaning
 
 
 def bpm_from_beats(beats: Any) -> float | None:

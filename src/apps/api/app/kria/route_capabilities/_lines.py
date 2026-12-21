@@ -102,15 +102,16 @@ def story(value: Any, _s: Mapping[str, Any]) -> str | None:
 
 
 def caption_style_name(value: Any) -> str:
-    """KRI-1845: a caption style as the creator reads it ("Temiz"), never its id ("clean")."""
+    """KRI-1845: a caption style as the creator reads it ("Temiz"), never its id ("clean"). The
+    English names are the ids, so an English card reads as it always did."""
     names = {
-        "clean": lambda: say(en="Clean", tr="Temiz"),
-        "kinetic": lambda: say(en="Kinetic", tr="Hareketli"),
-        "karaoke": lambda: say(en="Karaoke", tr="Karaoke"),
-        "editorial": lambda: say(en="Editorial", tr="Editoryal"),
+        "clean": lambda: say(en="clean", tr="Temiz"),
+        "kinetic": lambda: say(en="kinetic", tr="Hareketli"),
+        "karaoke": lambda: say(en="karaoke", tr="Karaoke"),
+        "editorial": lambda: say(en="editorial", tr="Editoryal"),
     }
     name = names.get(str(value))
-    return name() if name is not None else str(value).replace("_", " ").capitalize()
+    return name() if name is not None else str(value)
 
 
 def caption_style(value: Any, _s: Mapping[str, Any]) -> str | None:
