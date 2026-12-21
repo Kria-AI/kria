@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.56.0] - 2026-12-21
+
+### Changed
+- fix(kria): the review tells a dropped change from a missing text; a place label stays on its clips (KRI-1847) (#2850) <!-- release-pr: 2850 -->
+
 ## [0.92.55.0] - 2026-12-21
 
 ### Changed
