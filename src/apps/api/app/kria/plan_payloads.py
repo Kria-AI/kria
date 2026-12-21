@@ -11,7 +11,6 @@ Doc: docs/pipelines/live-plan-blocks.md. Never log or return LLM text as `look` 
 from __future__ import annotations
 
 import json
-import re
 import statistics
 from collections.abc import Callable
 from typing import Any
@@ -86,7 +85,8 @@ def look_name(style_id: object) -> str:
     name = known.get(str(style_id))
     if name is not None:
         return name()
-    return humanize(re.sub(r"_v\d+$", "", str(style_id)))  # kri667: style id shape, no meaning
+    head, mark, version = str(style_id).rpartition("_v")
+    return humanize(head if mark and version.isdigit() else str(style_id))
 
 
 def bpm_from_beats(beats: Any) -> float | None:
