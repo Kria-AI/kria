@@ -315,6 +315,10 @@ async def test_reconcile_retries_only_transient_review_enqueue_failure(monkeypat
     )
     db = AsyncMock()
     db.get.side_effect = [job, item, plan]
+    # No approved render awaits dispatch: the mocked `execute` would answer every lookup.
+    monkeypatch.setattr(
+        creator_sessions, "_pending_dispatch_pins_job", AsyncMock(return_value=False)
+    )
     monkeypatch.setattr(
         creator_sessions,
         "_session_variant_target",
@@ -367,6 +371,10 @@ async def test_reconcile_closes_pending_review_when_quality_flag_turns_off(monke
     )
     db = AsyncMock()
     db.get.side_effect = [job, item, plan]
+    # No approved render awaits dispatch: the mocked `execute` would answer every lookup.
+    monkeypatch.setattr(
+        creator_sessions, "_pending_dispatch_pins_job", AsyncMock(return_value=False)
+    )
     monkeypatch.setattr(
         creator_sessions,
         "_session_variant_target",

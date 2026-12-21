@@ -2536,6 +2536,21 @@ async def _copilot_clip_context(
                 context["chat_scenes"] = scenes
     except Exception:  # noqa: BLE001 - fail closed: no section => no scene ops
         log.warning("kria_copilot_chat_scenes_unavailable", thread_id=str(thread_id), exc_info=True)
+    try:
+        # KRI-1822: offer a generated clip over speech. Nothing is read unless clips are
+        # available to the account, so every other turn reads exactly what it read.
+        from app.services.cutaways import available as cutaways_available  # noqa: PLC0415
+
+        if cutaways_available(thread.creator_id) and job.id == item.current_job_id:
+            from app.kria import cutaway_chat  # noqa: PLC0415
+
+            clips = await cutaway_chat.view(db, thread=thread, item_id=item.id, variant=variant)
+            if clips is not None:
+                context["chat_cutaways"] = clips
+    except Exception:  # noqa: BLE001 - fail closed: no section => no clip ops
+        log.warning(
+            "kria_copilot_chat_cutaways_unavailable", thread_id=str(thread_id), exc_info=True
+        )
     return context
 
 
@@ -3595,7 +3610,11 @@ async def _plan_editor_revision(
                     tr="Önce hangi görseli değiştirmek istersin?",
                 ),
             )
-        if not ops and not getattr(response, "scene_actions", None):
+        if (
+            not ops
+            and not getattr(response, "scene_actions", None)
+            and not getattr(response, "cutaway_actions", None)
+        ):
             return KriaTurnPlan(
                 mode="respond",
                 turn_value="question",
@@ -3629,10 +3648,40 @@ async def _plan_editor_revision(
                 if visual_request
                 else scenes.plan()
             )
+    cutaways = None
+    cutaway_asks = getattr(response, "cutaway_actions", None)
+    if not preview_only and isinstance(cutaway_asks, list) and cutaway_asks:
+        from app.kria import cutaway_chat  # noqa: PLC0415
+
+        cutaways = await cutaway_chat.check(
+            db,
+            thread_id=thread_id,
+            item_id=item_id,
+            asks=cutaway_asks,
+            snapshot=target.snapshot,
+        )
+        if (
+            not ops
+            and title_answer is None
+            and cutaways.sentences
+            and _answers_only_scenes(response)
+            and not (scenes is not None and scenes.sentences)
+        ):
+            planned = cutaways.plan()
+            return (
+                planned.model_copy(update={"visual_request": visual_request})
+                if visual_request
+                else planned
+            )
     carries_scenes = scenes is not None and bool(scenes.sentences)
+    carries_cutaways = cutaways is not None and bool(cutaways.sentences)
 
     def finish(plan: KriaTurnPlan) -> KriaTurnPlan:
-        return scenes.carry(plan) if carries_scenes else plan
+        if carries_scenes:
+            plan = scenes.carry(plan)
+        if carries_cutaways:
+            plan = cutaways.carry(plan)
+        return plan
 
     if title_answer is not None:
         ops = _with_settled_title(ops, title_answer.state, target.snapshot)
@@ -3754,6 +3803,7 @@ async def _plan_editor_revision(
         and is_overlay_display_ask(user_message)
         and not placement_asks
         and not carries_scenes
+        and not carries_cutaways
     ):
         # KRI-297: a display-mode change (full-screen overlays) is not an in-place
         # editor op. Decline the copilot refusal so the planner re-plans it as a

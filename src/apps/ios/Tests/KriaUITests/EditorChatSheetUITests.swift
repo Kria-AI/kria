@@ -55,6 +55,44 @@ final class EditorChatSheetUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [typed], timeout: 5), .completed, "what she types lands in the sheet's composer")
     }
 
+    /// KRI-1846 (FM6): coming back to the main chat after talking to Kria in the editor's chat sheet. The main chat sat
+    /// under the editor while the sheet's turn added rows and changed the footer, with nothing asking it to pin its end
+    /// again; it must come back drawn, not scrolled past its rows.
+    func testComingBackFromTheEditorAfterASendKeepsTheMainChatDrawn() {
+        let app = launchEditorWithHistory(extra: ["KRIA_PERF_COUNTERS": "1"])
+        defer { app.terminate() }
+        let before = counters(app)
+        guard let sheet = openEditorConversation(app) else { return }
+        let prompt = "Make the title bigger please"
+        guard send(prompt, app: app) else { return }
+        let settled = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == nil OR value == %@", ""), object: app.buttons["native-editor-conversation"])
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 60), .completed, "the editor turn finishes")
+        // Close the sheet from its ready card's Open editor, keyboard still up (KRI-986). The card sits above the sent
+        // prompt and the reply: scroll the sheet's conversation back to it.
+        let openEditor = sheet.buttons["Open editor"]
+        XCTAssertTrue(openEditor.waitForExistence(timeout: 10), "the sheet's ready card offers Open editor")
+        for _ in 0..<6 where !openEditor.isHittable {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 160)))
+        }
+        XCTAssertTrue(openEditor.isHittable, "Open editor is reachable in the sheet")
+        openEditor.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), "Open editor closes the editor's chat sheet")
+        let back = app.buttons["native-editor-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "the editor shows its back button")
+        back.tap()
+        XCTAssertTrue(app.buttons["workspace-menu-toggle"].waitForExistence(timeout: 10), "the main chat shows again")
+        for (index, delay) in [0.3, 0.6, 1.5, 3.0].enumerated() {
+            Thread.sleep(forTimeInterval: delay)
+            guard assertMainChatIsDrawn(app, moment: "back from the editor \(index)") else { break }
+        }
+        let after = counters(app)
+        print("KRI-1846 back from the editor: main viewport=\(after["chat.main.viewport"] ?? -1) bottomInset=\(after["chat.main.bottomInset"] ?? -1) scrollToEnd+\((after["chat.scrollToEnd"] ?? 0) - (before["chat.scrollToEnd"] ?? 0)) visibleRows=\(after["chat.visibleRows"] ?? -1)")
+        let blank = (after["chat.blankViewport"] ?? 0) - (before["chat.blankViewport"] ?? 0)
+        XCTAssertEqual(blank, 0, "the transcript reported itself blank \(blank) times (KRI-1846 detector)")
+    }
+
     private func sendWithTheSheetOpen(suggestions: [String: String]) {
         let app = launchEditorWithHistory(extra: suggestions)
         defer { app.terminate() }
@@ -202,6 +240,28 @@ final class EditorChatSheetUITests: XCTestCase {
         XCTAssertGreaterThan(reading.rows, 0, "the conversation has a text row in view at \(moment)")
         XCTAssertEqual(reading.undrawn, [], "every row the sheet lists in view is drawn there at \(moment)")
         return reading.ink > 0.004 && reading.rows > 0 && reading.undrawn.isEmpty
+    }
+
+    /// The main chat's conversation (under the header, above the composer, minus the Latest pill's band) holds drawn text.
+    @discardableResult
+    private func assertMainChatIsDrawn(_ app: XCUIApplication, moment: String) -> Bool {
+        let header = app.buttons["workspace-menu-toggle"]
+        let fields = app.textFields.matching(NSPredicate(format: "label == %@", "Message Kria"))
+        guard header.exists, let field = fields.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
+            XCTFail("the main chat shows its header and composer at \(moment)")
+            return false
+        }
+        let top = header.frame.maxY + 8
+        let region = CGRect(x: 16, y: top, width: app.frame.width - 32, height: field.frame.minY - 8 - 76 - top)
+        let screenshot = app.screenshot()
+        let ink = Self.inkFraction(in: screenshot.image, region: region)
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = "KRI-1846 main chat - \(moment) (ink \(ink))"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertGreaterThan(region.height, 40, "the main chat leaves room for the conversation at \(moment) (\(region))")
+        XCTAssertGreaterThan(ink, 0.004, "the main chat's conversation is drawn at \(moment) (ink \(ink))")
+        return region.height > 40 && ink > 0.004
     }
 
     private struct SheetReading {

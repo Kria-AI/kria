@@ -1,6 +1,10 @@
 {
   "schema": 1,
   "settings": {
+    "BEAT_WATCHDOG_ENABLED": {
+      "source": "default",
+      "value": true
+    },
     "GENERATIVE_CLUSTER_INTRO_ENABLED": {
       "source": "default",
       "value": true
@@ -30,12 +34,12 @@
       "value": true
     },
     "RENDER_AUTOSTOP_ENABLED": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "ai_cost_control_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "ai_manual_qa_reservation_approved": {
       "source": "default",
@@ -50,24 +54,24 @@
       "value": true
     },
     "background_focus_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "background_focus_min_client_protocol": {
       "source": "default",
       "value": 42
     },
     "background_follows_talk_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "background_keeps_asked_pace_enabled": {
       "source": "default",
       "value": true
     },
     "beat_phrase_timing_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "billing_reconciliation_enabled": {
       "source": "default",
@@ -78,8 +82,8 @@
       "value": true
     },
     "brief_long_request_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "camera_emphasis_ai_enabled": {
       "source": "default",
@@ -110,16 +114,16 @@
       "value": "gpt-4o"
     },
     "caption_legibility_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "caption_media_spelling_hints_enabled": {
       "source": "default",
       "value": true
     },
     "caption_name_vocabulary_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "caption_punctuation_enabled": {
       "source": "default",
@@ -162,16 +166,16 @@
       "value": true
     },
     "clip_dim_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "clip_dim_min_client_protocol": {
       "source": "default",
       "value": 58
     },
     "clip_exposure_fact_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "clip_facts_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
@@ -198,16 +202,16 @@
       "value": true
     },
     "clip_text_tiktok_look_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "cloud_render_execution_enabled": {
       "source": "decisions-md:2026-11-02",
       "value": false
     },
     "color_moments_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "color_moments_min_client_protocol": {
       "source": "default",
@@ -242,8 +246,8 @@
       "value": []
     },
     "creator_cta_ending_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "creator_edit_learning_enabled": {
       "source": "default",
@@ -258,8 +262,8 @@
       "value": []
     },
     "creator_editorial_taste_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "creator_editorial_taste_feedback_signals_enabled": {
       "source": "default",
@@ -294,16 +298,16 @@
       "value": true
     },
     "creator_repair_reviewer_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "credit_quality_review_billing_verified": {
       "source": "default",
       "value": false
     },
     "credit_quality_review_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "custom_effects_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
@@ -318,8 +322,8 @@
       "value": true
     },
     "dual_captions_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "dual_captions_min_client_protocol": {
       "source": "default",
@@ -382,24 +386,24 @@
       "value": true
     },
     "editor_disk_first_open_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "editor_disk_first_open_user_ids": {
       "source": "default",
       "value": []
     },
     "editor_keep_preview_on_save_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "editor_keep_preview_on_save_user_ids": {
       "source": "default",
       "value": []
     },
     "editor_source_identity_cache_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "editor_source_identity_cache_user_ids": {
       "source": "default",
@@ -466,24 +470,32 @@
       "value": []
     },
     "generated_images_enabled": {
+      "source": "fly-digest:2026-12-19",
+      "value": true
+    },
+    "generated_instrumentals_enabled": {
       "source": "default",
       "value": false
+    },
+    "generated_instrumentals_user_ids": {
+      "source": "default",
+      "value": []
     },
     "generated_media_live_approved": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "generated_narration_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "generated_scene_pictures_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "generated_scenes_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "generated_scenes_user_ids": {
       "source": "default",
@@ -534,12 +546,12 @@
       "value": true
     },
     "informative_text_designs_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "intro_cards_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "intro_cards_min_client_protocol": {
       "source": "default",
@@ -554,12 +566,12 @@
       "value": 57
     },
     "intro_scene_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "intro_scene_model_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "intro_scene_sound_enabled": {
       "source": "default",
@@ -618,8 +630,8 @@
       "value": true
     },
     "kria_clip_order_ledger_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_clip_selection_questions_enabled": {
       "source": "default",
@@ -630,8 +642,8 @@
       "value": true
     },
     "kria_compose_unmet_with_ops_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_copilot_first_enabled": {
       "source": "default",
@@ -646,8 +658,8 @@
       "value": []
     },
     "kria_delta_carries_state_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_delta_carries_state_user_ids": {
       "source": "default",
@@ -666,12 +678,12 @@
       "value": true
     },
     "kria_first_render_title_ask_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_german_replies_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_guided_timeline_ops": {
       "source": "legacy-fly-digest-2026-10-08",
@@ -682,28 +694,28 @@
       "value": true
     },
     "kria_held_send_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_held_send_user_ids": {
       "source": "default",
       "value": []
     },
     "kria_honest_reply_lines_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_intent_review_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_intent_review_paid_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_intent_review_repair_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_intent_review_user_ids": {
       "source": "default",
@@ -742,12 +754,12 @@
       "value": true
     },
     "kria_prompt_moment_inspection_allow_provider": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_prompt_moment_inspection_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_question_batch_min_client_protocol": {
       "source": "default",
@@ -798,8 +810,8 @@
       "value": []
     },
     "kria_steer_now_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_steer_now_user_ids": {
       "source": "default",
@@ -814,52 +826,52 @@
       "value": "gpt-6.1-sol"
     },
     "kria_suggestion_chips_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_suggestion_chips_user_ids": {
       "source": "default",
       "value": []
     },
     "kria_suggestion_duplicates_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_suggestion_editor_triggers_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_suggestion_filler_words_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_suggestion_generated_overlay_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_suggestion_hook_copy_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_suggestion_mute_clip_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_suggestion_pinned_taps_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_suggestion_signals_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_turn_checkpoint_enabled": {
       "source": "default",
       "value": true
     },
     "kria_unstated_order_default_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "kria_voiceover_script_enabled": {
       "source": "default",
@@ -882,12 +894,12 @@
       "value": true
     },
     "list_label_plate_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "live_plan_review_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "look_chip_burned_font_enabled": {
       "source": "default",
@@ -986,12 +998,12 @@
       "value": false
     },
     "media_collection_proposals_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "media_library_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "media_overlay_alpha_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
@@ -1002,12 +1014,12 @@
       "value": true
     },
     "media_replace_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "media_tilt_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "media_tilt_min_client_protocol": {
       "source": "default",
@@ -1106,8 +1118,8 @@
       "value": true
     },
     "native_notifications_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "nova_steps_feed_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
@@ -1146,28 +1158,28 @@
       "value": false
     },
     "phone_actual_export_verification_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_caption_row_budget_enabled": {
       "source": "default",
       "value": true
     },
     "phone_caption_shape_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_clip_sound_windows_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_editor_media_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
       "value": true
     },
     "phone_engine_noise_reduction_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_font_qualification_strict": {
       "source": "default",
@@ -1178,12 +1190,12 @@
       "value": true
     },
     "phone_guided_sfx_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_guided_text_face_placement_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_narrated_caption_edits_enabled": {
       "source": "default",
@@ -1288,8 +1300,8 @@
       "value": true
     },
     "phone_subtitled_editor_media_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_subtitled_fullscreen_overlays_enabled": {
       "source": "default",
@@ -1320,48 +1332,48 @@
       "value": true
     },
     "phone_talking_closing_card_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_talking_corner_text_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_talking_cutaway_sound_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_talking_head_rendering_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
       "value": true
     },
     "phone_talking_insert_clips_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_talking_insert_meaning_enabled": {
       "source": "default",
       "value": true
     },
     "phone_talking_mention_cutaways_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_talking_multi_speaker_beats_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_talking_range_edits_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_text_styling_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_timed_cards_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_voiceover_editor_lanes_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
@@ -1380,16 +1392,16 @@
       "value": true
     },
     "phone_voiceover_source_audio_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_voiceover_source_audio_min_client_protocol": {
       "source": "default",
       "value": 17
     },
     "phone_voiceover_spoken_text_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "phone_voiceover_timeline_edits_enabled": {
       "source": "default",
@@ -1400,16 +1412,16 @@
       "value": []
     },
     "photo_overlays_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "plan_item_advisor_enabled": {
       "source": "default",
       "value": true
     },
     "planner_boundary_honest_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "planner_unknown_look_decline_enabled": {
       "source": "default",
@@ -1424,8 +1436,8 @@
       "value": true
     },
     "poster_ondemand_repair_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "protected_region_mark_min_client_protocol": {
       "source": "default",
@@ -1448,12 +1460,12 @@
       "value": 76
     },
     "request_following_all_users": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "request_following_collection_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "request_following_user_ids": {
       "source": "default",
@@ -1488,8 +1500,8 @@
       "value": 999
     },
     "scene_photos_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "scene_segments_min_client_protocol": {
       "source": "default",
@@ -1524,12 +1536,12 @@
       "value": 11
     },
     "slide_post_ai_recovery_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "slide_post_chat_edit_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "slide_post_drawing_enabled": {
       "source": "default",
@@ -1540,24 +1552,24 @@
       "value": 7
     },
     "slide_post_extended_device_export_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "slide_post_framing_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "slide_post_generation_recovery_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "slide_post_rich_text_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "slide_post_sizes_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "slide_post_sizes_min_client_protocol": {
       "source": "default",
@@ -1656,16 +1668,16 @@
       "value": 34
     },
     "speaker_background_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "speaker_background_min_client_protocol": {
       "source": "default",
       "value": 27
     },
     "speaker_background_pause_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "speaker_background_windows_min_client_protocol": {
       "source": "default",
@@ -1676,16 +1688,16 @@
       "value": true
     },
     "speaker_full_opening_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "speaker_full_opening_min_client_protocol": {
       "source": "default",
       "value": 41
     },
     "speaker_sections_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "speaker_sections_min_client_protocol": {
       "source": "default",
@@ -1708,8 +1720,8 @@
       "value": true
     },
     "speech_cleanup_long_pauses_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "speech_cleanup_mixed_gap_rollout_percent": {
       "source": "default",
@@ -1736,8 +1748,8 @@
       "value": true
     },
     "speech_cleanup_slate_cut_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "speech_cleanup_stretched_pairs_enabled": {
       "source": "default",
@@ -1756,16 +1768,16 @@
       "value": true
     },
     "speech_occurrence_question_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "spoken_cue_resolver_enabled": {
       "source": "default",
       "value": true
     },
     "spoken_list_labels_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "spoken_order_enabled": {
       "source": "default",
@@ -1824,12 +1836,12 @@
       "value": true
     },
     "talking_card_layout_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "talking_card_strip_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "talking_fit_caption_geometry_enabled": {
       "source": "default",
@@ -1844,16 +1856,16 @@
       "value": false
     },
     "talking_multi_clip_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "talking_multi_take_cleanup_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "talking_music_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "text_animation_ask_enabled": {
       "source": "default",
@@ -1868,8 +1880,8 @@
       "value": true
     },
     "text_behind_subject_phone_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "text_behind_subject_phone_min_client_protocol": {
       "source": "default",
@@ -1884,8 +1896,8 @@
       "value": 9
     },
     "text_composer_asked_only_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "text_motion_v2_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
@@ -1904,12 +1916,12 @@
       "value": true
     },
     "thought_summaries_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "tight_pause_cut_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "tight_pause_relative_floor_enabled": {
       "source": "default",
@@ -1952,8 +1964,8 @@
       "value": true
     },
     "title_look_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "title_off_fact_enabled": {
       "source": "default",
@@ -1988,8 +2000,8 @@
       "value": true
     },
     "visual_talking_takes_enabled": {
-      "source": "default",
-      "value": false
+      "source": "fly-digest:2026-12-19",
+      "value": true
     },
     "voice_dictation_enabled": {
       "source": "default",
@@ -2019,6 +2031,7 @@
   "sources": {
     "decisions-md:2026-11-02": "agents/DECISIONS.md [2026-11-02] records the applied sequence IOS_DEVICE_ONLY_MODE=true then CLOUD_RENDER_EXECUTION_ENABLED=false. Production jobs carry assembly_plan.native_device_only=true, which agrees. A repo statement, no secret read.",
     "default": "Code default. Production may override it through a Fly secret that was not read; treat the value as unconfirmed.",
+    "fly-digest:2026-12-19": "fly secrets list -a nova-video --json on 2026-12-19: names, statuses and digests only, no value read. Each deployed boolean secret's digest was compared with PHONE_RENDERING_ENABLED's (true per live:phone-render-config) and CLOUD_RENDER_EXECUTION_ENABLED's (false per decisions-md:2026-11-02); an equal digest is an equal value and an unset secret is the code default. Written where the earlier entry was a code default or an older digest comparison and disagreed (refresh --fly-digests).",
     "fly-digest:readiness-2026-12-19": "fly secrets list -a nova-video (2026-12-19): KRIA_APPROVAL_READINESS_ENABLED (set 2026-10-30, status Deployed) has the same digest as PHONE_RENDERING_ENABLED, which live:phone-render-config reads as true, and a different digest from CLOUD_RENDER_EXECUTION_ENABLED (false). Digests were compared, no value was read. No KRIA_APPROVAL_READINESS_USER_IDS secret is set, so that allowlist stays at the code default.",
     "job-data:creator_brief_binding-2026-11-14": "Every sampled production creation job from 2026-11-04 to 2026-11-13 (6 of 6, two accounts) carries assembly_plan.creator_brief_binding, which only the writer cohort produces. Whether production uses the global flag or an allowlist is not known; the replay user is synthetic, so the global flag is the approximation. Read with admin GET /admin/jobs/<id>/debug.",
     "job-data:main-creator-sol-2026-11-14": "Production's nova.creator.main agent runs for plan item 266ce01c (GET /admin/plan-items/<id>/proposal-trace, 2026-11-14 06:59-07:04 UTC) all record model gpt-6.1-sol; items sampled up to 2026-11-13 ran gemini-3.1-pro-preview. Agent runs do not record the effort: medium is inferred from the KRI-1390 rollout command (docs/reviews/kri-1384/sol-main-creator.md sets MAIN_CREATOR_MODEL and MAIN_CREATOR_THINKING_LEVEL=medium together) and matches those runs' profile (195-590 output tokens, 11.6-22.8 s; Sol medium measured p50 13.3 s, p95 22.0 s, high about twice as slow).",
