@@ -395,6 +395,27 @@ def _full_creator_request_sync(db, *, thread_id: uuid.UUID, through_sequence: in
     return None if request_over_budget(request, tap_message="", brief=None) else request
 
 
+def _ask_messages_sync(db, requirements: Iterable[Any]) -> dict[str, str]:  # noqa: ANN001
+    """KRI-1845: the creator's message behind each ask, by its turn id, so the reply can say the
+    done asks of one message as one row in her own words (`brief_checks._one_row_per_message`).
+    Reads only those turns' source messages."""
+    turn_ids: set[uuid.UUID] = set()
+    for req in requirements:
+        try:
+            turn_ids.add(uuid.UUID(str(req.source_turn_id)))
+        except (TypeError, ValueError):
+            continue
+    if db is None or not turn_ids:
+        # A review built with no session (a unit caller) has no messages to read.
+        return {}
+    rows = db.execute(
+        select(CreatorAgentTurn.id, CreationThreadEvent.content)
+        .join(CreationThreadEvent, CreationThreadEvent.id == CreatorAgentTurn.source_event_id)
+        .where(CreatorAgentTurn.id.in_(turn_ids))
+    ).all()
+    return {str(turn_id): content for turn_id, content in rows if isinstance(content, str)}
+
+
 def _with_recorded_refusals_sync(  # noqa: ANN001
     db, *, thread_id: uuid.UUID, receipts: list, requirements: list
 ) -> list:
@@ -3737,6 +3758,7 @@ def _complete_draft_turn(
                         receipt_parts = reply_parts_from_receipts(
                             CreativeBrief(version=brief.version, requirements=answered),
                             receipts,
+                            messages=_ask_messages_sync(db, answered),
                             summary=arguments.summary,
                             notices=draft_notices,
                             # KRI-1508: the Talking captions plan reads as the promise
@@ -9447,7 +9469,13 @@ def _unified_montage_review(
         requirements=[live[receipt.requirement_id] for receipt in receipts],
     )
     return (
-        reply_from_receipts(checked, receipts, summary=default_text, outcomes=outcomes),
+        reply_from_receipts(
+            checked,
+            receipts,
+            summary=default_text,
+            outcomes=outcomes,
+            messages=_ask_messages_sync(db, checked.requirements),
+        ),
         [receipt.model_dump(mode="json") for receipt in receipts],
     )
 
@@ -10099,7 +10127,9 @@ def _approved_generation_requirements_reply(
     ]
     # KRI-1347: a "Done" the render receipt contradicts is never shown (switch-gated no-op).
     receipts = reconcile_review(brief.live(), receipts, variant)
-    parts = reply_parts_from_receipts(brief, receipts, summary=default_text)
+    parts = reply_parts_from_receipts(
+        brief, receipts, summary=default_text, messages=_ask_messages_sync(db, brief.live())
+    )
     return ReviewReply(
         _with_left_out(parts.text, left_out),
         [receipt.model_dump(mode="json") for receipt in receipts],

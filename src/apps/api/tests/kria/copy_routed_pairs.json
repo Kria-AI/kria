@@ -4612,6 +4612,11 @@
    "Bu videoyu bitmeden sen durdurdun. Düzenlemen ve çekimlerin kayıtlı. Neyi değiştireceğimi söyle."
   ],
   [
+   "app/kria/runtime.py",
+   "I closed that plan. Working on your newer message instead.",
+   "O planı kapattım. Bunun yerine yeni mesajın üzerinde çalışıyorum."
+  ],
+  [
    "app/kria/cutaway_chat.py",
    "I can make a clip for those words. Tap Make clip when you want it.",
    "Bu sözler için bir klip yapabilirim. İstediğinde Klip yap'a dokun."
