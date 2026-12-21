@@ -279,17 +279,19 @@ final class CutawayUITests: XCTestCase {
         XCTAssertEqual(hint?.label, "End of the clip")
     }
 
-    /// KRI-1889: the note for a card the preview could not draw, at the largest text in German: Retry goes under the
-    /// sentence instead of squeezing it into a narrow column beside it.
-    func testTheCouldNotLoadNoteAtTheLargestTextInGermanPutsRetryUnderItsSentence() {
-        let app = launchEditor(language: "de", textSize: "accessibility5", skippedMedia: true)
-        let note = element(app, "native-editor-preview-skipped-media")
-        XCTAssertTrue(note.waitForExistence(timeout: 15))
-        let retry = app.buttons["native-editor-retry-skipped-media"]
+    /// KRI-1889: the note for a card the preview could not draw, in German, whose sentence never fits one line on the
+    /// preview: Retry goes under the sentence, at its leading edge, instead of squeezing it into a narrow column beside it.
+    func testTheCouldNotLoadNoteInGermanPutsRetryUnderItsSentence() {
+        let app = launchEditor(language: "de", skippedMedia: true)
+        // The preview's identifier masks those of what it draws, so the note is found by its words.
+        let sentence = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "1 Foto oder Video konnte")).firstMatch
+        let retry = app.buttons[localized("Retry", "de")].firstMatch
+        XCTAssertTrue(sentence.waitForExistence(timeout: 15))
         XCTAssertTrue(retry.waitForExistence(timeout: 5))
-        shot(app, "skipped-media-de-largest")
-        XCTAssertLessThan(retry.frame.minX - note.frame.minX, 30, "Retry starts at the sentence's leading edge, under it")
-        XCTAssertLessThanOrEqual(retry.frame.maxX, note.frame.maxX + 1, "Retry stays on the note")
+        shot(app, "skipped-media-de")
+        XCTAssertGreaterThanOrEqual(retry.frame.minY, sentence.frame.maxY - 1, "Retry is under the sentence")
+        XCTAssertLessThan(abs(retry.frame.minX - sentence.frame.minX), 2, "Retry starts at the sentence's leading edge")
+        XCTAssertGreaterThan(sentence.frame.width, retry.frame.width, "the sentence keeps the note's width")
     }
 
     func testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed() {
