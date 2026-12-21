@@ -4865,6 +4865,36 @@
    "app/agents/editor_ops_v2/caption_lines.py",
    "The captions would cover your face if they moved that way",
    "Altyazılar o yöne giderse yüzünü kapatır"
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Clips are not open for your account yet.",
+   "Klipler hesabın için henüz açık değil."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria cannot make this kind of clip right now.",
+   "Kria şu anda bu tür bir klip hazırlayamıyor."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "You made all the clips you can today. Try again tomorrow.",
+   "Bugün yapabileceğin tüm klipleri yaptın. Yarın yeniden dene."
+  ],
+  [
+   "app/routes/instrumentals.py",
+   "Instrumentals are not open for your account yet.",
+   "Enstrümantal müzik hesabın için henüz açık değil."
+  ],
+  [
+   "app/routes/instrumentals.py",
+   "Kria cannot make an instrumental right now.",
+   "Kria şu anda enstrümantal müzik hazırlayamıyor."
+  ],
+  [
+   "app/routes/instrumentals.py",
+   "You made all the music you can today. Try again tomorrow.",
+   "Bugün yapabileceğin tüm müzikleri yaptın. Yarın yeniden dene."
   ]
  ],
  "retired": [
