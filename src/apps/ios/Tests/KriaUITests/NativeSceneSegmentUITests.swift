@@ -67,6 +67,33 @@ final class NativeSceneSegmentUITests: XCTestCase {
         return zip(a, b).map { abs($0 - $1) }.reduce(0, +) / Double(a.count)
     }
 
+    /// The preview once it stops changing: two reads half a second apart agree.
+    private func settledPreviewColor(_ app: XCUIApplication, timeout: TimeInterval = 5) -> [Double] {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last = previewColor(app)
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.5)
+            let next = previewColor(app)
+            if !next.isEmpty, distance(next, last) < 3 { return next }
+            last = next
+        }
+        return last
+    }
+
+    /// Waits up to 15 s for the preview to draw a frame unlike each of `others` (mean colour difference over 15).
+    private func waitForPreview(_ app: XCUIApplication, unlike others: [[Double]], _ message: String,
+                                file: StaticString = #filePath, line: UInt = #line) -> [Double] {
+        let deadline = Date().addingTimeInterval(15)
+        var color = settledPreviewColor(app)
+        var closest = others.map { distance(color, $0) }.min() ?? 0
+        while closest <= 15, Date() < deadline {
+            color = settledPreviewColor(app)
+            closest = others.map { distance(color, $0) }.min() ?? 0
+        }
+        XCTAssertGreaterThan(closest, 15, "\(message) (closest mean colour difference \(closest))", file: file, line: line)
+        return color
+    }
+
     private func waitForLength(_ duration: XCUIElement, _ expected: Double, _ message: String) {
         let settled = NSPredicate { _, _ in abs(self.seconds(duration) - expected) < 0.15 }
         _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: duration)], timeout: 20)
@@ -83,21 +110,27 @@ final class NativeSceneSegmentUITests: XCTestCase {
         XCTAssertFalse(element(app, "native-editor-preview-fallback").exists, "the live preview, not the finished MP4")
         let full = seconds(duration)
         attach(app, "Both scenes staged: the preview opens on the opening scene")
-        let openingColor = previewColor(app)
 
         // Opening scene 0-1.5 s, her first sentence 1.5-3 s, the between-sentence scene 3-4.5 s, the rest of the take after.
+        // Each frame is read once the preview has drawn it. Read at once, the preview could still show its frame from
+        // before the scenes were built, and every read was the same picture (KRI-1849). The take is read again last, so
+        // all three are compared as drawn.
         let pixelsPerSecond = opening.frame.width / CGFloat(Self.sceneS)
         scrub(by: 2.25, pixelsPerSecond: pixelsPerSecond, in: app)
         XCTAssertTrue((1.5...3.0).contains(currentTime(app)), "the playhead is on her first sentence: \(currentTime(app))")
+        let firstTakeRead = settledPreviewColor(app)
         attach(app, "Her first sentence, between the two scenes")
-        let takeColor = previewColor(app)
         scrub(by: 1.5, pixelsPerSecond: pixelsPerSecond, in: app)
         XCTAssertTrue((3.0...4.5).contains(currentTime(app)), "the playhead is inside the between-sentence scene: \(currentTime(app))")
+        let betweenColor = waitForPreview(app, unlike: [firstTakeRead], "the between-sentence scene covers the paused take")
         attach(app, "Between-sentence scene: the take is paused under it")
-        let betweenColor = previewColor(app)
-        XCTAssertGreaterThan(distance(openingColor, takeColor), 15, "the opening scene is not her take")
-        XCTAssertGreaterThan(distance(betweenColor, takeColor), 15, "the between-sentence scene covers the paused take")
-        XCTAssertGreaterThan(distance(betweenColor, openingColor), 15, "each scene plays its own clip")
+        scrub(by: -3, pixelsPerSecond: pixelsPerSecond, in: app)
+        XCTAssertTrue((0...1.5).contains(currentTime(app)), "the playhead is inside the opening scene: \(currentTime(app))")
+        let openingColor = waitForPreview(app, unlike: [betweenColor], "each scene plays its own clip")
+        attach(app, "Opening scene")
+        scrub(by: 1.5, pixelsPerSecond: pixelsPerSecond, in: app)
+        XCTAssertTrue((1.5...3.0).contains(currentTime(app)), "the playhead is back on her first sentence: \(currentTime(app))")
+        _ = waitForPreview(app, unlike: [openingColor, betweenColor], "her take plays between the scenes, unlike either one")
         scrub(by: -10, pixelsPerSecond: pixelsPerSecond, in: app)
 
         opening.tap()
@@ -133,6 +166,6 @@ final class NativeSceneSegmentUITests: XCTestCase {
         scrub(by: -10, pixelsPerSecond: pixelsPerSecond, in: app)
         XCTAssertEqual(currentTime(app), 0, accuracy: 0.1)
         attach(app, "After two Undos: the take as it was, from its first second")
-        XCTAssertGreaterThan(distance(previewColor(app), openingColor), 15, "second 0 is her take again, not the scene")
+        _ = waitForPreview(app, unlike: [openingColor], "second 0 is her take again, not the scene")
     }
 }
