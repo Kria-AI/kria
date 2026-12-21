@@ -153,7 +153,9 @@ app entry point. It sees what the static guard cannot: an implicit
 `UPDATE users` at commit, locks taken in other modules, async routes.
 `KNOWN_LATE_CREATOR` is its debt list, each entry with a reason.
 `LOCK_ORDER_RECORDER=report` prints findings instead of failing. A survey of
-~3,000 Postgres tests found two entries, both outside production request paths.
+~3,000 Postgres tests and the full CI suite found two entries, both outside
+production request paths. A test's own setup rows never open the window: only
+a post lock taken by app code does.
 
 ## Remaining known inversions
 
