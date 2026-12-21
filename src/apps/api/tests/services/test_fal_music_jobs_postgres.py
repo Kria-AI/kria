@@ -1,6 +1,7 @@
 """Paid fal music jobs and the instrumental edit contract on real Postgres (KRI-1825).
 
-fal is the fake server. Storage is a folder in memory. No paid call is made.
+fal is the fake server. Storage is a folder in memory. No paid call is made. The `test_fm*` rows are
+docs/pipelines/generated-media-fal.md, "Per-effect access and reasons" (KRI-1834).
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
@@ -335,3 +337,75 @@ def test_composition_change_needs_a_new_approval(world) -> None:
         )
     assert refused.value.code == "quote_changed"
     assert world["fake"].seen("submit") == 1
+
+
+def _route_calls(world):
+    from app.routes import instrumentals as routes
+
+    item_id, user = world["item"].id, world["user"]
+    quote = routes.QuoteBody(picture_duration_s=36.0)
+    approve = routes.ApproveBody(picture_duration_s=36.0, digest="0" * 64)
+    yield routes.read_instrumental(item_id, user, True, 99)
+    yield routes.quote_instrumental(item_id, quote, user, True, 99)
+    yield routes.make_instrumental(item_id, approve, user, True, 99)
+    yield routes.edit_instrumental(item_id, routes.EditBody(volume=0.9), user, True, 99)
+    yield routes.undo_instrumental(item_id, user, True, 99)
+
+
+@pytest.mark.parametrize(
+    "switch, value, reason",
+    [
+        ("generated_instrumentals_enabled", False, "feature_off"),
+        ("generated_instrumentals_user_ids", [], "not_invited"),
+        ("generated_effects_enabled_ids", ["09", "10"], "effect_off"),
+    ],
+)
+async def test_fm8_a_switched_off_instrumental_still_plays_as_saved(
+    world, monkeypatch, switch, value, reason
+):
+    _approve(world)
+    _drain(world)
+    instrumentals.edit_mix(world["db"], world["user"].id, world["item"].id, changes={"volume": 0.5})
+    monkeypatch.setattr(settings, switch, value)
+    for call in _route_calls(world):
+        with pytest.raises(HTTPException) as refused:
+            await call
+        detail = refused.value.detail
+        assert (refused.value.status_code, detail["code"], detail["reason"]) == (
+            404,
+            "unavailable",
+            reason,
+        )
+        assert detail["message"]
+    voice, crowd = world["tmp"] / "voice.wav", world["tmp"] / "crowd.wav"
+    _tone(voice, duration_s=36, sample_rate=16000, freq=190, amp=0.25)
+    _tone(crowd, duration_s=36, sample_rate=44100, freq=60, amp=0.2)
+    result = instrumentals.mix_current(
+        world["db"],
+        world["user"].id,
+        world["item"].id,
+        voice_path=voice,
+        crowd_path=crowd,
+        output_path=world["tmp"] / "off-mix.wav",
+    )
+    assert result["original_preserved"] is False  # the kept instrumental is in the mix
+    assert result["recipe"]["volume"] == 0.5  # as she saved it
+    assert world["fake"].seen("submit") == 1
+
+
+async def test_fm8_the_instrumental_routes_open_with_its_effect_listed(world, monkeypatch):
+    monkeypatch.setattr(settings, "generated_effects_enabled_ids", ["11"])
+    payload = _approve(world)
+    assert payload["state"] in {"queued", "submitting", "ready"}
+    assert world["fake"].seen("submit") == 1
+
+
+async def test_fm4_a_refused_instrumental_says_why(world, monkeypatch):
+    monkeypatch.setattr(settings, "ai_fal_daily_takes_per_user", 0)
+    payload = _approve(world)
+    assert (payload["state"], payload["failure_code"], payload["failure_reason"]) == (
+        "failed",
+        "budget_unavailable",
+        "daily_limit",
+    )
+    assert world["fake"].seen("submit") == 0

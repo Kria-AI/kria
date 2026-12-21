@@ -756,6 +756,10 @@ class Settings(BaseSettings):
     ai_fal_video_budget_usd: float = Field(default=100, ge=0, le=1000)
     ai_fal_max_request_usd: float = Field(default=1.0, ge=0, le=10)
     ai_fal_music_budget_usd: float = Field(default=100, ge=0, le=1000)
+    # KRI-1834: paid fal takes (video and music together) one account may start per UTC day,
+    # counted in the ledger before fal is called. None (the default) = no per-account count, as
+    # before; 0 refuses every take. Apply: fly secret + restart api and worker.
+    ai_fal_daily_takes_per_user: int | None = Field(default=None, ge=0, le=500)
     creator_comparison_capture_enabled: bool = False
     creator_comparison_capture_dir: str = ""
     creator_comparison_holdout_capture_dir: str = ""
@@ -820,6 +824,12 @@ class Settings(BaseSettings):
     # instrumental routes are 404. Apply: fly secret + restart api and worker.
     generated_instrumentals_enabled: bool = False
     generated_instrumentals_user_ids: list[str] = []
+    # KRI-1834: one switch per effect of the registry (`services/effect_routing.py`, "01" to "11").
+    # A JSON list of the ids that may be suggested or made. [] (the default) or ["*"] allows every
+    # effect its family flag above allows; a list naming no real id switches every effect off. The
+    # clip routes need "09" or "10", the instrumental routes "11". Apply: fly secret + restart api
+    # and worker.
+    generated_effects_enabled_ids: list[str] = []
     # KRI-1714: generated pictures inside scenes, the paid part. Also needs every image gate above
     # (`generated_media_enabled("image")`) and the scene gate, and a creator who agreed to
     # pictures on the scene card. Each picture spends the `image` capability under the ledger
@@ -1014,6 +1024,10 @@ class Settings(BaseSettings):
             return False
         allowed = {value.strip() for value in self.generated_instrumentals_user_ids}
         return "*" in allowed or str(user_id) in allowed
+
+    def generated_effect_enabled(self, effect_id: str) -> bool:
+        listed = {value.strip() for value in self.generated_effects_enabled_ids}
+        return not listed or "*" in listed or effect_id in listed
 
     # Daily comparison of delayed Standard Usage Cost export with Nova's
     # settled reservation ledger. Targets and project attribution stay JSON so

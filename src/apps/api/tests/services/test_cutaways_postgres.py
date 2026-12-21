@@ -484,6 +484,105 @@ def test_c22_a_saved_clip_plays_with_cutaways_off(world, monkeypatch):
     assert list(WINDOW) in chain.save_plays(world.edit)["windows"]
 
 
+# Per-effect access and reasons (KRI-1834): docs/pipelines/generated-media-fal.md, rows FM1-FM5.
+
+
+def _capability(world) -> tuple[bool, str | None]:
+    told = world.http("GET", "/creation-threads/capabilities").json()
+    return told["cutaways"], told.get("cutaways_unavailable")
+
+
+def test_fm1_an_invited_account_is_told_nothing_is_missing(world):
+    assert _capability(world) == (True, None)
+
+
+@pytest.mark.parametrize(
+    "switch, value, reason",
+    [
+        ("generated_cutaways_enabled", False, "feature_off"),
+        ("generated_cutaways_user_ids", [], "not_invited"),
+        ("generated_scenes_enabled", False, "needs_scenes"),
+        ("generated_effects_enabled_ids", ["01", "11"], "effect_off"),
+    ],
+)
+def test_fm4_fm5_each_gate_gives_its_own_reason(world, monkeypatch, switch, value, reason):
+    card = world.make()
+    monkeypatch.setattr(settings, switch, value)
+    for path, body, method in (
+        ("", None, "GET"),
+        ("/quote", {"quote": QUOTE}, "POST"),
+        (f"/{card['cutaway_id']}/poll", None, "POST"),
+    ):
+        answer = world.call(path, body, method)
+        assert answer.status_code == 404, path  # the status and code an older app reads
+        detail = answer.json()["detail"]
+        assert (detail["code"], detail["reason"]) == ("unavailable", reason), path
+        with reply_language_for("tr"):
+            turkish = _message("unavailable", reason)
+        assert detail["message"] == _message("unavailable", reason) != turkish
+    assert _capability(world) == (False, reason)
+    assert len(world.fake.submits) == 1
+
+
+def test_fm3_a_switched_off_clip_effect_is_never_quoted_or_bought(world, monkeypatch):
+    offer = world.quote()
+    monkeypatch.setattr(settings, "generated_effects_enabled_ids", ["01"])
+    monkeypatch.setattr(cutaways, "quote_video_job", _never)
+    monkeypatch.setattr(cutaways, "submit_video_job", _never)
+    assert world.refused("/quote", {"quote": QUOTE}) == "unavailable"
+    assert world.refused("", {"quote": offer["quote"], "digest": offer["digest"]}) == "unavailable"
+    assert world.fake.submits == []
+
+
+def _never(*_args, **_kwargs):
+    raise AssertionError("a switched-off effect reached the paid path")
+
+
+@pytest.mark.parametrize("listed", [["09"], ["10"], ["*"]])
+def test_fm3_either_text_to_video_effect_opens_the_clip_routes(world, monkeypatch, listed):
+    monkeypatch.setattr(settings, "generated_effects_enabled_ids", listed)
+    assert world.make()["takes"][0]["state"] == "ready"
+    assert _capability(world) == (True, None)
+
+
+@pytest.mark.parametrize("older", ["protocol", "feature"])
+def test_fm4_an_old_app_is_told_to_update_only_when_that_opens_clips(world, monkeypatch, older):
+    if older == "protocol":
+        world.protocol = GENERATED_CUTAWAYS_PROTOCOL - 1
+    else:
+        world.features = "sceneSets,storyContext"
+    assert _capability(world) == (False, "update_app")
+    monkeypatch.setattr(settings, "generated_cutaways_user_ids", [])
+    assert _capability(world) == (False, "not_invited")
+
+
+@pytest.mark.parametrize(
+    "switch, value, reason",
+    [
+        ("ai_fal_daily_takes_per_user", 0, "daily_limit"),
+        ("ai_fal_video_budget_usd", 0.01, "budget_out"),
+    ],
+)
+def test_fm4_a_take_the_ledger_refused_says_why(world, monkeypatch, switch, value, reason):
+    offer = world.quote()
+    monkeypatch.setattr(settings, switch, value)
+    (take,) = world.tap(offer)["takes"]
+    assert (take["state"], take["code"], take["reason"]) == ("failed", "budget_unavailable", reason)
+    assert take["message"] == _message("budget_unavailable", reason)
+    assert world.fake.submits == []
+
+
+def test_fm4_a_quote_over_the_request_ceiling_says_budget(world, monkeypatch):
+    monkeypatch.setattr(settings, "ai_fal_max_request_usd", 0.01)
+    answer = world.call("/quote", {"quote": QUOTE})
+    detail = answer.json()["detail"]
+    assert (answer.status_code, detail["code"], detail["reason"]) == (
+        409,
+        "budget_unavailable",
+        "budget_out",
+    )
+
+
 async def test_c23_a_scene_route_does_not_change_a_clip(world):
     from fastapi import HTTPException
 

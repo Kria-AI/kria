@@ -1970,6 +1970,12 @@
             "title": "Cutaways",
             "type": "boolean"
           },
+          "cutaways_unavailable": {
+            "default": null,
+            "nullable": true,
+            "title": "Cutaways Unavailable",
+            "type": "string"
+          },
           "delta_carries_state": {
             "default": false,
             "title": "Delta Carries State",

@@ -21,11 +21,16 @@ from sqlalchemy.orm import Session
 
 from app import storage
 from app.agents._runtime import RunContext
-from app.config import settings
 from app.models import GeneratedMediaOperation
 from app.pipeline.instrumental_audio import (
     MixRecipe,
     mix_instrumental_under_original,
+)
+from app.services.effect_routing import (
+    UnavailableReason,
+    budget_reason,
+    family_unavailable,
+    listed,
 )
 from app.services.fal_music_jobs import (
     ELEVENLABS_MUSIC_V25,
@@ -50,8 +55,13 @@ _FIELD = "instrumental"
 
 
 class InstrumentalRefused(Exception):
-    def __init__(self, code: str) -> None:
+    """``reason`` says which gate refused, when one did (KRI-1834)."""
+
+    def __init__(self, code: str, reason: UnavailableReason | None = None) -> None:
         self.code = code
+        self.reason = reason or (
+            UnavailableReason.BUDGET_OUT if code == "budget_unavailable" else None
+        )
         super().__init__(code)
 
 
@@ -67,8 +77,17 @@ class InstrumentalQuote:
     locked_cuts_s: list[float]
 
 
+# The registry's instrumental (`effect_routing.EFFECTS`): what these routes make.
+INSTRUMENTAL_EFFECTS = ("11",)
+
+
+def unavailable_reason(user_id: uuid.UUID) -> UnavailableReason | None:
+    """Why this account may not make an instrumental now, or None when it may."""
+    return family_unavailable(user_id, "instrumental") or listed(INSTRUMENTAL_EFFECTS)
+
+
 def available(user_id: uuid.UUID) -> bool:
-    return settings.generated_instrumentals_for(user_id)
+    return unavailable_reason(user_id) is None
 
 
 def quote_instrumental(
@@ -413,6 +432,11 @@ def read_instrumental(
         "take_id": str(take.id),
         "state": take.state,
         "failure_code": take.failure_code,
+        "failure_reason": (
+            budget_reason(take.request_metadata.get("ledger_refusal"))
+            if take.failure_code == "budget_unavailable"
+            else None
+        ),
         "estimate_usd": str(estimate) if price_known else None,
         "price_known": price_known,
         "price_version": take.price_version,

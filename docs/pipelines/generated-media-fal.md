@@ -68,7 +68,8 @@ returned a result, the row and the admin view say that the charge is an estimate
 (`actual_is_estimate`).
 
 **Budgets.** `AI_FAL_MONTHLY_BUDGET_USD` and `AI_FAL_VIDEO_BUDGET_USD` (both 100) and
-`AI_FAL_MAX_REQUEST_USD` (1). There is no per-creator count. The environment-wide
+`AI_FAL_MAX_REQUEST_USD` (1). A per-account daily count, off by default, is
+`AI_FAL_DAILY_TAKES_PER_USER` ("Per-effect access and reasons" below). The environment-wide
 `AI_PRODUCTION_MONTHLY_BUDGET_USD` still applies to fal spend on top of these.
 
 **Erasure.** A database trigger (migration 0145) copies the fal request id of every deleted video
@@ -117,6 +118,51 @@ new approval. A failed take leaves the original audio in the mix.
 
 **Budgets.** `AI_FAL_MUSIC_BUDGET_USD` (100) sits inside `AI_FAL_MONTHLY_BUDGET_USD`. Migration
 0147 lets a `music` take use the same fal columns and erasure trigger as a video take.
+
+## Per-effect access and reasons (KRI-1834)
+
+Code: `app/services/effect_routing.py` (`UnavailableReason`, `family_unavailable`, `listed`,
+`budget_reason`), `app/services/cutaways.py` and `app/services/instrumentals.py`
+(`unavailable_reason`), the daily count in `app/services/ai_cost_control.py` (`_fal_takes_today`).
+
+**One switch per effect.** `GENERATED_EFFECTS_ENABLED_IDS` is a JSON list of registry ids
+(`"01"` to `"11"`). An empty list, the default, allows every effect its family flag allows, so the
+switch changes nothing until it is set. `["*"]` means the same. Otherwise only the listed ids may be
+suggested or made. The family flags stay the kill switches: `GENERATED_CUTAWAYS_ENABLED` and its
+account list for 01 to 10, `GENERATED_INSTRUMENTALS_ENABLED` and its list for 11. The clip routes
+make text-to-video clips, so they are open while 09 or 10 is listed; the instrumental routes need 11.
+A list that names no real id (a typo such as `"9"`) switches every effect off.
+
+**Reasons.** A refusal keeps its code and HTTP status (`unavailable` 404, `budget_unavailable` 409)
+and adds `reason`, one of `feature_off`, `not_invited`, `needs_scenes`, `effect_off`, `update_app`,
+`budget_out`, `daily_limit`. The message names the same reason in the creator's language. A take that
+the ledger refused carries it as `reason` (clips) or `failure_reason` (instrumentals). The
+capabilities answer adds `cutaways_unavailable`, the reason when `cutaways` is false (null when true).
+Server gates are named before `update_app`, so the app is told to update only when an update would
+open clips. The chat offers clips through the same gate (`cutaways.available`).
+
+**Daily count.** `AI_FAL_DAILY_TAKES_PER_USER` caps the paid fal takes (video and music together)
+one account may start per UTC day. Unset, the default, means no per-account count, as before. 0
+refuses every take. The count is the ledger's reservations that are reserved, started, settled or
+unknown, so a take fal refused or that was released does not count. It is checked in the
+reservation's transaction, before fal is called. It needs no lock of its own: every reservation
+holds the environment's advisory lock, and every fal reservation `credit-provider:fal`, until it
+commits. A refused take is `failed` (`budget_unavailable`) with the ledger scope `fal:user_day`.
+
+### Failure modes (written before the code)
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| 1 | The new setting at its default changes who may use an effect | Unset, every effect, route and capability answers as before for invited and other accounts | `test_fm1_*` in `test_effect_routing.py`, `test_cutaways_postgres.py` |
+| 2 | An effect switched off is still suggested | `suggest_effect` refuses it: `unavailable`, reason `effect_off`. A native edit is still offered | `test_fm2_*` |
+| 3 | An effect switched off makes a provider call | Its routes refuse before any quote, reservation or fal submit | `test_fm3_*` |
+| 4 | The reason is wrong (not invited said for an old app, one reason for every gate) | One reason per gate; `update_app` only when every server gate is open | `test_fm4_*` |
+| 5 | An older app cannot read the new refusal | Code, status and message stay where they were; `reason` is one more key | `test_fm4_*`, `test_fm5_*` |
+| 6 | The daily count counts a take that cost nothing | Released reservations (fal refused, unsent) are not counted | `test_fm6_*` |
+| 7 | Two taps at once both pass the daily count | The count runs while the reservation holds the shared ledger locks: one passes | `test_fm7_*` |
+| 8 | A switched-off family breaks media already made | A ready instrumental still mixes from the kept file with its saved recipe, with no model call | `test_fm8_*` |
+| 9 | The daily count leaks across accounts or stops other providers | Per account; only `provider = fal` reservations count | `test_fm9_*` |
+| 10 | An account starts more paid takes in a day than the count allows | The next take is refused before fal: `failed` (`budget_unavailable`), scope `fal:user_day`, reason `daily_limit`. Unset, nothing is counted | `test_fm10_*` |
 
 ### Verify
 
