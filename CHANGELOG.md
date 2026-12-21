@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.44.0] - 2026-12-21
+
+### Changed
+- fix(api): delete a kept take file once the last edit lets go of it (KRI-1866) (#2833) <!-- release-pr: 2833 -->
+
 ## [0.92.43.0] - 2026-12-21
 
 ### Changed
