@@ -1123,6 +1123,7 @@
     "Still in your video: \"{quote}\" ({v1})": "Noch in deinem Video: „{quote}“ ({v1})",
     "Stopped using that preference for future videos.": "Diese Vorliebe nutze ich für künftige Videos nicht mehr.",
     "Stopped. Working on your newer message instead.": "Gestoppt. Ich arbeite stattdessen an deiner neueren Nachricht.",
+    "I closed that plan. Working on your newer message instead.": "Ich habe diesen Plan geschlossen. Ich arbeite stattdessen an deiner neueren Nachricht.",
     "Straightened {who}": "Gerade gerichtet: {who}",
     "Subtitled format": "Format: Mit Untertiteln",
     "Taking away the full-screen opening isn't available on this edit yet.": "Den Vollbild-Anfang zu entfernen ist in diesem Edit noch nicht möglich.",
@@ -2441,6 +2442,9 @@
     "Try again in a moment, or tell me the facts and I'll add them as text.": "Versuch es gleich noch einmal, oder nenn mir die Fakten, dann füge ich sie als Text hinzu.",
     "Tell me the facts and I'll add them as text, or I can add a title without looked-up facts.": "Nenn mir die Fakten, dann füge ich sie als Text hinzu, oder ich füge einen Titel ohne recherchierte Fakten hinzu.",
     "Not covered: {asks}": "Nicht abgedeckt: {asks}",
-    "There's no pause in the talking long enough to read this text.": "Beim Sprechen gibt es keine Pause, die lang genug ist, um diesen Text zu lesen."
+    "There's no pause in the talking long enough to read this text.": "Beim Sprechen gibt es keine Pause, die lang genug ist, um diesen Text zu lesen.",
+    "I stopped the captions just under your face so they don't cover it.": "Ich habe die Untertitel nur bis knapp unter dein Gesicht verschoben, damit sie es nicht verdecken.",
+    "I stopped the captions just above your face so they don't cover it.": "Ich habe die Untertitel nur bis knapp über dein Gesicht verschoben, damit sie es nicht verdecken.",
+    "The captions would cover your face if they moved that way": "Die Untertitel würden dein Gesicht verdecken, wenn sie in diese Richtung gingen"
   }
 }

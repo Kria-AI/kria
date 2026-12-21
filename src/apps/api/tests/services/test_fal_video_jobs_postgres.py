@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -421,6 +422,8 @@ def _over_http(world, method, path, **kwargs):
         return TestClient(app).request(method, path, **kwargs)
     finally:
         app.dependency_overrides.clear()
+        # Each call runs on its own event loop; a pooled connection is bound to the one before.
+        engine.sync_engine.dispose(close=False)
 
 
 def _account_deletion(world, monkeypatch):
@@ -2534,6 +2537,10 @@ def test_an_erasure_during_the_submit_still_deletes_the_payload(world):
 # or a pinned phone picture (`gcs_path`), in the post's own kept video or in an unrelated one, and
 # the sweep deletes it; keeping that one file keeps the whole folder; a card the creator never
 # accepted (a pending suggestion) keeps the clip forever.
+# Added for the last reference (review follow-up): the folder's cleanup ends while an edit still
+# shows a file, so the file stays after that edit is deleted or stops showing it; a recheck deletes
+# the file while an edit still shows it; the recheck counts as a failure (an error on the row, a
+# warning a day) or runs every few minutes; other deletions (a chat, one video) start waiting too.
 
 
 def _take_cleanups(world) -> list[JobStorageDeletion]:
@@ -2547,8 +2554,8 @@ def _take_cleanups(world) -> list[JobStorageDeletion]:
     )
 
 
-def _sweep_after_the_wait(world, cleanups) -> None:
-    """As the sweep does once a deletion is due: every one runs to its end."""
+def _sweep_after_the_wait(world, cleanups, ends: str = "completed") -> None:
+    """As the sweep does once a deletion is due: every one runs, and ends as `ends`."""
     world.db.execute(
         update(JobStorageDeletion)
         .where(JobStorageDeletion.id.in_([cleanup.id for cleanup in cleanups]))
@@ -2556,7 +2563,7 @@ def _sweep_after_the_wait(world, cleanups) -> None:
     )
     world.db.commit()
     for cleanup in cleanups:
-        assert purge_job_storage.run(str(cleanup.id))["status"] == "completed"
+        assert purge_job_storage.run(str(cleanup.id))["status"] == ends
 
 
 def _left_without_a_visual(world, take):
@@ -2613,77 +2620,37 @@ def test_the_folder_is_emptied_only_after_a_late_upload_has_landed(world):
     assert world.objects == {}
 
 
-def test_a_clip_a_kept_finished_video_still_uses_survives(world):
-    """Deleting the post keeps its finished video (U1): the file that video lists stays."""
-    op = world.submit()
-    world.drain()
-    op = _assert_ready(world, op)
-    kept = op.output_path
-    video = Job(
-        user_id=world.user_id,
-        status="done",
-        raw_storage_path=f"users/{world.user_id}/plan/{world.item.id}/pool/{uuid.uuid4()}-a.mov",
-        all_candidates={"clip_paths": [kept]},
-        content_plan_item_id=world.item.id,
-    )
-    world.db.add(video)
-    world.db.flush()
-    world.item.current_job_id = video.id
-    world.db.commit()
-    try:
-        assert _over_http(world, "DELETE", f"/plan-items/{world.item.id}").status_code == 204
-        cleanups = _take_cleanups(world)
-        _sweep_after_the_wait(world, cleanups)
-        assert set(world.objects) == {kept}
-        world.db.expire_all()
-        assert world.db.get(Job, video.id).content_plan_item_id is None
-        assert [world.db.get(JobStorageDeletion, c.id).status for c in cleanups] == ["completed"]
-    finally:
-        world.db.rollback()
-        world.db.execute(text("DELETE FROM jobs WHERE id = :id"), {"id": video.id})
-        world.db.commit()
+def _a_clip(path: str) -> dict:
+    return {"all_candidates": {"clip_paths": [path]}}
 
 
 def _a_card(path: str) -> dict:
-    return {"variants": [{"id": "v1", "overlays": [{"kind": "image", "src_gcs_path": path}]}]}
+    overlay = {"kind": "image", "src_gcs_path": path}
+    return {"assembly_plan": {"variants": [{"id": "v1", "overlays": [overlay]}]}}
 
 
 def _a_pinned_picture(path: str) -> dict:
-    return {PHONE_VISUALS_FIELD: [{"media_id": "m1", "gcs_path": path, "kind": "video"}]}
+    pinned = {"media_id": "m1", "gcs_path": path, "kind": "video"}
+    return {"assembly_plan": {PHONE_VISUALS_FIELD: [pinned]}}
 
 
 def _a_pending_suggestion(path: str) -> dict:
-    return {"variants": [{"id": "v1", "overlay_suggestions": [{"src_gcs_path": path}]}]}
+    return {
+        "assembly_plan": {
+            "variants": [{"id": "v1", "overlay_suggestions": [{"src_gcs_path": path}]}]
+        }
+    }
 
 
-@pytest.mark.parametrize(
-    "edit, its_post, survives",
-    [
-        (_a_card, True, True),
-        (_a_pinned_picture, True, True),
-        (_a_card, False, True),
-        (_a_pending_suggestion, True, False),
-    ],
-    ids=[
-        "a card in the post's kept video",
-        "a pinned picture in the post's kept video",
-        "a card in another edit",
-        "a suggestion nobody accepted",
-    ],
-)
-def test_a_clip_another_edit_still_shows_survives_the_post(world, edit, its_post, survives):
-    """Only the shown file stays; the rest of its folder goes. Pending cards hold nothing."""
-    op = world.submit()
-    world.drain()
-    op = _assert_ready(world, op)
-    shown = op.output_path
-    assert set(world.objects) == {op.original_path, shown}
+@contextmanager
+def _an_edit(world, use, path: str, *, its_post: bool) -> Iterator[Job]:
+    """A finished video of this creator that uses `path`, as the post's own or as another edit."""
     video = Job(
         user_id=world.user_id,
         status="done",
         raw_storage_path=f"users/{world.user_id}/plan/{uuid.uuid4()}/pool/{uuid.uuid4()}-a.mov",
-        assembly_plan=edit(shown),
         content_plan_item_id=world.item.id if its_post else None,
+        **use(path),
     )
     world.db.add(video)
     world.db.flush()
@@ -2691,16 +2658,66 @@ def test_a_clip_another_edit_still_shows_survives_the_post(world, edit, its_post
         world.item.current_job_id = video.id
     world.db.commit()
     try:
-        assert _over_http(world, "DELETE", f"/plan-items/{world.item.id}").status_code == 204
-        cleanups = _take_cleanups(world)
-        _sweep_after_the_wait(world, cleanups)
-        assert set(world.objects) == ({shown} if survives else set())
-        world.db.expire_all()
-        assert [world.db.get(JobStorageDeletion, c.id).status for c in cleanups] == ["completed"]
+        yield video
     finally:
         world.db.rollback()
         world.db.execute(text("DELETE FROM jobs WHERE id = :id"), {"id": video.id})
         world.db.commit()
+
+
+@pytest.mark.parametrize("lets_go", ["the edit is deleted", "the edit stops showing it"])
+@pytest.mark.parametrize(
+    "use, its_post",
+    [(_a_clip, True), (_a_card, True), (_a_pinned_picture, True), (_a_card, False)],
+    ids=[
+        "a clip of the post's kept video",
+        "a card in the post's kept video",
+        "a pinned picture in the post's kept video",
+        "a card in another edit",
+    ],
+)
+def test_a_file_an_edit_shows_goes_once_the_last_edit_lets_go(
+    world, monkeypatch, use, its_post, lets_go
+):
+    """Only the shown file outlives the post, and only while an edit still shows it."""
+    monkeypatch.setattr(purge_job_storage, "apply_async", lambda *_args, **_options: None)
+    op = world.submit()
+    world.drain()
+    op = _assert_ready(world, op)
+    shown = op.output_path
+    assert set(world.objects) == {op.original_path, shown}
+    with _an_edit(world, use, shown, its_post=its_post) as video:
+        assert _over_http(world, "DELETE", f"/plan-items/{world.item.id}").status_code == 204
+        (cleanup,) = _take_cleanups(world)
+        for _ in range(2):
+            swept_at = datetime.now(UTC)
+            _sweep_after_the_wait(world, [cleanup], ends="pending")
+            assert set(world.objects) == {shown}
+            world.db.expire_all()
+            waiting = world.db.get(JobStorageDeletion, cleanup.id)
+            assert waiting.last_error is None
+            assert timedelta(hours=23) < waiting.next_attempt_at - swept_at < timedelta(hours=25)
+        assert world.db.get(Job, video.id).content_plan_item_id is None
+        if lets_go == "the edit is deleted":
+            assert _over_http(world, "DELETE", f"/me/jobs/{video.id}").status_code == 204
+        else:
+            world.db.execute(
+                update(Job).where(Job.id == video.id).values(assembly_plan={}, all_candidates={})
+            )
+            world.db.commit()
+        _sweep_after_the_wait(world, [cleanup])
+        assert world.objects == {}
+
+
+def test_a_card_nobody_accepted_holds_nothing(world):
+    """A pending suggestion is not shown, so the post's folder goes whole and its cleanup ends."""
+    op = world.submit()
+    world.drain()
+    op = _assert_ready(world, op)
+    with _an_edit(world, _a_pending_suggestion, op.output_path, its_post=True):
+        assert _over_http(world, "DELETE", f"/plan-items/{world.item.id}").status_code == 204
+        _sweep_after_the_wait(world, _take_cleanups(world))
+        assert world.objects == {}
 
 
 @pytest.mark.parametrize(

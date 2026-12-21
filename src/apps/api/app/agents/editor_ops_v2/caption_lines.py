@@ -17,6 +17,11 @@ captions kept as text rows (no cue list) are not offered.
 
 Offered only while the snapshot carries the ``caption_lines`` family (a phone edit whose editor
 offers ``caption_style_scope``), so every other snapshot and prompt is byte-identical.
+
+KRI-1844 face guard: a move whose block would overlap a face the video was made with
+(``caption_face_boxes``, kept by `phone_text_styling.generation_style_fields`) stops at the last
+clear spot on the way from where the captions are, and the reply says so. A spot the creator
+named this turn wins (KRI-1177). A video made before faces were kept moves as asked.
 """
 
 from __future__ import annotations
@@ -64,6 +69,117 @@ def _clamp(key: str, value: object) -> float | int | None:
     low, high = _bounds(key)
     clamped = min(max(number, low), high)
     return int(round(clamped)) if key == "size_px" else round(clamped, 4)
+
+
+# KRI-1844: the guard walks from the current spot toward the asked one in this step.
+_FACE_GUARD_STEP = 0.005
+# A caption block's half height: two lines at the line spacing the layout uses (1.15), so a cue
+# that wraps stays off the face too, plus the air the generation keeps above a chin.
+_CAPTION_LINES = 2
+_LINE_SPACING = 1.15
+_FACE_AIR = 0.01
+_CANVAS_H = 1920.0
+STOPPED_UNDER_FACE = (
+    "I stopped the captions just under your face so they don't cover it.",
+    "Altyazıları yüzünü kapatmasın diye yüzünün hemen altında durdurdum.",
+)
+STOPPED_ABOVE_FACE = (
+    "I stopped the captions just above your face so they don't cover it.",
+    "Altyazıları yüzünü kapatmasın diye yüzünün hemen üstünde durdurdum.",
+)
+# Read after "I can't do that on this edit: " and before "Nothing was changed." (KRI-219).
+NO_ROOM_PAST_FACE = (
+    "The captions would cover your face if they moved that way",
+    "Altyazılar o yöne giderse yüzünü kapatır",
+)
+
+
+def _kept_faces(variant: dict[str, Any]) -> list[tuple[float, float, float, float]]:
+    from app.services.phone_text_styling import CAPTION_FACE_BOXES_FIELD  # noqa: PLC0415
+
+    kept = variant.get(CAPTION_FACE_BOXES_FIELD)
+    boxes = kept.get("boxes") if isinstance(kept, dict) and kept.get("version") == 1 else None
+    faces = []
+    for box in boxes or []:
+        try:
+            left, top, right, bottom = (float(value) for value in box)
+        except (TypeError, ValueError):
+            continue
+        if right > left and bottom > top:
+            faces.append((left, top, right, bottom))
+    return faces
+
+
+def _guard_face(state: Any, *, current: float, asked: float, x: float, size_px: float) -> float:
+    """``asked``, or the last spot on the way from ``current`` whose block clears every kept
+    face (KRI-1844). Adds the reply line when it stops; raises when there is no room at all."""
+    from app.pipeline.phone_captions import caption_look_from_variant  # noqa: PLC0415
+    from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
+
+    faces = _kept_faces(state.variant)
+    if not faces or state.caption_spot_named or math.isclose(current, asked):
+        return asked
+    look = caption_look_from_variant(state.variant)
+    width = look.max_width_frac or 0.68
+    left = {"left": x, "right": x - width}.get(look.text_anchor, x - width / 2)
+    half = _CAPTION_LINES * size_px * _LINE_SPACING / _CANVAS_H / 2 + _FACE_AIR
+
+    def on_face(y: float) -> bool:
+        return any(
+            face[0] < left + width and face[2] > left and face[1] < y + half and face[3] > y - half
+            for face in faces
+        )
+
+    if not on_face(asked):
+        return asked
+    if on_face(current):
+        return asked  # already on a face: the guard has no clear spot to hold (see FM4)
+    direction = 1 if asked > current else -1
+    steps = int(abs(asked - current) / _FACE_GUARD_STEP)
+    held = current
+    for index in range(1, steps + 1):
+        candidate = round(current + direction * index * _FACE_GUARD_STEP, 4)
+        if on_face(candidate):
+            break
+        held = candidate
+    if math.isclose(held, current):
+        raise KriaEditorOpError(say(en=NO_ROOM_PAST_FACE[0], tr=NO_ROOM_PAST_FACE[1]))
+    words = STOPPED_UNDER_FACE if direction < 0 else STOPPED_ABOVE_FACE
+    state.notices.append(say(en=words[0], tr=words[1]))
+    return held
+
+
+def guard_caption_move(state: Any, *, asked: float) -> float:
+    """`_guard_face` for a move of every caption's height (`set_caption_meta.y_frac`), from the
+    spot the captions are drawn at now."""
+    from app.pipeline.phone_captions import caption_look_from_variant  # noqa: PLC0415
+
+    look = caption_look_from_variant(state.variant)
+    working = state.caption_patch.get("appearance")
+    effective = {
+        **current_appearance(state.variant),
+        **(working if isinstance(working, dict) else {}),
+    }
+    return _guard_face(
+        state,
+        current=_first_number(
+            state.caption_patch.get("y_frac"),
+            effective.get("position_y_frac"),
+            look.position_y_frac,
+        ),
+        asked=asked,
+        x=_first_number(effective.get("position_x_frac"), look.position_x_frac),
+        size_px=_first_number(state.caption_patch.get("size_px"), look.text_size_px),
+    )
+
+
+def _first_number(*values: object) -> float:
+    """The first value that is a number: a stored key with no value (None) falls through to
+    the next, ending at the look's own value."""
+    for value in values:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+    raise ValueError("no caption number to read")
 
 
 def addressable_cue_ids(variant: dict[str, Any]) -> list[str]:
@@ -163,6 +279,32 @@ def _op_patch_caption_line(state: Any, op: dict[str, Any]) -> None:
         for cue_id, own in (effective.get("line_overrides") or {}).items()
         if isinstance(own, dict)
     }
+    if "position_y_frac" in values:
+        from app.pipeline.phone_captions import caption_look_from_variant  # noqa: PLC0415
+
+        look = caption_look_from_variant(state.variant)
+        own = {} if op.get("all") else overrides.get(str(op.get("cue_id")), {})
+        values["position_y_frac"] = _guard_face(
+            state,
+            current=_first_number(
+                own.get("position_y_frac"),
+                effective.get("position_y_frac"),
+                look.position_y_frac,
+            ),
+            asked=float(values["position_y_frac"]),
+            x=_first_number(
+                values.get("position_x_frac"),
+                own.get("position_x_frac"),
+                effective.get("position_x_frac"),
+                look.position_x_frac,
+            ),
+            size_px=_first_number(
+                values.get("size_px"),
+                own.get("size_px"),
+                state.caption_patch.get("size_px"),
+                look.text_size_px,
+            ),
+        )
     changed = False
     if op.get("all"):
         for key, value in values.items():
