@@ -8,6 +8,7 @@ from celery.schedules import crontab
 from celery.signals import (
     beat_init,
     before_task_publish,
+    celeryd_init,
     task_prerun,
     task_success,
     worker_ready,
@@ -220,7 +221,26 @@ celery_app.conf.update(
         # render time-limit guard source-scans worker.py so a reviewer cannot
         # move the broker timeout below a task's hard limit unnoticed.
         "visibility_timeout": 1900,
+        # KRI-1650 T7: a half-open socket (Upstash idle drop, network blip) must
+        # raise and reconnect instead of blocking a worker or the embedded Beat
+        # forever (kombu's default socket_timeout is None). 30 s stays above the
+        # BRPOP wait (polling_interval 10) so an idle poll is never cut. The
+        # health check is kombu's default, pinned. Measured locally (idle light
+        # worker, 120 s): 85 commands against 83 without these options, about
+        # one extra PING a minute per idle worker.
+        "socket_timeout": 30,
+        "socket_connect_timeout": 10,
+        "socket_keepalive": True,
+        "retry_on_timeout": True,
+        "health_check_interval": 25,
     },
+    # Result backend sockets (KRI-1650 T7): Celery's default has no connect
+    # timeout and no keepalive, so a dead backend connection could hang the
+    # task that stores a result. redis_socket_timeout keeps Celery's 120 s.
+    redis_socket_timeout=120,
+    redis_socket_connect_timeout=10,
+    redis_socket_keepalive=True,
+    redis_retry_on_timeout=True,
     # Redis result keys must live in the same namespace as broker keys.  Keep
     # this option absent in production for byte/config compatibility.
     **(
@@ -481,6 +501,20 @@ def _record_beat_heartbeat(sender=None, **kwargs):  # pragma: no cover (signal w
         record_beat_task_success()
     except Exception as exc:  # noqa: BLE001
         print(f"[task_success] beat heartbeat record failed (non-fatal): {exc!r}")
+
+
+@celeryd_init.connect
+def _size_memory_recycle_for_queues(sender=None, conf=None, options=None, **kwargs):
+    """`light` (consumes `maintenance`) recycles its pool children at
+    light_worker_max_memory_per_child_kb instead of the render worker's 3GB,
+    which can never fire on its 2GB machine (KRI-1650 T6). celeryd_init runs
+    before WorkController reads worker_max_memory_per_child."""
+    queues = (options or {}).get("queues") or []
+    if isinstance(queues, str):
+        queues = queues.split(",")
+    names = {str(q).strip() for q in queues}
+    if "maintenance" in names and settings.light_worker_max_memory_per_child_kb > 0:
+        conf.worker_max_memory_per_child = settings.light_worker_max_memory_per_child_kb
 
 
 # ── KRI-1650: Beat's own publish stamp + the light-worker watchdog ───────────

@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.51.0] - 2026-12-21
+
+### Changed
+- Beat hardening: time limits on untimed Beat tasks, light-sized memory recycle, broker socket timeouts (KRI-1650) (#2812) <!-- release-pr: 2812 -->
+
+## [0.92.50.0] - 2026-12-21
+
+### Changed
+- fix(ios): one tap on the composer after the editor; waiting bar shows busy and spaces its controls (KRI-1849) (#2832) <!-- release-pr: 2832 -->
+
+## [0.92.49.0] - 2026-12-21
+
+### Changed
+- test(ios): fix the flaky changed-scene test, explain the scrub-follow flake, CI repeat job (KRI-1861) (#2851) <!-- release-pr: 2851 -->
+
 ## [0.92.48.0] - 2026-12-21
 
 ### Changed
