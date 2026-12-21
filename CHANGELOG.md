@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.55.0] - 2026-12-21
+
+### Changed
+- fix(ios): keep the chat at its end after scrolling to the newest message (KRI-1886) (#2844) <!-- release-pr: 2844 -->
+
 ## [0.92.54.0] - 2026-12-21
 
 ### Changed
