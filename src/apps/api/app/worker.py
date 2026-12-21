@@ -5,7 +5,15 @@ import time
 from celery import VERSION as CELERY_VERSION
 from celery import Celery
 from celery.schedules import crontab
-from celery.signals import before_task_publish, task_prerun, task_success, worker_ready
+from celery.signals import (
+    beat_init,
+    before_task_publish,
+    celeryd_init,
+    task_prerun,
+    task_success,
+    worker_ready,
+    worker_shutting_down,
+)
 
 from app.config import settings
 from app.services.celery_isolation import (
@@ -96,6 +104,8 @@ celery_app = Celery(
         "app.tasks.poster_repair",
         "app.tasks.scene_render",
         "app.tasks.fal_video_jobs",
+        "app.tasks.fal_music_jobs",
+        "app.tasks.client_stage_events",
     ],
 )
 
@@ -121,6 +131,7 @@ MAINTENANCE_TASK_NAMES: tuple[str, ...] = (
     "tasks.deliver_notification",
     "tasks.reconcile_generated_media",
     "tasks.poll_fal_video_job",
+    "tasks.poll_fal_music_job",
     "tasks.reconcile_export_verifications",
     "app.tasks.request_following.collect",
     "tasks.sweep_stale_jobs",
@@ -146,6 +157,7 @@ MAINTENANCE_TASK_NAMES: tuple[str, ...] = (
     "tasks.execute_slide_post_ai_request",
     "tasks.reconcile_generation_reviews",
     "tasks.redrive_chat_scene_actions",
+    "tasks.redrive_chat_cutaway_actions",
     "tasks.reconcile_creator_preparations",
     "tasks.prune_kria_drafts",
     "tasks.execute_kria_approval",
@@ -165,6 +177,8 @@ MAINTENANCE_TASK_NAMES: tuple[str, ...] = (
     # machine, the message returns to the queue, and the lifecycle backstop
     # starts it again. The task is one row lock + one storage delete.
     "tasks.cleanup_unclaimed_omni_asset",
+    # KRI-1810: one batched DELETE of phone stage events received over 30 days ago.
+    "tasks.prune_client_stage_events",
 )
 
 celery_app.conf.update(
@@ -205,7 +219,26 @@ celery_app.conf.update(
         # render time-limit guard source-scans worker.py so a reviewer cannot
         # move the broker timeout below a task's hard limit unnoticed.
         "visibility_timeout": 1900,
+        # KRI-1650 T7: a half-open socket (Upstash idle drop, network blip) must
+        # raise and reconnect instead of blocking a worker or the embedded Beat
+        # forever (kombu's default socket_timeout is None). 30 s stays above the
+        # BRPOP wait (polling_interval 10) so an idle poll is never cut. The
+        # health check is kombu's default, pinned. Measured locally (idle light
+        # worker, 120 s): 85 commands against 83 without these options, about
+        # one extra PING a minute per idle worker.
+        "socket_timeout": 30,
+        "socket_connect_timeout": 10,
+        "socket_keepalive": True,
+        "retry_on_timeout": True,
+        "health_check_interval": 25,
     },
+    # Result backend sockets (KRI-1650 T7): Celery's default has no connect
+    # timeout and no keepalive, so a dead backend connection could hang the
+    # task that stores a result. redis_socket_timeout keeps Celery's 120 s.
+    redis_socket_timeout=120,
+    redis_socket_connect_timeout=10,
+    redis_socket_keepalive=True,
+    redis_retry_on_timeout=True,
     # Redis result keys must live in the same namespace as broker keys.  Keep
     # this option absent in production for byte/config compatibility.
     **(
@@ -368,6 +401,10 @@ celery_app.conf.update(
             "task": "tasks.redrive_chat_scene_actions",
             "schedule": 300.0,
         },
+        "redrive-chat-cutaway-actions-every-5-minutes": {
+            "task": "tasks.redrive_chat_cutaway_actions",
+            "schedule": 300.0,
+        },
         "prune-kria-draft-bodies-daily": {
             "task": "tasks.prune_kria_drafts",
             "schedule": crontab(hour=4, minute=15),
@@ -375,6 +412,10 @@ celery_app.conf.update(
         "cleanup-tiktok-snapshots-daily": {
             "task": "app.tasks.tiktok.cleanup_tiktok_publications",
             "schedule": crontab(hour=4, minute=30),
+        },
+        "prune-client-stage-events-daily": {
+            "task": "tasks.prune_client_stage_events",
+            "schedule": crontab(hour=4, minute=40),
         },
         "claim-creator-memory-outbox-every-minute": {
             "task": "app.tasks.creator_memory.claim_outbox",
@@ -453,6 +494,78 @@ def _record_beat_heartbeat(sender=None, **kwargs):  # pragma: no cover (signal w
         record_beat_task_success()
     except Exception as exc:  # noqa: BLE001
         print(f"[task_success] beat heartbeat record failed (non-fatal): {exc!r}")
+
+
+@celeryd_init.connect
+def _size_memory_recycle_for_queues(sender=None, conf=None, options=None, **kwargs):
+    """`light` (consumes `maintenance`) recycles its pool children at
+    light_worker_max_memory_per_child_kb instead of the render worker's 3GB,
+    which can never fire on its 2GB machine (KRI-1650 T6). celeryd_init runs
+    before WorkController reads worker_max_memory_per_child."""
+    queues = (options or {}).get("queues") or []
+    if isinstance(queues, str):
+        queues = queues.split(",")
+    names = {str(q).strip() for q in queues}
+    if "maintenance" in names and settings.light_worker_max_memory_per_child_kb > 0:
+        conf.worker_max_memory_per_child = settings.light_worker_max_memory_per_child_kb
+
+
+# ── KRI-1650: Beat's own publish stamp + the light-worker watchdog ───────────
+#
+# True only inside the Beat process. beat_init fires in the Beat process itself:
+# the embedded `-B` child (checked in the T2 spike: pid != the worker parent) or
+# a standalone `celery beat`. Every other process (the worker parent, prefork
+# children, the API) keeps False, so a Beat-named task dispatched by hand (an
+# admin re-run) never looks like Beat ticking.
+_IN_BEAT_PROCESS = False
+
+
+@beat_init.connect
+def _mark_beat_process(sender=None, **kwargs):
+    global _IN_BEAT_PROCESS
+    _IN_BEAT_PROCESS = True
+
+
+@before_task_publish.connect
+def _record_beat_publish(sender=None, **kwargs):
+    """Stamp beat:last_publish_at each time Beat sends a Beat-scheduled task
+    (throttled to one write per 15 s in record_beat_publish). Written before
+    the publish, so a Beat hung inside a publish stops moving it. Read by
+    GET /health/beat and the watchdog below. `sender` is the task name."""
+    if not _IN_BEAT_PROCESS or sender not in BEAT_SCHEDULED_TASK_NAMES:
+        return
+    try:
+        from app.services.beat_heartbeat import record_beat_publish  # noqa: PLC0415
+
+        record_beat_publish()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[before_task_publish] beat publish stamp failed (non-fatal): {exc!r}")
+
+
+@worker_ready.connect
+def _start_beat_watchdog(sender, **kwargs):  # pragma: no cover (signal wiring)
+    """Exit the `light` worker when its embedded Beat child is dead or silent,
+    so Fly restarts the machine (app/services/beat_watchdog.py). Starts only
+    on a worker that consumes `maintenance` with Beat embedded (-B), and only
+    with BEAT_WATCHDOG_ENABLED on."""
+    try:
+        from app.services.beat_watchdog import start_beat_watchdog  # noqa: PLC0415
+
+        start_beat_watchdog(sender)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[worker_ready] beat watchdog not started (non-fatal): {exc!r}")
+
+
+@worker_shutting_down.connect
+def _stop_beat_watchdog(**kwargs):  # pragma: no cover (signal wiring)
+    """A stopping worker stops Beat first; the watchdog must not read that as
+    a dead Beat and send a second SIGQUIT (it would cut the soft shutdown)."""
+    try:
+        from app.services.beat_watchdog import stop_beat_watchdog  # noqa: PLC0415
+
+        stop_beat_watchdog()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[worker_shutting_down] beat watchdog stop failed (non-fatal): {exc!r}")
 
 
 @worker_ready.connect

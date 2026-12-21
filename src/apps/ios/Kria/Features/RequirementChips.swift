@@ -226,16 +226,15 @@ struct ReplyDetailsPresentation: Equatable {
     let visibleSections: [ReplyDetailSection]
     let hiddenSections: [ReplyDetailSection]
 
-    /// Done rows and asks nobody could check yet go behind the tap. The server's own "look" block lists
-    /// those asks once per sentence the creator wrote, so their receipt rows are not a second list.
+    /// Done rows go behind the tap. Unchecked asks stay out of the chat stream, and the server's "look"
+    /// block is dropped so those asks are not a second list.
     init(receipts: [RequirementReceiptItem], sections: [ReplyDetailSection], rowIDs: Set<String>? = nil) {
         var seen = Set<String>()
         let unique = receipts.filter { seen.insert($0.requirementID).inserted && (rowIDs?.contains($0.requirementID) ?? true) }
-        let hasLookBlock = sections.contains { $0.kind == "look" }
         visibleReceipts = unique.filter { $0.outcome != .met && !$0.isUnchecked }
-        hiddenReceipts = unique.filter { $0.outcome == .met || ($0.isUnchecked && !hasLookBlock) }
-        visibleSections = sections.filter(\.staysVisible)
-        hiddenSections = sections.filter { !$0.staysVisible }
+        hiddenReceipts = unique.filter { $0.outcome == .met && !$0.isUnchecked }
+        visibleSections = sections.filter { $0.staysVisible && $0.kind != "look" }
+        hiddenSections = sections.filter { !$0.staysVisible && $0.kind != "look" }
     }
 
     /// The number on the toggle: rows and lines inside it.
@@ -338,7 +337,7 @@ struct RequirementChipsView: View {
     }
 
     var body: some View {
-        let rows = uniqueReceipts
+        let rows = uniqueReceipts.filter { !$0.isUnchecked }
         // A lone receipt under a lead needs no title, so it never waits for the brief.
         let showsTitles = alwaysShowTitles || !showsReasons || rows.count > 1
         let hasCorrection = correct != nil && !guessedNames.isEmpty

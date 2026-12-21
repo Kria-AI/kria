@@ -24,6 +24,12 @@ from app.schemas.phone_text_style import (
 log = structlog.get_logger()
 
 PHONE_TEXT_STYLE_FIELD = "phone_text_style"
+# KRI-1844: the faces this generation sampled, where the phone draws them, kept on the variant so
+# a later chat caption move can stay off them (`caption_lines`). Boxes only (canvas fractions,
+# 0.01 grid, at most `_KEPT_FACE_LIMIT`): a move holds for the whole video, so when each face
+# shows does not matter, and the list stays a few hundred bytes.
+CAPTION_FACE_BOXES_FIELD = "caption_face_boxes"
+_KEPT_FACE_LIMIT = 32
 PHONE_TEXT_STYLE_CLIENT_PROTOCOL = 10
 _POLICY: ContextVar[dict | None] = ContextVar("phone_text_style", default=None)
 # KRI-1501: the translated caption line one phone generation draws (a
@@ -2675,6 +2681,37 @@ def register_title_legibility(receipt: dict | None) -> None:
         policy["_title_legibility_receipt"] = receipt
 
 
+def _kept_face_boxes(faces: list) -> list[list[float]]:
+    """`CAPTION_FACE_BOXES_FIELD`'s boxes: each drawn face once, widened outward onto the 0.01
+    grid so the kept box never shrinks, largest first and at most `_KEPT_FACE_LIMIT`."""
+    import math
+
+    kept: dict[tuple[float, ...], None] = {}
+    for face in faces:
+        box = face.get("box") if isinstance(face, dict) else face
+        try:
+            left, top, right, bottom = (float(value) for value in box)
+        except (TypeError, ValueError):
+            continue
+        if not all(math.isfinite(v) for v in (left, top, right, bottom)):
+            continue
+        left, top = max(0.0, left), max(0.0, top)
+        right, bottom = min(1.0, right), min(1.0, bottom)
+        if right <= left or bottom <= top:
+            continue
+        kept.setdefault(
+            (
+                math.floor(left * 100 + 1e-6) / 100,
+                math.floor(top * 100 + 1e-6) / 100,
+                math.ceil(right * 100 - 1e-6) / 100,
+                math.ceil(bottom * 100 - 1e-6) / 100,
+            ),
+            None,
+        )
+    largest = sorted(kept, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), reverse=True)
+    return [list(box) for box in largest[:_KEPT_FACE_LIMIT]]
+
+
 def generation_style_fields() -> dict:
     policy = _POLICY.get()
     if not policy:
@@ -2686,6 +2723,9 @@ def generation_style_fields() -> dict:
             if key != "caption_look" and not key.startswith("_")
         }
     }
+    faces = _kept_face_boxes(policy.get("_face_boxes") or [])
+    if faces:
+        result[CAPTION_FACE_BOXES_FIELD] = {"version": 1, "boxes": faces}
     look = policy.get("caption_look")
     if policy.get("_caption_look_receipt") is not None:
         result["caption_look_receipt"] = copy.deepcopy(policy["_caption_look_receipt"])

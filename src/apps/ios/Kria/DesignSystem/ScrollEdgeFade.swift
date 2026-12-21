@@ -23,6 +23,21 @@ struct ScrollEdgeFadeMetrics: Equatable {
     /// changes, not on every scrolled frame.
     static let step: CGFloat = 0.05
 
+    /// Chat bottom path: a 24pt paper-white scrim above the composer, never a
+    /// material band. Other scroll surfaces keep the thin material fade.
+    enum ChatPaperScrim {
+        static let height: CGFloat = 24
+        static let midStop: CGFloat = 0.5
+        static let startOpacity: CGFloat = 0
+        static let midOpacity: CGFloat = 0.45
+        static let endOpacity: CGFloat = 0.92
+        /// Continues behind and below the floating composer pill.
+        static let dockOpacity: CGFloat = 0.86
+        /// Gap between the `Latest` pill and the top of the 24pt scrim.
+        static let latestPillGap: CGFloat = 8
+        static var latestPillBottomPadding: CGFloat { height + latestPillGap }
+    }
+
     init(top: CGFloat = 0, bottom: CGFloat = 0) {
         self.top = top
         self.bottom = bottom
@@ -64,12 +79,16 @@ extension View {
     ///   when a floating bar (the chat composer) covers that edge: the band then
     ///   sits on top of the bottom content inset, so `length` of fade stays visible
     ///   above the bar. Callers that omit it keep the band on the screen edge.
+    ///   Pass `paperBottomScrim` on the chat transcript: the bottom edge is then a
+    ///   24pt paper-white gradient (no `.regularMaterial`) that continues behind
+    ///   the composer, scaled by how much content is hidden below. At rest nothing
+    ///   is drawn. The top header fade is unchanged.
     ///
     /// A blurred edge appears only once content has scrolled past it; at rest,
     /// with nothing past an edge, nothing is drawn. Under Reduce Transparency the
     /// blur becomes a plain fade. Frames and hit testing are never changed.
-    func kriaScrollEdgeFade(length: CGFloat = 6, aboveBottomInset: Bool = false) -> some View {
-        modifier(KriaScrollEdgeFade(length: length, aboveBottomInset: aboveBottomInset))
+    func kriaScrollEdgeFade(length: CGFloat = 6, aboveBottomInset: Bool = false, paperBottomScrim: Bool = false) -> some View {
+        modifier(KriaScrollEdgeFade(length: length, aboveBottomInset: aboveBottomInset, paperBottomScrim: paperBottomScrim))
     }
 }
 
@@ -96,6 +115,8 @@ private struct KriaScrollEdgeFade: ViewModifier {
     /// Lift the bottom band by the bottom content inset. Off by default so a
     /// caller without a floating bar still fades the screen edge.
     var aboveBottomInset = false
+    /// Chat transcript only: paper-white bottom scrim instead of `.regularMaterial`.
+    var paperBottomScrim = false
     @State private var metrics = ScrollEdgeFadeMetrics()
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -127,7 +148,7 @@ private struct KriaScrollEdgeFade: ViewModifier {
             // Both a mask and an overlay are laid out inside the safe-area-inset
             // region; the bands belong at the real frame edges (the screen edges).
             .modifier(ReducedFadeMask(active: reduced, mask: fadeMask))
-            .overlay { blurBands.ignoresSafeArea() }
+            .overlay { edgeOverlay.ignoresSafeArea() }
     }
 
     // MARK: Reduce Transparency: plain fade
@@ -136,7 +157,11 @@ private struct KriaScrollEdgeFade: ViewModifier {
         VStack(spacing: 0) {
             fadeEdge(strength: metrics.top, height: topHeight, atTop: true)
             Rectangle().fill(.black)
-            fadeEdge(strength: metrics.bottom, height: length, atTop: false)
+            // Chat paper scrim is an overlay, so the transcript stays fully drawn
+            // at the bottom and the paper gradient does the fade.
+            if !paperBottomScrim {
+                fadeEdge(strength: metrics.bottom, height: length, atTop: false)
+            }
             // Covered by the composer. Left fully visible so the transcript is not
             // punched out if the inset and the bar differ by a point.
             if bottomLift > 0 { Rectangle().fill(.black).frame(height: bottomLift) }
@@ -155,21 +180,51 @@ private struct KriaScrollEdgeFade: ViewModifier {
             .frame(height: height)
     }
 
-    // MARK: Blur
+    // MARK: Overlay (header blur + chat paper scrim, or material bands)
 
     @ViewBuilder
-    private var blurBands: some View {
-        if !reduced {
-            VStack(spacing: 0) {
-                // A band exists only while content is actually past its edge: a live
-                // backdrop blur over scrolling content is not free, even at opacity 0.
-                if metrics.top > 0 { blurEdge(strength: metrics.top, height: topHeight, atTop: true) }
-                Spacer(minLength: 0)
-                if metrics.bottom > 0 { blurEdge(strength: metrics.bottom, height: length, atTop: false) }
-                if bottomLift > 0 { Color.clear.frame(height: bottomLift) }
+    private var edgeOverlay: some View {
+        VStack(spacing: 0) {
+            // A band exists only while content is actually past its edge: a live
+            // backdrop blur over scrolling content is not free, even at opacity 0.
+            if !reduced, metrics.top > 0 { blurEdge(strength: metrics.top, height: topHeight, atTop: true) }
+            Spacer(minLength: 0)
+            if paperBottomScrim {
+                paperScrim
+            } else if !reduced, metrics.bottom > 0 {
+                blurEdge(strength: metrics.bottom, height: length, atTop: false)
             }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            if bottomLift > 0, !(paperBottomScrim && metrics.bottom > 0) {
+                Color.clear.frame(height: bottomLift)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// Paper-white scrim above the composer, continuing behind the floating pill
+    /// to the screen bottom. Opacity follows `metrics.bottom`, so rest draws nothing.
+    /// Reduce Transparency keeps this same plain paper fade (no material).
+    @ViewBuilder
+    private var paperScrim: some View {
+        if metrics.bottom > 0 {
+            VStack(spacing: 0) {
+                LinearGradient(
+                    stops: [
+                        .init(color: KriaColor.paper.opacity(ScrollEdgeFadeMetrics.ChatPaperScrim.startOpacity), location: 0),
+                        .init(color: KriaColor.paper.opacity(ScrollEdgeFadeMetrics.ChatPaperScrim.midOpacity), location: ScrollEdgeFadeMetrics.ChatPaperScrim.midStop),
+                        .init(color: KriaColor.paper.opacity(ScrollEdgeFadeMetrics.ChatPaperScrim.endOpacity), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: length)
+                if bottomLift > 0 {
+                    KriaColor.paper.opacity(ScrollEdgeFadeMetrics.ChatPaperScrim.dockOpacity)
+                        .frame(height: bottomLift)
+                }
+            }
+            .opacity(metrics.bottom)
         }
     }
 

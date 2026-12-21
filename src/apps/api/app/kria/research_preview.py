@@ -195,6 +195,7 @@ def analysis_basis(
     media_snapshot: Mapping[str, Any],
     visuals: Any,
     client_protocol: int | None = None,
+    creator_request: str = "",
 ) -> dict[str, Any]:
     """The research inputs the request and the draft do not name.
 
@@ -205,7 +206,8 @@ def analysis_basis(
     old windows is never pinned (the render would refuse it after approval). ``slots`` is
     ``None`` when the draft does not render through the unified phone montage.
     ``part_topics`` (KRI-1857, only when a story part can be searched on its own) is what each
-    part would be searched for: her words for it, else its place and month.
+    part would be searched for (``researched_text.part_search_query``, KRI-1859): what its
+    footage shows, its city and month, and her words for it when ``creator_request`` has them.
     """
     from app.pipeline.guided_story import compile_proposal_execution_plan  # noqa: PLC0415
     from app.pipeline.phone_guided_plan import UnsupportedPhonePlan  # noqa: PLC0415
@@ -214,7 +216,6 @@ def analysis_basis(
         MontagePreflightSkip,
         preflight_montage_plan,
     )
-    from app.services.researched_text import part_search_topics  # noqa: PLC0415
 
     rows = list(visuals() if callable(visuals) else visuals or [])
     try:
@@ -232,9 +233,10 @@ def analysis_basis(
     slots = None
     part_topics: list[str | None] = []
     if planned is not None and planned is not MontagePreflightSkip.OTHER_WRITER:
-        part_topics = part_search_topics(planned[0].story_parts)
         snapshot = planned[0].snapshot
-        _texts, slots = _lanes(compile_proposal_execution_plan(snapshot))
+        execution = compile_proposal_execution_plan(snapshot)
+        _texts, slots = _lanes(execution)
+        part_topics = _part_topics(planned[0], execution, creator_request)
         if len(slots) == 1:
             from app.services.creation_text_composition import _footage_context
 
@@ -248,6 +250,29 @@ def analysis_basis(
     if part_topics:
         basis["part_topics"] = part_topics
     return basis
+
+
+def _part_topics(plan: Any, execution: Any, creator_request: str) -> list[str | None]:
+    """What each of ``plan``'s parts would be searched for, read as ``prepare`` reads them."""
+    from app.services.creation_text_composition import (  # noqa: PLC0415
+        _lanes,
+        creation_model_snapshot,
+        snapshot_copy_constraints,
+    )
+    from app.services.researched_text import part_search_queries  # noqa: PLC0415
+
+    parts = getattr(plan, "text_parts", ())
+    if len(parts) < 2 or not settings.story_part_research_enabled:
+        return []
+    texts, slots = _lanes(execution)
+    model_snapshot = creation_model_snapshot(
+        plan.snapshot,
+        texts=texts,
+        slots=slots,
+        constraints=snapshot_copy_constraints(plan.snapshot, execution),
+        text_requirements=None,
+    )
+    return part_search_queries(model_snapshot, parts, creator_request)
 
 
 @dataclass(frozen=True)
@@ -303,6 +328,7 @@ class ResearchInputs:
                 media_snapshot=self.media_snapshot,
                 visuals=visuals,
                 client_protocol=self.client_protocol,
+                creator_request=self.creator_request,
             ),
         )
 
@@ -367,14 +393,39 @@ def _failed(
     )
 
 
+def failure_of(exc: BaseException, ctx: Any = None) -> ResearchFailure:
+    """Why research that raised ``exc`` failed, by the rules a prepared result is filed with.
+
+    The editor chat's research (KRI-1847) answers from this, so one classification serves both
+    paths. ``ctx`` (its ``deadline_monotonic``) tells a call that ran out of time from a failing
+    service."""
+    from app.agents._runtime import AgentError  # noqa: PLC0415
+    from app.services.researched_text import ResearchUnavailable  # noqa: PLC0415
+
+    if isinstance(exc, ResearchUnavailable):
+        return _unavailable_failure(exc)
+    if isinstance(exc, AgentError):
+        return _agent_failure(exc) or _not_finished(exc, ctx).failure
+    return ResearchFailure.SERVICE_ERROR
+
+
 def _unavailable_failure(exc: BaseException) -> ResearchFailure:
     """The failure a ``ResearchUnavailable`` (or one an agent error wraps) names."""
     from app.services.researched_text import (  # noqa: PLC0415
+        NoClipMatch,
+        NoPause,
+        NoRoom,
         NoUsableSources,
         ReviewRejected,
         UnsourcedNumber,
     )
 
+    if isinstance(exc, NoPause):
+        return ResearchFailure.NO_PAUSE
+    if isinstance(exc, NoRoom):
+        return ResearchFailure.NO_ROOM
+    if isinstance(exc, NoClipMatch):
+        return ResearchFailure.NO_MATCH
     if isinstance(exc, NoUsableSources):
         return ResearchFailure.NO_SOURCES
     if isinstance(exc, ReviewRejected):
@@ -530,8 +581,11 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         text_requirements=inputs.brief.live(),
         beat_windows=execution["beat_windows"],
     )
-    # KRI-1816: facts go only over the story parts the topic is about.
-    model_snapshot = with_story_parts(model_snapshot, plan.story_parts, request.topic)
+    # KRI-1816: facts go only over the story parts the topic is about (KRI-1859: the footage's
+    # parts under her own order too, with part research on).
+    model_snapshot = with_story_parts(
+        model_snapshot, plan.text_parts, request.topic, inputs.creator_request
+    )
     # The search reads "last week" from the day she asked and narrows it by when she filmed.
     asked_on = date.fromisoformat(inputs.asked_on) if inputs.asked_on else None
     filmed = [
@@ -590,6 +644,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
             search_entry_html=evidence.search_entry_html,
             evidence_facts=evidence.facts if text_design is not None else [],
         )
+    part_searches: list = []
     try:
         output = run_researched_revision(
             request,
@@ -600,6 +655,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
             text_design=text_design,
             asked_on=asked_on,
             filmed=filmed,
+            part_searches=part_searches,
         )
     except ResearchUnavailable as exc:
         return _failed(request, requirement.id, basis, str(exc), _unavailable_failure(exc))
@@ -626,7 +682,9 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
     if unmet:
         # Sourced wording exists: the part the writer could not source is shown to the creator
         # next to it before they approve, instead of holding the whole draft back.
-        limitations = f"{limitations.strip()} Not covered: {'; '.join(unmet)}"
+        limitations = f"{limitations.strip()} " + say(
+            en="Not covered: {asks}", tr="Ekleyemediklerim: {asks}", asks="; ".join(unmet)
+        )
     return PreparedResearch(
         status="ready",
         requirement_id=requirement.id,
@@ -638,6 +696,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         search_entry_html=str(first.get("search_entry_html") or ""),
         limitations=limitations.strip()[:1000],
         evidence_facts=prepared_evidence_facts(output.ops),
+        part_searches=part_searches,
     )
 
 
@@ -1000,6 +1059,7 @@ def for_draft(
             media_snapshot=media_snapshot,
             visuals=visuals,
             client_protocol=client_protocol,
+            creator_request=str((terms or {}).get("creator_request") or ""),
         ),
     )
     if result.basis_digest != expected:

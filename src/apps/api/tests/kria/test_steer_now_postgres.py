@@ -89,6 +89,9 @@ GREEN5_PROMPT = (
 )
 STOP_LINE_EN = "Stopped. Working on your newer message instead."
 STOP_LINE_TR = "Durdurdum. Bunun yerine yeni mesajın üzerinde çalışıyorum."
+# KRI-1845: over a card that only waited for her answer, nothing was running to stop.
+CARD_LINE_EN = "I closed that plan. Working on your newer message instead."
+CARD_LINE_TR = "O planı kapattım. Bunun yerine yeni mesajın üzerinde çalışıyorum."
 
 
 def _switch(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
@@ -581,7 +584,9 @@ async def test_steer_now_while_the_card_is_being_written(monkeypatch, order: str
     # A card the stop closed must also be closed in the chat (no live buttons left on it).
     for card in _events(thread_id, "approval_requested"):
         assert _card_closed_in_chat(thread_id, card.payload["approval_id"])
-    assert _events(thread_id, "status_update")[-1].content == STOP_LINE_EN
+    # KRI-1845: a stop before the card says "Stopped"; after it, the card only waited for her.
+    expected = STOP_LINE_EN if order == "stop_first" else CARD_LINE_EN
+    assert _events(thread_id, "status_update")[-1].content == expected
     assert _status(waiting[0].turn_id) == "pending"
 
     await _run_turn(waiting[0].turn_id)
@@ -631,6 +636,26 @@ async def test_steer_now_first_makes_approve_refuse(monkeypatch) -> None:  # noq
     assert (approved.status_code, approved.code) == (409, "approval_not_pending")
     assert _card_closed_in_chat(ctx.thread_id, str(ctx.approval_id))
     assert _running(ctx.thread_id) == [ctx.waiting.turn_id]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("language", "line"), [("en", CARD_LINE_EN), ("tr", CARD_LINE_TR)])
+async def test_steer_over_a_showing_card_says_it_closed_the_card(
+    monkeypatch, language, line
+) -> None:  # noqa: ANN001
+    """KRI-1845 item 9 (prod thread f65b533f, 15:43:03Z): the card waited for her answer and she
+    sent a new message; "Durdurdum" claimed Kria stopped work that was not running."""
+    ctx = await _card_showing_with_a_waiting_message(monkeypatch)
+    _set_language(ctx.thread_id, language)
+
+    assert not isinstance(
+        await _steer(ctx.user_id, ctx.thread_id, ctx.first.turn_id), RuntimeFailure
+    )
+
+    said = _events(ctx.thread_id, "status_update")[-1]
+    assert (said.payload["turn_id"], said.content) == (ctx.first.turn_id, line)
+    assert said.content not in (STOP_LINE_EN, STOP_LINE_TR)
+    assert _card_closed_in_chat(ctx.thread_id, str(ctx.approval_id))
 
 
 @pytest.mark.asyncio
@@ -1108,5 +1133,5 @@ async def test_steer_now_over_a_staged_filler_tap_takes_it_back_and_says_so(talk
     stop = _events(seeded.thread_id, "turn_cancelled")[-1]
     assert stop.payload["steered_to_turn_id"] == waiting.turn_id
     line = _events(seeded.thread_id, "status_update")[-1]
-    assert (line.payload["turn_id"], line.content) == (tap.accepted.turn_id, STOP_LINE_EN)
+    assert (line.payload["turn_id"], line.content) == (tap.accepted.turn_id, CARD_LINE_EN)
     assert _status(waiting.turn_id) == "pending"

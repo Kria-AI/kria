@@ -273,6 +273,9 @@ class CompiledEditorDraft:
     before: dict[str, Any] = field(default_factory=dict)
     canonical_duration_s: float | None = None
     timeline_rebase: dict[str, tuple[Any, Any]] = field(default_factory=dict)
+    # KRI-1844: plain-words lines an op adds to the reply (a caption move that stopped short of
+    # her face). Already in the creator's language.
+    notices: list[str] = field(default_factory=list)
 
 
 def is_caption_text_bar(row: dict[str, Any]) -> bool:
@@ -2287,6 +2290,25 @@ def _speech_snapshot(variant: dict[str, Any], duration_s: float) -> dict[str, An
     }
 
 
+def _note_clip_order_divergence(job: Any, variant: dict[str, Any], slots: list[dict]) -> None:
+    """KRI-1848: say when the slot rows' output times disagree with their list order, so a wrong
+    "last clip" can be traced to it. The chat counts clips in list order either way."""
+    from app.services.editor_clip_order import canonical_clip_order, clip_order_diverges  # noqa: PLC0415
+    from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
+
+    if not clip_order_diverges(slots):
+        return
+    data = {
+        "variant_id": variant.get("variant_id"),
+        "list_order": [i for i, row in enumerate(slots) if not row.get("removed")],
+        "time_order": sorted(
+            canonical_clip_order(slots), key=lambda i: float(slots[i]["output_start_s"])
+        ),
+    }
+    log.info("kria_editor.clip_order_divergence", job_id=str(getattr(job, "id", "")), **data)
+    record_pipeline_event("editor_chat", "clip_order_divergence", data)
+
+
 def build_editor_snapshot(
     job: Any,
     variant: dict[str, Any],
@@ -2413,6 +2435,7 @@ def build_editor_snapshot(
         for row in variant.get("caption_cues") or []
         if isinstance(row, dict)
     ]
+    _note_clip_order_divergence(job, variant, slots)
     families = _allowed_families(job, variant)
     caps = _editor_capabilities(job, variant)
     song_lyric_captions = _has_song_lyric_captions(job, variant)
@@ -2772,6 +2795,12 @@ def build_editor_snapshot(
         # scenes open for this account, its build and this edit (`app.kria.scene_chat.view`).
         snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "scene"]
         snapshot["scenes"] = scenes
+    cutaways = clip_context.get("chat_cutaways")
+    if isinstance(cutaways, dict):
+        # KRI-1822: offer a generated clip over speech, only where the planner found chat
+        # clips open (`app.kria.cutaway_chat.view`).
+        snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "cutaway"]
+        snapshot["cutaways"] = cutaways
     # KRI-219: server-built snapshots ONLY (the web drawer builds its own in
     # snapshot.ts and never carries this). Unlocks v2 ops + their prompt
     # fragments in EditCopilot; see app/agents/editor_ops_v2.
@@ -3560,6 +3589,10 @@ class _DraftState:
     changed: set[str] = field(default_factory=set)
     changes: list[str] = field(default_factory=list)
     caption_patch: dict[str, Any] = field(default_factory=dict)
+    # KRI-1844: this turn's brief names a caption spot ("in the middle"): it wins over the face
+    # guard (KRI-1177), and `notices` carries what an op wants the reply to say.
+    caption_spot_named: bool = False
+    notices: list[str] = field(default_factory=list)
     mix_level: float | None = None
     original_level: float | None = None
     music_gain_db: float | None = None
@@ -4349,6 +4382,12 @@ def _op_set_caption_meta(state: _DraftState, op: dict[str, Any]) -> None:
             for row in rows:
                 if row.pop("animation_phases", None) is not None:
                     state.changed.add(lane)
+    y = patch.get("y_frac")
+    if isinstance(y, (int, float)) and not isinstance(y, bool):
+        # KRI-1844: the lane-wide height moves every caption, so the face guard holds it too.
+        from app.agents.editor_ops_v2.caption_lines import guard_caption_move  # noqa: PLC0415
+
+        patch["y_frac"] = guard_caption_move(state, asked=float(y))
     state.caption_patch.update(patch)
     state.changed.add("caption_meta")
 
@@ -4515,6 +4554,7 @@ def compile_editor_ops(
     *,
     preserve_text: bool = False,
     pool_assets: Mapping[str, PoolAsset] | None = None,
+    caption_spot_named: bool = False,
 ) -> CompiledEditorDraft:
     """Compile one all-or-nothing portable operation bundle.
 
@@ -4618,6 +4658,7 @@ def compile_editor_ops(
         ),
     )
     state.pool_assets = dict(pool_assets or {})
+    state.caption_spot_named = caption_spot_named
     state.split_screen_sections = _variant_split_sections(variant)
     state.initial_split_screen_sections = copy.deepcopy(state.split_screen_sections)
     if state.split_screen_sections:
@@ -4972,6 +5013,7 @@ def compile_editor_ops(
         diff = EditorDiff(unavailable=True)
     return CompiledEditorDraft(
         payload=request,
+        notices=list(dict.fromkeys(state.notices)),
         changes=list(dict.fromkeys(state.changes))[:3],
         text_diff=text_diff,
         diff=diff,

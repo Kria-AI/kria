@@ -73,7 +73,11 @@ from app.services.intent_review_legacy import (
     legacy_review_retired,
     retirement_probe,
 )
-from app.services.job_status import PLAN_ITEM_JOB_FAILED, PLAN_ITEM_JOB_READY
+from app.services.job_status import (
+    PLAN_ITEM_JOB_FAILED,
+    PLAN_ITEM_JOB_READY,
+    PLAN_ITEM_JOB_TERMINAL,
+)
 from app.services.phone_destination import (
     has_native_device_only_intent,
     item_visuals_only_on_device,
@@ -1195,9 +1199,10 @@ async def _pending_dispatch_pins_job(
 
     Approval acceptance moves the session to ``executing`` but ``target_job_id`` keeps pointing
     at the PREVIOUS render until the dispatch mints the new Job. A poll in that window sees the
-    old Job's failure, which the creator was already told about, and would post it again as if
-    the render they just approved had failed (KRI-765). Bounded like the observer window: a
-    dispatch that never happens must not hide the failure forever.
+    old Job's outcome, which the creator was already told about, and would post it again as the
+    outcome of the render they just approved: "didn't finish" for an old failure (KRI-765), or
+    "the confirmed edit is ready" before the new render is even queued (KRI-1863). Bounded like
+    the observer window: a dispatch that never happens must not hide the old Job's state forever.
     """
     row = (
         await db.execute(
@@ -1483,15 +1488,18 @@ async def reconcile_render_state(db: AsyncSession, session: CreatorAgentSession)
         changed = session.phase != "rendering"
         session.phase = "rendering"
         return changed
+    if job.status in PLAN_ITEM_JOB_TERMINAL and await _pending_dispatch_pins_job(db, session, job):
+        return False
     if job.status in PLAN_ITEM_JOB_FAILED:
-        if await _pending_dispatch_pins_job(db, session, job):
-            return False
         session.phase = "failed"
         session.last_error = {"code": job.failure_reason or "render_failed"}
         # A runtime-v2 render is settled by its dispatched execution's observer, which
         # states the real reason and the way forward. This generic line used to land
         # first (a thread poll reconciles within seconds) and then contradict it.
-        if not await _failure_settled_by_observer(db, session, job):
+        # A creator's Stop is not a failure: the thread already carries `render_cancelled`,
+        # and "didn't finish" would contradict their own tap (KRI-1863).
+        stopped_by_creator = job.failure_reason == "cancelled_by_user"
+        if not stopped_by_creator and not await _failure_settled_by_observer(db, session, job):
             await append_event(
                 db,
                 session,

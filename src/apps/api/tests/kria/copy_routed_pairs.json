@@ -4610,6 +4610,91 @@
    "app/services/job_failure_reasons.py",
    "You stopped this video before it finished. Your edit and footage are saved. Tell me what to change.",
    "Bu videoyu bitmeden sen durdurdun. Düzenlemen ve çekimlerin kayıtlı. Neyi değiştireceğimi söyle."
+  ],
+  [
+   "app/kria/runtime.py",
+   "I closed that plan. Working on your newer message instead.",
+   "O planı kapattım. Bunun yerine yeni mesajın üzerinde çalışıyorum."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "I can make a clip for those words. Tap Make clip when you want it.",
+   "Bu sözler için bir klip yapabilirim. İstediğinde Klip yap'a dokun."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "Kria cannot offer a clip for those words. Try other words.",
+   "Kria bu sözler için klip öneremiyor. Başka sözler dene."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "You already have a clip that fits those words: {name}. I won't make a new one.",
+   "Bu sözlere uyan bir klibin zaten var: {name}. Yenisini yapmayacağım."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "your clip",
+   "senin klibin"
+  ],
+  [
+   "app/routes/_copilot.py",
+   "Looking up facts for your text",
+   "Yazın için bilgileri araştırıyorum"
+  ],
+  [
+   "app/kria/research_failure.py",
+   "There was no free spot in the video for this text without covering other text.",
+   "Videoda bu yazı için başka bir yazının üstüne binmeyen boş bir yer yoktu."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "Your video is unchanged.",
+   "Videon değişmedi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "Make room by shortening or removing a text, or tell me which clip it should go on.",
+   "Bir yazıyı kısaltarak ya da kaldırarak yer aç veya hangi klibe gelmesini istediğini söyle."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "Try again in a moment, or tell me the facts and I'll add them as text.",
+   "Birazdan tekrar dene ya da bilgileri bana yaz, yazı olarak ekleyeyim."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "Tell me the facts and I'll add them as text, or I can add a title without looked-up facts.",
+   "Bilgileri bana yazarsan yazı olarak eklerim ya da araştırılmış bilgi olmadan bir başlık ekleyebilirim."
+  ],
+  [
+   "app/kria/research_preview.py",
+   "Not covered: {asks}",
+   "Ekleyemediklerim: {asks}"
+  ],
+  [
+   "app/kria/research_failure.py",
+   "There's no pause in the talking long enough to read this text.",
+   "Konuşmada bu yazıyı okumaya yetecek kadar uzun bir duraklama yok."
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "clip {number} ({name})",
+   "{number}. klip ({name})"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "I stopped the captions just under your face so they don't cover it.",
+   "Altyazıları yüzünü kapatmasın diye yüzünün hemen altında durdurdum."
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "I stopped the captions just above your face so they don't cover it.",
+   "Altyazıları yüzünü kapatmasın diye yüzünün hemen üstünde durdurdum."
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "The captions would cover your face if they moved that way",
+   "Altyazılar o yöne giderse yüzünü kapatır"
   ]
  ],
  "retired": [

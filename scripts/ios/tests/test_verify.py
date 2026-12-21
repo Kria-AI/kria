@@ -62,6 +62,20 @@ elif name == 'xcodebuild':
         bundle = pathlib.Path(args[args.index('-resultBundlePath') + 1])
         bundle.mkdir()
         (bundle / 'args.json').write_text(json.dumps(args))
+        if '-test-iterations' in args and '-retry-tests-on-failure' not in args:
+            # A repeat run: XCTest prints one result line per test per iteration.
+            count = int(args[args.index('-test-iterations') + 1])
+            selected = [a.removeprefix('-only-testing:') for a in args if a.startswith('-only-testing:')]
+            failed = False
+            for iteration in range(count):
+                # A class this stub has no methods for (a typo in a real run) prints nothing.
+                for test in (t for t in selected if t.count('/') == 2):
+                    _, cls, method = test.split('/')
+                    bad = mode == 'repeat_flaky' and test == selected[0] and iteration == 1
+                    failed = failed or bad
+                    print(f"Test Case '-[KriaTests.{cls} {method}]' started.")
+                    print(f"Test Case '-[KriaTests.{cls} {method}]' {'failed' if bad else 'passed'} ({1.5 + iteration:.3f} seconds).")
+            sys.exit(65 if failed else 0)
         overran = mode.startswith('overrun') and (bundle.name == 'ui.xcresult' or mode == 'overrun_twice')
         sys.exit(65 if overran else 25 if mode == 'test_failure' else 0)
     elif args[-1] == 'build':
@@ -687,6 +701,73 @@ class VerifyShellTests(unittest.TestCase):
     def test_generation_failure_stops_before_xcode(self):
         self.assertEqual(self.run_verify("generation_failure").returncode, 12)
         self.assertFalse(any(call[0] == "xcodebuild" for call in self.calls))
+
+    # KRI-1861: a pass rate for named unit tests, measured on CI runners. Ways it could fail, written before the
+    # mode: it runs the whole unit suite; it stops at the first failure, so the rate is unknown; it retries, so a
+    # flake passes; it counts a test that never ran as passing (a typo in the name); it reports green when an
+    # iteration failed; the workflow input reaches the shell as code; it builds the UI bundle it never runs.
+    REPEAT = ["KriaTests/ScrubTests/testFollows", "KriaTests/SceneTests/testPlays"]
+
+    def run_repeat(self, tests=None, count="4", mode="", summary=None):
+        extra = {
+            "KRIA_IOS_REPEAT_TESTS": ", ".join(self.REPEAT) if tests is None else tests,
+            "KRIA_IOS_REPEAT_COUNT": count,
+        }
+        if summary is not None:
+            extra["GITHUB_STEP_SUMMARY"] = str(summary)
+        return self.run_verify(mode=mode, suite="repeat", extra_env=extra)
+
+    def test_repeat_mode_runs_only_the_named_unit_tests_every_iteration(self):
+        result = self.run_repeat()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.actions, ["build-for-testing", "test-without-building"])
+        build = next(call for call in self.calls if call[-1] == "build-for-testing")
+        self.assertIn("-skip-testing:KriaUITests", build)
+        run = next(call for call in self.calls if call[-1] == "test-without-building")
+        self.assertEqual(
+            [a.removeprefix("-only-testing:") for a in run if a.startswith("-only-testing:")],
+            self.REPEAT,
+        )
+        self.assertFalse(any(a.startswith("-skip-testing:") for a in run))
+        self.assertEqual(run[run.index("-test-iterations") + 1], "4")
+        self.assertEqual(run[run.index("-parallel-testing-enabled") + 1], "NO")
+        self.assertNotIn("-retry-tests-on-failure", run)
+        self.assertNotIn("-run-tests-until-failure", run)
+        for test in self.REPEAT:
+            self.assertIn(f"{test}: 4/4 passed", result.stdout)
+        self.assertFalse(
+            (self.root / "src/apps/ios/.derived-data/.ci-ui-build").exists()
+        )
+
+    def test_repeat_mode_reports_the_pass_rate_and_fails_on_any_failed_iteration(self):
+        summary = self.root / "summary.md"
+        result = self.run_repeat(mode="repeat_flaky", summary=summary)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"{self.REPEAT[0]}: 3/4 passed", result.stdout)
+        self.assertIn(f"{self.REPEAT[1]}: 4/4 passed", result.stdout)
+        written = summary.read_text()
+        self.assertIn(f"{self.REPEAT[0]}: 3/4 passed", written)
+        self.assertIn(f"{self.REPEAT[1]}: 4/4 passed", written)
+
+    def test_repeat_mode_fails_when_a_named_test_never_ran(self):
+        result = self.run_repeat(tests="KriaTests/ScrubTests/testFollows, KriaTests/SceneTests")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("KriaTests/SceneTests: 0 runs", result.stdout)
+
+    def test_repeat_mode_refuses_a_bad_selection_before_building(self):
+        for tests, count in (
+            ("", "4"),
+            ("KriaUITests/SmokeTests/testLaunch", "4"),
+            ("KriaTests/ScrubTests/testFollows;touch pwned", "4"),
+            ("KriaTests/ScrubTests/testFollows", "0"),
+            ("KriaTests/ScrubTests/testFollows", "101"),
+            ("KriaTests/ScrubTests/testFollows", "x"),
+        ):
+            with self.subTest(tests=tests, count=count):
+                result = self.run_repeat(tests=tests, count=count)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(self.actions, [])
+                self.assertFalse((self.root / "pwned").exists())
 
 
 if __name__ == "__main__":

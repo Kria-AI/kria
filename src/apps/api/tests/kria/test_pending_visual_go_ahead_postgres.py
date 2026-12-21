@@ -53,6 +53,7 @@ from app.services.clip_intent_resolution import IntentResolution
 from app.tasks.kria_runtime import run_kria_turn
 from tests._prod_profile import apply_prod_profile
 from tests.kria import test_readiness_recheck_fixed_point_postgres as lyrics
+from tests.kria._photo_card_asked import is_photo_card, mark_photo_card_asked
 from tests.kria.test_turn_auto_continue_postgres import _publishes, _submit
 
 PENDING_NAME = "Screenshot 5 gamestudios.png"
@@ -160,12 +161,15 @@ def _seed(*, language: str = "en", footage_pending: bool = False, footage: bool 
         db.add(pending)
         db.commit()
         pending_id = f"asset-{pending.id}"
+    if footage:
+        # Photos and a video: production showed the photo card before any of this.
+        mark_photo_card_asked(thread_id)
     return user_id, thread_id, pending_id
 
 
 def _thread_replies(thread_id: uuid.UUID) -> list[CreationThreadEvent]:
     with sync_session() as db:
-        return list(
+        events = list(
             db.scalars(
                 select(CreationThreadEvent)
                 .where(
@@ -175,6 +179,7 @@ def _thread_replies(thread_id: uuid.UUID) -> list[CreationThreadEvent]:
                 .order_by(CreationThreadEvent.sequence)
             )
         )
+    return [event for event in events if not is_photo_card(event)]
 
 
 async def _turn(user_id, thread_id, message: str) -> list[str]:  # noqa: ANN001
