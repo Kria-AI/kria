@@ -632,6 +632,7 @@ _GENERATED_CAPABILITIES = {
     "generated_scene_picture": "image",
     "generated_narration": "narration",
     "generated_video": "video",
+    "generated_music": "music",
 }
 _FEATURE_CAPABILITIES = {
     "intent_review": "intent_review",
@@ -651,6 +652,7 @@ _CAPABILITIES = frozenset(
         "planning",
         "scene_frame_check",
         "video",
+        "music",
     }
 )
 _OPENAI_ONLY_CAPABILITIES = frozenset(
@@ -658,7 +660,7 @@ _OPENAI_ONLY_CAPABILITIES = frozenset(
 )
 # Capabilities whose reservations are enforced even while AI_COST_CONTROL_ENABLED is off, so a
 # missing ledger never becomes unmetered spend.
-_ALWAYS_ENFORCED_CAPABILITIES = _OPENAI_ONLY_CAPABILITIES | {"planning", "video"}
+_ALWAYS_ENFORCED_CAPABILITIES = _OPENAI_ONLY_CAPABILITIES | {"planning", "video", "music"}
 _CREDIT_PROVIDERS = frozenset({"openai", "anthropic", "fal"})
 
 
@@ -685,9 +687,10 @@ def _credit_capability(request: PaidCallRequest) -> str | None:
         or (capability in _OPENAI_ONLY_CAPABILITIES and request.provider != "openai")
     ):
         raise AiCostControlPolicyError(scope="credit:capability", reason="invalid_capability")
-    # Video is all we buy from fal. A fal call with no capability would skip the ledger while
-    # AI_COST_CONTROL_ENABLED is off.
-    if (capability == "video") != (request.provider == "fal"):
+    # Video and music are what we buy from fal. A fal call with no capability would skip the
+    # ledger while AI_COST_CONTROL_ENABLED is off.
+    fal_capability = capability in {"video", "music"}
+    if fal_capability != (request.provider == "fal"):
         raise AiCostControlPolicyError(scope="credit:capability", reason="invalid_capability")
     if capability in {"image", "narration"}:
         enabled = (

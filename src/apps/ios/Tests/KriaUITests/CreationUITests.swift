@@ -921,11 +921,11 @@ final class CreationUITests: XCTestCase {
             }
         }
         XCTAssertTrue(reveal(failure, timeout: 60), app.debugDescription)
-        XCTAssertEqual(ready.label, "3 clips ready")
+        XCTAssertEqual(ready.label, "3 clips · 3 videos")
         capture("Three ready and five failed")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "couldn’t be read")).firstMatch.exists)
 
-        let receipts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-media-"))
+        let receipts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@ AND identifier != %@", "chat-media-", "media-strip", "media-strip-add"))
         func collect(_ wanted: Int) -> Set<String> {
             var ids = Set<String>()
             for _ in 0..<12 {
@@ -939,7 +939,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertEqual(first.count, 3)
         XCTAssertTrue(reveal(failure, timeout: 15))
         app.buttons["Retry"].tap()
-        XCTAssertTrue(eventually(timeout: 90) { ready.exists && ready.label == "8 clips ready" }, app.debugDescription)
+        XCTAssertTrue(eventually(timeout: 90) { ready.exists && ready.label == "8 clips · 8 videos" }, app.debugDescription)
         XCTAssertFalse(failure.exists)
         _ = reveal(ready, timeout: 15)
         let all = collect(8)
@@ -1013,7 +1013,7 @@ final class CreationUITests: XCTestCase {
         // All fifteen landed, not just some: a failed upload never blocks Send, so fewer receipts would quietly
         // shrink this below the case that blanked. The rows are lazy, so read them while scrolling up to the
         // footage card, which states the server's count.
-        let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat-media-'"))
+        let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat-media-' AND identifier != 'media-strip' AND identifier != 'media-strip-add'"))
         let readyCount = app.descendants(matching: .any)["footage-ready-count"]
         var receipts = Set<String>()
         func collectReceipts() { receipts.formUnion(clips.allElementsBoundByIndex.map(\.identifier)) }
@@ -1024,7 +1024,7 @@ final class CreationUITests: XCTestCase {
             collectReceipts()
         }
         XCTAssertTrue(readyCount.exists, "the footage card is reachable above the clips\n\(app.debugDescription)")
-        XCTAssertEqual(readyCount.label, "\(picks) clips ready")
+        XCTAssertEqual(readyCount.label, "\(picks) clips · \(picks) videos")
         XCTAssertEqual(receipts.count, picks, "one receipt per uploaded file: \(receipts.sorted())")
         // Back to the end, where the reader was: the newest clips sit above the composer again.
         let latest = app.buttons["chat-jump-to-latest"]
@@ -1715,7 +1715,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(clean.waitForExistence(timeout: 15), "the approval card offers the cleanup choice")
 
         // Read the card the way a creator does: scroll up past its buttons, then bring "Clean up" back into
-        // view. On a card taller than the screen, "Keep original" and "Change direction" stay below it, so
+        // view. On a card taller than the screen, "Keep original" and "I don’t want this plan" stay below it, so
         // the reader is still above the follow threshold and the "Latest" pill is up when the button is
         // tapped. Since KRI-1403 the card fits one screen (LongApprovalCardUITests pins that), so there is
         // nothing to scroll past and no pill: both layouts must end with the render stage in view.
@@ -1767,6 +1767,75 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(eventually(timeout: 5) { app.staticTexts["plan-feed.header"].isHittable }, "the plan feed is in view")
         XCTAssertFalse(pill.exists)
         attach(app, "plan-feed-after-cleanup-approval")
+    }
+
+    /// Mid-scroll, Latest sits centered 8pt above the 24pt paper scrim and never
+    /// covers the composer. Attach, mic, and send stay 44pt targets.
+    func testLatestPillIsCenteredAboveTheComposerAndDoesNotCoverIt() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
+        app.launchEnvironment = [
+            "KRIA_CHAT_CREATION_FLOW": "v2",
+            "KRIA_CHAT_SEED_THREADS": "3",
+            "KRIA_CHAT_LONG_HISTORY": "12",
+            "KRIA_VOICE_DICTATION": "1",
+        ]
+        app.launch()
+        let field = app.textFields["Message Kria"]
+        let composer = field.waitForExistence(timeout: 40) ? field : app.textViews["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        app.scrollViews.firstMatch.swipeDown()
+        let pill = app.buttons["chat-jump-to-latest"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 5), "scrolled away from the end, Latest is offered")
+        XCTAssertEqual(pill.frame.midX, app.frame.midX, accuracy: 12, "Latest is centered, not trailing")
+        XCTAssertGreaterThanOrEqual(pill.frame.height, 44)
+        let send = app.buttons["chat-send-message"]
+        let attach = app.buttons["chat-attach"]
+        let mic = app.buttons["chat-dictate"]
+        XCTAssertTrue(send.waitForExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(send.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(send.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(attach.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(attach.frame.height, 44)
+        if mic.exists {
+            XCTAssertGreaterThanOrEqual(mic.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(mic.frame.height, 44)
+        }
+        XCTAssertLessThanOrEqual(pill.frame.maxY, send.frame.minY - 4, "Latest never overlaps the composer")
+        pill.tap()
+        XCTAssertTrue(pill.waitForNonExistence(timeout: 5), "at rest the Latest pill leaves")
+    }
+
+    /// AX3 must keep +, mic, send, and Latest on screen without clipping the composer.
+    func testComposerAndLatestStayOnScreenAtAX3() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-chat", "-perf-reset",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ]
+        app.launchEnvironment = [
+            "KRIA_CHAT_CREATION_FLOW": "v2",
+            "KRIA_CHAT_SEED_THREADS": "3",
+            "KRIA_CHAT_LONG_HISTORY": "12",
+            "KRIA_VOICE_DICTATION": "1",
+        ]
+        app.launch()
+        let field = app.textFields["Message Kria"]
+        let composer = field.waitForExistence(timeout: 40) ? field : app.textViews["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        app.scrollViews.firstMatch.swipeDown()
+        let pill = app.buttons["chat-jump-to-latest"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 5))
+        let window = app.windows.firstMatch.frame
+        for id in ["chat-attach", "chat-dictate", "chat-send-message", "chat-jump-to-latest"] {
+            let control = app.buttons[id]
+            XCTAssertTrue(control.waitForExistence(timeout: 3), id)
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44, id)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44, id)
+            XCTAssertTrue(window.contains(control.frame), "\(id) stays on screen at AX3")
+        }
+        XCTAssertTrue(window.contains(composer.frame), "the composer stays on screen at AX3")
+        XCTAssertLessThanOrEqual(pill.frame.maxY, app.buttons["chat-send-message"].frame.minY - 4)
     }
 
     func testTypedPromptAppearsBetweenMediaReceiptAndAssistantResponse() {

@@ -4311,9 +4311,14 @@ async def test_mixed_editor_text_preview_survives_chat_delivery_without_draft_or
         result = await asyncio.to_thread(run_kria_turn.run, accepted.turn_id)
         assert result == {"turn_id": accepted.turn_id, "status": "completed"}
         assert "each timeline occurrence" in prompts[0]
+        count = len(expected_order)
         for index, media in enumerate(expected_order):
             kind = "video" if media.startswith("v") else "image"
-            assert f"{index}. media_id={media!r} media_kind={kind!r}" in prompts[0]
+            last = " last=true" if index == count - 1 else ""
+            assert (
+                f"position={index + 1}/{count} slot_index={index}{last} "
+                f"media_id={media!r} media_kind={kind!r}"
+            ) in prompts[0]
 
         with sync_session() as db:
             turn = db.get(CreatorAgentTurn, uuid.UUID(accepted.turn_id))

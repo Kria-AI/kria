@@ -45,6 +45,8 @@ CAPTION_PIECES_FEATURE = "captionPieces"
 # KRI-1816: a build whose choice card has a field per row, so the story question (what happened in
 # each part of the day) can be asked of it (`story_context_ask`).
 STORY_CONTEXT_FEATURE = "storyContext"
+# KRI-1822: a build with the "Make clip" card and the editor's list of versions.
+GENERATED_CUTAWAYS_FEATURE = "generatedCutaways"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26
@@ -214,6 +216,8 @@ LARGE_CAPTION_SIZE_PROTOCOL = 75
 REPLY_DETAILS_PROTOCOL = 76
 
 STORY_CONTEXT_PROTOCOL = 77
+
+GENERATED_CUTAWAYS_PROTOCOL = 78
 
 
 def chat_caption_size_max_px() -> int:

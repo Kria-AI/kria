@@ -46,6 +46,8 @@ on:
       - "src/apps/api/app/agents/**"
       - "src/apps/api/tests/evals/**"
       - "src/apps/api/tests/fixtures/agent_evals/**"
+      - "src/apps/api/app/evals/**"
+      - "src/apps/api/app/cli/evaluate_effects.py"
       - ".github/workflows/agent-evals.yml"
 
 jobs:
@@ -64,8 +66,10 @@ jobs:
       # The API's locked install, as in ci.yml: about 10 s, nothing cached.
       - uses: ./.github/actions/api-env
 
-      - name: Install renderer libraries
-        run: sudo bash scripts/ci/apt-install.sh libegl1 libgl1
+      - name: Install renderer libraries and FFmpeg
+        # libegl1 + libgl1: skia-python import. ffmpeg/ffprobe: KRI-1833
+        # effect-quality harness encodes and decodes synthetic clips.
+        run: sudo bash scripts/ci/apt-install.sh ffmpeg libegl1 libgl1
 
       - name: Run structural evals
         working-directory: src/apps/api

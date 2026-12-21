@@ -47,7 +47,7 @@ from app.db_locks import (
     lock_creator,
     transient_sqlstate,
 )
-from app.kria import overlay_set, scene_set
+from app.kria import cutaway_chat, overlay_set, scene_set
 from app.kria.api_schemas import (
     EDITOR_STATE_MAX_BYTES,
     KriaProblemOut,
@@ -3881,6 +3881,7 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
     public_state.pop("suggestion_suppressed", None)
     public_state.pop(overlay_set.STATE_KEY, None)
     public_state.pop(scene_set.STATE_KEY, None)
+    public_state.pop(cutaway_chat.STATE_KEY, None)
     private_direction = (
         thread.creator_direction_snapshot
         if isinstance(getattr(thread, "creator_direction_snapshot", None), dict)
@@ -4072,7 +4073,9 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
                 ),
                 created_at=event.created_at,
             )
-            for event in scene_set.visible_events(overlay_set.visible_events(event_rows))
+            for event in cutaway_chat.visible_events(
+                scene_set.visible_events(overlay_set.visible_events(event_rows))
+            )
         ],
         created_at=thread.created_at,
         updated_at=thread.updated_at,
