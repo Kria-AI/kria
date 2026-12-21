@@ -1582,6 +1582,13 @@ class Settings(BaseSettings):
     # the mic. Audio is never stored. Apply: `fly secrets set VOICE_DICTATION_ENABLED=false`
     # (api) + restart.
     voice_dictation_enabled: bool = True
+    # KRI-1810: the iPhone reports what it saw when a send or a save did not reach the server
+    # (codes only, `POST /me/client-stage-events`). Default FALSE. Off: the route 404s and the
+    # `client_stage_events` capability is not advertised, so the app sends nothing and old rows
+    # stay until the sweep. Apply: `fly secrets set CLIENT_STAGE_EVENTS_ENABLED=true` (api).
+    client_stage_events_enabled: bool = False
+    # Rows received longer ago than this are deleted daily by `tasks.prune_client_stage_events`.
+    client_stage_event_retention_days: int = 30
     # One word at a time for caption `Display: Word` (`karaoke.single_word`, capability
     # `singleWordText`): the layer's runs are standalone-centred words and only the active one
     # is drawn. Emitted only when `singleWordText` is in PHONE_RENDER_VERIFIED_FEATURES (fly
@@ -3172,6 +3179,17 @@ class Settings(BaseSettings):
         "prerequisite for the render worker ever restarting on a missed "
         "wake-hook call. 5x the fastest Beat interval (2 min, the render- "
         "worker lifecycle poll) so one or two missed ticks don't false-alarm.",
+    )
+
+    BEAT_WATCHDOG_ENABLED: bool = Field(
+        default=True,
+        description="KRI-1650 kill switch. On: the `light` worker (the one "
+        "consuming `maintenance` with Beat embedded via -B) exits with code 70 "
+        "when its Beat child is dead, or when Beat has written no "
+        "beat:last_publish_at stamp for 5 minutes, so Fly's on-failure "
+        "policy restarts the machine. Never exits in the first 3 minutes or "
+        "when Redis is unreadable. Off: no watchdog thread starts. Apply: "
+        "fly secret + restart light. See docs/runbooks/stalled-scheduler-recovery.md.",
     )
 
     lyrics_optional_enabled: bool = Field(
