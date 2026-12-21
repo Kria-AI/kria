@@ -179,6 +179,21 @@ final class SceneChatUITests: XCTestCase {
         app.buttons["scene-editor-save"].tap()
     }
 
+    private func standsAtTheLimit(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        let count = element(app, "scene-editor-count")
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            if count.exists, count.label.hasPrefix("500"), (field(app).value as? String)?.count == 500 { return true }
+            if Date() >= deadline { return false }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+    }
+
+    private func limitReading(_ app: XCUIApplication) -> String {
+        let count = element(app, "scene-editor-count")
+        return "count \(count.exists ? count.label : "missing"), field \((field(app).value as? String)?.count ?? -1) characters"
+    }
+
     func testIdeasAnEditedIdeaAndAnOwnPromptAreMadeAndUndoTakesOutOne() {
         let app = launch()
         openIdeas(app)
@@ -376,6 +391,32 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertFalse(element(app, "scene-status-card").exists, "nothing is made")
         XCTAssertFalse(element(app, "scene-ideas-card").exists)
         shot(app, "kri1711-not-now")
+    }
+
+    /// KRI-1890: the field refuses what does not fit, and the caret stays where the creator put it. At the limit a
+    /// keystroke in the middle adds nothing and pushes nothing off the end; after one character is deleted there, the
+    /// next one goes in at the same place, not at the end (the old field moved the caret to the end).
+    func testTypingInTheMiddleAtTheLimitKeepsTheCaretAndTheEnd() {
+        let app = launch()
+        openIdeas(app)
+        app.buttons["scene-describe-own"].tap()
+        XCTAssertTrue(field(app).waitForExistence(timeout: 5))
+        field(app).typeText(String(repeating: "Goal. ", count: 87))
+        XCTAssertTrue(standsAtTheLimit(app, timeout: 10), "the field stops at the server's limit: \(limitReading(app))")
+        // The field shows the last lines of the 500 characters ("... Goal. Go"), so its middle line is the middle of the
+        // text. Its top lines can sit under the floating Chat/Editor bar, where a tap moves no caret.
+        field(app).coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        field(app).typeText("Z")
+        field(app).typeText(XCUIKeyboardKey.delete.rawValue)
+        field(app).typeText("Y")
+        settle(field(app))
+        let value = (field(app).value as? String) ?? ""
+        let tail = "…\(value.suffix(16))"
+        XCTAssertTrue(value.contains("Y") && !value.hasSuffix("Y"), "the last letter went in where the caret was, not at the end: \(tail)")
+        XCTAssertFalse(value.contains("Z"), "a keystroke at the limit adds nothing: \(tail)")
+        XCTAssertTrue(value.hasSuffix("Goal. Go"), "typing in the middle pushed nothing off the end: \(tail)")
+        XCTAssertTrue(standsAtTheLimit(app, timeout: 0), "the field is at the limit again: \(limitReading(app))")
+        shot(app, "kri1890-caret")
     }
 
     func testTurkishLongTitlesARightToLeftQuoteAndTheLargestTextKeepTheActionsOnTheCard() {
