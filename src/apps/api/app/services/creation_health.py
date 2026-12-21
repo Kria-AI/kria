@@ -84,7 +84,7 @@ TURN_ABANDONED = "abandoned"
 TURN_DELIVERED = ("completed", "awaiting_approval")
 
 # posting_* and clips_ready_partial: the render finished; only publishing or some clips fell short.
-_RENDER_SUCCESS = tuple(
+RENDER_SUCCESS = tuple(
     sorted(
         PLAN_ITEM_JOB_READY
         | {
@@ -97,7 +97,7 @@ _RENDER_SUCCESS = tuple(
 # `failed` is no JobStatus member: `_compensate_failed_dispatch` writes it (with the reason
 # `kria_dispatch_aborted`) on the Job an approval minted but could not settle.
 _RENDER_ABORTED_STATUS = "failed"
-_RENDER_FAILED = tuple(
+RENDER_FAILED = tuple(
     sorted(
         (
             PLAN_ITEM_JOB_FAILED
@@ -112,8 +112,8 @@ _RENDER_FAILED = tuple(
 # An iPhone render that failed never leaves `awaiting_device`: the phone, the reaper and export
 # verification only set `Job.failure_reason` (`apply_device_failure_variant_update`), and a retry
 # clears it again. So this status with a reason is a failed render, without one it is waiting.
-_RENDER_DEVICE_STATUS = JobStatus.AWAITING_DEVICE.value
-_RENDER_NOT_AN_ATTEMPT = (JobStatus.CANCELLED.value, JobStatus.DRAFT.value)
+RENDER_DEVICE_STATUS = JobStatus.AWAITING_DEVICE.value
+RENDER_NOT_AN_ATTEMPT = (JobStatus.CANCELLED.value, JobStatus.DRAFT.value)
 _CLEARED_SCAN_SKEW = timedelta(minutes=5)
 
 DEFINITIONS: dict[str, str] = {
@@ -226,10 +226,10 @@ async def _render_rows(
     db: AsyncSession, since: datetime, until: datetime
 ) -> list[tuple[date, str, str | None, int]]:
     status = Job.status
-    device_failed = and_(status == _RENDER_DEVICE_STATUS, Job.failure_reason.is_not(None))
-    failed = or_(status.in_(_RENDER_FAILED), device_failed)
+    device_failed = and_(status == RENDER_DEVICE_STATUS, Job.failure_reason.is_not(None))
+    failed = or_(status.in_(RENDER_FAILED), device_failed)
     bucket = case(
-        (status.in_(_RENDER_SUCCESS), "success"),
+        (status.in_(RENDER_SUCCESS), "success"),
         (failed, "failed"),
         else_="in_progress",
     )
@@ -243,7 +243,7 @@ async def _render_rows(
         .where(
             Job.created_at >= since,
             Job.created_at < until,
-            status.not_in(_RENDER_NOT_AN_ATTEMPT),
+            status.not_in(RENDER_NOT_AN_ATTEMPT),
             Job.user_id != SYNTHETIC_USER_ID,
         )
         .group_by(day, bucket, code)

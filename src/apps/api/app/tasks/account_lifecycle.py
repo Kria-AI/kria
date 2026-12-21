@@ -21,6 +21,7 @@ deleted synchronously (cheap), the GCS bytes are swept here (potentially slow).
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -28,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 
 import structlog
 from billiard.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import Text, and_, cast, delete, func, or_, select
 
 from app.config import settings
 from app.database import sync_session
@@ -42,6 +43,7 @@ from app.services.job_storage_paths import (
     normalize_job_storage_path,
     project_media_reference_lock_key,
 )
+from app.services.pool_asset_refs import plan_source_paths
 from app.services.video_poster_cleanup import (
     jobs_with_video_poster_cleanup_receipts,
     reconcile_video_poster_cleanup_receipts,
@@ -54,6 +56,7 @@ _JOB_STORAGE_DELETION_LEASE = timedelta(minutes=10)
 _JOB_STORAGE_DELETION_RETRY_BASE_S = 60
 _JOB_STORAGE_DELETION_RETRY_MAX_S = 3600
 _JOB_STORAGE_DELETION_RETENTION = timedelta(days=30)
+_TAKE_FOLDER_RECHECK = timedelta(days=1)
 # Cleanup service: 2 receipts/job × at most 3 GCS calls × 3s × 2 jobs =
 # 36s worst-case storage time, leaving headroom inside this task's 60s soft limit.
 _VIDEO_POSTER_CLEANUP_SWEEP_LIMIT = 2
@@ -130,6 +133,22 @@ def _library_storage_owner(path: str) -> uuid.UUID | None:
     return owner if candidate == str(owner) else None
 
 
+def _take_folder_waits(prefix: str, outbox_job_id: uuid.UUID, protected_paths: set[str]) -> bool:
+    """Whether a deleted take's folder stays queued because an edit still shows a file in it.
+
+    Migration 0148 queues `users/{owner}/plan/{post}/pool/{take}/` under the take's own id. Its
+    cleanup ends only once the last edit lets go of the file (KRI-1866). Every other deletion
+    still leaves its protected files for good.
+    """
+    parts = prefix.split("/")
+    is_take_folder = (
+        len(parts) == 7
+        and (parts[0], parts[2], parts[4], parts[6]) == ("users", "plan", "pool", "")
+        and parts[5] == str(outbox_job_id)
+    )
+    return is_take_folder and any(path.startswith(prefix) for path in protected_paths)
+
+
 def _filter_referenced_project_storage(
     object_paths: list[str],
     object_prefixes: list[str],
@@ -180,6 +199,31 @@ def _project_storage_references(db, owner_id: uuid.UUID) -> set[str]:
     return references
 
 
+def _edit_plan_storage_references(db, owner_id: uuid.UUID, targets: list[str]) -> set[str]:
+    """Files another edit still shows, among the ones being deleted (KRI-1866).
+
+    A generated clip placed as an overlay card, or pinned as a phone visual, is named only in that
+    job's plan. Only plans whose text mentions a target are read, so a sweep never loads every
+    plan the creator has. The needle is the target as it appears inside JSON text.
+    """
+    needles = [json.dumps(target, ensure_ascii=False)[1:-1] for target in targets if target]
+    if not needles:
+        return set()
+    plan_text = cast(Job.assembly_plan, Text)
+    plans = db.scalars(
+        select(Job.assembly_plan).where(
+            Job.user_id == owner_id,
+            or_(*(func.strpos(plan_text, needle) > 0 for needle in needles)),
+        )
+    ).all()
+    return {
+        candidate
+        for plan in plans
+        for value in plan_source_paths(plan)
+        if (candidate := normalize_job_storage_path(value)) is not None
+    }
+
+
 def _library_storage_references(db, owner_id: uuid.UUID) -> set[str]:
     # Adoption transfers cleanup responsibility to the library's generation-
     # pinned retention policy, even when the original project is removed.
@@ -220,8 +264,10 @@ def _guard_project_storage_targets(
             db.execute(
                 select(func.pg_advisory_xact_lock(project_media_reference_lock_key(owner_id)))
             )
+        targets = [*object_paths, *object_prefixes]
         for owner_id in sorted(owner_ids):
             references.update(_project_storage_references(db, owner_id))
+            references.update(_edit_plan_storage_references(db, owner_id, targets))
             references.update(_library_storage_references(db, owner_id))
         paths, prefixes = _filter_referenced_project_storage(
             object_paths, object_prefixes, references
@@ -489,6 +535,7 @@ def purge_job_storage(outbox_id: str) -> dict:
     prefixes_verified = 0
     prefixes_pending = 0
     retry_not_before: datetime | None = None
+    waiting: list[str] = []
     project_payload = (
         isinstance(payload, dict)
         and isinstance(payload.get("_creation_project_exact_paths"), list)
@@ -508,22 +555,31 @@ def purge_job_storage(outbox_id: str) -> dict:
                     guarded_prefixes, protected_paths=protected_paths
                 )
                 deleted += prefix_deleted
+                waiting = [
+                    prefix
+                    for prefix in guarded_prefixes
+                    if prefix not in failed_prefixes
+                    and _take_folder_waits(prefix, job_id, protected_paths)
+                ]
         except SoftTimeLimitExceeded:
             raise
         except Exception as exc:  # noqa: BLE001 — lease recovery handles outages
             deleted = 0
             failed = object_paths
             failed_prefixes = object_prefixes
+            waiting = []
             error = f"{type(exc).__name__}: {exc}"
         remaining_payload = {
             "_creation_project_exact_paths": failed,
-            "_creation_project_prefixes": failed_prefixes,
+            "_creation_project_prefixes": [*failed_prefixes, *waiting],
         }
         failed_count = len(failed) + len(failed_prefixes)
-        completed = not failed_count
+        completed = not failed_count and not waiting
         if failed_count and error is None:
             target_label = "storage targets" if failed_prefixes else "storage objects"
             error = f"{failed_count} {target_label} could not be deleted"
+        elif waiting and not failed_count:
+            retry_not_before = datetime.now(UTC) + _TAKE_FOLDER_RECHECK
     elif isinstance(payload, list):
         try:
             with _guard_project_storage_targets(payload, []) as (guarded_paths, _, _):
@@ -612,6 +668,14 @@ def purge_job_storage(outbox_id: str) -> dict:
                 prefixes_pending=prefixes_pending,
             )
         return result
+    if waiting and not failed_count:
+        log.info(
+            "purge_job_storage_waiting_for_edits",
+            outbox_id=outbox_id,
+            deleted=deleted,
+            folders_in_use=len(waiting),
+        )
+        return {"status": "pending", "deleted": deleted, "failed": 0}
     if not completed:
         log.warning(
             "purge_job_storage_pending_retry",

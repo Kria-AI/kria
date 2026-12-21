@@ -93,7 +93,9 @@ editor Save (`_editor_commit_item`), `DELETE /creation-threads/{id}`,
 `POST /personas/reset`, `PATCH /personas/{id}`, phone export completion
 (`_complete_device_export`, both transactions), account deletion (the user
 before the media lock), and the photo-story generate, delete and restore
-routes. `message_thread` and `CreatorDirectionService` already took the
+routes, and every transaction of the plan tasks in
+`tasks/content_plan_build.py` (`_lock_owned_plan_persona` takes her row and
+her media lock before the plan). `message_thread` and `CreatorDirectionService` already took the
 creator first, with `FOR UPDATE`.
 
 Tests: `tests/routes/test_creator_lock_order_postgres.py` runs each pair of
@@ -160,7 +162,6 @@ advisory locks). Each is planned separately:
 
 | Path | Order today | Plan |
 | --- | --- | --- |
-| `tasks/content_plan_build.py::generate_content_plan` (final transaction) | plan rows → `onboarding_status` write (implicit `users` lock) | Move the status bump into a second short transaction (KRI-1865 PR B) |
 | `routes/creator_agent.py::_execute_creator_craft` | job edit → `stage_prepared_style_edit` (`users FOR UPDATE`) | Not yet planned; learning accounts only |
 | `tasks/kria_runtime.py` (`stage_prepared_style_edit_sync`) | not traced | Not yet planned |
 

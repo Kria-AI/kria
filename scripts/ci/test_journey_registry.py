@@ -371,6 +371,75 @@ class JourneyRegistryTests(unittest.TestCase):
             self.tree.manifest.write_text(json.dumps(rows))
             self.assertEqual(self.tree.check(), [], live)
 
+    def test_skip_step_drops_files_a_prior_step_already_ran(self):
+        camera = registry.api_tests("kri-729-camera-roll-recommendations")
+        overlap = set(camera) & set(registry.step_files("kri-492-length-ownership"))
+        self.assertTrue(
+            overlap, "camera-roll no longer shares export files with KRI-492"
+        )
+        kept = registry.tests_for_ids(
+            ["kri-729-camera-roll-recommendations"],
+            skip_step="kri-492-length-ownership",
+        )
+        self.assertEqual(set(kept), set(camera) - overlap)
+        self.assertTrue(kept)
+        self.assertEqual(
+            registry.tests_for_ids(["kri-729-camera-roll-recommendations"]),
+            camera,
+        )
+
+    def test_offline_batch_deduplicates_shared_files_and_honours_selection(self):
+        both = registry.offline_batch_files(
+            ["kri-653-silent-take", "kri-808-clip-speech-language"]
+        )
+        silent = set(registry.step_files("kri-653-silent-take"))
+        speech = set(registry.step_files("kri-808-clip-speech-language"))
+        self.assertEqual(set(both), silent | speech)
+        self.assertEqual(len(both), len(set(both)))
+        self.assertLess(len(both), len(silent) + len(speech))
+        self.assertEqual(
+            registry.offline_batch_files(["kri-623-ruled-out-clips"]),
+            registry.step_files("kri-623-ruled-out-clips"),
+        )
+        self.assertEqual(
+            registry.offline_batch_files(["kri-384-library-ingest"]),
+            [],
+        )
+        merope = registry.offline_batch_files(["kri-787-merope-t1-replay"])
+        self.assertIn("tests/kria/test_kri787_merope_t1_runtime_postgres.py", merope)
+        with_named_cut = registry.offline_batch_files(
+            ["kri-787-merope-t1-replay", "kri-551-consented-retakes"]
+        )
+        self.assertNotIn(
+            "tests/kria/test_kri787_merope_t1_runtime_postgres.py", with_named_cut
+        )
+        plaza = registry.offline_batch_files(["kri-1029-1030-plaza-title"])
+        self.assertEqual(plaza, registry.api_tests("kri-1029-1030-plaza-title"))
+
+    def test_offline_batch_covers_marked_steps_the_workflow_no_longer_names(self):
+        workflow = (SCRIPT.parents[2] / ".github/workflows/ci.yml").read_text()
+        self.assertIn("journey_registry.py offline-batch", workflow)
+        self.assertEqual(registry.check(), [])
+        for step in (
+            "kri-215-learning-loop",
+            "kri-623-ruled-out-clips",
+            "kri-648-phone-text",
+        ):
+            self.assertNotIn(f"journey_registry.py step {step}", workflow)
+            self.assertTrue(registry.step_files(step))
+
+    def test_camera_roll_workflow_skips_export_files_only_after_kri492(self):
+        workflow = (SCRIPT.parents[2] / ".github/workflows/ci.yml").read_text()
+        step = workflow.split(
+            "Verify camera-roll ideas, item states and export proof on the server", 1
+        )[1].split("Seal portable fixture inputs for this exact workflow attempt", 1)[0]
+        self.assertIn("--skip-step kri-492-length-ownership", step)
+        self.assertIn("kri-492-length-ownership", step)
+        self.assertIn(
+            "tests kri-729-camera-roll-recommendations",
+            step,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

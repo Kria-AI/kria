@@ -1941,6 +1941,11 @@
             "title": "Choice Questions",
             "type": "boolean"
           },
+          "client_stage_events": {
+            "default": false,
+            "title": "Client Stage Events",
+            "type": "boolean"
+          },
           "clip_order_cards": {
             "default": false,
             "title": "Clip Order Cards",
@@ -10029,6 +10034,11 @@
             "nullable": true,
             "title": "Brands",
             "type": "array"
+          },
+          "cutaway": {
+            "default": false,
+            "title": "Cutaway",
+            "type": "boolean"
           },
           "deduped": {
             "default": false,

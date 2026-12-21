@@ -2,6 +2,146 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.48.0] - 2026-12-21
+
+### Changed
+- feat(api): record what the iPhone saw when a send or save failed (KRI-1810, server) (#2824) <!-- release-pr: 2824 -->
+
+## [0.92.47.0] - 2026-12-21
+
+### Changed
+- fix(locks): plan tasks lock the creator and her media lock first (KRI-1865 PR B) (#2853) <!-- release-pr: 2853 -->
+
+## [0.92.46.0] - 2026-12-21
+
+### Fixed
+- fix(kria): name, offer and group Turkish chat replies truthfully (KRI-1845) (#2852) <!-- release-pr: 2852 -->
+
+## [0.92.45.0] - 2026-12-21
+
+### Fixed
+- fix(kria): a title look she picked keeps going when she asks for a title colour, in her colour (KRI-1864) (#2848) <!-- release-pr: 2848 -->
+
+## [0.92.44.0] - 2026-12-21
+
+### Changed
+- fix(api): delete a kept take file once the last edit lets go of it (KRI-1866) (#2833) <!-- release-pr: 2833 -->
+
+## [0.92.43.0] - 2026-12-21
+
+### Changed
+- fix(captions): stop a chat caption move before the face (KRI-1844 PR C) (#2829) <!-- release-pr: 2829 -->
+
+## [0.92.42.0] - 2026-12-21
+
+### Changed
+- Batch portable journey-offline pytest steps onto four workers (#2849) <!-- release-pr: 2849 -->
+
+## [0.92.41.0] - 2026-12-20
+
+### Changed
+- Light worker restarts itself when its embedded Beat dies or goes silent (KRI-1650) (#2810) <!-- release-pr: 2810 -->
+
+## [0.92.40.0] - 2026-12-20
+
+### Changed
+- chore(research): weekly TikTok artifact refresh 2026-12-06 (#2721) <!-- release-pr: 2721 -->
+
+## [0.92.39.0] - 2026-12-20
+
+### Changed
+- fix(ios): render a slide's exact tilt preview once the drag rests, not once per step (KRI-1885) (#2837) <!-- release-pr: 2837 -->
+
+## [0.92.38.0] - 2026-12-20
+
+### Changed
+- Add a pstack verification skill for the Kria web app and iOS simulator (#2761) <!-- release-pr: 2761 -->
+
+## [0.92.37.0] - 2026-12-20
+
+### Fixed
+- fix(kria): never announce the previous video as ready before a remake is queued (KRI-1863) (#2823) <!-- release-pr: 2823 -->
+
+## [0.92.36.0] - 2026-12-20
+
+### Changed
+- ios(chat): pin after a resize everywhere, report a blank chat (KRI-1846) (#2815) <!-- release-pr: 2815 -->
+
+## [0.92.35.0] - 2026-12-20
+
+### Changed
+- test(prod-profile): record 109 production-on switches in the prod flag snapshot (KRI-1879) (#2822) <!-- release-pr: 2822 -->
+
+## [0.92.34.0] - 2026-12-20
+
+### Changed
+- fix(ios): "I don't want this plan" and "Use this order" never race (KRI-1862) (#2806) <!-- release-pr: 2806 -->
+
+## [0.92.33.0] - 2026-12-20
+
+### Changed
+- feat(api): admin list of every signup and what they tried to make (KRI-1807) (#2808) <!-- release-pr: 2808 -->
+
+## [0.92.32.0] - 2026-12-20
+
+### Changed
+- fix(editor-chat): count clips as the screen plays them and name the one removed (KRI-1848 PR A) (#2818) <!-- release-pr: 2818 -->
+
+## [0.92.31.0] - 2026-12-20
+
+### Changed
+- fix(api): delete a generated take's files when its post is deleted (KRI-1866) (#2820) <!-- release-pr: 2820 -->
+
+## [0.92.30.0] - 2026-12-20
+
+### Changed
+- Evaluate fal transitions against native edits and reject broken takes (KRI-1833) (#2846) <!-- release-pr: 2846 -->
+
+## [0.92.29.0] - 2026-12-20
+
+### Changed
+- Paper-white chat scrim and floating frosted composer (#2845) <!-- release-pr: 2845 -->
+
+## [0.92.28.0] - 2026-12-20
+
+### Changed
+- Generate a fal instrumental and mix it under original audio (KRI-1825) (#2841) <!-- release-pr: 2841 -->
+
+## [0.92.27.0] - 2026-12-20
+
+### Changed
+- Extract reference frames and flag stale effect joins (KRI-1821) (#2840) <!-- release-pr: 2840 -->
+
+## [0.92.26.0] - 2026-12-20
+
+### Changed
+- ci: run shared export-verification tests once in journey-offline (#2843) <!-- release-pr: 2843 -->
+
+## [0.92.25.0] - 2026-12-20
+
+### Changed
+- Offer generated cutaways from chat over quoted speech (KRI-1822) (#2842) <!-- release-pr: 2842 -->
+
+## [0.92.24.0] - 2026-12-20
+
+### Changed
+- feat(api): choose generated effect, model and prompt from footage (KRI-1820) (#2839) <!-- release-pr: 2839 -->
+
+## [0.92.23.0] - 2026-12-20
+
+### Changed
+- feat(ios): make, swap and trim generated clips (KRI-1822) (#2817) <!-- release-pr: 2817 -->
+
+## [0.92.22.0] - 2026-12-20
+
+### Changed
+- fix(kria): part searches bounded and only where a line can go, under her order too (KRI-1887, KRI-1859) (#2838) <!-- release-pr: 2838 -->
+
+## [0.92.21.0] - 2026-12-20
+
+### Changed
+- iOS chat: header format pill, footage strip, look carousel (#2798) <!-- release-pr: 2798 -->
+
 ## [0.92.20.0] - 2026-12-20
 
 ### Fixed

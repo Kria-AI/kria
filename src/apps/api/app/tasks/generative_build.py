@@ -7721,7 +7721,7 @@ def unified_visual(row: Any) -> Any:
     """
     from app.pipeline.unified_montage import UnifiedClip  # noqa: PLC0415
     from app.services.clip_facts import visual_capture_time  # noqa: PLC0415
-    from app.services.story_parts import camera_number, visual_place  # noqa: PLC0415
+    from app.services.story_parts import camera_number, city_of, visual_place  # noqa: PLC0415
 
     kind = "image" if row.kind == "image" else "video"
     if kind == "video" and not (row.duration_s and row.duration_s > 0):
@@ -7734,6 +7734,7 @@ def unified_visual(row: Any) -> Any:
         analysis=dict(row.analysis or {}),
         capture_time=visual_capture_time(getattr(row, "capture", None)),
         place=visual_place(getattr(row, "capture", None)),
+        city=city_of(getattr(row, "capture", None)),
         lane="asset",
         kind=kind,
         manifest_id=f"asset-{row.id}",
@@ -8359,10 +8360,11 @@ def _unified_montage_clips(
     from app.pipeline.unified_montage import UnifiedClip  # noqa: PLC0415
     from app.services.clip_facts import (  # noqa: PLC0415
         assignment_facts,
+        capture_from_assignment,
         capture_time_from_facts,
         facts_for_prompt,
     )
-    from app.services.story_parts import camera_number, place_of  # noqa: PLC0415
+    from app.services.story_parts import camera_number, city_of, place_of  # noqa: PLC0415
 
     clips: list[UnifiedClip] = []
     for path, entry in zip(clip_paths, entries, strict=True):
@@ -8382,6 +8384,7 @@ def _unified_montage_clips(
                 facts=tuple(facts),
                 capture_time=capture_time_from_facts(facts),
                 place=place_of(facts),
+                city=city_of(capture_from_assignment(entry)) if facts else None,
                 camera_number=camera_number((entry or {}).get("source_filename")),
             )
         )
@@ -8816,7 +8819,7 @@ def _run_phone_unified_montage_job(
                 # KRI-881: sourced wording the creator approved, replayed without a new search.
                 prepared_research=_approved_research(snapshot),
                 drops=text_drops,
-                story_parts=getattr(candidate, "story_parts", ()),
+                story_parts=getattr(candidate, "text_parts", ()),
             )
         except CreationTextClarification as asked:
             # KRI-1456: the composer asked the creator something. When the plan already draws
@@ -16710,7 +16713,7 @@ def _style_rows_keeping_title_look(rows: list[dict], *, job_id: str, canvas: Any
     styled = [row if is_title_look_row(row) else restyled[row["id"]] for row in rows]
     # Q1 run 4: nothing measured the pixels under the final title block; outline a line the
     # footage swallows (`TITLE_LEGIBILITY_ENABLED`). Off or unmeasured: the rows as they were.
-    from app.pipeline.intro_scene_pick import intro_ink_pass  # noqa: PLC0415
+    from app.pipeline.intro_scene_pick import asked_title_color, intro_ink_pass  # noqa: PLC0415
     from app.pipeline.phone_subtitled_plan import _STORY_CANVAS  # noqa: PLC0415
     from app.pipeline.phone_title_legibility import title_legibility_pass  # noqa: PLC0415
     from app.services.phone_text_styling import (  # noqa: PLC0415
@@ -16719,8 +16722,14 @@ def _style_rows_keeping_title_look(rows: list[dict], *, job_id: str, canvas: Any
     )
 
     title_canvas = canvas if canvas is not None else _STORY_CANVAS
-    # KRI-1611: an intro scene takes the one ink of its pinned order that reads on the take.
-    styled = intro_ink_pass(styled, generation_title_frames(), canvas=title_canvas)
+    # KRI-1611: an intro scene takes the one ink of its pinned order that reads on the take;
+    # KRI-1864: the colour she asked for the title instead, when she asked for one.
+    styled = intro_ink_pass(
+        styled,
+        generation_title_frames(),
+        canvas=title_canvas,
+        color=asked_title_color(current_phone_text_policy()),
+    )
     styled, legibility_receipt = title_legibility_pass(
         styled,
         generation_title_frames(),
@@ -17271,6 +17280,7 @@ def _intro_scene_title_rows(
     from app.pipeline.intro_scene_pick import (  # noqa: PLC0415
         ask_for_fit,
         fit_intro_scene,
+        has_look_ask,
         has_text_ask,
         language_of,
         pinned_intro_scene,
@@ -17279,7 +17289,10 @@ def _intro_scene_title_rows(
     ask = pinned_intro_scene(title_look_plan)
     if ask is None or reserve_logo or not settings.title_look_enabled:
         return None
-    if has_text_ask(current_phone_text_policy() or {}):
+    # KRI-1864: her look keeps going past her colour ask (dispatch stamps that only for a look
+    # she picked); `_style_rows_keeping_title_look` draws it in her colour.
+    asked = has_look_ask if ask.get("source") == "creator" else has_text_ask
+    if asked(current_phone_text_policy() or {}):
         return None
     # KRI-1612: the seeded stamp as it is, or the model arm's one pinned scene (a decline, a
     # failed or missing answer: today's rows).

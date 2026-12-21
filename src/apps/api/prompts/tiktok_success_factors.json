@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-29-research-23",
+  "version": "2026-12-06-research-24",
   "_comment": "Codified 'why short-form videos perform' levers, injected into generate_persona.txt, generate_content_plan.txt and write_intro_text.txt so plan/hook decisions cite real strategy. Two provenances, NEVER conflated: 'corpus' = observed in our own fetched engagement data (view_index = views / account median); 'public' = curated from public TikTok Creator docs. Body fields carry NO @handles/captions verbatim — attribution lives in `source`. PERSONA_PROMPT_VERSION and CONTENT_PLAN_PROMPT_VERSION are fingerprints of this file; bumping `version` still requires bumping IntroTextWriterAgent.spec.prompt_version (the coupling guard).",
   "factors": [
     {
@@ -305,6 +305,18 @@
       "provenance": "corpus",
       "evidence": "In our Nov 2026 fetched lifestyle-educator set, a candid one-shot moment captioned as 'the visible part of the iceberg' (literal translation) indexed ~2.3x the account median. Modest outperformance; mentioned here as a testable framing device alongside the creator's stronger performers",
       "source": "tiktok market research 2026-11-22 (lifestyle-educator account)"
+    },
+    {
+      "id": "no-hashtag-raw-caption-corpus-20",
+      "factor": "For lifestyle and travel creators, posting with zero hashtags and a plain declarative caption can outperform hashtagged equivalents — prioritize the sentence over the tags",
+      "why": "Hypothesis from one account's December 2026 pattern: when a creator's highest performers all have 0 hashtags and their lower performers have 3-4, the absence of hashtags may correlate with more authentic, spontaneous content — or the algorithm weights caption authenticity differently. The direction and mechanism are unconfirmed.",
+      "applies_to": [
+        "hook",
+        "plan"
+      ],
+      "provenance": "corpus",
+      "evidence": "In our Dec 2026 fetched lifestyle-travel set, one account's top 5 performers (indexed 1.3–21x) all had 0 hashtags, while posts with 1+ hashtags clustered below 1.5x the account median. The correlation holds within this one account; not tested cross-account or against matched-content controls.",
+      "source": "tiktok market research 2026-12-06 (lifestyle-travel account)"
     },
     {
       "id": "lifestyle-tutorial-educator-corpus-19",
