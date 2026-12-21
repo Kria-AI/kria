@@ -4890,6 +4890,11 @@
    "app/routes/_copilot.py",
    "I couldn't make that change, so I left everything as it was, my last change included. Tell me what to change, or say \"undo\" to only undo my last change.",
    "Bu değişikliği yapamadım, o yüzden son değişikliğim dahil her şeyi olduğu gibi bıraktım. Neyi değiştireyim söyle ya da yalnızca son değişikliğimi geri almam için \"geri al\" de."
+  ],
+  [
+   "app/routes/_copilot.py",
+   "I can't undo my last change from chat right now, so I left everything as it was and didn't make the new change either. Tell me exactly what to change and I'll do just that.",
+   "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden her şeyi olduğu gibi bıraktım ve yeni değişikliği de yapmadım. Neyi değiştireyim, tam olarak söyle; yalnızca onu yapayım."
   ]
  ],
  "retired": [

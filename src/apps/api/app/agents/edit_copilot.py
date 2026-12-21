@@ -338,24 +338,36 @@ _BULK_OPS = {"add_unused_sources", "set_media_duration", "stack_images"}
 # set_intro_layout, but that restriction lives client-side (apply-ops.ts);
 # there is nothing to enforce here since there is no server draft state.
 _HISTORY_OPS = frozenset({"undo_last_edit", "repeat_last_edit"})
-# KRI-1848: the rejection reason of a correction whose change this parse could not keep whole.
+# KRI-1848: rejection reasons of a correction ("no, not that, do X" = undo_last_edit then X) that
+# this parse could not keep whole: part of X was lost, or the undo itself was not on offer.
 CORRECTION_INCOMPLETE = "correction_incomplete"
-_CORRECTION_ATOMIC = (
-    "a correction undoes the last change only together with the change asked for; "
-    "part of that change could not be made, so neither was applied"
-)
+CORRECTION_NO_UNDO = "correction_no_undo"
+_CORRECTION_ATOMIC = {
+    CORRECTION_INCOMPLETE: (
+        "a correction undoes the last change only together with the change asked for; "
+        "part of that change could not be made, so neither was applied"
+    ),
+    CORRECTION_NO_UNDO: (
+        "a correction makes the change asked for only together with undoing the last change; "
+        "that undo is not available, so neither was applied"
+    ),
+}
 
 
-def _correction_lost_a_part(raw_ops: list[Any], ops: list[dict], state: _ParseState) -> bool:
-    """KRI-1848: the model bundled undo_last_edit with a change, the undo survived this parse,
-    and some part of the change did not (dropped, refused by the compile check, or rejected)."""
-    if len([raw for raw in raw_ops if isinstance(raw, dict)]) < 2:
-        return False
-    if not any(op.get("op") == "undo_last_edit" for op in ops):
-        return False
+def _correction_refusal(raw_ops: list[Any], ops: list[dict], state: _ParseState) -> str | None:
+    """KRI-1848: why a correction must change nothing, or None. The model bundled
+    undo_last_edit with a change and this parse kept one half without the other: the undo with
+    part of the change lost (dropped, refused by the compile check, rejected), or the change
+    with the undo dropped (not on offer). Either half alone would change the edit halfway."""
+    asked = [raw for raw in raw_ops if isinstance(raw, dict)]
+    names = {str(raw.get("op") or raw.get("type") or "").strip() for raw in asked}
+    if len(asked) < 2 or "undo_last_edit" not in names:
+        return None
     changes = [op for op in ops if op.get("op") != "undo_last_edit"]
+    if not any(op.get("op") == "undo_last_edit" for op in ops):
+        return CORRECTION_NO_UNDO if changes else None
     lost = [r for r in state.rejection_reasons if r.get("op") != "undo_last_edit"]
-    return not changes or bool(lost)
+    return CORRECTION_INCOMPLETE if not changes or lost else None
 
 
 # KRI-301: the ONLY ops a slide post accepts (`snapshot["surface"] == "slide_post"`).
@@ -5080,11 +5092,11 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 if item.reason != "held_back"
             )
 
-        if _correction_lost_a_part(raw_ops, ops, state):
-            # KRI-1848: "no, not that, do X" is undo_last_edit then X. With any part of X dropped
-            # above, the undo alone would change the edit halfway, so neither is applied. An undo
-            # asked for on its own is unaffected.
-            state.reject(op="bundle", reason=CORRECTION_INCOMPLETE, detail=_CORRECTION_ATOMIC)
+        correction = _correction_refusal(raw_ops, ops, state)
+        if correction is not None:
+            # KRI-1848: "no, not that, do X" is undo_last_edit then X, all or nothing. An undo or
+            # a change asked for on its own is unaffected.
+            state.reject(op="bundle", reason=correction, detail=_CORRECTION_ATOMIC[correction])
             ops = []
 
         reply = str(data.get("reply") or "").strip()

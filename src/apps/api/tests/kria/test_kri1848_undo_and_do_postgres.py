@@ -28,6 +28,10 @@ C10 (Tadic, #2863) The copilot's own preflight (its parser, or its per-op compil
     the change, so only the undo reaches the commit and the edit changes halfway. A bundled
     correction is all or nothing there too: the draft stays as it was. An undo asked for on its
     own still works afterwards.
+C11 (Tadic, #2863, the mirror) The preflight drops the leading undo (it is not on offer: a hand
+    edit on the guessed title, or a build too old for chat undo) and keeps the change: the
+    change alone lands on top of the wrong guess (C4's bug). Nothing is written; the reply says
+    the last change can't be undone from chat, so the new one wasn't made either.
 
 The only fakes are the copilot model (its JSON answers go through the real parser on the real
 snapshot) and the render queue; planner, compiler, drafts and locks run for real.
@@ -42,6 +46,7 @@ import pytest
 from app.agents.edit_copilot import EditCopilotAgent, EditCopilotInput
 from app.database import engine as async_engine
 from tests.kria.test_chat_undo_postgres import (  # noqa: F401 - fixtures
+    PHONE,
     UNDO,
     UNDONE,
     Copilot,
@@ -258,5 +263,41 @@ async def test_a_correction_whose_change_the_preflight_drops_changes_nothing(
         undone = _head(thread_id)
         assert undone["id"] != made["id"]
         assert _reply(thread_id).content.startswith("I undid my last change")
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["hand_edit_since", "old_build"])
+async def test_a_correction_whose_undo_the_preflight_drops_writes_nothing(
+    copilot: Copilot,  # noqa: F811
+    case: str,
+) -> None:
+    user_id, thread_id = _start()
+    copilot.answers = {
+        "Change the title look": [GUESS],
+        "No, not that. Make it yellow": [UNDO, YELLOW],
+    }
+    try:
+        await _say(user_id, thread_id, "Change the title look")
+        guess = _head(thread_id)
+        protocol: int | None = PHONE
+        if case == "hand_edit_since":  # KRI-1384 F1: the offer is gone
+            state = _staged(
+                guess, sid="s1", edit={"text_elements": [{**_hook(guess), "x_frac": 0.2}]}
+            )
+        else:  # KRI-1384 F11: no chat undo below protocol 50
+            state, protocol = _staged(guess, sid="s1"), PHONE - 1
+        drafts = len(_drafts(thread_id))
+
+        await _say(user_id, thread_id, "No, not that. Make it yellow", state, protocol=protocol)
+        assert "history_state" not in copilot.snapshots["No, not that. Make it yellow"], case
+        assert len(_drafts(thread_id)) == drafts, "C11: the change was not written alone"
+        assert _hook(_head(thread_id))["color"] == HOOK["color"]
+        reply = _reply(thread_id)
+        assert reply.event_type != "draft_applied", reply.content
+        assert reply.content.startswith("I can't undo my last change from chat right now"), (
+            reply.content
+        )
     finally:
         await async_engine.dispose()
