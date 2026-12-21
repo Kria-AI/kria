@@ -105,6 +105,20 @@ class UnsourcedNumber(ResearchUnavailable):
     """A written line states a number its cited facts do not (`ungrounded_numbers`)."""
 
 
+class NoRoom(ResearchUnavailable):
+    """No free spot for the explanation: it would cover the spoken words, the opening, or text
+    it may not replace (KRI-1847). The research itself may have worked; the creator can make
+    room, so it is never told as a search failure. ``str()`` stays the English check text."""
+
+
+class NoPause(NoRoom):
+    """A Talking edit with no pause between spoken lines long enough to read an explanation."""
+
+
+class NoClipMatch(ResearchUnavailable):
+    """The written explanation names something its clip's analysis does not show."""
+
+
 class NoUsableSources(ResearchUnavailable):
     """The grounded search ran and found nothing the source rules accept.
 
@@ -1819,12 +1833,44 @@ def _parted(bound: dict) -> bool:
 
 
 def research_windows(snapshot: dict) -> list[dict]:
-    """Where a legacy explanation may go; over story parts, only those the topic is about."""
+    """Where a legacy explanation may go; over story parts, only those the topic is about.
+
+    A window placement would always refuse is never offered (`_free_windows`)."""
+    return _free_windows(snapshot, _offered_research_windows(snapshot))
+
+
+def _offered_research_windows(snapshot: dict) -> list[dict]:
     windows = _research_windows(snapshot)
     if by_slot := _parts_by_slot(snapshot):
         # No window over a part about the topic: every window, as before the parts.
         return _offered_windows(windows, by_slot) or windows
     return windows
+
+
+def _free_windows(
+    snapshot: dict,
+    windows: list[dict],
+    *,
+    edge_tolerance_s: float = 0.0,
+    ignore_removed: bool = False,
+) -> list[dict]:
+    """``windows`` without those `_place_research_text` would refuse whatever is written there
+    (KRI-1847, prod 205cf2de: a place label over two clips blocks both, so the writer put the
+    score there twice and the paid research was thrown away). A window keeps its id, so an id
+    names the same span whichever windows are free, and a draft with nothing in the way is
+    offered exactly what it was."""
+    return [
+        row
+        for row in windows
+        if _placement_conflict(
+            snapshot,
+            float(row["start_s"]),
+            float(row["end_s"]),
+            edge_tolerance_s=edge_tolerance_s,
+            ignore_removed=ignore_removed,
+        )
+        is None
+    ]
 
 
 def _research_windows(snapshot: dict) -> list[dict]:
@@ -1885,7 +1931,7 @@ def _research_windows(snapshot: dict) -> list[dict]:
             window["previous_spoken_line"] = spoken[1][:200]
         result.append(window)
     if not result and _speech_lines(snapshot):
-        raise ResearchUnavailable(
+        raise NoPause(
             "There is no pause of at least 2 seconds between spoken lines for a readable "
             "explanation"
         )
@@ -1951,7 +1997,7 @@ def design_row_budget(hook_window: dict | None) -> int:
     return MAX_PREPARED_TEXTS - (hook_window is not None)
 
 
-def design_windows(snapshot: dict, text_design: str) -> list[dict]:
+def design_windows(snapshot: dict, text_design: str, *, only_free: bool = True) -> list[dict]:
     """One window per clip after the hook, for an informative text design.
 
     Neighbouring clips' cross-fades are left without text so no two lines overlap, and a clip
@@ -1967,21 +2013,43 @@ def design_windows(snapshot: dict, text_design: str) -> list[dict]:
     the topic is about, or searched on their own (KRI-1857), are offered, each tagged with its
     part; the rest of the video stays bare, and "every window" means every offered one. No
     window over the topic left: the windows as before the parts.
+
+    A window placement would refuse is left out (`_free_windows`); ``only_free=False`` keeps
+    them, to tell "blocked by text" from "no window" and to count a clip no line could reach.
     """
+    tolerance = _design_edge_tolerance(snapshot)
+
+    def free(windows: list[dict]) -> list[dict]:
+        # Placement reads a design's text bars this way (`designed_operations`).
+        if not only_free:
+            return windows
+        return _free_windows(snapshot, windows, edge_tolerance_s=tolerance, ignore_removed=True)
+
     if by_slot := _parts_by_slot(snapshot):
-        offered = _design_windows(snapshot, text_design, by_slot)
+        offered = free(_design_windows(snapshot, text_design, by_slot, only_free=only_free))
         if _over_the_topic(offered):
             return offered
-    return _design_windows(snapshot, text_design, {})
+    return free(_design_windows(snapshot, text_design, {}, only_free=only_free))
 
 
-def _design_windows(snapshot: dict, text_design: str, by_slot: dict[str, dict]) -> list[dict]:
+def _design_windows(
+    snapshot: dict, text_design: str, by_slot: dict[str, dict], *, only_free: bool = True
+) -> list[dict]:
     from app.pipeline.text_designs import TEXT_DESIGNS  # noqa: PLC0415
 
     guide = TEXT_DESIGNS[text_design].mode == "running_guide"
     min_window_s = _GUIDE_MIN_WINDOW_S if guide else _MIN_WINDOW_S
     if snapshot.get("spoken_edit"):
-        pauses = research_windows(snapshot)
+        # Free by the design's own placement rules before a guide picks the longest
+        # (``only_free=False``: every pause, for telling a blocked one from none).
+        pauses = _offered_research_windows(snapshot)
+        if only_free:
+            pauses = _free_windows(
+                snapshot,
+                pauses,
+                edge_tolerance_s=_design_edge_tolerance(snapshot),
+                ignore_removed=True,
+            )
         budget = design_row_budget(None)
         if guide and len(pauses) > budget:
             longest = sorted(pauses, key=lambda row: row["start_s"] - row["end_s"])[:budget]
@@ -2123,6 +2191,64 @@ def _is_story_seed(bar: dict) -> bool:
     )
 
 
+def _placement_bars(snapshot: dict, ignore_removed: bool) -> list[tuple[int, dict]]:
+    return [
+        (index, bar)
+        for index, bar in enumerate(snapshot.get("text_bars") or [])
+        if not (ignore_removed and bar.get("removed"))
+    ]
+
+
+def _placement_conflict(
+    snapshot: dict,
+    start: float,
+    end: float,
+    *,
+    edge_tolerance_s: float = 0.0,
+    ignore_removed: bool = False,
+) -> str | None:
+    """Why no explanation may sit at ``start``-``end`` whatever its wording, or None.
+
+    One rule for placement and for the windows the writer is offered (`_free_windows`): never
+    over spoken words, never over the protected opening, and never over text it may not
+    replace. Replaceable is text that sits inside the span (``edge_tolerance_s`` past either
+    edge, a design's cross-fade) and is not a caption, a lyric or the creator's own copy; a
+    story beat's placeholder is replaceable wherever it lies.
+    """
+    # The live clips: the opening is the first one still in the video, as in research_windows.
+    slots = [slot for slot in _snapshot_slots(snapshot) if not slot.get("removed")]
+    speech = _speech_lines(snapshot)
+    if any(start < line["end_s"] and end > line["start_s"] for line in speech):
+        return "The explanation would cover the spoken words; the edit is unchanged"
+    opening = _opening_end(snapshot, slots) if speech else _window(slots[0])[1]
+    bars = _placement_bars(snapshot, ignore_removed)
+    if start < opening and any(
+        float(bar.get("start_s", 0)) < end and float(bar.get("end_s", 0)) > start
+        for _index, bar in bars
+        if not _is_story_seed(bar)
+    ):
+        return "Research preserves the existing opening"
+    for _index, bar in bars:
+        a, b = float(bar.get("start_s", 0)), float(bar.get("end_s", 0))
+        if start < b and end > a:
+            # A story beat's placeholder caption (`story_direction`) is replaceable wherever
+            # the explanation lands, even partly over it: it only holds the beat's place.
+            placeholder = _is_story_seed(bar)
+            if (
+                speech  # a Talking edit's text in a pause is the creator's own
+                or bar.get("id") in (snapshot.get("copy_constraints") or {})
+                or (
+                    (a < start - edge_tolerance_s or b > end + edge_tolerance_s) and not placeholder
+                )
+                or (
+                    bar.get("caption_cue")
+                    or str(bar.get("role", "")).startswith(("caption", "lyric"))
+                )
+            ):
+                return "The explanation overlaps protected text; the edit is unchanged"
+    return None
+
+
 def _place_research_text(
     snapshot: dict,
     *,
@@ -2150,52 +2276,22 @@ def _place_research_text(
     (KRI-881), so both apply one set of rules: never over spoken words, never over the
     protected opening or other protected text, readable, and never overlapping.
     """
-    # The live clips: the opening is the first one still in the video, as in research_windows.
-    slots = [slot for slot in _snapshot_slots(snapshot) if not slot.get("removed")]
-    if any(start < line["end_s"] and end > line["start_s"] for line in _speech_lines(snapshot)):
-        raise ResearchUnavailable(
-            "The explanation would cover the spoken words; the edit is unchanged"
-        )
-    speech = _speech_lines(snapshot)
-    opening = _opening_end(snapshot, slots) if speech else _window(slots[0])[1]
-    bars = [
-        (index, bar)
-        for index, bar in enumerate(snapshot.get("text_bars") or [])
-        if not (ignore_removed and bar.get("removed"))
-    ]
-    if start < opening and any(
-        float(bar.get("start_s", 0)) < end and float(bar.get("end_s", 0)) > start
-        for _index, bar in bars
-        if not _is_story_seed(bar)
+    if reason := _placement_conflict(
+        snapshot, start, end, edge_tolerance_s=edge_tolerance_s, ignore_removed=ignore_removed
     ):
-        raise ResearchUnavailable("Research preserves the existing opening")
+        raise NoRoom(reason)
     if end - start < min_window_s or len(text) > 180 or len(text) / (end - start) > 15:
         raise ResearchUnavailable("This explanation needs a longer clip or shorter wording")
     if not shared_window:
         if any(start < b and end > a for a, b in windows):
             raise ResearchUnavailable("Research explanations overlap")
         windows.append((start, end))
-    for index, bar in bars:
-        a, b = float(bar.get("start_s", 0)), float(bar.get("end_s", 0))
-        if start < b and end > a:
-            # A story beat's placeholder caption (`story_direction`) is replaceable wherever
-            # the explanation lands, even partly over it: it only holds the beat's place.
-            placeholder = _is_story_seed(bar)
-            if (
-                speech  # a Talking edit's text in a pause is the creator's own
-                or bar.get("id") in (snapshot.get("copy_constraints") or {})
-                or (
-                    (a < start - edge_tolerance_s or b > end + edge_tolerance_s) and not placeholder
-                )
-                or (
-                    bar.get("caption_cue")
-                    or str(bar.get("role", "")).startswith(("caption", "lyric"))
-                )
-            ):
-                raise ResearchUnavailable(
-                    "The explanation overlaps protected text; the edit is unchanged"
-                )
+    # Every text it lands on is replaceable now (`_placement_conflict`): it is replaced.
+    for index, bar in _placement_bars(snapshot, ignore_removed):
+        if start < float(bar.get("end_s", 0)) and end > float(bar.get("start_s", 0)):
             remove_indexes.add(index)
+    slots = [slot for slot in _snapshot_slots(snapshot) if not slot.get("removed")]
+    speech = _speech_lines(snapshot)
     research = {
         "version": 1,
         "timeline_binding": _timeline_binding(slots),
@@ -2751,7 +2847,7 @@ def designed_operations(
         _check_part_facts(caption, available, facts)
         seen = "\n".join(str(row.get("text", "")) for row in window["seen"])
         if caption.visual_quote not in seen:
-            raise ResearchUnavailable("The pictured subject could not be confirmed")
+            raise NoClipMatch("The pictured subject could not be confirmed")
         _check_identity(caption, request, window["visible_text"])
         rows = cited(caption.evidence_ids, f"“{caption.text}”")
         if guide and caption.heading:
@@ -2877,7 +2973,9 @@ def research_operations(
 ) -> list[dict]:
     slots = [slot for slot in _snapshot_slots(snapshot) if not slot.get("removed")]
     facts = {fact.id: fact for fact in evidence.facts}
-    available_windows = {row["id"]: row for row in research_windows(snapshot)}
+    # Every window by its id, free or not: a caption on a blocked one is refused by placement
+    # with its real reason (`NoRoom`), not as a window that does not exist.
+    available_windows = {row["id"]: row for row in _offered_research_windows(snapshot)}
     windows = []
     additions = []
     remove_indexes: set[int] = set()
@@ -2899,7 +2997,7 @@ def research_operations(
         seen_rows = chosen["seen"] if chosen else [slots[i].get("seen") or {} for i in indexes]
         seen = "\n".join(str(row.get("text", "")) for row in seen_rows)
         if caption.visual_quote not in seen:
-            raise ResearchUnavailable("The pictured subject could not be confirmed")
+            raise NoClipMatch("The pictured subject could not be confirmed")
         if caption.scope == "object":
             # Only explicit creator identity or OCR/label evidence can name an artifact.
             identity_context = (
@@ -2998,7 +3096,13 @@ def run_researched_revision(
         raise ResearchUnavailable("Text explanations are not available for this edit")
     windows = design_windows(snapshot, text_design) if text_design else research_windows(snapshot)
     if not windows:
-        raise ResearchUnavailable(
+        # Before the paid search: told as no room when text is what fills every window.
+        blocked = (
+            design_windows(snapshot, text_design, only_free=False)
+            if text_design
+            else _offered_research_windows(snapshot)
+        )
+        raise (NoRoom if blocked else ResearchUnavailable)(
             "The footage needs a readable explanation window after the opening"
         )
     if snapshot.get("story_parts") and not any("part" in row for row in windows):
@@ -3214,7 +3318,10 @@ def uncovered_design_windows(ops: list[dict], snapshot: dict) -> list[dict]:
     if searched:
         snapshot = _with_researched(snapshot, searched)
     return [
-        row for row in design_windows(snapshot, "B1") if (row["start_s"], row["end_s"]) not in lines
+        # Every window, free or not: a clip no line could reach is bare too (KRI-1847).
+        row
+        for row in design_windows(snapshot, "B1", only_free=False)
+        if (row["start_s"], row["end_s"]) not in lines
     ]
 
 

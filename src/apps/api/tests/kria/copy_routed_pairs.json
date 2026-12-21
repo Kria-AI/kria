@@ -4647,6 +4647,46 @@
    "senin klibin"
   ],
   [
+   "app/routes/_copilot.py",
+   "Looking up facts for your text",
+   "Yazın için bilgileri araştırıyorum"
+  ],
+  [
+   "app/kria/research_failure.py",
+   "There was no free spot in the video for this text without covering other text.",
+   "Videoda bu yazı için başka bir yazının üstüne binmeyen boş bir yer yoktu."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "Your video is unchanged.",
+   "Videon değişmedi."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "Make room by shortening or removing a text, or tell me which clip it should go on.",
+   "Bir yazıyı kısaltarak ya da kaldırarak yer aç veya hangi klibe gelmesini istediğini söyle."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "Try again in a moment, or tell me the facts and I'll add them as text.",
+   "Birazdan tekrar dene ya da bilgileri bana yaz, yazı olarak ekleyeyim."
+  ],
+  [
+   "app/kria/research_failure.py",
+   "Tell me the facts and I'll add them as text, or I can add a title without looked-up facts.",
+   "Bilgileri bana yazarsan yazı olarak eklerim ya da araştırılmış bilgi olmadan bir başlık ekleyebilirim."
+  ],
+  [
+   "app/kria/research_preview.py",
+   "Not covered: {asks}",
+   "Ekleyemediklerim: {asks}"
+  ],
+  [
+   "app/kria/research_failure.py",
+   "There's no pause in the talking long enough to read this text.",
+   "Konuşmada bu yazıyı okumaya yetecek kadar uzun bir duraklama yok."
+  ],
+  [
    "app/services/kria_editor_ops_diff.py",
    "clip {number} ({name})",
    "{number}. klip ({name})"
