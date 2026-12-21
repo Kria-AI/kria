@@ -608,7 +608,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "auditPreviewWindow configureClipAudioForTesting configureReplacementSourcesForTesting "
         "discardPlaybackForNewJobForTesting finishScrubFramesForTesting "
         "setResolvedSourcesForTesting setPendingAddAdmissionForTesting previewSourceURLForTesting "
-        "installLivePreviewForTesting scrubCopiesReadyForTesting",
+        "installLivePreviewForTesting scrubCopiesReadyForTesting finishSourcePreviewForTesting",
         reason="Loading, saving, rendering, importing and test fixtures change no creative lane.",
     ),
     "playback_and_selection": _g(

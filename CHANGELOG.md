@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.49.0] - 2026-12-21
+
+### Changed
+- test(ios): fix the flaky changed-scene test, explain the scrub-follow flake, CI repeat job (KRI-1861) (#2851) <!-- release-pr: 2851 -->
+
 ## [0.92.48.0] - 2026-12-21
 
 ### Changed

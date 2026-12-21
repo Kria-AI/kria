@@ -7281,6 +7281,23 @@ enum EditorOpenIntent { case warm, open }
         }
     }
 
+    /// Test seam (KRI-1861): returns once the preview rebuild the latest edit asked for has settled (built or failed), or
+    /// once the task running it ended without settling it (superseded, deferred or dropped; `sourcePreviewProgressForTesting`
+    /// then says where it stopped). A test awaits the rebuild itself instead of polling its state against a clock.
+    func finishSourcePreviewForTesting() async {
+        while !Task.isCancelled, !sourcePreviewSettled, let task = sourcePreviewTask {
+            await task.value
+            if sourcePreviewTask == task { return }
+        }
+    }
+
+    /// Where the source preview stands, for a test's failure message: its state, the open's preparation step, and the last
+    /// rebuild that settled against the last one asked for.
+    var sourcePreviewProgressForTesting: String {
+        "\(sourcePreviewState), step \(previewPreparationStage), rebuild \(sourcePreviewSettledSequence) of \(sourcePreviewSequence)"
+            + (sourcePreviewUpdateDeferred ? ", deferred" : "")
+    }
+
     /// Test seam (KRI-770): stage slot fields (`playback_rate`, a talking-source id) that a bare draft cannot carry.
     func replaceDocumentForTesting(_ value: EditorDocument) { document = value }
     func setResolvedSourcesForTesting(_ value: [Int: ResolvedEditorSource]) { resolvedSources = value }

@@ -2449,6 +2449,7 @@ final class NativeEditorSessionTests: XCTestCase {
     /// plays the new scene from her Visuals, never the file it resolved for that card before, and the editor's Undo of
     /// the staged change plays the earlier scene again.
     func testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne() async throws {
+        let record = try previewDiagnosticsFolder()
         let newScene = "users/u/plan/item/scenes/new.mp4"
         let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, card: true, cardPath: "users/u/plan/item/scenes/old.png",
                                                                  visualScenes: [newScene])
@@ -2460,19 +2461,64 @@ final class NativeEditorSessionTests: XCTestCase {
             "y_frac": .number(0.3), "scale": .number(0.35), "z": .number(1)])
         fake.draftSnapshot = Self.stagedCards([swapped], revision: 2, jobID: fake.draftSnapshot.baseJobID)
         await session.synchronizePromptRevision()
-        let changed = await waitUntil(timeout: .seconds(20)) {
+        let changed = await previewSettles(session) {
             Self.overlaySource(session, "card") == "scene-0" && session.sourcePreviewState == .ready
         }
-        XCTAssertTrue(changed, "the card plays the new scene: \(String(describing: Self.overlaySource(session, "card"))), \(session.sourcePreviewState)")
+        XCTAssertTrue(changed, "the card plays the new scene: \(String(describing: Self.overlaySource(session, "card"))), "
+                      + "\(session.sourcePreviewProgressForTesting); \(previewRecord(record))")
         XCTAssertEqual(session.previewSkippedMediaCount, 0)
         let videoCard = session.displayedSourcePreviewRecipe?.tracks.first { $0.kind == .overlay }?.clips.first
         XCTAssertEqual(videoCard?.overlayPreserveAlpha, false, "a video card stays opaque")
 
         session.undo()
-        let earlier = await waitUntil(timeout: .seconds(20)) {
+        let earlier = await previewSettles(session) {
             Self.overlaySource(session, "card") == "card-media" && session.sourcePreviewState == .ready
         }
-        XCTAssertTrue(earlier, "Undo plays the earlier scene: \(String(describing: Self.overlaySource(session, "card")))")
+        XCTAssertTrue(earlier, "Undo plays the earlier scene: \(String(describing: Self.overlaySource(session, "card"))), "
+                      + "\(session.sourcePreviewProgressForTesting); \(previewRecord(record))")
+    }
+
+    /// KRI-1861: the preview after a change. Awaits the rebuild the change asked for (`finishSourcePreviewForTesting`),
+    /// then `condition`, both within the file's 60 s wait. The 20 s poll this replaces failed on a slow runner while the
+    /// rebuild was still preparing; a preview that never settles still fails, with its step and rebuild numbers.
+    private func previewSettles(_ session: NativeEditorSession, within limit: Duration = .seconds(60),
+                                _ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + limit
+        let settled = XCTestExpectation(description: "the preview rebuild settled")
+        let wait = Task { @MainActor in
+            await session.finishSourcePreviewForTesting()
+            settled.fulfill()
+        }
+        _ = await XCTWaiter().fulfillment(of: [settled], timeout: limit / .seconds(1))
+        wait.cancel()
+        return await waitUntil(timeout: max(.zero, deadline - .now), condition)
+    }
+
+    /// KRI-1861: points the preview's diagnostics file (`NativePreviewDiagnostics`) at a folder of this test's own.
+    private func previewDiagnosticsFolder() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("kri1861-preview-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        NativePreviewDiagnostics.directoryOverride = directory
+        addTeardownBlock {
+            NativePreviewDiagnostics.directoryOverride = nil
+            try? FileManager.default.removeItem(at: directory)
+        }
+        return directory
+    }
+
+    /// What the preview recorded in `folder` (`previewDiagnosticsFolder`), for a failure message: attached in full (an
+    /// attachment is kept only when the test fails) and its last events summed up. A scene still being converted reads
+    /// `source-prepare:conversion-start` with no `conversion-complete` after it; a stuck build shows neither.
+    private func previewRecord(_ folder: URL) -> String {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("native-preview-diagnostics.json")) else {
+            return "the preview recorded nothing"
+        }
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+        attachment.name = "native-preview-diagnostics"
+        add(attachment)
+        let events = (try? JSONDecoder().decode([[String: String]].self, from: data)) ?? []
+        return "preview record (last \(min(events.count, 24)) of \(events.count)): "
+            + events.suffix(24).map { [$0["stage"], $0["step"]].compactMap { $0 }.joined(separator: ":") }.joined(separator: ", ")
     }
 
     // MARK: KRI-1822 another version on the same card: which file plays, and where in it
@@ -3315,10 +3361,15 @@ final class NativeEditorSessionTests: XCTestCase {
             let remote = try XCTUnwrap(URL(string: "https://storage.example/\(id).mp4"))
             let cache = NativePreviewAssetCache(project: project, jobID: jobID)
             let download = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
-            try FileManager.default.copyItem(at: XCTUnwrap(Bundle.main.url(forResource: sceneLengths != nil && index > 0 ? "montage" : "istanbul", withExtension: "mp4")), to: download)
+            // KRI-1861: a small SDR H.264 clip, which the preview plays as it is, in a colour of its own so every scene is its
+            // own file (KRI-1822 tells versions apart by file). The HDR footage these tests used was converted on its first
+            // use (`NativeVP9Source`), with no time limit: 6 s on a quick runner, over 20 s on a slow one. These tests are
+            // about which file plays; the conversion has its own (`NativeVP9SourceTests`).
+            let colors: [UIColor] = [.purple, .cyan, .orange, .magenta]
+            try await SpeakerBackgroundLivePreviewTests.writeSolidVideo(download, color: colors[index % colors.count], seconds: 6)
             var video = try await NativeDownloadedMedia.importAsset(from: download, sourceURL: remote,
                 response: URLResponse(url: remote, mimeType: "video/mp4", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
-            video.naturalSize = MediaSize(width: 1280, height: 720)
+            video.naturalSize = MediaSize(width: 90, height: 160)
             video.duration = 6
             try cache.store(video, for: "media:7:\(id)")
             visuals.append(CreationVisual(generatedScene: sceneLengths == nil ? nil : true, id: id, kind: "video", status: "ready",
