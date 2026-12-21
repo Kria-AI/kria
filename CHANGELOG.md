@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.42.0] - 2026-12-21
+
+### Changed
+- Batch portable journey-offline pytest steps onto four workers (#2849) <!-- release-pr: 2849 -->
+
 ## [0.92.41.0] - 2026-12-20
 
 ### Changed
