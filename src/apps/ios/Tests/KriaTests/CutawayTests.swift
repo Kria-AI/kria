@@ -329,6 +329,41 @@ import XCTest
         XCTAssertNil(clips.cutaway(Self.id))
         XCTAssertFalse(clips.isLoaded)
     }
+
+    // MARK: KRI-1889 what the editor says about a clip
+
+    /// A clip whose list could not be read was called a scene at its last frame ("End of the scene"). While the list is
+    /// unread the editor names neither; once read, a card it does not name is a scene.
+    func testAnUnreadListNamesNeitherAClipNorASceneAtAnEdge() async {
+        let end = NativeSceneTrim(start: 1, end: 2, sourceStart: 0, limit: .sceneEnd)
+        XCTAssertEqual(end.hint(clip: true), "End of the clip")
+        XCTAssertEqual(end.hint(clip: false), "End of the scene")
+        XCTAssertNil(end.hint(clip: nil), "unknown: no end-of-item words")
+        XCTAssertNil(NativeSceneTrim(start: 1, end: 2, sourceStart: 0, limit: .sceneStart).hint(clip: nil))
+        XCTAssertEqual(NativeSceneTrim(start: 1, end: 2, sourceStart: 0, limit: .card).hint(clip: nil), "Another visual is here",
+                       "another visual is no guess about this one")
+
+        let unread = rig(FakeCutawayClient(lists: []))
+        await unread.load()
+        XCTAssertTrue(unread.isSettled)
+        XCTAssertNil(unread.isClip(card: "card-1"), "the list could not be read")
+        let read = rig(FakeCutawayClient(lists: [[Self.placed]]))
+        XCTAssertNil(read.isClip(card: "card-1"), "the list is on its way")
+        await read.load()
+        XCTAssertEqual(read.isClip(card: "card-1"), true)
+        XCTAssertEqual(read.isClip(card: "card-2"), false, "a card the list does not name is no clip")
+        XCTAssertEqual(CutawayCoordinator().isClip(card: "card-1"), false, "an edit without clips")
+    }
+
+    /// VoiceOver said "Clip added" for a clip that was already there: at a change of version, and when a read of the list
+    /// first named it. Only a clip that showed no version and now shows one was added.
+    func testClipAddedIsSaidOnlyWhenAClipFirstShowsAVersion() {
+        XCTAssertTrue(CutawayRow.announcesAdded(from: false, to: true), "made, or taken out and used again")
+        XCTAssertFalse(CutawayRow.announcesAdded(from: true, to: true), "another version")
+        XCTAssertFalse(CutawayRow.announcesAdded(from: nil, to: true), "a read of the list named a clip that was there")
+        XCTAssertFalse(CutawayRow.announcesAdded(from: true, to: false), "taken out")
+        XCTAssertFalse(CutawayRow.announcesAdded(from: nil, to: false))
+    }
 }
 
 private final class FakeCutawayClient: CutawayClient, @unchecked Sendable {

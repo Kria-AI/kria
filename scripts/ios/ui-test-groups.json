@@ -111,6 +111,7 @@
     "CutawayUITests/testD11D15VersionsAreChosenMadeCheckedAndUndoneWithoutASceneAction": "editor",
     "CutawayUITests/testD24AClipWhoseListCannotBeReadOffersNoSceneAction": "editor",
     "CutawayUITests/testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed": "editor",
+    "CutawayUITests/testTheCouldNotLoadNoteAtTheLargestTextInGermanPutsRetryUnderItsSentence": "editor",
     "SceneChatUITests/testIdeasAnEditedIdeaAndAnOwnPromptAreMadeAndUndoTakesOutOne": "editor",
     "SceneChatUITests/testTheEditorChangesASelectedSceneCardThroughTheSameRoutes": "editor",
     "SlidePostUITests/testAddStyleAndApplyTextToAllSlides": "editor",

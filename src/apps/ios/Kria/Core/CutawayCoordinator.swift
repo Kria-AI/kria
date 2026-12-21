@@ -55,6 +55,12 @@ import Foundation
     var isReading: Bool { edit != nil && !isSettled }
     func cutaway(_ id: String) -> Cutaway? { cutaways[id] }
     func cutaway(card: String) -> Cutaway? { cutaways.values.first { $0.cardID == card } }
+    /// KRI-1889: true for a card the list names, false for any other once the list was read (or this edit has no clips),
+    /// and nil while it is unread, on its way or failed.
+    func isClip(card: String) -> Bool? {
+        if cutaway(card: card) != nil { return true }
+        return edit == nil || isLoaded ? false : nil
+    }
     func isClip(asset: String) -> Bool { cutaways.values.contains { $0.takes.contains { $0.assetID == asset } } }
     func quote(_ id: String) -> CutawayQuote? { quotes[id] }
     func step(_ id: String) -> Step? { steps[id] }
