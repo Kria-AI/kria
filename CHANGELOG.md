@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.52.0] - 2026-12-21
+
+### Changed
+- fix(kria): research refusals in the chat's language, with the real reason (KRI-1847) (#2836) <!-- release-pr: 2836 -->
+
 ## [0.92.51.0] - 2026-12-21
 
 ### Changed
