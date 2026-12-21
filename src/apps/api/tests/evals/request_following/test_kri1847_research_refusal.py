@@ -321,6 +321,9 @@ def test_no_free_spot_is_refused_before_any_search_in_the_chats_language(monkeyp
 
 _STEPS = {
     "Reading your request and the editor",
+    # KRI-1845 PR A: the reading step is in the chat's language too.
+    "İsteğini ve editörü okuyorum",
+    "Ich lese deinen Wunsch und den Editor",
     "Looking up facts for your text",
     "Yazın için bilgileri araştırıyorum",
     "Ich suche Fakten für deinen Text",
