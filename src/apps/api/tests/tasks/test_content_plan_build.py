@@ -4332,6 +4332,39 @@ def _guided_voiceover_dispatch_setup(
     return item, plan, session, creator_strategy, attempt_id
 
 
+def test_guided_voiceover_setup_leaves_no_fake_parser_in_a_module_imported_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """KRI-1892: the setup above fakes ``parse_edit_proposal``. A module that does
+    ``from app.schemas.edit_proposal import parse_edit_proposal`` and is first imported
+    while that fake is active keeps the fake after the test, so a later test in the same
+    xdist worker read a ``SimpleNamespace`` as its proposal ("no attribute
+    proposal_version / model_copy"). Which test that hit depended on xdist's order.
+
+    Failure modes: a holder module imported for the first time inside the patch window;
+    a holder the setup does not know about; the setup's fake leaking into the real
+    module after its patches are undone. This test replays the first: the holder is
+    taken out of ``sys.modules`` so the dispatch's import is its first.
+    """
+    import sys
+
+    import app.services as services_pkg
+    import app.services.edit_proposals as held
+    from app.schemas import edit_proposal as schema
+
+    real_parse = schema.parse_edit_proposal
+    name = "app.services.edit_proposals"
+    # Restored at teardown, so later tests keep the module object they already hold.
+    monkeypatch.setattr(services_pkg, "edit_proposals", held)
+    monkeypatch.delitem(sys.modules, name)
+
+    with pytest.MonkeyPatch.context() as patched:
+        _guided_voiceover_dispatch_setup(patched, phone_guided_narration_rendering_enabled=True)
+        import app.services.edit_proposals  # noqa: F401 - first import, inside the window
+
+    assert sys.modules[name].parse_edit_proposal is real_parse
+
+
 def test_phone_gate_guided_voiceover_rejected_when_new_flag_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
