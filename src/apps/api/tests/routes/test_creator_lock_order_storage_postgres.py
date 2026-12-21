@@ -17,6 +17,17 @@ S4  Its bytes expired while they uploaded (the sweep marked it ``result_expired`
     must keep that outcome, add no Visual, and leave no file behind.
 S5  The caller's session cached the operation before its bytes arrived: the unlocked read must
     see the row as it is now, not refuse it as unfinished.
+
+Added after review (Tadic, 2026-12-21), written before the fix:
+
+S6  The upload raises after another retry already stored the picture: the late failure must
+    leave the operation ready, with no failure code, its Visual, and the winner's object.
+S7  The read-back raises after another retry already stored the picture: the same as S6.
+S8  The upload or read-back raises after the sweep expired the operation: it must stay failed
+    with ``result_expired``, not become ``storage_failed``.
+S9  Dropping bytes nothing names deletes the bucket object while the transaction still holds her
+    row: bucket I/O must run after the commit, with no lock held, and delete only that
+    generation, never the one the operation names.
 """
 
 from __future__ import annotations
@@ -151,3 +162,92 @@ def test_a_session_that_saw_the_picture_before_its_bytes_still_stores_it(world):
             db, operation_id, owner_id=world.user_id, item_id=world.item.id
         )
         assert (stored.state, stored.failure_code) == ("ready", None)
+
+
+def _late_failure(world, monkeypatch, where, meanwhile):
+    """Attempt A fails at ``where`` ("upload" or "read-back"), but only after ``meanwhile`` ran."""
+    from app import storage
+
+    name = {"upload": "upload_local_file_immutable", "read-back": "download_generation_to_file"}
+    real = getattr(storage, name[where])
+    calls = []
+
+    def fail_after_meanwhile(*args, **kwargs):
+        calls.append(1)
+        if len(calls) > 1:
+            return real(*args, **kwargs)  # the winner's own call
+        if where == "read-back":
+            real(*args, **kwargs)
+        meanwhile()
+        raise OSError(f"{where} lost")
+
+    monkeypatch.setattr(storage, name[where], fail_after_meanwhile)
+
+
+@pytest.mark.parametrize("where", ["upload", "read-back"])
+def test_a_late_storage_failure_never_undoes_a_retry_that_won(world, monkeypatch, where):
+    operation_id = _made_picture(world)
+    won = []
+    _late_failure(world, monkeypatch, where, lambda: won.append(_store(world, operation_id)()))
+    assert _store(world, operation_id)() == "ready"
+    assert won == ["ready"]
+    world.db.expire_all()
+    operation = world.db.get_one(GeneratedMediaOperation, operation_id)
+    assert (operation.state, operation.failure_code) == ("ready", None)
+    assert operation.asset_id is not None and operation.output_path in world.objects
+
+
+@pytest.mark.parametrize("where", ["upload", "read-back"])
+def test_a_late_storage_failure_keeps_an_expired_outcome(world, monkeypatch, where):
+    from app.services.generated_media_admission import cleanup_expired_generated_media
+
+    operation_id = _made_picture(world)
+
+    def expire():
+        with Session(sync_engine) as sweeper:
+            cleanup_expired_generated_media(sweeper, now=datetime.now(UTC) + timedelta(days=1))
+            sweeper.commit()
+
+    _late_failure(world, monkeypatch, where, expire)
+    assert _store(world, operation_id)() == "failed"
+    world.db.expire_all()
+    operation = world.db.get_one(GeneratedMediaOperation, operation_id)
+    assert (operation.state, operation.failure_code) == ("failed", "result_expired")
+
+
+def test_unused_bytes_are_deleted_after_the_commit_and_only_their_generation(world, monkeypatch):
+    from app import storage
+    from app.services.generated_media_admission import cleanup_expired_generated_media
+
+    operation_id = _made_picture(world)
+    upload = storage.upload_local_file_immutable
+    delete = storage.delete_object_generation_best_effort
+    deleted = []
+
+    def upload_then_expire(*args, **kwargs):
+        stored = upload(*args, **kwargs)
+        with Session(sync_engine) as sweeper:
+            cleanup_expired_generated_media(sweeper, now=datetime.now(UTC) + timedelta(days=1))
+            sweeper.commit()
+        return stored
+
+    def delete_with_no_lock_held(path, *, generation):
+        with sync_engine.connect() as other:
+            # NOWAIT raises if the store still holds her row or the post.
+            other.execute(
+                text("SELECT 1 FROM users WHERE id = :id FOR UPDATE NOWAIT"),
+                {"id": world.user_id},
+            )
+            other.execute(
+                text("SELECT 1 FROM plan_items WHERE id = :id FOR UPDATE NOWAIT"),
+                {"id": world.item.id},
+            )
+            other.rollback()
+        deleted.append((path, generation))
+        return delete(path, generation=generation)
+
+    monkeypatch.setattr(storage, "upload_local_file_immutable", upload_then_expire)
+    monkeypatch.setattr(storage, "delete_object_generation_best_effort", delete_with_no_lock_held)
+    assert _store(world, operation_id)() == "failed"
+    assert len(deleted) == 1 and deleted[0][1] == "77"
+    assert f"/pool/{operation_id}/" in deleted[0][0]

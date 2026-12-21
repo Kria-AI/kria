@@ -324,9 +324,12 @@ def _lock_for_admission(db, operation_id, *, owner_id, item_id):
 def _storage_failed(db, operation_id, exc, *, owner_id, item_id):
     db.rollback()
     operation = _lock_for_admission(db, operation_id, owner_id=owner_id, item_id=item_id)
-    # Her Visuals filled while the picture was made: its bytes wait, unpaid for again,
-    # until a Visual is removed and storage is retried (KRI-1727).
-    operation.failure_code = VISUALS_FULL if isinstance(exc, VisualsFull) else "storage_failed"
+    # A late failure never undoes what happened while it ran: another retry stored the bytes,
+    # or the sweep expired them. Only bytes still waiting get a failure code.
+    if operation.state == "provider_complete":
+        # Her Visuals filled while the picture was made: its bytes wait, unpaid for again,
+        # until a Visual is removed and storage is retried (KRI-1727).
+        operation.failure_code = VISUALS_FULL if isinstance(exc, VisualsFull) else "storage_failed"
     db.commit()
     return operation
 
@@ -369,10 +372,15 @@ def retry_generated_storage(db, operation_id, *, owner_id, item_id):
         raise
     if stored is not None and operation.state != "provider_complete":
         # It expired, or another store made it ready, while the bytes uploaded: keep that
-        # outcome, and drop the bytes unless they are the ones it now names.
-        if operation.output_path != stored.path:
-            storage.delete_object_generation_best_effort(stored.path, generation=stored.generation)
+        # outcome, and drop the bytes unless they are the generation it now names. The bucket
+        # call runs after the commit, so it holds no lock.
+        unused = (operation.output_path, operation.output_generation) != (
+            stored.path,
+            stored.generation,
+        )
         db.commit()
+        if unused:
+            storage.delete_object_generation_best_effort(stored.path, generation=stored.generation)
         return operation
     try:
         record_generated_asset(db, operation, stored, owner_id=owner_id, plan_item_id=item_id)
