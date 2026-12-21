@@ -2722,6 +2722,11 @@ enum EditorOpenIntent { case warm, open }
             let take = NativePhoneTalkingSource.Speaker(clipIndex: 0, duration: NativeEditorUITestFixtures.sceneSegmentTakeS)
             let hydrate: (EditorDocument) throws -> EditorDocument = { try NativePhoneTalkingSource.hydrate($0, speakers: [take]) }
             talkingHydration = hydrate
+            // KRI-1888: a clip card shows what its offline server's draft shows, on a relaunch and after each move.
+            if let card = CutawayUITestFixture.editorCardID {
+                if let saved = CutawayUITestFixture.savedEditorCard { document = withDraftCard(card, saved.path, saved.fromS, in: document) }
+                CutawayUITestFixture.showsCard = { [weak self] path, fromS in self?.showFixtureDraftCard(card, path, fromS) }
+            }
             if let hydrated = try? hydrate(document) { document = hydrated }
             cleanDocument = document
         }
@@ -12238,6 +12243,30 @@ enum EditorOpenIntent { case warm, open }
     private static func sourceStart(_ card: EditorTimedEffect) -> Double {
         max(0, (card.raw["clip_trim_start_s"] ?? card.raw["source_start_s"])?.numberValue ?? 0)
     }
+
+    #if DEBUG
+    /// UI testing only (KRI-1888): the clip card as the offline clip server's draft shows it, a file and where in it the card
+    /// starts, over the saved window.
+    private func withDraftCard(_ id: String, _ path: String, _ fromS: Double, in document: EditorDocument) -> EditorDocument {
+        var next = document
+        mutateMediaOverlay(id: id, in: &next) { card in
+            card.raw["src_gcs_path"] = .string(path)
+            card.raw["clip_trim_start_s"] = .number(fromS)
+        }
+        return next
+    }
+
+    /// A move changed the clip's card in the offline server's draft: the editor reads it again, as `synchronizePromptRevision`
+    /// does, and the card is the draft's (her unsaved edits to it go, the rest stay).
+    private func showFixtureDraftCard(_ id: String, _ path: String, _ fromS: Double) {
+        let clean = withDraftCard(id, path, fromS, in: cleanDocument)
+        guard let card = clean.mediaOverlays.first(where: { $0.id == id }) else { return }
+        var next = document
+        mutateMediaOverlay(id: id, in: &next) { $0 = card }
+        cleanDocument = clean
+        document = next
+    }
+    #endif
 
     private func rememberVersionsLeft(in old: EditorDocument) {
         guard loadState == .loaded, old.mediaOverlays != document.mediaOverlays else { return }

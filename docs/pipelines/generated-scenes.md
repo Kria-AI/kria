@@ -1281,7 +1281,9 @@ offer, not a question: it never holds back the next ask, because she may ignore 
 
 Failure list, written before the code. Tests: `CutawayTests.swift` (the app's side of the contract),
 `CutawayUITests.swift` (the screens), and `NativeEditorSessionTests.swift` for D12, D23, D25 and D26 (`testB1...`,
-`testB2...`, `testD25...`, `testD26...`), because the offline editor fixture does not read the draft again.
+`testB2...`, `testD25...`, `testD26...`), because the offline editor fixture does not read the draft again. For D27 it
+stands in for that read: its clip server keeps each version's start as `services/cutaways.py` does, puts the draft's card
+on the editor after each move, and keeps both for a relaunch (`KRIA_GENERATED_MEDIA_PERSIST`).
 
 | # | What goes wrong | What must happen |
 | --- | --- | --- |
@@ -1311,6 +1313,7 @@ Failure list, written before the code. Tests: `CutawayTests.swift` (the app's si
 | D24 | The clips cannot be read, or the switch is off, and a clip is selected | No scene action |
 | D25 | She trimmed a version and did not save, then a choice, Undo or another version takes it off the card, and the app is closed | Each move says where the editor shows that version, read after the edit is settled (C58). A reopened editor starts each version where the server kept it; in one session her own trim comes first |
 | D26 | She has unsaved edits on the clip's card and taps its Undo | The earlier version comes back in her window, with her edits and the trim she left on it |
+| D27 | She trims the version on the card with its handle, does not save, picks the other version, and the app is closed | Opened again, picking her version, or Undo, brings it back where she trimmed it. Lost when: the editor never tells the clip which version it shows, the lookup reads the saved card instead of her drag, the card's file is not found in her Visuals, the start sent is the window's instead of the file's, the reopened editor shows its own card instead of the server's, or the other version takes her trim |
 
 ### Asking in chat (KRI-1822)
 
