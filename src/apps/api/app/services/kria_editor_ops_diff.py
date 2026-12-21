@@ -1076,14 +1076,16 @@ def describe_targets(entry: DiffEntry, live_text_count: int) -> str:
         }
         en, tr = names.get(targets[0].kind, (targets[0].text, targets[0].text))
         return say(en=en, tr=tr) if count == 1 else _plural(count, targets[0].kind, tr)
+    if {t.kind for t in targets} == {"title"}:
+        # KRI-1845: the lines of a stacked title are one title ("iki yazı" read as if a second
+        # text changed too); the kind is read before any count.
+        return say(en="the title", tr="başlık")
     if count == 2 and count == live_text_count:
         return say(en="both texts", tr="iki yazı")
     if count > 2 and count == live_text_count:
         return say(en="all {count} texts", tr="{count} yazının hepsi", count=count)
     if count == 1:
         only = targets[0]
-        if only.kind == "title":
-            return say(en="the title", tr="başlık")
         return _quote(only.text) if only.text else say(en="1 text", tr="1 yazı")
     kinds = {t.kind for t in targets}
     if kinds == {"label"}:

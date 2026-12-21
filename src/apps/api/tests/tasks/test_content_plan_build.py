@@ -2225,8 +2225,14 @@ def test_persona_posts_per_week_reaches_plan_input() -> None:
 # ── M1 idea_seeds plumbing: persona.idea_seeds[].text → ContentPlanInput ─────
 
 
+def _only_owner_locks(session) -> bool:  # noqa: ANN001
+    """The only statements run: the lock on her row, then her media lock (KRI-1865)."""
+    sql = [str(call.args[0]) for call in session.execute.call_args_list]
+    return len(sql) == 2 and "FROM users" in sql[0] and "pg_advisory_xact_lock" in sql[1]
+
+
 def test_locked_plan_persona_uses_global_lock_order() -> None:
-    """Plan builds lock ContentPlan before the owned Persona writer lock."""
+    """Plan builds lock her row and media lock, then ContentPlan, then the owned Persona."""
     from app.tasks.content_plan_build import _lock_owned_plan_persona  # noqa: PLC0415
 
     plan_id = uuid.uuid4()
@@ -2247,10 +2253,12 @@ def test_locked_plan_persona_uses_global_lock_order() -> None:
     # it, a plan this session already cached unlocked keeps its pre-lock
     # ownership_epoch, and the epoch check silently passes for a stale worker.
     # Pin it so the pairing cannot be dropped.
-    session.get.assert_called_once_with(
+    session.get.assert_called_with(
         ContentPlan, plan_id, with_for_update=CONTENT_PLAN_LOCK, populate_existing=True
     )
     load_persona.assert_called_once_with(session, plan, for_update=True)
+    # KRI-1865: her row, then her media lock, then the plan (read once unlocked for its owner).
+    assert _only_owner_locks(session)
 
 
 def _gen_session(plan, persona_row) -> MagicMock:
@@ -2838,7 +2846,7 @@ def test_generate_ideas_dangling_persona_has_no_owner_fallback() -> None:
         generate_ideas_into_plan.run(plan_id)
 
     mock_agent_cls.assert_not_called()
-    session.execute.assert_not_called()
+    assert _only_owner_locks(session)
     session.add.assert_not_called()
     session.commit.assert_not_called()
     assert plan.plan_status == "generating"
@@ -2874,7 +2882,7 @@ def test_generate_ideas_sparse_persona_fails_before_agent() -> None:
 
         generate_ideas_into_plan.run(plan_id)
 
-    session.execute.assert_not_called()
+    assert _only_owner_locks(session)
     mock_agent_cls.assert_not_called()
     assert plan.plan_status == "failed"
     session.add.assert_not_called()

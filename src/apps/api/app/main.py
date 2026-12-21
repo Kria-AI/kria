@@ -41,6 +41,7 @@ from app.routes import (
     admin_reviewer,
     admin_sound_effects,
     auth,
+    client_stage_events,
     clips,
     content_plans,
     creation_threads,
@@ -482,6 +483,7 @@ app.include_router(native_activity.router, prefix="/me", tags=["native-activity"
 app.include_router(notification_installations.router, prefix="/me", tags=["native-notifications"])
 app.include_router(memory.router, prefix="/me", tags=["memory"])
 app.include_router(generated_media_consent.router, prefix="/me", tags=["generated-media"])
+app.include_router(client_stage_events.router, prefix="/me", tags=["native-diagnostics"])
 app.include_router(memory.direction_router, tags=["direction-overrides"])
 app.include_router(presigned.router, prefix="/presigned-urls", tags=["presigned"])
 app.include_router(clips.router, prefix="/clips", tags=["clips"])

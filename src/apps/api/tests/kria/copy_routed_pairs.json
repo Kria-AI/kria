@@ -4612,6 +4612,11 @@
    "Bu videoyu bitmeden sen durdurdun. Düzenlemen ve çekimlerin kayıtlı. Neyi değiştireceğimi söyle."
   ],
   [
+   "app/kria/runtime.py",
+   "I closed that plan. Working on your newer message instead.",
+   "O planı kapattım. Bunun yerine yeni mesajın üzerinde çalışıyorum."
+  ],
+  [
    "app/kria/cutaway_chat.py",
    "I can make a clip for those words. Tap Make clip when you want it.",
    "Bu sözler için bir klip yapabilirim. İstediğinde Klip yap'a dokun."
@@ -4635,6 +4640,21 @@
    "app/services/kria_editor_ops_diff.py",
    "clip {number} ({name})",
    "{number}. klip ({name})"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "I stopped the captions just under your face so they don't cover it.",
+   "Altyazıları yüzünü kapatmasın diye yüzünün hemen altında durdurdum."
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "I stopped the captions just above your face so they don't cover it.",
+   "Altyazıları yüzünü kapatmasın diye yüzünün hemen üstünde durdurdum."
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "The captions would cover your face if they moved that way",
+   "Altyazılar o yöne giderse yüzünü kapatır"
   ]
  ],
  "retired": [
