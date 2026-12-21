@@ -1800,6 +1800,11 @@ class CreatorAgentTurn(Base):
             "created_at",
             postgresql_where=text("jsonb_typeof(plan_json -> 'scene_actions') = 'array'"),
         ),
+        Index(
+            "idx_creator_agent_turns_cutaway_actions",
+            "created_at",
+            postgresql_where=text("jsonb_typeof(plan_json -> 'cutaway_actions') = 'array'"),
+        ),
     )
 
 
@@ -4636,7 +4641,7 @@ class GeneratedMediaOperation(Base):
             "user_id", "plan_item_id", "client_event_id", name="uq_generated_media_event"
         ),
         CheckConstraint(
-            "capability IN ('image', 'image_edit', 'narration', 'scene', 'video')",
+            "capability IN ('image', 'image_edit', 'narration', 'scene', 'video', 'music')",
             name="ck_generated_media_capability",
         ),
         CheckConstraint(
@@ -4645,7 +4650,8 @@ class GeneratedMediaOperation(Base):
             name="ck_generated_media_state",
         ),
         CheckConstraint(
-            "(capability = 'video') = (take_key IS NOT NULL)", name="ck_generated_media_take"
+            "(capability IN ('video', 'music')) = (take_key IS NOT NULL)",
+            name="ck_generated_media_take",
         ),
         Index(
             "uq_generated_media_take",
@@ -4698,7 +4704,7 @@ class GeneratedMediaOperation(Base):
     # KRI-1706: the checked document a `scene` operation renders, kept so the scene can be remade
     # or reworded later. Its prompt is `request_metadata["prompt"]`.
     scene_doc: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    # KRI-1818: a `video` operation is one paid fal job (`services/fal_video_jobs.py`).
+    # KRI-1818 / KRI-1825: a `video` or `music` operation is one paid fal job.
     take_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     approved_digest: Mapped[str | None] = mapped_column(Text, nullable=True)
     price_version: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -4772,6 +4778,58 @@ class NativeActivity(Base):
             name="ck_native_activity_target",
         ),
         Index("idx_native_activity_owner_created", "owner_id", "created_at", "id"),
+    )
+
+
+class ClientStageEvent(Base):
+    """What the phone saw at one stage of a send or a save, as codes only (KRI-1810).
+
+    Written by POST /me/client-stage-events; the closed vocabulary is
+    `app.schemas.client_stage_events`. Rows leave with their account, chat or video
+    (cascade) and after `client_stage_event_retention_days` of server time
+    (`tasks.prune_client_stage_events`).
+    """
+
+    __tablename__ = "client_stage_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    event_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # The chat's client event id or a save tap's id, in the phone's spelling: joins
+    # `creator_agent_turns.client_event_id` (text) on (thread_id, attempt_id).
+    attempt_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    stage: Mapped[str] = mapped_column(String(16), nullable=False)
+    code: Mapped[str] = mapped_column(String(48), nullable=False)
+    thread_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("creation_threads.id", ondelete="CASCADE"), nullable=True
+    )
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("jobs.id", ondelete="CASCADE"), nullable=True
+    )
+    client_build: Mapped[str] = mapped_column(String(32), nullable=False)
+    client_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    # The phone's clock. Never compared with `received_at`; durations use `elapsed_ms`.
+    occurred_at: Mapped[datetime] = mapped_column(TIMESTAMPTZ, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(
+        TIMESTAMPTZ, nullable=False, server_default=func.now()
+    )
+    elapsed_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    http_status: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("owner_id", "event_id", name="uq_client_stage_events_owner_event"),
+        CheckConstraint(
+            "stage IN ('submit', 'progress', 'recovery', 'save') AND elapsed_ms >= 0 "
+            "AND seq >= 0 AND (http_status IS NULL OR http_status BETWEEN 100 AND 599)",
+            name="ck_client_stage_events_shape",
+        ),
+        Index("idx_client_stage_events_owner_occurred", "owner_id", "occurred_at"),
+        Index("idx_client_stage_events_thread_attempt", "thread_id", "attempt_id"),
+        Index("idx_client_stage_events_job", "job_id"),
+        Index("idx_client_stage_events_received", "received_at"),
     )
 
 

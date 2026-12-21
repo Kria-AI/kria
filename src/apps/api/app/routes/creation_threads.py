@@ -47,7 +47,7 @@ from app.db_locks import (
     lock_creator,
     transient_sqlstate,
 )
-from app.kria import overlay_set, scene_set
+from app.kria import cutaway_chat, overlay_set, scene_set
 from app.kria.api_schemas import (
     EDITOR_STATE_MAX_BYTES,
     KriaProblemOut,
@@ -411,6 +411,8 @@ class CreationCapabilitiesOut(BaseModel):
     wrong_fact_feedback: bool = False
     # POST /me/editorial-taste/feedback/{id}/example exists; older servers 404 it.
     idea_example_feedback: bool = False
+    # KRI-1810: POST /me/client-stage-events is open; the app queues and sends stage codes.
+    client_stage_events: bool = False
     formats: list[CreationFormatCapabilityOut]
     media: CreationMediaCapabilitiesOut
     runtime_versions: list[Literal[1, 2]] = Field(default_factory=lambda: [1])
@@ -3881,6 +3883,7 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
     public_state.pop("suggestion_suppressed", None)
     public_state.pop(overlay_set.STATE_KEY, None)
     public_state.pop(scene_set.STATE_KEY, None)
+    public_state.pop(cutaway_chat.STATE_KEY, None)
     private_direction = (
         thread.creator_direction_snapshot
         if isinstance(getattr(thread, "creator_direction_snapshot", None), dict)
@@ -4072,7 +4075,9 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
                 ),
                 created_at=event.created_at,
             )
-            for event in scene_set.visible_events(overlay_set.visible_events(event_rows))
+            for event in cutaway_chat.visible_events(
+                scene_set.visible_events(overlay_set.visible_events(event_rows))
+            )
         ],
         created_at=thread.created_at,
         updated_at=thread.updated_at,
@@ -4497,10 +4502,12 @@ async def capabilities(
     # The Lip-sync card needs the same song affordance `media.song` is gated on: a web client in
     # device-only mode reports `strict`, and an old protocol cannot decode the song asset.
     formats = _available_formats(native_mode=native_mode, song_lane=song_available)
+    from app.routes.client_stage_events import client_stage_events_capabilities
     from app.routes.generated_media import generated_capabilities
 
     return {
         **generated_capabilities(user.id, native_client, client_protocol),
+        **client_stage_events_capabilities(native_client),
         # A pilot account is offered v2 only once `KRIA_RUNTIME_V2_PHONE_ENABLED`
         # covers it (KRI-187): a v2 approval then reaches a device job via
         # `dispatch_item_render_for` / `prepare_phone_editor_commit`. Off, it

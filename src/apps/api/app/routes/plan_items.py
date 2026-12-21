@@ -10017,6 +10017,8 @@ async def _delete_verified_pool_upload(
 class PoolAssetOut(BaseModel):
     generation_prompt: str | None = None
     generated_scene: bool = False
+    # KRI-1822: this generated video is a clip. No scene route knows it.
+    cutaway: bool = False
     generation: str | None = None
     library_asset_id: uuid.UUID | None = None
     library_source_id: uuid.UUID | None = None
@@ -10203,6 +10205,7 @@ def _asset_out(asset: PlanItemAsset, *, deduped: bool = False) -> PoolAssetOut:
     return PoolAssetOut(
         generation_prompt=prompt if is_generated(analysis) and isinstance(prompt, str) else None,
         generated_scene=is_generated_scene(analysis),
+        cutaway=is_generated_scene(analysis) and analysis.get("cutaway") is True,
         generation=str(asset.gcs_generation) if asset.gcs_generation else None,
         library_asset_id=getattr(asset, "library_asset_id", None),
         library_source_id=getattr(asset, "library_source_id", None),

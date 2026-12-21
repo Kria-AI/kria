@@ -30,7 +30,11 @@ class UIRetryPolicyTests(unittest.TestCase):
         self.assertNotIn("-retry-tests-on-failure", self.before)
         self.assertNotIn("-retry-tests-on-failure", self.after)
         self.assertNotIn("-test-iterations", self.before)
-        self.assertNotIn("-test-iterations", self.after)
+        # KRI-1861: the one other use is `repeat` mode, which runs named unit tests N times to measure their pass
+        # rate. Without -retry-tests-on-failure every iteration counts, so it retries nothing (test_verify.py runs it).
+        self.assertEqual(self.after.count("-test-iterations"), 1)
+        self.assertIn('-test-iterations "$REPEAT_COUNT"', self.after)
+        self.assertNotIn("-run-tests-until-failure", self.after)
 
     def test_run_ui_always_runs_verify_and_stays_fail_closed(self):
         # The control-flow fix: capture xcodebuild's status without tripping

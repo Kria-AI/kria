@@ -78,6 +78,8 @@ class DiffTarget(NamedTuple):
     after: Any
     # A clip target carries how many clips the timeline holds ("the last clip" needs it).
     extra: Any = None
+    # KRI-1848: words that name a clip in a reply (the text her label shows on it).
+    name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -459,7 +461,29 @@ def _timeline_total(rows: list[dict], sections: Iterable[dict]) -> float | None:
     return max((segment["output_end_s"] for segment in _segments(rows)), default=0.0)
 
 
+def _clip_names(state: Any) -> dict[str, str]:
+    """media_id -> the words of the label bar on that clip, as the creator sees them."""
+    job, variant = getattr(state, "job", None), getattr(state, "variant", None)
+    if not isinstance(variant, dict):
+        return {}
+    from app.services.kria_editor_ops import _clip_label_links  # noqa: PLC0415
+
+    try:
+        links = _clip_label_links(job, variant)
+    except Exception:  # noqa: BLE001 - a name is a courtesy; the receipt never fails on it
+        return {}
+    names: dict[str, str] = {}
+    for row in getattr(state, "text", None) or variant.get("text_elements") or []:
+        link = links.get(str(row.get("id"))) if isinstance(row, dict) else None
+        text = " ".join(str(row.get("text") or "").split()) if link else ""
+        if text and not row.get("removed"):
+            names.setdefault(str(link["clip_id"]), text)
+    return names
+
+
 def _slot_entries(before: BeforeState, state: Any) -> list[DiffEntry]:
+    from app.services.editor_clip_order import canonical_clip_order  # noqa: PLC0415
+
     after_rows = [(_slot_key(row), row) for row in state.slots if isinstance(row, dict)]
     after = dict(after_rows)
     before_map = dict(before.slots)
@@ -467,12 +491,22 @@ def _slot_entries(before: BeforeState, state: Any) -> list[DiffEntry]:
     live_after = [(k, r) for k, r in after_rows if not r.get("removed")]
     live_before_keys = [k for k, _ in live_before]
     live_after_keys = [k for k, _ in live_after]
-    ordinal_before = {k: i + 1 for i, k in enumerate(live_before_keys)}
+    # KRI-1848: a clip's number is its place on screen (`canonical_clip_order`), the same count
+    # the chat's clip list shows the model.
+    ordinal_before = {
+        before.slots[i][0]: n
+        for n, i in enumerate(canonical_clip_order([row for _, row in before.slots]), start=1)
+    }
     ordinal_after = {k: i + 1 for i, k in enumerate(live_after_keys)}
+    names = _clip_names(state)
     entries: list[DiffEntry] = []
 
     def slot_target(key: str, old: Any, new: Any, ordinal: dict[str, int]) -> DiffTarget:
-        return DiffTarget(key, "clip", None, f"clip {ordinal.get(key, 0)}", old, new, len(ordinal))
+        row = after.get(key) or before_map.get(key) or {}
+        name = names.get(str(row.get("media_id") or ""))
+        return DiffTarget(
+            key, "clip", None, f"clip {ordinal.get(key, 0)}", old, new, len(ordinal), name
+        )
 
     gone = [k for k in live_before_keys if k not in {a for a in live_after_keys}]
     if gone:
@@ -1024,6 +1058,13 @@ def describe_targets(entry: DiffEntry, live_text_count: int) -> str:
         if kinds == {"clip"}:
             if count == 1:
                 number = re.sub(r"\D", "", targets[0].text)
+                if targets[0].name:
+                    return say(
+                        en="clip {number} ({name})",
+                        tr="{number}. klip ({name})",
+                        number=number,
+                        name=_quote(targets[0].name),
+                    )
                 return say(en="clip {number}", tr="{number}. klip", number=number)
             return _plural(count, "clip", "klip")
         names = {
@@ -1035,14 +1076,16 @@ def describe_targets(entry: DiffEntry, live_text_count: int) -> str:
         }
         en, tr = names.get(targets[0].kind, (targets[0].text, targets[0].text))
         return say(en=en, tr=tr) if count == 1 else _plural(count, targets[0].kind, tr)
+    if {t.kind for t in targets} == {"title"}:
+        # KRI-1845: the lines of a stacked title are one title ("iki yazı" read as if a second
+        # text changed too); the kind is read before any count.
+        return say(en="the title", tr="başlık")
     if count == 2 and count == live_text_count:
         return say(en="both texts", tr="iki yazı")
     if count > 2 and count == live_text_count:
         return say(en="all {count} texts", tr="{count} yazının hepsi", count=count)
     if count == 1:
         only = targets[0]
-        if only.kind == "title":
-            return say(en="the title", tr="başlık")
         return _quote(only.text) if only.text else say(en="1 text", tr="1 yazı")
     kinds = {t.kind for t in targets}
     if kinds == {"label"}:

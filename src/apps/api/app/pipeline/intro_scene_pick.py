@@ -73,6 +73,9 @@ _MAX_ACCENT_WORDS = 3
 _MIN_INK_CONTRAST = 4.5
 _LIGHT_INK_LUMINANCE = 0.5  # the ink to trust when the take was not measured
 INTRO_INKS_PARAM = "intro_inks"
+# The title-look flag the legibility pass reads (`phone_title_legibility._creator_styled`): this
+# line is in the colour she asked for.
+COLOUR_ASKED_PARAM = "colour_asked"
 # KRI-1612: the model arm. Dispatch stamps ``model_ask`` (its own kill switch, read once); the
 # worker asks the agent once per generation and pins the answer as ``model_pick`` on the job.
 MODEL_ASK_FIELD = "model_ask"
@@ -244,10 +247,29 @@ TITLE_LOOK_ASK_KEYS = ("font_family", "color", "stroke_width", "shadow_enabled")
 def has_text_ask(policy: Mapping[str, Any] | None) -> bool:
     """Did she ask for a look for THIS title (font, colour, stroke, shadow)? Only her own request
     for the title counts: never saved preferences, `all_text`, a position or her font lists."""
+    return _title_ask(policy, TITLE_LOOK_ASK_KEYS)
+
+
+def has_look_ask(policy: Mapping[str, Any] | None) -> bool:
+    """KRI-1864 (Emir: "A"): `has_text_ask` without her colour. A look she picked outlives her
+    colour ask for the title (it is drawn in her colour, `asked_title_color`); a font, outline or
+    shadow ask still keeps the plain title."""
+    return _title_ask(policy, tuple(key for key in TITLE_LOOK_ASK_KEYS if key != "color"))
+
+
+def asked_title_color(policy: Mapping[str, Any] | None) -> str | None:
+    """The colour she asked for THIS title (``requested.title.color``, a hex), else ``None``."""
+    requested = policy.get("requested") if isinstance(policy, Mapping) else None
+    rule = requested.get("title") if isinstance(requested, Mapping) else None
+    color = rule.get("color") if isinstance(rule, Mapping) else None
+    return color if isinstance(color, str) and color else None
+
+
+def _title_ask(policy: Mapping[str, Any] | None, keys: Sequence[str]) -> bool:
     requested = policy.get("requested") if isinstance(policy, Mapping) else None
     rule = requested.get("title") if isinstance(requested, Mapping) else None
     return isinstance(rule, Mapping) and any(
-        rule.get(key) not in (None, "", [], {}) for key in TITLE_LOOK_ASK_KEYS
+        rule.get(key) not in (None, "", [], {}) for key in keys
     )
 
 
@@ -267,6 +289,7 @@ def intro_look_applies(
     policy: Mapping[str, Any] | None,
     strategy: Mapping[str, Any] | None,
     client_protocol: int | None,
+    picked: bool = False,
 ) -> bool:
     """KRI-1660: may the creator's own intro look be drawn on this edit's opening title?
     ``route`` is the title family that draws it (`intro_look_fit.LookTarget.family`). The one
@@ -274,7 +297,12 @@ def intro_look_applies(
     pinned policy) both read; each route's worker checks a subset (`_intro_scene_title_rows`,
     `draw_creator_look`), so a look she is asked for is a look the worker draws. ``title`` must
     be one plain line: a stack she typed keeps her own lines. Off Talking, a title entrance or a
-    typed hold in the plan is the route's own look for the title, which hers would replace."""
+    typed hold in the plan is the route's own look for the title, which hers would replace.
+
+    ``picked`` (KRI-1864, Emir: "A"): the stamp asks for a look she picked in the chat. Her
+    colour ask for the title does not take that look away (`has_look_ask`); the worker draws it
+    in her colour. The chat ask and an automatic look keep the KRI-1660 rule: the ask's tiles are
+    drawn in the look's own inks, and a look she never chose gives way to her colour."""
     from app.pipeline import informative_text  # noqa: PLC0415
     from app.pipeline.intro_look_fit import ROUTE_FAMILIES  # noqa: PLC0415
     from app.pipeline.phone_title_look import split_title_lines  # noqa: PLC0415
@@ -291,7 +319,7 @@ def intro_look_applies(
         and title.strip()
         and split_title_lines(title) is None
         and informative_text.shapes_enabled(policy)
-        and not has_text_ask(policy)
+        and not (has_look_ask(policy) if picked else has_text_ask(policy))
         and not title_logo_asked(strategy)
     )
 
@@ -383,7 +411,10 @@ def stamp_creator_intro_look(job: Any) -> bool:
     account gets a fitted automatic pick when no decision matches this title."""
     from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
     from app.pipeline.phone_title_look import TITLE_LOOK_ASK_FIELD  # noqa: PLC0415
-    from app.services.choice_questions import CONFLICT_INTRO_LOOK, intro_look_answer  # noqa: PLC0415
+    from app.services.choice_questions import (  # noqa: PLC0415
+        CONFLICT_INTRO_LOOK,
+        intro_look_answer,
+    )
     from app.services.phone_rollout import stamped_client_protocol  # noqa: PLC0415
     from app.services.phone_text_styling import PHONE_TEXT_STYLE_FIELD  # noqa: PLC0415
 
@@ -421,6 +452,7 @@ def stamp_creator_intro_look(job: Any) -> bool:
         return False
     seed = fit.look_seed(thread_id, user_id, target.title)
     answer = intro_look_answer(strategy, title=target.title, seed=seed)
+    picked = answer is not None
     if answer is None and automatic:
         from app.kria.editorial_looks import ordered_intros
 
@@ -451,6 +483,7 @@ def stamp_creator_intro_look(job: Any) -> bool:
             policy=current.get(PHONE_TEXT_STYLE_FIELD),
             strategy=strategy,
             client_protocol=protocol,
+            picked=picked,
         )
     ):
         return True
@@ -657,7 +690,8 @@ def draw_creator_look(
     if ask is None or ask.get("source") != "creator":
         return None, None
     live = [row for row in title_rows if not row.get("removed")]
-    if not settings.title_look_enabled or has_text_ask(policy) or len(live) != 1:
+    # KRI-1864: the stamp is only written past her colour ask for a look she picked.
+    if not settings.title_look_enabled or has_look_ask(policy) or len(live) != 1:
         return None, None
     row = live[0]
     title = " ".join(str(row.get("text") or "").split())
@@ -702,7 +736,7 @@ def draw_creator_look(
             from app.pipeline.title_family import retime_title_rows  # noqa: PLC0415
 
             rows = retime_title_rows(rows, start, end)
-        rows = intro_ink_pass(rows, frames, canvas=canvas)
+        rows = intro_ink_pass(rows, frames, canvas=canvas, color=asked_title_color(policy))
         from app.pipeline.phone_title_legibility import title_legibility_pass  # noqa: PLC0415
         from app.services.phone_text_styling import register_title_legibility  # noqa: PLC0415
 
@@ -738,13 +772,18 @@ def _tag_rows(rows: list[dict[str, Any]], inks: Sequence[str]) -> list[dict[str,
 
 
 def intro_ink_pass(
-    rows: list[dict[str, Any]], frames: Sequence[Any], *, canvas: Any
+    rows: list[dict[str, Any]], frames: Sequence[Any], *, canvas: Any, color: str | None = None
 ) -> list[dict[str, Any]]:
     """One ink for the whole scene: the first of the pinned order that reads (4.5:1) under every
     row on the sampled take frames, else the best reading. Rows she coloured stay as they are.
     With nothing measured (no frames, or no reading) the first LIGHT ink of the order stands, as
     today's white title does, never a pinned dark ink that may sit on a dark take. Never
-    raises."""
+    raises.
+
+    ``color`` (KRI-1864): the colour she asked for the title (`asked_title_color`). Every scene
+    line takes it instead of an ink, marked as hers (``colour_asked``, as her typed stack's lines
+    are), so this pass on a later compile and the legibility pass leave it. A line she recoloured
+    in the editor keeps her edit."""
     from app.pipeline import caption_legibility as legibility  # noqa: PLC0415
     from app.pipeline import phone_subtitled_title as title_mod  # noqa: PLC0415
     from app.pipeline.phone_title_look import TITLE_LOOK_PARAM  # noqa: PLC0415
@@ -754,9 +793,25 @@ def intro_ink_pass(
         found = look.get(INTRO_INKS_PARAM)
         return [i for i in found if i in scene_mod.INKS] if isinstance(found, list) else []
 
+    def edited(row: Mapping[str, Any]) -> bool:
+        return "color" in ((row.get("source_params") or {}).get("creator_style_fields") or [])
+
+    def asked(row: Mapping[str, Any]) -> bool:
+        look = (row.get("source_params") or {}).get(TITLE_LOOK_PARAM) or {}
+        return bool(look.get(COLOUR_ASKED_PARAM))
+
     scene_rows = [row for row in rows if inks_of(row)]
     if not scene_rows:
         return rows
+    if color:
+        out = []
+        for row in rows:
+            if inks_of(row) and not edited(row):
+                params = dict(row.get("source_params") or {})
+                params[TITLE_LOOK_PARAM] = {**params[TITLE_LOOK_PARAM], COLOUR_ASKED_PARAM: True}
+                row = {**row, "color": color, "source_params": params}
+            out.append(row)
+        return out
     try:
         order = inks_of(scene_rows[0])
         scored: list[tuple[str, float]] = []
@@ -792,8 +847,7 @@ def intro_ink_pass(
         fill = scene_mod.INKS[chosen]
         out = []
         for row in rows:
-            authored = (row.get("source_params") or {}).get("creator_style_fields") or []
-            if inks_of(row) and "color" not in authored:
+            if inks_of(row) and not edited(row) and not asked(row):
                 row = {**row, "color": fill}
             out.append(row)
         return out
