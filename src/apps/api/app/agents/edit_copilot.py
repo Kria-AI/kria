@@ -5039,7 +5039,13 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
             from app.services.thought_summaries import publish_step  # noqa: PLC0415
 
             publish_step(
-                f"Checking {len(ops)} {'edit' if len(ops) == 1 else 'edits'} in your editor"
+                say(
+                    en="Checking 1 edit in your editor"
+                    if len(ops) == 1
+                    else "Checking {count} edits in your editor",
+                    tr="Editörde {count} değişikliği kontrol ediyorum",
+                    count=len(ops),
+                )
             )
             ops = self._compiled_ops(ops, state)
         if repair is not None:

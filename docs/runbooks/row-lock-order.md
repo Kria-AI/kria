@@ -83,6 +83,11 @@ After a `commit()` or `rollback()` the order starts again, so a route that
 opens a second transaction takes the creator lock again
 (`_complete_device_export`).
 
+Never hold a row lock across a bucket upload. Generated picture and narration
+storage (`retry_generated_storage`) uploads with no lock, commits, then records
+the bytes in one short transaction (her row, media lock, post, operation) and
+re-checks the operation; bytes nothing names are deleted.
+
 Routes that lock the creator first (KRI-1865): `DELETE /plan-items/{id}`,
 editor Save (`_editor_commit_item`), `DELETE /creation-threads/{id}`,
 `POST /personas/reset`, `PATCH /personas/{id}`, phone export completion
@@ -136,6 +141,27 @@ Two tests:
 `KNOWN_INVERSIONS` is a closed debt list of pre-existing sites, each with a
 rationale. Adding to it should be a deliberate, reviewed decision.
 
+The static guard also counts the creator locks (KRI-1865): `lock_creator(_sync)`,
+`db.get(type(user), ...)`, `CreatorDirectionService._user(lock=True)` and the
+services that lock her row (taste `lock_owner`, the learning services). It does
+not follow calls across modules or see implicit writes, so a second guard runs
+at test time.
+
+## The runtime recorder (KRI-1865)
+
+`tests/_lock_order_recorder.py`, loaded from `tests/conftest.py`, watches every
+statement a Postgres-backed test runs. App code that locks or writes `users`
+after a post-level row (`plan_items`, `content_plans`, `jobs`,
+`creation_threads`, `generated_media_operations`, `personas`) in the same
+transaction, without having locked her row first, fails the test and names the
+app entry point. It sees what the static guard cannot: an implicit
+`UPDATE users` at commit, locks taken in other modules, async routes.
+`KNOWN_LATE_CREATOR` is its debt list, each entry with a reason.
+`LOCK_ORDER_RECORDER=report` prints findings instead of failing. A survey of
+~3,000 Postgres tests and the full CI suite found two entries, both outside
+production request paths. A test's own setup rows never open the window: only
+a post lock taken by app code does.
+
 ## Remaining known inversions
 
 Each needs its own restructuring; none is on the media-attach path.
@@ -157,7 +183,6 @@ advisory locks). Each is planned separately:
 
 | Path | Order today | Plan |
 | --- | --- | --- |
-| `services/generated_media.py` image storage | `GeneratedMediaOperation` → bucket upload → `PlanItem` | Upload with no lock, then one short ordered transaction (KRI-1865 PR C) |
 | `routes/creator_agent.py::_execute_creator_craft` | job edit → `stage_prepared_style_edit` (`users FOR UPDATE`) | Not yet planned; learning accounts only |
 | `tasks/kria_runtime.py` (`stage_prepared_style_edit_sync`) | not traced | Not yet planned |
 

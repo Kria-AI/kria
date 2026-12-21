@@ -43,6 +43,7 @@ from app.services.creation_text_degrade import (
     degrade_text_ops,
     literal_ops,
     shrink,
+    with_shown,
 )
 from app.services.editor_limits import FRAME_S, MIN_TEXT_PIECE_S, TEXT_PIECE_TOLERANCE_S
 from app.services.kria_editor_ops import apply_text_lane_ops, is_caption_text_bar
@@ -2597,7 +2598,7 @@ def _compose_creation_text(
         # screen an op refused on its own is one item (prod fba2c864: one null highlight).
         # Without a brief (the draft's dry run) her asks are unknown, so any refusal is whole.
         raise unmet
-    drops.extend(degraded.drops)
+    drops.extend(with_shown(degraded.drops, lambda text: _words_shown(composed, text)))
     drops.extend(_check_editorial_text(snapshot, composed))
     if text_requirements:
         from app.kria.brief_checks import (  # noqa: PLC0415
@@ -2721,14 +2722,9 @@ def _meets_a_text_ask(plan: dict, requirements: Sequence[BriefRequirement] | Non
     )
 
 
-def _literal_shown(plan: dict, literal: str) -> bool:
-    """Whether ``literal`` reads word for word as one visible row, or as consecutive whole rows
-    in screen order (the stacked lines the planner split it into, prod d6c58d7b). A match that
-    starts or ends inside a row is another line's words, not hers.
-    """
-    from app.text_fold import fold_text  # noqa: PLC0415
-
-    rows = [
+def _screen_rows(plan: dict) -> list[str]:
+    """The visible non-caption rows' words, in screen order."""
+    return [
         text
         for _start, _index, text in sorted(
             (_screen_start(row), index, str(row.get("text") or ""))
@@ -2736,6 +2732,35 @@ def _literal_shown(plan: dict, literal: str) -> bool:
             if not row.get("removed") and not is_caption_text_bar(row)
         )
     ]
+
+
+def _words_shown(plan: dict, text: str) -> bool:
+    """Whether a dropped change's words still read on screen, for its note (KRI-1847 review).
+
+    As one row, or as the rows they were split into, in screen order, with other lines allowed
+    between them (a layered layout's two phrase sequences interleave). Only a row made wholly of
+    the text's own words counts, so a line a later edit removed or rewrote never does.
+    """
+    words = _ask_words(text)
+    if not words:
+        return _literal_shown(plan, text)
+    read = 0
+    for line in map(_ask_words, _screen_rows(plan)):
+        if line and words[read : read + len(line)] == line:
+            read += len(line)
+            if read == len(words):
+                return True
+    return False
+
+
+def _literal_shown(plan: dict, literal: str) -> bool:
+    """Whether ``literal`` reads word for word as one visible row, or as consecutive whole rows
+    in screen order (the stacked lines the planner split it into, prod d6c58d7b). A match that
+    starts or ends inside a row is another line's words, not hers.
+    """
+    from app.text_fold import fold_text  # noqa: PLC0415
+
+    rows = _screen_rows(plan)
     words = _ask_words(literal)
     if not words:
         return fold_text(literal) in {fold_text(text) for text in rows}

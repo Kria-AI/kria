@@ -4785,7 +4785,8 @@ def generate_ideas_into_plan(
         raise
 
 
-@celery_app.task(name="tasks.reconcile_slide_post_generations")
+# Beat every 60 s on `light`; ends before the next run (KRI-1650 FM11).
+@celery_app.task(name="tasks.reconcile_slide_post_generations", soft_time_limit=45, time_limit=55)
 def reconcile_slide_post_generations() -> dict[str, int]:
     from app.services.slide_post_generation_delivery import reconcile_generations
 

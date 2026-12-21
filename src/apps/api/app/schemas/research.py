@@ -183,6 +183,8 @@ class ResearchFailure(StrEnum):
     STALE = "stale"  # the draft changed while its sources were checked
     TIMED_OUT = "timed_out"  # the search, writer or reviewer did not answer in time
     SERVICE_ERROR = "service_error"  # the model service refused or failed the call
+    NO_ROOM = "no_room"  # no free spot for the text without covering other text (KRI-1847)
+    NO_PAUSE = "no_pause"  # a Talking edit has no pause long enough to read the text
     LEFT_OUT = "left_out"  # she chose the version without the sourced facts
 
 
