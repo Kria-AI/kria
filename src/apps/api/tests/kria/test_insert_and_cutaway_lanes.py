@@ -117,11 +117,16 @@ TAIL_OPEN_INSERT = "exists only as `insert_clips`"
 # Story parts (prod thread b44103a6): the editorial-plan guidance takes photos as beats: all four
 # KRI-1855 (no date question): restoring the old event paragraph and ask sentence reproduces
 # all four previous digests (before: 73f5dbfe… / 6c0a3e64… / bf37c9a8… / 2dd3146b…).
+# KRI-1879: the prod profile now records six switches that add prompt sections as on (Fly
+# digests, 2026-12-19): BRIEF_LONG_REQUEST, CLIP_TEXT_TIKTOK_LOOK, KRIA_GERMAN_REPLIES,
+# PLANNER_BOUNDARY_HONEST, SPEAKER_BACKGROUND and TITLE_LOOK. Restoring exactly those six
+# snapshot entries reproduces all four previous digests (1ddad3ff… / 714fceb3… / f17afe0a… /
+# 4ec8f95f…); no lane gate changed.
 MAIN_PROMPT_SHA = {
-    "neither": "1ddad3ff09978c00ce1fb7520ac78aa69f8df1ff01ec14fe78b513e84fe9945f",
-    (True, True): "714fceb3dba937af0510296664c649aa2747bae40234d68a21fd10d288e1a7a9",
-    (True, False): "f17afe0a8792d4dc04271fdef427332a34a0eb30c1bd9b36668159e8c0b5c164",
-    (False, True): "4ec8f95f6312deaaacb4ede3149d659da47a13f8b73ab85e2045a024d9d4ae14",
+    "neither": "b031060d0255e085c0895d5df2474375998780e35815a20662f94154836a76dc",
+    (True, True): "c1726a453d3ad40dc742a8aa3d6097b4181c6f6bccbc78adfd6fe3692a456a2b",
+    (True, False): "fabf6131c7414780afbacdb15006c04260805f71bf3a52a2586ce8bf800fae44",
+    (False, True): "718c030b1af3b250c0c26e31d86eaa9fc990a5db449d41f4af143cd2a86dbe76",
 }
 MAIN_NOTE_SHA = {
     ask_refusals.CAPABILITY_MENTION: (

@@ -1,0 +1,33 @@
+# iOS simulator drive, 2026-12-15, on the developer Mac.
+# Device created for this run only: verify-kria-ios-20261215T062820Z-75761
+# iPhone 17, iOS 26.5. Deleted by ios-cleanup. Other simulators were left booted.
+# Screenshots and journey.mp4 files stayed in the gitignored evidence directory.
+
+run_id=ios-20261215T062820Z-75761
+bundle_id=com.kria.app.dev
+doctor_ok=1
+
+journey=sign-in
+verdict=blocked
+reason=Continue with local account cannot write the Keychain on a CODE_SIGNING_ALLOWED=NO simulator build, so AI consent never appears.
+shots=01-sign-in.png,02-email-typed.png,03-providers.png,04-keychain-blocked.png
+typed=verify-kria@example.com
+
+journey=creation
+verdict=passed
+note=Debug fixture -ui-testing-chat KRIA_CHAT_CREATION_FLOW=v2. Typed "Beach day montage" into Message Kria. Did not send and did not render.
+
+journey=template-mode
+verdict=unreachable
+note=Format carousel showed Montage, Voiceover, and Talk to camera. No Template card and no format-template identifier.
+
+journey=music
+verdict=passed
+note=Fixture song-order card after Send clips. Not beat detection.
+
+journey=editor
+verdict=passed
+note=Fixture editor. Captions sheet, then Visuals sheet. Not a live render.
+
+# ios-cleanup deleted only the verify-kria-* simulator.
+# Evidence files were still on disk afterwards, including sign-in/journey.mp4 and editor/03-visuals.png.

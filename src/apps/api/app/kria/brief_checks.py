@@ -19542,6 +19542,7 @@ def _receipt_reply_rows(
     by_id: Mapping[str, BriefRequirement],
     guess_lines: Sequence[str],
     planned_ids: Collection[str] = (),
+    texts: Mapping[str, str] | None = None,
 ) -> list[ReplyRow]:
     """`reply_and_lead_from_receipts`'s lines as rows: each outcome and each judged receipt in
     its parts (an ask with its own quoted text can fold with its twins; a reason can go), the
@@ -19561,11 +19562,12 @@ def _receipt_reply_rows(
         )
     for receipt in judged:
         req = by_id[receipt.requirement_id]
-        folds = bool(req.literal and req.description)
+        merged = (texts or {}).get(receipt.requirement_id)
+        folds = bool(req.literal and req.description) and merged is None
         label = _receipt_label(receipt, planned_ids)
         rows.append(
             ReplyRow(
-                head=f"{label}: {req.description if folds else req.text()}",
+                head=f"{label}: {merged or (req.description if folds else req.text())}",
                 literals=(str(req.literal),) if folds else (),
                 tail=f" ({_loc(receipt.reason).rstrip('.')})" if receipt.reason else "",
                 done=receipt.status == "met" and label == _label("met"),
@@ -19646,6 +19648,78 @@ def _one_row_per_ask(
     return rows, list(look.values())
 
 
+def _message_span(message: str, req: BriefRequirement) -> tuple[int, int] | None:
+    """Where the ask's own words stand in the message it came from, if they do."""
+    words = (req.description or req.literal or "").strip()
+    for text in (words, words.rstrip(".!?…")):
+        start = message.find(text) if text else -1
+        if start >= 0:
+            return start, start + len(text)
+    return None
+
+
+def _one_row_per_message(
+    judged: Sequence[RequirementReceipt],
+    by_id: Mapping[str, BriefRequirement],
+    messages: Mapping[str, str],
+    planned_ids: Collection[str],
+) -> tuple[list[RequirementReceipt], dict[str, str]]:
+    """KRI-1845: the done pieces of one sentence she wrote are one "Done" row, in her words.
+
+    The brief can file one sentence as pieces ("Bu videolardan Kutsal Vadi gezimin montajını
+    yap." became "Kutsal Vadi gezimin montajını yap." and "Bu videolardan"), and each piece read
+    as a finished item of its own. Done pieces whose words touch or overlap in her message, with
+    no sentence ending between them, are one row whose text is that stretch of the message. A
+    sentence of its own (a title, a length) keeps its row: the phone draws a row from one ask's
+    title, so folding it into another would hide it. A part not done keeps its own row (a miss
+    is never hidden), and a message any of whose done pieces is not in its words (a paraphrase)
+    keeps every row as it was. Returns the rows and, per merged row, the text it shows.
+    """
+    pieces: dict[str, list[RequirementReceipt]] = {}
+    for receipt in judged:
+        req = by_id.get(receipt.requirement_id)
+        if (
+            req is not None
+            and req.source_turn_id in messages
+            and _row_severity(receipt) == 3
+            and not _planned_at_render(receipt, planned_ids)
+            and not receipt.inferred
+        ):
+            pieces.setdefault(req.source_turn_id, []).append(receipt)
+    texts: dict[str, str] = {}
+    folded: set[str] = set()
+    for turn_id, group in pieces.items():
+        message = messages[turn_id]
+        spans = {r.requirement_id: _message_span(message, by_id[r.requirement_id]) for r in group}
+        if len(group) < 2 or any(span is None for span in spans.values()):
+            continue
+        order = {r.requirement_id: i for i, r in enumerate(group)}
+        stretches: list[tuple[list[int], list[str]]] = []
+        for rid, (start, end) in sorted(spans.items(), key=lambda item: item[1]):
+            if stretches:
+                (bounds, ids) = stretches[-1]
+                gap = message[bounds[1] : start]
+                ends_sentence = message[: bounds[1]].rstrip().endswith((".", "!", "?", "…"))
+                if not gap.strip(" ,;") and not (ends_sentence and start >= bounds[1]):
+                    bounds[1] = max(bounds[1], end)
+                    ids.append(rid)
+                    continue
+            stretches.append(([start, end], [rid]))
+        by_rid = {r.requirement_id: r for r in group}
+        for (a, b), ids in stretches:
+            if len(ids) < 2:
+                continue
+            members = sorted((by_rid[rid] for rid in ids), key=lambda r: order[r.requirement_id])
+            head = members[0]
+            texts[head.requirement_id] = message[a:b].strip()
+            folded.update(r.requirement_id for r in members[1:])
+            reasons = [r.full_reason.rstrip(". ") for r in members if r.full_reason]
+            if reasons:
+                merged = head.with_reason("; ".join(dict.fromkeys(reasons)))
+                judged = [merged if r is head else r for r in judged]
+    return [r for r in judged if r.requirement_id not in folded], texts
+
+
 def reply_from_receipts(
     brief: CreativeBrief,
     receipts: list[RequirementReceipt],
@@ -19656,6 +19730,7 @@ def reply_from_receipts(
     declines_after_summary: bool = False,
     planned_ids: Collection[str] = (),
     declined_on_card: Collection[str] = (),
+    messages: Mapping[str, str] | None = None,
 ) -> str:
     """The creator-facing reply text alone; see ``reply_and_lead_from_receipts``."""
     return reply_and_lead_from_receipts(
@@ -19667,6 +19742,7 @@ def reply_from_receipts(
         declines_after_summary=declines_after_summary,
         planned_ids=planned_ids,
         declined_on_card=declined_on_card,
+        messages=messages,
     )[0]
 
 
@@ -19715,6 +19791,7 @@ def reply_and_lead_from_receipts(
     declines_after_summary: bool = False,
     planned_ids: Collection[str] = (),
     declined_on_card: Collection[str] = (),
+    messages: Mapping[str, str] | None = None,
 ) -> tuple[str, str]:
     """The reply text and its one-line lead; see ``reply_parts_from_receipts``."""
     parts = reply_parts_from_receipts(
@@ -19726,6 +19803,7 @@ def reply_and_lead_from_receipts(
         declines_after_summary=declines_after_summary,
         planned_ids=planned_ids,
         declined_on_card=declined_on_card,
+        messages=messages,
     )
     return parts.text, parts.lead
 
@@ -19740,6 +19818,7 @@ def reply_parts_from_receipts(
     declines_after_summary: bool = False,
     planned_ids: Collection[str] = (),
     declined_on_card: Collection[str] = (),
+    messages: Mapping[str, str] | None = None,
 ) -> ReplyParts:
     """Compose the creator-facing reply from receipts only, and its one-line lead.
 
@@ -19790,6 +19869,12 @@ def reply_parts_from_receipts(
     if declines_after_summary:
         declined = 0
     judged, unchecked = _one_row_per_ask(judged, unchecked, by_id)
+    judged, merged_texts = _one_row_per_message(judged, by_id, messages or {}, planned_ids)
+
+    def ask_line(receipt: RequirementReceipt) -> str:
+        text = merged_texts.get(receipt.requirement_id) or by_id[receipt.requirement_id].text()
+        return f"{_receipt_label(receipt, planned_ids)}: {text}"
+
     misses = [
         r
         for r in judged
@@ -19820,7 +19905,7 @@ def reply_parts_from_receipts(
             line += f" ({_outcome_reason(str(row['reason'])).rstrip('.')})"
         lines.append(line)
     for receipt in judged:
-        line = f"{_receipt_label(receipt, planned_ids)}: {by_id[receipt.requirement_id].text()}"
+        line = ask_line(receipt)
         if receipt.reason:
             line += f" ({_loc(receipt.reason).rstrip('.')})"
         lines.append(line)
@@ -19899,7 +19984,12 @@ def reply_parts_from_receipts(
             # the shortening below: the reply never runs past MAX_REPLY_CHARS.
             prefix, suffix = text.rsplit(body, 1)
             rows = _receipt_reply_rows(
-                outcomes, judged, by_id, lines[-1:] if guesses else [], planned_ids
+                outcomes,
+                judged,
+                by_id,
+                lines[-1:] if guesses else [],
+                planned_ids,
+                merged_texts,
             )
             room = MAX_REPLY_CHARS - len(prefix) - len(suffix)
             fitted = prefix + "\n".join(fit_reply_rows(rows, room)) + suffix
@@ -19909,9 +19999,7 @@ def reply_parts_from_receipts(
         # Keep every requested action/status visible when its labels fit. A long
         # explanation must not consume the final action's display budget. Stored
         # receipt reasons remain complete; ellipses mark shortened display only.
-        labels = [
-            f"{_receipt_label(r, planned_ids)}: {by_id[r.requirement_id].text()}" for r in judged
-        ]
+        labels = [ask_line(r) for r in judged]
         prefix, suffix = text.rsplit(body, 1)
         label_body = "\n".join(f"- {line}" for line in labels)
         available = MAX_REPLY_CHARS - len(prefix + label_body + suffix + "\n…")

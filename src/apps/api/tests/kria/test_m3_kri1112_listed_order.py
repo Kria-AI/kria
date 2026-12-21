@@ -192,8 +192,14 @@ def test_the_render_contract_pins_the_listed_order(r1_facts: dict[str, Any]) -> 
     [{"leave_out": "IMG_1037"}, {"unresolved": "IMG_1036"}],
     ids=["a-shown-clip-unlisted", "a-name-unresolved"],
 )
-def test_an_incomplete_or_unresolved_list_is_not_credited(change: dict[str, str]) -> None:
+def test_an_incomplete_or_unresolved_list_is_not_credited(
+    change: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """F3. Guard (passes today): only a list that places every shown clip states the order."""
+    # Switch-off path: with KRIA_UNSTATED_ORDER_DEFAULT_ENABLED (on in prod since 2026-11-22,
+    # recorded by KRI-1879) an unlisted clip plays where it was added and the card says so,
+    # pinned by `test_unstated_order_default.py`.
+    monkeypatch.setattr(settings, "kria_unstated_order_default_enabled", False)
     r1 = _readiness(_brief({"key": "exact_sequence"}), _strategy(**change))["r1"]
     assert r1["disposition"] != "executable", r1
     contract = build_render_contract(

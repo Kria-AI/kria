@@ -1,10 +1,15 @@
-# Creator attempts report (KRI-1800)
+# Creator attempts report (KRI-1800) and admin creator list (KRI-1807)
 
 `scripts/kria/creator-attempts-report.py` lists every signed-up creator and each creation attempt
 from stored records, read-only. It finds people whose video failed, was refused or never got
 made, including those who never reported it, so each person can be matched to a blocker and
 the proof needed before they are invited back (project "Win back blocked creators").
-KRI-1807 (admin list) and KRI-1809 (automatic flags) will replace it.
+The same counts are also served live by `GET /admin/creators` (KRI-1807, below); KRI-1809
+(automatic flags) builds on both. The script stays for the matching run, which needs
+`key.csv`, and for a one-off export of every row.
+
+The rules (attempts, buckets, same-event pairing, code scrubbing) live in one place,
+`app/services/creator_attempts.py`; the script and the route both import them, so they agree.
 
 ```
  users ─┬─ mobile sessions / identities ........ last seen
@@ -92,6 +97,10 @@ not attempts; an iPhone render waiting on the phone is in progress and a failed 
 failure; superseded, cancelled and inert turns are not attempts. The seeded test checks that
 the two reports agree on render counts.
 
+`attempts.csv` has a trailing `detail` column: for a failed chat turn, the code-shaped reason
+from `turn.error.reason` (why a render was refused before any Job existed, KRI-1692), else
+empty.
+
 One event, one count. When an approved render fails, the Job fails and its chat turn fails
 with the Job's code; a retry logs the failure on both. `attempts.csv` lists both records and
 marks the turn `same_event_as_render = yes`; `failed`, `failure_codes`, `attempts`, "problem
@@ -113,6 +122,49 @@ running, including projects whose render failed. `last_seen_day` is the latest r
   Jobs, turns and chat events remain.
 - A Job keeps its last 20 retried failures only.
 - Deleted accounts leave nothing; deleted projects leave a dated marker.
+
+## Admin list: `GET /admin/creators` (KRI-1807)
+
+The same rows, read live and a page at a time, behind the admin token. Use `scripts/admin.py`
+so the token stays in `.env`:
+
+```bash
+python scripts/admin.py GET creators                                  # local, first 50
+python scripts/admin.py GET 'creators?limit=200&bucket=failed_unrecovered'
+python scripts/admin.py GET 'creators?cursor=<next_cursor>'           # next page
+python scripts/admin.py GET creators/<user_id>                        # one account
+python scripts/admin.py --prod GET creators                           # production
+```
+
+Production reads need Yasin's go-ahead, as for the script.
+
+The list:
+- One row per account, newest signup first. `next_cursor` continues after the last account
+  read; it is empty at the end. `limit` is 1 to 200 (default 50).
+- `bucket=` filters within each page, so a page can hold fewer rows than `limit`;
+  `accounts_read` says how many accounts the page covered. Keep following `next_cursor`.
+- Staff (an internal grant in force now) and the synthetic admin test user are left out unless
+  `include_staff=true`. `totals` counts every account that still exists:
+  accounts = synthetic + staff + creators.
+- Rows carry ids, the support code, counts, codes and times only: no email, no name and no
+  creator text. `top_codes` gives the three most frequent failure codes, and for a chat turn
+  refused before any Job existed, its code-shaped reason (`turn.error.reason`).
+- `definitions` in every response says what each field means.
+
+The detail (`creators/<user_id>`) adds the account's email, name and sign-in provider, its row
+from the list, the saved-library upload counts by kind, and every project (thread, legacy plan
+item, a Job with no thread, or a deleted-project marker) with its stage, upload counts by kind,
+message count and each attempt (status, outcome, code, reason, times, retried, recovered,
+same-event). Use it for the one account in question and copy nothing personal out.
+
+Both routes read in one `REPEATABLE READ, READ ONLY` transaction with a 15 s statement
+timeout (`504 creator_list_timed_out` / `creator_detail_timed_out`). Each read is scoped to the
+page's accounts and walks an index (query plans on 5,000 seeded accounts are in the KRI-1807
+PR). Errors: `422 invalid_cursor`, `422 unknown_bucket`, `404 account_not_found`.
+
+What the route cannot see is the list under "What it cannot see" above. In particular an erased
+account leaves no row and is not in `totals`, and anything the creator saw only on the phone
+needs what they said.
 
 ## Matching people to rows
 

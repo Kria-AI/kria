@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "source": "KRI-1836 pre-screen, 16-18 Dec 2026. One reviewer. Creator panel did not run.",
+  "panel_ran": false,
+  "verdicts": {
+    "01": {"human": "reject", "reason": "hard cut at the tunnel exit"},
+    "02": {"human": "hold", "reason": "stylized splash and late hold need a watch"},
+    "03": {"human": "keep", "reason": "strong portal; positive control"},
+    "04": {"human": "reject", "reason": "temporal jump into the sunset and invented clock detail"},
+    "05": {"human": "hold", "reason": "fog, exposure and embedded source marks unchecked by a panel"},
+    "06": {"human": "hold", "reason": "generated numeral is not ground truth"},
+    "07": {"human": "hold", "reason": "tram details and hands need a watch"},
+    "08": {"human": "keep", "reason": "illustrated intro background; positive control"},
+    "09": {"human": "unverified", "reason": "cutaway pair used a still, not the speaker"},
+    "10": {"human": "unverified", "reason": "cutaway pair used a still, not the speaker"},
+    "11": {"human": "unverified", "reason": "music had no A/B pair"}
+  }
+}
