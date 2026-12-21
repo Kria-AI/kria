@@ -165,6 +165,10 @@
       "source": "default",
       "value": true
     },
+    "client_stage_events_enabled": {
+      "source": "default",
+      "value": false
+    },
     "clip_dim_enabled": {
       "source": "fly-digest:2026-12-19",
       "value": true

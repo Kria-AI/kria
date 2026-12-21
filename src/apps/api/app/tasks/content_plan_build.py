@@ -19,7 +19,7 @@ from typing import Any, Literal
 
 import structlog
 from celery.exceptions import Retry
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.agents._model_client import default_client
 from app.agents._runtime import RunContext
@@ -31,7 +31,7 @@ from app.agents._schemas.content_plan import (
 from app.agents._schemas.persona import Persona
 from app.agents.content_plan_generator import ContentPlanGeneratorAgent
 from app.database import sync_session
-from app.db_locks import CONTENT_PLAN_LOCK
+from app.db_locks import CONTENT_PLAN_LOCK, lock_creator_sync
 from app.models import ContentPlan, CreationThread, CreatorAgentSession, Job, PlanItem, User
 from app.models import Persona as PersonaRow
 from app.schemas.slide_post_generation import SlidePostGenerationReceiptOut
@@ -48,6 +48,7 @@ from app.services.job_failure_reasons import (
     JOB_FAILURE_COPY_NO_RETRY,
 )
 from app.services.job_status import PLAN_ITEM_JOB_TERMINAL
+from app.services.job_storage_paths import project_media_reference_lock_key
 from app.services.seed_provenance import match_specs_to_seeds
 from app.services.slide_post_generation_receipts import (
     ReceiptConflict,
@@ -169,7 +170,19 @@ def _lock_owned_plan_persona(
     The caller must acquire any PlanItem and Job locks only after this helper.
     A changed epoch, quarantine, missing persona, or owner mismatch is the same
     fail-closed condition: no plan-derived write may land.
+
+    Her row and her media lock come first (`app.db_locks`, KRI-1865). The writes
+    that follow take the media lock anyway (the migration-0103 trigger on plan,
+    persona and item rows), and account deletion takes her row, then the media
+    lock, then the plan: taken later, either one closes a cycle with it.
     """
+    unlocked = session.get(ContentPlan, plan_id)
+    if unlocked is None:
+        return None
+    # A deleted account takes its plans with it: the locked read below finds none.
+    lock_creator_sync(session, unlocked.user_id)
+    owner_media_lock = project_media_reference_lock_key(unlocked.user_id)
+    session.execute(select(func.pg_advisory_xact_lock(owner_media_lock)))
     # populate_existing is required, not decorative. When this session already
     # touched the row without a lock, SQLAlchemy returns the cached instance and
     # does NOT write the freshly locked row onto it: the SELECT ... FOR UPDATE
