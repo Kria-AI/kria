@@ -2871,6 +2871,12 @@ class Settings(BaseSettings):
     # the parent keeps the prewarmed CLIP singleton via copy-on-write, so the
     # replacement is cheap). 0 disables. Measured in KB (Celery convention).
     worker_max_memory_per_child_kb: int = 3_145_728  # 3GB
+    # The same recycle for the `light` worker (KRI-1650 T6): 3GB never fires on
+    # its 2GB machine (Beat + two pool children). 700MB per child keeps both
+    # children plus the parent and Beat under 2GB; 14 days of Fly metrics show
+    # light at about 1GB used. Applied by worker.py's celeryd_init hook to a
+    # worker that consumes `maintenance`. 0 = keep worker_max_memory_per_child_kb.
+    light_worker_max_memory_per_child_kb: int = 716_800  # 700MB
 
     # Deploy dead time (KRI-294): end Celery's 240s soft-shutdown wait as soon
     # as the tasks in flight at SIGTERM finish, and skip it when idle
