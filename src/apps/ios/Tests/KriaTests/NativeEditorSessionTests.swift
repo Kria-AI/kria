@@ -2790,6 +2790,7 @@ final class NativeEditorSessionTests: XCTestCase {
         let (session, fake) = try await Self.versionSession()
         await session.refreshVisualLibrary()
         Self.trim(session, .leading, by: 0.2)
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.4, 0.8, from: 0.2), "setup: version 1 trimmed, not saved")
         let client = FakeCutawayClient(lists: [[Self.clip(showing: 0)]], moves: [.success(Self.clip(showing: 1)), .success(Self.clip(showing: 0))])
         let clips = CutawayCoordinator(retryDelay: .milliseconds(1))
         clips.configure(client: client, itemID: "item", consent: { .granted }, draftChanged: { client.record("draft") })
@@ -2804,6 +2805,26 @@ final class NativeEditorSessionTests: XCTestCase {
         clips.undo("clip")
         await clips.waitForIdle()
         XCTAssertEqual(client.calls, ["list", "choose take-2 left take-1@0.2", "draft", "undo change-1 left take-2@0.075", "draft"])
+    }
+
+    /// A drag past the shortest window a placed video keeps (`NativeSceneTrim.minimumLength`, 0.3 s) stops there, and the
+    /// move sends the trim the editor kept, not the one she dragged.
+    func testD25ATrimStoppedAtTheShortestWindowRidesOnTheMoveAsTheEditorKeptIt() async throws {
+        let (session, fake) = try await Self.versionSession()
+        await session.refreshVisualLibrary()
+        Self.trim(session, .leading, by: 0.25)
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.45, 0.8, from: 0), "setup: version 2 in a 0.35 s window")
+        Self.trim(session, .leading, by: 0.125)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.5, 0.8, from: 0.05), "the drag stops at a 0.3 s window")
+        let client = FakeCutawayClient(lists: [[Self.clip(showing: 1)]], moves: [.success(Self.clip(showing: 0))])
+        let clips = CutawayCoordinator(retryDelay: .milliseconds(1))
+        clips.configure(client: client, itemID: "item", consent: { .granted }, draftChanged: { client.record("draft") })
+        clips.shownVersion = { [weak session] in session?.shownVersion(of: $0) }
+        await clips.load()
+        clips.undo("clip")
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["list", "undo change-1 left take-2@0.05", "draft"])
     }
 
     /// After a reopen nothing of the session is left: each version starts where the server puts it, which is where the
@@ -2829,6 +2850,7 @@ final class NativeEditorSessionTests: XCTestCase {
         let (session, fake) = try await Self.versionSession()
         await session.refreshVisualLibrary()
         Self.trim(session, .leading, by: 0.125)
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.325, 0.8, from: 0.125), "setup: version 1 trimmed, not saved")
         await Self.show(1, revision: 2, session: session, fake: fake)
         session.setMediaOverlayScale(id: "card", scale: 0.5)
         Self.trim(session, .trailing, by: -0.125)
