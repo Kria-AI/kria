@@ -2747,7 +2747,10 @@ private struct CreationWorkspaceView: View {
         SlidePostRouting.isSlidePost(selectedFormat: selectedFormat, project: currentProject, thread: fullThread)
     }
 
-    var body: some View {
+    /// KRI-1849: `body` is this chat plus the editor cover and the suggestion re-read after it. This chain was right at
+    /// the type checker's limit; one more modifier on it failed the build twice (runs 50793229491, 50797147434), so
+    /// those two modifiers live in `body` and this chain is one modifier shorter than it was.
+    private var chat: some View {
         Group {
             switch workspaceScreen {
             case .slideWorkspace:
@@ -2995,13 +2998,16 @@ private struct CreationWorkspaceView: View {
         .onChange(of: researchAsk?.question.selectionID) { _, id in
             if let id { researchSelection.cardChanged(to: id) }
         }
-        .task(id: editorReturns) { await refreshAfterLeavingTheEditor() }
-        // The cover is gone: `refreshAfterLeavingTheEditor` re-reads the suggestions for this return.
-        .fullScreenCover(isPresented: $showsResult, onDismiss: { editorReturns += 1 }) { editorCover }
     }
 
-    /// The editor over the chat. Kept out of `body`: its modifier chain is long enough that the type checker gave up when
-    /// this closure, inline there, grew by one modifier (KRI-1849, run 50793229491).
+    var body: some View {
+        chat
+            .task(id: editorReturns) { await refreshAfterLeavingTheEditor() }
+            // The cover is gone: `refreshAfterLeavingTheEditor` re-reads the suggestions for this return.
+            .fullScreenCover(isPresented: $showsResult, onDismiss: { editorReturns += 1 }) { editorCover }
+    }
+
+    /// The editor over the chat, its own property so neither chain above carries its closure.
     private var editorCover: some View {
         // Chat <-> Editor is a switch, not a page rising from the bottom: the
         // editor cross-dissolves over the chat (see `WorkspaceCrossfade`).
