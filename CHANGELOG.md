@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.57.0] - 2026-12-21
+
+### Fixed
+- fix(kria): Turkish chat says its steps, colours, sizes and names in Turkish (KRI-1845) (#2856) <!-- release-pr: 2856 -->
+
 ## [0.92.56.0] - 2026-12-21
 
 ### Changed
