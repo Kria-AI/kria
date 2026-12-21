@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.61.0] - 2026-12-21
+
+### Changed
+- fix(kria): a turn that ends in a question stores no clip-order row (KRI-1873) (#2865) <!-- release-pr: 2865 -->
+
 ## [0.92.60.0] - 2026-12-21
 
 ### Changed
