@@ -80,18 +80,32 @@ final class NativeSceneSegmentUITests: XCTestCase {
         return last
     }
 
-    /// Waits up to 15 s for the preview to draw a frame unlike each of `others` (mean colour difference over 15).
+    /// A settled preview frame and how close it came to the frames it must differ from.
+    private struct PreviewRead {
+        let color: [Double]
+        let closest: Double
+        /// Mean colour difference over 15 from each of them. An empty read is 0 from everything, so it never counts.
+        var isUnlike: Bool { closest > 15 }
+    }
+
+    /// Re-reads the settled preview for up to `timeout` seconds until it draws a frame unlike each of `others`.
+    private func readPreview(_ app: XCUIApplication, unlike others: [[Double]], timeout: TimeInterval) -> PreviewRead {
+        func read() -> PreviewRead {
+            let color = settledPreviewColor(app)
+            return PreviewRead(color: color, closest: others.map { distance(color, $0) }.min() ?? 0)
+        }
+        let deadline = Date().addingTimeInterval(timeout)
+        var latest = read()
+        while !latest.isUnlike, Date() < deadline { latest = read() }
+        return latest
+    }
+
+    /// Waits up to 15 s for the preview to draw a frame unlike each of `others`, and fails the test if it never does.
     private func waitForPreview(_ app: XCUIApplication, unlike others: [[Double]], _ message: String,
                                 file: StaticString = #filePath, line: UInt = #line) -> [Double] {
-        let deadline = Date().addingTimeInterval(15)
-        var color = settledPreviewColor(app)
-        var closest = others.map { distance(color, $0) }.min() ?? 0
-        while closest <= 15, Date() < deadline {
-            color = settledPreviewColor(app)
-            closest = others.map { distance(color, $0) }.min() ?? 0
-        }
-        XCTAssertGreaterThan(closest, 15, "\(message) (closest mean colour difference \(closest))", file: file, line: line)
-        return color
+        let latest = readPreview(app, unlike: others, timeout: 15)
+        XCTAssertTrue(latest.isUnlike, "\(message) (closest mean colour difference \(latest.closest))", file: file, line: line)
+        return latest.color
     }
 
     private func waitForLength(_ duration: XCUIElement, _ expected: Double, _ message: String) {
@@ -130,7 +144,11 @@ final class NativeSceneSegmentUITests: XCTestCase {
         attach(app, "Opening scene")
         scrub(by: 1.5, pixelsPerSecond: pixelsPerSecond, in: app)
         XCTAssertTrue((1.5...3.0).contains(currentTime(app)), "the playhead is back on her first sentence: \(currentTime(app))")
-        _ = waitForPreview(app, unlike: [openingColor, betweenColor], "her take plays between the scenes, unlike either one")
+        let takeColor = waitForPreview(app, unlike: [openingColor, betweenColor], "her take plays between the scenes, unlike either one")
+        // Control: the playhead stays on her take, so no scene frame can appear. The same wait must come back empty-handed
+        // rather than pass her take off as a scene; otherwise the waits above could pass a missing scene.
+        let control = readPreview(app, unlike: [takeColor], timeout: 5)
+        XCTAssertFalse(control.isUnlike, "control: the wait found a new frame where nothing changed (closest difference \(control.closest))")
         scrub(by: -10, pixelsPerSecond: pixelsPerSecond, in: app)
 
         opening.tap()
