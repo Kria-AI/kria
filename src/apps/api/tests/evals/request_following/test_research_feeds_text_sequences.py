@@ -20,6 +20,7 @@ from app.kria.brief import BriefRequirement
 from app.pipeline.guided_story import compile_proposal_execution_plan
 from app.pipeline.unified_montage import BriefView, UnifiedClip, plan_unified_montage
 from app.schemas.text_composition import TextCompositionProgram
+from app.services import researched_text
 from app.services.creation_text_composition import (
     CreationTextComposer,
     CreationTextCompositionError,
@@ -792,11 +793,13 @@ def test_an_older_footage_explanation_approval_fails_plainly_for_authored_sequen
 def test_a_literal_title_sequence_keeps_footage_window_research(monkeypatch, provider) -> None:
     written = []
 
-    def write(agent, input, *, ctx=None):  # noqa: ARG001
-        written.append(input.request)
+    # KRI-1847: this draft's title covers every footage window, so the real run refuses before
+    # its search (no free spot); the routing is checked where footage-window research starts.
+    def write(request, *, utterance, **kwargs):  # noqa: ARG001
+        written.append(utterance)
         raise AssertionError("reached the footage-window writer")
 
-    monkeypatch.setattr(ResearchCopyAgent, "run", write)
+    monkeypatch.setattr(researched_text, "run_researched_revision", write)
     asks = [
         BriefRequirement(
             id="r1",
