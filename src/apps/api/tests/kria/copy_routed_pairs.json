@@ -4865,6 +4865,11 @@
    "app/agents/editor_ops_v2/caption_lines.py",
    "The captions would cover your face if they moved that way",
    "Altyazılar o yöne giderse yüzünü kapatır"
+  ],
+  [
+   "app/kria/planner.py",
+   "I couldn't match your unsaved edits to my last change, so I didn't change anything. Save your edits or reopen the editor, then send that again.",
+   "Kaydedilmemiş düzenlemelerini son değişikliğimle eşleştiremedim, bu yüzden hiçbir şeyi değiştirmedim. Düzenlemelerini kaydet ya da editörü yeniden aç, sonra tekrar gönder."
   ]
  ],
  "retired": [
