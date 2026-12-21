@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.54.0] - 2026-12-21
+
+### Changed
+- test(locks): guards that keep the creator locked first, plus creator craft's lock (KRI-1865 T5) (#2855) <!-- release-pr: 2855 -->
+
 ## [0.92.53.0] - 2026-12-21
 
 ### Changed
