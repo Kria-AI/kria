@@ -67,13 +67,8 @@ def _bare_step_calls() -> list[str]:
     return found
 
 
-# KRI-1847 (PR #2836) routes its own step through the catalog; whichever PR lands second drops
-# this entry or its own copy.
-_ROUTED_ELSEWHERE = {"'Looking up facts for your text'"}
-
-
 def test_every_progress_step_goes_through_the_chats_language() -> None:
-    assert set(_bare_step_calls()) - _ROUTED_ELSEWHERE == set()
+    assert _bare_step_calls() == []
 
 
 @pytest.mark.parametrize(
