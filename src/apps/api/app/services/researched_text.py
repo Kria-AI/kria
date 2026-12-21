@@ -158,17 +158,19 @@ def dated(
     *,
     asked_on: date | None = None,
     filmed: Sequence[datetime] = (),
+    dated_messages: Sequence[tuple[str, date]] | None = None,
 ) -> ResearchRequest:
     """``request`` with the day the creator asked and the dates their event lies within.
 
     ``asked_on`` is the UTC day the creator's message arrived (today when unknown); ``filmed``
-    the footage's capture times. Prod thread 88edb12f: the planner asked for the date of a match
-    the creator called "last week"; the search now looks there instead.
+    the footage's capture times; ``dated_messages`` ``utterance``'s messages with the day each
+    was sent, so each one's time words are read on its own day (KRI-1860). Prod thread
+    88edb12f: the planner asked for the date of a match the creator called "last week"; the
+    search now looks there instead.
     """
     today = asked_on or datetime.now(UTC).date()
-    return request.model_copy(
-        update={"today": today, "window": resolve_relative_window(utterance, today, filmed)}
-    )
+    window = resolve_relative_window(utterance, today, filmed, dated_messages)
+    return request.model_copy(update={"today": today, "window": window})
 
 
 def cited_facts(response: Any) -> list[dict[str, Any]]:
@@ -2337,6 +2339,7 @@ def research_facts(
     ctx: RunContext | None = None,
     asked_on: date | None = None,
     filmed: Sequence[datetime] = (),
+    dated_messages: Sequence[tuple[str, date]] | None = None,
 ) -> ResearchEvidence:
     """Primary-source facts for the creator's own research ask, for the text composer to write.
 
@@ -2347,7 +2350,9 @@ def research_facts(
     from app.agents._runtime import TerminalSchemaError  # noqa: PLC0415
 
     request.authorize(utterance)
-    request = dated(request, utterance, asked_on=asked_on, filmed=filmed)
+    request = dated(
+        request, utterance, asked_on=asked_on, filmed=filmed, dated_messages=dated_messages
+    )
     research_ctx = replace(ctx, thought_summary_callback=None) if ctx else None
     try:
         return GroundedResearchAgent(ResearchSearchClient()).run(request, ctx=research_ctx)
@@ -2613,6 +2618,7 @@ def write_research_layers(
     text_design: str | None = None,
     asked_on: date | None = None,
     filmed: Sequence[datetime] = (),
+    dated_messages: Sequence[tuple[str, date]] | None = None,
 ) -> tuple[ResearchLayersOutput, ResearchEvidence]:
     """Search, write the text layers, then the deterministic checks and the claim review.
 
@@ -2622,7 +2628,12 @@ def write_research_layers(
     from app.kria.reply_language import current_reply_language  # noqa: PLC0415
 
     evidence = research_facts(
-        request, utterance=utterance, ctx=ctx, asked_on=asked_on, filmed=filmed
+        request,
+        utterance=utterance,
+        ctx=ctx,
+        asked_on=asked_on,
+        filmed=filmed,
+        dated_messages=dated_messages,
     )
     research_ctx = replace(ctx, thought_summary_callback=None) if ctx else None
     bound = {
@@ -3078,6 +3089,7 @@ def run_researched_revision(
     asked_on: date | None = None,
     filmed: Sequence[datetime] = (),
     part_searches: list[PartSearch] | None = None,
+    dated_messages: Sequence[tuple[str, date]] | None = None,
 ):
     """Called by both creation composition and follow-up chat, under the turn deadline.
 
@@ -3085,7 +3097,8 @@ def run_researched_revision(
     None keeps the ops exactly as before. ``handled_elsewhere`` names the parts of the
     request another step applies, so the research agents do not demand them. ``text_design``
     (KRI-1580, a stamped job only) writes a hook title and the facts in that design's shape;
-    None keeps the legacy explanations. ``asked_on`` and ``filmed`` date the search (`dated`).
+    None keeps the legacy explanations. ``asked_on``, ``filmed`` and ``dated_messages`` date the
+    search (`dated`).
     ``part_searches``, when given, receives what became of each story part's own search
     (KRI-1859) as soon as the searches end, so a later failure still reports them."""
     from app.agents.edit_copilot import EditCopilotOutput
@@ -3112,7 +3125,9 @@ def run_researched_revision(
     # KRI-1859: which parts are searched on their own follows from the windows, known by now.
     snapshot, skipped = _chosen_part_searches(snapshot, text_design)
     evidence, found, searched = _grounded(
-        dated(request, utterance, asked_on=asked_on, filmed=filmed), snapshot, research_ctx
+        dated(request, utterance, asked_on=asked_on, filmed=filmed, dated_messages=dated_messages),
+        snapshot,
+        research_ctx,
     )
     if part_searches is not None:
         order = {row["part_id"]: i for i, row in enumerate(snapshot.get("story_parts") or [])}

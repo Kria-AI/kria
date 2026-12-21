@@ -130,7 +130,12 @@ from app.kria.reply_language import (
     say,
     thread_reply_language,
 )
-from app.kria.request_budget import creator_request_text_sync, request_over_budget
+from app.kria.request_budget import (
+    DatedMessage,
+    creator_messages_sync,
+    request_over_budget,
+    request_text,
+)
 from app.kria.route_disclosure import (
     UNIFIED_MONTAGE,
     Disclosure,
@@ -391,8 +396,25 @@ def _text_timing_conflict_plan(exc: TextTimingConflict) -> KriaTurnPlan:
 
 def _full_creator_request_sync(db, *, thread_id: uuid.UUID, through_sequence: int) -> str | None:  # noqa: ANN001
     """Pin every creator instruction visible to the approved source turn."""
-    request = creator_request_text_sync(db, thread_id=thread_id, through_sequence=through_sequence)
-    return None if request_over_budget(request, tap_message="", brief=None) else request
+    request, _messages = _dated_creator_request_sync(
+        db, thread_id=thread_id, through_sequence=through_sequence
+    )
+    return request
+
+
+def _dated_creator_request_sync(
+    db,  # noqa: ANN001
+    *,
+    thread_id: uuid.UUID,
+    through_sequence: int,
+) -> tuple[str | None, tuple[DatedMessage, ...]]:
+    """``_full_creator_request_sync`` and the messages it joins, each with the day it was sent
+    (KRI-1860: research reads "last week" on that day). Over budget, neither."""
+    messages = creator_messages_sync(db, thread_id=thread_id, through_sequence=through_sequence)
+    request = request_text(messages)
+    if request_over_budget(request, tap_message="", brief=None):
+        return None, ()
+    return request, tuple(messages)
 
 
 def _ask_messages_sync(db, requirements: Iterable[Any]) -> dict[str, str]:  # noqa: ANN001
