@@ -11,6 +11,9 @@ Failure modes written down before the detectors:
      ever made from an absence (a phone that went quiet is `missing_evidence`, not a failure);
  FM7 one refusal is recorded, but only a repeat (same creator twice in 7 days, or two creators)
      lists its group as unresolved; a single one shows under "seen once".
+ FM19 a one-off failure (a render or turn failure that did not come back under that rule) is
+     hidden, or listed in among the repeats so a reader cannot tell the two apart (Tadic,
+     2026-12-21: keep one-offs visible but distinct from repeated groups).
  Also: a retried failure keeps the same occurrence key as its current copy (no double count),
  codes are scrubbed to code shape, and a failed turn paired with its failed render is one attempt.
 """
@@ -342,6 +345,40 @@ def test_a_single_failure_is_listed_and_a_recovered_one_is_counted_not_hidden():
     rows[0]["recovered_at"] = NOW
     assert ci.group_incidents(rows)["groups"] == []
     assert [g["recovered"] for g in ci.group_incidents(rows, status="all")["groups"]] == [2]
+
+
+def test_one_off_failures_stay_listed_but_apart_from_the_repeats():
+    a, b = uuid.uuid4(), uuid.uuid4()
+
+    def failure(creator, code, at=NOW):
+        return _incident(
+            creator, kind="terminal_failure", stage="render", code=code, source_kind="job", at=at
+        )
+
+    rows = [
+        # One creator, nine days apart: not a repeat, though it has two attempts.
+        failure(a, "a_spread_out"),
+        failure(a, "a_spread_out", at=NOW - timedelta(days=9)),
+        failure(a, "b_twice_this_week"),
+        failure(a, "b_twice_this_week", at=NOW - timedelta(days=2)),
+        failure(a, "c_once"),
+        failure(a, "d_two_creators"),
+        failure(b, "d_two_creators", at=NOW - timedelta(days=20)),
+        _incident(a, code="e_single_refusal"),
+    ]
+    result = ci.group_incidents(rows)
+    # Every repeat first, then each one-off: both visible, never mixed.
+    assert [(g["code"], g["repeated"]) for g in result["groups"]] == [
+        ("d_two_creators", True),
+        ("b_twice_this_week", True),
+        ("a_spread_out", False),
+        ("c_once", False),
+    ]
+    assert [(g["code"], g["repeated"]) for g in result["seen_once"]] == [
+        ("e_single_refusal", False)
+    ]
+    everything = ci.group_incidents(rows, status="all")["groups"]
+    assert [g["repeated"] for g in everything] == [True, True, False, False, False]
 
 
 def test_a_failed_turn_and_its_failed_render_are_one_attempt():
