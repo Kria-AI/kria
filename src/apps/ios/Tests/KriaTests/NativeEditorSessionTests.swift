@@ -2789,7 +2789,7 @@ final class NativeEditorSessionTests: XCTestCase {
     func testD25AnUnsavedTrimRidesOnTheMoveToAnotherVersion() async throws {
         let (session, fake) = try await Self.versionSession()
         await session.refreshVisualLibrary()
-        Self.trim(session, .leading, by: 0.25)
+        Self.trim(session, .leading, by: 0.2)
         let client = FakeCutawayClient(lists: [[Self.clip(showing: 0)]], moves: [.success(Self.clip(showing: 1)), .success(Self.clip(showing: 0))])
         let clips = CutawayCoordinator(retryDelay: .milliseconds(1))
         clips.configure(client: client, itemID: "item", consent: { .granted }, draftChanged: { client.record("draft") })
@@ -2798,10 +2798,12 @@ final class NativeEditorSessionTests: XCTestCase {
         clips.choose("clip", take: "take-2") { true }
         await clips.waitForIdle()
         await Self.show(1, revision: 2, session: session, fake: fake)
-        Self.trim(session, .leading, by: 0.125)
+        // The window stays above the 0.3 s a placed video keeps (`NativeSceneTrim.minimumLength`).
+        Self.trim(session, .leading, by: 0.075)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.475, 0.8, from: 0.075), "setup: version 2 trimmed, not saved")
         clips.undo("clip")
         await clips.waitForIdle()
-        XCTAssertEqual(client.calls, ["list", "choose take-2 left take-1@0.25", "draft", "undo change-1 left take-2@0.125", "draft"])
+        XCTAssertEqual(client.calls, ["list", "choose take-2 left take-1@0.2", "draft", "undo change-1 left take-2@0.075", "draft"])
     }
 
     /// After a reopen nothing of the session is left: each version starts where the server puts it, which is where the
@@ -2826,14 +2828,14 @@ final class NativeEditorSessionTests: XCTestCase {
     func testD26UndoOfAClipKeepsHerUnsavedEdits() async throws {
         let (session, fake) = try await Self.versionSession()
         await session.refreshVisualLibrary()
-        Self.trim(session, .leading, by: 0.25)
+        Self.trim(session, .leading, by: 0.125)
         await Self.show(1, revision: 2, session: session, fake: fake)
         session.setMediaOverlayScale(id: "card", scale: 0.5)
         Self.trim(session, .trailing, by: -0.125)
-        XCTAssertEqual(ShownVersion(session), .init(1, 0.45, 0.675, from: 0), "setup: version 2 in her window, not saved")
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.325, 0.675, from: 0), "setup: version 2 in her window, not saved")
         // Undo of the clip: the server's draft has version 1 again, where the phone said it left it.
-        await Self.show(0, revision: 3, trim: 0.25, session: session, fake: fake)
-        XCTAssertEqual(ShownVersion(session), .init(0, 0.45, 0.675, from: 0.25))
+        await Self.show(0, revision: 3, trim: 0.125, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.325, 0.675, from: 0.125))
         XCTAssertEqual(session.document.mediaOverlays.first { $0.id == "card" }?.raw["scale"]?.numberValue, 0.5)
         XCTAssertNil(session.convergeNotice, "none of her edits was replaced")
         XCTAssertTrue(session.hasUnsavedChanges)
