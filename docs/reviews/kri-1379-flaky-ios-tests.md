@@ -198,9 +198,10 @@ red one; the next scene test then took 14.65 s and the one after it 0.31 s (a wa
 
 Change:
 
-- The scene helper writes a small SDR H.264 clip (90x160, 3 s), which plays without conversion. The tests are about
-  which file plays; the conversion has its own tests (`NativeVP9SourceTests`). This also covers the two sibling scene
-  tests.
+- The scene helper writes a small SDR H.264 clip (90x160, 6 s, a colour per scene so each is its own file), which
+  plays without conversion. The tests are about which file plays; the conversion has its own tests
+  (`NativeVP9SourceTests`). This also covers the sibling scene tests and KRI-1822's version tests, which use the
+  same helper.
 - A DEBUG seam, `NativeEditorSession.finishSourcePreviewForTesting()`, returns once the rebuild the last edit asked
   for has settled (or its task ended without settling it). The test awaits it and then the condition, both within the
   file's 60 s.

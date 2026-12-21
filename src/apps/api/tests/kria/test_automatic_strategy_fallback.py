@@ -134,13 +134,22 @@ def test_unavailable_general_sound_effect_does_not_stop_a_talking_video(prod_pro
     assert checked.notices
 
 
-def test_pin_limits_do_not_erase_all_valid_pins(prod_profile):
+@pytest.mark.parametrize("corner_text", [False, True], ids=["no-pin-lane", "prod-corner-text"])
+def test_pin_limits_do_not_erase_all_valid_pins(prod_profile, monkeypatch, corner_text):
+    monkeypatch.setattr(settings, "phone_talking_corner_text_enabled", corner_text)
     checked = check_strategy_for_runtime_v2(
         _talking_manifest(),
         _talking(pinned_texts=[{"text": "x" * 121, "corner": "top_left"}]),
         simplify_unsupported=True,
     )
-    # KRI-1302: a Talking edit has no pin lane at all, so "shorten it" would be a choice it
+    if corner_text:
+        # PHONE_TALKING_CORNER_TEXT_ENABLED (on in production since 2026-11-11, recorded by
+        # KRI-1879): Talking has a corner lane, so the line is a real pin and the creator is
+        # asked to shorten it rather than losing it.
+        assert isinstance(checked, RefusedStrategy)
+        assert checked.code == "pinned_text_too_long"
+        return
+    # KRI-1302: a Talking edit with no pin lane at all, so "shorten it" would be a choice it
     # cannot carry out; the pin is left out and the notice names it instead.
     assert isinstance(checked, CheckedStrategy)
     assert not checked.strategy.pinned_texts

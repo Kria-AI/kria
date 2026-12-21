@@ -1,0 +1,53 @@
+name: KriaSimDrive
+options:
+  bundleIdPrefix: com.kria.verify
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: "-"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+targets:
+  KriaSimDriveHost:
+    type: application
+    platform: iOS
+    sources:
+      - Host
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kria.verify.simdrive.host
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+  KriaSimDriveUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: KriaSimDriveHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kria.verify.simdrive.uitests
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: UITests/Info.plist
+        TEST_TARGET_NAME: KriaSimDriveHost
+        TARGETED_DEVICE_FAMILY: "1"
+        KRIA_RUN_DIR: ""
+schemes:
+  KriaSimDrive:
+    build:
+      targets:
+        KriaSimDriveHost: all
+        KriaSimDriveUITests: [test]
+    test:
+      targets:
+        - KriaSimDriveUITests
+      gatherCoverageData: false

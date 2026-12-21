@@ -36,7 +36,10 @@ for the same research twice. Results are cached by everything they were research
 (the ask, the full creator request, the live requirements, the reply language, the draft,
 its media, the ready Visuals and the slot windows the clip analysis planned). Only finished
 results are cached, first one wins: a timeout is never cached, so the next run researches
-again.
+again. A turn runs research at most twice, each under a deadline, and sends it to the
+background at most once; after that, or on the turn's last run, the draft goes ahead without
+the sourced text and says why (prod thread b165db1a ran it 3 times in 8 minutes and held
+every draft).
 
 Kill switch: ``KRIA_RESEARCH_PREVIEW_ENABLED=false`` + restart (api + worker). Off, nothing
 here runs and the render researches after approval exactly as before.
@@ -60,7 +63,7 @@ import structlog
 from app.config import settings
 from app.kria.brief import BriefRequirement, CreativeBrief
 from app.kria.reply_language import say
-from app.schemas.research import PreparedResearch
+from app.schemas.research import PreparedResearch, ResearchFailure
 from app.services.researched_text import ResearchRequest, approval_text_designs
 
 log = structlog.get_logger()
@@ -72,16 +75,29 @@ INLINE_MIN_S = 100.0
 # Kept for the draft commit after research returns.
 _COMPLETION_RESERVE_S = 20.0
 _CACHE_TTL_S = 3600
-_CACHE_PREFIX = "kria:research-preview:v3:"
+# v4: failed results carry a typed failure; a v3 one may hold the false "no usable cited facts".
+_CACHE_PREFIX = "kria:research-preview:v4:"
 # The background task's own hard limit plus slack: an in-flight marker never outlives it.
 _INFLIGHT_TTL_S = 210
 # A continued turn runs within minutes of the run that deferred it.
 _ANCHOR_TTL_S = 1800
 _WAIT_POLL_S = 2.0
+# The background task's own deadline, under its 170 s soft limit: a call it cannot finish ends
+# as a timeout instead of being killed mid-call by Celery.
+_TASK_BUDGET_S = 150.0
+# Research executions one turn starts: inline, then one background retry.
+_MAX_EXECUTIONS = 2
+_ATTEMPTS_TTL_S = 3600
+# Less than this left of the deadline when a call failed: it failed for lack of time.
+_OUT_OF_TIME_S = 5.0
 
 
 class ResearchNotFinished(Exception):
     """Research could not finish in this turn's budget (timeout, provider outcome unknown)."""
+
+    def __init__(self, message: str, failure: ResearchFailure = ResearchFailure.TIMED_OUT) -> None:
+        super().__init__(message)
+        self.failure = failure
 
 
 def research_requirement(
@@ -179,6 +195,7 @@ def analysis_basis(
     media_snapshot: Mapping[str, Any],
     visuals: Any,
     client_protocol: int | None = None,
+    creator_request: str = "",
 ) -> dict[str, Any]:
     """The research inputs the request and the draft do not name.
 
@@ -189,7 +206,8 @@ def analysis_basis(
     old windows is never pinned (the render would refuse it after approval). ``slots`` is
     ``None`` when the draft does not render through the unified phone montage.
     ``part_topics`` (KRI-1857, only when a story part can be searched on its own) is what each
-    part would be searched for: her words for it, else its place and month.
+    part would be searched for (``researched_text.part_search_query``, KRI-1859): what its
+    footage shows, its city and month, and her words for it when ``creator_request`` has them.
     """
     from app.pipeline.guided_story import compile_proposal_execution_plan  # noqa: PLC0415
     from app.pipeline.phone_guided_plan import UnsupportedPhonePlan  # noqa: PLC0415
@@ -198,7 +216,6 @@ def analysis_basis(
         MontagePreflightSkip,
         preflight_montage_plan,
     )
-    from app.services.researched_text import part_search_topics  # noqa: PLC0415
 
     rows = list(visuals() if callable(visuals) else visuals or [])
     try:
@@ -216,9 +233,10 @@ def analysis_basis(
     slots = None
     part_topics: list[str | None] = []
     if planned is not None and planned is not MontagePreflightSkip.OTHER_WRITER:
-        part_topics = part_search_topics(planned[0].story_parts)
         snapshot = planned[0].snapshot
-        _texts, slots = _lanes(compile_proposal_execution_plan(snapshot))
+        execution = compile_proposal_execution_plan(snapshot)
+        _texts, slots = _lanes(execution)
+        part_topics = _part_topics(planned[0], execution, creator_request)
         if len(slots) == 1:
             from app.services.creation_text_composition import _footage_context
 
@@ -232,6 +250,29 @@ def analysis_basis(
     if part_topics:
         basis["part_topics"] = part_topics
     return basis
+
+
+def _part_topics(plan: Any, execution: Any, creator_request: str) -> list[str | None]:
+    """What each of ``plan``'s parts would be searched for, read as ``prepare`` reads them."""
+    from app.services.creation_text_composition import (  # noqa: PLC0415
+        _lanes,
+        creation_model_snapshot,
+        snapshot_copy_constraints,
+    )
+    from app.services.researched_text import part_search_queries  # noqa: PLC0415
+
+    parts = getattr(plan, "text_parts", ())
+    if len(parts) < 2 or not settings.story_part_research_enabled:
+        return []
+    texts, slots = _lanes(execution)
+    model_snapshot = creation_model_snapshot(
+        plan.snapshot,
+        texts=texts,
+        slots=slots,
+        constraints=snapshot_copy_constraints(plan.snapshot, execution),
+        text_requirements=None,
+    )
+    return part_search_queries(model_snapshot, parts, creator_request)
 
 
 @dataclass(frozen=True)
@@ -287,6 +328,7 @@ class ResearchInputs:
                 media_snapshot=self.media_snapshot,
                 visuals=visuals,
                 client_protocol=self.client_protocol,
+                creator_request=self.creator_request,
             ),
         )
 
@@ -334,7 +376,11 @@ class ResearchInputs:
 
 
 def _failed(
-    request: ResearchRequest, requirement_id: str, basis: str, reason: str
+    request: ResearchRequest,
+    requirement_id: str,
+    basis: str,
+    reason: str,
+    failure: ResearchFailure,
 ) -> PreparedResearch:
     return PreparedResearch(
         status="failed",
@@ -343,7 +389,63 @@ def _failed(
         request_quote=request.request_quote,
         basis_digest=basis,
         reason=reason.strip()[:500] or "The sources could not be checked.",
+        failure=failure,
     )
+
+
+def _unavailable_failure(exc: BaseException) -> ResearchFailure:
+    """The failure a ``ResearchUnavailable`` (or one an agent error wraps) names."""
+    from app.services.researched_text import (  # noqa: PLC0415
+        NoUsableSources,
+        ReviewRejected,
+        UnsourcedNumber,
+    )
+
+    if isinstance(exc, NoUsableSources):
+        return ResearchFailure.NO_SOURCES
+    if isinstance(exc, ReviewRejected):
+        return ResearchFailure.REVIEW_REJECTED
+    if isinstance(exc, UnsourcedNumber):
+        return ResearchFailure.UNSOURCED_NUMBER
+    return ResearchFailure.CHECK_FAILED
+
+
+def _agent_failure(exc: BaseException) -> ResearchFailure | None:
+    """A final failure behind an agent error, or None when retrying may still finish.
+
+    A malformed answer is the search's or the writer's, never "no usable cited facts" when the
+    search answered (prod b165db1a 05:31:18: 9 facts, then a writer quote under 4 characters).
+    """
+    from app.services.researched_text import (  # noqa: PLC0415
+        GroundedResearchAgent,
+        ResearchUnavailable,
+    )
+
+    seen: BaseException | None = exc
+    while seen is not None:
+        if isinstance(seen, ResearchUnavailable):
+            return _unavailable_failure(seen)
+        seen = seen.__cause__
+    if _schema_failure(exc) is None:
+        return None
+    if str(exc).startswith(GroundedResearchAgent.spec.name):
+        return ResearchFailure.SEARCH_FAILED
+    return ResearchFailure.WRITER_FAILED
+
+
+def _not_finished(exc: BaseException, ctx: Any) -> ResearchNotFinished:
+    """A call that did not answer in time (a timeout, an unknown outcome, the deadline spent),
+    or a service failure (refused, or failing on every retry while time was left)."""
+    from app.agents._runtime import ProviderOutcomeUnknownError  # noqa: PLC0415
+
+    deadline = getattr(ctx, "deadline_monotonic", None)
+    out_of_time = deadline is not None and deadline - time.monotonic() < _OUT_OF_TIME_S
+    seen: BaseException | None = exc
+    while seen is not None and not out_of_time:
+        out_of_time = isinstance(seen, ProviderOutcomeUnknownError)
+        seen = seen.__cause__
+    failure = ResearchFailure.TIMED_OUT if out_of_time else ResearchFailure.SERVICE_ERROR
+    return ResearchNotFinished(str(exc), failure)
 
 
 def _schema_failure(exc: BaseException) -> BaseException | None:
@@ -440,6 +542,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
                     "bu türü bilgiler olmadan koruyabilirim."
                 ),
             ),
+            ResearchFailure.FORMAT,
         )
     plan, _aliases = planned
     snapshot = plan.snapshot
@@ -453,8 +556,11 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         text_requirements=inputs.brief.live(),
         beat_windows=execution["beat_windows"],
     )
-    # KRI-1816: facts go only over the story parts the topic is about.
-    model_snapshot = with_story_parts(model_snapshot, plan.story_parts, request.topic)
+    # KRI-1816: facts go only over the story parts the topic is about (KRI-1859: the footage's
+    # parts under her own order too, with part research on).
+    model_snapshot = with_story_parts(
+        model_snapshot, plan.text_parts, request.topic, inputs.creator_request
+    )
     # The search reads "last week" from the day she asked and narrows it by when she filmed.
     asked_on = date.fromisoformat(inputs.asked_on) if inputs.asked_on else None
     filmed = [
@@ -485,16 +591,12 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
                 filmed=filmed,
             )
         except ResearchUnavailable as exc:
-            return _failed(request, requirement.id, basis, str(exc))
+            return _failed(request, requirement.id, basis, str(exc), _unavailable_failure(exc))
         except AgentError as exc:
-            if _schema_failure(exc) is not None:
-                return _failed(
-                    request,
-                    requirement.id,
-                    basis,
-                    "The source search returned no usable cited facts.",
-                )
-            raise ResearchNotFinished(str(exc)) from exc
+            failure = _agent_failure(exc)
+            if failure is not None:
+                return _failed(request, requirement.id, basis, str(exc), failure)
+            raise _not_finished(exc, ctx) from exc
         uncovered = uncovered_layer_asks(written.layers, inputs.brief.live())
         if written.unmet_requests or uncovered:
             return _failed(
@@ -504,6 +606,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
                 "; ".join(
                     [*written.unmet_requests, *(f"No sourced text for {u}" for u in uncovered)]
                 ),
+                ResearchFailure.UNMET,
             )
         return PreparedResearch(
             status="ready",
@@ -516,6 +619,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
             search_entry_html=evidence.search_entry_html,
             evidence_facts=evidence.facts if text_design is not None else [],
         )
+    part_searches: list = []
     try:
         output = run_researched_revision(
             request,
@@ -526,28 +630,26 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
             text_design=text_design,
             asked_on=asked_on,
             filmed=filmed,
+            part_searches=part_searches,
         )
     except ResearchUnavailable as exc:
-        return _failed(request, requirement.id, basis, str(exc))
+        return _failed(request, requirement.id, basis, str(exc), _unavailable_failure(exc))
     except AgentError as exc:
-        if _schema_failure(exc) is not None:
-            return _failed(
-                request,
-                requirement.id,
-                basis,
-                "The source search returned no usable cited facts.",
-            )
-        raise ResearchNotFinished(str(exc)) from exc
+        failure = _agent_failure(exc)
+        if failure is not None:
+            return _failed(request, requirement.id, basis, str(exc), failure)
+        raise _not_finished(exc, ctx) from exc
     unmet = [str(row.get("reason") or "") for row in output.unmet_requests if row.get("reason")]
     texts_out = prepared_research_texts(output.ops)
     if unmet and not (texts_out and settings.research_unmet_is_note_enabled):
-        return _failed(request, requirement.id, basis, "; ".join(unmet))
+        return _failed(request, requirement.id, basis, "; ".join(unmet), ResearchFailure.UNMET)
     if not texts_out:
         return _failed(
             request,
             requirement.id,
             basis,
             "No sourced explanation could be matched to the footage.",
+            ResearchFailure.NO_MATCH,
         )
     first = next(op["research"] for op in output.ops if isinstance(op.get("research"), dict))
     # `run_researched_revision` prefixes its own note; only the copy writer's limits remain.
@@ -567,6 +669,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         search_entry_html=str(first.get("search_entry_html") or ""),
         limitations=limitations.strip()[:1000],
         evidence_facts=prepared_evidence_facts(output.ops),
+        part_searches=part_searches,
     )
 
 
@@ -839,6 +942,7 @@ def preview_payload(prepared: PreparedResearch, *, with_ids: bool = False) -> di
 def blocker_receipt(prepared: PreparedResearch, requirement: BriefRequirement) -> Any:
     """A checked ``not_possible`` receipt naming the research limit (KRI-775 hold-back)."""
     from app.kria.contracts import RequirementReceipt  # noqa: PLC0415
+    from app.kria.research_failure import failure_line  # noqa: PLC0415
 
     return RequirementReceipt(
         requirement_id=requirement.id,
@@ -850,7 +954,7 @@ def blocker_receipt(prepared: PreparedResearch, requirement: BriefRequirement) -
         reason=say(
             en="Sources could not be confirmed before approval: {prepared_reason}",
             tr="Kaynaklar onaydan önce doğrulanamadı: {prepared_reason}",
-            prepared_reason=prepared.reason,
+            prepared_reason=failure_line(prepared),
         )[:500],
     )
 
@@ -928,6 +1032,7 @@ def for_draft(
             media_snapshot=media_snapshot,
             visuals=visuals,
             client_protocol=client_protocol,
+            creator_request=str((terms or {}).get("creator_request") or ""),
         ),
     )
     if result.basis_digest != expected:
@@ -936,6 +1041,7 @@ def for_draft(
             requirement.id,
             expected,
             "The draft changed while its sources were checked.",
+            ResearchFailure.STALE,
         )
     return DraftResearch(
         prepared=result.model_copy(update={"requirement_id": requirement.id}),
@@ -1139,14 +1245,16 @@ def run_task_body(payload: Mapping[str, Any]) -> str:
             plan_item_id=inputs.item_id,
             request_id=_search_request_id(basis, "task", _celery_task_id()),
             usage_purpose="kria_research_preview",
+            deadline_monotonic=time.monotonic() + _TASK_BUDGET_S,
         )
         try:
             with reply_language_for(inputs.language):
                 prepared = prepare(inputs, visuals=visuals, ctx=ctx)
         except ResearchNotFinished as exc:
-            # Transient (provider slow or outcome unknown): never cached, so the waiting
-            # turn run (or the creator's resend) researches again.
+            # Transient (provider slow or outcome unknown): never cached, so the creator's
+            # resend researches again. The waiting turn reads why it did not finish.
             log.info("kria_research_preview_timed_out", basis=basis[:12], reason=str(exc)[:200])
+            _note_unfinished(inputs.thread_id, basis, exc.failure)
             return "timed_out"
         if prepared is None:
             return "not_applicable"
@@ -1202,9 +1310,20 @@ def _wait_for_task(thread_id: str, basis: str, *, until: float) -> PreparedResea
 
 
 def with_research(
-    planned: Any, snapshot: Mapping[str, Any], *, turn_id: uuid.UUID, deadline: float
+    planned: Any,
+    snapshot: Mapping[str, Any],
+    *,
+    turn_id: uuid.UUID,
+    deadline: float,
+    last_run: bool = False,
 ):  # noqa: ANN201
     """Attach research to a planned strategy draft, or turn it into "checking sources".
+
+    ``last_run``: the turn cannot be continued again, so research that cannot finish now is a
+    failed result (the draft goes ahead without it), never another "checking sources".
+    Background research is not started here: ``research_enqueue`` names it, and the caller
+    starts it only once the turn is really continued (a turn steered away meanwhile starts
+    nothing; prod b165db1a approved copy for a cancelled turn at 05:37:57).
 
     Fails open on an unexpected error (logged): the draft goes on and the render keeps
     today's research path.
@@ -1231,6 +1350,7 @@ def with_research(
                 planned, loaded = anchored, reloaded
             else:
                 log.info("kria_research_preview_anchor_stale", turn_id=str(turn_id))
+        left_out = loaded is not None and _creator_left_out(snapshot, loaded[0].found[0].id)
     except Exception:  # noqa: BLE001
         log.exception("kria_research_preview_inputs_failed", turn_id=str(turn_id))
         return planned
@@ -1238,50 +1358,94 @@ def with_research(
         return planned
     inputs, visuals = loaded
     basis = inputs.basis
+    requirement, request = inputs.found
+    if left_out:
+        # "Make it without these" named the sourced facts: never searched again, and the draft
+        # leaves them out as she agreed.
+        return _attached(
+            planned,
+            inputs,
+            _failed(
+                request,
+                requirement.id,
+                basis,
+                "The creator chose the version without the sourced facts.",
+                ResearchFailure.LEFT_OUT,
+            ),
+            turn_id,
+        )
     prepared = cache_get(inputs.thread_id, basis)
     if prepared is None and is_inflight(inputs.thread_id, basis):
         # The background task is researching this exact draft: wait for it rather than
         # paying for the same search, copy and review again.
         prepared = _wait_for_task(inputs.thread_id, basis, until=deadline - _COMPLETION_RESERVE_S)
+    if prepared is not None:
+        return _attached(planned, inputs, prepared, turn_id)
+    running = is_inflight(inputs.thread_id, basis)
+    try:
+        if running:
+            raise ResearchNotFinished("the background research is still running")
+        if _executions(turn_id) >= _MAX_EXECUTIONS:
+            raise ResearchNotFinished("research already ran twice for this turn")
+        if deadline - time.monotonic() < INLINE_MIN_S:
+            raise ResearchNotFinished("not enough of the turn left")
+        _count_execution(turn_id)
+        prepared = prepare(
+            inputs,
+            visuals=visuals,
+            ctx=RunContext(
+                creator_id=inputs.creator_id,
+                plan_item_id=inputs.item_id,
+                request_id=_search_request_id(basis, "turn", uuid.uuid4().hex),
+                usage_purpose="kria_research_preview",
+                deadline_monotonic=deadline - _COMPLETION_RESERVE_S,
+            ),
+        )
+    except ResearchNotFinished as exc:
+        running = is_inflight(inputs.thread_id, basis)
+        may_start = _executions(turn_id) < _MAX_EXECUTIONS and not _deferred_before(turn_id)
+        if last_run or not (running or may_start):
+            # Out of runs (or of retries): the draft goes ahead without the sourced text and
+            # says why. Not cached, so her next message researches again.
+            log.info("kria_research_preview_gave_up", turn_id=str(turn_id), reason=str(exc))
+            failure = _unfinished(inputs.thread_id, basis) or exc.failure
+            failed = _failed(request, requirement.id, basis, str(exc), failure)
+            return _attached(planned, inputs, failed, turn_id, cache=False)
+        log.info("kria_research_preview_deferred", turn_id=str(turn_id), reason=str(exc))
+        anchor_put(turn_id, arguments=planned.plan.intents[0].arguments, basis=basis)
+        if not running:
+            _count_execution(turn_id, background=True)
+        return replace(
+            planned,
+            plan=KriaTurnPlan(mode="respond", turn_value="recovery", response=pending_reply()),
+            continuable=True,
+            continue_reason="research_pending",
+            research_enqueue=None if running else inputs,
+        )
+    except Exception:  # noqa: BLE001
+        log.exception("kria_research_preview_failed", turn_id=str(turn_id))
+        return planned
     if prepared is None:
-        remaining = deadline - time.monotonic()
-        try:
-            if is_inflight(inputs.thread_id, basis):
-                raise ResearchNotFinished("the background research is still running")
-            if remaining < INLINE_MIN_S:
-                raise ResearchNotFinished("not enough of the turn left")
-            prepared = prepare(
-                inputs,
-                visuals=visuals,
-                ctx=RunContext(
-                    creator_id=inputs.creator_id,
-                    plan_item_id=inputs.item_id,
-                    request_id=_search_request_id(basis, "turn", uuid.uuid4().hex),
-                    usage_purpose="kria_research_preview",
-                    deadline_monotonic=deadline - _COMPLETION_RESERVE_S,
-                ),
-            )
-        except ResearchNotFinished as exc:
-            log.info("kria_research_preview_deferred", turn_id=str(turn_id), reason=str(exc))
-            anchor_put(turn_id, arguments=planned.plan.intents[0].arguments, basis=basis)
-            enqueue(inputs)
-            return replace(
-                planned,
-                plan=KriaTurnPlan(mode="respond", turn_value="recovery", response=pending_reply()),
-                continuable=True,
-                continue_reason="research_pending",
-            )
-        except Exception:  # noqa: BLE001
-            log.exception("kria_research_preview_failed", turn_id=str(turn_id))
-            return planned
-        if prepared is None:
-            return planned
+        return planned
+    return _attached(planned, inputs, prepared, turn_id, cache=True)
+
+
+def _attached(
+    planned: Any,
+    inputs: ResearchInputs,
+    prepared: PreparedResearch,
+    turn_id: uuid.UUID,
+    *,
+    cache: bool = False,
+):  # noqa: ANN202
+    if cache:
         cache_put(inputs.thread_id, prepared)
     anchor_clear(turn_id)
     log.info(
         "kria_research_preview",
         turn_id=str(turn_id),
         status=prepared.status,
+        failure=prepared.failure,
         explanations=len(prepared.texts),
         layers=len(prepared.layers),
     )
@@ -1290,3 +1454,94 @@ def with_research(
         prepared_research=prepared.model_dump(mode="json"),
         prepared_research_terms=inputs.terms,
     )
+
+
+def _executions_key(turn_id: uuid.UUID, kind: str = "executions") -> str:
+    return f"{_CACHE_PREFIX}{kind}:{turn_id}"
+
+
+def _executions(turn_id: uuid.UUID) -> int:
+    """Research executions this turn started (inline runs and background tasks)."""
+    try:
+        return int(_redis().get(_executions_key(turn_id)) or 0)
+    except Exception:  # noqa: BLE001 - unknown counts as none: the turn's run limit still holds
+        log.warning("kria_research_executions_read_failed", exc_info=True)
+        return 0
+
+
+def _deferred_before(turn_id: uuid.UUID) -> bool:
+    """This turn already sent research to the background once. A second background task would
+    need a third run to read it (prod b165db1a waited 8 minutes over three)."""
+    try:
+        return bool(_redis().exists(_executions_key(turn_id, "background")))
+    except Exception:  # noqa: BLE001
+        log.warning("kria_research_executions_read_failed", exc_info=True)
+        return False
+
+
+def _count_execution(turn_id: uuid.UUID, *, background: bool = False) -> None:
+    try:
+        client = _redis()
+        client.incr(_executions_key(turn_id))
+        client.expire(_executions_key(turn_id), _ATTEMPTS_TTL_S)
+        if background:
+            client.set(_executions_key(turn_id, "background"), "1", ex=_ATTEMPTS_TTL_S)
+    except Exception:  # noqa: BLE001
+        log.warning("kria_research_executions_write_failed", exc_info=True)
+
+
+def _unfinished_key(thread_id: uuid.UUID, basis: str) -> str:
+    return f"{_CACHE_PREFIX}unfinished:{thread_id}:{basis}"
+
+
+def _note_unfinished(thread_id: uuid.UUID, basis: str, failure: ResearchFailure) -> None:
+    try:
+        _redis().set(_unfinished_key(thread_id, basis), failure.value, ex=_ANCHOR_TTL_S)
+    except Exception:  # noqa: BLE001
+        log.warning("kria_research_unfinished_write_failed", exc_info=True)
+
+
+def _unfinished(thread_id: uuid.UUID, basis: str) -> ResearchFailure | None:
+    """Why the background research for this basis last failed to finish, if it did."""
+    try:
+        raw = _redis().get(_unfinished_key(thread_id, basis))
+    except Exception:  # noqa: BLE001
+        log.warning("kria_research_unfinished_read_failed", exc_info=True)
+        return None
+    try:
+        return ResearchFailure(raw.decode() if isinstance(raw, bytes) else raw)
+    except ValueError:
+        return None
+
+
+def _creator_left_out(snapshot: Mapping[str, Any], requirement_id: str) -> bool:
+    """This turn answers a "Make it without these" card that named the research ask."""
+    from sqlalchemy import select  # noqa: PLC0415
+
+    from app.database import sync_session  # noqa: PLC0415
+    from app.models import CreationThreadEvent  # noqa: PLC0415
+    from app.services.choice_questions import (  # noqa: PLC0415
+        SIMPLER_OMITTED_IDS_KEY,
+        simpler_version_answer,
+        tag_event,
+    )
+
+    try:
+        thread_id = uuid.UUID(str(snapshot.get("thread_id")))
+    except ValueError:
+        return False
+    through = snapshot.get("source_sequence")
+    query = select(
+        CreationThreadEvent.role,
+        CreationThreadEvent.payload,
+        CreationThreadEvent.event_type,
+        CreationThreadEvent.content,
+    ).where(CreationThreadEvent.thread_id == thread_id)
+    if isinstance(through, int):
+        query = query.where(CreationThreadEvent.sequence <= through)
+    with sync_session() as db:
+        events = [
+            tag_event(*row) for row in db.execute(query.order_by(CreationThreadEvent.sequence))
+        ]
+    question = simpler_version_answer(events)
+    return question is not None and requirement_id in (question.get(SIMPLER_OMITTED_IDS_KEY) or ())

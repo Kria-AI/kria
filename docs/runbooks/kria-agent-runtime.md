@@ -461,6 +461,28 @@ Before approving or denying, read
 with the displayed thread/draft revisions. A `KriaProblem` response is safe to
 show to the creator; use its trace ID for operator correlation.
 
+### Pinned chat refusals (KRI-1843 D)
+
+Under approval readiness (it is on for every account in production) a redo's draft pins the
+asks the chat already refused on its brief binding (`BriefBinding.recorded_refusal_ids`), so the
+reply says "Couldn't ... (I still can't do this, as I said earlier)" and every readiness
+re-check agrees with the saved report. A release without that field rejects such a binding, and
+Fly replaces machines one at a time, so writing it waits behind
+`KRIA_PINNED_REFUSALS_WRITE_ENABLED` (default `false`):
+
+1. Deploy with the switch off. Drafts are saved byte-identical to before; this release already
+   reads both formats.
+2. Once `fly status --app nova-video` shows every api and worker machine on the new release:
+   `fly secrets set KRIA_PINNED_REFUSALS_WRITE_ENABLED=true --app nova-video`, then restart
+   api and worker.
+
+Rollback: set it back to `false` and restart api and worker. New drafts stop pinning; a draft
+already saved with pinned ids keeps its saved report and her tap still passes, because readers
+follow the saved binding, never the switch. While such drafts wait for approval, do not roll the
+code back below this release: an older one rejects them. Guards:
+`tests/kria/test_kri1843_remake_after_chat_edits_postgres.py` (switch off, on, and flipped
+before her tap) and `tests/kria/test_kri1843_readiness_refusals.py`.
+
 ## Rollback
 
 Disable new runtime-v2 thread/turn claims first. Let committed Jobs settle,

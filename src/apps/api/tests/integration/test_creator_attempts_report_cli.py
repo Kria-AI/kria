@@ -46,8 +46,25 @@ Added after the independent review of the first version (each reproduced before 
   a settings error prints part of the connection string before any guard runs;
 - a chat-turn or render row cannot be traced back to its project for a follow-up read.
 
-Each test seeds its own accounts and finds them through the private key, so rows that other
-tests leave on the shared database never enter an assertion.
+Added when the private key became opt-in (review after #2758 merged), written before the change:
+- a run without `--with-key` still writes `key.csv`, or puts an account id, email or name into
+  another file or the printed output instead;
+- `--with-key` writes nothing, so rows can no longer be matched to people;
+- a run with the key gives a person a different code than a run without it, so a key made
+  later does not match rows already shared;
+- a run without the key leaves an earlier run's `key.csv` in the folder without a word, so the
+  folder is taken for key-free;
+- the printed summary says a key was written when none was;
+- the key written on request is readable by other users on the machine.
+
+Added with the admin creator list (KRI-1807), which shares the script's rules:
+- a render refused before any Job existed (a failed chat turn with the generic
+  `render_dispatch_failed` code) loses its reason (`turn.error.reason`, else `error.outcome`,
+  KRI-1692), so the blocker reads as a generic dispatch failure; or a free-text reason
+  reaches the rows.
+
+Each test seeds its own accounts and finds them through the private key (asked for with
+`--with-key`), so rows that other tests leave on the shared database never enter an assertion.
 """
 
 from __future__ import annotations
@@ -394,7 +411,7 @@ async def test_every_account_gets_one_bucket_and_every_attempt_is_counted(tmp_pa
         deleted, repeat,
     ]  # fmt: skip
     try:
-        done = run("--out-dir", str(out))
+        done = run("--out-dir", str(out), "--with-key")
         assert done.returncode == 0, done.stderr
         summary, creators, attempts, key = read(out)
 
@@ -503,7 +520,7 @@ async def test_every_account_gets_one_bucket_and_every_attempt_is_counted(tmp_pa
         for name in ("creators.csv", "attempts.csv", "key.csv", "summary.json"):
             assert stat.S_IMODE((out / name).stat().st_mode) == 0o600
         first = {k: v["code"] for k, v in key.items() if k in {str(o) for o in owners}}
-        again = run("--out-dir", str(out))
+        again = run("--out-dir", str(out), "--with-key")
         assert again.returncode == 0, again.stderr
         _, _, _, key2 = read(out)
         assert {k: key2[k]["code"] for k in first} == first
@@ -605,7 +622,7 @@ async def test_one_event_counts_once_and_quiet_dropoffs_are_kept(tmp_path):
         future_staff,
     ]  # fmt: skip
     try:
-        done = run("--out-dir", str(out))
+        done = run("--out-dir", str(out), "--with-key")
         assert done.returncode == 0, done.stderr
         _, creators, attempts, key = read(out)
 
@@ -691,7 +708,7 @@ async def test_render_counts_match_the_creation_health_report(tmp_path):
     )
     out = tmp_path / "parity"
     try:
-        done = run("--out-dir", str(out))
+        done = run("--out-dir", str(out), "--with-key")
         assert done.returncode == 0, done.stderr
         _, creators, attempts, key = read(out)
         _, rows = mine(owner, key, creators, attempts)
@@ -710,6 +727,87 @@ async def test_render_counts_match_the_creation_health_report(tmp_path):
             "in_progress": renders["in_progress"],
         }
         assert mine_counts == {"success": 3, "failed": 4, "in_progress": 1}
+    finally:
+        await cleanup(owner)
+
+
+async def test_the_key_is_written_only_when_asked(tmp_path):
+    out = tmp_path / "plain"
+    owner = account("keyless", name=f"Name {SECRET}")
+    phone_session(owner)
+    try:
+        # Default run: the rows and the summary, no key, nothing that names a person.
+        plain = run("--out-dir", str(out))
+        assert plain.returncode == 0, plain.stderr
+        assert sorted(p.name for p in out.iterdir()) == [
+            ".salt",
+            "attempts.csv",
+            "creators.csv",
+            "summary.json",
+        ]
+        written = "".join((out / n).read_text() for n in ("creators.csv", "attempts.csv"))
+        shown = written + (out / "summary.json").read_text() + plain.stdout + plain.stderr
+        assert str(owner) not in shown
+        assert "@report.test" not in shown
+        assert SECRET not in shown
+        assert "key.csv (private)" not in plain.stdout
+        plain_codes = {
+            r["code"] for r in csv.DictReader((out / "creators.csv").read_text().splitlines())
+        }
+
+        # Asked for: the key appears, private, and gives the person the same code as before.
+        keyed = run("--out-dir", str(out), "--with-key")
+        assert keyed.returncode == 0, keyed.stderr
+        assert stat.S_IMODE((out / "key.csv").stat().st_mode) == 0o600
+        _, _, _, key = read(out)
+        assert key[str(owner)]["email"].endswith("@report.test")
+        assert key[str(owner)]["code"] in plain_codes
+        assert "key.csv (private)" in keyed.stdout
+
+        # A later run without the flag leaves that key as it is and says it is still there.
+        before = (out / "key.csv").read_bytes()
+        again = run("--out-dir", str(out))
+        assert again.returncode == 0, again.stderr
+        assert (out / "key.csv").read_bytes() == before
+        assert "key.csv" in again.stderr
+        assert "@report.test" not in again.stdout + again.stderr
+    finally:
+        await cleanup(owner)
+
+
+async def test_a_render_refused_before_any_job_keeps_its_reason(tmp_path):
+    out = tmp_path / "prejob"
+    owner = account("prejob")
+    thread, _ = project(owner, messages=1, fmt="talking")
+    recent = NOW - timedelta(days=1)
+    turn(
+        thread,
+        "failed",
+        at=recent,
+        error={
+            "code": "render_dispatch_failed",
+            "outcome": "speech_cleanup_unavailable_on_phone",
+            "error_message": SECRET,
+        },
+    )
+    turn(
+        thread,
+        "failed",
+        at=recent + timedelta(minutes=5),
+        error={"code": "render_dispatch_failed", "reason": f"{SECRET} sentence"},
+    )
+    try:
+        done = run("--out-dir", str(out), "--with-key")
+        assert done.returncode == 0, done.stderr
+        _, creators, attempts, key = read(out)
+        row, rows = mine(owner, key, creators, attempts)
+        assert row["bucket"] == "failed_unrecovered"
+        assert [(a["kind"], a["outcome"], a["detail"]) for a in rows] == [
+            ("chat_turn", "failed", "speech_cleanup_unavailable_on_phone"),
+            ("chat_turn", "failed", "other"),
+        ]
+        assert {a["reason"] for a in rows} == {"render_dispatch_failed"}
+        assert SECRET not in (out / "attempts.csv").read_text()
     finally:
         await cleanup(owner)
 

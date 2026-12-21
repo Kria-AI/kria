@@ -132,6 +132,13 @@ def _flags(monkeypatch: pytest.MonkeyPatch) -> None:
         "kria_brief_binding_enabled": True,
         "kria_brief_binding_user_ids": [],
         "kria_choice_questions_enabled": True,
+        # Held off: this file tests the KRI-1009 path, where Talking has no corner lane and the
+        # top line becomes the opening title. Both switches went on in production together
+        # (2026-11-11, recorded by KRI-1879), so the file keeps the world before that moment.
+        # After it the line stays a corner pin and, with the face at the top, is dropped with no
+        # word to the creator: KRI-1880.
+        "phone_talking_corner_text_enabled": False,
+        "kria_honest_reply_lines_enabled": False,
         # Off by default; the journeys below run both ways (`READINESS`).
         "kria_approval_readiness_enabled": False,
         "kria_clip_understanding_enabled": False,

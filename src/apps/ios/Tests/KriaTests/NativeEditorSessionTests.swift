@@ -2430,11 +2430,11 @@ final class NativeEditorSessionTests: XCTestCase {
     }
 
     /// The draft head a chat-side scene write staged (KRI-1713 / KRI-1723): its card lane only.
-    private static func stagedCards(_ cards: [JSONValue], revision: Int, jobID: String?) -> DraftSnapshot {
+    private static func stagedCards(_ cards: [JSONValue], revision: Int, jobID: String?, generation: String = "generation-1") -> DraftSnapshot {
         DraftSnapshot(draftID: "d\(revision)", itemID: "item", variantKey: "variant", draftRevision: revision, snapshotHash: "h\(revision)",
-            etag: "e", baseJobID: jobID, baseGenerationID: "generation-1",
+            etag: "e", baseJobID: jobID, baseGenerationID: generation,
             snapshot: ["kind": .string("editor"), "schema_version": .number(2), "edit_format": .string("subtitled"),
-                       "editor_payload": .object(["base_generation": .string("generation-1"), "media_overlays": .array(cards),
+                       "editor_payload": .object(["base_generation": .string(generation), "media_overlays": .array(cards),
                                                   "sections": .object(["media_overlays": .array(cards)])])],
             canUndo: true, createdAt: .now)
     }
@@ -2519,6 +2519,239 @@ final class NativeEditorSessionTests: XCTestCase {
         let events = (try? JSONDecoder().decode([[String: String]].self, from: data)) ?? []
         return "preview record (last \(min(events.count, 24)) of \(events.count)): "
             + events.suffix(24).map { [$0["stage"], $0["step"]].compactMap { $0 }.joined(separator: ":") }.joined(separator: ", ")
+    }
+
+    // MARK: KRI-1822 another version on the same card: which file plays, and where in it
+    //
+    // B1, the file. After a change of version the preview could play the file the card had before: after the Save of the
+    // change (forward, back, or a replaced picture), when the saved video's sources arrive (the preview kept or rebuilt),
+    // after the editor's Undo past a Save, or in the trim (its strip and its end read the card's file too).
+    //
+    // B2, the in-point. A trim she has not saved could be lost when the other version lands, when she goes back (the first
+    // version saved or only in the draft), at the version's own Undo, or when she saves in between; a trim she undid could
+    // come back; an edge could read past a shorter version; the other edge, or the whole lane, could fall to the general merge.
+
+    private static let versionPaths = ["users/u/plan/item/generated/v1.mp4", "users/u/plan/item/generated/v2.mp4"]
+
+    private static func versionSession(lengths: [Double] = [6, 6]) async throws -> (NativeEditorSession, EditorCommitSpy) {
+        try await phoneTalkingSession(lanesEditable: true, card: true, cardPath: versionPaths[0], visualScenes: versionPaths, sceneLengths: lengths)
+    }
+
+    /// The draft the server writes when version `index` becomes the card: its own window, its trim as the server knows it.
+    private static func show(_ index: Int, revision: Int, end: Double = 0.8, trim: Double = 0, session: NativeEditorSession, fake: EditorCommitSpy,
+                             generation: String = "generation-1") async {
+        let card: JSONValue = .object(["id": .string("card"), "kind": .string("video"), "src_gcs_path": .string(versionPaths[index]),
+            "clip_trim_start_s": .number(trim), "start_s": .number(0.2), "end_s": .number(end), "x_frac": .number(0.5),
+            "y_frac": .number(0.3), "scale": .number(0.35), "z": .number(1)])
+        fake.draftSnapshot = stagedCards([card], revision: revision, jobID: fake.draftSnapshot.baseJobID, generation: generation)
+        await session.synchronizePromptRevision()
+    }
+
+    private static func trim(_ session: NativeEditorSession, _ edge: NativeTrimEdge, by seconds: Double) {
+        session.beginTimedEdgeTrim(kind: .mediaOverlay, id: "card", edge: edge)
+        session.updateTimedEdgeTrim(by: seconds)
+        session.endTimedEdgeTrim()
+    }
+
+    private struct ShownVersion: Equatable, CustomStringConvertible {
+        var version: Int?
+        var start: Double, end: Double, from: Double
+        var description: String { "version \(version.map { $0 + 1 } ?? 0) \(start)...\(end) from \(from)" }
+        init(_ version: Int?, _ start: Double, _ end: Double, from: Double) {
+            (self.version, self.start, self.end, self.from) = (version, start, end, from)
+        }
+        @MainActor init(_ session: NativeEditorSession) {
+            let card = session.document.mediaOverlays.first { $0.id == "card" }
+            func ms(_ value: Double) -> Double { (value * 1_000).rounded() / 1_000 }
+            version = card?.raw["src_gcs_path"]?.stringValue.flatMap { path in NativeEditorSessionTests.versionPaths.firstIndex { $0 == path } }
+            start = ms(card?.startS ?? -1); end = ms(card?.endS ?? -1); from = ms(card?.raw["clip_trim_start_s"]?.numberValue ?? 0)
+        }
+    }
+
+    /// `rebuiltBy`: an edit to make first, whose own rebuild of the preview is then the one looked at.
+    private func assertPlays(_ session: NativeEditorSession, _ source: String, _ message: String, rebuiltBy edit: (() -> Void)? = nil,
+                             file: StaticString = #filePath, line: UInt = #line) async {
+        let settled = await waitUntil(timeout: .seconds(20)) { session.sourcePreviewState == .ready && !session.isPreparingCurrentPreview }
+        XCTAssertTrue(settled, "\(message): \(session.sourcePreviewState)", file: file, line: line)
+        let shown = session.displayedSourcePreviewRecipe
+        edit?()
+        let plays = await waitUntil(timeout: .seconds(20)) {
+            session.sourcePreviewState == .ready && Self.overlaySource(session, "card") == source
+                && (edit == nil || session.displayedSourcePreviewRecipe != shown)
+        }
+        XCTAssertTrue(plays, "\(message): plays \(String(describing: Self.overlaySource(session, "card"))), \(session.sourcePreviewState)", file: file, line: line)
+    }
+
+    private static func saveCards(_ session: NativeEditorSession, _ fake: EditorCommitSpy) async {
+        fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-2",
+            sections: EditorCommitSections(textElements: false, captionMeta: false, timeline: false, mix: false, mediaOverlays: true),
+            revisionNumber: nil, revisionHash: nil, expectedDuration: nil)
+        await session.save()
+    }
+
+    /// The phone published the saved edit: its sources are the saved card's.
+    private static func finishVideo(_ fake: EditorCommitSpy) throws {
+        let pool = try XCTUnwrap(fake.sourcePoolResult)
+        fake.sourcePoolResult = NativeEditorSourcePool(clips: pool.clips, baseGeneration: "generation-2", nativeAssets: [
+            NativeEditorAsset(id: "card", kind: "media_overlay", mediaID: "saved-media", sourceURL: try XCTUnwrap(pool.nativeAssets.first).sourceURL, preserveAlpha: nil)])
+        let rendered = try XCTUnwrap(fake.deviceRenderResponse)
+        fake.deviceRenderResponse = DeviceRenderStatusResponse(phase: "published", request: rendered.request, publishedGeneration: "generation-2")
+    }
+
+    func testB1ASavedVersionGoesOnPlayingItsOwnFileAndTheEarlierOneItsOwn() async throws {
+        let (session, fake) = try await Self.versionSession(lengths: [6, 6])
+        await assertPlays(session, "card-media", "setup: version 1 is the saved card")
+        let first = session.footageSourceURL(for: .init(kind: .mediaOverlay, id: "card"))
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        await assertPlays(session, "scene-1", "version 2 was chosen")
+        let file = session.footageSourceURL(for: .init(kind: .mediaOverlay, id: "card"))
+        XCTAssertNotEqual(file, first, "setup: two files")
+
+        await Self.saveCards(session, fake)
+        XCTAssertEqual(fake.commitCount, 1)
+        XCTAssertFalse(session.hasUnsavedChanges)
+        // The next change rebuilds the preview, as the Save's own refresh does.
+        await assertPlays(session, "scene-1", "the saved version plays after Save") { session.setMediaOverlayScale(id: "card", scale: 0.5) }
+        XCTAssertEqual(session.footageSourceURL(for: .init(kind: .mediaOverlay, id: "card")), file, "the trim strip shows the saved version")
+
+        fake.authoritativeVariant?["render_generation_id"] = .string("generation-2")
+        fake.authoritativeVariant?["media_overlays"] = try .array(XCTUnwrap(fake.lastRequest?.mediaOverlays))
+        try Self.finishVideo(fake)
+        await Self.show(0, revision: 3, session: session, fake: fake, generation: "generation-2")
+        await assertPlays(session, "scene-0", "version 1, chosen again")
+    }
+
+    /// The saved video arrives and the preview is read again from its own sources.
+    func testB1TheSavedVersionPlaysOnceItsVideoIsFinished() async throws {
+        let (session, fake) = try await Self.versionSession()
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        await assertPlays(session, "scene-1", "version 2 was chosen")
+        await Self.saveCards(session, fake)
+        var published = try XCTUnwrap(fake.authoritativeVariant)
+        published["render_generation_id"] = .string("generation-2")
+        published["media_overlays"] = try .array(XCTUnwrap(fake.lastRequest?.mediaOverlays))
+        fake.authoritativeVariant = published
+        try Self.finishVideo(fake)
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+        await assertPlays(session, "saved-media", "the finished video's own card")
+        await Self.show(0, revision: 3, session: session, fake: fake, generation: "generation-2")
+        await assertPlays(session, "scene-0", "version 1 again, from her Visuals")
+    }
+
+    /// The same Save when the playing preview is kept (`editorKeepPreviewOnSave`): only the list of sources is new.
+    func testB1TheSavedVersionPlaysWhenThePreviewIsKeptThroughTheSave() async throws {
+        let (session, fake, published) = try await Self.keepPreviewSession(keep: true, cards: Self.versionPaths)
+        await assertPlays(session, "card-media", "setup: version 1 is the saved card")
+        let card = EditorSelection(kind: .mediaOverlay, id: "card")
+        let first = try XCTUnwrap(session.footageSourceURL(for: card))
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        await assertPlays(session, "scene-1", "version 2 was chosen")
+        let pools = fake.sourcePoolCallCount
+
+        await session.save()
+        fake.authoritativeVariant = published
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+        let reread = await waitUntil(timeout: .seconds(10)) { fake.sourcePoolCallCount > pools }
+        XCTAssertTrue(reread)
+        try await Task.sleep(for: .milliseconds(300))
+        session.setMediaOverlayScale(id: "card", scale: 0.5)
+        try await Task.sleep(for: .milliseconds(300))
+        await assertPlays(session, "saved-media", "the saved version plays on, from the saved video's own sources")
+        XCTAssertNotEqual(session.footageSourceURL(for: card), first)
+    }
+
+    func testB1AReplacedPictureGoesOnPlayingAfterSave() async throws {
+        let pictures = ["users/u/plan/item/pool/old.png", "users/u/plan/item/pool/new.png"]
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, card: true, visualPhotos: pictures.map { ($0, true) },
+                                                                 cardPath: pictures[0])
+        await assertPlays(session, "card-media", "setup: the saved picture")
+        await session.refreshVisualLibrary()
+        let target = EditorSelection(kind: .mediaOverlay, id: "card")
+        try await session.replaceVisualPicture(target, originalID: "photo-0", assetID: "photo-1", scope: XCTUnwrap(session.overlayPlanScope))
+        await assertPlays(session, "photo-1", "the new picture")
+        await Self.saveCards(session, fake)
+        await assertPlays(session, "photo-1", "the saved picture plays after Save") { session.setMediaOverlayScale(id: "card", scale: 0.5) }
+    }
+
+    func testB2AnUnsavedTrimComesBackWithItsVersion() async throws {
+        let (session, fake) = try await Self.versionSession()
+        await session.refreshVisualLibrary()
+        Self.trim(session, .leading, by: 0.15)
+        Self.trim(session, .trailing, by: -0.1)
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.35, 0.7, from: 0.15), "setup: version 1 is trimmed, not saved")
+
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.35, 0.7, from: 0), "version 2 starts at its own first frame in her window")
+        Self.trim(session, .leading, by: 0.05)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.4, 0.7, from: 0.05))
+
+        await Self.show(0, revision: 3, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.4, 0.7, from: 0.15), "version 1 starts where she left it")
+        await Self.show(1, revision: 4, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.4, 0.7, from: 0.05), "and so does version 2")
+        XCTAssertNil(session.convergeNotice, "none of her edits was replaced")
+        XCTAssertTrue(session.hasUnsavedChanges)
+    }
+
+    func testB2ATrimComesBackToAVersionThatWasNeverSaved() async throws {
+        let (session, fake) = try await Self.versionSession()
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        await session.refreshVisualLibrary()
+        Self.trim(session, .leading, by: 0.2)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.4, 0.8, from: 0.2), "setup")
+        // Version 1 is the saved card, so this draft stages nothing any more.
+        await Self.show(0, revision: 3, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.4, 0.8, from: 0), "the version she chose shows, in her window")
+        await Self.show(1, revision: 4, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.4, 0.8, from: 0.2))
+    }
+
+    func testB2ASaveBetweenTheVersionsKeepsTheHiddenTrim() async throws {
+        let (session, fake) = try await Self.versionSession()
+        await session.refreshVisualLibrary()
+        Self.trim(session, .leading, by: 0.2)
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        await Self.saveCards(session, fake)
+        XCTAssertFalse(session.hasUnsavedChanges)
+        fake.authoritativeVariant?["render_generation_id"] = .string("generation-2")
+        fake.authoritativeVariant?["media_overlays"] = fake.lastRequest?.mediaOverlays.map { .array($0) }
+        var card = try XCTUnwrap(fake.lastRequest?.mediaOverlays?.first?.objectValue)
+        card["src_gcs_path"] = .string(Self.versionPaths[0])
+        card["clip_trim_start_s"] = .number(0)
+        fake.draftSnapshot = Self.stagedCards([.object(card)], revision: 3, jobID: fake.draftSnapshot.baseJobID, generation: "generation-2")
+        await session.synchronizePromptRevision()
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.4, 0.8, from: 0.2))
+        XCTAssertTrue(session.hasUnsavedChanges, "Save sends the trim with the version")
+    }
+
+    func testB2AVersionNeverPlaysPastItsOwnLastFrame() async throws {
+        let (session, fake) = try await Self.versionSession(lengths: [6, 0.5])
+        await session.refreshVisualLibrary()
+        Self.trim(session, .trailing, by: 0.1)
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.2, 0.9, from: 0), "setup: a longer window, not saved")
+        await Self.show(1, revision: 2, end: 0.7, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.2, 0.7, from: 0), "version 2 is half a second long")
+        XCTAssertNil(session.convergeNotice)
+        Self.trim(session, .leading, by: 0.2)
+        Self.trim(session, .leading, by: -0.1)
+        await Self.show(0, revision: 3, end: 0.7, session: session, fake: fake)
+        Self.trim(session, .trailing, by: 0.2)
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.3, 0.9, from: 0), "version 1 has the frames")
+        await Self.show(1, revision: 4, end: 0.7, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.3, 0.7, from: 0.1), "0.4 s are left after her trim")
+    }
+
+    func testB2ATrimSheUndidDoesNotComeBack() async throws {
+        let (session, fake) = try await Self.versionSession()
+        await session.refreshVisualLibrary()
+        Self.trim(session, .leading, by: 0.2)
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        session.undo()
+        session.undo()
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.2, 0.8, from: 0), "setup: version 1 without the trim")
+        await Self.show(1, revision: 3, session: session, fake: fake)
+        await Self.show(0, revision: 4, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.2, 0.8, from: 0))
     }
 
     /// KRI-1723: a scene the server placed as a new card is in no saved source pool yet; it plays from her Visuals instead
@@ -3117,6 +3350,7 @@ final class NativeEditorSessionTests: XCTestCase {
                                             visualPhotos: [(path: String, readable: Bool)] = [],
                                             cardPath: String? = nil,
                                             visualScenes: [String] = [],
+                                            sceneLengths: [Double]? = nil,
                                             cutout: Bool = false,
                                             takeColor: UIColor? = nil) async throws -> (NativeEditorSession, EditorCommitSpy) {
         let threadID = UUID(), jobID = UUID()
@@ -3127,17 +3361,20 @@ final class NativeEditorSessionTests: XCTestCase {
             let remote = try XCTUnwrap(URL(string: "https://storage.example/\(id).mp4"))
             let cache = NativePreviewAssetCache(project: project, jobID: jobID)
             let download = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
-            // KRI-1861: a small SDR H.264 clip, which the preview plays as it is. The HDR footage these tests used was
-            // converted on its first use (`NativeVP9Source`), with no time limit: 6 s on a quick runner, over 20 s on a
-            // slow one. These tests are about which file plays; the conversion has its own (`NativeVP9SourceTests`).
-            try await SpeakerBackgroundLivePreviewTests.writeSolidVideo(download, color: .purple, seconds: 3)
+            // KRI-1861: a small SDR H.264 clip, which the preview plays as it is, in a colour of its own so every scene is its
+            // own file (KRI-1822 tells versions apart by file). The HDR footage these tests used was converted on its first
+            // use (`NativeVP9Source`), with no time limit: 6 s on a quick runner, over 20 s on a slow one. These tests are
+            // about which file plays; the conversion has its own (`NativeVP9SourceTests`).
+            let colors: [UIColor] = [.purple, .cyan, .orange, .magenta]
+            try await SpeakerBackgroundLivePreviewTests.writeSolidVideo(download, color: colors[index % colors.count], seconds: 6)
             var video = try await NativeDownloadedMedia.importAsset(from: download, sourceURL: remote,
                 response: URLResponse(url: remote, mimeType: "video/mp4", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
             video.naturalSize = MediaSize(width: 90, height: 160)
-            video.duration = 3
+            video.duration = 6
             try cache.store(video, for: "media:7:\(id)")
-            visuals.append(CreationVisual(id: id, kind: "video", status: "ready", sourceFilename: nil, displayURL: remote, previewURL: nil,
-                                          retryable: nil, sourceGeneration: "7", gcsPath: path, sourceURL: remote))
+            visuals.append(CreationVisual(generatedScene: sceneLengths == nil ? nil : true, id: id, kind: "video", status: "ready",
+                                          sourceFilename: nil, displayURL: remote, previewURL: nil, retryable: nil, sourceGeneration: "7",
+                                          gcsPath: path, sourceURL: remote, durationS: sceneLengths?[index]))
         }
         for (index, photo) in visualPhotos.enumerated() {
             let id = "photo-\(index)"
@@ -3154,6 +3391,7 @@ final class NativeEditorSessionTests: XCTestCase {
                     response: URLResponse(url: remote, mimeType: "image/png", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
                 image.naturalSize = MediaSize(width: 75, height: 100)
                 try cache.store(image, for: "media:7:\(id)")
+                try cache.store(image, for: "media:generation-1:\(id)")
             }
             visuals.append(CreationVisual(id: id, kind: "image", status: "ready", sourceFilename: nil, displayURL: nil, previewURL: nil,
                                           retryable: nil, sourceGeneration: "7", gcsPath: photo.path, sourceURL: remote))
@@ -3185,6 +3423,14 @@ final class NativeEditorSessionTests: XCTestCase {
             image.naturalSize = MediaSize(width: 96, height: 160)
             try cache.store(image, for: "media:generation-1:card-media")
             nativeAssets = [NativeEditorAsset(id: "card", kind: "media_overlay", mediaID: "card-media", sourceURL: remote, preserveAlpha: cutout ? true : nil)]
+            if sceneLengths != nil {
+                // The saved card is a video: the first of `visualScenes`.
+                let remote = try XCTUnwrap(visuals.first?.sourceURL)
+                try cache.store(XCTUnwrap(cache.load("media:7:scene-0")), for: "media:generation-1:card-media")
+                // What the pool lists for the card once a Save of the second one is rendered.
+                try cache.store(XCTUnwrap(cache.load("media:7:scene-1")), for: "media:generation-2:saved-media")
+                nativeAssets = [NativeEditorAsset(id: "card", kind: "media_overlay", mediaID: "card-media", sourceURL: remote, preserveAlpha: nil)]
+            }
         }
 
         var variant: [String: JSONValue] = [
@@ -3215,6 +3461,7 @@ final class NativeEditorSessionTests: XCTestCase {
             var saved: [String: JSONValue] = ["id": .string("card"), "kind": .string("image"), "start_s": .number(0.2),
                 "end_s": .number(0.8), "x_frac": .number(0.5), "y_frac": .number(0.3), "scale": .number(0.35), "z": .number(1)]
             if let cardPath { saved["src_gcs_path"] = .string(cardPath) }
+            if sceneLengths != nil { saved["kind"] = .string("video"); saved["clip_trim_start_s"] = .number(0) }
             variant["media_overlays"] = .array([.object(saved)])
         }
         if unloadableCards, case .array(var cards)? = variant["media_overlays"] {
@@ -3466,7 +3713,8 @@ final class NativeEditorSessionTests: XCTestCase {
 
     /// A montage cut of one original on this phone with one text element, saved and published as generation-2. The
     /// source pool after the Save names `savedClip` ("source" is the clip the editor opened with).
-    private static func keepPreviewSession(keep: Bool, savedClip: String = "source")
+    /// `cards`: the edit also has a video card showing the first of these files, and the Save's video shows the second.
+    private static func keepPreviewSession(keep: Bool, savedClip: String = "source", cards: [String] = [])
         async throws -> (session: NativeEditorSession, fake: EditorCommitSpy, published: [String: JSONValue]) {
         let threadID = UUID(), jobID = UUID()
         let project = BackgroundUploadCoordinator.projectDirectory(threadID)
@@ -3483,7 +3731,34 @@ final class NativeEditorSessionTests: XCTestCase {
                 original: OriginalMediaDescriptor(sha256: fingerprint.hex, byteCount: fingerprint.byteCount, durationS: 2,
                     width: 1080, height: 1920, orientationDegrees: 0, hasAudio: true), localRequired: true)
         }
+        var visuals: [CreationVisual] = []
+        let cache = NativePreviewAssetCache(project: project, jobID: jobID)
+        for (index, path) in cards.enumerated() {
+            let remote = try XCTUnwrap(URL(string: "https://storage.example/scene-\(index).mp4"))
+            let download = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
+            try FileManager.default.copyItem(at: XCTUnwrap(Bundle.main.url(forResource: index == 0 ? "istanbul" : "montage", withExtension: "mp4")), to: download)
+            var video = try await NativeDownloadedMedia.importAsset(from: download, sourceURL: remote,
+                response: URLResponse(url: remote, mimeType: "video/mp4", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
+            video.naturalSize = MediaSize(width: 1280, height: 720)
+            video.duration = 6
+            try cache.store(video, for: "media:7:scene-\(index)")
+            try cache.store(video, for: index == 0 ? "media:generation-1:card-media" : "media:generation-2:saved-media")
+            visuals.append(CreationVisual(generatedScene: true, id: "scene-\(index)", kind: "video", status: "ready", sourceFilename: nil,
+                displayURL: remote, previewURL: nil, retryable: nil, sourceGeneration: "7", gcsPath: path, sourceURL: remote, durationS: 6))
+        }
+        func cardAssets(_ mediaID: String) -> [NativeEditorAsset] {
+            visuals.first?.sourceURL.map { [NativeEditorAsset(id: "card", kind: "media_overlay", mediaID: mediaID, sourceURL: $0, preserveAlpha: nil)] } ?? []
+        }
         func variant(_ generation: String, text: String) -> [String: JSONValue] {
+            var value = baseVariant(generation, text: text)
+            guard let path = generation == "generation-1" ? cards.first : cards.last else { return value }
+            value["editor_capabilities"] = .object(["timeline": .bool(true), "text_elements": .bool(true), "mix": .bool(false), "overlays": .bool(true)])
+            value["media_overlays"] = .array([.object(["id": .string("card"), "kind": .string("video"), "src_gcs_path": .string(path),
+                "clip_trim_start_s": .number(0), "start_s": .number(0.2), "end_s": .number(0.8), "x_frac": .number(0.5),
+                "y_frac": .number(0.3), "scale": .number(0.35), "z": .number(1)])])
+            return value
+        }
+        func baseVariant(_ generation: String, text: String) -> [String: JSONValue] {
             ["variant_id": .string("variant"), "render_generation_id": .string(generation), "render_status": .string("ready"),
              "render_destination": .string("cloud"), "resolved_archetype": .string("montage"),
              "output_url": .string("file:///tmp/kria-keep-preview-\(generation).mp4"), "duration_s": .number(2),
@@ -3501,18 +3776,21 @@ final class NativeEditorSessionTests: XCTestCase {
             authoritativeVariant: variant("generation-1", text: "LISBON")
         )
         fake.cachedCreationCapabilities = CreationCapabilities(formats: [], editorSourceIdentityCache: true, editorKeepPreviewOnSave: keep)
-        fake.sourcePoolResult = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: clips["source"])], baseGeneration: "generation-1")
+        fake.sourcePoolResult = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: clips["source"])], baseGeneration: "generation-1",
+            nativeAssets: cardAssets("card-media"))
+        if !visuals.isEmpty { fake.visualPool = visuals }
         let session = NativeEditorSession()
         await session.load(api: fake, threadID: threadID)
         XCTAssertEqual(session.sourcePreviewState, .ready, "setup: the live preview is built")
 
         session.updateTextContent(id: keepTextID, content: "LISBON NOW")
         fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-2",
-            sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false),
+            sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false, mediaOverlays: !cards.isEmpty),
             revisionNumber: 2, revisionHash: "h2", expectedDuration: nil)
         let published = variant("generation-2", text: "LISBON NOW")
-        fake.authoritativeVariant = published
-        fake.sourcePoolResult = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: clips[savedClip])], baseGeneration: "generation-2")
+        if cards.isEmpty { fake.authoritativeVariant = published }
+        fake.sourcePoolResult = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: clips[savedClip])], baseGeneration: "generation-2",
+            nativeAssets: cardAssets("saved-media"))
         return (session, fake, published)
     }
 

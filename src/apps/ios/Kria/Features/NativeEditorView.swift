@@ -16,6 +16,10 @@ struct NativeEditorView: View {
     /// The chat's scene sets (KRI-1713): a selected card that is a made scene can be changed from here. Nil when the
     /// editor was opened without its chat.
     private let sceneSets: SceneSetCoordinator?
+    /// The chat's generated clips. Nil when the editor was opened without its chat; it then reads them itself.
+    private let cutaways: CutawayCoordinator?
+    @StateObject private var ownCutaways = CutawayCoordinator()
+    @EnvironmentObject private var auth: AuthStore
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -96,11 +100,13 @@ struct NativeEditorView: View {
         conversationDetent: Binding<PresentationDetent>? = nil,
         conversation: (() -> AnyView)? = nil,
         sceneSets: SceneSetCoordinator? = nil,
+        cutaways: CutawayCoordinator? = nil,
         onBack: @escaping () -> Void
     ) {
         self.project = project
         self.libraryJobID = libraryJobID
         self.sceneSets = sceneSets
+        self.cutaways = cutaways
         self.onBack = onBack
         self.conversation = conversation
         self.conversationAcceptedID = conversationAcceptedID
@@ -201,7 +207,7 @@ struct NativeEditorView: View {
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: session.selectionRequest) { _, _ in routeSelection() }
-        .onChange(of: (session.wantsKriaOverlayChoice || session.hasReviewLibrarySelection || session.sceneToOpen != nil) && session.loadState == .loaded, initial: true) { _, wanted in
+        .onChange(of: (session.wantsKriaOverlayChoice || session.hasReviewLibrarySelection || session.sceneToOpen != nil || session.clipToOpen != nil) && session.loadState == .loaded, initial: true) { _, wanted in
             guard wanted else { return }
             changePanel(to: .visuals)
             session.select(nil)
@@ -373,7 +379,7 @@ struct NativeEditorView: View {
                 }
             }
             #endif
-            .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports() }
+            .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports(); await (cutaways ?? ownCutaways).watch() }
             // KRI-1787: the looks (and their stills) are fetched before she taps "Try intro styles", once the editor has
             // finished opening; sooner when the Text tool shows the entry.
             .task(id: introStylesPrefetch) {
@@ -865,7 +871,9 @@ struct NativeEditorView: View {
         case .translation:
             NativeCaptionTranslationPanel(session: session) { changePanel(to: nil) }
         case .visuals:
-            NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: session.visualPanelDrafts, sceneSets: sceneSets) { changePanel(to: nil) }
+            NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: session.visualPanelDrafts, sceneSets: sceneSets,
+                              cutaways: cutaways ?? ownCutaways) { changePanel(to: nil) }
+                .task(id: session.visualItemID) { await loadOwnCutaways() }
         case .background:
             NativeBackgroundPanel(session: session, uploads: model.uploads, projectID: project.id) { changePanel(to: nil) }
         case .speaker:
@@ -1203,7 +1211,16 @@ struct NativeEditorView: View {
         )
     }
 
+    private func loadOwnCutaways() async {
+        guard cutaways == nil, let itemID = session.visualItemID,
+              (try? await model.api.creationCapabilities())?.cutawaysEnabled == true, !Task.isCancelled else { return }
+        ownCutaways.configure(client: model.api, itemID: itemID, consent: { [auth] in await auth.generatedMediaConsent.answer() },
+                              draftChanged: { [weak session] in await session?.synchronizePromptRevision() })
+        await ownCutaways.load()
+    }
+
     private func loadEditor() async {
+        session.isClipCard = { [weak clips = cutaways ?? ownCutaways] in clips?.cutaway(card: $0) != nil }
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-ui-testing-editor-overlays") {

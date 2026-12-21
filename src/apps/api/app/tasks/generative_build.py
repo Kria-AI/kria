@@ -7721,7 +7721,7 @@ def unified_visual(row: Any) -> Any:
     """
     from app.pipeline.unified_montage import UnifiedClip  # noqa: PLC0415
     from app.services.clip_facts import visual_capture_time  # noqa: PLC0415
-    from app.services.story_parts import visual_place  # noqa: PLC0415
+    from app.services.story_parts import camera_number, city_of, visual_place  # noqa: PLC0415
 
     kind = "image" if row.kind == "image" else "video"
     if kind == "video" and not (row.duration_s and row.duration_s > 0):
@@ -7734,6 +7734,7 @@ def unified_visual(row: Any) -> Any:
         analysis=dict(row.analysis or {}),
         capture_time=visual_capture_time(getattr(row, "capture", None)),
         place=visual_place(getattr(row, "capture", None)),
+        city=city_of(getattr(row, "capture", None)),
         lane="asset",
         kind=kind,
         manifest_id=f"asset-{row.id}",
@@ -7741,6 +7742,7 @@ def unified_visual(row: Any) -> Any:
         source_filename=row.source_filename or "",
         user_context=row.user_context or "",
         content_hash=row.content_hash,
+        camera_number=camera_number(row.source_filename),
     )
 
 
@@ -8358,10 +8360,11 @@ def _unified_montage_clips(
     from app.pipeline.unified_montage import UnifiedClip  # noqa: PLC0415
     from app.services.clip_facts import (  # noqa: PLC0415
         assignment_facts,
+        capture_from_assignment,
         capture_time_from_facts,
         facts_for_prompt,
     )
-    from app.services.story_parts import place_of  # noqa: PLC0415
+    from app.services.story_parts import camera_number, city_of, place_of  # noqa: PLC0415
 
     clips: list[UnifiedClip] = []
     for path, entry in zip(clip_paths, entries, strict=True):
@@ -8381,6 +8384,8 @@ def _unified_montage_clips(
                 facts=tuple(facts),
                 capture_time=capture_time_from_facts(facts),
                 place=place_of(facts),
+                city=city_of(capture_from_assignment(entry)) if facts else None,
+                camera_number=camera_number((entry or {}).get("source_filename")),
             )
         )
     return clips
@@ -8814,7 +8819,7 @@ def _run_phone_unified_montage_job(
                 # KRI-881: sourced wording the creator approved, replayed without a new search.
                 prepared_research=_approved_research(snapshot),
                 drops=text_drops,
-                story_parts=getattr(candidate, "story_parts", ()),
+                story_parts=getattr(candidate, "text_parts", ()),
             )
         except CreationTextClarification as asked:
             # KRI-1456: the composer asked the creator something. When the plan already draws
