@@ -32,6 +32,10 @@ C11 (Tadic, #2863, the mirror) The preflight drops the leading undo (it is not o
     edit on the guessed title, or a build too old for chat undo) and keeps the change: the
     change alone lands on top of the wrong guess (C4's bug). Nothing is written; the reply says
     the last change can't be undone from chat, so the new one wasn't made either.
+C12 (Tadic, #2863) A follow-up the preflight judges "already done" on the pre-undo editor (the
+    5 s start trim, a text look) is dropped silently; the undo then takes it away and only the
+    other change lands. The follow-ups are judged on the undone editor (the compile), and any
+    follow-up the preflight still drops refuses the whole correction.
 
 The only fakes are the copilot model (its JSON answers go through the real parser on the real
 snapshot) and the render queue; planner, compiler, drafts and locks run for real.
@@ -299,5 +303,142 @@ async def test_a_correction_whose_undo_the_preflight_drops_writes_nothing(
         assert reply.content.startswith("I can't undo my last change from chat right now"), (
             reply.content
         )
+    finally:
+        await async_engine.dispose()
+
+
+# C12: a rendered two-clip timeline. Rendered rows keep their output clock, so after the guess
+# trims clip 1 away the editor still shows clip 2 starting at 5 s.
+CLIPS = [
+    {
+        "slot_id": slot_id,
+        "clip_index": index,
+        "source_gcs_path": f"users/test/{slot_id}.mp4",
+        "source_duration_s": 10.0,
+        "in_s": 0.0,
+        "duration_s": length,
+        "duration_beats": None,
+        "order": index,
+        "output_start_s": start,
+        "output_end_s": start + length,
+    }
+    for index, (slot_id, start, length) in enumerate([("a", 0.0, 5.0), ("b", 5.0, 6.0)])
+]
+TRIM = {"op": "trim_output_start", "start_s": 5.0}
+SHADOW = {
+    "op": "patch_text_appearance",
+    "selector": {"scope": "editable_text", "quantifier": "all"},
+    "patch": {"shadow_enabled": True},
+    "text_appearance_version": 1,
+}
+FONT = {"op": "patch_text_style", "bar_index": 0, "patch": {"font_family": "Bebas Neue"}}
+
+
+def _start_with_clips(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
+    import json
+
+    from app.config import settings
+    from app.database import sync_session
+    from app.models import Job
+
+    monkeypatch.setattr(settings, "GENERATIVE_TIMELINE_EDITOR_ENABLED", True)
+    monkeypatch.setattr(settings, "text_appearance_enabled", True)
+    user_id, thread_id, session_id = _seed_runtime_project()
+    job_id = _seed_job(user_id, session_id)
+    with sync_session() as db:
+        job = db.get(Job, job_id, with_for_update=True)
+        plan = json.loads(json.dumps(job.assembly_plan))
+        variant = plan["variants"][0]
+        variant["editor_timeline_mode"] = "authored"
+        variant["ai_timeline"] = {"slots": json.loads(json.dumps(CLIPS))}
+        variant["user_timeline"] = {"slots": json.loads(json.dumps(CLIPS))}
+        job.assembly_plan = plan
+        job.all_candidates = {"clip_paths": ["users/test/a.mp4", "users/test/b.mp4"]}
+        db.commit()
+    return user_id, thread_id
+
+
+def _phone(head: dict[str, Any], sid: str) -> dict[str, Any]:
+    """The iPhone editor after staging ``head``: every lane the chat wrote."""
+    payload = head["snap"]["editor_payload"]
+    return {
+        "base_generation": "generation-1",
+        "client_state_id": sid,
+        "draft_revision": head["rev"],
+        "lanes": {k: payload[k] for k in ("text_elements", "timeline_slots") if k in payload},
+    }
+
+
+def _removed(head: dict[str, Any]) -> dict[str, bool]:
+    rows = head["snap"]["editor_payload"].get("timeline_slots") or []
+    return {row["slot_id"]: bool(row.get("removed")) for row in rows}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("guess", "keep"),
+    [([TRIM, FONT], TRIM), ([SHADOW, FONT], SHADOW)],
+    ids=["keep_the_trim", "keep_the_text_look"],
+)
+async def test_a_follow_up_already_true_before_the_undo_is_kept_after_it(
+    copilot: Copilot,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    guess: list[dict[str, Any]],
+    keep: dict[str, Any],
+) -> None:
+    user_id, thread_id = _start_with_clips(monkeypatch)
+    ask = "No, not the font. Keep the rest and make the title yellow"
+    copilot.answers = {"Tighten it up": guess, ask: [UNDO, keep, YELLOW]}
+    try:
+        await _say(user_id, thread_id, "Tighten it up")
+        made = _head(thread_id)
+        assert _hook(made)["font_family"] == "Bebas Neue"
+        if keep is TRIM:
+            assert _removed(made) == {"a": True, "b": False}
+            assert copilot.snapshots.get(ask) is None
+
+        await _say(user_id, thread_id, ask, _phone(made, "s1"))
+        assert copilot.snapshots[ask]["history_state"] == {"can_undo_last_turn": True}
+        done = _head(thread_id)
+        hook = _hook(done)
+        assert hook["font_family"] == HOOK["font_family"], "the font guess is undone"
+        assert hook["color"] == "#FFD600", "the new change landed"
+        if keep is TRIM:
+            assert _removed(done) == {"a": True, "b": False}, "C12: the 5 s trim stays"
+        else:
+            assert hook.get("shadow_enabled") is True, "C12: the shadow stays"
+        assert _reply(thread_id).content.startswith("I undid my last change"), _reply(
+            thread_id
+        ).content
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_follow_up_the_preflight_still_calls_already_done_refuses_the_correction(
+    copilot: Copilot,  # noqa: F811
+) -> None:
+    """C12, the rest: rewrite_text decides "already reads that" while it resolves its selector
+    on the pre-undo editor, and drops itself without a rejection. The undo would then put the
+    old words back under "keep the new words", so the whole correction changes nothing."""
+    user_id, thread_id = _start()
+    words = {"op": "edit_text", "bar_index": 0, "text": "New matcha hook"}
+    keep = {"op": "rewrite_text", "selector": {"group": "all"}, "text": "New matcha hook"}
+    ask = "No, not the font. Keep the new words and make it yellow"
+    copilot.answers = {"Punch up the title": [words, FONT], ask: [UNDO, keep, YELLOW]}
+    try:
+        await _say(user_id, thread_id, "Punch up the title")
+        made = _head(thread_id)
+        assert _hook(made)["text"] == "New matcha hook"
+        drafts = len(_drafts(thread_id))
+
+        await _say(user_id, thread_id, ask, _staged(made, sid="s1"))
+        assert copilot.snapshots[ask]["history_state"] == {"can_undo_last_turn": True}
+        assert len(_drafts(thread_id)) == drafts, "C12: nothing written"
+        assert _hook(_head(thread_id))["text"] == "New matcha hook"
+        reply = _reply(thread_id)
+        assert reply.content.startswith(
+            "I couldn't make that change, so I left everything as it was, my last change included."
+        ), reply.content
     finally:
         await async_engine.dispose()

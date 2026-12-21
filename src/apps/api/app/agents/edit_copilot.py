@@ -354,20 +354,39 @@ _CORRECTION_ATOMIC = {
 }
 
 
+def _asked_names(raw_ops: list[Any]) -> list[str]:
+    return [
+        str(raw.get("op") or raw.get("type") or "").strip()
+        for raw in raw_ops
+        if isinstance(raw, dict)
+    ]
+
+
+def _is_correction(raw_ops: list[Any], ops: list[dict]) -> bool:
+    """KRI-1848: the model bundled undo_last_edit with a change and the undo survived parsing."""
+    names = _asked_names(raw_ops)
+    return (
+        len(names) >= 2
+        and "undo_last_edit" in names
+        and any(op.get("op") == "undo_last_edit" for op in ops)
+    )
+
+
 def _correction_refusal(raw_ops: list[Any], ops: list[dict], state: _ParseState) -> str | None:
     """KRI-1848: why a correction must change nothing, or None. The model bundled
     undo_last_edit with a change and this parse kept one half without the other: the undo with
-    part of the change lost (dropped, refused by the compile check, rejected), or the change
-    with the undo dropped (not on offer). Either half alone would change the edit halfway."""
-    asked = [raw for raw in raw_ops if isinstance(raw, dict)]
-    names = {str(raw.get("op") or raw.get("type") or "").strip() for raw in asked}
-    if len(asked) < 2 or "undo_last_edit" not in names:
+    any part of the change lost (dropped as already done on the pre-undo editor, refused by the
+    compile check, rejected), or the change with the undo dropped (not on offer). Either half
+    alone would change the edit halfway."""
+    names = _asked_names(raw_ops)
+    if len(names) < 2 or "undo_last_edit" not in names:
         return None
     changes = [op for op in ops if op.get("op") != "undo_last_edit"]
     if not any(op.get("op") == "undo_last_edit" for op in ops):
         return CORRECTION_NO_UNDO if changes else None
+    asked = [name for name in names if name != "undo_last_edit"]
     lost = [r for r in state.rejection_reasons if r.get("op") != "undo_last_edit"]
-    return CORRECTION_INCOMPLETE if not changes or lost else None
+    return CORRECTION_INCOMPLETE if len(changes) < len(asked) or lost else None
 
 
 # KRI-301: the ONLY ops a slide post accepts (`snapshot["surface"] == "slide_post"`).
@@ -5007,7 +5026,13 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
             )
             ops = []
 
-        ops, no_effect_reply = _drop_normalized_no_effect_ops(ops, input.variant_snapshot)
+        if _is_correction(raw_ops, ops):
+            # KRI-1848: "no, not that, do X" judges X on the editor as the undo leaves it, which
+            # the compile check below does. The snapshot is the editor before the undo, so a
+            # follow-up it calls already done (the 5 s trim, a text look) may not be after it.
+            no_effect_reply = None
+        else:
+            ops, no_effect_reply = _drop_normalized_no_effect_ops(ops, input.variant_snapshot)
         ops = _ground_descriptive_captions(ops, input.variant_snapshot, input.utterance, state)
         ops = _effect_removal_pass(ops, input.variant_snapshot, input.utterance, state)
         if kept_ops:
