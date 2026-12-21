@@ -24,6 +24,10 @@ C6  The receipt claims only the undo, or only the change: it names both ("I undi
 C7  The undo+change turn becomes undoable and a later "undo" walks back past the creator's
     correction: an undo turn stores no restore record (KRI-1384 F4), so nothing chains.
 C8  The prompt still tells the copilot to emit undo alone, or gives it a word list.
+C10 (Tadic, #2863) The copilot's own preflight (its parser, or its per-op compile check) drops
+    the change, so only the undo reaches the commit and the edit changes halfway. A bundled
+    correction is all or nothing there too: the draft stays as it was. An undo asked for on its
+    own still works afterwards.
 
 The only fakes are the copilot model (its JSON answers go through the real parser on the real
 snapshot) and the render queue; planner, compiler, drafts and locks run for real.
@@ -205,3 +209,54 @@ def test_an_undo_bundle_keeps_the_pool_and_preserve_text(monkeypatch) -> None:
         object(), {}, [UNDO, YELLOW], preserve_text=True, pool_assets=pool
     )
     assert seen == {"preserve_text": True, "pool_assets": pool}
+
+
+# C10: the follow-up names a title that exists only before the undo (the guess added it), so the
+# parser accepts it and the per-op compile check, which applies the undo first, refuses it.
+ADDED = {"op": "add_text", "text": "Wrong guess", "start_s": 3.0, "end_s": 5.0}
+ON_ADDED = {"op": "patch_text_style", "bar_index": 1, "patch": {"color": "#FFD600"}}
+NO_SUCH_BAR = {"op": "patch_text_style", "bar_index": 9, "patch": {"color": "#FFD600"}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("guess", "change"),
+    [(GUESS, NO_SUCH_BAR), (ADDED, ON_ADDED)],
+    ids=["parser_drops_it", "compile_check_drops_it"],
+)
+async def test_a_correction_whose_change_the_preflight_drops_changes_nothing(
+    copilot: Copilot,  # noqa: F811
+    guess: dict[str, Any],
+    change: dict[str, Any],
+) -> None:
+    user_id, thread_id = _start()
+    copilot.answers = {
+        "Change the title": [guess],
+        "No, not that. Make it yellow": [UNDO, change],
+        "Undo that": [UNDO],
+    }
+    try:
+        await _say(user_id, thread_id, "Change the title")
+        made = _head(thread_id)
+        drafts = len(_drafts(thread_id))
+
+        await _say(user_id, thread_id, "No, not that. Make it yellow", _staged(made, sid="s1"))
+        assert copilot.snapshots["No, not that. Make it yellow"]["history_state"] == {
+            "can_undo_last_turn": True
+        }
+        assert _head(thread_id)["id"] == made["id"], "C10: the guess was not undone halfway"
+        assert len(_drafts(thread_id)) <= drafts + 1, "at most the phone's own staged draft"
+        assert _head(thread_id)["snap"]["editor_payload"] == made["snap"]["editor_payload"]
+        reply = _reply(thread_id)
+        assert reply.event_type != "draft_applied", reply.content
+        assert reply.content.startswith(
+            "I couldn't make that change, so I left everything as it was, my last change included."
+        ), reply.content
+
+        # An undo asked for on its own still works: the correction took nothing away.
+        await _say(user_id, thread_id, "Undo that", _staged(made, sid="s2"))
+        undone = _head(thread_id)
+        assert undone["id"] != made["id"]
+        assert _reply(thread_id).content.startswith("I undid my last change")
+    finally:
+        await async_engine.dispose()

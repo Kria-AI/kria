@@ -338,6 +338,26 @@ _BULK_OPS = {"add_unused_sources", "set_media_duration", "stack_images"}
 # set_intro_layout, but that restriction lives client-side (apply-ops.ts);
 # there is nothing to enforce here since there is no server draft state.
 _HISTORY_OPS = frozenset({"undo_last_edit", "repeat_last_edit"})
+# KRI-1848: the rejection reason of a correction whose change this parse could not keep whole.
+CORRECTION_INCOMPLETE = "correction_incomplete"
+_CORRECTION_ATOMIC = (
+    "a correction undoes the last change only together with the change asked for; "
+    "part of that change could not be made, so neither was applied"
+)
+
+
+def _correction_lost_a_part(raw_ops: list[Any], ops: list[dict], state: _ParseState) -> bool:
+    """KRI-1848: the model bundled undo_last_edit with a change, the undo survived this parse,
+    and some part of the change did not (dropped, refused by the compile check, or rejected)."""
+    if len([raw for raw in raw_ops if isinstance(raw, dict)]) < 2:
+        return False
+    if not any(op.get("op") == "undo_last_edit" for op in ops):
+        return False
+    changes = [op for op in ops if op.get("op") != "undo_last_edit"]
+    lost = [r for r in state.rejection_reasons if r.get("op") != "undo_last_edit"]
+    return not changes or bool(lost)
+
+
 # KRI-301: the ONLY ops a slide post accepts (`snapshot["surface"] == "slide_post"`).
 # Slide-only ops are refused on every other surface.
 _SLIDE_POST_ONLY_OPS = frozenset(
@@ -5059,6 +5079,13 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 for item in leftover
                 if item.reason != "held_back"
             )
+
+        if _correction_lost_a_part(raw_ops, ops, state):
+            # KRI-1848: "no, not that, do X" is undo_last_edit then X. With any part of X dropped
+            # above, the undo alone would change the edit halfway, so neither is applied. An undo
+            # asked for on its own is unaffected.
+            state.reject(op="bundle", reason=CORRECTION_INCOMPLETE, detail=_CORRECTION_ATOMIC)
+            ops = []
 
         reply = str(data.get("reply") or "").strip()
         # KRI-667: the model's claim describes the model's reply. Every branch below that

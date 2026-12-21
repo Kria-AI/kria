@@ -620,6 +620,7 @@
     "I couldn't make out every change you asked for.": "İstediğin değişikliklerin hepsini anlayamadım.",
     "I couldn't make out one word around {at} in your clip: the two listens heard different words, and I won't guess.": "Klibinde {at} civarında bir kelimeyi anlayamadım: klibini iki kez dinledim, farklı kelimeler duydum ve tahmin yürütmeyeceğim.",
     "I couldn't make that change on this edit.": "Bu değişikliği bu düzenlemede yapamadım.",
+    "I couldn't make that change, so I left everything as it was, my last change included. Tell me what to change, or say \"undo\" to only undo my last change.": "Bu değişikliği yapamadım, o yüzden son değişikliğim dahil her şeyi olduğu gibi bıraktım. Neyi değiştireyim söyle ya da yalnızca son değişikliğimi geri almam için \"geri al\" de.",
     "I couldn't make that change. Nothing was changed.": "Bu değişikliği yapamadım. Hiçbir şey değişmedi.",
     "I couldn't make the image this time. Nothing in the edit changed.": "Bu sefer görseli yapamadım. Düzenlemede hiçbir şey değişmedi.",
     "I couldn't make the video yet: you asked for a title but gave no words.": "Videoyu henüz oluşturamadım: başlık istedin ama kelimelerini vermedin.",

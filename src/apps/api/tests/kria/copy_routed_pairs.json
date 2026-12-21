@@ -4885,6 +4885,11 @@
    "app/services/kria_editor_undo.py",
    "That change can't follow an undo in the same message. Nothing was changed.",
    "Bu değişiklik aynı mesajda bir geri almanın ardından yapılamıyor. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/routes/_copilot.py",
+   "I couldn't make that change, so I left everything as it was, my last change included. Tell me what to change, or say \"undo\" to only undo my last change.",
+   "Bu değişikliği yapamadım, o yüzden son değişikliğim dahil her şeyi olduğu gibi bıraktım. Neyi değiştireyim söyle ya da yalnızca son değişikliğimi geri almam için \"geri al\" de."
   ]
  ],
  "retired": [

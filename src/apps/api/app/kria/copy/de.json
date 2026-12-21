@@ -2480,6 +2480,7 @@
     "An undo has to come first, and only once. Nothing was changed.": "Ein Rückgängigmachen muss zuerst kommen, und nur einmal. Es wurde nichts geändert.",
     "I didn't do this part: {request}.": "Diesen Teil habe ich nicht gemacht: {request}.",
     "I undid my last change ({what}). Then: {then}. Save when you're happy with it.": "Ich habe meine letzte Änderung rückgängig gemacht ({what}). Danach: {then}. Speichere, wenn du zufrieden bist.",
-    "That change can't follow an undo in the same message. Nothing was changed.": "Diese Änderung kann in derselben Nachricht nicht auf ein Rückgängigmachen folgen. Es wurde nichts geändert."
+    "That change can't follow an undo in the same message. Nothing was changed.": "Diese Änderung kann in derselben Nachricht nicht auf ein Rückgängigmachen folgen. Es wurde nichts geändert.",
+    "I couldn't make that change, so I left everything as it was, my last change included. Tell me what to change, or say \"undo\" to only undo my last change.": "Ich konnte diese Änderung nicht umsetzen, also habe ich alles so gelassen, wie es war, auch meine letzte Änderung. Sag mir, was ich ändern soll, oder sag „rückgängig“, um nur meine letzte Änderung rückgängig zu machen."
   }
 }
