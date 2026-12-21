@@ -240,12 +240,17 @@ jobs:
       - name: Native UI tests (reuse compiled build)
         # Full coverage runs nightly/manual. Main's smoke consumed its receipt
         # and completed the release tripwire; it never starts the long suite.
-        if: matrix.lane == 'native' && github.event_name != 'push'
+        # KRI-1894 probe only (never merged): plain iterations, no retry, first shard only.
+        if: matrix.lane == 'native' && github.event_name != 'push' && (!matrix.shard || startsWith(matrix.shard, '1/'))
         env:
           KRIA_IOS_TEST_MODE: ui
-          KRIA_IOS_UI_GROUPS: full
-          KRIA_IOS_UI_SHARD: ${{ matrix.shard }}
-        run: bash scripts/ios/verify.sh
+          KRIA_IOS_UI_GROUPS: smoke,CreationUITests/testOpenEditorTappedAsSoonAsItShowsOpensTheEditor,CreationUITests/testEditorChatDraftPersistsWhenReturningToTheMainChat
+          KRIA_IOS_UI_SHARD: ""
+          KRIA_PROBE_ONLY: CreationUITests/testOpenEditorTappedAsSoonAsItShowsOpensTheEditor
+          KRIA_PROBE_ITERATIONS: "8"
+        run: |
+          bash scripts/ios/verify.sh || echo "::warning::open editor arm red"
+          KRIA_PROBE_ONLY=CreationUITests/testEditorChatDraftPersistsWhenReturningToTheMainChat KRIA_PROBE_ITERATIONS=3 bash scripts/ios/verify.sh || echo "::warning::draft arm red"
       - name: Compare focused UI coverage (manual only)
         if: matrix.lane == 'native' && (!matrix.shard || startsWith(matrix.shard, '1/')) && github.event_name == 'workflow_dispatch' && inputs.benchmark_ui_group != 'none'
         env:

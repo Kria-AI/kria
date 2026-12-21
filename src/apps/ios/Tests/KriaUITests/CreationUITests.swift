@@ -4288,6 +4288,10 @@ final class CreationUITests: XCTestCase {
         let outcome = "the button action ran \(actions)x, the editor \(opened ? "opened" : "did not open"), "
             + (corrections.isEmpty ? "no overshoot corrections" : corrections)
         XCTContext.runActivity(named: "open editor tap: \(outcome)") { _ in }
+        // KRI-1886 probe only (never merged): where the touch landed against the button's frame, and main-thread stalls.
+        let touch = counts.filter { $0.key.hasPrefix("probe.") || $0.key.hasPrefix("main.stall@") || $0.key == "main.maxStallMs" }
+            .map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ")
+        XCTContext.runActivity(named: "open editor touch: \(touch)") { _ in }
         XCTAssertTrue(opened, "the tap aimed as soon as Open editor showed opened the editor (\(outcome))")
         app.terminate()
     }

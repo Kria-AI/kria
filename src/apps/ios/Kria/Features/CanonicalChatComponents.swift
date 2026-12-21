@@ -1195,6 +1195,9 @@ struct ReadyStage: View {
 
                     Button("Open editor", action: openEditor)
                         .buttonStyle(CanonicalPrimaryButtonStyle())
+                        #if DEBUG
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ProbeTouchLog.buttonFrame($0) }
+                        #endif
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

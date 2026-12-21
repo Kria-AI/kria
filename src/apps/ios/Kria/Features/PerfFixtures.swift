@@ -773,6 +773,7 @@ private final class PerfEditorHandoffState: @unchecked Sendable {
     private static var window: UIWindow?
 
     static func installIfNeeded() {
+        ProbeTouchLog.install()
         if PerfFixture.countersProbe { MainThreadStallProbe.shared.start() }
         guard PerfFixture.countersProbe, window == nil,
               let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }

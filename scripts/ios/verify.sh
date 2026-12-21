@@ -90,6 +90,8 @@ run_ui() {
   local filters=()
   while IFS= read -r argument; do filters+=("$argument"); done <<< "$arguments"
   [[ ${#filters[@]} -gt 0 ]] || return 2
+  # KRI-1894 probe only (never merged): run just this test, every iteration, no retry.
+  [[ -n "${KRIA_PROBE_ONLY:-}" ]] && filters=("-only-testing:KriaUITests/$KRIA_PROBE_ONLY")
   printf 'UI groups: %s\n%s\n' "$label" "$arguments" | tee "$RESULT_DIR/selection.log"
   # The serial UI suite flakes under simulator/runner contention. Retry inside
   # xcodebuild itself (fail-closed after 3 attempts total); ui_tests.py verify
@@ -105,7 +107,7 @@ run_ui() {
     -test-timeouts-enabled YES
     -default-test-execution-time-allowance 180
     -maximum-test-execution-time-allowance 300
-    -retry-tests-on-failure -test-iterations 3
+    $( [[ -n "${KRIA_PROBE_ONLY:-}" ]] && echo "-test-iterations ${KRIA_PROBE_ITERATIONS:-3}" || echo "-retry-tests-on-failure -test-iterations 3" )
   )
   local xcodebuild_status=0 ui_started
   ui_started="$(date '+%Y-%m-%d %H:%M:%S')"
@@ -142,6 +144,12 @@ run_ui() {
     > "$RESULT_DIR/creation-action.log" 2>&1 || true
   printf 'creation-action log (%s lines):\n' "$(wc -l < "$RESULT_DIR/creation-action.log" | tr -d ' ')"
   head -n 300 "$RESULT_DIR/creation-action.log" || true
+  # KRI-1894 probe only (never merged): every touch and Open editor button move, with uptime ms.
+  xcrun simctl spawn "$SIMULATOR_ID" log show --start "$ui_started" --style compact \
+    --predicate 'subsystem == "com.kria.app" AND category == "probe-touch"' \
+    > "$RESULT_DIR/probe-touch.log" 2>&1 || true
+  printf 'probe-touch log (%s lines):\n' "$(wc -l < "$RESULT_DIR/probe-touch.log" | tr -d ' ')"
+  head -n 1500 "$RESULT_DIR/probe-touch.log" || true
   # Always verify when a result bundle exists, even after a red xcodebuild, so
   # the coverage line and flaky report are produced on exactly the runs where
   # they matter. Without this, `set -e` would abort the function on the line
