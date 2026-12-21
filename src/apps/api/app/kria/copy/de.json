@@ -1123,6 +1123,7 @@
     "Still in your video: \"{quote}\" ({v1})": "Noch in deinem Video: „{quote}“ ({v1})",
     "Stopped using that preference for future videos.": "Diese Vorliebe nutze ich für künftige Videos nicht mehr.",
     "Stopped. Working on your newer message instead.": "Gestoppt. Ich arbeite stattdessen an deiner neueren Nachricht.",
+    "I closed that plan. Working on your newer message instead.": "Ich habe diesen Plan geschlossen. Ich arbeite stattdessen an deiner neueren Nachricht.",
     "Straightened {who}": "Gerade gerichtet: {who}",
     "Subtitled format": "Format: Mit Untertiteln",
     "Taking away the full-screen opening isn't available on this edit yet.": "Den Vollbild-Anfang zu entfernen ist in diesem Edit noch nicht möglich.",
@@ -2433,6 +2434,9 @@
     "Checking the sources took longer than I can wait.": "Die Prüfung der Quellen hat länger gedauert, als ich warten kann.",
     "The AI service failed while the sources were being checked.": "Der KI-Dienst ist bei der Prüfung der Quellen ausgefallen.",
     "You chose the version without the sourced facts.": "Du hast die Version ohne die belegten Fakten gewählt.",
-    "I didn't make a new draft. The last one is no longer waiting for your approval.": "Ich habe keinen neuen Entwurf erstellt. Der letzte wartet nicht mehr auf deine Freigabe."
+    "I didn't make a new draft. The last one is no longer waiting for your approval.": "Ich habe keinen neuen Entwurf erstellt. Der letzte wartet nicht mehr auf deine Freigabe.",
+    "I stopped the captions just under your face so they don't cover it.": "Ich habe die Untertitel nur bis knapp unter dein Gesicht verschoben, damit sie es nicht verdecken.",
+    "I stopped the captions just above your face so they don't cover it.": "Ich habe die Untertitel nur bis knapp über dein Gesicht verschoben, damit sie es nicht verdecken.",
+    "The captions would cover your face if they moved that way": "Die Untertitel würden dein Gesicht verdecken, wenn sie in diese Richtung gingen"
   }
 }
