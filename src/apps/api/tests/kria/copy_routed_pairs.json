@@ -1973,6 +1973,11 @@
   ],
   [
    "app/tasks/kria_runtime.py",
+   "Tell me which confirmed clip should keep its sound, or say I can leave one of them out.",
+   "Hangi onaylı klibin sesini tutmamı istediğini söyle, ya da birini bırakabileceğimi söyle."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
    "Balanced pacing",
    "Tempo: Dengeli"
   ],
