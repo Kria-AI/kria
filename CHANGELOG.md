@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.47.0] - 2026-12-21
+
+### Changed
+- fix(locks): plan tasks lock the creator and her media lock first (KRI-1865 PR B) (#2853) <!-- release-pr: 2853 -->
+
 ## [0.92.46.0] - 2026-12-21
 
 ### Fixed
