@@ -432,19 +432,32 @@ def test_kri1883_a_lane_only_in_the_bootstrap_sections_is_untouched() -> None:
 
 
 @pytest.mark.parametrize("revision", [5, None])
-def test_kri1883_a_missing_seen_draft_builds_a_queued_turn_on_the_head(revision) -> None:  # noqa: ANN001
-    """F5 (D1): the seen draft's body was pruned (rev 5) or the build sent no revision."""
+def test_kri1883_a_missing_seen_draft_pauses_a_queued_turn_that_differs_from_the_head(
+    revision,  # noqa: ANN001
+) -> None:
+    """F5 (D1, #2872 review): the seen draft's body was pruned (rev 5) or the build sent no
+    revision, so a lane that differs from the head may be a hand edit or the earlier turn's
+    change. A queued turn pauses and asks rather than guess; one whose lanes all match the
+    head builds on it; a turn that did not wait keeps the phone's state."""
     variant = _variant("G2")
-    queued = _staged_state(revision, _YELLOW, queued=True)
-    base = resolve_editor_base(
-        _job(variant), variant, _draft(7, _WHITE), queued, ops.SeenDraft(None)
-    )
+    job, head = _job(variant), _draft(7, _WHITE)
+    caption = [{"text": "Matcha, my way.", "start_s": 0.0, "end_s": 1.5}]
+    for differs in (
+        _staged_state(revision, _YELLOW, queued=True),
+        _staged_state(revision, _WHITE, queued=True, caption_cues=caption),
+        _staged_state(revision, _WHITE, queued=True, deletions=[{"kind": "clip", "id": "s0"}]),
+    ):
+        with pytest.raises(ops.EditorStateUnsavedEditsError) as paused:
+            resolve_editor_base(job, variant, head, differs, ops.SeenDraft(None))
+        assert paused.value.reply == ops.EDITOR_STATE_UNSAVED_REPLY
+    matches = _staged_state(revision, _WHITE, queued=True)
+    base = resolve_editor_base(job, variant, head, matches, ops.SeenDraft(None))
     assert base.source == "head"
     assert base.fallback_reason == "client_state_seen_draft_missing"
     assert _title(base)["color"] == "#FFFFFF"
     # A turn that did not wait keeps today's behaviour: the phone's state.
     sent = _staged_state(revision, _YELLOW)
-    base = resolve_editor_base(_job(variant), variant, _draft(7, _WHITE), sent, ops.SeenDraft(None))
+    base = resolve_editor_base(job, variant, head, sent, ops.SeenDraft(None))
     assert base.source == "client_state" and base.fallback_reason is None
     assert _title(base)["color"] == "#FFD60A"
 

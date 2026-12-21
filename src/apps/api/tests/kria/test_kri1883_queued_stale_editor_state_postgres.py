@@ -16,7 +16,10 @@ F2  A queued edit silently reverts its predecessor's change, in the same lane ("
 F3  A lane the creator hand-edited between the sends, that the predecessor did not touch, survives.
 F4  A lane the creator hand-edited AND the predecessor changed (true conflict): the hand edit wins.
 F5  The draft the phone last saw cannot be loaded (pruned body, or a build that sends no revision):
-    a queued turn builds on the head; a turn that did not wait keeps the phone's state.
+    a queued turn cannot tell a hand edit from its predecessor's change. Its unsaved lanes all
+    match the head: it builds on the head. Any lane differs (the creator changed a caption by hand
+    after the first send, #2872 review): it pauses and asks the creator to save or reopen the
+    editor, applying nothing and dropping nothing. A turn that did not wait keeps the phone's state.
 F6  Steer now cancelled the predecessor before it wrote anything: the successor builds on the
     committed head, never on anything from the cancelled turn.
 F7  Talk to Camera: a rebased state is still the phone's state, so the speech-cut guard
@@ -167,8 +170,9 @@ def _seen_hook(copilot: SeeingCopilot, message: str) -> dict[str, Any]:
     return next(b for b in bars if b.get("id") == "hook" or b.get("text") == HOOK["text"])
 
 
-async def _yellow_then_queued_pair(copilot, first, second):  # noqa: ANN001, ANN202
-    """A title made yellow by chat and staged on the phone; then two quick sends on that state."""
+async def _yellow_then_queued_pair(copilot, first, second, *, hand_edit=None):  # noqa: ANN001, ANN202
+    """A title made yellow by chat and staged on the phone; then two quick sends on that state
+    (``hand_edit``: lanes the creator changed by hand, unsaved, between the two sends)."""
     user_id, thread_id, session_id = _seed_runtime_project()
     _seed_job(user_id, session_id)
     clean = {"base_generation": "generation-1", "client_state_id": "s0", "lanes": {}}
@@ -177,7 +181,7 @@ async def _yellow_then_queued_pair(copilot, first, second):  # noqa: ANN001, ANN
     yellow = _head(thread_id)
     assert _hook(yellow)["color"] == YELLOW
     a = await _send(user_id, thread_id, first, _staged(yellow, sid="s1"))
-    b = await _send(user_id, thread_id, second, _staged(yellow, sid="s2"))
+    b = await _send(user_id, thread_id, second, _staged(yellow, sid="s2", edit=hand_edit))
     assert _turn(b.turn_id).status == "queued", "the second send waits behind the first"
     await _run(a.turn_id)
     assert _turn(b.turn_id).status == "pending", "the first turn's commit promoted the second"
@@ -266,9 +270,14 @@ def _prune(draft_id) -> None:  # noqa: ANN001
         db.commit()
 
 
+CAPTION = {"caption_cues": [{"text": "Matcha, my way.", "start_s": 0.0, "end_s": 1.5}]}
+
+
 @pytest.mark.asyncio
-async def test_f5_a_queued_turn_whose_seen_draft_was_pruned_builds_on_the_head(copilot) -> None:
-    """D1: the phone's state cannot be compared lane by lane, and the turn waited: the head."""
+async def test_f5_a_queued_turn_with_a_hand_edit_and_no_seen_draft_pauses_and_asks(copilot) -> None:
+    """#2872 review (D1): the creator changes a caption by hand without saving, then queues a
+    title-colour change; the draft the phone last saw is gone. Kria cannot tell that caption
+    from the earlier turn's change, so it applies nothing and asks; it never drops the caption."""
     copilot.answers = {
         "Make the hook yellow": [_color(YELLOW)],
         "Make the hook white": [_color(WHITE)],
@@ -276,15 +285,21 @@ async def test_f5_a_queued_turn_whose_seen_draft_was_pruned_builds_on_the_head(c
     }
     try:
         thread_id, yellow, _a, b = await _yellow_then_queued_pair(
-            copilot, "Make the hook white", "Make the hook yellow again"
+            copilot, "Make the hook white", "Make the hook yellow again", hand_edit=CAPTION
         )
+        white = _head(thread_id)
         _prune(yellow["id"])
         await _run(b.turn_id)
-        assert _seen_hook(copilot, "Make the hook yellow again")["color"] == WHITE
-        assert _hook(_head(thread_id))["color"] == YELLOW
-        result = _execution(b.turn_id)
-        assert result["editor_state_source"] == "head"
-        assert result["editor_state_fallback"] == "client_state_seen_draft_missing"
+        head = _head(thread_id)
+        assert head["id"] == white["id"], (
+            "F5: the queued colour change was applied on a base without the unsaved caption"
+        )
+        assert _hook(head)["color"] == WHITE
+        assert "Make the hook yellow again" not in copilot.snapshots, (
+            "F5: the model planned on a base that silently dropped the creator's caption"
+        )
+        reply = _replies(thread_id, b.turn_id)[-1]
+        assert "Save your edits" in reply.content, reply.content
     finally:
         await async_engine.dispose()
 

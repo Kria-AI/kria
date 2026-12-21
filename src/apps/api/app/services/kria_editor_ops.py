@@ -3160,6 +3160,10 @@ def project_editor_draft(
 
 EDITOR_STATE_STALE_REPLY = "Your video changed \u2014 reopen the editor and try again."
 SPEECH_CUT_NEEDS_SAVE_REPLY = "Save your edits first, then I can cut the silences."
+EDITOR_STATE_UNSAVED_REPLY = (
+    "I couldn't match your unsaved edits to my last change, so I didn't change anything. "
+    "Save your edits or reopen the editor, then send that again."
+)
 
 
 class EditorStateReplyError(KriaEditorOpError):
@@ -3178,6 +3182,16 @@ class EditorStateSpeechCutError(EditorStateReplyError):
     """Speech processing renders persisted state; unsaved edits would be lost."""
 
     reply = SPEECH_CUT_NEEDS_SAVE_REPLY
+
+
+class EditorStateUnsavedEditsError(EditorStateReplyError):
+    """A queued turn's unsaved edits cannot be told apart from the head's change (KRI-1883).
+
+    The draft the phone last staged is gone, so a lane that differs from the head may be a
+    hand edit or the earlier turn's change: the turn applies nothing and asks.
+    """
+
+    reply = EDITOR_STATE_UNSAVED_REPLY
 
 
 # Save-only fields a turn's editor state never carries (and the draft never stores).
@@ -3443,6 +3457,25 @@ def _lanes_untouched(
         return False
 
 
+def _differs_from_head(
+    job: Any, variant: dict[str, Any], ours: dict[str, Any], fresh: dict[str, Any]
+) -> bool:
+    """True when a lane the phone sends as an edit is not what the head holds.
+
+    With no seen draft to compare against, such a lane may be a hand edit the head would drop.
+    A lane the phone left out shows the saved video, so it holds no unsaved edit.
+    """
+    nested = fresh.get("sections")
+    head = {**(nested if isinstance(nested, dict) else {}), **fresh}
+    if ours.get("deletions") and ours.get("deletions") != head.get("deletions"):
+        return True  # an explicit deletion the head does not hold is an unsaved edit too
+    return any(
+        _carries_edits({key: ours[key] for key in group if key in ours})
+        and not _lanes_untouched(job, variant, ours, head, group)
+        for group in _lane_groups(set(ours) & _rebase_lane_keys())
+    )
+
+
 def _rebased_on_head(
     job: Any, variant: dict[str, Any], head: Any, client_state: Any, seen_draft: Any
 ) -> EditorBase | None:
@@ -3452,8 +3485,10 @@ def _rebased_on_head(
     then; the earlier turn has since written the head. Lane by lane: a lane still equal to
     the draft the phone last staged was not touched, so it takes the head's value; any other
     lane is a hand edit and keeps the phone's (D2: the hand edit wins a true conflict).
-    Unreadable seen draft (D1): a queued turn builds on the head, any other keeps today's
-    behaviour. None means "no rebase": the caller keeps the phone's state.
+    Unreadable seen draft (D1): a hand edit cannot be told from the head's change. A queued
+    turn whose lanes all match the head builds on it; one whose lanes differ raises
+    ``EditorStateUnsavedEditsError`` (nothing applied, nothing dropped); a turn that did not
+    wait keeps today's behaviour. None means "no rebase": the caller keeps the phone's state.
     """
     if seen_draft is None or not _behind_head(head, client_state):
         return None
@@ -3467,6 +3502,8 @@ def _rebased_on_head(
     if seen is None:
         if not getattr(client_state, "_queued", False):
             return None
+        if _differs_from_head(job, variant, client_state_payload(client_state), fresh):
+            raise EditorStateUnsavedEditsError(EditorStateUnsavedEditsError.reply)
         return EditorBase(
             project_editor_draft(variant, fresh, job),
             fresh,
@@ -3518,7 +3555,8 @@ def resolve_editor_base(
             from ``load_seen_draft``; KRI-1883, typically a message queued behind a turn
             that then wrote the head): rebased onto the head lane by lane, source stays
             ``client_state`` (``_rebased_on_head``). Callers that pass no ``seen_draft``
-            keep the phone's state as is.
+            keep the phone's state as is. A queued turn whose seen draft is gone and whose
+            lanes differ from the head raises ``EditorStateUnsavedEditsError``.
          c. otherwise authoritative over the head.
          Untrusted: a projection failure falls back to 2/3 with ``fallback_reason``.
       2. the head draft when fresh (``fresh_editor_head_payload``).
@@ -3547,6 +3585,8 @@ def resolve_editor_base(
                 return rebased
             prior = client_state_payload(client_state)
             return EditorBase(project_editor_draft(variant, prior, job), prior, "client_state")
+        except EditorStateUnsavedEditsError:
+            raise
         except Exception as exc:  # noqa: BLE001 - client state is untrusted input
             reason = f"client_state_unusable:{type(exc).__name__}"
     fresh = fresh_editor_head_payload(head, variant, job)

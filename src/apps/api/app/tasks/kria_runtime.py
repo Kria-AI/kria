@@ -6737,8 +6737,9 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                         pinned_refusal=_pin_refusal_for_error(planned, exc),
                     )
                 except EditorStateReplyError as exc:
-                    # The creator's unsaved state is stale (video changed) or the op
-                    # cannot honour it (speech cut): an honest reply, nothing changed.
+                    # The creator's unsaved state is stale (video changed), cannot be lined
+                    # up with the head (KRI-1883) or the op cannot honour it (speech cut): an
+                    # honest reply, nothing changed.
                     log.info("kria_editor_state_refused", turn_id=turn_id, reply=exc.reply)
                     planned = replace(
                         planned,
@@ -6746,7 +6747,7 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                             KriaTurnPlan(
                                 mode="respond",
                                 turn_value="recovery",
-                                # KRI-520: the two constants are English; the planner maps them.
+                                # KRI-520: the constants are English; the planner maps them.
                                 response=localized_editor_state_reply(exc.reply),
                             ),
                             "refused",
