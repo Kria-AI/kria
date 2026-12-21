@@ -6363,6 +6363,8 @@ enum EditorOpenIntent { case warm, open }
     }
 
     func finishScrubbing() {
+        // KRI-1895: the timeline's tile decodes resume with the release, whatever the preview does next.
+        KriaSourceFilmstripLoader.shared.dragReleased()
         guard interactiveScrub else { return }
         positionPreview(to: currentTime)
     }
@@ -6425,12 +6427,16 @@ enum EditorOpenIntent { case warm, open }
                 scrubMotion = nil
                 scrubVelocity = 0
             }
+            // KRI-1895: the drag's renders go before timeline tile decodes while the finger moves (one shared tile
+            // decoder; on a device without spare decode capacity it delayed a turn's frames by up to a second).
+            KriaSourceFilmstripLoader.shared.dragMoved()
             followScrub(to: target, item: item, composition: composition)
             return true
         }
         if interactiveScrub {
             // Released: a lane already rendering the finger's frame finishes; the exact still follows it.
             interactiveScrub = false
+            KriaSourceFilmstripLoader.shared.dragReleased()
             pruneScrubLanes(keepingOnly: scrubIndex(target))
         }
         // The exact still has the decoder to itself; reading resumes around it once it lands.
@@ -6968,6 +6974,7 @@ enum EditorOpenIntent { case warm, open }
 
     private func cancelScrubFrames(clearImage: Bool = true) {
         cancelExactScrubFrame()
+        if interactiveScrub { KriaSourceFilmstripLoader.shared.dragReleased() }
         interactiveScrub = false
         scrubFrameGenerator = nil
         scrubFramePlayerItem = nil
