@@ -2747,10 +2747,11 @@ private struct CreationWorkspaceView: View {
         SlidePostRouting.isSlidePost(selectedFormat: selectedFormat, project: currentProject, thread: fullThread)
     }
 
-    /// KRI-1849: `body` is this chat plus the editor cover and the suggestion re-read after it. This chain was right at
-    /// the type checker's limit; one more modifier on it failed the build twice (runs 50793229491, 50797147434), so
-    /// those two modifiers live in `body` and this chain is one modifier shorter than it was.
-    private var chat: some View {
+    /// KRI-1849: the chat's modifier chain, in two halves (`chatBase`, then `chat`) that are type-checked one at a time.
+    /// As one expression it sat right at the type checker's limit: one added modifier failed the build, and so did the
+    /// same chain one modifier shorter outside `body` (runs 50793229491, 50797147434, 50809938286). A pure split: the
+    /// same views and modifiers in the same order. `body` adds the editor cover and the suggestion re-read after it.
+    @ViewBuilder private var chatBase: some View {
         Group {
             switch workspaceScreen {
             case .slideWorkspace:
@@ -2863,6 +2864,11 @@ private struct CreationWorkspaceView: View {
         .onReceive(model.uploads.$inFlight) { uploadInFlight = $0; rememberUploadAnchors() }
         .onReceive(model.uploads.$photoSelections) { photoSelections = $0; rememberUploadAnchors() }
         .onReceive(model.uploads.$failures) { uploadFailures = $0 }
+    }
+
+    /// The second half of the chat's chain (see `chatBase`).
+    @ViewBuilder private var chat: some View {
+        chatBase
         .task(id: capabilities == nil && latestClipQuestionID != nil) {
             // A question is waiting but the capability read failed or was cancelled: read it again (a few
             // times, backing off) instead of leaving this screen without a snapshot until the next send.
