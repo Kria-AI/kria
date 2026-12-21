@@ -2358,6 +2358,8 @@ private struct CreationWorkspaceView: View {
 
     /// Presents the editor with no slide-up animation; `WorkspaceCrossfade` fades it in.
     private func openEditor() {
+        // Counted for UI tests: a tap that reached the button, told apart from one that missed it (KRI-1886).
+        Perf.event("chat.openEditor")
         // Format still unknown (thread not loaded): no editor entry at all.
         guard isFormatKnown else { return }
         // The editor's Kria sheet shows this same chat, so its ready card offers "Open editor" while

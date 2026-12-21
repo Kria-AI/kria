@@ -114,6 +114,16 @@ The same test failed again on one iteration, at jump 2 this time, with byte-iden
 - **Change:** the correction now acts whenever the chat follows the end (`followsLatest`) and the reader is not scrolling, as well as while the position is the edge. A rest past the end or sideways is never right while following. Reading history (`followsLatest == false`) and question jumps are unchanged.
 - **Evidence for next time:** Debug perf counters name every scroll-to-end call (`chat.end.load|follow|resize|request|update|pill`, `chat.end.edge|point`) and every correction (`chat.overshoot.fix.edge|point|view|other|byUser`, `chat.overshoot.skip.scrolling|reading`). The jump test prints them per jump as an activity, and in its failure messages.
 
+## What the counters showed (probe 50692169542, `6f3fae598`)
+
+- **Overshoot source:** no app scroll call happened in any jump window (no `chat.end.edge`), and the position was a point whenever the correction acted (`chat.overshoot.fix.point`). So iOS itself moves the chat into the exact edge-overshoot spot (+16 x, +70 y) while lazy rows get measured, as XCUITest's snapshots do. The `followsLatest` correction brought it back every time, and every jump rested at the hand-scrolled end. At large text it never overshot.
+- **Draft test:** `testEditorChatDraftPersistsWhenReturningToTheMainChat` failed 1 of 3 iterations. Its tap, aimed 1.3 s after "Open editor" appeared, missed: the editor never opened, and the button's action is synchronous. Likely the snapshot that found the button read its frame mid-overshoot.
+- **Agreed with review (Tadic, option A):**
+  - The draft test waits for a stable frame (three equal reads, no fixed sleep, no retry) before its first tap.
+  - The immediate tap keeps its own test, `testOpenEditorTappedAsSoonAsItShowsOpensTheEditor`. It logs whether the button action ran (Debug counter `chat.openEditor`) and the overshoot corrections so far.
+  - That test is compared on main and on this head.
+- **"Passed on retry" label:** in the probe summary it comes from `scripts/ios/ui_tests.py`, which counts every test with more than one Repetition as flaky. Under the probe's `-run-tests-until-failure -test-iterations 3`, three passing iterations are three Repetitions, so all-green tests are labelled "passed after 3 attempts". The raw log shows each iteration passing.
+
 ## Tests (KRI-1886, after review)
 
 In `CreationUITests`:
