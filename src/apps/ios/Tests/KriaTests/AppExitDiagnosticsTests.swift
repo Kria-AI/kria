@@ -14,6 +14,9 @@ import XCTest
 /// - an iOS report whose shape is unexpected crashes the parser;
 /// - the frames come from a thread other than the one iOS blamed;
 /// - the record carries more than codes, iOS's reason and binary names with offsets (never anything a creator made);
+/// - iOS's free-text reason (its description can name files, URLs or other apps) reaches the diagnostics file or the
+///   public Console log, cut short but not cleaned, instead of only its namespace and code (review on #2857);
+/// - a reason in another shape, or a "namespace" or "code" that is really words, is kept as if it were a code;
 /// - normal exits alone write a row that pushes a failure out of the diagnostics ring.
 final class AppExitDiagnosticsTests: XCTestCase {
     private var directory: URL!
@@ -137,18 +140,37 @@ final class AppExitDiagnosticsTests: XCTestCase {
         XCTAssertEqual(AppExitReport.topFrames(callStackJSON: Data("[1,2]".utf8)), "")
     }
 
-    func testACrashReportKeepsCodesIOSReasonAndFramesOnly() {
-        let reason = "Namespace FRONTBOARD, Code 0x8badf00d, Description: scene-update watchdog transgression: "
-            + String(repeating: "x", count: 200)
+    func testACrashReportKeepsIOSReasonCodesAndFramesNeverTheReasonText() {
+        let reason = "Namespace FRONTBOARD, Code 0x8BADF00D, Description: scene-update watchdog transgression: "
+            + "/private/var/mobile/Containers/Data/Application/Documents/Holiday in Lisbon.mov"
         let fields = AppExitReport.crashFields(signal: 9, exceptionType: 10, exceptionCode: 0, reason: reason,
                                                build: "2240", frames: "SwiftUI+0x3abc10")
-        XCTAssertEqual(Set(fields.keys), ["signal", "exceptionType", "exceptionCode", "reason", "build", "frames"])
-        XCTAssertEqual(fields["signal"], "9")
-        XCTAssertEqual(fields["reason"]?.count, 160, "iOS's reason is cut short")
-        XCTAssertTrue(fields["reason"]?.hasPrefix("Namespace FRONTBOARD, Code 0x8badf00d") == true)
+        XCTAssertEqual(fields, ["signal": "9", "exceptionType": "10", "exceptionCode": "0", "reasonNamespace": "FRONTBOARD",
+                                "reasonCode": "0x8badf00d", "build": "2240", "frames": "SwiftUI+0x3abc10"],
+                       "a watchdog kill is still named by its namespace and code")
+        XCTAssertFalse(fields.values.contains { $0.contains("Holiday") || $0.contains("Description") || $0.contains("/") },
+                       "none of the reason's text is kept")
+
+        let signal = AppExitReport.crashFields(signal: 11, exceptionType: nil, exceptionCode: nil,
+                                               reason: "Namespace SIGNAL, Code 11 Segmentation fault: 11", build: "2240",
+                                               frames: "")
+        XCTAssertEqual(signal["reasonNamespace"], "SIGNAL")
+        XCTAssertEqual(signal["reasonCode"], "11", "a decimal code ends at the space before its text")
+
+        let unknown = ["build": "unknown", "frames": "none"]
+        for text in [
+            "Holiday in Lisbon.mov could not be opened",          // another shape
+            "Namespace holiday video, Code 12",                   // a namespace that is words
+            "Namespace FRONTBOARD, Code watchdog",                // a code that is a word
+            "Namespace FRONTBOARD, Code 0x8badf00dcafe12345678",  // a hex code longer than 64 bits
+            "Namespace FRONTBOARD, Code 0x",                      // a hex code with no digits
+            "Namespace FRONTBÖARD, Code 1",                       // a namespace outside A-Z
+        ] {
+            XCTAssertEqual(AppExitReport.crashFields(signal: nil, exceptionType: nil, exceptionCode: nil, reason: text,
+                                                     build: nil, frames: ""), unknown, "nothing kept from \(text)")
+        }
         XCTAssertEqual(AppExitReport.crashFields(signal: nil, exceptionType: nil, exceptionCode: nil, reason: nil,
-                                                 build: nil, frames: ""),
-                       ["build": "unknown", "frames": "none"])
+                                                 build: nil, frames: ""), unknown)
     }
 
     func testAHangReportKeepsItsLengthAndFrames() {
