@@ -157,6 +157,17 @@ def test_a_size_says_bigger_or_smaller_without_pixels() -> None:
     assert "küçülttüm" in smaller and "px" not in smaller and "→" not in smaller
 
 
+def test_a_resize_that_grows_one_text_and_shrinks_another_claims_neither() -> None:
+    targets = (
+        DiffTarget("a", "text", None, "Lisbon", 64.0, 80.0),
+        DiffTarget("b", "text", None, "Porto", 64.0, 48.0),
+    )
+    with reply_language_for("tr"):
+        phrase = describe_entry(DiffEntry("text", "size", targets), live_text_count=3)
+    assert "yeniden boyutlandı" in phrase
+    assert "büyüttüm" not in phrase and "küçülttüm" not in phrase and "px" not in phrase
+
+
 # ---------------------------------------------- item 4: transitions and caption styles
 
 
