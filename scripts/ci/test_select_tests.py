@@ -103,13 +103,11 @@ class ClassificationTests(unittest.TestCase):
         ]
         self.assertEqual([j["id"] for j in matches], ["kri-215-learning-loop"])
         workflow = (SCRIPT.parents[2] / ".github/workflows/ci.yml").read_text()
-        self.assertIn(
-            "contains(needs.changes.outputs.journey_ids, 'kri-215-learning-loop')",
-            workflow,
-        )
-        self.assertIn("journey_registry.py step kri-215-learning-loop", workflow)
+        self.assertIn("journey_registry.py offline-batch", workflow)
         files = journey_registry.step_files("kri-215-learning-loop")
         self.assertTrue(files)
+        batched = journey_registry.offline_batch_files(["kri-215-learning-loop"])
+        self.assertEqual(sorted(batched), files)
         for file in files:
             self.assertTrue(
                 (journey_registry.ROOT / journey_registry.API / file).is_file(), file

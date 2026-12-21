@@ -197,6 +197,40 @@ class IOSWorkflowPolicyTests(unittest.TestCase):
         # The cap must still let the unsharded main lane run both of its legs at once.
         self.assertGreaterEqual(int(caps[0]), len(self.matrices()[1]))
 
+    def test_a_repeat_dispatch_measures_only_the_named_tests(self):
+        """KRI-1861: a pass rate for named unit tests on hosted runners. Ways it could fail: the dispatch also starts
+        the five-shard regression; the regression's gate turns the run red because it was skipped; the input reaches
+        the shell as code; the copies take the Macs PR checks need; a red copy hides the other copies' results."""
+        import re
+
+        dispatch = self.workflow.split("  workflow_dispatch:\n", 1)[1].split("\n  push:", 1)[0]
+        for name in ("repeat_tests", "repeat_count", "repeat_runners"):
+            self.assertIn(f"      {name}:\n", dispatch)
+        jobs = {}
+        for block in re.split(r"\n(?=  [a-z-]+:\n)", self.workflow.split("\njobs:\n", 1)[1]):
+            jobs[block.split(":", 1)[0].strip()] = block
+        repeat = jobs["repeat-tests"]
+        self.assertIn(
+            "    if: github.event_name == 'workflow_dispatch' && inputs.repeat_tests != ''\n", repeat
+        )
+        self.assertIn("&& !inputs.repeat_tests", jobs["ios-tests"].split("\n    if: ", 1)[1].split("\n", 1)[0])
+        self.assertEqual(
+            jobs["build-and-test"].split("\n    if: ", 1)[1].split("\n", 1)[0], "always() && !inputs.repeat_tests"
+        )
+        self.assertIn("      fail-fast: false\n", repeat)
+        caps = re.findall(r"^      max-parallel: (\d+)$", repeat, re.M)
+        self.assertEqual(len(caps), 1)
+        self.assertLessEqual(int(caps[0]), 2, "PR checks keep three of the five hosted Macs")
+        step = repeat.split("      - name: Repeat the named unit tests\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("KRIA_IOS_TEST_MODE: repeat\n", step)
+        self.assertIn("KRIA_IOS_REPEAT_TESTS: ${{ inputs.repeat_tests }}\n", step)
+        self.assertIn("KRIA_IOS_REPEAT_COUNT: ${{ inputs.repeat_count }}\n", step)
+        self.assertIn("        run: bash scripts/ios/verify.sh\n", step)
+        for line in repeat.splitlines():
+            if "inputs." in line and "run:" in line:
+                self.fail(f"an input reaches the shell as code: {line.strip()}")
+        self.assertNotIn("actions/cache/save", repeat)
+
     def test_contract_checks_are_portable_and_native_work_stays_on_macos(self):
         contracts = self.workflow.split(
             "- name: Install contract generator dependencies", 1

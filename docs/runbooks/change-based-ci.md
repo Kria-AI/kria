@@ -335,8 +335,11 @@ files as `api_tests` at load time (`journey_registry.journeys()`), so a new or
 renamed test needs no registry edit. CI self-tests assert properties of a step
 (non-empty, files exist), never a fixed path. Trigger `paths`, evidence tests
 without a marker and `xctests` stay in the manifest. A journey that `ci.yml`
-runs through `journey_registry.py tests <id>` (clip speed, camera-roll
-recommendations, the plaza title, recovery) takes a marker the same way. A
+runs through `journey_registry.py tests <id>` (camera-roll recommendations,
+recovery) takes a marker the same way. `journey-offline` keeps dedicated steps
+for Postgres/alembic, junit-gated recovery, KRI-492 and camera-roll (`-n 4`);
+the remaining portable pytest files for the selected `journey_ids` run once
+through `journey_registry.py offline-batch` with `pytest -n 4`. A
 trigger path is one file or a directory ending in `/`, the rule
 `select-tests.py` applies (`journey_registry.matches_journey_path`); `check`
 fails a path that selects nothing, so a new test file is added to `paths` by

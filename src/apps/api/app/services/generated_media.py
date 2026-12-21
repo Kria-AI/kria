@@ -14,14 +14,14 @@ from typing import Literal
 import structlog
 from google.api_core.exceptions import GoogleAPIError
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import storage
 from app.agents._runtime import RunContext
 from app.config import settings
-from app.db_locks import acquire_locked_rows_sync
+from app.db_locks import acquire_locked_rows_sync, lock_creator_sync
 from app.models import (
     ContentPlan,
     CreationThread,
@@ -51,9 +51,10 @@ from app.services.generated_asset_contracts import (
 )
 from app.services.generated_image_grounding import prompt_metadata
 from app.services.generated_media_admission import (
-    admit_generated_asset,
     cleanup_expired_generated_media,
     persist_generated_asset,
+    record_generated_asset,
+    store_generated_bytes,
     sweep_operations,
 )
 from app.services.generated_media_transport import (
@@ -63,6 +64,7 @@ from app.services.generated_media_transport import (
     generated_usage_cost,
     validate_reference,
 )
+from app.services.job_storage_paths import project_media_reference_lock_key
 from app.services.visual_pool_capacity import VISUALS_FULL, VisualsFull, has_room_sync
 
 
@@ -309,10 +311,36 @@ def get_generated_operation(db, operation_id, *, owner_id, item_id, lock=False):
     return operation
 
 
+def _lock_for_admission(db, operation_id, *, owner_id, item_id):
+    """`app.db_locks` (KRI-1865): her row, her media lock, the post, then the operation. The
+    Visual it adds takes the media lock anyway (the migration-0103 trigger), and account
+    deletion takes her row, the media lock, then the post."""
+    lock_creator_sync(db, owner_id)
+    db.execute(select(func.pg_advisory_xact_lock(project_media_reference_lock_key(owner_id))))
+    db.execute(select(PlanItem.id).where(PlanItem.id == item_id).with_for_update())
+    return get_generated_operation(db, operation_id, owner_id=owner_id, item_id=item_id, lock=True)
+
+
+def _storage_failed(db, operation_id, exc, *, owner_id, item_id):
+    db.rollback()
+    operation = _lock_for_admission(db, operation_id, owner_id=owner_id, item_id=item_id)
+    # A late failure never undoes what happened while it ran: another retry stored the bytes,
+    # or the sweep expired them. Only bytes still waiting get a failure code.
+    if operation.state == "provider_complete":
+        # Her Visuals filled while the picture was made: its bytes wait, unpaid for again,
+        # until a Visual is removed and storage is retried (KRI-1727).
+        operation.failure_code = VISUALS_FULL if isinstance(exc, VisualsFull) else "storage_failed"
+    db.commit()
+    return operation
+
+
 def retry_generated_storage(db, operation_id, *, owner_id, item_id):
-    operation = get_generated_operation(
-        db, operation_id, owner_id=owner_id, item_id=item_id, lock=True
-    )
+    operation = get_generated_operation(db, operation_id, owner_id=owner_id, item_id=item_id)
+    db.refresh(operation)  # the row as it is now, not as this session last saw it
+    if operation.capability in {"scene", "video", "music"}:
+        operation = get_generated_operation(
+            db, operation_id, owner_id=owner_id, item_id=item_id, lock=True
+        )
     if operation.capability == "scene":
         # A scene keeps no bytes to store again; its document makes it again (KRI-1706).
         db.commit()
@@ -327,16 +355,37 @@ def retry_generated_storage(db, operation_id, *, owner_id, item_id):
 
         retry_music_admission(db, operation)
         return operation
+    # The upload holds no lock (KRI-1865): a row lock held across a bucket upload made every
+    # other request of hers wait, and closed a cycle with her account deletion.
     try:
-        admit_generated_asset(db, operation, owner_id=owner_id, plan_item_id=item_id)
+        stored = store_generated_bytes(db, operation, owner_id=owner_id, plan_item_id=item_id)
     except (OSError, ValueError, SQLAlchemyError, GoogleAPIError) as exc:
+        return _storage_failed(db, operation_id, exc, owner_id=owner_id, item_id=item_id)
+    db.commit()
+    try:
+        operation = _lock_for_admission(db, operation_id, owner_id=owner_id, item_id=item_id)
+    except ValueError:
+        # The post (or her account) went while the bytes uploaded: nothing will name them.
         db.rollback()
-        operation = get_generated_operation(
-            db, operation_id, owner_id=owner_id, item_id=item_id, lock=True
+        if stored is not None:
+            storage.delete_object_generation_best_effort(stored.path, generation=stored.generation)
+        raise
+    if stored is not None and operation.state != "provider_complete":
+        # It expired, or another store made it ready, while the bytes uploaded: keep that
+        # outcome, and drop the bytes unless they are the generation it now names. The bucket
+        # call runs after the commit, so it holds no lock.
+        unused = (operation.output_path, operation.output_generation) != (
+            stored.path,
+            stored.generation,
         )
-        # Her Visuals filled while the picture was made: its bytes wait, unpaid for again,
-        # until a Visual is removed and storage is retried (KRI-1727).
-        operation.failure_code = VISUALS_FULL if isinstance(exc, VisualsFull) else "storage_failed"
+        db.commit()
+        if unused:
+            storage.delete_object_generation_best_effort(stored.path, generation=stored.generation)
+        return operation
+    try:
+        record_generated_asset(db, operation, stored, owner_id=owner_id, plan_item_id=item_id)
+    except (OSError, ValueError, SQLAlchemyError, GoogleAPIError) as exc:
+        return _storage_failed(db, operation_id, exc, owner_id=owner_id, item_id=item_id)
     db.commit()
     return operation
 

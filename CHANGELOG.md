@@ -2,6 +2,91 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.57.0] - 2026-12-21
+
+### Fixed
+- fix(kria): Turkish chat says its steps, colours, sizes and names in Turkish (KRI-1845) (#2856) <!-- release-pr: 2856 -->
+
+## [0.92.56.0] - 2026-12-21
+
+### Changed
+- fix(kria): the review tells a dropped change from a missing text; a place label stays on its clips (KRI-1847) (#2850) <!-- release-pr: 2850 -->
+
+## [0.92.55.0] - 2026-12-21
+
+### Changed
+- fix(ios): keep the chat at its end after scrolling to the newest message (KRI-1886) (#2844) <!-- release-pr: 2844 -->
+
+## [0.92.54.0] - 2026-12-21
+
+### Changed
+- test(locks): guards that keep the creator locked first, plus creator craft's lock (KRI-1865 T5) (#2855) <!-- release-pr: 2855 -->
+
+## [0.92.53.0] - 2026-12-21
+
+### Changed
+- fix(locks): store a generated picture with no lock held (KRI-1865 PR C) (#2854) <!-- release-pr: 2854 -->
+
+## [0.92.52.0] - 2026-12-21
+
+### Changed
+- fix(kria): research refusals in the chat's language, with the real reason (KRI-1847) (#2836) <!-- release-pr: 2836 -->
+
+## [0.92.51.0] - 2026-12-21
+
+### Changed
+- Beat hardening: time limits on untimed Beat tasks, light-sized memory recycle, broker socket timeouts (KRI-1650) (#2812) <!-- release-pr: 2812 -->
+
+## [0.92.50.0] - 2026-12-21
+
+### Changed
+- fix(ios): one tap on the composer after the editor; waiting bar shows busy and spaces its controls (KRI-1849) (#2832) <!-- release-pr: 2832 -->
+
+## [0.92.49.0] - 2026-12-21
+
+### Changed
+- test(ios): fix the flaky changed-scene test, explain the scrub-follow flake, CI repeat job (KRI-1861) (#2851) <!-- release-pr: 2851 -->
+
+## [0.92.48.0] - 2026-12-21
+
+### Changed
+- feat(api): record what the iPhone saw when a send or save failed (KRI-1810, server) (#2824) <!-- release-pr: 2824 -->
+
+## [0.92.47.0] - 2026-12-21
+
+### Changed
+- fix(locks): plan tasks lock the creator and her media lock first (KRI-1865 PR B) (#2853) <!-- release-pr: 2853 -->
+
+## [0.92.46.0] - 2026-12-21
+
+### Fixed
+- fix(kria): name, offer and group Turkish chat replies truthfully (KRI-1845) (#2852) <!-- release-pr: 2852 -->
+
+## [0.92.45.0] - 2026-12-21
+
+### Fixed
+- fix(kria): a title look she picked keeps going when she asks for a title colour, in her colour (KRI-1864) (#2848) <!-- release-pr: 2848 -->
+
+## [0.92.44.0] - 2026-12-21
+
+### Changed
+- fix(api): delete a kept take file once the last edit lets go of it (KRI-1866) (#2833) <!-- release-pr: 2833 -->
+
+## [0.92.43.0] - 2026-12-21
+
+### Changed
+- fix(captions): stop a chat caption move before the face (KRI-1844 PR C) (#2829) <!-- release-pr: 2829 -->
+
+## [0.92.42.0] - 2026-12-21
+
+### Changed
+- Batch portable journey-offline pytest steps onto four workers (#2849) <!-- release-pr: 2849 -->
+
+## [0.92.41.0] - 2026-12-20
+
+### Changed
+- Light worker restarts itself when its embedded Beat dies or goes silent (KRI-1650) (#2810) <!-- release-pr: 2810 -->
+
 ## [0.92.40.0] - 2026-12-20
 
 ### Changed
