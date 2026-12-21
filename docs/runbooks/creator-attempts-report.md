@@ -234,12 +234,14 @@ python scripts/admin.py --prod GET "creators/incidents?days=30"
 python scripts/admin.py --prod GET "creators/incidents/render/render_oom?kind=terminal_failure"
 ```
 
-The list gives `freshness` first. `enabled: false`, a `last_run_at` older than 30 minutes or
+Read `freshness` first, before any number: a refresh that keeps failing pages no one and leaves
+an old list that looks current. `enabled: false`, a `last_run_at` older than 30 minutes or
 `caught_up: false` means the table is behind: say so before quoting any number. `truncated`
 means the window had more than 50,000 incidents; narrow `days` or `kind`. `related_ticket` comes
-from `app/services/creator_incident_tickets.py`; `unmapped_groups` counts groups with no ticket
-yet. The detail route lists creators by support code (the same `Kria support` code the app
-shows), never name or email; to reach a person, go through the support code in the app.
+from `app/services/creator_incident_tickets.py`: whoever fixes a blocker adds its code there in
+the same PR. `unmapped_groups` counts groups with no ticket yet. The detail route lists creators
+by support code (the same `Kria support` code the app shows), never name or email; to reach a
+person, go through the support code in the app.
 
 ### First run
 
@@ -253,4 +255,5 @@ codes (owed, needs Yasin's go-ahead).
 
 The same gaps as the report: errors shown only on the phone, failed uploads and anything a
 creator never sent. A Job keeps its last 20 retried failures; past that, later failures of that
-one Job are undercounted, never double counted.
+one Job are undercounted, never double counted. So a low count on a very noisy Job does not mean
+it was fixed: open the Job's retry log before closing anything.
