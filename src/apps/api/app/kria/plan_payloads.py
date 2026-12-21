@@ -27,6 +27,7 @@ from app.kria.plan_contract import (
     PAYLOAD_MODELS,
     TRANSITION_DISPLAY,
 )
+from app.kria.reply_language import say
 from app.services.editor_limits import MOTION_FPS
 
 log = structlog.get_logger()
@@ -73,6 +74,19 @@ def _rows(value: Any) -> list[dict[str, Any]]:
 
 def humanize(value: Any) -> str:
     return str(value or "").replace("_", " ").strip().capitalize()
+
+
+def look_name(style_id: object) -> str:
+    """KRI-1845: a look as the creator reads it, never its style id ("Guided story v2")."""
+    known = {
+        "guided_story_v1": lambda: say(en="Story style", tr="Hikâye stili"),
+        "guided_story_v2": lambda: say(en="Story style", tr="Hikâye stili"),
+    }
+    name = known.get(str(style_id))
+    if name is not None:
+        return name()
+    head, mark, version = str(style_id).rpartition("_v")
+    return humanize(head if mark and version.isdigit() else str(style_id))
 
 
 def bpm_from_beats(beats: Any) -> float | None:
@@ -241,7 +255,7 @@ def look_raw(
             chips.append(chip[:24])
 
     if style_id:
-        add(humanize(style_id))
+        add(look_name(style_id))
     if font:
         family = str(font).split("-")[0].strip()
         add(f"{humanize(family)} titles" if family else None)

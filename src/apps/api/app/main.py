@@ -40,6 +40,7 @@ from app.routes import (
     admin_reviewer,
     admin_sound_effects,
     auth,
+    client_stage_events,
     clips,
     content_plans,
     creation_threads,
@@ -476,6 +477,7 @@ app.include_router(native_activity.router, prefix="/me", tags=["native-activity"
 app.include_router(notification_installations.router, prefix="/me", tags=["native-notifications"])
 app.include_router(memory.router, prefix="/me", tags=["memory"])
 app.include_router(generated_media_consent.router, prefix="/me", tags=["generated-media"])
+app.include_router(client_stage_events.router, prefix="/me", tags=["native-diagnostics"])
 app.include_router(memory.direction_router, tags=["direction-overrides"])
 app.include_router(presigned.router, prefix="/presigned-urls", tags=["presigned"])
 app.include_router(clips.router, prefix="/clips", tags=["clips"])
@@ -507,13 +509,22 @@ async def health_beat(response: Response) -> dict:
     Returns 503 (not 200) when unhealthy — most external uptime monitors
     alert on a non-2xx status alone without needing to parse the body, so
     the status code IS the actionable signal, not just the JSON payload.
-    """
-    from app.services.beat_heartbeat import beat_heartbeat_status  # noqa: PLC0415
 
-    healthy, age_seconds = beat_heartbeat_status()
+    The status code and `age_seconds` (= `success_age_seconds`) are the
+    contract both external watches parse; they are unchanged by KRI-1650,
+    which only adds `publish_age_seconds` (time since Beat itself last sent a
+    Beat task) and `stalled_side` ("beat", "workers", "unknown" or null).
+    """
+    from app.services import beat_heartbeat  # noqa: PLC0415
+
+    healthy, age_seconds = beat_heartbeat.beat_heartbeat_status()
+    publish_age_seconds = beat_heartbeat.beat_publish_age_seconds()
     if not healthy:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return {
         "status": "ok" if healthy else "stale",
         "age_seconds": age_seconds,
+        "success_age_seconds": age_seconds,
+        "publish_age_seconds": publish_age_seconds,
+        "stalled_side": beat_heartbeat.stalled_side(healthy, publish_age_seconds),
     }

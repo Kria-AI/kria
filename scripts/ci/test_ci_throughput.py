@@ -98,9 +98,9 @@ class ThroughputTests(unittest.TestCase):
             Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
         ).read_text()
         portable, native = workflow.split("  journey-native:", 1)
-        step = "journey_registry.py step kri-623-ruled-out-clips"
-        self.assertIn(step, portable)
-        self.assertNotIn(step, native)
+        self.assertIn("journey_registry.py offline-batch", portable)
+        self.assertNotIn("journey_registry.py offline-batch", native)
+        self.assertNotIn("journey_registry.py step kri-623-ruled-out-clips", native)
         registry = importlib.util.spec_from_file_location(
             "journey_registry", Path(__file__).with_name("journey_registry.py")
         )

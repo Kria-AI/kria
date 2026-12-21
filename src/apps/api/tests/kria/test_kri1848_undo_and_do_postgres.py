@@ -96,7 +96,9 @@ async def test_undo_and_a_new_change_compile_as_one_draft(copilot: Copilot) -> N
         receipt = _reply(thread_id)
         assert receipt.event_type == "draft_applied"
         assert receipt.content.startswith("I undid my last change"), receipt.content
-        assert "Then:" in receipt.content and "#FFD600" in receipt.content, "C6"
+        # KRI-1845 PR A: a colour is said as a word, never its code.
+        assert "Then: Colour → yellow on the title" in receipt.content, "C6"
+        assert "#FFD600" not in receipt.content
         assert _record(done["id"]) is None, "C7: never chains"
     finally:
         await async_engine.dispose()

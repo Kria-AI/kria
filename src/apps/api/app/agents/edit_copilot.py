@@ -5037,7 +5037,13 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
             from app.services.thought_summaries import publish_step  # noqa: PLC0415
 
             publish_step(
-                f"Checking {len(ops)} {'edit' if len(ops) == 1 else 'edits'} in your editor"
+                say(
+                    en="Checking 1 edit in your editor"
+                    if len(ops) == 1
+                    else "Checking {count} edits in your editor",
+                    tr="Editörde {count} değişikliği kontrol ediyorum",
+                    count=len(ops),
+                )
             )
             ops = self._compiled_ops(ops, state)
         if repair is not None:
@@ -5632,6 +5638,21 @@ def _focus_text(focus: object) -> str:
         return ""
     named = {0.0: "left", 0.5: "center", 1.0: "right"}.get(float(x))
     return f" aim={named or f'x{float(x):g}'} zoom={float(zoom):g}x"
+
+
+def remake_could_open(name: str, snapshot: dict) -> bool:
+    """KRI-1845: the op is closed only by this draft's own ``allowed_op_families``.
+
+    A draft lists the lanes its format has (a spoken-excerpt montage opens text and title); a
+    version planned again from the whole request can open another. A switch, a surface or a
+    capability gate closes the op on every version, so a remake would refuse it too.
+    """
+    if not isinstance(snapshot, dict):
+        return False
+    raw_allowed = snapshot.get("allowed_op_families")
+    if not isinstance(raw_allowed, list) or not raw_allowed or _family_allowed(name, snapshot):
+        return False
+    return _family_allowed(name, {**snapshot, "allowed_op_families": ["all"]})
 
 
 def _family_allowed(name: str, snapshot: dict) -> bool:

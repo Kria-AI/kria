@@ -3356,6 +3356,30 @@ def _redo_offer() -> str:
     return say(en=_REDO_OFFER, tr=_REDO_OFFER_TR)
 
 
+def _remake_can_help(
+    requirements: Sequence[BriefRequirement],
+    rejections: Sequence[Mapping[str, str]],
+    snapshot: dict,
+) -> bool:
+    """KRI-1845: whether a refused in-place edit is worth a fresh version.
+
+    With no brief for the turn the copilot alone read the message, which may ask for a new
+    version it cannot make (KRI-1392), so its refusal keeps the way to one. With a brief, the
+    extractor already read it as an edit of this video: a remake plans that same edit, and helps
+    only where this draft lacks the lane for it (`remake_could_open`). A 3D logo or a song
+    suggestion is refused on every version, and offering "redo" for it sent her nowhere.
+    """
+    from app.agents.edit_copilot import remake_could_open  # noqa: PLC0415
+
+    if not requirements:
+        return True
+    return any(
+        item.get("reason") == "capability_unavailable"
+        and remake_could_open(str(item.get("op") or ""), snapshot)
+        for item in rejections
+    )
+
+
 def _redo_offer_words() -> dict[str, str]:
     """Each language's offer sentence -> the word it asks the creator to reply with."""
     from app.kria.copy_catalog import translate  # noqa: PLC0415
@@ -3809,6 +3833,9 @@ async def _plan_editor_revision(
             and not placement_asks
             and _REDO_OFFER not in reply
             and _REDO_OFFER_TR not in reply
+            and _remake_can_help(
+                requirements, getattr(response, "rejection_reasons", None) or (), target.snapshot
+            )
         ):
             offer = _redo_offer()
             reply = f"{trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS - len(offer))}{offer}"
@@ -4227,10 +4254,17 @@ async def _call_main_creator(
         )
 
     async def _call() -> MainCreatorOutput:
-        publish_step("Planning your edit from your clips")
+        publish_step(
+            say(en="Planning your edit from your clips", tr="Kliplerinden düzenlemeni planlıyorum")
+        )
         try:
             plan = await asyncio.to_thread(_run_agent)
-            publish_step("Checking the plan against your request")
+            publish_step(
+                say(
+                    en="Checking the plan against your request",
+                    tr="Planı isteğinle karşılaştırıyorum",
+                )
+            )
             return plan
         except (ProviderOutcomeUnknownError, ProviderQuotaExceededError, AiBudgetExceededError):
             # Provider work may still be billable, or a spend cap answers the same on every

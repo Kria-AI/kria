@@ -3,7 +3,9 @@ import SwiftUI
 /// Steer now: the bar attached to the top of the chat input box that holds the message the creator sent while Kria was
 /// still working (Codex's waiting-message bar, adapted to the phone and to Kria's light look). The message on one line,
 /// then "↳ Steer" (only while the earlier turn can still be stopped), the trash and "⋯". Holding the bar opens the same
-/// menu as "⋯": Edit message / Steer instead / Cancel message. Every control is a 44 pt target. Mockups and decisions:
+/// menu as "⋯": Edit message / Steer instead / Cancel message. Every control is a 44 pt target, 8 pt from the next one
+/// (KRI-1849: edge to edge, a thumb aimed at Steer or "⋯" could land on the destructive trash). While a request for the
+/// bar is on its way the trash shows a busy mark instead, so a disabled bar never looks frozen. Mockups and decisions:
 /// docs/pipelines/steer-now.md.
 struct WaitingMessageBar: View {
     let text: String
@@ -15,6 +17,9 @@ struct WaitingMessageBar: View {
     let steer: () -> Void
     let remove: () -> Void
     let edit: () -> Void
+
+    /// Room between the bar's parts, so the 44 pt targets never touch.
+    private static let controlGap: CGFloat = 8
 
     private static let shape = UnevenRoundedRectangle(
         topLeadingRadius: 12, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 12, style: .continuous
@@ -38,11 +43,11 @@ struct WaitingMessageBar: View {
     }
 
     private var bar: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: Self.controlGap) {
             Image(systemName: "text.line.first.and.arrowtriangle.forward")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(KriaColor.mutedInk)
-                .padding(.leading, 14).padding(.trailing, 10)
+                .padding(.leading, 14).padding(.trailing, 10 - Self.controlGap)
                 .accessibilityHidden(true)
             Text(text)
                 .font(KriaFont.body(14))
@@ -69,16 +74,26 @@ struct WaitingMessageBar: View {
                 .accessibilityHint(strings.steerHint)
                 .accessibilityIdentifier("chat-steer-now")
             }
-            Button(action: remove) {
-                Image(systemName: "trash")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(KriaColor.mutedInk)
+            if isBusy {
+                // The mark's own "Loading…" stays hidden: VoiceOver reads what the bar is waiting for.
+                Color.clear
                     .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                    .overlay { KriaActivity().accessibilityHidden(true) }
+                    .accessibilityElement()
+                    .accessibilityLabel(strings.busy)
+                    .accessibilityIdentifier("chat-waiting-busy")
+            } else {
+                Button(action: remove) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(KriaColor.mutedInk)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(strings.delete)
+                .accessibilityIdentifier("chat-waiting-delete")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(strings.delete)
-            .accessibilityIdentifier("chat-waiting-delete")
             Menu {
                 menuItems
             } label: {

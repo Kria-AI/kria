@@ -91,6 +91,8 @@
     "CreationUITests/testEditorAIActivityUsesTheLiveRequestAcrossRepeatedPromptsAndBackgrounding": "editor",
     "CreationUITests/testEditorAIHaloWorkingAndOpaqueAccessibilitySurfaces": "editor",
     "CreationUITests/testEditorChatDraftPersistsWhenReturningToTheMainChat": "editor",
+    "CreationUITests/testJumpingToLatestAtALargeTextSizeRestsAtTheEnd": "editor",
+    "CreationUITests/testJumpingToLatestTwiceAtTheSameHeightRestsAtTheEnd": "editor",
     "CreationUITests/testFinishedPhoneVideoKeepsPlaybackAndEditorWhileSyncRetries": "editor",
     "CreationUITests/testGeneratedImageReviewOpensFromTheEditorsChatSheet": "editor",
     "CreationUITests/testOpenEditorInsideTheEditorsKriaSheetReturnsToTheEditor": "editor",

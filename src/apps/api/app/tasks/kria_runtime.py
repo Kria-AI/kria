@@ -395,6 +395,27 @@ def _full_creator_request_sync(db, *, thread_id: uuid.UUID, through_sequence: in
     return None if request_over_budget(request, tap_message="", brief=None) else request
 
 
+def _ask_messages_sync(db, requirements: Iterable[Any]) -> dict[str, str]:  # noqa: ANN001
+    """KRI-1845: the creator's message behind each ask, by its turn id, so the reply can say the
+    done asks of one message as one row in her own words (`brief_checks._one_row_per_message`).
+    Reads only those turns' source messages."""
+    turn_ids: set[uuid.UUID] = set()
+    for req in requirements:
+        try:
+            turn_ids.add(uuid.UUID(str(req.source_turn_id)))
+        except (TypeError, ValueError):
+            continue
+    if db is None or not turn_ids:
+        # A review built with no session (a unit caller) has no messages to read.
+        return {}
+    rows = db.execute(
+        select(CreatorAgentTurn.id, CreationThreadEvent.content)
+        .join(CreationThreadEvent, CreationThreadEvent.id == CreatorAgentTurn.source_event_id)
+        .where(CreatorAgentTurn.id.in_(turn_ids))
+    ).all()
+    return {str(turn_id): content for turn_id, content in rows if isinstance(content, str)}
+
+
 def _with_recorded_refusals_sync(  # noqa: ANN001
     db, *, thread_id: uuid.UUID, receipts: list, requirements: list
 ) -> list:
@@ -3019,6 +3040,7 @@ def _complete_draft_turn(
                 arguments.operations,
                 preserve_text=preserve_text,
                 pool_assets=pool_assets,
+                caption_spot_named=_names_caption_spot(planned.brief_updates),
             )
             verify_intent_repair(
                 planned.intent_repair, before=compiled.before, payload=compiled.payload
@@ -3686,12 +3708,12 @@ def _complete_draft_turn(
                                 checked,
                                 bound_receipts,
                                 unbound=also_changed,
-                                notices=planned.policy_notices,
+                                notices=_editor_reply_notices(planned, compiled),
                                 notes=arguments.notes,
                             )
                             reply_lead = receipt_lead(
                                 bound_receipts,
-                                notices=planned.policy_notices,
+                                notices=_editor_reply_notices(planned, compiled),
                                 notes=arguments.notes,
                                 also_changed=also_changed,
                             )
@@ -3717,7 +3739,11 @@ def _complete_draft_turn(
                         # KRI-1346: an ask the plan changed is one Partly line, not "have a
                         # look" plus a notice that says it won't happen (switch-gated no-op).
                         receipts, draft_notices = reconcile_notices(
-                            answered, receipts, planned.policy_notices
+                            answered,
+                            receipts,
+                            _editor_reply_notices(planned, compiled)
+                            if editor_turn
+                            else planned.policy_notices,
                         )
                         # KRI-1878: a length the card's heads-up declines is said there once,
                         # never also under "Have a look". The same rule as the card lines below.
@@ -3732,6 +3758,7 @@ def _complete_draft_turn(
                         receipt_parts = reply_parts_from_receipts(
                             CreativeBrief(version=brief.version, requirements=answered),
                             receipts,
+                            messages=_ask_messages_sync(db, answered),
                             summary=arguments.summary,
                             notices=draft_notices,
                             # KRI-1508: the Talking captions plan reads as the promise
@@ -3757,8 +3784,14 @@ def _complete_draft_turn(
                     )
                     if phrases:
                         reply_text = reply_from_diff(
-                            phrases, notices=planned.policy_notices, notes=arguments.notes
+                            phrases,
+                            notices=_editor_reply_notices(planned, compiled),
+                            notes=arguments.notes,
                         )
+                    elif notices := getattr(compiled, "notices", None):
+                        # KRI-1844: no change to list, but a caption move that stopped short of
+                        # the face still says so.
+                        reply_text = " ".join([reply_text, *notices]).strip()
         if undo_turn:
             # KRI-1384: the receipt names what the undo put back, never the model's guess.
             # KRI-1848: and what the ops after it changed, and any part that was not done.
@@ -5393,6 +5426,22 @@ async def _plan_pinned_turn(
     finally:
         unbind_sending_build(sender)
         await engine.dispose()
+
+
+def _names_caption_spot(updates) -> bool:
+    """KRI-1844: this turn's brief names where the captions go ("in the middle"), so that spot
+    wins over the chat face guard (KRI-1177). A nudge ("a little up") names none."""
+    from app.kria.caption_look_ask import caption_look_ask  # noqa: PLC0415
+
+    return any(
+        (ask := caption_look_ask(update)) is not None and ask.position is not None
+        for update in updates or ()
+    )
+
+
+def _editor_reply_notices(planned, compiled) -> list[str]:
+    """The plan's notices, then what an op said the reply must carry (KRI-1844)."""
+    return [*planned.policy_notices, *getattr(compiled, "notices", ())]
 
 
 def _with_editor_order_entry(
@@ -9423,7 +9472,13 @@ def _unified_montage_review(
         requirements=[live[receipt.requirement_id] for receipt in receipts],
     )
     return (
-        reply_from_receipts(checked, receipts, summary=default_text, outcomes=outcomes),
+        reply_from_receipts(
+            checked,
+            receipts,
+            summary=default_text,
+            outcomes=outcomes,
+            messages=_ask_messages_sync(db, checked.requirements),
+        ),
         [receipt.model_dump(mode="json") for receipt in receipts],
     )
 
@@ -10075,7 +10130,9 @@ def _approved_generation_requirements_reply(
     ]
     # KRI-1347: a "Done" the render receipt contradicts is never shown (switch-gated no-op).
     receipts = reconcile_review(brief.live(), receipts, variant)
-    parts = reply_parts_from_receipts(brief, receipts, summary=default_text)
+    parts = reply_parts_from_receipts(
+        brief, receipts, summary=default_text, messages=_ask_messages_sync(db, brief.live())
+    )
     return ReviewReply(
         _with_left_out(parts.text, left_out),
         [receipt.model_dump(mode="json") for receipt in receipts],

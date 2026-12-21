@@ -230,6 +230,36 @@ def color_family(value: object) -> str | None:
     return "red"
 
 
+def colour_word(family: str) -> str:
+    """KRI-1845: a colour family as the chat's word for it ("sarı"), never its code."""
+    words = {
+        "white": lambda: say(en="white", tr="beyaz"),
+        "black": lambda: say(en="black", tr="siyah"),
+        "grey": lambda: say(en="grey", tr="gri"),
+        "red": lambda: say(en="red", tr="kırmızı"),
+        "orange": lambda: say(en="orange", tr="turuncu"),
+        "yellow": lambda: say(en="yellow", tr="sarı"),
+        "green": lambda: say(en="green", tr="yeşil"),
+        "cyan": lambda: say(en="turquoise", tr="turkuaz"),
+        "blue": lambda: say(en="blue", tr="mavi"),
+        "purple": lambda: say(en="purple", tr="mor"),
+        "pink": lambda: say(en="pink", tr="pembe"),
+    }
+    return words[family]()
+
+
+def transition_name(kind: str) -> str:
+    """KRI-1845: a transition as the iPhone editor names it (`nativeEditorWireLabel`)."""
+    names = {
+        "cut": lambda: say(en="Cut", tr="Kesme"),
+        "crossfade": lambda: say(en="Crossfade", tr="Çapraz geçiş"),
+        "dip_to_black": lambda: say(en="Dip to Black", tr="Siyaha geçiş"),
+        "flash": lambda: say(en="Flash", tr="Flaş"),
+    }
+    name = names.get(kind)
+    return name() if name is not None else kind.replace("_", " ").capitalize()
+
+
 # ------------------------------------------------------------------------ snapshots
 
 
@@ -1076,14 +1106,16 @@ def describe_targets(entry: DiffEntry, live_text_count: int) -> str:
         }
         en, tr = names.get(targets[0].kind, (targets[0].text, targets[0].text))
         return say(en=en, tr=tr) if count == 1 else _plural(count, targets[0].kind, tr)
+    if {t.kind for t in targets} == {"title"}:
+        # KRI-1845: the lines of a stacked title are one title ("iki yazı" read as if a second
+        # text changed too); the kind is read before any count.
+        return say(en="the title", tr="başlık")
     if count == 2 and count == live_text_count:
         return say(en="both texts", tr="iki yazı")
     if count > 2 and count == live_text_count:
         return say(en="all {count} texts", tr="{count} yazının hepsi", count=count)
     if count == 1:
         only = targets[0]
-        if only.kind == "title":
-            return say(en="the title", tr="başlık")
         return _quote(only.text) if only.text else say(en="1 text", tr="1 yazı")
     kinds = {t.kind for t in targets}
     if kinds == {"label"}:
@@ -1225,32 +1257,27 @@ def _describe_text(entry: DiffEntry, who: str) -> str:
             who=who,
         )
     if name == "color":
-        hexa = str(common) if isinstance(common, str) else None
-        family = color_family(hexa)
-        shown = f"{family} ({hexa})" if family in ("white", "black") and hexa else (hexa or "")
-        if not shown:
+        # KRI-1845: a creator does not speak hex; the colour is a word in the chat's language.
+        family = color_family(common)
+        if family is None:
             return say(en="Changed the colour of {who}", tr="{who} rengi değişti", who=who)
         return say(
-            en="Colour → {shown} on {who}", tr="{who} için renk → {shown}", shown=shown, who=who
+            en="Colour → {shown} on {who}",
+            tr="{who} için renk → {shown}",
+            shown=colour_word(family),
+            who=who,
         )
     if name == "size":
-        old, new = _num(first.before), _num(first.after)
-        if len(entry.targets) == 1 and old is not None and new is not None:
-            bigger = new > old
+        # KRI-1845 (U2, chosen 2026-12-19): bigger or smaller, never pixel numbers.
+        olds, news = [_num(t.before) for t in entry.targets], [_num(t.after) for t in entry.targets]
+        if all(v is not None for v in (*olds, *news)) and all(
+            (n > o) == (news[0] > olds[0]) and n != o for o, n in zip(olds, news, strict=True)
+        ):
+            bigger = news[0] > olds[0]
             return say(
-                en=(
-                    "Made {who} bigger ({old:g}→{new:g}px)"
-                    if bigger
-                    else "Made {who} smaller ({old:g}→{new:g}px)"
-                ),
-                tr=(
-                    "{who} büyüttüm ({old:g}→{new:g}px)"
-                    if bigger
-                    else "{who} küçülttüm ({old:g}→{new:g}px)"
-                ),
+                en="Made {who} bigger" if bigger else "Made {who} smaller",
+                tr="{who} büyüttüm" if bigger else "{who} küçülttüm",
                 who=who,
-                old=old,
-                new=new,
             )
         return say(en="Resized {who}", tr="{who} yeniden boyutlandı", who=who)
     if name == "position":
@@ -1717,9 +1744,15 @@ def describe_entry(entry: DiffEntry, *, live_text_count: int = 0) -> str:
     if lane == "transition":
         value = _common(entry)
         kind = value[0] if isinstance(value, tuple) and value else None
+        if not isinstance(kind, str):
+            return say(
+                en="Set the transition after {who}", tr="{who} sonrası geçiş değişti", who=who
+            )
         return say(
-            en=f"Set the transition after {who}" + (f" to {kind}" if isinstance(kind, str) else ""),
-            tr=f"{who} sonrası geçiş değişti" + (f" → {kind}" if isinstance(kind, str) else ""),
+            en="Set the transition after {who} to {kind}",
+            tr="{who} sonrası geçiş değişti → {kind}",
+            who=who,
+            kind=transition_name(kind),
         )
     if lane == "audio":
         if name == "remove_music":
