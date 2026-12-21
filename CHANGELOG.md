@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.58.0] - 2026-12-21
+
+### Changed
+- fix(kria): read "last week" on the day its message was sent (KRI-1860) (#2868) <!-- release-pr: 2868 -->
+
 ## [0.92.57.0] - 2026-12-21
 
 ### Fixed
