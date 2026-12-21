@@ -32,7 +32,8 @@ At least one older and one current iPhone, both on iOS 18. Name them before the 
 ## Order
 
 1. The speaker overlay path first: an AI clip over speech in a Talking or Voiceover edit (effects
-   09 and 10 are made through the clip routes).
+   09 and 10 are made through the clip routes. A clip request names no effect, so 09 and 10 are one
+   shared switch: listing either opens clips, and their go or hold is one decision).
 2. Then Montage clips, together with KRI-1741.
 3. Effects with no phone path are recorded as hold (below) and do not block the others.
 
@@ -86,6 +87,8 @@ Editing contract:
 - [ ] Export after undo and after restore matches what the editor shows
 - [ ] With generation switched off for the account (local backend), a saved clip still plays,
       saves and exports
+- [ ] With only the effect list closed (local backend), the saved clip keeps its controls: choose
+      another take and Undo still work, and a take made before the switch still arrives
 - [ ] An older build that cannot draw clips keeps the edit or safely declines it (no crash, no
       lost edit)
 
@@ -106,7 +109,7 @@ against a scratch database; they write `<name>.json`, `<name>.png` and `report.j
 | Cancel | `cancel` | The edit is unchanged |
 | Budget out | `budget-out`, or `AI_FAL_VIDEO_BUDGET_USD=0` locally | Refused before the provider; reason `budget_out` |
 | Daily limit | `AI_FAL_DAILY_TAKES_PER_USER=0` locally | Refused before the provider; reason `daily_limit`, "try again tomorrow" |
-| Effect switched off | `GENERATED_EFFECTS_ENABLED_IDS=["01"]` locally | Clips closed; reason `effect_off`; saved clips still play |
+| Effect switched off | `GENERATED_EFFECTS_ENABLED_IDS=["01"]` locally | Make clip and another take refused before the provider, reason `effect_off`; saved clips keep choose and Undo and still play |
 | Account not invited | remove the account from `GENERATED_CUTAWAYS_USER_IDS` locally | Reason `not_invited`; saved clips still play |
 | Family switched off | `GENERATED_CUTAWAYS_ENABLED=false` locally | Reason `feature_off`; saved clips still play |
 | Old app | an older build against the same backend | Reason `update_app` only when the server gates are open |
