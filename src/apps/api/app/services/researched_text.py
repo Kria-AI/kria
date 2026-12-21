@@ -2862,6 +2862,13 @@ def designed_operations(
             )
         if caption.heading:
             _check_designed_copy(f"The heading “{caption.heading}”", caption.heading, rows)
+            window = _quoted_clips(
+                snapshot,
+                window,
+                caption.visual_quote,
+                characters=len(caption.heading) + len(caption.text),
+                edge_tolerance_s=edge_tolerance_s,
+            )
             if len(caption.heading) + len(caption.text) > window["max_characters"]:
                 raise ResearchUnavailable(
                     f"The heading “{caption.heading}” and its detail are read together: at "
@@ -2881,6 +2888,80 @@ def designed_operations(
             f"changes, at most {MAX_EDITOR_OPS})"
         )
     return ops, missing
+
+
+def _quoted_clips(
+    snapshot: dict, window: dict, quote: str, *, characters: int, edge_tolerance_s: float
+) -> dict:
+    """``window`` narrowed to the clips that show ``quote``, when that span still reads.
+
+    A short clip is joined to its neighbour so it can carry text (`_design_windows`), but a place
+    label then ran over clips that are not that place (KRI-1847, prod 205cf2de: "Ollantaytambo"
+    over a mountain road, the stone stairs and a square; the writer quoted the stairs).
+
+    The label goes on the longest run of consecutive quoting clips that reads alone, so it never
+    covers a clip between two quoting clips that does not show the place (KRI-1847 review: clips
+    1 and 3 quote, clip 2 does not). Leaving another quoting clip without the label is fine.
+    When no run reads alone, one label cannot skip a clip: it runs from the first quoting clip
+    to the last. A span reads when it is a readable window long enough for the words and no
+    other text in the window sits outside it (the whole window would replace that text; the
+    span would leave it half covered). Failing all of those, or when every clip quotes, the
+    window is kept whole.
+    """
+    seen = window.get("seen") or []
+    hits = [i for i, row in enumerate(seen) if quote in str(row.get("text", ""))]
+    media = window.get("media_ids") or []
+    if not hits or len(seen) != len(media) or len(hits) == len(media):
+        return window
+    slots = [slot for slot in _snapshot_slots(snapshot) if not slot.get("removed")]
+    pictured = _pictured(slots, float(window["start_s"]), float(window["end_s"]))
+    if [row["media_id"] for row in pictured] != media:
+        return window
+
+    def bounds(first: int, last: int) -> tuple[float, float]:
+        start = round(max(float(window["start_s"]), _window(pictured[first])[0]), 3)
+        end = round(min(float(window["end_s"]), _window(pictured[last])[1]), 3)
+        return start, end
+
+    def reads(start: float, end: float) -> bool:
+        if end - start < _MIN_WINDOW_S or characters > math.floor((end - start) * 15):
+            return False
+        for bar in snapshot.get("text_bars") or []:
+            if bar.get("removed"):
+                continue
+            a, b = float(bar.get("start_s", 0)), float(bar.get("end_s", 0))
+            if a < window["end_s"] and b > window["start_s"]:
+                if a < start - edge_tolerance_s or b > end + edge_tolerance_s:
+                    return False
+        return True
+
+    runs: list[tuple[int, int]] = []
+    for i in hits:
+        if runs and runs[-1][1] == i - 1:
+            runs[-1] = (runs[-1][0], i)
+        else:
+            runs.append((i, i))
+
+    def length(run: tuple[int, int]) -> float:
+        start, end = bounds(*run)
+        return end - start
+
+    # Longest first; a tie keeps the earlier run (the sort is stable).
+    for first, last in [*sorted(runs, key=length, reverse=True), (hits[0], hits[-1])]:
+        start, end = bounds(first, last)
+        if (first, last) == (0, len(media) - 1) or not reads(start, end):
+            continue
+        span = slice(first, last + 1)
+        return {
+            **window,
+            "start_s": start,
+            "end_s": end,
+            "max_characters": math.floor((end - start) * 15),
+            "media_ids": media[span],
+            "seen": seen[span],
+            "visible_text": (window.get("visible_text") or [])[span],
+        }
+    return window
 
 
 def research_operations(

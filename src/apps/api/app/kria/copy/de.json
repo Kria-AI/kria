@@ -2443,6 +2443,8 @@
     "Tell me the facts and I'll add them as text, or I can add a title without looked-up facts.": "Nenn mir die Fakten, dann füge ich sie als Text hinzu, oder ich füge einen Titel ohne recherchierte Fakten hinzu.",
     "Not covered: {asks}": "Nicht abgedeckt: {asks}",
     "There's no pause in the talking long enough to read this text.": "Beim Sprechen gibt es keine Pause, die lang genug ist, um diesen Text zu lesen.",
+    "Left out {text} because I couldn't make it fit": "{text} habe ich weggelassen, weil ich es nicht unterbringen konnte",
+    "{text} is in your video, but I couldn't make one change to it fit": "{text} ist in deinem Video, aber eine Änderung daran konnte ich nicht unterbringen",
     "I stopped the captions just under your face so they don't cover it.": "Ich habe die Untertitel nur bis knapp unter dein Gesicht verschoben, damit sie es nicht verdecken.",
     "I stopped the captions just above your face so they don't cover it.": "Ich habe die Untertitel nur bis knapp über dein Gesicht verschoben, damit sie es nicht verdecken.",
     "The captions would cover your face if they moved that way": "Die Untertitel würden dein Gesicht verdecken, wenn sie in diese Richtung gingen"
