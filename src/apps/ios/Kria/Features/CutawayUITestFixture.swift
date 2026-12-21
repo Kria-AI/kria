@@ -147,9 +147,13 @@ enum CutawayUITestFixture {
         func quoteCutaway(itemID: String, _ ask: CutawayAsk) async throws -> CutawayQuote { try call("POST", ["quote"]) }
         func makeCutaway(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway { try call("POST", [], ["digest": quote.digest]) }
         func makeCutawayTake(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway { try call("POST", [quote.cutawayID, "takes"], ["digest": quote.digest]) }
-        func pollCutaway(itemID: String, cutawayID: String) async throws -> Cutaway { try call("POST", [cutawayID, "poll"]) }
-        func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String) async throws -> Cutaway { try call("POST", [cutawayID, "takes", takeID, "choose"]) }
-        func undoCutawayChange(itemID: String, cutawayID: String, changeID: String) async throws -> Cutaway { try call("POST", [cutawayID, "changes", changeID, "undo"]) }
+        func pollCutaway(itemID: String, cutawayID: String, leaving: CutawayLeaving?) async throws -> Cutaway { try call("POST", [cutawayID, "poll"]) }
+        func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+            try call("POST", [cutawayID, "takes", takeID, "choose"])
+        }
+        func undoCutawayChange(itemID: String, cutawayID: String, changeID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+            try call("POST", [cutawayID, "changes", changeID, "undo"])
+        }
     }
 }
 #endif

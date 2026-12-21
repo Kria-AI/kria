@@ -2754,6 +2754,92 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(ShownVersion(session), .init(0, 0.2, 0.8, from: 0))
     }
 
+    // KRI-1888: a trim she has not saved, on a version a move takes off the card, outlives the app. The phone never
+    // writes the draft, so the move says where she left it (the server keeps it: `test_c58_*`), and a reopened editor
+    // starts each version where the server puts it.
+
+    /// A clip whose versions are her Visuals `scene-0` and `scene-1`, as the server lists it with `shown` on the card.
+    private static func clip(showing shown: Int?, card: String? = "card") -> Cutaway {
+        let takes: [[String: Any]] = (0..<2).map { ["take_id": "take-\($0 + 1)", "state": "ready", "can_choose": true,
+            "asset_id": "scene-\($0)", "created_at": "2026-12-21T10:00:00Z"] }
+        let body: [String: Any] = ["cutaway": true, "cutaway_id": "clip", "quote": "I scored 12 goals", "pending": false, "needs_review": false,
+            "active_take_id": shown.map { "take-\($0 + 1)" as Any } ?? NSNull(), "card_id": card as Any? ?? NSNull(),
+            "start_s": 0.2, "end_s": 0.8, "undo_change_id": "change-1", "takes": takes]
+        return try! JSONDecoder().decode(Cutaway.self, from: JSONSerialization.data(withJSONObject: body))
+    }
+
+    func testD25TheEditorSaysWhichVersionItShowsAndWhereItStarts() async throws {
+        let (session, fake) = try await Self.versionSession()
+        func shown(_ clip: Cutaway) -> String? {
+            session.shownVersion(of: clip).map { "\($0.takeID)@\(($0.trimS * 1_000).rounded() / 1_000)" }
+        }
+        XCTAssertNil(shown(Self.clip(showing: 0)), "her Visuals, which name the versions, are not read yet")
+        await session.refreshVisualLibrary()
+        XCTAssertEqual(shown(Self.clip(showing: 0)), "take-1@0.0")
+        Self.trim(session, .leading, by: 0.25)
+        XCTAssertEqual(shown(Self.clip(showing: 0)), "take-1@0.25", "a trim not saved yet")
+        XCTAssertTrue(session.hasUnsavedChanges)
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        XCTAssertEqual(shown(Self.clip(showing: 1)), "take-2@0.0")
+        XCTAssertNil(shown(Self.clip(showing: nil, card: nil)), "a clip with no card")
+        XCTAssertNil(shown(Self.clip(showing: 1, card: "another")), "a card that is not on the video")
+    }
+
+    /// As she does it: trims version 1, does not save, picks version 2 in the clip's panel, then Undo. Each move says
+    /// where the editor shows the version it takes off the card, read once the edit is settled.
+    func testD25AnUnsavedTrimRidesOnTheMoveToAnotherVersion() async throws {
+        let (session, fake) = try await Self.versionSession()
+        await session.refreshVisualLibrary()
+        Self.trim(session, .leading, by: 0.25)
+        let client = FakeCutawayClient(lists: [[Self.clip(showing: 0)]], moves: [.success(Self.clip(showing: 1)), .success(Self.clip(showing: 0))])
+        let clips = CutawayCoordinator(retryDelay: .milliseconds(1))
+        clips.configure(client: client, itemID: "item", consent: { .granted }, draftChanged: { client.record("draft") })
+        clips.shownVersion = { [weak session] in session?.shownVersion(of: $0) }
+        await clips.load()
+        clips.choose("clip", take: "take-2") { true }
+        await clips.waitForIdle()
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        Self.trim(session, .leading, by: 0.125)
+        clips.undo("clip")
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["list", "choose take-2 left take-1@0.25", "draft", "undo change-1 left take-2@0.125", "draft"])
+    }
+
+    /// After a reopen nothing of the session is left: each version starts where the server puts it, which is where the
+    /// phone showed it last. In the same session her own trim still comes first.
+    func testD25AReopenedEditorStartsEachVersionWhereTheServerKeptIt() async throws {
+        let (session, fake) = try await Self.versionSession()
+        await session.refreshVisualLibrary()
+        await Self.show(1, revision: 2, trim: 0.25, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.2, 0.8, from: 0.25), "version 2 starts where the server kept it")
+
+        Self.trim(session, .leading, by: 0.125)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.325, 0.8, from: 0.375), "setup: her trim, not saved")
+        await Self.show(0, revision: 3, session: session, fake: fake)
+        await Self.show(1, revision: 4, trim: 0.25, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.325, 0.8, from: 0.375), "her trim in this session comes first")
+        XCTAssertNil(session.convergeNotice)
+    }
+
+    /// KRI-1888 case 2, the edit only the phone has: she resized the clip's card and trimmed the version on it, nothing
+    /// saved, and taps Undo of the clip. The earlier version comes back in her card, with her size, and the trim she left
+    /// on it.
+    func testD26UndoOfAClipKeepsHerUnsavedEdits() async throws {
+        let (session, fake) = try await Self.versionSession()
+        await session.refreshVisualLibrary()
+        Self.trim(session, .leading, by: 0.25)
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        session.setMediaOverlayScale(id: "card", scale: 0.5)
+        Self.trim(session, .trailing, by: -0.125)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.45, 0.675, from: 0), "setup: version 2 in her window, not saved")
+        // Undo of the clip: the server's draft has version 1 again, where the phone said it left it.
+        await Self.show(0, revision: 3, trim: 0.25, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.45, 0.675, from: 0.25))
+        XCTAssertEqual(session.document.mediaOverlays.first { $0.id == "card" }?.raw["scale"]?.numberValue, 0.5)
+        XCTAssertNil(session.convergeNotice, "none of her edits was replaced")
+        XCTAssertTrue(session.hasUnsavedChanges)
+    }
+
     /// KRI-1723: a scene the server placed as a new card is in no saved source pool yet; it plays from her Visuals instead
     /// of being skipped.
     func testANewlyPlacedSceneCardPlaysFromHerVisuals() async throws {

@@ -1047,9 +1047,15 @@ the prompt, the model and its settings. No response holds a price.
 | `POST /quote` | `{"quote": "...", "said_at_s": 9.8}` or `{"cutaway_id": "..."}` | `Quote`. Pays for nothing. |
 | `POST` (the base path) | `{"quote": "...", "said_at_s": 9.8, "digest": "..."}` | `Cutaway`. "Make clip". |
 | `POST /{cutaway_id}/takes` | `{"digest": "..."}` | `Cutaway`. "Try another version". |
-| `POST /{cutaway_id}/poll` | | `Cutaway`. Places a finished take. Send it every 3 s while `pending`. |
-| `POST /{cutaway_id}/takes/{take_id}/choose` | | `Cutaway`. Shows this take. Never pays. |
-| `POST /{cutaway_id}/changes/{change_id}/undo` | | `Cutaway`. Takes back the newest change. |
+| `POST /{cutaway_id}/poll` | `{"left_take_id": "...", "left_trim_s": 0.4}`, or none | `Cutaway`. Places a finished take. Send it every 3 s while `pending`. |
+| `POST /{cutaway_id}/takes/{take_id}/choose` | `{"left_take_id": "...", "left_trim_s": 0.4}`, or none | `Cutaway`. Shows this take. Never pays. |
+| `POST /{cutaway_id}/changes/{change_id}/undo` | `{"left_take_id": "...", "left_trim_s": 0.4}`, or none | `Cutaway`. Takes back the newest change. |
+
+The three moves may say which version the phone shows on the card and where in its file it starts
+(KRI-1888). The phone never writes the draft, so a trim made there and not saved yet reaches the server
+only this way. The server keeps it as where that version starts when it comes back (`left_trim_s`, and
+the change's `from_trim_s` for Undo) when the take is the one on the card and starts inside its file;
+otherwise it keeps the draft's own. Both fields or neither; a negative or not-a-number start is 422.
 
 ```json
 {
@@ -1167,7 +1173,7 @@ at 1080x1920, 30 fps. fal's file comes out 6 to 9% darker and softer (sharpness 
 against 7.9, 6.1 and 10.5). The same crop of one clip, as reference, fal's file and our copy:
 `docs/reviews/generated-cutaways/phone-export-crops.jpg`.
 
-### Failure list (written before the code; C27 to C57 come from its reviews)
+### Failure list (written before the code; C27 to C57 come from its reviews, C58 and C59 from KRI-1888)
 
 Tests: `tests/services/test_cutaways_postgres.py`. "Submits" counts paid requests to fal.
 
@@ -1230,6 +1236,8 @@ Tests: `tests/services/test_cutaways_postgres.py`. "Submits" counts paid request
 | C55 | An older app, or another branch's build with the same protocol number, calls | `cutaways` is false in the capabilities and every route is 426 | 0 |
 | C56 | She goes back to a version she had trimmed at its start, by choosing it or by Undo | It starts where she left it (`left_trim_s`, kept when a version leaves the card) and ends inside its own file | as before |
 | C57 | The app cannot read the clips (the list failed, or the switch is off) and a clip is in the edit | Her Visuals still say which video is a clip (`cutaway`), so no scene action is offered | 0 |
+| C58 | She trimmed a version on the phone and did not save; a choice, Undo or another version takes it off the card; the app is closed; she goes back to it or taps Undo | It starts where the phone showed it. An edit waiting in the draft (Kria's, or her copy of the card) stays through Undo | as before |
+| C59 | The phone names a version that is not on the card, a start past its last frame, or a malformed body | The draft's own start, or 422 and nothing moves. Undo shortens the window rather than play past the file's end | 0 |
 
 ### On the iPhone (KRI-1822)
 
@@ -1272,8 +1280,8 @@ cannot read, or for another edit than the project's current one. It draws one ca
 offer, not a question: it never holds back the next ask, because she may ignore it.
 
 Failure list, written before the code. Tests: `CutawayTests.swift` (the app's side of the contract),
-`CutawayUITests.swift` (the screens), and `NativeEditorSessionTests.swift` for D12 and D23 (`testB1...`, `testB2...`),
-because the offline editor fixture does not read the draft again.
+`CutawayUITests.swift` (the screens), and `NativeEditorSessionTests.swift` for D12, D23, D25 and D26 (`testB1...`,
+`testB2...`, `testD25...`, `testD26...`), because the offline editor fixture does not read the draft again.
 
 | # | What goes wrong | What must happen |
 | --- | --- | --- |
@@ -1301,6 +1309,8 @@ because the offline editor fixture does not read the draft again.
 | D22 | The chat and the editor are closed while a clip is made | The checks end and nothing is kept alive. They go on when one opens |
 | D23 | A chosen version is saved | The preview goes on playing that version, before, while and after the video is finished |
 | D24 | The clips cannot be read, or the switch is off, and a clip is selected | No scene action |
+| D25 | She trimmed a version and did not save, then a choice, Undo or another version takes it off the card, and the app is closed | Each move says where the editor shows that version, read after the edit is settled (C58). A reopened editor starts each version where the server kept it; in one session her own trim comes first |
+| D26 | She has unsaved edits on the clip's card and taps its Undo | The earlier version comes back in her window, with her edits and the trim she left on it |
 
 ### Asking in chat (KRI-1822)
 

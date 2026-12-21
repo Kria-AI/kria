@@ -12181,6 +12181,10 @@ enum EditorOpenIntent { case warm, open }
     /// The window belongs to the card, so one she changed stays. Where it starts in the file belongs to the file: a
     /// version she goes back to starts where she left it, any other where the server starts it. Either way it ends
     /// inside the file.
+    ///
+    /// Where a version starts, first to last (KRI-1888): where she left it in this session (`versionsLeft`, a trim not
+    /// saved yet included); else where the server puts it, which is where the phone last showed it (`shownVersion(of:)`
+    /// rides on every move), so it outlives the app; else the file's first frame.
     private func replacingVideo(from old: [EditorTimedEffect], to new: [EditorTimedEffect], in local: EditorDocument) -> EditorDocument? {
         // A retime in the editor leaves the times in `raw` behind, also once it is saved.
         func timed(_ card: EditorTimedEffect) -> EditorTimedEffect {
@@ -12218,6 +12222,17 @@ enum EditorOpenIntent { case warm, open }
         var result = local
         result.mediaOverlays[slot] = card
         return result
+    }
+
+    /// KRI-1888: the version a clip's card shows here and where in its file it starts, an unsaved trim included. Nil
+    /// while the card is not a video of this clip, or her Visuals that name its versions are not read yet.
+    func shownVersion(of clip: Cutaway) -> CutawayLeaving? {
+        guard let cardID = clip.cardID, let card = document.mediaOverlays.first(where: { $0.id == cardID }), card.kind == "video"
+        else { return nil }
+        let path = Self.cardPath(card)
+        guard !path.isEmpty, let asset = visualLibrary.first(where: { $0.gcsPath == path })?.id,
+              let take = clip.takes.first(where: { $0.assetID == asset }) else { return nil }
+        return CutawayLeaving(takeID: take.id, trimS: Self.sourceStart(card))
     }
 
     private static func sourceStart(_ card: EditorTimedEffect) -> Double {
