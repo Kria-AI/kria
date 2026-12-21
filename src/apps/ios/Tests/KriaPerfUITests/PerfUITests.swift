@@ -692,6 +692,50 @@ final class PerfUITests: XCTestCase {
         print("PERF testScrollQuietTranscript timeline.build=\(Double(rebuilds) / Double(iterations))")
     }
 
+    /// KRI-1846: the main chat pins its end a main-actor turn after the keyboard's layout, not inside it. Raises and
+    /// drops the keyboard over a Montage chat of ~100 mixed rows: hitches and CPU say whether the end still follows the
+    /// keyboard smoothly; `chat.blankViewport` must stay 0.
+    func testKeyboardRiseInALongMixedChat() {
+        let app = makeApp(reset: true, ["KRIA_CHAT_SEED_THREADS": "3", "KRIA_CHAT_MIXED_HISTORY": "100"])
+        app.launch()
+        XCTAssertTrue(app.buttons["Open projects"].waitForExistence(timeout: 30))
+        app.buttons["Open projects"].tap()
+        let newChat = app.buttons["drawer-new-chat"]
+        XCTAssertTrue(newChat.waitForExistence(timeout: 10))
+        XCTAssertTrue(newChat.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        newChat.tap()
+        let composer = app.textFields["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 20))
+        let conversation = app.otherElements["Conversation history"]
+        XCTAssertTrue(conversation.waitForExistence(timeout: 10))
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        // The transcript's side padding: a tap there reaches no row and puts the keyboard away.
+        let padding = conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.3))
+        let measurement = options
+        measurement.invocationOptions = [.manuallyStart, .manuallyStop]
+        var book = CounterBook(measured: true)
+        measure(metrics: [XCTCPUMetric(application: app)] + hitchMetric(app), options: measurement) {
+            let before = counters(app)
+            startMeasuring()
+            composer.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            padding.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.wait(for: \.exists, toEqual: false, timeout: 10))
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            stopMeasuring()
+            book.add(difference(counters(app), before))
+        }
+        book.report("testKeyboardRiseInALongMixedChat", prefixes: ["chat."],
+                    always: ["chat.blankViewport", "chat.scrollToEnd", "chat.squeezedLayout"])
+        XCTAssertEqual(counters(app)["chat.blankViewport"] ?? 0, 0, "the chat went blank while the keyboard moved")
+    }
+
+    private func hitchMetric(_ app: XCUIApplication) -> [XCTMetric] {
+        if #available(iOS 26, *) { return [XCTHitchMetric(application: app)] }
+        return []
+    }
+
     // MARK: Editor
 
     private var editorEnvironment: [String: String] {

@@ -4615,6 +4615,36 @@
    "app/services/creation_text_degrade.py",
    "{text} is in your video, but I couldn't make one change to it fit",
    "{text} videoda duruyor ama ona yapılacak bir değişikliği sığdıramadım"
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "You stopped this video before it finished. Your edit and footage are saved. Tell me what to change.",
+   "Bu videoyu bitmeden sen durdurdun. Düzenlemen ve çekimlerin kayıtlı. Neyi değiştireceğimi söyle."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "I can make a clip for those words. Tap Make clip when you want it.",
+   "Bu sözler için bir klip yapabilirim. İstediğinde Klip yap'a dokun."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "Kria cannot offer a clip for those words. Try other words.",
+   "Kria bu sözler için klip öneremiyor. Başka sözler dene."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "You already have a clip that fits those words: {name}. I won't make a new one.",
+   "Bu sözlere uyan bir klibin zaten var: {name}. Yenisini yapmayacağım."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "your clip",
+   "senin klibin"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "clip {number} ({name})",
+   "{number}. klip ({name})"
   ]
  ],
  "retired": [

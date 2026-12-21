@@ -78,7 +78,8 @@ class MediaRecord(BaseModel):
     ``media_id`` is the id the card, the ledger and the render contract use (``asset-<uuid>`` for
     a Visual). ``place`` is the geocoded label (``ClipPlace.label``), ``theme`` the clip record's
     setting, else its subject. ``camera_number`` is the number in its file name
-    (``camera_number``).
+    (``camera_number``). ``city`` is the place without its neighbourhood (``city_of``): what a
+    part's own search may say of where it was filmed.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -89,6 +90,7 @@ class MediaRecord(BaseModel):
     place: str | None = None
     theme: str = ""
     camera_number: int | None = None
+    city: str | None = None
 
     @field_validator("capture_time", mode="after")
     @classmethod
@@ -110,6 +112,9 @@ class StoryPart(BaseModel):
     context_known: bool = False
     # Undated members -> why they play where they do (``Placement``).
     placed: dict[str, Placement] = {}
+    # The members' most common city (``city_of``), never their neighbourhood. Kept out of the
+    # plan's record: only a part's own search reads it (KRI-1859).
+    city: str | None = None
 
     @property
     def label(self) -> str | None:
@@ -297,6 +302,7 @@ def _part(
         theme=_most_common(record.theme for record in by_time) or "",
         basis=basis,
         context_known=place is not None,
+        city=_most_common(record.city for record in by_time),
     )
 
 
@@ -555,6 +561,22 @@ def pool_record(row: object) -> MediaRecord:
         theme=theme_of(_get(row, "analysis")),
         camera_number=camera_number(_get(row, "source_filename")),
     )
+
+
+def city_of(capture: object) -> str | None:
+    """The city and country the phone geocoded (``ClipCapture.place``), never the neighbourhood,
+    else None: without a city nothing says where a part was (a country alone is no place)."""
+    from app.kria.media_sources import ClipCapture  # noqa: PLC0415
+
+    if not isinstance(capture, ClipCapture):
+        try:
+            capture = ClipCapture.model_validate(capture) if isinstance(capture, Mapping) else None
+        except ValueError:
+            return None
+    place = getattr(capture, "place", None)
+    if place is None or not place.locality:
+        return None
+    return ", ".join(dict.fromkeys(part for part in (place.locality, place.country) if part))
 
 
 def visual_place(capture: object) -> str | None:

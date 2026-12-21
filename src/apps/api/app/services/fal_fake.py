@@ -21,6 +21,33 @@ FAKE_FAL_KEY = "fake-fal-key"
 
 
 @lru_cache(maxsize=4)
+def fake_instrumental(duration_s: int = 36, *, sample_rate: int = 44100, bpm: int = 120) -> bytes:
+    """A click track at a known tempo, so measurement can be checked without a paid call."""
+    period = 60.0 / bpm
+    with tempfile.TemporaryDirectory(prefix="fake-fal-music-") as directory:
+        path = Path(directory) / "instrumental.mp3"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                f"aevalsrc='0.8*sin(2*PI*880*t)*lt(mod(t\\,{period})\\,0.03)':s={sample_rate}:d={duration_s}",
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "192k",
+                str(path),
+            ],
+            check=True,
+            timeout=60,
+        )
+        return path.read_bytes()
+
+
+@lru_cache(maxsize=4)
 def fake_clip(duration_s: int = 3, *, audio: bool = False) -> bytes:
     """What Happy Wan Prime returns at 720p: 720x1280 at 24 fps, H.264, no audio."""
     sound = ("-f", "lavfi", "-i", f"sine=duration={duration_s}", "-c:a", "aac") if audio else ()
@@ -85,8 +112,13 @@ class FakeFal:
 
     def _made(self, request_id: str) -> bytes:
         """The id says how long the clip is: on a dev stack another process may have submitted."""
+        asked_music = re.search(r"fake-music-(\d+)s-", request_id)
         asked = re.search(r"fake-(\d+)s-", request_id)
-        return self._media or fake_clip(int(asked[1]) if asked else 3)
+        if self._media is not None:
+            return self._media
+        if asked_music:
+            return fake_instrumental(int(asked_music[1]))
+        return fake_clip(int(asked[1]) if asked else 3)
 
     def client(self) -> httpx.Client:
         return httpx.Client(transport=httpx.MockTransport(self._answer))
@@ -131,7 +163,12 @@ class FakeFal:
         code = self.submit_behaviour.removeprefix("http_")
         if code != self.submit_behaviour:
             return httpx.Response(int(code), json={"detail": "fake"})
-        request_id = f"fake-{self.submits[-1]['payload']['duration']}s-{uuid.uuid4()}"
+        payload = self.submits[-1]["payload"]
+        if "music_length_ms" in payload:
+            seconds = max(1, int(round(int(payload["music_length_ms"]) / 1000)))
+            request_id = f"fake-music-{seconds}s-{uuid.uuid4()}"
+        else:
+            request_id = f"fake-{payload['duration']}s-{uuid.uuid4()}"
         self.request_ids.append(request_id)
         if self.submit_behaviour == "drop_response":
             raise httpx.ReadTimeout("fake fal accepted the job and dropped its answer")
@@ -179,6 +216,22 @@ class FakeFal:
         if self.result_body is not None:
             return httpx.Response(200, content=self.result_body)
         size = len(self._made(request_id)) if self.reported_size is None else self.reported_size
+        if "fake-music-" in request_id:
+            asked = re.search(r"fake-music-(\d+)s-", request_id)
+            duration = float(asked[1]) if asked else 36.0
+            return httpx.Response(
+                200,
+                json={
+                    "audio": {
+                        "url": self.file_url
+                        or f"https://v3.fal.media/files/{request_id}/output.mp3",
+                        "content_type": "audio/mpeg",
+                        "file_name": "music_generated.mp3",
+                        "file_size": size,
+                    },
+                    "duration": duration,
+                },
+            )
         return httpx.Response(
             200,
             json={

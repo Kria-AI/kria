@@ -367,10 +367,12 @@ def test_o1_o2_no_opening_or_a_closed_gate_is_refused(prod_profile) -> None:
         {"op": "remove_full_screen_opening"}, variant=_talking, patches=FULL_OPENING_OPEN, **OPENING
     )
     assert "no full-screen opening" in _refused(no_opening)[0]["detail"]
+    # Closed explicitly: the real gate (SPEAKER_BACKGROUND + SPEAKER_FULL_OPENING) is open in
+    # production (recorded by KRI-1879); the open path is `test_o3_only_the_opening_goes`.
     closed = _run(
         {"op": "remove_full_screen_opening"},
         variant=_full_opening,
-        patches=BACKGROUND_OPEN,
+        patches={**BACKGROUND_OPEN, "background_full_opening_open": lambda *_: False},
         **OPENING,
     )
     assert "isn't available" in _refused(closed)[0]["detail"]

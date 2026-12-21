@@ -122,7 +122,10 @@ def _section(manifest, *, ending_open: bool = True) -> str:
 
     found = capabilities.talking_footage_cutaways(manifest)
     assert found is not None
-    return _talking_cutaways_section(found, ending_open=ending_open)
+    # The planner's own gates (`MainCreatorAgent.render_prompt`): the insert lane is open in
+    # production (PHONE_TALKING_INSERT_CLIPS_ENABLED), which changes the opening and the tail.
+    inserts_open = bool(capabilities.insert_clip_candidates(manifest))
+    return _talking_cutaways_section(found, ending_open=ending_open, inserts_open=inserts_open)
 
 
 def _brief(*, only: tuple[str, ...] = ("r1", "r2", "r3", "r4")) -> CreativeBrief:
@@ -202,6 +205,10 @@ def test_f2_a_voiceover_edit_teaches_nothing(monkeypatch):
 
 def test_f2_flag_off_bytes_are_the_prompt_without_the_section(monkeypatch):
     _gates(monkeypatch)
+    # The cutaway lane alone: with the insert lane open its own section also reads these gates
+    # (`cutaways_open`), so the difference is two sections; that pairing is pinned in
+    # test_insert_and_cutaway_lanes.py (L1-L4, M4).
+    monkeypatch.setattr(settings, "phone_talking_insert_clips_enabled", False)
     manifest = _manifest()
     on = _prompt(manifest)
     section = _section(manifest)
@@ -693,7 +700,10 @@ def test_r4_sound_only_does_not_promise_placement_or_cover_for_the_talks(monkeyp
     section = _section_for(monkeypatch, mention=False, sound=True)
 
     assert "where the creator talks about" not in section
-    assert "in between my speech" not in section
+    # Neither mention example (the insert lane swaps one for the other). With the insert lane
+    # open, "in between my speech" for a clip with sound of its own is that lane's ask (L2).
+    assert "place them in between my speech" not in section
+    assert "show them over my speech" not in section
     assert "the clips that are not the creator speaking to camera" not in section
     assert "cannot be pinned to a word" in section
     assert "voice is muted" in section

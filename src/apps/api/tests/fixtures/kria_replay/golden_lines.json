@@ -32,11 +32,6 @@
             },
             {
               "code": "not_applied_on_route",
-              "subject": "licensed_sfx",
-              "text": "I can't add sound effects on this video yet, so none will be played"
-            },
-            {
-              "code": "not_applied_on_route",
               "subject": "transitions",
               "text": "I can't crossfade between clips on this video yet, so each clip cuts straight to the next"
             }
@@ -55,7 +50,7 @@
               "requirement_id": "g3"
             }
           ],
-          "card": "Heads-up for this video:\n- I can't use the opening hook idea (\"Nobody tells you this about the old town\") on this video yet, so it won't be shown as text\n- I can't apply the kinetic caption style on this video yet, so it won't be used\n- I can't add the treatments (zoom, shake) on this video yet, so they won't be applied\n- I can't feature one hero clip on this video yet, so every clip is cut the same way\n- I can't use the planned overlay display on this video yet, so it won't be shown\n- I can't add sound effects on this video yet, so none will be played\n- I can't crossfade between clips on this video yet, so each clip cuts straight to the next"
+          "card": "Heads-up for this video:\n- I can't use the opening hook idea (\"Nobody tells you this about the old town\") on this video yet, so it won't be shown as text\n- I can't apply the kinetic caption style on this video yet, so it won't be used\n- I can't add the treatments (zoom, shake) on this video yet, so they won't be applied\n- I can't feature one hero clip on this video yet, so every clip is cut the same way\n- I can't use the planned overlay display on this video yet, so it won't be shown\n- I can't crossfade between clips on this video yet, so each clip cuts straight to the next"
         },
         "voice_no_captions": {
           "lines": [],
@@ -150,11 +145,6 @@
             },
             {
               "code": "not_applied_on_route",
-              "subject": "licensed_sfx",
-              "text": "Bu videoya henüz ses efekti ekleyemiyorum, hiçbiri çalmayacak"
-            },
-            {
-              "code": "not_applied_on_route",
               "subject": "transitions",
               "text": "Bu videoda klipler arasında henüz yumuşak geçiş yapamıyorum, o yüzden her klip bir sonrakine doğrudan kesiliyor"
             }
@@ -173,7 +163,7 @@
               "requirement_id": "g3"
             }
           ],
-          "card": "Bu video için not:\n- Açılış kanca fikrini (\"Nobody tells you this about the old town\") bu videoda henüz kullanamıyorum, o yüzden yazı olarak gösterilmeyecek\n- kinetic altyazı stilini bu videoda henüz uygulayamıyorum, kullanılmayacak\n- Şu efektleri (zoom, shake) bu videoda henüz ekleyemiyorum, uygulanmayacak\n- Bu videoda tek bir ana klibi öne çıkaramıyorum, bu yüzden bütün klipler aynı şekilde kesiliyor\n- Planlanan katman gösterimini bu videoda henüz kullanamıyorum, gösterilmeyecek\n- Bu videoya henüz ses efekti ekleyemiyorum, hiçbiri çalmayacak\n- Bu videoda henüz uygulanmayanlar: klipler arası yumuşak geçiş"
+          "card": "Bu video için not:\n- Açılış kanca fikrini (\"Nobody tells you this about the old town\") bu videoda henüz kullanamıyorum, o yüzden yazı olarak gösterilmeyecek\n- kinetic altyazı stilini bu videoda henüz uygulayamıyorum, kullanılmayacak\n- Şu efektleri (zoom, shake) bu videoda henüz ekleyemiyorum, uygulanmayacak\n- Bu videoda tek bir ana klibi öne çıkaramıyorum, bu yüzden bütün klipler aynı şekilde kesiliyor\n- Planlanan katman gösterimini bu videoda henüz kullanamıyorum, gösterilmeyecek\n- Bu videoda klipler arasında henüz yumuşak geçiş yapamıyorum, o yüzden her klip bir sonrakine doğrudan kesiliyor"
         },
         "voice_no_captions": {
           "lines": [],
