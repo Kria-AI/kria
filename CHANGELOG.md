@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.45.0] - 2026-12-21
+
+### Fixed
+- fix(kria): a title look she picked keeps going when she asks for a title colour, in her colour (KRI-1864) (#2848) <!-- release-pr: 2848 -->
+
 ## [0.92.44.0] - 2026-12-21
 
 ### Changed
