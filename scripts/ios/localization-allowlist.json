@@ -204,6 +204,7 @@
   "Features/NativeEditorSession.swift\tInter Regular": 2,
   "Features/NativeEditorSession.swift\tTikTok Sans": 1,
   "Features/NativeEditorSession.swift\tYour story": 1,
+  "Features/NativeEditorSession.swift\t\\(sourcePreviewState), step \\(previewPreparationStage), rebuild \\(sourcePreviewSettledSequence) of \\(sourcePreviewSequence)": 1,
   "Features/NativeEditorSession.swift\tbundled fonts": 2,
   "Features/NativeEditorSession.swift\tclips=\\(document.clips.count);previewClips=\\(count);text=\\(texts);current=\\(hasSourcePreview);saved=\\(gamedayFixtureSaved);state=\\(String(describing: sourcePreviewState));generation=\\(document.revision.baseGeneration);saveState=\\(String(describing: saveState));dirty=\\(hasUnsavedChanges)": 1,
   "Features/NativeEditorView.swift\tYour story": 2,
