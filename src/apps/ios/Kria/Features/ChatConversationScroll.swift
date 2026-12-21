@@ -90,11 +90,18 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         ScrollView(showsIndicators: false) {
             transcript
                 .frame(maxWidth: 620, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.top, 20)
-                .padding(.bottom, 28)
                 .frame(maxWidth: .infinity)
+                // Content margins reach every scroll view below this one; a row's own (clip order strip, chips)
+                // keeps none of the transcript's.
+                .contentMargins(.all, 0, for: .scrollContent)
         }
+        // KRI-1894: the transcript's spacing is content margins, not padding around the lazy stack. Scroll positions
+        // place the lazy stack (the scroll-target layout); with padding around it, its frame was not the content's,
+        // and every placement by it (the bottom edge, and iOS re-anchoring the chat while lazy rows are measured)
+        // landed 16 pt to the side and past the end by the bottom inset less 28 pt. The chat moved a few ms before a
+        // tap aimed at "Open editor" and the tap missed. Margins are part of the insets scroll positions respect, so
+        // the lazy stack's frame is the content's and a placement by it is the end.
+        .contentMargins(.all, ChatConversationSpacing.transcriptMargins, for: .scrollContent)
         .scrollPosition($scrollPosition)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .opacity(isLoaded ? 1 : 0)
@@ -143,7 +150,10 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             // content refills the budget; re-measuring alone cannot keep scrolling.
             // KRI-1842: laid out (insets known) with less room than a row, the lazy stack cannot settle: it guesses the
             // rows it cannot see from the one it can, and the pinned end moves with every guess. Counted for UI tests.
-            if new.viewport < squeezedViewport, new.inset > 0 { Perf.event("chat.squeezedLayout") }
+            // The viewport is measured between the insets, which include the transcript's own margins (KRI-1894).
+            if new.viewport + ChatConversationSpacing.verticalMargins < squeezedViewport, new.inset > 0 {
+                Perf.event("chat.squeezedLayout")
+            }
             watchBlank { $0.contentHeight = new.height }
             guard followsLatest, !userIsScrolling else { return }
             let viewportChanged = old.inset != new.inset || old.viewport != new.viewport
@@ -211,7 +221,11 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             }
         }
         .onScrollGeometryChange(for: ChatBlankViewportWatch.Layout.self) { geometry in
-            .init(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height, bottomInset: geometry.contentInsets.bottom)
+            // Reported without the transcript's own margins (KRI-1894), as measured before they were insets.
+            let margins = ChatConversationSpacing.transcriptMargins
+            return .init(offset: geometry.contentOffset.y + margins.top,
+                         viewport: geometry.containerSize.height + margins.top + margins.bottom,
+                         bottomInset: geometry.contentInsets.bottom - margins.bottom)
         } action: { old, layout in
             blankWatch.layout = layout
             #if DEBUG
@@ -238,7 +252,8 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             watchBlank { $0.isCovered = new }
         }
         .onDisappear { blankWatch.stop() }
-        .kriaScrollEdgeFade(length: ScrollEdgeFadeMetrics.ChatPaperScrim.height, aboveBottomInset: true, paperBottomScrim: true)
+        .kriaScrollEdgeFade(length: ScrollEdgeFadeMetrics.ChatPaperScrim.height, aboveBottomInset: true, paperBottomScrim: true,
+                            ownMargins: ChatConversationSpacing.transcriptMargins)
         .overlay(alignment: .bottom) {
             ZStack {
                 if !followsLatest {
@@ -321,7 +336,10 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             offset = geometry.contentOffset
             let endY = max(0, geometry.contentSize.height - geometry.containerSize.height)
             end = CGPoint(x: 0, y: endY)
-            overshoots = offset.y > endY - geometry.contentInsets.top + 0.5 || abs(offset.x) > 0.5
+            // At rest the offset sits at minus the leading inset (the transcript's 16 pt margin, KRI-1894), as it sits
+            // at minus the top inset at the top.
+            overshoots = offset.y > endY - geometry.contentInsets.top + 0.5
+                || abs(offset.x + geometry.contentInsets.leading) > 0.5
         }
     }
 
@@ -428,6 +446,10 @@ enum ChatConversationSpacing {
     static let row: CGFloat = 20
     /// Between two files of one media strip. Each file is its own row, pulled up to this distance.
     static let mediaStrip: CGFloat = 8
+    /// Around the transcript, under the header and above the composer. Content margins, never padding around the
+    /// lazy stack: scroll positions place that stack, and it must fill the content (KRI-1894).
+    static let transcriptMargins = EdgeInsets(top: 20, leading: 16, bottom: 28, trailing: 16)
+    static var verticalMargins: CGFloat { transcriptMargins.top + transcriptMargins.bottom }
 }
 
 /// Kept outside SwiftUI's state like `HeightFollowBudget`: recording it inside a geometry callback must not redraw.
