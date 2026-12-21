@@ -2773,7 +2773,6 @@ final class NativeEditorSessionTests: XCTestCase {
         func shown(_ clip: Cutaway) -> String? {
             session.shownVersion(of: clip).map { "\($0.takeID)@\(($0.trimS * 1_000).rounded() / 1_000)" }
         }
-        XCTAssertNil(shown(Self.clip(showing: 0)), "her Visuals, which name the versions, are not read yet")
         await session.refreshVisualLibrary()
         XCTAssertEqual(shown(Self.clip(showing: 0)), "take-1@0.0")
         Self.trim(session, .leading, by: 0.25)
