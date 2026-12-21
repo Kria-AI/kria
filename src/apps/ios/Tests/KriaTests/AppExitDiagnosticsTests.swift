@@ -17,6 +17,8 @@ import XCTest
 /// - iOS's free-text reason (its description can name files, URLs or other apps) reaches the diagnostics file or the
 ///   public Console log, cut short but not cleaned, instead of only its namespace and code (review on #2857);
 /// - a reason in another shape, or a "namespace" or "code" that is really words, is kept as if it were a code;
+/// - the fields are cleaned but the path from iOS's crash report to the two outputs (the saved diagnostics file and
+///   the Console line) still carries the raw reason;
 /// - normal exits alone write a row that pushes a failure out of the diagnostics ring.
 final class AppExitDiagnosticsTests: XCTestCase {
     private var directory: URL!
@@ -171,6 +173,34 @@ final class AppExitDiagnosticsTests: XCTestCase {
         }
         XCTAssertEqual(AppExitReport.crashFields(signal: nil, exceptionType: nil, exceptionCode: nil, reason: nil,
                                                  build: nil, frames: ""), unknown)
+    }
+
+    /// Review on #2857: the same crash fields go to the saved diagnostics file and to the public Console log, so a sample
+    /// reason's text must be absent from both, with its namespace and code still there.
+    func testACrashReportsReasonTextIsInNeitherTheDiagnosticsFileNorTheConsoleLine() throws {
+        let diagnostics = FileManager.default.temporaryDirectory.appendingPathComponent("exit-diag-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: diagnostics, withIntermediateDirectories: true)
+        NativePreviewDiagnostics.directoryOverride = diagnostics
+        defer {
+            NativePreviewDiagnostics.directoryOverride = nil
+            try? FileManager.default.removeItem(at: diagnostics)
+        }
+        let sentinel = "Holiday-in-Lisbon-7Q2X"
+        let reason = "Namespace FRONTBOARD, Code 0x8badf00d, Description: scene-update watchdog transgression: "
+            + "/private/var/mobile/Containers/Data/Application/Documents/\(sentinel).mov"
+
+        let consoleLine = AppExitDiagnostics.recordCrash(signal: 9, exceptionType: 10, exceptionCode: 0, reason: reason,
+                                                         build: "2240", frames: "SwiftUI+0x3abc10")
+        let saved = try String(contentsOf: diagnostics.appendingPathComponent("native-preview-diagnostics.json"),
+                               encoding: .utf8)
+
+        for (output, text) in [("Console line", consoleLine), ("diagnostics file", saved)] {
+            XCTAssertFalse(text.contains(sentinel), "the reason's text is not in the \(output)")
+            XCTAssertFalse(text.contains("Description"), "the reason's description is not in the \(output)")
+            XCTAssertTrue(text.contains("FRONTBOARD") && text.contains("0x8badf00d"),
+                          "the \(output) still names the watchdog kill by its namespace and code")
+        }
+        XCTAssertTrue(consoleLine.hasPrefix("ios-crash-report "), "the Console line is the crash record")
     }
 
     func testAHangReportKeepsItsLengthAndFrames() {
