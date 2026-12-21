@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.53.0] - 2026-12-21
+
+### Changed
+- fix(locks): store a generated picture with no lock held (KRI-1865 PR C) (#2854) <!-- release-pr: 2854 -->
+
 ## [0.92.52.0] - 2026-12-21
 
 ### Changed
