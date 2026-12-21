@@ -35,11 +35,12 @@ F8  The stop point is never reached, or the second request never waits for the f
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 import uuid
 from collections.abc import Callable
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from cryptography.fernet import Fernet
@@ -351,6 +352,60 @@ def test_an_account_deletion_never_deadlocks_with_a_persona_edit(world, her, mon
         answer, deleted, waited = _interleave(edit, EDIT_WRITES_PERSONA, delete_account)
     assert (_answer(answer), _answer(deleted)) == (200, 204)
     assert waited or first == "deletion", "the second request never waited: no overlap"
+
+
+# Pair 7
+
+
+def _plan_build(world, monkeypatch):
+    """The plan-build task, with a fixed one-idea answer in place of the model."""
+    from app.agents._schemas.content_plan import ContentPlanOutput, PlanItemSpec
+    from app.tasks import content_plan_build
+
+    world.db.execute(
+        text("UPDATE personas SET persona = CAST(:persona AS jsonb) WHERE user_id = :id"),
+        {
+            "persona": json.dumps(
+                {
+                    "summary": "you film football training",
+                    "content_pillars": ["training"],
+                    "tone": "warm",
+                    "audience": "young players",
+                    "posting_cadence": "3 posts/week",
+                    "sample_topics": ["dribbling"],
+                }
+            ),
+            "id": world.user_id,
+        },
+    )
+    world.db.commit()
+    answer = ContentPlanOutput(items=[PlanItemSpec(day_index=1, theme="training", idea="drill")])
+    agent = MagicMock()
+    agent.run.return_value = answer
+    monkeypatch.setattr(content_plan_build, "default_client", MagicMock())
+    monkeypatch.setattr(content_plan_build, "ContentPlanGeneratorAgent", lambda _client: agent)
+    monkeypatch.setattr(content_plan_build, "_dedup_and_replace", lambda *_a, **_k: answer)
+    plan_id = str(world.db.get_one(PlanItem, world.item.id).content_plan_id)
+    return lambda: content_plan_build.generate_content_plan.run(plan_id, 0)
+
+
+PLAN_BUILD_ADDS_IDEAS = r"^INSERT INTO plan_items\b"
+DELETION_LOCKS_PLANS = r"FROM content_plans\b.*FOR NO KEY UPDATE"
+
+
+@pytest.mark.parametrize("first", ["plan", "deletion"])
+def test_an_account_deletion_never_deadlocks_with_a_plan_build(world, her, monkeypatch, first):
+    """The task wrote the plan (a trigger then takes her media lock) and then her onboarding
+    status. The deletion takes her row, then her media lock, then the plan."""
+    _onboarding(world, "persona_ready")  # so the task writes her row
+    delete_account = _account_deletion(world, her, monkeypatch)
+    build = _plan_build(world, monkeypatch)
+    if first == "plan":
+        built, deleted, waited = _interleave(build, PLAN_BUILD_ADDS_IDEAS, delete_account)
+    else:
+        deleted, built, waited = _interleave(delete_account, DELETION_LOCKS_PLANS, build)
+    assert (_answer(built), _answer(deleted)) == (None, 204)
+    assert waited, "the second request never waited: no overlap"
 
 
 # Pair 12, and why the photo-story routes change with the routes above

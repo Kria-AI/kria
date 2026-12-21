@@ -2262,6 +2262,8 @@ async def cancel_turn(
             approval.status = "cancelled"
             approval_ids.append(str(approval.id))
             await _withdraw_staged_tap(db, approval=approval, item=_plan_item, thread=thread)
+    # KRI-1845: a card waiting for her answer is not work in progress; closing it stops nothing.
+    card_was_showing = turn.status == "awaiting_approval"
     turn.cancel_requested_at = now
     turn.status = "cancelled"
     turn.completed_at = now
@@ -2292,9 +2294,16 @@ async def cancel_turn(
     )
     if steered_to is not None:
         with reply_language_for(thread_reply_language(thread)):
-            stopped_line = say(
-                en="Stopped. Working on your newer message instead.",
-                tr="Durdurdum. Bunun yerine yeni mesajın üzerinde çalışıyorum.",
+            stopped_line = (
+                say(
+                    en="I closed that plan. Working on your newer message instead.",
+                    tr="O planı kapattım. Bunun yerine yeni mesajın üzerinde çalışıyorum.",
+                )
+                if card_was_showing
+                else say(
+                    en="Stopped. Working on your newer message instead.",
+                    tr="Durdurdum. Bunun yerine yeni mesajın üzerinde çalışıyorum.",
+                )
             )
         await _append_event(
             db,
