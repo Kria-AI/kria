@@ -20,6 +20,18 @@ R2  A dropped added text is said as "one text change for ...", so she is not tol
 R3  The finished-render review, rebuilt from the saved record, loses the difference.
 R4  Turkish (or German) falls back to English, or keeps the "not added" reading.
 R5  A record saved before this change (no op) is said differently, or breaks the review.
+
+Added after review (Tadic, 2026-12-21, "a later successful edit removed or replaced those words"):
+R6  A dropped change to words that a later, kept edit removes is said as "is in your video".
+R7  A dropped change to words that a later, kept edit rewrites is said as "is in your video",
+    though those words are gone.
+R8  The saved record loses whether the words were on screen, so the finished-render review
+    says something other than the variant notes.
+R9  A dropped added text whose words are on screen anyway (another row holds them) is said as
+    "Left out".
+Whether the words are on screen is read from the composed rows, never from the op alone. When
+they are not, or it is not known (a record saved before this change), the note keeps main's
+line, which claims neither.
 """
 
 from __future__ import annotations
@@ -77,6 +89,41 @@ TEXT_DROPPED = Gate(
 )
 
 
+# Her own words cannot be taken away: a later remove or rewrite of her title is itself dropped
+# (`copy_changed`), so "is in your video" holds for them. A line Kria wrote can: the harness's
+# place label on a clip, which her brief does not ask for word for word.
+LABEL = "Beşiktaş"
+# The words main's line names: it claims neither that the text is there nor that it is gone.
+NEITHER = f"Left out one text change for {_quoted(LABEL)} because I couldn't make it fit"
+
+
+def _label_id(snapshot: dict) -> str:
+    return next(bar["id"] for bar in snapshot["text_bars"] if bar["text"] == LABEL)
+
+
+def _then(change: dict) -> Gate:
+    """A retime of the label that fails, then a kept `change` to the same row."""
+    return Gate(
+        "replay_failed",
+        lambda snap: [
+            _add(GOOD),
+            {
+                "op": "set_texts_timing",
+                "selector": {"ids": [_label_id(snap)]},
+                "start_s": snap["total_duration_s"] + 1,
+                "end_s": snap["total_duration_s"] + 5,
+            },
+            {**change, "selector": {"ids": [_label_id(snap)]}},
+        ],
+        note=NEITHER,
+        gone=LABEL,
+    )
+
+
+WORDS_REMOVED = _then({"op": "remove_texts"})
+WORDS_REWRITTEN = _then({"op": "rewrite_text", "text": "Ortaköy"})
+
+
 def _review(job, variant: dict, language: str) -> str:
     thread = SimpleNamespace(id=THREAD, creator_id=None)
     execution = SimpleNamespace(result={}, target_draft_id=None)
@@ -117,17 +164,46 @@ def test_a_dropped_text_says_it_was_left_out(harness, monkeypatch):  # noqa: F81
     assert "eklemedim" in _review(job, variant, "tr")
 
 
+@pytest.mark.parametrize("gate", [WORDS_REMOVED, WORDS_REWRITTEN], ids=["removed", "rewritten"])
+def test_a_dropped_change_to_words_a_later_edit_took_away_never_says_they_are_there(
+    harness,  # noqa: F811
+    monkeypatch,
+    gate,
+):
+    """R6, R7, R8: the retime of the "Beşiktaş" label fails, and a later kept edit removes or
+    rewrites it. The words are not on screen, so neither the variant notes nor the
+    finished-render review (en, tr) says they are."""
+    job, variant = _render(harness, monkeypatch, gate)
+
+    assert _squash(LABEL) not in _drawn(job)
+    assert gate.note in (variant.get("phone_repair_notes") or [])
+    english = _review(job, variant, "en")
+    assert gate.note in english
+    assert "is in your video" not in english
+    assert "videoda duruyor" not in _review(job, variant, "tr")
+
+
+THERE = "“Moray” is in your video, but I couldn't make one change to it fit"
+GONE = "Left out “Moray” because I couldn't make it fit"
+MAINS = "Left out one text change for “Moray” because I couldn't make it fit"
+
+
 @pytest.mark.parametrize(
-    "op,expected",
+    "op,shown,expected",
     [
-        ("patch_text", "“Moray” is in your video, but I couldn't make one change to it fit"),
-        ("add_text", "Left out “Moray” because I couldn't make it fit"),
-        (None, "Left out one text change for “Moray” because I couldn't make it fit"),
+        ("patch_text", True, THERE),
+        ("patch_text", False, MAINS),
+        ("patch_text", None, MAINS),
+        ("add_text", False, GONE),
+        ("add_text", None, GONE),
+        ("add_text", True, MAINS),
+        (None, None, MAINS),
     ],
 )
-def test_the_saved_record_keeps_which_kind_of_drop_it_was(op, expected):
-    """R3, R5: the review reads the saved record; a record without an op reads as before."""
-    drop = TextDrop(reason="replay_failed", action="dropped", text="Moray", op=op)
+def test_the_saved_record_keeps_which_kind_of_drop_it_was(op, shown, expected):
+    """R3, R5, R8, R9: the review reads the saved record. "Is in your video" needs the words on
+    screen, "Left out" needs them gone; otherwise, and for a record without an op, main's line."""
+    drop = TextDrop(reason="replay_failed", action="dropped", text="Moray", op=op, shown=shown)
     plan = {"unified_montage": {"text_drops": text_drops_record("g1", [drop])}}
 
     with reply_language_for("en"):

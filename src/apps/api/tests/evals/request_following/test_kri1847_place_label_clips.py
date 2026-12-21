@@ -18,10 +18,16 @@ P1  A label whose quote only one clip of a joined window shows still covers ever
 P2  Narrowing makes the label unreadable: the quoted clip alone is shorter than a readable
     window, or too short for the heading and detail together. Then it must keep the window.
 P3  A quote that every clip of the window shows is narrowed anyway.
-P4  A quote shown by the first and last clip of a window is narrowed to one of them, leaving
-    the label off a clip that shows the place.
+P4  A quote shown by the first and last clip of a window, neither of which reads alone, loses
+    the window: the label is cut to one unreadable clip. One label cannot skip the clip between
+    them, so it keeps the window, as on main.
 P5  The narrowed label keeps the window's media ids, so the binding names clips it is not on.
 P6  A running guide (B1) line is moved off its window, so the bare-clip count calls it missing.
+
+Added after review (Tadic, 2026-12-21, "clips 1 and 3 but not 2"):
+P7  Clips 1 and 3 of a window show the quote and clip 2 does not: the label still covers clip 2
+    although clip 3 reads alone. A label left off one clip that shows the place is fine; a label
+    over a clip that is not the place is the incident.
 """
 
 from __future__ import annotations
@@ -178,7 +184,8 @@ def test_a_quote_every_clip_shows_keeps_the_window():
 
 
 def test_a_quote_on_the_first_and_last_clip_keeps_both():
-    """P4: the span runs from the first quoted clip to the last, never a gap."""
+    """P4: neither quoting clip (1.63 s, 1.7 s) reads alone, and one label cannot skip the stairs
+    between them, so it keeps the window, as on main."""
     snapshot = _draft()
     snapshot["slots"][1]["seen"]["text"] = "the Inca fortress walls above the road"
     snapshot["slots"][3]["seen"]["text"] = "the Inca fortress walls from the square"
@@ -187,6 +194,23 @@ def test_a_quote_on_the_first_and_last_clip_keeps_both():
     ops = _placed(snapshot, "Inca fortress walls")
 
     assert set(_spans(ops)) == {(window["start_s"], window["end_s"])}
+
+
+def test_a_label_skips_the_clip_between_its_quotes_when_one_side_reads_alone():
+    """P7, P5: road and square show the walls, the path between them does not. The square reads
+    alone, so heading and detail sit on the square and never on the path."""
+    snapshot = _draft(road_s=0.8, stairs_s=0.8, square_s=4.5)
+    snapshot["slots"][1]["seen"]["text"] = "the Inca fortress walls above the road"
+    snapshot["slots"][2]["seen"]["text"] = "walking up a dirt path"
+    snapshot["slots"][3]["seen"]["text"] = "the Inca fortress walls from the square"
+    assert _only_window(snapshot)["media_ids"] == ["road", "stairs", "square"]
+    square = snapshot["slots"][3]
+
+    ops = _placed(snapshot, "Inca fortress walls")
+
+    assert [op["text"] for op in ops] == [HEADING, DETAIL]
+    assert set(_spans(ops)) == {(square["output_start_s"], square["output_end_s"])}
+    assert {tuple(op["research"]["media_ids"]) for op in ops} == {("square",)}
 
 
 def test_a_guide_line_keeps_its_window():
