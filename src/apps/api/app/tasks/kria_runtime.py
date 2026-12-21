@@ -8242,6 +8242,9 @@ _WORKER_TEXT_TR: dict[str, str] = {
     "I can rebuild the edit so it shows this, or you can relax the requirement.": (
         "Düzenlemeyi bunu gösterecek şekilde yeniden kurabilirim ya da bu isteği esnetebilirsin."
     ),
+    "Tell me which confirmed clip should keep its sound, or say I can leave one of them out.": (
+        "Hangi onaylı klibin sesini tutmamı istediğini söyle, ya da birini bırakabileceğimi söyle."
+    ),
     (
         "Ask for it to be rendered on your iPhone, where I can check it, or tell me to drop "
         "that requirement."

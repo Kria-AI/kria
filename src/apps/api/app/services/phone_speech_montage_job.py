@@ -43,6 +43,7 @@ from app.services.creator_render_contract import (
     CONTRACT_FIELD,
     job_requires_camera_speech,
     read_render_contract,
+    refuse_unmatched_camera_sources,
     verify_phone_recipe,
 )
 from app.services.phone_sfx_choice import RECEIPT_FIELD as SFX_CHOICE_FIELD
@@ -381,10 +382,16 @@ def run_phone_speech_montage_job(
         from app.services.export_duration_policy import approved_export_maximum  # noqa: PLC0415
         from app.services.length_policy_state import read_length_policy  # noqa: PLC0415
 
+        source_audio = {b.media_id: b.original.has_audio for b in bindings}
+        # Mute a non-required original that assembly left audible, and refuse a
+        # missing required source here. verify_phone_recipe repeats the same set
+        # check; this call keeps that failure from being a rebuild of the same plan.
+        if contract.audio_source_ids:
+            refuse_unmatched_camera_sources(recipe, contract.audio_source_ids, source_audio)
         verify_phone_recipe(
             contract,
             recipe,
-            source_audio={b.media_id: b.original.has_audio for b in bindings},
+            source_audio=source_audio,
             length_policy=read_length_policy(snapshot, contract),
             max_export_duration_s=approved_export_maximum(snapshot, contract),
         )
@@ -808,10 +815,13 @@ def run_phone_voice_behind_footage_job(
     from app.services.export_duration_policy import approved_export_maximum  # noqa: PLC0415
     from app.services.length_policy_state import read_length_policy  # noqa: PLC0415
 
+    source_audio = {b.media_id: b.original.has_audio for b in bindings}
+    if contract.audio_source_ids:
+        refuse_unmatched_camera_sources(recipe, contract.audio_source_ids, source_audio)
     verify_phone_recipe(
         contract,
         recipe,
-        source_audio={b.media_id: b.original.has_audio for b in bindings},
+        source_audio=source_audio,
         composition=verified,
         length_policy=read_length_policy(snapshot, contract),
         max_export_duration_s=approved_export_maximum(snapshot, contract),

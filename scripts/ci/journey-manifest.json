@@ -207,7 +207,7 @@
       "id": "kri-492-length-ownership",
       "needs_native": true,
       "fixture_dir": "kri-492",
-      "api_tests": "tests/kria/test_runtime_simpler_version_loop.py tests/kria/test_brief_binding.py tests/kria/test_request_binding_journey.py tests/kria/test_render_retry_postgres.py tests/agents/test_main_creator_voice_mode.py tests/kria/test_voice_flag_gating.py tests/services/test_phone_speech_montage_job.py tests/services/test_render_route.py tests/services/test_render_route_invariance.py tests/tasks/test_route_shadow_dispatch.py tests/tasks/test_unified_montage_dispatch.py tests/tasks/test_voice_behind_footage_dispatch.py tests/integration/test_media_collections.py tests/integration/test_camera_roll_execution.py tests/services/test_strict_export_duration.py tests/routes/test_strict_export_duration.py tests/services/test_length_policy.py tests/services/test_length_owner_choices.py tests/services/test_phone_editor_render_contract.py",
+      "api_tests": "tests/kria/test_runtime_simpler_version_loop.py tests/kria/test_brief_binding.py tests/kria/test_request_binding_journey.py tests/kria/test_render_retry_postgres.py tests/agents/test_main_creator_voice_mode.py tests/kria/test_voice_flag_gating.py tests/services/test_phone_speech_montage_job.py tests/services/test_speech_montage_planning.py tests/services/test_render_route.py tests/services/test_render_route_invariance.py tests/tasks/test_route_shadow_dispatch.py tests/tasks/test_unified_montage_dispatch.py tests/tasks/test_voice_behind_footage_dispatch.py tests/integration/test_media_collections.py tests/integration/test_camera_roll_execution.py tests/services/test_strict_export_duration.py tests/routes/test_strict_export_duration.py tests/services/test_length_policy.py tests/services/test_length_owner_choices.py tests/services/test_phone_editor_render_contract.py",
       "paths": [
         "src/apps/api/app/services/length_policy.py",
         "src/apps/api/app/services/length_policy_state.py",
@@ -217,6 +217,7 @@
         "src/apps/api/app/services/generative_jobs.py",
         "src/apps/api/app/services/phone_editor.py",
         "src/apps/api/app/services/phone_speech_montage_job.py",
+        "src/apps/api/app/services/speech_montage_planning.py",
         "src/apps/api/app/services/device_render.py",
         "src/apps/api/app/tasks/content_plan_build.py",
         "src/apps/api/app/routes/creator_agent.py",
@@ -257,6 +258,7 @@
         "src/apps/api/tests/agents/test_main_creator_voice_mode.py",
         "src/apps/api/tests/kria/test_voice_flag_gating.py",
         "src/apps/api/tests/services/test_phone_speech_montage_job.py",
+        "src/apps/api/tests/services/test_speech_montage_planning.py",
         "src/apps/api/tests/tasks/test_voice_behind_footage_dispatch.py",
         "src/apps/api/app/services/actual_export_verification.py",
         "src/apps/api/app/cli/verify_device_export.py",
@@ -2281,7 +2283,8 @@
       "needs_native": false,
       "api_tests": "tests/kria/test_turkish_chat_guard.py tests/evals/test_semantic_edit_proposal_evals.py",
       "paths": [
-        "src/apps/api/tests/fixtures/agent_evals/semantic_edit_proposal/golden/"
+        "src/apps/api/tests/fixtures/agent_evals/semantic_edit_proposal/golden/",
+        "src/apps/api/tests/kria/test_turkish_chat_guard.py"
       ]
     },
     {

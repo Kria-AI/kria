@@ -933,6 +933,24 @@ def _planning_retry(kind: str) -> tuple[int, int] | None:
     return min(_PLANNING_RETRY_MAX_S, _PLANNING_RETRY_BASE_S * 3**retries), retries + 1
 
 
+def _audio_source_trace_ids(exc: BaseException) -> dict[str, list[str]]:
+    """Media ids from a camera-audio mismatch. The trace stores ids and nothing else."""
+    expected = getattr(exc, "expected_audio_source_ids", None)
+    actual = getattr(exc, "actual_audible_source_ids", None)
+    if expected is None and actual is None:
+        return {}
+
+    def ids(value: object) -> list[str]:
+        if isinstance(value, str) or not isinstance(value, (list, tuple)):
+            return []
+        return [item for item in value if isinstance(item, str) and item and " " not in item]
+
+    return {
+        "expected_audio_source_ids": ids(expected),
+        "actual_audible_source_ids": ids(actual),
+    }
+
+
 def _record_phone_plan_failure(
     exc: BaseException, *, failure_reason: str, kind: str, retry_in_s: int | None
 ) -> None:
@@ -942,6 +960,7 @@ def _record_phone_plan_failure(
     from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
 
     try:
+        audio_ids = _audio_source_trace_ids(exc)
         record_pipeline_event(
             "assembly",
             "phone_plan_retry_scheduled" if retry_in_s is not None else "phone_plan_failed",
@@ -957,6 +976,7 @@ def _record_phone_plan_failure(
                     if kind == "bug"
                     else {}
                 ),
+                **audio_ids,
             },
         )
     except Exception:  # noqa: BLE001 - diagnostics never mask the failure

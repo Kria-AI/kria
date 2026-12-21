@@ -477,3 +477,94 @@ def test_no_voice_ids_keeps_the_old_input_shape() -> None:
         load_words=lambda _c: (words, "en"),
     )
     assert stub.seen[0].voice_clip_ref is None
+
+
+def _span(resolution) -> float:
+    return sum(
+        (section.source_end_s - section.source_start_s)
+        if section.kind == "speech"
+        else section.duration_s
+        for section in resolution.sections
+    )
+
+
+def test_omitted_required_source_is_grounded_before_the_plan_is_ready() -> None:
+    """The planner used one of two confirmed sources. Both must still be heard."""
+    first, words_a = _speaker("src-a")
+    second, words_b = _speaker("src-b")
+    result, _ = _run(
+        [first, second, *_others(7)],
+        _plan(
+            {"kind": "montage", "duration_s": 6.0, "cut_s": 1.0},
+            {"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"},
+        ),
+        {"src-a": words_a, "src-b": words_b},
+        required_source_ids=("src-a", "src-b"),
+        speech_required=True,
+        target_duration_s=40,
+    )
+    assert result.status == "ready"
+    heard = {section.media_id for section in result.sections if section.kind == "speech"}
+    assert heard == {"src-a", "src-b"}
+    added = [section for section in result.sections if section.media_id == "src-b"]
+    assert len(added) == 1
+    assert added[0].source_end_s - added[0].source_start_s >= 0.8
+    assert _span(result) <= 40 * 1.1
+    assert any("confirmed audio clip" in note for note in result.adjustments)
+
+
+def test_both_required_sources_already_used_stay_unchanged() -> None:
+    first, words_a = _speaker("src-a")
+    second, words_b = _speaker("src-b")
+    result, _ = _run(
+        [first, second, *_others(2)],
+        _plan(
+            {"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"},
+            {"kind": "speech", "clip_ref": "c2", "quote": "it changed my whole morning routine"},
+        ),
+        {"src-a": words_a, "src-b": words_b},
+        required_source_ids=("src-a", "src-b"),
+        speech_required=True,
+    )
+    assert result.status == "ready"
+    assert [section.media_id for section in result.sections] == ["src-a", "src-b"]
+    assert not any("confirmed audio clip" in note for note in result.adjustments)
+
+
+def test_required_source_that_cannot_fit_asks_before_a_ready_plan() -> None:
+    first, words_a = _speaker("src-a")
+    second, words_b = _speaker("src-b")
+    result, _ = _run(
+        [first, second, *_others(2)],
+        _plan(
+            {"kind": "montage", "duration_s": 2.0},
+            {"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"},
+        ),
+        {"src-a": words_a, "src-b": words_b},
+        required_source_ids=("src-a", "src-b"),
+        speech_required=True,
+        target_duration_s=3,
+        target_is_ceiling=True,
+    )
+    assert result.status == "needs_creator"
+    assert result.sections == []
+    assert "longer video" in (result.question or "")
+
+
+def test_required_source_without_a_playable_line_asks_instead_of_guessing() -> None:
+    first, words_a = _speaker("src-a")
+    second, _ = _speaker("src-b")
+    thin = _words("one two three four five six")
+    for index, word in enumerate(thin):
+        word["start_s"] = round(index * 0.05, 3)
+        word["end_s"] = round(index * 0.05 + 0.02, 3)
+    result, _ = _run(
+        [first, second, *_others(1)],
+        _plan({"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"}),
+        {"src-a": words_a, "src-b": thin},
+        required_source_ids=("src-a", "src-b"),
+        speech_required=True,
+    )
+    assert result.status == "needs_creator"
+    assert "spoken line" in (result.question or "")
+    assert "src-b" not in (result.question or "")
