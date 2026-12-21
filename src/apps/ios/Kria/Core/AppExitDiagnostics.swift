@@ -35,11 +35,21 @@ enum AppExitDiagnostics {
         MXMetricManager.shared.add(AppExitReports.shared)
     }
 
-    /// One event in the diagnostics file and one line in the release log.
-    static func record(_ stage: String, _ fields: [String: String]) {
+    /// One event in the diagnostics file and one line in the release log. Returns the line it logged.
+    @discardableResult static func record(_ stage: String, _ fields: [String: String]) -> String {
         NativePreviewDiagnostics.record(stage, fields: fields)
-        let line = fields.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
-        log.error("\(stage, privacy: .public) \(line, privacy: .public)")
+        let line = ([stage] + fields.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }).joined(separator: " ")
+        log.error("\(line, privacy: .public)")
+        return line
+    }
+
+    /// iOS's crash report, reduced by `AppExitReport.crashFields` (the reason's namespace and code, never its text),
+    /// written to both outputs. Returns the Console line.
+    @discardableResult static func recordCrash(signal: Int?, exceptionType: Int?, exceptionCode: Int?, reason: String?,
+                                               build: String?, frames: String) -> String {
+        record("ios-crash-report", AppExitReport.crashFields(signal: signal, exceptionType: exceptionType,
+                                                             exceptionCode: exceptionCode, reason: reason,
+                                                             build: build, frames: frames))
     }
 }
 
@@ -194,11 +204,11 @@ final class AppExitReports: NSObject, MXMetricManagerSubscriber, Sendable {
     func didReceive(_ payloads: [MXDiagnosticPayload]) {
         for payload in payloads {
             for crash in payload.crashDiagnostics ?? [] {
-                AppExitDiagnostics.record("ios-crash-report", AppExitReport.crashFields(
+                AppExitDiagnostics.recordCrash(
                     signal: crash.signal?.intValue, exceptionType: crash.exceptionType?.intValue,
                     exceptionCode: crash.exceptionCode?.intValue, reason: crash.terminationReason,
                     build: crash.metaData.applicationBuildVersion,
-                    frames: AppExitReport.topFrames(callStackJSON: crash.callStackTree.jsonRepresentation())))
+                    frames: AppExitReport.topFrames(callStackJSON: crash.callStackTree.jsonRepresentation()))
             }
             for hang in payload.hangDiagnostics ?? [] {
                 AppExitDiagnostics.record("ios-hang-report", AppExitReport.hangFields(
