@@ -2433,6 +2433,9 @@
     "Checking the sources took longer than I can wait.": "Die Prüfung der Quellen hat länger gedauert, als ich warten kann.",
     "The AI service failed while the sources were being checked.": "Der KI-Dienst ist bei der Prüfung der Quellen ausgefallen.",
     "You chose the version without the sourced facts.": "Du hast die Version ohne die belegten Fakten gewählt.",
-    "I didn't make a new draft. The last one is no longer waiting for your approval.": "Ich habe keinen neuen Entwurf erstellt. Der letzte wartet nicht mehr auf deine Freigabe."
+    "I didn't make a new draft. The last one is no longer waiting for your approval.": "Ich habe keinen neuen Entwurf erstellt. Der letzte wartet nicht mehr auf deine Freigabe.",
+    "I stopped the captions just under your face so they don't cover it.": "Ich habe die Untertitel nur bis knapp unter dein Gesicht verschoben, damit sie es nicht verdecken.",
+    "I stopped the captions just above your face so they don't cover it.": "Ich habe die Untertitel nur bis knapp über dein Gesicht verschoben, damit sie es nicht verdecken.",
+    "The captions would cover your face if they moved that way": "Die Untertitel würden dein Gesicht verdecken, wenn sie in diese Richtung gingen"
   }
 }
