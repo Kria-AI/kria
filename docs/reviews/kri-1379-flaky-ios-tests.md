@@ -186,12 +186,9 @@ What the repeat runs showed (2026-12-21, slower runners than on 2026-12-18):
   yet (at most 0.45 s can be observed), and excusing legs shorter than the flick's delay afterwards makes the rule
   unfailable on a congested runner (its red control would then fail).
 
-Not changed until the owner decides (KRI-1861 PR):
-
-1. Treat it as an app issue: pause or deprioritise tile decoding while a drag is interactive, then hold every leg to
-   the rule as above.
-2. Keep the strict rule for the thumbnails-off drive and only report the legs of the thumbnails-loading drive.
-3. Keep today's rule (a coin toss on runners whose limit is near 200 ms, unfailable on slower ones).
+Follow-up, per review of the KRI-1861 PR (2026-12-21): this PR does not fix the stall. The app fix is separate work:
+give preview updates priority over thumbnail decoding during a drag, then repeat the test with thumbnails on and off,
+and replay on a physical iPhone. The stricter rule waits for that fix.
 
 The candidate fix is commit 217ba704b on `claude/kri-1861-flaky-tests-b4be80`.
 
