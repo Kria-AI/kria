@@ -2996,14 +2996,20 @@ private struct CreationWorkspaceView: View {
             if let id { researchSelection.cardChanged(to: id) }
         }
         .task(id: editorReturns) { await refreshAfterLeavingTheEditor() }
-        .fullScreenCover(isPresented: $showsResult, onDismiss: { editorReturns += 1 }) {
-            // Chat <-> Editor is a switch, not a page rising from the bottom: the
-            // editor cross-dissolves over the chat (see `WorkspaceCrossfade`).
-            WorkspaceCrossfade(dismiss: { dismissEditor() }) { close in
-                if isSlidePostProject {
-                    // Defensive: never present the video editor for a slide post.
-                    Color.clear.onAppear { close() }
-                } else {
+        // The cover is gone: `refreshAfterLeavingTheEditor` re-reads the suggestions for this return.
+        .fullScreenCover(isPresented: $showsResult, onDismiss: { editorReturns += 1 }) { editorCover }
+    }
+
+    /// The editor over the chat. Kept out of `body`: its modifier chain is long enough that the type checker gave up when
+    /// this closure, inline there, grew by one modifier (KRI-1849, run 50793229491).
+    private var editorCover: some View {
+        // Chat <-> Editor is a switch, not a page rising from the bottom: the
+        // editor cross-dissolves over the chat (see `WorkspaceCrossfade`).
+        WorkspaceCrossfade(dismiss: { dismissEditor() }) { close in
+            if isSlidePostProject {
+                // Defensive: never present the video editor for a slide post.
+                Color.clear.onAppear { close() }
+            } else {
                 NativeEditorView(
                     project: currentProject,
                     sharedSession: editorSession,
@@ -3017,10 +3023,9 @@ private struct CreationWorkspaceView: View {
                     onBack: close
                 )
                 .environmentObject(model)
-                }
             }
-            .onDisappear { Perf.event("editor.coverGone") }
         }
+        .onDisappear { Perf.event("editor.coverGone") }
     }
 
     /// The transcript runs full-bleed and the header and composer float over it
