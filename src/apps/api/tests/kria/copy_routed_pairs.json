@@ -4692,6 +4692,166 @@
    "{number}. klip ({name})"
   ],
   [
+   "app/kria/planner.py",
+   "Planning your edit from your clips",
+   "Kliplerinden düzenlemeni planlıyorum"
+  ],
+  [
+   "app/kria/planner.py",
+   "Checking the plan against your request",
+   "Planı isteğinle karşılaştırıyorum"
+  ],
+  [
+   "app/routes/_copilot.py",
+   "Fixing 1 edit the editor refused",
+   "Editörün kabul etmediği {count} değişikliği düzeltiyorum"
+  ],
+  [
+   "app/routes/_copilot.py",
+   "Fixing {count} edits the editor refused",
+   "Editörün kabul etmediği {count} değişikliği düzeltiyorum"
+  ],
+  [
+   "app/routes/_copilot.py",
+   "Writing the reply",
+   "Yanıtı yazıyorum"
+  ],
+  [
+   "app/routes/_copilot.py",
+   "Reading your request and the editor",
+   "İsteğini ve editörü okuyorum"
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "Checking 1 edit in your editor",
+   "Editörde {count} değişikliği kontrol ediyorum"
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "Checking {count} edits in your editor",
+   "Editörde {count} değişikliği kontrol ediyorum"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Made {who} bigger",
+   "{who} büyüttüm"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Made {who} smaller",
+   "{who} küçülttüm"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Set the transition after {who}",
+   "{who} sonrası geçiş değişti"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Set the transition after {who} to {kind}",
+   "{who} sonrası geçiş değişti → {kind}"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Cut",
+   "Kesme"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Crossfade",
+   "Çapraz geçiş"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Dip to Black",
+   "Siyaha geçiş"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Flash",
+   "Flaş"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "white",
+   "beyaz"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "black",
+   "siyah"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "grey",
+   "gri"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "red",
+   "kırmızı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "orange",
+   "turuncu"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "yellow",
+   "sarı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "green",
+   "yeşil"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "turquoise",
+   "turkuaz"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "blue",
+   "mavi"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "purple",
+   "mor"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "pink",
+   "pembe"
+  ],
+  [
+   "app/kria/route_capabilities/_lines.py",
+   "clean",
+   "Temiz"
+  ],
+  [
+   "app/kria/route_capabilities/_lines.py",
+   "kinetic",
+   "Hareketli"
+  ],
+  [
+   "app/kria/route_capabilities/_lines.py",
+   "karaoke",
+   "Karaoke"
+  ],
+  [
+   "app/kria/route_capabilities/_lines.py",
+   "editorial",
+   "Editoryal"
+  ],
+  [
+   "app/kria/plan_payloads.py",
+   "Story style",
+   "Hikâye stili"
+  ],
+  [
    "app/agents/editor_ops_v2/caption_lines.py",
    "I stopped the captions just under your face so they don't cover it.",
    "Altyazıları yüzünü kapatmasın diye yüzünün hemen altında durdurdum."
@@ -5977,6 +6137,16 @@
    "app/services/choice_questions.py",
    "A title, then one line on every clip, as if you were telling it.",
    "Bir başlık, ardından her klipte sanki sen anlatıyormuşsun gibi bir satır."
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Made {who} bigger ({old:g}→{new:g}px)",
+   "{who} büyüttüm ({old:g}→{new:g}px)"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Made {who} smaller ({old:g}→{new:g}px)",
+   "{who} küçülttüm ({old:g}→{new:g}px)"
   ]
  ]
 }

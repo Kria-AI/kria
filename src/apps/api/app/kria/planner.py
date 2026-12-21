@@ -4254,10 +4254,17 @@ async def _call_main_creator(
         )
 
     async def _call() -> MainCreatorOutput:
-        publish_step("Planning your edit from your clips")
+        publish_step(
+            say(en="Planning your edit from your clips", tr="Kliplerinden düzenlemeni planlıyorum")
+        )
         try:
             plan = await asyncio.to_thread(_run_agent)
-            publish_step("Checking the plan against your request")
+            publish_step(
+                say(
+                    en="Checking the plan against your request",
+                    tr="Planı isteğinle karşılaştırıyorum",
+                )
+            )
             return plan
         except (ProviderOutcomeUnknownError, ProviderQuotaExceededError, AiBudgetExceededError):
             # Provider work may still be billable, or a spend cap answers the same on every

@@ -3600,7 +3600,7 @@ def _seed_lisbon_editor_job(user_id, thread_id, session_id) -> list[str]:  # noq
             "Make the lisbon text smaller",
             {"size_scale": 0.8},
             "first",
-            "Done: Made 'Must visit spots in Lisbon' smaller (52→41.6px).",
+            "Done: Made 'Must visit spots in Lisbon' smaller.",
         ),
     ],
 )

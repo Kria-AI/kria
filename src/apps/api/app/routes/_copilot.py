@@ -405,9 +405,17 @@ async def _repaired(
 
         if repair.rejected:
             count = len(repair.rejected)
-            publish_step(f"Fixing {count} {'edit' if count == 1 else 'edits'} the editor refused")
+            publish_step(
+                say(
+                    en="Fixing 1 edit the editor refused"
+                    if count == 1
+                    else "Fixing {count} edits the editor refused",
+                    tr="Editörün kabul etmediği {count} değişikliği düzeltiyorum",
+                    count=count,
+                )
+            )
         else:
-            publish_step("Writing the reply")
+            publish_step(say(en="Writing the reply", tr="Yanıtı yazıyorum"))
         try:
             repaired = await asyncio.to_thread(
                 agent.run,
@@ -491,7 +499,7 @@ async def run_copilot_turn(
             thought_summary_callback=current_thought_publisher(),
         )
 
-    publish_step("Reading your request and the editor")
+    publish_step(say(en="Reading your request and the editor", tr="İsteğini ve editörü okuyorum"))
     try:
         output: EditCopilotOutput = await asyncio.to_thread(
             agent.run, agent_input, ctx=run_context()
