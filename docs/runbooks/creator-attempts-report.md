@@ -219,8 +219,11 @@ groups them, so a failure that hits several creators shows up once, by stage and
 - **Recovered:** a finished video later in the same project marks the project's open incidents
   recovered (`recovered_by = job:<id>`). They stay in the table and in `recovered` counts.
 - **Unresolved** (the default list) needs an incident that has not recovered. A refusal group is
-  listed only when it repeats (one creator twice within 7 days, or two creators); otherwise it
-  appears under `seen_once`.
+  listed only when it repeats; otherwise it appears under `seen_once`. Two ways to repeat:
+  - **one creator twice within 7 days:** the 7 days apply only here, to one creator's own
+    attempts;
+  - **two or more creators:** anywhere in the report window (`days`, 30 by default and at
+    most), with no 7-day limit between them.
 - **Repeated or one-off:** every group carries `repeated` (the same rule). One-off groups stay
   visible but apart: a one-off failure is listed in `groups` after every repeated group, a
   one-off refusal under `seen_once`. One attempt read twice (a second run, the overlap, a
