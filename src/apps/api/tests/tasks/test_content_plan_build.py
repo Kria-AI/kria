@@ -4254,6 +4254,20 @@ def test_phone_subtitled_lanes_invalid_request_maps_to_invalid_clips(
     assert warning_call.kwargs["error"] == "phone lane request is invalid"
 
 
+# Every app module that imports ``parse_edit_proposal`` by name at module level, the
+# schema itself first (function-level imports read it there).
+# ``test_every_module_level_parse_edit_proposal_holder_is_listed`` keeps this complete.
+_PARSE_EDIT_PROPOSAL_HOLDERS = (
+    "app.schemas.edit_proposal",
+    "app.routes.admin_plan_items",
+    "app.routes.creation_threads",
+    "app.routes.plan_items",
+    "app.services.creator_sessions",
+    "app.services.edit_proposals",
+    "app.tasks.edit_proposal_build",
+)
+
+
 def _guided_voiceover_dispatch_setup(
     monkeypatch: pytest.MonkeyPatch, *, phone_guided_narration_rendering_enabled: bool
 ) -> tuple:
@@ -4310,9 +4324,17 @@ def _guided_voiceover_dispatch_setup(
         ),
         design_fallback=None,
     )
-    monkeypatch.setattr(
-        "app.schemas.edit_proposal.parse_edit_proposal", lambda _value: fake_proposal
-    )
+    # KRI-1892: import every module that binds the parser by name before faking it, and
+    # fake it there too. A holder first imported inside this window would otherwise bind
+    # the fake for good (monkeypatch only restores what it set), and a later test in the
+    # same xdist worker would read a SimpleNamespace as its proposal.
+    import importlib
+
+    # All imported before any is patched: a holder imported after the schema is patched
+    # would bind the fake at import, and monkeypatch would "restore" the fake.
+    holders = [importlib.import_module(name) for name in _PARSE_EDIT_PROPOSAL_HOLDERS]
+    for holder in holders:
+        monkeypatch.setattr(holder, "parse_edit_proposal", lambda _value: fake_proposal)
 
     from app.config import settings
 
@@ -4363,6 +4385,24 @@ def test_guided_voiceover_setup_leaves_no_fake_parser_in_a_module_imported_meanw
         import app.services.edit_proposals  # noqa: F401 - first import, inside the window
 
     assert sys.modules[name].parse_edit_proposal is real_parse
+
+
+def test_every_module_level_parse_edit_proposal_holder_is_listed() -> None:
+    """KRI-1892: a new module-level importer of the parser would bring the leak back."""
+    import ast
+    from pathlib import Path
+
+    app_dir = Path(__file__).resolve().parents[2] / "app"
+    holders = {"app.schemas.edit_proposal"}
+    for path in app_dir.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.ImportFrom) and any(
+                alias.name == "parse_edit_proposal" for alias in node.names
+            ):
+                relative = path.relative_to(app_dir.parent).with_suffix("")
+                holders.add(".".join(relative.parts))
+    assert holders == set(_PARSE_EDIT_PROPOSAL_HOLDERS)
 
 
 def test_phone_gate_guided_voiceover_rejected_when_new_flag_off(
