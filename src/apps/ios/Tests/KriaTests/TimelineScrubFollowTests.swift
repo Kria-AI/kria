@@ -37,6 +37,9 @@ import XCTest
 /// - The keyframe lane's generator, made on the drag's first sample, delays the next samples enough that a burst reads
 ///   as a fast move.
 ///
+/// KRI-1895, with the stricter back-and-forth rule of KRI-1861 (`Pace`): it failed about 4 drives in 40 with thumbnails
+/// loading, each a turn right after the flick with no new frame for 0.4-1.1 s while the flick's tiles decoded on the
+/// one shared tile decoder. A moving drag now holds tile decodes (`TimelineThumbnailDragGate`).
 /// The edit is real: draft slots compiled by `NativeEditorRenderCompiler`, played through `LivePreviewComposition`
 /// (the editor's compositor), scrubbed through `NativeEditorSession.scrub(to:)` with the production frame renderer.
 /// Every shown frame is identified from its pixels, never from the timestamp the session reports.
@@ -87,9 +90,9 @@ final class TimelineScrubFollowTests: XCTestCase {
                 lane = TimelineBenchHost(TimelineBenchLane(model: laneModel, clips: clips, geometry: TimelineBenchGeometry()))
             }
             defer { lane?.close() }
-            let turnCost = try await reversalRenderSeconds(rig: rig, fps: fps)
-            let trace = try await drive(rig: rig, slot: slot, fps: fps) { laneModel.time = $0 }
-            let (values, legs) = trace.report(fps: fps, framesPerSlot: Int((slot * fps).rounded()), legFloor: 2 * turnCost)
+            let pace = Pace(turnCost: try await reversalRenderSeconds(rig: rig, fps: fps))
+            let trace = try await drive(rig: rig, slot: slot, fps: fps, leg: pace.leg) { laneModel.time = $0 }
+            let (values, legs) = trace.report(fps: fps, framesPerSlot: Int((slot * fps).rounded()), pace: pace)
             var report = values
             report["thumbnails_loading"] = thumbnails
             report["scrub_copies_import_ms_per_minute"] = Int(Double(copyMs) / footageMinutes)
@@ -104,13 +107,13 @@ final class TimelineScrubFollowTests: XCTestCase {
             XCTAssertEqual(trace.settled, trace.expected, "Letting go just after the cut must show that exact frame")
             XCTAssertLessThan(release.original, 1, "The frame shown on release must be the original's, not the scrub copy's")
             XCTAssertEqual(report["stale_jumps"] as? Int, 0, "A frame must never move the preview away from the finger")
-            // A leg shorter than two turn renders cannot show a new frame on this machine however lanes are scheduled
-            // (`reversalRenderSeconds`). On a Mac simulator that is ~80 ms, so every 100-200 ms leg is held to the rule;
-            // a CI runner measured 229-398 ms on a slow run, where the same legs cannot be filled.
-            // KRI-1861: the message names each failing leg, its length against its limit and what the screen showed.
+            // Each leg lasts half again two turn renders on this machine (`Pace`), so every leg is held to the rule and
+            // none is decided by timer jitter at its limit; the first turn after the flick has its own budget (KRI-1861).
+            // The message names each failing leg, its length against its limit and what the screen showed.
             let failing = legs.filter(\.fails)
-            XCTAssertTrue(failing.isEmpty, "Every leg of a rapid back-and-forth that outlasts two turn renders must show a new frame"
-                          + " (thumbnails \(thumbnails ? "loading" : "off")): " + failing.map(\.description).joined(separator: "; "))
+            XCTAssertTrue(failing.isEmpty, "Every leg of a rapid back-and-forth must show a new frame, the first turn after the flick"
+                          + " within \(Int(pace.postFlickBudget * 1000)) ms (thumbnails \(thumbnails ? "loading" : "off")): "
+                          + failing.map(\.description).joined(separator: "; "))
             if ProcessInfo.processInfo.environment["KRIA_TIMELINE_GATE"] == "1" {
                 XCTAssertLessThanOrEqual(report["input_to_frame_p95_ms"] as? Double ?? .infinity, 50)
                 // Review acceptance (12 December): the flick, and the turns right after it, each on its own.
@@ -126,6 +129,42 @@ final class TimelineScrubFollowTests: XCTestCase {
         attachment.name = "kri1788-scrub"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    /// KRI-1861 red control: the back-and-forth rule above still fails a preview that stops following. The session shows
+    /// no new drag still (`withholdsScrubStillsForTesting`) for one leg well after the flick, then from the first turn
+    /// after the flick until release. Sizing legs from this machine's speed and giving that turn its own budget must
+    /// not have made either unfailable.
+    func testTheBackAndForthRuleFailsWhenThePreviewStopsFollowing() async throws {
+        let spec = TimelineBenchmarkMedia.Spec()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("kri1861-red-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let copies = TimelineScrubCopies()
+        var urls: [URL] = []
+        for index in 0..<3 {
+            let url = directory.appendingPathComponent("clip-\(index).mp4")
+            try await TimelineBenchmarkMedia.writeVideo(to: url, clip: index, spec: spec)
+            let made = try await bounded("the scrub copy of \(url.lastPathComponent)") { await copies.prepare(for: url) }
+            XCTAssertNotNil(made, "A scrub copy of \(url.lastPathComponent)")
+            urls.append(url)
+        }
+        let slot = spec.seconds - 1, fps = Double(spec.fps)
+        let framesPerSlot = Int((slot * fps).rounded())
+        let rig = try await Rig.make(urls: urls, slot: slot)
+        let pace = Pace(turnCost: try await reversalRenderSeconds(rig: rig, fps: fps))
+
+        // Leg 4 begins three legs (4.5 floors) after the first turn after the flick, past that turn's own wait for a frame
+        // (0.24-0.63 s on CI, against 4.5 floors of 0.75-1.3 s), so it is held to the rule.
+        let quiet = try await drive(rig: rig, slot: slot, fps: fps, leg: pace.leg, withholding: 4...4) { _ in }
+        let quietLegs = quiet.report(fps: fps, framesPerSlot: framesPerSlot, pace: pace).legs
+        let fourth = try XCTUnwrap(quietLegs.first { $0.number == 4 })
+        XCTAssertEqual(fourth.verdict, .silent, "A leg with no new frame fails: \(fourth)")
+
+        let fresh = try await Rig.make(urls: urls, slot: slot)
+        let stalled = try await drive(rig: fresh, slot: slot, fps: fps, leg: pace.leg, withholding: 1...6) { _ in }
+        let first = try XCTUnwrap(stalled.report(fps: fps, framesPerSlot: framesPerSlot, pace: pace).legs.first)
+        XCTAssertEqual(first.verdict, .overBudget, "A first turn after the flick that shows nothing fails its budget: \(first)")
     }
 
     /// Mean per-channel difference (0-255) of the still shown after release from the same frame rendered fresh from
@@ -160,7 +199,10 @@ final class TimelineScrubFollowTests: XCTestCase {
 
     private struct Segment { let from: Double; let to: Double; let seconds: Double; var phase = "" }
 
-    private func drive(rig: Rig, slot: Double, fps: Double, scroll: (Double) -> Void) async throws -> Trace {
+    /// `leg`: how long each back-and-forth leg lasts (`Pace.leg`). `withholding`: the legs (numbered from the first turn)
+    /// during which the session shows no new drag still, for the red control.
+    private func drive(rig: Rig, slot: Double, fps: Double, leg: Double, withholding: ClosedRange<Int>? = nil,
+                       scroll: (Double) -> Void) async throws -> Trace {
         let cut1 = slot, cut2 = 2 * slot
         let release = cut2 + 2.25 / fps
         // A slow drag across a cut, a flick, a rapid back-and-forth, a slow drag back over the next cut, then a quick
@@ -171,7 +213,7 @@ final class TimelineScrubFollowTests: XCTestCase {
         for half in 0..<6 {
             let up = half.isMultiple(of: 2)
             let from = half == 0 ? pivot : (up ? pivot - 0.4 : pivot + 0.4)
-            segments.append(Segment(from: from, to: up ? pivot + 0.4 : pivot - 0.4, seconds: half == 0 ? 0.1 : 0.2,
+            segments.append(Segment(from: from, to: up ? pivot + 0.4 : pivot - 0.4, seconds: half == 0 ? 0.1 : leg,
                                     phase: "back_and_forth"))
         }
         segments.append(Segment(from: pivot - 0.4, to: cut2 - 0.6, seconds: 1.4, phase: "slow_back"))
@@ -203,6 +245,7 @@ final class TimelineScrubFollowTests: XCTestCase {
                 let before = previous.to - previous.from, after = segment.to - segment.from
                 if before * after < 0 { trace.reversals.append((segmentStart, after > 0 ? 1 : -1, segment.phase)) }
             }
+            if let withholding { rig.session.withholdsScrubStillsForTesting = withholding.contains(trace.reversals.count) }
             while true {
                 let progress = min(1, (now() - segmentStart) / segment.seconds)
                 let position = segment.from + (segment.to - segment.from) * progress
@@ -214,6 +257,7 @@ final class TimelineScrubFollowTests: XCTestCase {
             }
         }
         trace.release = now()
+        rig.session.withholdsScrubStillsForTesting = false
         rig.session.finishScrubbing()
         let deadline = now() + 3
         while now() < deadline, trace.shown.last?.identity != trace.expected || now() < trace.release + 0.5 {
@@ -260,9 +304,30 @@ final class TimelineScrubFollowTests: XCTestCase {
         return TimelineBenchStats.percentile(samples, 0.5)
     }
 
+    /// How fast the back-and-forth goes on this machine, and what it is held to (KRI-1861). Failure modes written down
+    /// before the change: a leg barely longer than its limit is passed or failed by timer jitter (CI: 200 ms legs
+    /// against limits of 212-286 ms); the idle calibration misses what the first turn after the flick costs (the preview
+    /// is still catching up on the flick); a longer leg or a looser rule lets a preview that stopped following pass.
+    private struct Pace {
+        /// Two turn renders (`reversalRenderSeconds`): a leg shorter than this cannot show a new frame on this machine
+        /// however lanes are scheduled. About 80 ms on a Mac simulator, 160-290 ms on a CI runner.
+        let legFloor: Double
+        /// Each back-and-forth leg lasts half again the floor, so every leg is held to the rule; never under the 200 ms
+        /// the gesture was designed with (a Mac keeps the measured gesture).
+        var leg: Double { max(0.2, 1.5 * legFloor) }
+        /// The first turn after the flick, counted to the first frame shown after it: about a second on a CI runner
+        /// without hardware decode (the flick's backlog), tens of milliseconds on a Mac. 1.5 s, or three floors on a
+        /// machine slower still.
+        var postFlickBudget: Double { max(1.5, 3 * legFloor) }
+
+        init(turnCost: Double) { legFloor = 2 * turnCost }
+    }
+
     /// One leg of the gesture, from a turn to the next turn (or to release), as the screen showed it (KRI-1861).
     private struct Leg: CustomStringConvertible {
-        enum Verdict: String { case shown, short, silent }
+        /// `postFlick`: no new frame while the first turn after the flick was still waiting within its budget.
+        /// `overBudget`: the first turn after the flick showed nothing within its budget.
+        enum Verdict: String { case shown, short, silent, postFlick = "post_flick", overBudget = "over_budget" }
         let number: Int
         let phase: String
         /// When the turn came, from the start of the gesture.
@@ -277,7 +342,7 @@ final class TimelineScrubFollowTests: XCTestCase {
         let finger: Int
         let verdict: Verdict
 
-        var fails: Bool { verdict == .silent }
+        var fails: Bool { verdict == .silent || verdict == .overBudget }
         var json: [String: Any] {
             ["leg": number, "phase": phase, "at_ms": Self.ms(at), "length_ms": Self.ms(length), "limit_ms": Self.ms(limit),
              "first_frame_ms": firstFrame.map(Self.ms) ?? -1, "display_frame": display ?? -1, "finger_frame": finger,
@@ -301,7 +366,8 @@ final class TimelineScrubFollowTests: XCTestCase {
         var reversals: [(time: Double, direction: Int, phase: String)] = []
         var settled: Identity?
 
-        func report(fps: Double, framesPerSlot: Int, legFloor: Double) -> (values: [String: Any], legs: [Leg]) {
+        func report(fps: Double, framesPerSlot: Int, pace: Pace) -> (values: [String: Any], legs: [Leg]) {
+            let legFloor = pace.legFloor
             func timelineFrame(_ identity: Identity?) -> Int? { identity.map { $0.clip * framesPerSlot + $0.frame } }
             func fingerFrame(_ position: Double) -> Int { Int((position * fps + 1e-6).rounded(.down)) }
             let gesture = shown.filter { $0.time <= release }
@@ -364,6 +430,11 @@ final class TimelineScrubFollowTests: XCTestCase {
             var reversalToFinger: [Int] = []
             var silentLegs = 0, shortSilentLegs = 0
             var legs: [Leg] = []
+            // The first turn after the flick is held to its own budget, counted to the first frame shown after it; a leg
+            // that begins while that turn is still waiting within the budget is part of it. Any later leg is held to the
+            // rule, and so is every leg once the budget has run out.
+            let firstTurnWait = reversals.first.flatMap { turn in gesture.first { $0.time > turn.time }.map { $0.time - turn.time } }
+            let postFlickEnd = reversals.first.map { $0.time + min(firstTurnWait ?? .infinity, pace.postFlickBudget) } ?? start
             for (index, reversal) in reversals.enumerated() {
                 let origin = display(at: reversal.time)
                 let next = index + 1 < reversals.count ? reversals[index + 1].time : release
@@ -379,12 +450,18 @@ final class TimelineScrubFollowTests: XCTestCase {
                 reversalToFinger.append(atFinger.map { Int((($0.time - reversal.time) * 1000).rounded()) } ?? -1)
                 let firstFrame = gesture.first { $0.time > reversal.time && $0.time <= next }
                 let length = next - reversal.time
-                var verdict = Leg.Verdict.shown
                 if firstFrame == nil {
                     silentLegs += 1
-                    if length < legFloor { shortSilentLegs += 1; verdict = .short } else { verdict = .silent }
+                    if length < legFloor { shortSilentLegs += 1 }
                 }
-                legs.append(Leg(number: index + 1, phase: reversal.phase, at: reversal.time - start, length: length, limit: legFloor,
+                let verdict: Leg.Verdict
+                if index == 0, (firstTurnWait ?? .infinity) > pace.postFlickBudget { verdict = .overBudget }
+                else if firstFrame != nil { verdict = .shown }
+                else if reversal.time < postFlickEnd { verdict = .postFlick }
+                else if length < legFloor { verdict = .short }
+                else { verdict = .silent }
+                legs.append(Leg(number: index + 1, phase: reversal.phase, at: reversal.time - start, length: length,
+                                limit: index == 0 ? pace.postFlickBudget : legFloor,
                                 firstFrame: firstFrame.map { $0.time - reversal.time }, display: origin,
                                 finger: finger(at: reversal.time), verdict: verdict))
             }
@@ -434,6 +511,10 @@ final class TimelineScrubFollowTests: XCTestCase {
                 "reversal_legs_without_new_frame": silentLegs,
                 "reversal_legs_without_new_frame_shorter_than_two_turn_renders": shortSilentLegs,
                 "two_turn_renders_ms": Int(legFloor * 1000),
+                "back_and_forth_leg_ms": Int(pace.leg * 1000),
+                "post_flick_budget_ms": Int(pace.postFlickBudget * 1000),
+                "first_turn_after_flick_ms": firstTurnWait.map { Int(($0 * 1000).rounded()) } ?? -1,
+                "reversal_legs_failing": legs.filter(\.fails).count,
                 "display_to_finger_frames_p50": TimelineBenchStats.percentile(distances, 0.5),
                 "display_to_finger_frames_p95": TimelineBenchStats.percentile(distances, 0.95),
                 "display_to_finger_frames_max": distances.max() ?? 0,
