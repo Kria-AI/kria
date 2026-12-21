@@ -110,8 +110,9 @@ final class AppRunMarkerStore: @unchecked Sendable {
     }
 }
 
-/// The fields each record keeps: build numbers, codes, iOS's own reason text and binary names with offsets (which a
-/// matching build's symbols turn into function names). Never anything a creator typed, filmed or made.
+/// The fields each record keeps: build numbers, codes, the namespace and code of iOS's reason, and binary names with
+/// offsets (which a matching build's symbols turn into function names). Never free text, and never anything a creator
+/// typed, filmed or made: the record also goes to the public Console log.
 enum AppExitReport {
     static func endedOnScreenFields(_ previous: AppRunMarker, build: String) -> [String: String] {
         var fields = ["build": previous.build, "thisBuild": build, "step": previous.step ?? "none"]
@@ -144,9 +145,32 @@ enum AppExitReport {
         if let signal { fields["signal"] = String(signal) }
         if let exceptionType { fields["exceptionType"] = String(exceptionType) }
         if let exceptionCode { fields["exceptionCode"] = String(exceptionCode) }
-        // "Namespace FRONTBOARD, Code 0x8badf00d, ..." names a watchdog kill.
-        if let reason, !reason.isEmpty { fields["reason"] = String(reason.prefix(160)) }
+        fields.merge(reasonCodes(reason)) { current, _ in current }
         return fields
+    }
+
+    /// iOS's reason ("Namespace FRONTBOARD, Code 0x8badf00d, Description: …" names a watchdog kill) reduced to its
+    /// namespace and code. The description is free text that can name files, URLs or other apps, so it is never kept;
+    /// a reason in any other shape keeps nothing.
+    static func reasonCodes(_ reason: String?) -> [String: String] {
+        let lead = "Namespace ", codeLead = ", Code "
+        guard let reason, reason.hasPrefix(lead), let codeRange = reason.range(of: codeLead) else { return [:] }
+        let namespace = reason[reason.index(reason.startIndex, offsetBy: lead.count)..<codeRange.lowerBound]
+        let code = reason[codeRange.upperBound...].prefix { $0 != "," && $0 != " " }.lowercased()
+        let digits: ClosedRange<Unicode.Scalar> = "0"..."9"
+        let capitals: ClosedRange<Unicode.Scalar> = "A"..."Z"
+        let hexLetters: ClosedRange<Unicode.Scalar> = "a"..."f"
+        let isNamespace = namespace.unicodeScalars.allSatisfy { capitals.contains($0) || $0 == "_" }
+            && (1...32).contains(namespace.unicodeScalars.count)
+        let isCode: Bool
+        if code.hasPrefix("0x") {
+            let hex = code.dropFirst(2).unicodeScalars
+            isCode = (1...16).contains(hex.count) && hex.allSatisfy { digits.contains($0) || hexLetters.contains($0) }
+        } else {
+            isCode = (1...20).contains(code.unicodeScalars.count) && code.unicodeScalars.allSatisfy { digits.contains($0) }
+        }
+        guard isNamespace, isCode else { return [:] }
+        return ["reasonNamespace": String(namespace), "reasonCode": code]
     }
 
     static func hangFields(seconds: Double, build: String?, frames: String) -> [String: String] {
