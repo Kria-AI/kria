@@ -269,10 +269,208 @@ def test_clean_state_stays_authoritative_without_unseen_chat_lanes() -> None:
 
 
 def test_unsaved_lanes_stay_authoritative_over_an_unseen_chat_head() -> None:
+    """Narrowed by KRI-1883: a lane the creator EDITED stays theirs over a chat head they never
+    staged. An untouched staged lane takes the head's value (``test_kri1883_*`` below)."""
     variant = _variant("G2")
     base = resolve_editor_base(_job(variant), variant, _chat_head(7), _state(_moved()))
     assert base.source == "client_state"
     assert _bars(base.projected)["label"]["text"] == "Creator label"
+    # The phone staged revision 5 and then moved the title and renamed the label by hand.
+    edited = _staged_state(5, _moved()["text_elements"])
+    base = resolve_editor_base(
+        _job(variant), variant, _chat_head(7), edited, ops.SeenDraft(_payload(_YELLOW))
+    )
+    assert base.source == "client_state" and base.fallback_reason is None
+    assert _bars(base.projected)["label"]["text"] == "Creator label"
+
+
+# --- KRI-1883: a state behind the head is rebased onto it, lane by lane -------------------
+# Rows pin the failure modes listed in test_kri1883_queued_stale_editor_state_postgres.py.
+
+
+def _rows(**title: object) -> list[dict]:
+    rows = copy.deepcopy(_variant()["text_elements"])
+    rows[0].update(title)
+    return rows
+
+
+_YELLOW = _rows(color="#FFD60A")
+_WHITE = _rows(color="#FFFFFF")
+
+
+def _payload(rows: list[dict] | None, **lanes: object) -> dict:
+    """A kept chat draft's editor payload (flat commit-shaped lanes, as a turn writes it)."""
+    return {
+        **_IOS_CLEAN_LANES,
+        "base_generation": "G2",
+        **({"text_elements": rows} if rows is not None else {}),
+        **lanes,
+    }
+
+
+def _draft(revision: int, rows: list[dict] | None, *, base: str = "G2", **lanes: object):  # noqa: ANN202
+    payload = {**_payload(rows, **lanes), "base_generation": base}
+    return SimpleNamespace(
+        draft_revision=revision,
+        base_generation_id=base,
+        snapshot_json={"kind": "editor", "editor_payload": payload},
+    )
+
+
+def _staged_state(revision: int | None, rows: list[dict] | None, *, queued=False, **lanes):  # noqa: ANN001, ANN003, ANN202
+    """What the phone sends after staging chat draft ``revision`` (plus any hand edits)."""
+    raw = {
+        "base_generation": "G2",
+        "client_state_id": "cs-staged",
+        "lanes": {
+            **_IOS_CLEAN_LANES,
+            **({"text_elements": rows} if rows is not None else {}),
+            **lanes,
+        },
+        **({"draft_revision": revision} if revision is not None else {}),
+    }
+    return ops.parse_editor_state(raw, queued=queued)
+
+
+def _title(base: ops.EditorBase) -> dict:
+    return _bars(base.projected)["title"]
+
+
+def test_kri1883_an_untouched_lane_takes_the_heads_value() -> None:
+    """F1/F2: the phone staged yellow (rev 5); the head is white (rev 7)."""
+    variant = _variant("G2")
+    state = _staged_state(5, _YELLOW, queued=True)
+    base = resolve_editor_base(
+        _job(variant), variant, _draft(7, _WHITE), state, ops.SeenDraft(_payload(_YELLOW))
+    )
+    assert base.source == "client_state", "F7: the speech-cut guard and undo keep their branch"
+    assert base.fallback_reason == "client_state_rebased_on_head"
+    assert _title(base)["color"] == "#FFFFFF"
+    assert base.prior_payload["text_elements"] == _WHITE
+    assert base.prior_payload["base_generation"] == "G2"
+
+
+def test_kri1883_a_hand_edit_on_a_lane_the_head_left_alone_survives() -> None:
+    """F3: captions and the post title were edited by hand; text was not. Also guards a lane the
+    projection never reads (``title``): it must not be mistaken for untouched."""
+    variant = _variant("G2")
+    cues = [{"id": "c1", "text": "mine", "start_s": 0.0, "end_s": 1.0}]
+    state = _staged_state(5, _YELLOW, caption_cues=cues, title="My title")
+    base = resolve_editor_base(
+        _job(variant), variant, _draft(7, _WHITE), state, ops.SeenDraft(_payload(_YELLOW))
+    )
+    assert _title(base)["color"] == "#FFFFFF"
+    assert base.prior_payload["caption_cues"] == cues
+    assert base.prior_payload["title"] == "My title"
+
+
+def test_kri1883_a_true_conflict_keeps_the_hand_edit() -> None:
+    """F4 (D2): the creator moved the title the head also recoloured: theirs wins, whole lane."""
+    variant = _variant("G2")
+    moved = _rows(color="#FFD60A", x_frac=0.55)
+    state = _staged_state(5, moved, queued=True)
+    base = resolve_editor_base(
+        _job(variant), variant, _draft(7, _WHITE), state, ops.SeenDraft(_payload(_YELLOW))
+    )
+    assert base.source == "client_state" and base.fallback_reason is None
+    assert _title(base)["x_frac"] == 0.55 and _title(base)["color"] == "#FFD60A"
+
+
+def test_kri1883_a_reencoded_untouched_lane_is_still_untouched() -> None:
+    """F10: the phone writes ``role: null`` on a text row it decoded without a role."""
+    variant = _variant("G2")
+    reencoded = [{**row, "role": None} for row in _YELLOW]
+    state = _staged_state(5, reencoded)
+    base = resolve_editor_base(
+        _job(variant), variant, _draft(7, _WHITE), state, ops.SeenDraft(_payload(_YELLOW))
+    )
+    assert _title(base)["color"] == "#FFFFFF"
+
+
+def test_kri1883_a_lane_the_phone_left_at_its_saved_value_is_untouched() -> None:
+    """The phone omits a lane equal to the saved video; the kept draft may spell it out."""
+    variant = _variant("G2")
+    saved = copy.deepcopy(variant["text_elements"])
+    state = _staged_state(5, None, title="My title")
+    base = resolve_editor_base(
+        _job(variant), variant, _draft(7, _WHITE), state, ops.SeenDraft(_payload(saved))
+    )
+    assert _title(base)["color"] == "#FFFFFF"
+    assert base.prior_payload["title"] == "My title"
+
+
+def test_kri1883_music_track_and_window_move_together() -> None:
+    """F11: a hand-moved song window keeps its own track, never the head's track with it."""
+    variant = _variant("G2")
+
+    def window(start: float) -> dict:
+        return {"start_s": start, "alignment": "preserve_cuts"}
+
+    seen = _payload(_YELLOW, music_track_id="t1", music_window=window(0.0))
+    head = _draft(7, _WHITE, music_track_id="t2", music_window=window(1.0))
+    moved = _staged_state(5, _YELLOW, music_track_id="t1", music_window=window(4.0))
+    base = resolve_editor_base(_job(variant), variant, head, moved, ops.SeenDraft(seen))
+    assert base.prior_payload["music_track_id"] == "t1"
+    assert base.prior_payload["music_window"] == window(4.0)
+    assert _title(base)["color"] == "#FFFFFF"
+    untouched = _staged_state(5, _YELLOW, music_track_id="t1", music_window=window(0.0))
+    base = resolve_editor_base(_job(variant), variant, head, untouched, ops.SeenDraft(seen))
+    assert base.prior_payload["music_track_id"] == "t2"
+    assert base.prior_payload["music_window"] == window(1.0)
+
+
+def test_kri1883_a_lane_only_in_the_bootstrap_sections_is_untouched() -> None:
+    """Review: the phone left the post title out (equal to the saved video); the kept draft holds
+    it only in its bootstrap ``sections``. The head's chat title must survive the rebase."""
+    variant = _variant("G2")
+    seen = {**_payload(_YELLOW), "sections": {"title": "Saved title", "text_elements": _WHITE}}
+    head = _draft(7, _WHITE, title="Chat title")
+    state = _staged_state(5, _YELLOW)
+    base = resolve_editor_base(_job(variant), variant, head, state, ops.SeenDraft(seen))
+    assert base.prior_payload["title"] == "Chat title"
+    assert _title(base)["color"] == "#FFFFFF"
+
+
+@pytest.mark.parametrize("revision", [5, None])
+def test_kri1883_a_missing_seen_draft_builds_a_queued_turn_on_the_head(revision) -> None:  # noqa: ANN001
+    """F5 (D1): the seen draft's body was pruned (rev 5) or the build sent no revision."""
+    variant = _variant("G2")
+    queued = _staged_state(revision, _YELLOW, queued=True)
+    base = resolve_editor_base(
+        _job(variant), variant, _draft(7, _WHITE), queued, ops.SeenDraft(None)
+    )
+    assert base.source == "head"
+    assert base.fallback_reason == "client_state_seen_draft_missing"
+    assert _title(base)["color"] == "#FFFFFF"
+    # A turn that did not wait keeps today's behaviour: the phone's state.
+    sent = _staged_state(revision, _YELLOW)
+    base = resolve_editor_base(_job(variant), variant, _draft(7, _WHITE), sent, ops.SeenDraft(None))
+    assert base.source == "client_state" and base.fallback_reason is None
+    assert _title(base)["color"] == "#FFD60A"
+
+
+def test_kri1883_a_state_that_staged_the_head_is_byte_identical() -> None:
+    """F8: same revision as the head; the seen draft (even a stray one) changes nothing."""
+    variant = _variant("G2")
+    state = _staged_state(7, _YELLOW, queued=True)
+    legacy = resolve_editor_base(_job(variant), variant, _draft(7, _WHITE), state)
+    for seen in (None, ops.SeenDraft(_payload(_YELLOW)), ops.SeenDraft(None)):
+        base = resolve_editor_base(_job(variant), variant, _draft(7, _WHITE), state, seen)
+        assert json.dumps(base, sort_keys=True, default=str) == json.dumps(
+            legacy, sort_keys=True, default=str
+        )
+    assert legacy.source == "client_state" and legacy.fallback_reason is None
+    assert _title(legacy)["color"] == "#FFD60A"
+
+
+def test_kri1883_a_head_from_an_older_render_is_not_rebased_onto() -> None:
+    """F12: the head was built on another render; the phone's state stays authoritative."""
+    variant = _variant("G2")
+    state = _staged_state(5, _YELLOW, queued=True)
+    base = resolve_editor_base(
+        _job(variant), variant, _draft(7, _WHITE, base="G1"), state, ops.SeenDraft(None)
+    )
+    assert base.source == "client_state" and _title(base)["color"] == "#FFD60A"
 
 
 def test_parse_editor_state_tolerates_garbage() -> None:
@@ -486,9 +684,9 @@ async def test_planner_snapshot_goes_through_the_resolver(monkeypatch) -> None:
     calls: list[object] = []
     real = planner.resolve_editor_base
 
-    def spy(job, variant, head, state=None):  # noqa: ANN001, ANN202
+    def spy(job, variant, head, state=None, seen=None):  # noqa: ANN001, ANN202
         calls.append(state)
-        return real(job, variant, head, state)
+        return real(job, variant, head, state, seen)
 
     monkeypatch.setattr(planner, "resolve_editor_base", spy)
     state = _state(_moved())

@@ -2293,7 +2293,10 @@ def _speech_snapshot(variant: dict[str, Any], duration_s: float) -> dict[str, An
 def _note_clip_order_divergence(job: Any, variant: dict[str, Any], slots: list[dict]) -> None:
     """KRI-1848: say when the slot rows' output times disagree with their list order, so a wrong
     "last clip" can be traced to it. The chat counts clips in list order either way."""
-    from app.services.editor_clip_order import canonical_clip_order, clip_order_diverges  # noqa: PLC0415
+    from app.services.editor_clip_order import (  # noqa: PLC0415
+        canonical_clip_order,
+        clip_order_diverges,
+    )
     from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
 
     if not clip_order_diverges(slots):
@@ -3206,16 +3209,22 @@ def _state_dict(client_state: Any) -> dict[str, Any]:
     return dict(client_state)
 
 
-def parse_editor_state(raw: Any) -> Any:
-    """Re-validate a persisted turn ``editor_state``; None when absent or unusable."""
+def parse_editor_state(raw: Any, *, queued: bool = False) -> Any:
+    """Re-validate a persisted turn ``editor_state``; None when absent or unusable.
+
+    ``queued``: the turn waited behind another one (``queued_replaces_turn_id``), so its
+    state may predate what that turn wrote (KRI-1883, ``resolve_editor_base``).
+    """
     if not raw:
         return None
     from app.kria.api_schemas import EditorStateIn  # noqa: PLC0415 - import cycle
 
     try:
-        return EditorStateIn.model_validate(raw)
+        state = EditorStateIn.model_validate(raw)
     except Exception:  # noqa: BLE001 - stored client input; never crash the turn
         return None
+    state._queued = queued
+    return state
 
 
 def editor_state_has_lanes(client_state: Any) -> bool:
@@ -3270,16 +3279,247 @@ def _unseen_chat_head(head: Any, variant: dict[str, Any], job: Any, client_state
     return fresh if _carries_edits(fresh) else {}
 
 
+class SeenDraft(NamedTuple):
+    """The kept chat draft a ``client_state`` last staged (``draft_revision``), KRI-1883.
+
+    ``payload`` is that draft's editor payload, or None when it cannot be read: the build
+    sent no revision, retention pruned the body, or it was built on another render.
+    """
+
+    payload: dict[str, Any] | None
+
+
+def _behind_head(head: Any, client_state: Any) -> bool:
+    """True when a state carrying edits was staged from a chat draft older than the head."""
+    if client_state is None or head is None:
+        return False
+    revision = getattr(head, "draft_revision", None)
+    state = _state_dict(client_state)
+    if revision is None or not _carries_edits(state.get("lanes") or {}):
+        return False
+    seen = state.get("draft_revision")
+    return seen is None or seen < revision
+
+
+def _seen_draft_query(head: Any, revision: int) -> Any:
+    from sqlalchemy import select  # noqa: PLC0415
+
+    from app.models import CreatorEditDraft  # noqa: PLC0415
+
+    # Covered by uq_creator_edit_drafts_revision (item_id, variant_key, draft_revision).
+    return select(CreatorEditDraft.snapshot_json).where(
+        CreatorEditDraft.item_id == head.item_id,
+        CreatorEditDraft.variant_key == head.variant_key,
+        CreatorEditDraft.draft_revision == revision,
+    )
+
+
+def _seen_draft(snapshot: Any) -> SeenDraft:
+    if isinstance(snapshot, dict) and snapshot.get("kind") == "editor":
+        payload = snapshot.get("editor_payload")
+        if isinstance(payload, dict) and payload:
+            return SeenDraft(payload)
+    return SeenDraft(None)
+
+
+def load_seen_draft(session: Any, head: Any, client_state: Any) -> SeenDraft | None:
+    """The draft ``client_state`` last staged when the head has moved past it, else None.
+
+    One unique-key read, only for a state behind the head. Pass the result to
+    ``resolve_editor_base``; ``aload_seen_draft`` is the async twin the planner uses.
+    """
+    if not _behind_head(head, client_state):
+        return None
+    revision = _state_dict(client_state).get("draft_revision")
+    if revision is None:
+        return SeenDraft(None)
+    return _seen_draft(session.execute(_seen_draft_query(head, revision)).scalar_one_or_none())
+
+
+async def aload_seen_draft(session: Any, head: Any, client_state: Any) -> SeenDraft | None:
+    """``load_seen_draft`` on an async session."""
+    if not _behind_head(head, client_state):
+        return None
+    revision = _state_dict(client_state).get("draft_revision")
+    if revision is None:
+        return SeenDraft(None)
+    result = await session.execute(_seen_draft_query(head, revision))
+    return _seen_draft(result.scalar_one_or_none())
+
+
+# Lanes the phone stages and exports together (iOS `stagedLaneKeys`, plan_review sections):
+# a hand edit of one is an edit of the group, so the group is rebased whole or not at all.
+_COUPLED_LANES = (
+    ("timeline_slots", "split_screen_sections", "phone_timed_cards"),
+    ("music_track_id", "music_window", "remove_music"),
+    ("motion_scenes", "motion_runtime_hash"),
+)
+# Lanes `project_editor_draft` reads whole: two values that project alike ARE alike. Other
+# lanes (title, lyrics, music_window, ...) are not read there, so only their values compare.
+_PROJECTED_LANES = frozenset(
+    {
+        "text_elements",
+        "caption_cues",
+        "visual_blocks",
+        "sound_effects",
+        "camera_effects",
+        "drawings",
+        "media_overlays",
+        "phone_timed_cards",
+        "orientation",
+        "landscape_fit",
+        "user_song",
+        "speaker_background",
+        "timeline_slots",
+        "split_screen_sections",
+    }
+)
+
+
+def _rebase_lane_keys() -> frozenset[str]:
+    from app.kria.api_schemas import EditorStateLanes  # noqa: PLC0415 - import cycle
+
+    return (
+        frozenset(EditorStateLanes.model_fields)
+        - _NOT_EDIT_KEYS
+        - {
+            "learning_temporary",
+            "deletions",
+        }
+    )
+
+
+def _lane_groups(keys: set[str]) -> list[tuple[str, ...]]:
+    groups = [group for group in _COUPLED_LANES if keys & set(group)]
+    coupled = {key for group in _COUPLED_LANES for key in group}
+    return groups + [(key,) for key in sorted(keys - coupled)]
+
+
+def _strip_none(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _strip_none(item) for key, item in value.items() if item is not None}
+    if isinstance(value, list):
+        return [_strip_none(item) for item in value]
+    return value
+
+
+def _lane_values(lanes: dict[str, Any], group: tuple[str, ...]) -> dict[str, Any]:
+    """``group``'s lanes as the phone re-encodes them: through the state schema, with
+    defaults and nulls (``role: null`` on a row it decoded without one) dropped."""
+    from app.kria.api_schemas import EditorStateLanes  # noqa: PLC0415 - import cycle
+
+    part = {key: lanes[key] for key in group if lanes.get(key) is not None}
+    dumped = EditorStateLanes.model_validate(part).model_dump(
+        mode="json", exclude_none=True, exclude_defaults=True
+    )
+    return _strip_none({key: dumped[key] for key in group if key in dumped})
+
+
+def _lanes_untouched(
+    job: Any,
+    variant: dict[str, Any],
+    ours: dict[str, Any],
+    seen: dict[str, Any],
+    group: tuple[str, ...],
+) -> bool:
+    """True when the phone's ``group`` is still what it staged from ``seen``.
+
+    Equal values, or (a lane the phone left at its saved value is absent on its side, while
+    the kept draft may spell it out) equal projections over the saved variant.
+    """
+    try:
+        mine, theirs = _lane_values(ours, group), _lane_values(seen, group)
+        if mine == theirs:
+            return True
+        if not set(group) <= _PROJECTED_LANES or any(
+            "split_screen_sections" in side and "timeline_slots" not in side
+            for side in (mine, theirs)
+        ):
+            return False
+        return _strip_none(project_editor_draft(variant, mine, job)) == _strip_none(
+            project_editor_draft(variant, theirs, job)
+        )
+    except Exception:  # noqa: BLE001 - untrusted client lanes: an unreadable one is an edit
+        return False
+
+
+def _rebased_on_head(
+    job: Any, variant: dict[str, Any], head: Any, client_state: Any, seen_draft: Any
+) -> EditorBase | None:
+    """KRI-1883: a state with edits staged from a draft older than the head, rebased onto it.
+
+    A message sent while an earlier turn was still running carries what the phone showed
+    then; the earlier turn has since written the head. Lane by lane: a lane still equal to
+    the draft the phone last staged was not touched, so it takes the head's value; any other
+    lane is a hand edit and keeps the phone's (D2: the hand edit wins a true conflict).
+    Unreadable seen draft (D1): a queued turn builds on the head, any other keeps today's
+    behaviour. None means "no rebase": the caller keeps the phone's state.
+    """
+    if seen_draft is None or not _behind_head(head, client_state):
+        return None
+    state_base = str(_state_dict(client_state).get("base_generation") or "")
+    fresh = fresh_editor_head_payload(head, variant, job)
+    if not fresh or str(fresh.get("base_generation") or "") != state_base:
+        return None
+    seen = seen_draft.payload
+    if seen is not None and str(seen.get("base_generation") or "") != state_base:
+        seen = None
+    if seen is None:
+        if not getattr(client_state, "_queued", False):
+            return None
+        return EditorBase(
+            project_editor_draft(variant, fresh, job),
+            fresh,
+            "head",
+            "client_state_seen_draft_missing",
+        )
+    ours = client_state_payload(client_state)
+    # How the phone staged it: a flat value wins, the bootstrap `sections` only fills.
+    nested = seen.get("sections")
+    staged = {**(nested if isinstance(nested, dict) else {}), **seen}
+    rebased = dict(ours)
+    for group in _lane_groups((set(ours) | set(staged) | set(fresh)) & _rebase_lane_keys()):
+        # A lane only in `sections` is the saved video as the editor opened it; the phone
+        # leaves a lane it still shows at that value out, so out on both flat sides = untouched.
+        bootstrap_only = not any(key in ours or seen.get(key) is not None for key in group)
+        if not bootstrap_only and not _lanes_untouched(job, variant, ours, staged, group):
+            continue
+        for key in group:
+            if key in fresh:
+                rebased[key] = copy.deepcopy(fresh[key])
+            else:
+                rebased.pop(key, None)
+    if rebased == ours:
+        return None
+    return EditorBase(
+        project_editor_draft(variant, rebased, job),
+        rebased,
+        "client_state",
+        "client_state_rebased_on_head",
+    )
+
+
 def resolve_editor_base(
-    job: Any, variant: dict[str, Any], head: Any, client_state: Any = None
+    job: Any,
+    variant: dict[str, Any],
+    head: Any,
+    client_state: Any = None,
+    seen_draft: SeenDraft | None = None,
 ) -> EditorBase:
     """THE base a copilot turn edits; the planner snapshot and the compile both call this.
 
     Precedence:
       1. ``client_state`` whose ``base_generation`` equals the variant's current render
-         baseline -> authoritative, the head is IGNORED, unless the state is clean and
-         never saw the head's chat lanes (``_unseen_chat_head``): then the head.
-         A different baseline raises ``EditorStateStaleError`` (never silently rebased).
+         baseline -> the phone's unsaved state. A different baseline raises
+         ``EditorStateStaleError`` (never silently rebased onto another render).
+         a. clean, and it never saw the head's chat lanes (``_unseen_chat_head``,
+            KRI-1333): the head.
+         b. carrying edits, staged from a chat draft OLDER than the head (``seen_draft``,
+            from ``load_seen_draft``; KRI-1883, typically a message queued behind a turn
+            that then wrote the head): rebased onto the head lane by lane, source stays
+            ``client_state`` (``_rebased_on_head``). Callers that pass no ``seen_draft``
+            keep the phone's state as is.
+         c. otherwise authoritative over the head.
          Untrusted: a projection failure falls back to 2/3 with ``fallback_reason``.
       2. the head draft when fresh (``fresh_editor_head_payload``).
       3. the bare saved variant.
@@ -3302,6 +3542,9 @@ def resolve_editor_base(
                 "client_state_unseen_head",
             )
         try:
+            rebased = _rebased_on_head(job, variant, head, client_state, seen_draft)
+            if rebased is not None:
+                return rebased
             prior = client_state_payload(client_state)
             return EditorBase(project_editor_draft(variant, prior, job), prior, "client_state")
         except Exception as exc:  # noqa: BLE001 - client state is untrusted input

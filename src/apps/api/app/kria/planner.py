@@ -319,6 +319,7 @@ from app.services.kria_editor_ops import (
     SPEECH_CUT_NEEDS_SAVE_REPLY,
     EditorDraftBasis,
     EditorStateStaleError,
+    aload_seen_draft,
     background_state,
     build_editor_snapshot,
     client_state_payload,
@@ -3224,7 +3225,9 @@ async def _load_editor_target(
     # ONE resolver (client state > fresh head > saved variant) shared with the draft
     # compile in tasks/kria_runtime so the snapshot and the compile base cannot diverge.
     try:
-        resolved = resolve_editor_base(job, variant, head, editor_state)
+        resolved = resolve_editor_base(
+            job, variant, head, editor_state, await aload_seen_draft(db, head, editor_state)
+        )
     except EditorStateStaleError:
         _miss(
             "editor_state_stale",

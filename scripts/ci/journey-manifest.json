@@ -3813,6 +3813,19 @@
       ]
     },
     {
+      "id": "kri-1883-queued-editor-state",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_kri1883_queued_stale_editor_state_postgres.py tests/kria/test_editor_state_turns.py tests/kria/test_editor_state_turns_postgres.py tests/kria/test_steer_now_postgres.py::test_kri1883_steer_hands_over_on_the_committed_head_not_the_stopped_turn",
+      "paths": [
+        "src/apps/api/app/services/kria_editor_ops.py",
+        "src/apps/api/app/kria/editor_head.py",
+        "src/apps/api/app/kria/editor_repair.py",
+        "src/apps/api/tests/kria/test_kri1883_queued_stale_editor_state_postgres.py",
+        "src/apps/api/tests/kria/test_editor_state_turns.py",
+        "src/apps/api/tests/kria/test_editor_state_turns_postgres.py"
+      ]
+    },
+    {
       "id": "qendresa-13-tight-pauses",
       "needs_native": false,
       "api_tests": "tests/pipeline/test_tight_pause_cut.py tests/pipeline/test_tight_pause_cut_gated_take.py tests/pipeline/test_tight_pause_cut_hot_take.py tests/pipeline/test_voice_guard_cleanup_e2e.py tests/kria/test_tight_pause_ask.py tests/kria/test_tight_pause_receipts.py tests/tasks/test_phone_tight_pauses.py tests/tasks/test_phone_multi_take_tight_pauses.py tests/routes/test_creation_thread_cleanup_requested.py",
