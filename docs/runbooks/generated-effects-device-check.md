@@ -87,8 +87,9 @@ Editing contract:
 - [ ] Export after undo and after restore matches what the editor shows
 - [ ] With generation switched off for the account (local backend), a saved clip still plays,
       saves and exports
-- [ ] With only the effect list closed (local backend), the saved clip keeps its controls: choose
-      another take and Undo still work, and a take made before the switch still arrives
+- [ ] With only the effect list closed (local backend): choosing an already-generated take ("Use
+      this version") and Undo still work; a take in flight when the list closed still arrives; Make
+      clip and generating another take ("Try another version") are refused with the reason
 - [ ] An older build that cannot draw clips keeps the edit or safely declines it (no crash, no
       lost edit)
 
@@ -109,7 +110,7 @@ against a scratch database; they write `<name>.json`, `<name>.png` and `report.j
 | Cancel | `cancel` | The edit is unchanged |
 | Budget out | `budget-out`, or `AI_FAL_VIDEO_BUDGET_USD=0` locally | Refused before the provider; reason `budget_out` |
 | Daily limit | `AI_FAL_DAILY_TAKES_PER_USER=0` locally | Refused before the provider; reason `daily_limit`, "try again tomorrow" |
-| Effect switched off | `GENERATED_EFFECTS_ENABLED_IDS=["01"]` locally | Make clip and another take refused before the provider, reason `effect_off`; saved clips keep choose and Undo and still play |
+| Effect switched off | `GENERATED_EFFECTS_ENABLED_IDS=["01"]` locally | Make clip and "Try another version" refused before the provider, reason `effect_off`; "Use this version" on an already-generated take and Undo still work; saved clips still play |
 | Account not invited | remove the account from `GENERATED_CUTAWAYS_USER_IDS` locally | Reason `not_invited`; saved clips still play |
 | Family switched off | `GENERATED_CUTAWAYS_ENABLED=false` locally | Reason `feature_off`; saved clips still play |
 | Old app | an older build against the same backend | Reason `update_app` only when the server gates are open |
