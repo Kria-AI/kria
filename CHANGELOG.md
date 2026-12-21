@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.60.0] - 2026-12-21
+
+### Changed
+- fix(ios): record how the app's last run ended; re-read suggestions after the editor is gone (KRI-1849) (#2857) <!-- release-pr: 2857 -->
+
 ## [0.92.59.0] - 2026-12-21
 
 ### Changed
