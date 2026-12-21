@@ -277,12 +277,31 @@ final class CutawayUITests: XCTestCase {
         XCTAssertEqual(clipFromS(bar) ?? -1, expected, accuracy: 0.002, "\(message): \(bar.value ?? "no value")", file: file, line: line)
     }
 
-    /// Drags the selected bar's leading handle in by `seconds` of its window and returns where the bar now starts in its
-    /// file. Nothing is saved.
-    private func trimClipStart(_ app: XCUIApplication, _ bar: XCUIElement, by seconds: Double) -> Double? {
+    /// Closes the clip's panel, so the timeline (and the selected bar's handles) is on screen.
+    private func closeClipPanel(_ app: XCUIApplication) {
         let done = app.buttons["native-editor-visuals-done"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         done.tap()
+        XCTAssertTrue(element(app, "cutaway-versions").waitForNonExistence(timeout: 5), "Done closes the clip's panel")
+    }
+
+    /// Taps the clip's bar: its panel opens again with the versions.
+    private func openClipPanel(_ app: XCUIApplication, _ bar: XCUIElement) {
+        bar.tap()
+        XCTAssertTrue(element(app, "cutaway-versions").waitForExistence(timeout: 10), "the clip's versions are back")
+    }
+
+    /// Picks a version in the clip's panel, then closes the panel.
+    private func pickClipVersion(_ app: XCUIApplication, _ version: XCUIElement) {
+        reveal(version, in: app)
+        version.tap()
+        wait(for: version, "selected == true")
+        closeClipPanel(app)
+    }
+
+    /// Drags the selected bar's leading handle in by `seconds` of its window, with the panel closed, and returns where the
+    /// bar now starts in its file. Nothing is saved.
+    private func trimClipStart(_ app: XCUIApplication, _ bar: XCUIElement, by seconds: Double) -> Double? {
         let grip = element(app, "native-editor-trim-leading")
         XCTAssertTrue(grip.waitForExistence(timeout: 5), "the clip has its leading handle")
         let before = clipFromS(bar)
@@ -293,8 +312,6 @@ final class CutawayUITests: XCTestCase {
             XCTFail("the leading handle trimmed the version: \(bar.value ?? "no value")")
             return nil
         }
-        bar.tap()
-        XCTAssertTrue(element(app, "cutaway-versions").waitForExistence(timeout: 10), "the clip's versions are back")
         return after
     }
 
@@ -308,29 +325,28 @@ final class CutawayUITests: XCTestCase {
         let first = app.buttons["cutaway-version-0"], second = app.buttons["cutaway-version-1"]
         XCTAssertTrue(second.waitForExistence(timeout: 15))
         XCTAssertTrue(second.isSelected)
+        closeClipPanel(app)
         waitForClipFrom(bar, 0.5, "the second version starts where the draft placed it")
         guard let trimmed = trimClipStart(app, bar, by: 0.4) else { return }
         shot(app, "cutaway-trimmed-unsaved")
-        reveal(first, in: app)
-        first.tap()
-        wait(for: first, "selected == true")
+        openClipPanel(app, bar)
+        pickClipVersion(app, first)
         waitForClipFrom(bar, 0.5, "the first version starts where the draft placed it")
         app.terminate()
 
         _ = launchEditorKeepingClip(persist, relaunching: app)
         XCTAssertTrue(first.waitForExistence(timeout: 15))
         XCTAssertTrue(first.isSelected, "the reopened editor shows the version the server placed")
+        closeClipPanel(app)
         waitForClipFrom(bar, 0.5, "the first version, as the server placed it")
-        reveal(second, in: app)
-        second.tap()
-        wait(for: second, "selected == true")
+        openClipPanel(app, bar)
+        pickClipVersion(app, second)
         waitForClipFrom(bar, trimmed, "picked again after the app was closed, her version starts where she trimmed it")
         shot(app, "cutaway-picked-again-after-relaunch")
 
         guard let trimmedAgain = trimClipStart(app, bar, by: 0.2) else { return }
-        reveal(first, in: app)
-        first.tap()
-        wait(for: first, "selected == true")
+        openClipPanel(app, bar)
+        pickClipVersion(app, first)
         waitForClipFrom(bar, 0.5, "the first version keeps its own start")
         app.terminate()
 
@@ -341,6 +357,7 @@ final class CutawayUITests: XCTestCase {
         reveal(undo, in: app)
         undo.tap()
         wait(for: second, "selected == true")
+        closeClipPanel(app)
         waitForClipFrom(bar, trimmedAgain, "Undo after the app was closed brings her version back where she trimmed it")
         shot(app, "cutaway-undo-after-relaunch")
     }
