@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.43.0] - 2026-12-21
+
+### Changed
+- fix(captions): stop a chat caption move before the face (KRI-1844 PR C) (#2829) <!-- release-pr: 2829 -->
+
 ## [0.92.42.0] - 2026-12-21
 
 ### Changed
