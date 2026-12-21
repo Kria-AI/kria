@@ -4917,17 +4917,44 @@ def _phone_pin_contract(snapshot: dict, variant_id: str = "guided_story") -> Any
         return None
 
 
+def _stored_creative_receipts(snapshot: dict) -> list:
+    """Creative-check rows already pinned on this job, if a device record has them."""
+    from app.services.device_render import DEVICE_RENDER_FIELD  # noqa: PLC0415
+
+    rows: list = []
+    records = snapshot.get(DEVICE_RENDER_FIELD) or {}
+    if not isinstance(records, dict):
+        return rows
+    for record in records.values():
+        if not isinstance(record, dict):
+            continue
+        stored = record.get("creative_contract_deviations")
+        if isinstance(stored, list):
+            rows.extend(stored)
+        elif isinstance(record.get("contract_receipts"), list):
+            rows.extend(record["contract_receipts"])
+    return rows
+
+
 def _phone_repair_notes(
-    snapshot: dict, contract: Any, duration_s: float, notes: list[str]
+    snapshot: dict,
+    contract: Any,
+    duration_s: float,
+    notes: list[str],
+    receipts: list | None = None,
 ) -> list[str]:
     """Every "What Kria changed" line for a phone plan; the worker traces them once pinned.
 
     ``notes`` are the compile repairs; the planner's own (``unified_montage.repair_notes``:
-    asks the approved draft could not meet, KRI-129) and a confirmed length the footage
-    could not fill join them. One channel: the variant's ``phone_repair_notes`` ->
-    ``render_notes`` on the thread, shown with the finished video.
+    asks the approved draft could not meet, KRI-129), a confirmed length the footage
+    could not fill, and a creative contract miss the render shipped anyway join them.
+    One channel: the variant's ``phone_repair_notes`` -> ``render_notes`` on the thread,
+    shown with the finished video.
     """
-    from app.services.creator_render_contract import creator_length_note  # noqa: PLC0415
+    from app.services.creator_render_contract import (  # noqa: PLC0415
+        creator_contract_deviation_notes,
+        creator_length_note,
+    )
     from app.services.length_policy_state import read_length_policy  # noqa: PLC0415
 
     planned = (snapshot.get("unified_montage") or {}).get("repair_notes") or []
@@ -4941,6 +4968,11 @@ def _phone_repair_notes(
         length_note = creator_length_note(contract, duration_s, length_policy=policy)
         if length_note is not None and length_note not in merged:
             merged.append(length_note)
+    source = receipts if receipts is not None else _stored_creative_receipts(snapshot)
+    with _worker_reply_language(snapshot):
+        for note in creator_contract_deviation_notes(source):
+            if note not in merged:
+                merged.append(note)
     return merged
 
 
@@ -5835,6 +5867,30 @@ def _run_phone_guided_job(
             base_generation=generation,
             narration_binding=narration_binding,
         )
+        from app.services.device_render import device_record  # noqa: PLC0415
+
+        try:
+            pinned_record = device_record(job, "guided_story")
+        except KeyError:
+            pinned_record = {}
+        pinned_receipts = pinned_record.get("creative_contract_deviations") or pinned_record.get(
+            "contract_receipts"
+        )
+        if isinstance(pinned_receipts, list) and pinned_receipts:
+            variants = (job.assembly_plan or {}).get("variants") or []
+            existing_notes = list(variants[0].get("phone_repair_notes") or []) if variants else []
+            merged_notes = _phone_repair_notes(
+                job.assembly_plan or {},
+                contract,
+                recipe.duration,
+                existing_notes,
+                receipts=list(pinned_receipts),
+            )
+            if variants and merged_notes != existing_notes:
+                assembly = copy.deepcopy(job.assembly_plan)
+                assembly["variants"][0]["phone_repair_notes"] = merged_notes
+                job.assembly_plan = assembly
+                repair_notes = merged_notes
         job.status = "awaiting_device"
         job.error_detail = None
         job.failure_reason = None

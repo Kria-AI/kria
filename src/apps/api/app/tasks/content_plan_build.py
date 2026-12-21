@@ -3011,6 +3011,20 @@ def _dispatch_item_render(
                         # KRI-847: "under 10 seconds" is a ceiling, not 10 s +/- 10 %.
                         duration_bound=contract_duration_bound(contract, strategy_payload, brief),
                     )
+                    from app.services.creative_contract_check import (  # noqa: PLC0415
+                        CREATIVE_CHECK_MODE_FIELD,
+                        stamp_creative_check_mode,
+                    )
+
+                    # Keep a mode already frozen at job creation. Only an unstamped
+                    # job reads the live flag, and only here, before the worker runs.
+                    existing_creative = job.assembly_plan.get(CREATIVE_CHECK_MODE_FIELD)
+                    job.assembly_plan = stamp_creative_check_mode(
+                        job.assembly_plan,
+                        existing_creative
+                        if existing_creative in {"log_only", "enforce"}
+                        else settings.creator_creative_contract_check_mode,
+                    )
         from app.services.creator_direction_snapshot import ensure_job_snapshot  # noqa: PLC0415
 
         ensure_job_snapshot(

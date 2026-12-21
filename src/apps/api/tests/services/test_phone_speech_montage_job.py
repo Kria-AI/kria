@@ -170,6 +170,7 @@ def test_approved_source_and_duration_reach_planner_without_live_request(world, 
     from app.services.creator_render_contract import CreatorRenderContractError
 
     _contract(world, audio_source_ids=("talk",), original_audio="require", duration_s=30)
+    world.snapshot["creative_contract_check_mode"] = "enforce"
     monkeypatch.setattr(gb, "_first_user_message", lambda _: pytest.fail("live text reread"))
     seen = []
 
@@ -188,6 +189,25 @@ def test_approved_source_and_duration_reach_planner_without_live_request(world, 
         )
     assert seen[0].target_duration_s == 30
     assert world.db.commits == 0
+
+
+def test_a_short_speech_montage_ships_with_a_truthful_note(world):
+    """log_only keeps the best video and says, in the creator's language, what it missed."""
+    _contract(world, audio_source_ids=("talk",), original_audio="require", duration_s=30)
+    world.snapshot["creative_contract_check_mode"] = "log_only"
+    world.snapshot["creator_reply_language"] = "tr"
+    assert (
+        _run(
+            world,
+            _plan({"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"}),
+        )
+        is True
+    )
+    variant = world.job.assembly_plan["variants"][0]
+    assert variant["variant_id"] == "speech_montage"
+    assert variant["phone_repair_notes"] == ["Bu video, onayladığın uzunlukta değil"]
+    assert variant["creative_contract_deviations"][0]["check"] == "duration_drift"
+    assert world.db.commits == 1
 
 
 def test_approved_speech_never_falls_through_when_switch_disabled(world, monkeypatch):
@@ -729,6 +749,7 @@ def test_a_label_for_a_clip_the_edit_never_shows_still_refuses(world):
         audio_source_ids=("talk",),
         exact_texts=(TextRequirement(role="clip", text=BUTCHER, media_id="talk"),),
     )
+    world.snapshot["creative_contract_check_mode"] = "enforce"
     plan = _plan(
         {
             "kind": "speech",

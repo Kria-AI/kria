@@ -1342,3 +1342,198 @@ def test_spoken_text_pin_is_skipped_only_for_supported_native_narrated_voiceover
     )
     assert montage is not None
     assert [(row.role, row.text) for row in montage.exact_texts] == [("any", "20 dk")]
+
+
+def _deviation(receipts, check):
+    rows = [row for row in receipts if row.get("check") == check and row.get("blocking") is False]
+    assert rows, check
+    row = rows[0]
+    assert row["mode"] == "log_only"
+    assert row["outcome"] == "declined"
+    assert row["decline_reason"]
+    assert row["message"]
+    assert "expected" in row and "actual" in row
+    return row
+
+
+def test_log_only_records_creative_misses_and_says_them_in_both_languages():
+    from structlog.testing import capture_logs
+
+    from app.kria.reply_language import reply_language_for
+    from app.services.creator_render_contract import creator_contract_deviation_notes
+    from app.services.phone_speech_montage_job import speech_montage_deviation_fields
+
+    recipe = _speech_recipe()
+    cases = {
+        "audio_source_ids": CreatorRenderContract(generation_id="g").rebind(
+            audio_source_ids=("talk", "missing"), original_audio="require"
+        ),
+        "original_audio_forbid": CreatorRenderContract(generation_id="g").rebind(
+            original_audio="forbid"
+        ),
+        "exact_texts_missing": CreatorRenderContract(generation_id="g").rebind(
+            exact_texts=(TextRequirement(role="opening", text="Not on screen"),)
+        ),
+        "order_required": CreatorRenderContract(generation_id="g").rebind(
+            order_required=True, order_ids=("b2", "b1", "b0"), order_basis="editor"
+        ),
+        "duration_drift": CreatorRenderContract(generation_id="g").rebind(duration_s=40),
+    }
+    audio = {"talk": True, "b0": True, "b1": True, "b2": True}
+    for check, contract in cases.items():
+        with capture_logs() as logs:
+            receipts = verify_phone_recipe(
+                contract, recipe, source_audio=audio, creative_check_mode="log_only"
+            )
+        row = _deviation(receipts, check)
+        event = next(
+            item for item in logs if item.get("event") == "creator_contract_creative_deviation"
+        )
+        assert event["check"] == check
+        assert event["blocking"] is False
+        assert event["count"] == 1
+        assert "message" not in event
+        assert "expected" not in event
+        assert row["message"] not in str(event)
+        english = creator_contract_deviation_notes(receipts)
+        with reply_language_for("tr"):
+            turkish = creator_contract_deviation_notes(receipts)
+        assert english and turkish and english != turkish
+        variant = {"variant_id": "speech_montage", **speech_montage_deviation_fields({}, receipts)}
+        assert variant["variant_id"] == "speech_montage"
+        assert variant["phone_repair_notes"] == english
+
+
+def test_log_only_composition_miss_is_a_note_not_a_refusal():
+    from structlog.testing import capture_logs
+
+    from app.pipeline.phone_speech_montage_plan import VOICE_AUDIO_TRACK_ID
+    from tests.services.test_creator_composition_verifier import _recipe, _replace_clips, _track
+
+    recipe = _recipe()
+    voice = _track(recipe, VOICE_AUDIO_TRACK_ID).clips[0]
+    short = voice.model_copy(update={"source_duration": 12.0})
+    broken = _replace_clips(recipe, VOICE_AUDIO_TRACK_ID, [short])
+    from tests.services.test_creator_composition_verifier import AUDIO, HIDDEN, _contract
+
+    with pytest.raises(CreatorRenderContractError):
+        verify_phone_recipe(_contract(), broken, source_audio=AUDIO, composition=HIDDEN)
+    with capture_logs() as logs:
+        receipts = verify_phone_recipe(
+            _contract(),
+            broken,
+            source_audio=AUDIO,
+            composition=HIDDEN,
+            creative_check_mode="log_only",
+        )
+    _deviation(receipts, "voice_early_end")
+    assert any(
+        item.get("event") == "creator_contract_creative_deviation"
+        and item.get("check") == "voice_early_end"
+        for item in logs
+    )
+
+
+def test_log_only_still_refuses_integrity_and_privacy():
+    from app.kria.render_assets import LibraryRenderAsset, RenderAssetManifest, RenderFingerprint
+
+    recipe = _speech_recipe()
+    hidden = CreatorRenderContract(generation_id="g").rebind(
+        hidden_parts=(HiddenPartRequirement(media_id="b0", edge="start", seconds=2),)
+    )
+    with pytest.raises(CreatorRenderContractError, match="asked me to hide"):
+        verify_phone_recipe(hidden, recipe, creative_check_mode="log_only")
+
+    clip = next(item for track in recipe.tracks if track.kind == "audio" for item in track.clips)
+    doubled = recipe.model_copy(
+        update={
+            "audio": recipe.audio.model_copy(
+                update={"music_asset_id": clip.source_asset_id, "music_volume": 1}
+            )
+        }
+    )
+    with pytest.raises(CreatorRenderContractError, match="twice"):
+        verify_phone_recipe(
+            CreatorRenderContract(generation_id="g"), doubled, creative_check_mode="log_only"
+        )
+
+    with pytest.raises(CreatorRenderContractError, match="under"):
+        verify_phone_recipe(
+            CreatorRenderContract(generation_id="g"),
+            recipe,
+            creative_check_mode="log_only",
+            max_export_duration_s=0.5,
+        )
+
+    probed = CreatorRenderContract(generation_id="g").rebind(audio_source_ids=("talk",))
+    with pytest.raises(CreatorRenderContractError, match="verify audio"):
+        verify_phone_recipe(probed, recipe, source_audio=None, creative_check_mode="log_only")
+
+    picture = next(item for track in recipe.tracks if track.kind == "video" for item in track.clips)
+    library = LibraryRenderAsset(
+        id=picture.source_asset_id,
+        catalog="music",
+        catalog_id="song-1",
+        generation="1",
+        fingerprint=RenderFingerprint(sha256="d" * 64, byte_count=500),
+    )
+    assets = tuple(
+        library if asset.id == picture.source_asset_id else asset
+        for asset in recipe.asset_manifest.assets
+    )
+    unverified = recipe.model_copy(update={"asset_manifest": RenderAssetManifest(assets=assets)})
+    ordered = CreatorRenderContract(generation_id="g").rebind(
+        order_required=True, order_ids=("b0", "b1", "b2"), order_basis="editor"
+    )
+    with pytest.raises(CreatorRenderContractError, match="unverified picture source"):
+        verify_phone_recipe(ordered, unverified, creative_check_mode="log_only")
+
+
+def test_default_creative_check_still_refuses():
+    recipe = _speech_recipe()
+    contract = CreatorRenderContract(generation_id="g").rebind(
+        order_required=True, order_ids=("b2", "b1", "b0"), order_basis="editor"
+    )
+    with pytest.raises(CreatorRenderContractError, match="clip order"):
+        verify_phone_recipe(contract, recipe, source_audio={"talk": True})
+
+
+def test_missing_hidden_end_length_is_a_note_but_a_shown_part_still_refuses():
+    recipe = _speech_recipe()
+    picture = next(item for track in recipe.tracks if track.kind == "video" for item in track.clips)
+    media = next(
+        asset.media_id
+        for asset in recipe.asset_manifest.assets
+        if asset.id == picture.source_asset_id
+    )
+    unknown = recipe.model_copy(
+        update={
+            "assets": [
+                asset.model_copy(update={"duration": None})
+                if asset.id == picture.source_asset_id
+                else asset
+                for asset in recipe.assets
+            ]
+        }
+    )
+    contract = CreatorRenderContract(generation_id="g").rebind(
+        hidden_parts=(HiddenPartRequirement(media_id=media, edge="end", seconds=1),)
+    )
+    receipts = verify_phone_recipe(contract, unknown, creative_check_mode="log_only")
+    _deviation(receipts, "hidden_part_length")
+    with pytest.raises(CreatorRenderContractError, match="couldn't check"):
+        verify_phone_recipe(contract, unknown)
+
+
+def test_creative_check_stamp_beats_a_later_flag_change(monkeypatch):
+    from app.config import settings
+    from app.services.creative_contract_check import (
+        read_creative_check_mode,
+        stamp_creative_check_mode,
+    )
+
+    stamped = stamp_creative_check_mode({}, "enforce")
+    monkeypatch.setattr(settings, "creator_creative_contract_check_mode", "log_only")
+    assert read_creative_check_mode(stamped) == "enforce"
+    assert read_creative_check_mode({}) == "log_only"
+    assert read_creative_check_mode({"creative_contract_check_mode": "nope"}) == "enforce"
