@@ -1,9 +1,11 @@
-"""What the creator is told when research before approval produced no sourced text.
+"""What the creator is told when research produced no sourced text.
 
 One sentence per ``ResearchFailure``, in her language. Prod thread b165db1a told her "The source
 search returned no usable cited facts" after searches that returned 9 facts (the writer's answer
 had been malformed), and "“Guendouzi put us 1-0 up.” states numbers its cited facts do not: 1, 0"
-in English to a reader of any language.
+in English to a reader of any language. The editor chat (KRI-1847, prod 205cf2de) answered "The
+explanation overlaps protected text; the edit is unchanged. The edit is unchanged." to a Turkish
+chat: `chat_refusal` says the same reason there, with what she can do next.
 """
 
 from __future__ import annotations
@@ -63,6 +65,33 @@ _LINES: dict[str, tuple[str, str]] = {
         "You chose the version without the sourced facts.",
         "Kaynaklı bilgiler olmadan sürümü seçtin.",
     ),
+    "no_room": (
+        "There was no free spot in the video for this text without covering other text.",
+        "Videoda bu yazı için başka bir yazının üstüne binmeyen boş bir yer yoktu.",
+    ),
+    "no_pause": (
+        "There's no pause in the talking long enough to read this text.",
+        "Konuşmada bu yazıyı okumaya yetecek kadar uzun bir duraklama yok.",
+    ),
+}
+
+# What she can do next in the editor chat, by `_next_step`.
+_NEXT: dict[str, tuple[str, str]] = {
+    "make_room": (
+        "Make room by shortening or removing a text, or tell me which clip it should go on.",
+        "Bir yazıyı kısaltarak ya da kaldırarak yer aç veya hangi klibe gelmesini istediğini "
+        "söyle.",
+    ),
+    "retry": (
+        "Try again in a moment, or tell me the facts and I'll add them as text.",
+        "Birazdan tekrar dene ya da bilgileri bana yaz, yazı olarak ekleyeyim.",
+    ),
+    "own_facts": (
+        "Tell me the facts and I'll add them as text, or I can add a title without looked-up "
+        "facts.",
+        "Bilgileri bana yazarsan yazı olarak eklerim ya da araştırılmış bilgi olmadan bir "
+        "başlık ekleyebilirim.",
+    ),
 }
 
 
@@ -74,7 +103,33 @@ def failure_line(prepared: PreparedResearch) -> str:
     failure = prepared.failure
     if failure is None or failure == ResearchFailure.FORMAT or failure not in _LINES:
         return prepared.reason
-    return say(en=_LINES[failure][0], tr=_LINES[failure][1])
+    return failure_sentence(failure)
+
+
+def failure_sentence(failure: ResearchFailure) -> str:
+    key = failure if failure in _LINES else ResearchFailure.CHECK_FAILED
+    return say(en=_LINES[key][0], tr=_LINES[key][1])
+
+
+def chat_refusal(failure: ResearchFailure) -> str:
+    """The editor chat's whole reply when research for her text failed: why, that her video is
+    as it was, and what she can do next. Never the English check text (`str(exc)`)."""
+    step = _next_step(failure)
+    return " ".join(
+        (
+            failure_sentence(failure),
+            say(en="Your video is unchanged.", tr="Videon değişmedi."),
+            say(en=_NEXT[step][0], tr=_NEXT[step][1]),
+        )
+    )
+
+
+def _next_step(failure: ResearchFailure) -> str:
+    if failure == ResearchFailure.NO_ROOM:
+        return "make_room"
+    if failure in (ResearchFailure.TIMED_OUT, ResearchFailure.SERVICE_ERROR):
+        return "retry"
+    return "own_facts"
 
 
 def omission_line(raw: Any, requirement_id: str) -> str | None:
