@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.59.0] - 2026-12-21
+
+### Changed
+- test(kria): a story part with only a blocked window is not searched, a free one still is (KRI-1893) (#2864) <!-- release-pr: 2864 -->
+
 ## [0.92.58.0] - 2026-12-21
 
 ### Changed
