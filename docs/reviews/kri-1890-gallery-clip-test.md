@@ -42,3 +42,5 @@ private download session serves the bundled clips when it is on; `CutawayUITestF
 - Red control: `loadOwnCutaways` returning early for an edit opened from the Gallery (`libraryJobID != nil`) failed the
   test at "the clip's versions are read in an edit opened from the Gallery" (29.5 s). A first attempt at the red run
   executed no test at all (the runner listed the class and ran nothing); the run was repeated and failed as above.
+- Final build: the new test passed 3 of 3 in a row; every `CutawayUITests` test passed once (15 of 15), the chat-opened
+  clip tests included.
