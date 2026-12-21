@@ -281,8 +281,12 @@ async def _run(
     native_client: bool,
     client_protocol: int | None,
     action: Callable[[Session], _T],
+    *,
+    buys: bool = False,
 ) -> _T:
+    """``buys``: the route asks fal for a price or a take, so the effect list gates it too."""
     _native(native_client, client_protocol)
+    gate = cutaways.unavailable_reason if buys else cutaways.closed_reason
     if not cutaways.build_ok(client_protocol):
         raise HTTPException(426, "Update Kria to continue")
 
@@ -290,7 +294,7 @@ async def _run(
         with sync_session() as db:
             refused, reason, consent = None, None, None
             try:
-                if missing := cutaways.unavailable_reason(user.id):
+                if missing := gate(user.id):
                     raise CutawayRefused("unavailable", missing)
                 answer = action(db)
             except CutawayRefused as exc:
@@ -361,6 +365,7 @@ async def quote_cutaway(
             said_at_s=body.said_at_s,
             cutaway_id=body.cutaway_id,
         ),
+        buys=True,
     )
     return QuoteOut.model_validate(offer, from_attributes=True)
 
@@ -386,6 +391,7 @@ async def make_cutaway(
             quote=body.quote,
             said_at_s=body.said_at_s,
         ),
+        buys=True,
     )
 
 
@@ -406,6 +412,7 @@ async def try_another_take(
         lambda db: cutaways.approve_take(
             db, user.id, item_id, digest=body.digest, cutaway_id=cutaway_id
         ),
+        buys=True,
     )
 
 

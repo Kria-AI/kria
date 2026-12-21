@@ -103,13 +103,22 @@ def _message(code: str, reason: str | None = None) -> str:
     }.get(code, "The instrumental could not be updated.")
 
 
-async def _run(user: CurrentUser, native_client: bool, protocol: int | None, action: Callable):
+async def _run(
+    user: CurrentUser,
+    native_client: bool,
+    protocol: int | None,
+    action: Callable,
+    *,
+    buys: bool = False,
+):
+    """``buys``: the route asks fal for a price or a take, so the effect list gates it too."""
     _native(native_client, protocol)
+    gate = instrumentals.unavailable_reason if buys else instrumentals.closed_reason
 
     def run():
         with sync_session() as db:
             try:
-                if missing := instrumentals.unavailable_reason(user.id):
+                if missing := gate(user.id):
                     raise InstrumentalRefused("unavailable", missing)
                 return action(db)
             except InstrumentalRefused as exc:
@@ -150,6 +159,7 @@ async def quote_instrumental(
             locked_cuts_s=body.locked_cuts_s,
             prompt=body.prompt,
         ),
+        buys=True,
     )
     if not offer.price_known or not offer.estimate_usd or float(offer.estimate_usd) <= 0:
         raise HTTPException(422, {"code": "unpriced", "message": _message("unpriced")})
@@ -188,6 +198,7 @@ async def make_instrumental(
             prompt=body.prompt,
             ctx=ctx,
         ),
+        buys=True,
     )
 
 
@@ -252,6 +263,7 @@ async def change_composition(
             locked_cuts_s=body.locked_cuts_s,
             ctx=ctx,
         ),
+        buys=True,
     )
 
 

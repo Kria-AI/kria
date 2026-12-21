@@ -81,9 +81,15 @@ class InstrumentalQuote:
 INSTRUMENTAL_EFFECTS = ("11",)
 
 
+def closed_reason(user_id: uuid.UUID) -> UnavailableReason | None:
+    """Why this account may not use instrumentals at all, the saved take included, or None."""
+    return family_unavailable(user_id, "instrumental")
+
+
 def unavailable_reason(user_id: uuid.UUID) -> UnavailableReason | None:
-    """Why this account may not make an instrumental now, or None when it may."""
-    return family_unavailable(user_id, "instrumental") or listed(INSTRUMENTAL_EFFECTS)
+    """Why this account may not buy a new instrumental now, or None when it may. The effect list
+    closes only this: the saved take is still read, mixed, swapped and undone."""
+    return closed_reason(user_id) or listed(INSTRUMENTAL_EFFECTS)
 
 
 def available(user_id: uuid.UUID) -> bool:

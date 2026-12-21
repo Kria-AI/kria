@@ -357,7 +357,6 @@ def _route_calls(world):
     [
         ("generated_instrumentals_enabled", False, "feature_off"),
         ("generated_instrumentals_user_ids", [], "not_invited"),
-        ("generated_effects_enabled_ids", ["09", "10"], "effect_off"),
     ],
 )
 async def test_fm8_a_switched_off_instrumental_still_plays_as_saved(
@@ -390,6 +389,51 @@ async def test_fm8_a_switched_off_instrumental_still_plays_as_saved(
     )
     assert result["original_preserved"] is False  # the kept instrumental is in the mix
     assert result["recipe"]["volume"] == 0.5  # as she saved it
+    assert world["fake"].seen("submit") == 1
+
+
+def _never(*_args, **_kwargs):
+    raise AssertionError("a switched-off effect reached the paid path")
+
+
+async def test_fm11_fm12_a_closed_effect_list_keeps_the_saved_take_and_buys_nothing(
+    world, monkeypatch
+):
+    """The effect list stops new spend only (#2869 review): the saved take is read, mixed, swapped
+    and undone as before; a quote, a take or a new composition is refused before fal is asked."""
+    from app.routes import instrumentals as routes
+
+    first = _approve(world)
+    _drain(world)
+    monkeypatch.setattr(settings, "generated_effects_enabled_ids", ["09", "10"])
+    monkeypatch.setattr(instrumentals, "quote_music_job", _never)
+    monkeypatch.setattr(instrumentals, "submit_music_job", _never)
+    item_id, user, take_id = world["item"].id, world["user"], uuid.UUID(first["take_id"])
+    assert (await routes.read_instrumental(item_id, user, True, 99))["take_id"] == str(take_id)
+    edited = await routes.edit_instrumental(item_id, routes.EditBody(volume=0.4), user, True, 99)
+    assert edited["recipe"]["volume"] == 0.4
+    body = routes.ReplaceBody(take_id=take_id)
+    assert (await routes.replace_instrumental(item_id, body, user, True, 99))["take_id"] == str(
+        take_id
+    )
+    assert (await routes.undo_instrumental(item_id, user, True, 99))["take_id"] == str(take_id)
+    quote = routes.QuoteBody(picture_duration_s=36.0)
+    approve = routes.ApproveBody(picture_duration_s=36.0, digest="0" * 64)
+    compose = routes.CompositionBody(picture_duration_s=36.0, digest="0" * 64, prompt="Brass.")
+    for call in (
+        routes.quote_instrumental(item_id, quote, user, True, 99),
+        routes.make_instrumental(item_id, approve, user, True, 99),
+        routes.change_composition(item_id, compose, user, True, 99),
+    ):
+        with pytest.raises(HTTPException) as refused:
+            await call
+        detail = refused.value.detail
+        assert (refused.value.status_code, detail["code"], detail["reason"]) == (
+            404,
+            "unavailable",
+            "effect_off",
+        )
+    assert not instrumentals.available(user.id)
     assert world["fake"].seen("submit") == 1
 
 

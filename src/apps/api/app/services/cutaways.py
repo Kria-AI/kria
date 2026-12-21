@@ -63,7 +63,9 @@ _NO_EDIT = frozenset({"not_editable", "no_video", "project_archived"})
 _EPS = 1e-3
 
 
-# The registry's text-to-video effects (`effect_routing.EFFECTS`): what these routes make.
+# The registry's text-to-video effects (`effect_routing.EFFECTS`). A clip request names no effect:
+# these routes make one kind of clip, so the two ids are one shared purchase switch. Listing either
+# opens new clips; only leaving both out closes them.
 CUTAWAY_EFFECTS = ("09", "10")
 
 
@@ -78,13 +80,19 @@ class CutawayRefused(Exception):
         super().__init__(code)
 
 
-def unavailable_reason(user_id: uuid.UUID) -> UnavailableReason | None:
-    """Why this account may not make clips now, or None when it may."""
+def closed_reason(user_id: uuid.UUID) -> UnavailableReason | None:
+    """Why this account may not use clips at all, the ones it has included, or None."""
     if reason := family_unavailable(user_id, "illustrative"):
         return reason
     if not generated_scenes_available(user_id):
         return UnavailableReason.NEEDS_SCENES
-    return listed(CUTAWAY_EFFECTS)
+    return None
+
+
+def unavailable_reason(user_id: uuid.UUID) -> UnavailableReason | None:
+    """Why this account may not buy a new clip now, or None when it may. The effect list closes
+    only this: listing, polling, choosing and Undo keep working for clips already bought."""
+    return closed_reason(user_id) or listed(CUTAWAY_EFFECTS)
 
 
 def available(user_id: uuid.UUID) -> bool:
@@ -108,15 +116,17 @@ def build_ok(protocol: int | None, features: object = None) -> bool:
 def unavailable_to(
     user_id: uuid.UUID, native_client: bool, protocol: int | None
 ) -> UnavailableReason | None:
-    """Why the app may not offer clips to this account, or None when it may: the same gate as every
-    route here. A server gate is named first, so the app is told to update only when that helps."""
-    if reason := unavailable_reason(user_id):
+    """Why the app may not show clips to this account, or None when it may: the gate of the routes
+    for clips already bought. With only the effect list closed the app keeps the creator's clips and
+    their controls, and a new quote is refused with ``effect_off``. A server gate is named first, so
+    the app is told to update only when that helps."""
+    if reason := closed_reason(user_id):
         return reason
     return None if native_client and build_ok(protocol) else UnavailableReason.UPDATE_APP
 
 
 def capability(user_id: uuid.UUID, native_client: bool, protocol: int | None) -> bool:
-    """May the app offer clips to this account?"""
+    """May the app show clips to this account?"""
     return unavailable_to(user_id, native_client, protocol) is None
 
 

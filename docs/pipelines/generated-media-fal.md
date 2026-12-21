@@ -123,15 +123,27 @@ new approval. A failed take leaves the original audio in the mix.
 
 Code: `app/services/effect_routing.py` (`UnavailableReason`, `family_unavailable`, `listed`,
 `budget_reason`), `app/services/cutaways.py` and `app/services/instrumentals.py`
-(`unavailable_reason`), the daily count in `app/services/ai_cost_control.py` (`_fal_takes_today`).
+(`closed_reason`, `unavailable_reason`), the daily count in `app/services/ai_cost_control.py` (`_fal_takes_today`).
 
 **One switch per effect.** `GENERATED_EFFECTS_ENABLED_IDS` is a JSON list of registry ids
 (`"01"` to `"11"`). An empty list, the default, allows every effect its family flag allows, so the
 switch changes nothing until it is set. `["*"]` means the same. Otherwise only the listed ids may be
 suggested or made. The family flags stay the kill switches: `GENERATED_CUTAWAYS_ENABLED` and its
-account list for 01 to 10, `GENERATED_INSTRUMENTALS_ENABLED` and its list for 11. The clip routes
-make text-to-video clips, so they are open while 09 or 10 is listed; the instrumental routes need 11.
-A list that names no real id (a typo such as `"9"`) switches every effect off.
+account list for 01 to 10, `GENERATED_INSTRUMENTALS_ENABLED` and its list for 11. A list that names
+no real id (a typo such as `"9"`) switches every effect off.
+
+**The list stops new spend, not saved work.** A family flag closes every route of its family. The
+effect list closes only the routes that ask fal for a price or a take: a clip's quote, Make clip and
+another take; an instrumental's quote, make and new composition. Clips and instrumentals already
+bought keep their routes (list, poll, choose, Undo; read, mix, replace, Undo), a take bought before the
+list closed is still made and placed, and saved edits still save, reopen and export. With only the list
+closed, the capabilities answer keeps `cutaways: true`, so the app keeps the creator's clips and their
+controls, and a new quote is refused with `effect_off`.
+
+**09 and 10 are one shared purchase switch.** A clip request names no effect: the clip routes make one
+kind of text-to-video clip, from the chat writer's prompt or the template, never from the registry's
+09 or 10 prompt. Listing either opens new clips; only leaving both out closes them. They cannot be
+staged apart until a request carries an effect id. The instrumental routes need 11.
 
 **Reasons.** A refusal keeps its code and HTTP status (`unavailable` 404, `budget_unavailable` 409)
 and adds `reason`, one of `feature_off`, `not_invited`, `needs_scenes`, `effect_off`, `update_app`,
@@ -163,6 +175,9 @@ commits. A refused take is `failed` (`budget_unavailable`) with the ledger scope
 | 8 | A switched-off family breaks media already made | A ready instrumental still mixes from the kept file with its saved recipe, with no model call | `test_fm8_*` |
 | 9 | The daily count leaks across accounts or stops other providers | Per account; only `provider = fal` reservations count | `test_fm9_*` |
 | 10 | An account starts more paid takes in a day than the count allows | The next take is refused before fal: `failed` (`budget_unavailable`), scope `fal:user_day`, reason `daily_limit`. Unset, nothing is counted | `test_fm10_*` |
+| 11 | Closing the effect list locks the creator out of clips or music she already bought | Listing, polling, choosing and Undo (clips), and reading, mixing, replacing and Undo (instrumentals) still answer; the capability stays true; the saved edit still plays the clip | `test_fm11_*` |
+| 12 | A closed effect list still prices or buys | Every quote, make, another-take and new-composition route refuses `unavailable`, reason `effect_off`, before any quote, reservation or fal submit; chat offers no clip | `test_fm12_*`, `test_fm3_*` |
+| 13 | A take bought before the list closed is lost | It is still made, polled and placed; nothing new is bought | `test_fm11_fm13_*` |
 
 ### Verify
 

@@ -502,7 +502,6 @@ def test_fm1_an_invited_account_is_told_nothing_is_missing(world):
         ("generated_cutaways_enabled", False, "feature_off"),
         ("generated_cutaways_user_ids", [], "not_invited"),
         ("generated_scenes_enabled", False, "needs_scenes"),
-        ("generated_effects_enabled_ids", ["01", "11"], "effect_off"),
     ],
 )
 def test_fm4_fm5_each_gate_gives_its_own_reason(world, monkeypatch, switch, value, reason):
@@ -524,18 +523,60 @@ def test_fm4_fm5_each_gate_gives_its_own_reason(world, monkeypatch, switch, valu
     assert len(world.fake.submits) == 1
 
 
-def test_fm3_a_switched_off_clip_effect_is_never_quoted_or_bought(world, monkeypatch):
-    offer = world.quote()
-    monkeypatch.setattr(settings, "generated_effects_enabled_ids", ["01"])
-    monkeypatch.setattr(cutaways, "quote_video_job", _never)
-    monkeypatch.setattr(cutaways, "submit_video_job", _never)
-    assert world.refused("/quote", {"quote": QUOTE}) == "unavailable"
-    assert world.refused("", {"quote": offer["quote"], "digest": offer["digest"]}) == "unavailable"
-    assert world.fake.submits == []
-
-
 def _never(*_args, **_kwargs):
     raise AssertionError("a switched-off effect reached the paid path")
+
+
+# The effect list stops new spend only (#2869 review): rows FM11-FM13.
+
+
+def _spend_paths(world, card) -> list[tuple[str, dict]]:
+    """Every route that asks fal for a price or a take, with a digest got while it was open."""
+    cutaway_id = card["cutaway_id"]
+    again = world.ok("/quote", {"cutaway_id": cutaway_id})["digest"]
+    fresh = world.quote()
+    return [
+        ("/quote", {"quote": QUOTE}),
+        ("/quote", {"cutaway_id": cutaway_id}),
+        ("", {"quote": fresh["quote"], "digest": fresh["digest"]}),
+        (f"/{cutaway_id}/takes", {"digest": again}),
+    ]
+
+
+def test_fm11_fm13_a_closed_effect_list_keeps_saved_and_unfinished_clips(world, monkeypatch):
+    card = world.make()
+    world.start_another(card)  # bought before the list closed: still being made
+    monkeypatch.setattr(settings, "generated_effects_enabled_ids", ["01", "11"])
+    assert _capability(world) == (True, None)  # the app keeps the creator's clip controls
+    world.work()
+    card = world.poll(card)
+    assert [take["state"] for take in card["takes"]] == ["ready", "ready"]
+    assert [c["cutaway_id"] for c in world.every_cutaway()] == [card["cutaway_id"]]
+    chosen = world.choose(card, 0)
+    assert chosen["active_take_id"] == card["takes"][0]["take_id"]
+    assert world.undo(chosen)["active_take_id"] == card["takes"][1]["take_id"]
+    assert list(WINDOW) in chain.save_plays(world.edit)["windows"]  # Save, reopen, export
+    assert len(world.fake.submits) == 2  # the take bought before, and nothing new
+
+
+def test_fm12_a_closed_effect_list_prices_and_buys_nothing_new(world, monkeypatch):
+    card = world.make()
+    paths = _spend_paths(world, card)
+    ledger = world.ledger()
+    monkeypatch.setattr(settings, "generated_effects_enabled_ids", ["01", "11"])
+    monkeypatch.setattr(cutaways, "quote_video_job", _never)
+    monkeypatch.setattr(cutaways, "submit_video_job", _never)
+    for path, body in paths:
+        answer = world.call(path, body)
+        detail = answer.json()["detail"]
+        assert (answer.status_code, detail["code"], detail["reason"]) == (
+            404,
+            "unavailable",
+            "effect_off",
+        ), path
+        assert detail["message"] == _message("unavailable", "effect_off")
+    assert not cutaways.available(world.edit.user_id)  # chat offers no new clip either
+    assert (len(world.fake.submits), world.ledger()) == (1, ledger)
 
 
 @pytest.mark.parametrize("listed", [["09"], ["10"], ["*"]])

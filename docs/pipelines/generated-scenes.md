@@ -1020,13 +1020,17 @@ Code: `app/services/cutaways.py` and `app/routes/cutaways.py`.
 
 It is off by default. An account needs `GENERATED_CUTAWAYS_ENABLED`, its id (or `"*"`) in
 `GENERATED_CUTAWAYS_USER_IDS`, and generated scenes, and `GENERATED_EFFECTS_ENABLED_IDS` must allow
-effect `09` or `10` (it allows all by default; KRI-1834). With a switch off, every route here is 404
-`unavailable`, with a `reason` naming the switch. Cards already in an edit still play, save and undo.
-The capabilities answer adds `cutaways_unavailable`: that reason, or `update_app`, when `cutaways` is
-false. Reasons: `generated-media-fal.md`, "Per-effect access and reasons".
+effect `09` or `10`, one shared switch (it allows all by default; KRI-1834). With a family switch
+off, every route here is 404 `unavailable`, with a `reason` naming the switch. With only the effect
+list closed, the quote, Make clip and another-take routes are 404 `unavailable` with `effect_off`,
+and the routes for clips already bought (list, poll, choose, Undo) still answer. Cards already in an
+edit still play, save and undo. The capabilities answer adds `cutaways_unavailable`: that reason, or
+`update_app`, when `cutaways` is false. Reasons: `generated-media-fal.md`, "Per-effect access and
+reasons".
 
 `GET /creation-threads/capabilities` answers `cutaways: true` when this account and this app may
-make clips. It is the routes' own gate (`cutaways.capability`). The app must name `generatedCutaways`
+use clips. It is the gate of the routes for clips already bought (`cutaways.capability`); a closed
+effect list leaves it true and refuses the next quote. The app must name `generatedCutaways`
 in `X-Kria-Client-Features` and have protocol `GENERATED_CUTAWAYS_PROTOCOL` or later
 (`cutaways.build_ok`). Every route answers an older app 426.
 
@@ -1125,7 +1129,7 @@ Refusals are `{"detail": {"code": "...", "message": "..."}}` with a sentence in 
 | Status | `code` | When |
 | --- | --- | --- |
 | 403 | `generated_media_consent_required` | She has not accepted the notice. |
-| 404 | `unavailable` | A switch is off for this account. |
+| 404 | `unavailable` | A switch is off for this account (the effect list: only quote, Make clip and another take). |
 | 404 | `not_found` | No such edit, cutaway, take or change of hers. |
 | 409 | `project_archived` | The project is archived. Nothing opens it again, so the sentence asks for a new project. |
 | 409 | `no_video` | The project has no video yet, or a new one is being made. |
