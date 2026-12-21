@@ -50,6 +50,7 @@ class IncidentGroup(BaseModel):
     last_seen: datetime
     evidence: list[str]
     related_ticket: str | None
+    repeated: bool
 
 
 class IncidentList(BaseModel):

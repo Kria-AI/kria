@@ -8,6 +8,9 @@ Failure catalogue, written before the route:
  FM15 a missing token is not 422, a wrong one not 401, an unconfigured admin key not 503;
  FM16 one creator with the same failure in two projects counts as two creators;
  FM17 a creator's words (chat, title, error message, file path, name, email) reach a response;
+ FM18 one attempt ingested twice (a second run, the overlap re-read, a rewound cursor) counts
+      as two and turns a one-off into a repeat;
+ FM19 a one-off failure is hidden, or cannot be told apart from a repeated group;
  and the group detail lists the creators of one group by id and support code only, 404 for a
  group with nothing in it. The app's own router order is used, so a later /admin/creators/{id}
  route cannot swallow /admin/creators/incidents unnoticed.
@@ -20,8 +23,11 @@ from datetime import timedelta
 
 import httpx
 import pytest
+from sqlalchemy import func, select
 
 from app.config import settings
+from app.database import AsyncSessionLocal
+from app.models import CreatorIncidentCursor
 from app.services.creator_incidents import support_code
 from tests.integration import test_creator_incidents_refresh as seeds
 from tests.integration.test_creator_incidents_refresh import (
@@ -123,6 +129,41 @@ async def test_seed_refresh_and_read_the_grouped_list(fresh_cursor, client):
     assert creators[str(a)]["support_code"] == support_code(a)
     assert (creators[str(a)]["attempts"], creators[str(a)]["projects"]) == (2, 2)
     assert (await client.get("/admin/creators/incidents/render/nothing_here")).status_code == 404
+
+
+async def test_one_attempt_ingested_twice_stays_one_off(fresh_cursor, client):
+    async with AsyncSessionLocal() as db:
+        start = await db.scalar(select(func.now()))
+    a = mine(fresh_cursor, account())
+    thread_id, item_id = project(a)
+    refusal = f"q_{uuid.uuid4().hex[:8]}"
+    failure = f"x_{uuid.uuid4().hex[:8]}"
+    at = NOW - timedelta(minutes=30)
+    turn(
+        thread_id,
+        "completed",
+        at=at,
+        plan={"diagnostics": {"outcome": {"kind": "refused", "code": refusal}}},
+    )
+    job(a, "processing_failed", at=at, item=item_id, reason=failure)
+    await run_until_caught_up()
+    await run_until_caught_up()  # a second run reads them again inside the overlap
+    # Rewound past both rows (a restored cursor, two runs racing): every row is read once more.
+    async with AsyncSessionLocal() as db:
+        cursor = await db.get(CreatorIncidentCursor, 1)
+        cursor.turns_after_updated_at = cursor.jobs_after_updated_at = start - timedelta(seconds=1)
+        cursor.turns_after_id = cursor.jobs_after_id = uuid.UUID(int=0)
+        await db.commit()
+    await run_until_caught_up()
+
+    assert sorted(i.code for i in await seeds.incidents(a)) == sorted([refusal, failure])
+    body = (await client.get("/admin/creators/incidents")).json()
+    once = _group(body, "refusal", "chat", refusal)
+    assert once in body["seen_once"] and once not in body["groups"]
+    assert (once["attempts"], once["repeated"]) == (1, False)
+    single = _group(body, "terminal_failure", "render", failure)
+    assert single in body["groups"]
+    assert (single["attempts"], single["creators"], single["repeated"]) == (1, 1, False)
 
 
 async def test_a_repeated_dispatch_refusal_names_its_ticket(fresh_cursor, client):

@@ -296,7 +296,9 @@ def group_incidents(
     """Group incident rows by (kind, stage, group code).
 
     `unresolved` keeps groups with at least one open incident; a refusal group also needs to be a
-    repeat (D5), otherwise it is listed under `seen_once`. `all` keeps every group.
+    repeat (D5), otherwise it is listed under `seen_once`. `all` keeps every group. Every group
+    says whether it repeated, and one-offs come after every repeat, so a single failure stays
+    visible without being mixed in with the patterns.
     """
     from app.services.creator_incident_tickets import related_ticket  # noqa: PLC0415
 
@@ -322,16 +324,24 @@ def group_incidents(
             "last_seen": max(r["occurred_at"] for r in members),
             "evidence": sorted({r["evidence"] for r in members}),
             "related_ticket": related_ticket(code),
+            "repeated": _repeated(members),
         }
         if status == "all":
             groups.append(group)
         elif not open_rows:
             continue
-        elif kind == "refusal" and not _repeated(members):
+        elif kind == "refusal" and not group["repeated"]:
             seen_once.append(group)
         else:
             groups.append(group)
-    order = lambda g: (-g["creators"], -g["attempts"], g["kind"], g["stage"], g["code"])  # noqa: E731
+    order = lambda g: (  # noqa: E731
+        not g["repeated"],
+        -g["creators"],
+        -g["attempts"],
+        g["kind"],
+        g["stage"],
+        g["code"],
+    )
     return {
         "groups": sorted(groups, key=order),
         "seen_once": sorted(seen_once, key=order),
@@ -694,6 +704,11 @@ DEFINITIONS: dict[str, str] = {
         "gave up on, a cloud render with no worker heartbeat for 30 minutes."
     ),
     "contradiction": "A reply that said an edit was applied when it was not (not stored yet).",
+    "repeated": (
+        "The group's failure came back: one creator twice within 7 days, or two creators. A "
+        "one-off group (repeated false) stays listed after every repeat: a failure in groups, a "
+        "single refusal under seen_once. An attempt read twice is still one attempt."
+    ),
     "recovered": (
         "A video was delivered later in the same project. The incident is kept and counted under "
         "recovered; unresolved groups need at least one incident that has not recovered."

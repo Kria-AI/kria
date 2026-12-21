@@ -215,6 +215,10 @@ groups them, so a failure that hits several creators shows up once, by stage and
 - **Unresolved** (the default list) needs an incident that has not recovered. A refusal group is
   listed only when it repeats (one creator twice within 7 days, or two creators); otherwise it
   appears under `seen_once`.
+- **Repeated or one-off:** every group carries `repeated` (the same rule). One-off groups stay
+  visible but apart: a one-off failure is listed in `groups` after every repeated group, a
+  one-off refusal under `seen_once`. One attempt read twice (a second run, the overlap, a
+  rewound cursor) is still one attempt, so it never turns a one-off into a repeat.
 - **Staff** (an active internal grant) are left out unless `include_staff=true`; the synthetic
   account is never read.
 - **Retention:** 30 days, like the other purged records: a failure older than that is forgotten
