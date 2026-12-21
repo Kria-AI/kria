@@ -14,7 +14,10 @@ R2  A commit, rollback or pool check-in ends the transaction: must forget its lo
     transaction on the same connection is blamed.
 R3  Two connections (two requests at once): each has its own record.
 R4  A plain read, or a ``FOR KEY SHARE``/``FOR SHARE`` read (foreign-key style), is no lock here.
-R5  Test code (fixtures, raw setup SQL) is not app code: only an app frame is blamed.
+R5  Test code (fixtures, raw setup SQL) is not app code: only an app frame is blamed, and only
+    an app frame's post lock opens the window. A test that inserts a thread and then calls a
+    service in the same transaction is not an order the app runs (found in CI on #2855:
+    tests/services/test_creator_direction_postgres.py).
 R6  Async routes run SQL in a greenlet whose own stack holds no app frame: the blamed frame is
     found through the parent greenlet.
 R7  The debt list silences only the functions it names, each with a reason.
@@ -107,7 +110,9 @@ def _before_execute(conn, _cursor, statement, *_rest) -> None:
             if blamed is not None:
                 _found.append((blamed, post, " ".join(statement.split())[:160]))
     elif _POST.match(statement) and _KEY not in conn.info:
-        conn.info[_KEY] = f"{_app_frame()}: {' '.join(statement.split())[:120]}"
+        where = _app_frame()
+        if where is not None:  # R5: a test's own setup rows open no window
+            conn.info[_KEY] = f"{where}: {' '.join(statement.split())[:120]}"
 
 
 def _forget(conn, *_rest) -> None:
