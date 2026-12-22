@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from app.services.creator_render_contract import (
     CONTRACT_FIELD,
+    CompositionCommitments,
     CreatorRenderContract,
     CreatorRenderContractError,
     HiddenPartRequirement,
@@ -1696,3 +1698,9 @@ def test_build_log_only_keeps_a_story_the_footage_cannot_follow():
             brief=brief,
             creative_check_mode="log_only",
         )
+
+
+def test_non_recap_min_shot_floor_stays_at_four_tenths() -> None:
+    assert CompositionCommitments(voice_picture="hidden", min_shot_s=0.4).min_shot_s == 0.4
+    with pytest.raises(ValidationError):
+        CompositionCommitments(voice_picture="hidden", min_shot_s=0.2)

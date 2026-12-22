@@ -2330,6 +2330,7 @@ def plan_unified_montage(
     recap_confirmed, recap_skipped = confirmed_from_strategy(strategy)
     recap_highlight_ids: list[str] = []
     recap_callouts: dict[str, str] = {}
+    recap_unmatched: list[dict[str, Any]] = []
     recap_ai_breathers: list[str] = []
     recap_month_by_id: dict[str, int] = {}
     recap_dropped: list[str] = []
@@ -2524,6 +2525,7 @@ def plan_unified_montage(
             }
         )
         groups: list[list[str]] = []
+        matched_rows: list[dict[str, Any]] = []
         for row in recap_confirmed:
             label_words = set(row["label"].casefold().split())
             matched = [
@@ -2540,13 +2542,22 @@ def plan_unified_montage(
                     + str(clip.place or "").casefold().split()
                 )
             ]
-            groups.append(matched or [clip.media_id for clip in ordered[1:-1][:1]])
+            if not matched:
+                recap_unmatched.append(dict(row))
+                continue
+            groups.append(matched)
+            matched_rows.append(row)
         if recap_confirmed and not recap_skipped and not recap_creator_labels:
-            recap_highlight_ids = space_breathers(
-                ordered_ids(ordered), pick_highlight_items(ordered, groups)
-            )
-            for media_id, row in zip(recap_highlight_ids, recap_confirmed, strict=False):
-                recap_callouts[media_id] = trim_callout(row["label"])
+            picked = pick_highlight_items(ordered, groups)
+            callout_by_id = {
+                media_id: trim_callout(row["label"])
+                for media_id, row in zip(picked, matched_rows, strict=True)
+            }
+            recap_highlight_ids = space_breathers(ordered_ids(ordered), picked)
+            for media_id in recap_highlight_ids:
+                text = callout_by_id.get(media_id)
+                if text:
+                    recap_callouts[media_id] = text
         elif recap_skipped or not recap_confirmed:
             ranked = sorted(
                 ordered[1:-1], key=lambda clip: -float((clip.analysis or {}).get("hook_score") or 0)
@@ -3682,6 +3693,7 @@ def plan_unified_montage(
                 "highlight_ids": recap_highlight_ids,
                 "ai_breathers": recap_ai_breathers,
                 "callouts": recap_callouts,
+                "unmatched_highlights": recap_unmatched,
                 "dropped_ids": recap_dropped,
                 "month_label_omitted": recap_omitted_months,
                 "opening_swapped": recap_opening_swapped,

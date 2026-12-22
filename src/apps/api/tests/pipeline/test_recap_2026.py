@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from pydantic import ValidationError
 
 from app.config import settings
 from app.kria.recap_highlights_ask import (
@@ -17,6 +18,7 @@ from app.kria.reply_language import reply_language_for
 from app.pipeline.glossary_pacing import select_pacing_curve
 from app.pipeline.guided_story import compile_execution_plan
 from app.pipeline.recap_2026 import (
+    FLOOR_S,
     disclosure_line,
     half_beat_grid,
     highlights_only_ask,
@@ -33,6 +35,7 @@ from app.pipeline.unified_montage import (
 )
 from app.schemas.edit_proposal import MIXED_MEDIA_IMAGE_HOLD
 from app.services.choice_questions import ChoiceCapability
+from app.services.creator_render_contract import CompositionCommitments
 
 HIGHLIGHTS = [
     {"id": "a", "label": "Fenerbahçe match", "source": "tapped"},
@@ -335,3 +338,105 @@ def test_best_moment_window_cuts_in_early() -> None:
     )
     # Peak sits near 1.5s; recap cuts in about two frames early.
     assert video.source_start_s == pytest.approx(1.5 - 2 / 30, abs=0.02)
+
+
+def test_callouts_keep_their_clip_when_answers_are_out_of_timeline_order() -> None:
+    videos, stills = _year()
+    plan = _plan(videos, stills, recap_highlights=list(reversed(HIGHLIGHTS)))
+    summaries = {
+        clip.media_id: str((clip.analysis or {}).get("summary") or "")
+        for clip in (*videos, *stills)
+    }
+    callouts = plan.recap_receipt["callouts"]
+    assert callouts
+    for media_id, text in callouts.items():
+        assert text == trim_callout(summaries[media_id])
+    assert set(callouts.values()) == {row["label"] for row in HIGHLIGHTS}
+
+
+def test_spaced_highlight_keeps_its_own_callout() -> None:
+    clips = [
+        _item(0, month=1, summary="opening walk"),
+        _item(1, month=2, summary="alpha party", hook=9.0),
+        _item(2, month=2, summary="beta dinner", hook=8.0),
+        _item(3, month=3, summary="quiet street"),
+        _item(4, month=4, summary="quiet park"),
+        _item(5, month=5, summary="gamma trip", hook=9.0),
+        _item(6, month=6, summary="closing night"),
+    ]
+    answers = [
+        {"id": "g", "label": "gamma trip", "source": "tapped"},
+        {"id": "b", "label": "beta dinner", "source": "tapped"},
+        {"id": "a", "label": "alpha party", "source": "tapped"},
+    ]
+    plan = _plan(clips, recap_highlights=answers)
+    callouts = plan.recap_receipt["callouts"]
+    highlight_ids = plan.recap_receipt["highlight_ids"]
+    assert "c5" in highlight_ids
+    assert callouts["c5"] == "gamma trip"
+    assert "c1" not in highlight_ids
+    assert "c1" not in callouts
+    assert callouts.get("c2") == "beta dinner"
+    assert "alpha party" not in callouts.values()
+    assert callouts["c2"] != "gamma trip"
+    assert callouts["c5"] != "beta dinner"
+
+
+def test_unmatched_highlights_label_no_clip_and_are_receipted() -> None:
+    videos, stills = _year()
+    unmatched = [
+        {"id": "x", "label": "northern lights", "source": "typed"},
+        {"id": "y", "label": "desert crossing", "source": "typed"},
+    ]
+    plan = _plan(videos, stills, recap_highlights=[*unmatched, HIGHLIGHTS[0]])
+    callouts = plan.recap_receipt["callouts"]
+    assert "northern lights" not in callouts.values()
+    assert "desert crossing" not in callouts.values()
+    body_ids = list(plan.clip_ids[1:-1])
+    assert body_ids
+    assert callouts.get(body_ids[0]) not in {"northern lights", "desert crossing"}
+    recorded = plan.recap_receipt["unmatched_highlights"]
+    assert {row["label"] for row in recorded} == {"northern lights", "desert crossing"}
+    assert "Fenerbahçe match" in callouts.values()
+
+
+def test_month_spans_get_unique_sequential_ids() -> None:
+    videos, stills = _year()
+    plan = _plan(videos, stills)
+    compiled = compile_execution_plan(plan.guided_edit(), track=None)
+    months = [
+        row
+        for row in compiled["text_elements"]
+        if str(row["id"]).startswith("group-title-recap-month-")
+    ]
+    assert len(months) >= 2
+    ids = [row["id"] for row in months]
+    assert len(ids) == len(set(ids))
+    suffixes = [int(str(row_id).rsplit("-", 1)[-1]) for row_id in ids]
+    assert suffixes == list(range(1, len(suffixes) + 1))
+
+
+def test_fourth_candidate_is_named_once() -> None:
+    cap = ChoiceCapability(
+        creator_request="make a 2026 recap",
+        recap_footage=[
+            RecapCandidate("p1", "Fenerbahçe match", ("c3",), 4),
+            RecapCandidate("p2", "Bodrum summer", ("c7",), 8),
+            RecapCandidate("p3", "birthday cake", ("c10",), 10),
+            RecapCandidate("p4", "New Year dinner", ("c1",), 1),
+        ],
+    )
+    choice = recap_highlights_choice(
+        {"montage_mode": "recap_2026", "edit_format": "montage"}, None, cap
+    )
+    assert choice is not None
+    assert choice.intro.count("New Year dinner") == 1
+    assert "Fenerbahçe match · Bodrum summer · birthday cake · New Year dinner" in choice.intro
+
+
+def test_recap_floor_stays_off_the_shared_shot_commitment() -> None:
+    assert FLOOR_S == 0.2
+    assert MIN_VIDEO_CUT_S == 0.4
+    CompositionCommitments(voice_picture="hidden", min_shot_s=0.4)
+    with pytest.raises(ValidationError):
+        CompositionCommitments(voice_picture="hidden", min_shot_s=0.2)

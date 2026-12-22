@@ -161,10 +161,9 @@ def recap_highlights_choice(
     if len(candidates) < 1:
         return None
     shown = candidates[:3]
-    names = " · ".join(candidate.label for candidate in candidates)
+    listed = candidates[:4]
+    names = " · ".join(candidate.label for candidate in listed)
     extra = ""
-    if len(candidates) > 3:
-        extra = " " + candidates[3].label
     options = [
         _option(candidate.key, label=(candidate.label, candidate.label)) for candidate in shown
     ]

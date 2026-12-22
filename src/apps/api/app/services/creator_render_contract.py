@@ -1652,7 +1652,7 @@ class CompositionCommitments(BaseModel):
     # the creator chose). None = the voice covers the whole timeline.
     voice_span_s: float | None = Field(default=None, gt=0)
     # Readable-shot floor in force. None = the policy constant (`MIN_READABLE_SHOT_S`).
-    min_shot_s: float | None = Field(default=None, ge=0.2)
+    min_shot_s: float | None = Field(default=None, ge=0.4)
 
 
 def commitments_from_strategy(

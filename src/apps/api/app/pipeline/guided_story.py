@@ -1708,17 +1708,19 @@ def _recap_text_elements(
         for cut, _window in cuts_and_windows
     ]
     drawn: set[int] = set()
+    month_span = 0
     for (group_id, text), first, last in _title_stretches(stretch_keys):
         if first == 0:
             # Month names start on the first body cut, never during the title.
             if last == 0:
                 continue
             first = 1
+        month_span += 1
         start_s = float(cuts_and_windows[first][1]["start_s"])
         end_s = float(cuts_and_windows[last][1]["end_s"])
         elements.append(
             TextElement(
-                id=f"{group_title_prefix(group_id)}1",
+                id=f"{group_title_prefix(group_id)}{month_span}",
                 text=text,
                 start_s=round(start_s, 3),
                 end_s=round(end_s, 3),
