@@ -1945,8 +1945,9 @@ the three on screen longest. Where is `StoryPart.city`, the geocoded locality an
 (`story_parts.city_of`), never the neighbourhood the place label leads with. Her words for the
 part (`creator_label`) lead only when every content word of them is in this request. b165db1a:
 "Christmas market, shopping streets and pastry shop in Salzburgo, Áustria, December 2026" and
-"city streets in Linz, Áustria, December 2026". No city or no setting: no query, the part stays
-bare. A label that is not a valid research topic (an @, an address) is left out.
+"flares in Linz, Áustria, December 2026" (KRI-1901: the night street before the match is red
+flares and fireworks; "city streets" found Linz's Christmas lights). No city or no setting: no
+query, the part stays bare. A label that is not a valid research topic (an @, an address) is left out.
 
 **Privacy boundary.** A part's search prompt is the search agent's fixed instructions, today's
 date and the query: the city and country, the month, at most three setting phrases from the fixed
@@ -1961,8 +1962,9 @@ with the function the final layout uses (`design_windows` / `research_windows`),
 that would get a window is searched (the hook alone carries no part's facts). At most
 `MAX_PART_SEARCHES` = 2, the most footage first; two parts asking the same words are one search.
 Each part off the topic gets a receipt (`PreparedResearch.part_searches`, `PartSearch`):
-`found`, `no_sources`, `search_failed`, `timed_out`, `refused` (cost guard), `service_error`, or
-why it was not searched (`no_query`, `no_window`, `same_query`, `over_cap`). Omitted when empty.
+`found`, `no_fit` (facts found, none about what its footage shows long enough to read),
+`no_sources`, `search_failed`, `timed_out`, `refused` (cost guard), `service_error`, or why it was
+not searched (`no_query`, `no_window`, `same_query`, `over_cap`). Omitted when empty.
 
 **How long it may wait.** `_grounded` runs the part searches beside the topic's, each with its
 own time limit (`_part_search_limit`: the search agent's 55 s, within the turn's deadline less
@@ -1984,9 +1986,30 @@ moves. The writer is told a part's window takes only its `part_id`'s facts and e
 facts takes a caption; placement enforces the first (`_misbound`: sent back once, dropped on the
 last round) and asks once for the second when there is time (`_part_lines_missing`).
 
-**The hook.** When the hook plays over a part with facts of its own, it is that part's opening
-line, written only from its facts (sent back once when there is time; a second answer renders as
-written). Otherwise the hook over a part before the topic names the occasion, without the score
+**Fit (KRI-1901).** The live run of b165db1a put 3 of 6 lines on the wrong footage: the market's
+name over her arrival, "We started in the Old Town at Domplatz.", and "Lit by 400,000 LEDs." over
+the flare street. A part's fact now goes only over clips that show what it is about, read with the
+same table as the query: a clip shows the first setting its record names (the Konditorei photo is
+a pastry shop, not a shopping street), a fact is about every setting its text names, and it fits a
+clip whose setting is among them. A clip its part's facts are not about stays bare
+(`_parts_by_slot`); each part window lists in `fits` the facts that fit a readable run of its clips
+(a titled line narrows to that run; a guide line or a legacy window needs every clip). A part with
+no such window gets no window, its facts never reach the writer, and its receipt says `no_fit`.
+The hook takes a part's fact only when every opening clip shows what it is about
+(`hook_window.fits`), else it names the occasion. Placement refuses a part line citing a fact
+outside its `fits`, a part line or hook in the creator's voice (I, we, our; Turkish ben in Turkish
+copy, biz, bizim and their forms; a Turkish verb ending is left to the prompt and the reviewer), a
+heading in the words of the hook or the heading before it, and a part fact placed twice: sent back
+once, dropped on the last round (a dropped hook leaves the opening bare). A rejected part line or
+part hook costs only itself. b165db1a now: the occasion over her arrival, the market's fact over
+the four market photos (4.0 to 8.4 s), Linz bare (`no_fit`), the match on the stadium. The
+Konditorei photo (1.2 s) is too short for a line of its own, so its facts stay unused. Limits: the
+fit is by setting, not by name (a fact about Getreidegasse fits any shopping street), and a fact
+naming no setting in the table (Linz's LEDs) fits nothing.
+
+**The hook.** When the hook plays over clips a part's facts fit (above), it is that part's
+opening line, written only from those facts (sent back once when there is time; a second answer
+renders as written). Otherwise the hook over a part before the topic names the occasion, without the score
 (#2774). With #2801 (`CREATOR_WORDS_TEXT_ENABLED`) an off-topic opening has no hook, so the first
 part's window carries its sourced line instead.
 
@@ -2002,8 +2025,11 @@ the writer at 48.1 s of its 60 s), and a writer failure still takes the topic's 
 
 **Replay.** `fenerbahce-lask-part-research` (b165db1a, 11 checks) runs the real worker plan and
 `prepare` with the recorded topic search and hand-written part answers keyed by the exact query;
-`fenerbahce-lask-trip` checks 25 to 35 cover b44103a6. Stub writers prove what is searched, when,
-how long it waits and where the facts may go, not what a model writes.
+`fenerbahce-lask-trip` checks 25 to 35 cover b44103a6. `fenerbahce-lask-part-fit` (KRI-1901, 14
+checks) replays the live run's recorded facts and writer answer, judged against hand labels of
+what each clip shows; its `--red-control` reproduces the live placements on the code before the
+fit. Stub writers prove what is searched, when, how long it waits and where the facts may go, not
+what a model writes.
 
 ### What happened in each part (`story_context` question, KRI-1816)
 
