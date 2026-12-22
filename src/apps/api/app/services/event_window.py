@@ -14,6 +14,11 @@ start on Monday or Sunday, so both are read. The footage is filmed in the past, 
 or "this weekend" is the most recent one, and future words ("tomorrow", "yarın", "morgen") give
 nothing. English, Turkish and German (KRI-1896) words are read, all against the same rules.
 
+A thread spans days: "last week" sent on 18 December still means that week when she sends one
+more edit on 30 December (KRI-1860). Given the messages with the day each was sent, each day's
+words are read on that day and the readings joined, so a later message never moves an earlier
+one's window, and a thread sent on one day reads exactly as its joined text.
+
 Pure: no clock, no model call. ``today`` is passed in.
 """
 
@@ -402,7 +407,7 @@ def _explicit_dates(text: str, today: date) -> tuple[list[date], str]:
     return found, text
 
 
-def _relative(text: str, today: date) -> EventWindow | None:
+def _relative(text: str, today: date) -> tuple[list[Span], list[str]]:
     spans: list[Span] = []
     labels: list[str] = []
     for rule in _RULES:
@@ -417,14 +422,16 @@ def _relative(text: str, today: date) -> EventWindow | None:
             if label not in labels:
                 labels.append(label)
         text = rule.pattern.sub(lambda hit: " " * len(hit.group(0)), text)
-    if not spans:
-        return None
-    return EventWindow(
-        start=min(start for start, _ in spans),
-        end=max(end for _, end in spans),
-        basis="relative_phrase",
-        phrase=", ".join(labels),
-    )
+    return spans, labels
+
+
+def _texts_by_day(messages: Sequence[tuple[str, date]]) -> list[tuple[str, date]]:
+    """Each day's messages as one text (a date typed over two messages still reads), days in the
+    order first sent."""
+    by_day: dict[date, list[str]] = {}
+    for text, day in messages:
+        by_day.setdefault(day, []).append(text)
+    return [("\n".join(texts), day) for day, texts in by_day.items()]
 
 
 def _footage(times: Iterable[datetime], today: date) -> Span | None:
@@ -442,17 +449,27 @@ def resolve_relative_window(
     utterance: str,
     today: date,
     clip_capture_times: Sequence[datetime] | None = None,
+    dated_messages: Sequence[tuple[str, date]] | None = None,
 ) -> EventWindow | None:
     """The dates the creator's event lies within, or ``None`` when nothing dates it.
 
     An explicit date in the creator's words wins. Otherwise footage capture dates are the
     stronger source: they narrow the creator's time words when the two overlap and date the
-    event alone when they do not. Words read against a later ``today`` (a thread resumed days
-    after "last week") no longer point at the event; the footage still does. Time words alone
-    give the window when there is no usable footage.
+    event alone when they do not. Time words alone give the window when there is no usable
+    footage.
+
+    ``dated_messages`` is ``utterance`` as the messages it joins, each with the UTC day it was
+    sent: a message's words are read on its own day, not on ``today`` (the newest message's
+    day, which still bounds the footage). Without them ``utterance`` is read on ``today``, and
+    words read against a later day (a thread resumed days after "last week") no longer point at
+    the event; the footage still does.
     """
-    text = loose_text(utterance or "")
-    explicit, text = _explicit_dates(text, today)
+    readings: list[tuple[str, date]] = []
+    explicit: list[date] = []
+    for said, day in _texts_by_day(dated_messages) if dated_messages else [(utterance, today)]:
+        found, rest = _explicit_dates(loose_text(said or ""), day)
+        explicit.extend(found)
+        readings.append((rest, day))
     if explicit:
         return EventWindow(
             start=min(explicit),
@@ -460,7 +477,22 @@ def resolve_relative_window(
             basis="explicit",
             phrase=", ".join(sorted({day.isoformat() for day in explicit})),
         )
-    words = _relative(text, today)
+    spans: list[Span] = []
+    labels: list[str] = []
+    for rest, day in readings:
+        read, named = _relative(rest, day)
+        spans.extend(read)
+        labels += [label for label in named if label not in labels]
+    words = (
+        EventWindow(
+            start=min(start for start, _ in spans),
+            end=max(end for _, end in spans),
+            basis="relative_phrase",
+            phrase=", ".join(labels),
+        )
+        if spans
+        else None
+    )
     filmed = _footage(clip_capture_times or (), today)
     if filmed is None:
         return words

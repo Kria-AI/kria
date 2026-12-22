@@ -55,10 +55,15 @@ struct CutawayRow: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("cutaway-card")
         .onChange(of: clips.isSettled, initial: true) { _, settled in if settled { clips.offer(offer) } }
-        .onChange(of: clip?.activeTakeID) { _, shown in
-            if shown != nil { KriaAnnouncements.post(String(localized: "Clip added"), repeatsAfter: 0) }
+        .onChange(of: clip.map { $0.activeTakeID != nil }) { before, now in
+            if Self.announcesAdded(from: before, to: now) { KriaAnnouncements.post(String(localized: "Clip added"), repeatsAfter: 0) }
         }
     }
+
+    /// KRI-1889: whether the clip shows a version (nil: the list has not named it yet). "Clip added" is said only when a
+    /// clip that showed none now shows one: never at another version, and never when a read of the list first names a
+    /// clip that was already there.
+    static func announcesAdded(from before: Bool?, to now: Bool?) -> Bool { before == false && now == true }
 
     private var time: String? {
         if let start = clip?.start, let end = clip?.end { return CutawayText.time(start, end) }

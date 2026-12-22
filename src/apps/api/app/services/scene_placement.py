@@ -536,12 +536,13 @@ def _card_index(edit: dict[str, Any], card_id: str) -> int | None:
 
 def card_window(
     db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, card_id: str
-) -> tuple[float, float, str]:
+) -> tuple[float, float, str, float | None]:
     """Where the card plays now, on the speech clock (`Clock`: the clock of the words it shows and
-    of the scene designed for them), and the file it shows, as the creator last left it in the
-    draft (KRI-1713). A scene that plays as its own part (KRI-1715) cannot be changed in place, so
-    it is refused before anything is paid for: the swap would desync the pause from the new
-    scene's length. A scene clip of a Montage (KRI-1717) is refused the same way: every later
+    of the scene designed for them), the file it shows and where in that file it starts (its
+    ``clip_trim_start_s``, None when never trimmed), as the creator last left it in the draft
+    (KRI-1713, KRI-1870). A scene that plays as its own part (KRI-1715) cannot be changed in
+    place, so it is refused before anything is paid for: the swap would desync the pause from the
+    new scene's length. A scene clip of a Montage (KRI-1717) is refused the same way: every later
     clip and the song would move with a new length."""
     ed = editable(db, owner_id, item_id, lock=False)
     if ed.host == "montage":
@@ -556,10 +557,12 @@ def card_window(
     if is_segment_row(card):
         raise PlacementRefused("placement_refused", "a scene that pauses the take is not changed")
     on_speech = clock(ed, edit)
+    trim = card.get("clip_trim_start_s")
     return (
         on_speech.to_speech(float(card["start_s"])),
         on_speech.to_speech(float(card["end_s"])),
         str(card.get("src_gcs_path") or ""),
+        float(trim) if trim is not None else None,
     )
 
 
@@ -582,7 +585,8 @@ def replace(
     (KRI-1713). A card that already shows it is the replacement, so a repeated poll writes
     nothing; a card gone or showing anything else is refused (``scene_gone``). ``from_path`` names
     the file instead, for a clip whose Visual may be deleted. ``trim_start_s`` is where in its
-    video the card starts, the beginning when not given."""
+    video the card starts, the beginning when not given (0 is the beginning too: it cannot keep
+    a trim the card had)."""
     from app.kria.runtime import _thread_say  # noqa: PLC0415
     from app.services import generated_overlay_pool  # noqa: PLC0415
     from app.services.intent_review_fence import thread_busy  # noqa: PLC0415

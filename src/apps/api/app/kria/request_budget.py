@@ -5,12 +5,17 @@ pinned tap answers ``request_too_long``) when the chronological text passes ``MA
 (``creator_request_text_sync``) or when the bound request does (``bound_request``: that text, the
 rendered brief and the superseded lines). A card the creator can tap must not be one of those, so
 the serve asks the same two questions here, over the same text, instead of keeping a copy of them.
+
+Each message also carries the UTC day it was sent (``creator_messages_sync``, KRI-1860): "last
+week" is read on that day, never the newest message's. The text is joined from the same list, so
+a message the filters drop takes its day with it.
 """
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
+from datetime import UTC, date
 from typing import Any
 
 from sqlalchemy import select
@@ -22,12 +27,17 @@ from app.kria.removed_messages import is_removed, removed_turn_ids_sync
 from app.models import CreationThreadEvent
 from app.services.song_order import model_text
 
+DatedMessage = tuple[str, date]
 
-def creator_request_text_sync(
+
+def creator_messages_sync(
     db: Any, *, thread_id: uuid.UUID, through_sequence: int | None
-) -> str:
-    """Every creator instruction up to ``through_sequence`` (the whole thread when None)."""
-    query = select(CreationThreadEvent.content, CreationThreadEvent.payload).where(
+) -> list[DatedMessage]:
+    """Every creator instruction up to ``through_sequence`` (the whole thread when None), in
+    order, each with the UTC day it was sent."""
+    query = select(
+        CreationThreadEvent.content, CreationThreadEvent.payload, CreationThreadEvent.created_at
+    ).where(
         CreationThreadEvent.thread_id == thread_id,
         CreationThreadEvent.role == "user",
         CreationThreadEvent.content.is_not(None),
@@ -35,17 +45,30 @@ def creator_request_text_sync(
     if through_sequence is not None:
         query = query.where(CreationThreadEvent.sequence <= through_sequence)
     rows = db.execute(query.order_by(CreationThreadEvent.sequence)).all()
-    removed = removed_turn_ids_sync(db, thread_id, (payload for _content, payload in rows))
-    messages = [
-        model_text(payload, content).strip()
-        for content, payload in rows
+    removed = removed_turn_ids_sync(db, thread_id, (payload for _content, payload, _at in rows))
+    return [
+        (model_text(payload, content).strip(), created_at.astimezone(UTC).date())
+        for content, payload, created_at in rows
         # KRI-552: a re-sent copy of a message adds no instruction to the pinned request;
         # Steer now: neither does a waiting message the creator removed.
         if str(content).strip()
         and not is_duplicate_answer(payload)
         and not is_removed(payload, removed)
     ]
-    return "\n".join(messages)
+
+
+def request_text(messages: Iterable[tuple[str, object]]) -> str:
+    """The pinned request: the messages' words, one per line (each with its day, any form)."""
+    return "\n".join(text for text, _day in messages)
+
+
+def creator_request_text_sync(
+    db: Any, *, thread_id: uuid.UUID, through_sequence: int | None
+) -> str:
+    """Every creator instruction up to ``through_sequence`` (the whole thread when None)."""
+    return request_text(
+        creator_messages_sync(db, thread_id=thread_id, through_sequence=through_sequence)
+    )
 
 
 def request_over_budget(

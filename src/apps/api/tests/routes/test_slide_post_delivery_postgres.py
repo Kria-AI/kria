@@ -1223,6 +1223,9 @@ def test_revision_publication_rechecks_contract_without_inheriting_old_evidence(
         job.assembly_plan = {
             **job.assembly_plan,
             CONTRACT_FIELD: contract.model_dump(mode="json"),
+            # A slides revision cannot borrow the previous narration proof.
+            # Enforce is the control; production log_only would note the miss.
+            "creative_contract_check_mode": "enforce",
             "variants": [old],
         }
         previous_path = old["video_path"]
