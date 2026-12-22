@@ -920,16 +920,29 @@ def verify_cloud_variant(
             declaration=declaration,
         )
         skipped.add("audio_source_ids")
-    if (
-        contract.original_audio is not None
-        and "original_audio" in declaration.declines
-        and _creative_mode(creative_check_mode) != LOG_ONLY
-    ):
-        raise _decline(
-            "original_audio",
-            "This edit couldn't verify confirmed camera-audio muting or preservation.",
-            declaration=declaration,
-        )
+    if contract.original_audio is not None and "original_audio" in declaration.declines:
+        if _creative_mode(creative_check_mode) != LOG_ONLY:
+            raise _decline(
+                "original_audio",
+                "This edit couldn't verify confirmed camera-audio muting or preservation.",
+                declaration=declaration,
+            )
+        # An adapter that never emits a camera-audio probe (slides) already passed
+        # preflight in log_only. Record that and do not demand a receipt later.
+        # Classic can emit the probe, so a missing one stays blocking below.
+        if "original_audio" not in CLOUD_EVIDENCES.get(declaration.adapter, frozenset()):
+            _cloud_creative(
+                noted,
+                contract,
+                name="original_audio_unverified",
+                mode=LOG_ONLY,
+                requirement="original_audio",
+                message="This edit couldn't verify confirmed camera-audio muting or preservation.",
+                declaration=declaration,
+                expected=contract.original_audio,
+                actual=None,
+            )
+            skipped.add("original_audio")
     if contract.order_required and "order_required" in declaration.declines:
         _cloud_creative(
             noted,
@@ -1007,10 +1020,32 @@ def verify_cloud_variant(
                 expected=contract.duration_s,
                 actual=actual_duration,
             )
+    archetype = str(variant.get("resolved_archetype") or "")
+    if (
+        contract.require_voiceover
+        and "voice" not in skipped
+        and declaration.adapter == "cloud_classic"
+        and archetype not in CLASSIC_EVIDENCE_ARCHETYPES
+        and _creative_mode(creative_check_mode) == LOG_ONLY
+        and not (receipt_ok or evidence is not None)
+    ):
+        # Talking-head and subtitled renders emit no voice receipt. The archetype
+        # gate already let log_only continue; publication records the same gap.
+        _cloud_creative(
+            noted,
+            contract,
+            name="require_voiceover_unverified",
+            mode=LOG_ONLY,
+            requirement="require_voiceover",
+            message="This edit needs verified recorded voice evidence.",
+            expected=True,
+            actual=False,
+        )
+        skipped.add("voice")
     remaining = any(
         (
             contract.require_voiceover and "voice" not in skipped,
-            contract.original_audio is not None,
+            contract.original_audio is not None and "original_audio" not in skipped,
             bool(contract.exact_texts) and "exact_texts" not in skipped,
             contract.order_required and "order" not in skipped,
         )
@@ -1047,7 +1082,7 @@ def verify_cloud_variant(
                 expected=True,
                 actual=applied,
             )
-    if contract.original_audio is not None:
+    if contract.original_audio is not None and "original_audio" not in skipped:
         audible = _strings(receipt, "source_audio_ids")
         wanted = contract.original_audio
         if audible is None:

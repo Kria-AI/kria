@@ -32030,7 +32030,8 @@ def _reject_unverified_cloud_variant(
             **_creator_decline_payload(exc),
         }
     if deviation_receipts:
-        notes = creator_contract_deviation_notes(deviation_receipts)
+        with _worker_reply_language(assembly):
+            notes = creator_contract_deviation_notes(deviation_receipts)
         prior = result.get("phone_repair_notes")
         merged: list[str] = []
         for note in [*(prior if isinstance(prior, list) else []), *notes]:
@@ -32042,6 +32043,20 @@ def _reject_unverified_cloud_variant(
             CREATIVE_DEVIATIONS_FIELD: creative_deviation_receipts(deviation_receipts),
         }
     return result
+
+
+def _keep_shipped_creative_notes(updated: dict[str, Any], verified: dict[str, Any]) -> None:
+    """Keep a log_only miss on the variant that publication actually stores.
+
+    ``_reject_unverified_cloud_variant`` returns a new dict when it adds notes.
+    Replacement merges only copy that dict across on a hard refusal, so a
+    shipped miss has to be copied onto the variant the caller already built.
+    """
+    from app.services.creator_render_contract import CREATIVE_DEVIATIONS_FIELD  # noqa: PLC0415
+
+    for key in ("phone_repair_notes", CREATIVE_DEVIATIONS_FIELD):
+        if key in verified:
+            updated[key] = verified[key]
 
 
 def _cloud_contract_is_bound(plan: dict[str, Any], candidates: dict[str, Any]) -> bool:
@@ -32511,14 +32526,16 @@ def _update_variant_entry(
                                 rejected.setdefault(field, v[field])
                         updated_variant = rejected
                         rejection = True
-                    elif updated_variant.get("render_status") == "ready" or (
-                        v.get("error_class") == "creator_render_contract_unverified"
-                        and "ok" not in patch
-                    ):
-                        # A verified retry may still be composing. Remove the
-                        # prior failure's success flag along with its error so
-                        # the later ready-only transition can finish normally.
-                        updated_variant["ok"] = True
+                    else:
+                        _keep_shipped_creative_notes(updated_variant, rejected)
+                        if updated_variant.get("render_status") == "ready" or (
+                            v.get("error_class") == "creator_render_contract_unverified"
+                            and "ok" not in patch
+                        ):
+                            # A verified retry may still be composing. Remove the
+                            # prior failure's success flag along with its error so
+                            # the later ready-only transition can finish normally.
+                            updated_variant["ok"] = True
                 elif (
                     contract_bound
                     and has_objective_contract
@@ -32541,6 +32558,8 @@ def _update_variant_entry(
                                 rejected.setdefault(field, v[field])
                         updated_variant = rejected
                         rejection = True
+                    else:
+                        _keep_shipped_creative_notes(updated_variant, rejected)
                 variants[i] = updated_variant
                 accepted_variant = updated_variant
                 # Editor saves replace one already-published variant in place.
