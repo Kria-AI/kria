@@ -262,12 +262,12 @@ Output: "Diff review complete. [N] findings ([M] auto-fixed, [K] deferred, [J] b
 Execute `ship`'s loaded instructions. Auto-decide all of:
 
 - **Base branch detection** — `$_BASE` from preamble.
-- **Release metadata** — skip ship's VERSION and CHANGELOG steps. Feature PRs leave `VERSION`, `CHANGELOG.md` and the root package version alone; a workflow writes them after merge (`docs/runbooks/release-metadata.md`). Patch is the default; add the `release:minor` label for a new feature.
+- **Release metadata** — skip ship's VERSION and CHANGELOG steps and follow its `NO_VERSION` path everywhere else (no `v…` prefix in the PR title, `"version":null` in the ship log). Feature PRs leave `VERSION`, `CHANGELOG.md` and the root package version alone; a workflow writes them after merge (`docs/runbooks/release-metadata.md`). Patch is the default; add the `release:minor` label for a new feature.
 - **PR title** — auto-derive from the plan title (Mode A) or first commit subject (Modes B/C).
 - **PR body** — use ship's template; auto-fill the test plan from Phase 3's quality-check output.
 
 **Do NOT auto-decide:**
-- A `release:major` label — surface as a User Challenge with the framing "this is a breaking change; here's the diff that justifies major; confirm or downgrade?"
+- A `release:major` label — surface as a User Challenge with the framing "this is a breaking change; here's the diff that justifies major; confirm or downgrade?" If the label does not exist on GitHub yet, ask the user to create it before merging; a missing label releases as a patch.
 - A PR against any branch other than `$_BASE` — confirm with the user.
 
 Output: "PR opened: [url]. Ready for approval gate."
@@ -329,6 +329,7 @@ Execute `land-and-deploy`'s loaded instructions. Auto-decide all of:
 - **Wait for CI** — yes, always. Don't merge red.
 - **Delete branch after merge** — yes (Nova convention).
 - **Run canary after deploy** — yes.
+- **VERSION drift check (Step 3.4)** — skip it, and ignore "VERSION/CHANGELOG not updated" warnings: this repo writes both after merge.
 
 **Do NOT auto-decide:**
 - A merge against a failing required check — surface as a Blocker.

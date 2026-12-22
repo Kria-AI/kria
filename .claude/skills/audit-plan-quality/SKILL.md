@@ -170,12 +170,15 @@ applies it doesn't ship a stale-cache bug (CLAUDE.md "Prompt-change rule"):
   fingerprints of the prompt files and banks and move on their own;
 - if you touched `tiktok_success_factors.json`'s `version`, bump the intro writer's
   `prompt_version` too (guarded by `tests/agents/test_market_research_banks.py`);
-- optionally (paid, needs approval, not a merge requirement) re-run the eval live without the
-  judge, using the command and approval flags under "Live-mode cost cap" in
-  `tests/evals/README.md` (hard cap $2); run `--with-judge` separately, in replay mode;
+- optionally (paid, needs approval, not a merge requirement) re-run
+  `tests/evals/test_content_plan_generator_evals.py` live without the judge, using the approval
+  flags under "Live-mode cost cap" in `tests/evals/README.md` (hard cap $2). `--with-judge` is a
+  separate replay run that scores the recorded answers, so re-record the fixtures first
+  ("Fixture pins" in the same README);
 - the strongest proposed edits are the ones you can *test*: a candidate prompt in
-  a dir + `--shadow-prompts-dir=<dir>` shows the per-fixture score delta against
-  prod without touching the live prompt. Mention this when an edit is non-trivial.
+  a dir + `--shadow-prompts-dir=<dir>` compares structural checks against prod without
+  touching the live prompt. It is a paid live run with the same approval flags. Mention
+  this when an edit is non-trivial.
 
 ## Guardrails
 

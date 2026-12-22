@@ -84,7 +84,7 @@ style agent generates on clarify intents — the things you can't catch from rea
 prompt files alone. Use this by default.
 
 **Mode A — static catalog (cheap, fast, reproducible).** Extract the example questions
-baked into `interviewer.txt` and the hardcoded route greeting/fallback strings. No LLM calls needed. Good for a quick
+baked into `interviewer.txt`. No LLM calls needed. Good for a quick
 regression check or when API keys aren't available.
 
 You can run both — Mode B for the live signal, Mode A to confirm static copy is clean.
@@ -121,12 +121,13 @@ cd src/apps/api
 
 ### Mode A — static catalog
 
-1. Extract fixed questions and copy strings from prompts + UI (no LLM, no keys needed):
+1. Extract fixed questions and copy strings from the prompt (no LLM, no keys needed):
    ```bash
    $VENV $SKILL/scripts/extract_surfaces.py \
      --out /tmp/empathy-audit/surfaces.json
    ```
-   Reads `prompts/interviewer.txt` and hardcoded greeting strings.
+   Reads `prompts/interviewer.txt`. It also scans `app/routes/personas.py` but currently
+   extracts no greeting strings from it, so read those by hand.
    Outputs a flat list of `{surface_id, question, source, context}` records.
 
 ### Both modes — grade and report
@@ -157,11 +158,15 @@ prompt-change rule so whoever applies it doesn't ship a stale-cache bug:
 - bump `INTERVIEWER_PROMPT_VERSION` in `app/agents/interviewer_agent.py` to a fresh
   date string (add `.1`/`.2` if today's is already committed);
 - or `STYLE_INTENT_PROMPT_VERSION` in `app/agents/style_intent.py` if touching style_intent;
-- optionally (paid, needs approval, not a merge requirement) re-run the eval live without the
-  judge, using the command and approval flags under "Live-mode cost cap" in
-  `tests/evals/README.md` (hard cap $2); run `--with-judge` separately, in replay mode;
-- the strongest proposed rewrites are testable: a candidate prompt in a temp dir
-  + `--shadow-prompts-dir=<dir>` shows per-fixture score delta without touching prod.
+- for `interviewer.txt`: there is no eval; run `tests/agents/test_interviewer_agent.py`;
+- for `style_intent.txt`, optionally (paid, needs approval, not a merge requirement) re-run
+  `tests/evals/test_style_intent_evals.py` live without the judge, using the approval flags under
+  "Live-mode cost cap" in `tests/evals/README.md` (hard cap $2). `--with-judge` is a separate
+  replay run that scores the recorded answers, so re-record the fixtures first ("Fixture pins"
+  in the same README);
+- a `style_intent.txt` rewrite is also testable with a candidate prompt in a temp dir
+  + `--shadow-prompts-dir=<dir>`: it compares structural checks against prod, as a paid live
+  run with the same approval flags.
 
 ## Guardrails
 
