@@ -929,7 +929,9 @@ def verify_cloud_variant(
             )
         # An adapter that never emits a camera-audio probe (slides) already passed
         # preflight in log_only. Record that and do not demand a receipt later.
-        # Classic can emit the probe, so a missing one stays blocking below.
+        # Classic can emit the probe for montage and narrated, so a missing one
+        # stays blocking below. Talking-head and subtitled never emit it; that
+        # gap is recorded once the archetype and the receipt are known.
         if "original_audio" not in CLOUD_EVIDENCES.get(declaration.adapter, frozenset()):
             _cloud_creative(
                 noted,
@@ -1042,6 +1044,27 @@ def verify_cloud_variant(
             actual=False,
         )
         skipped.add("voice")
+    if (
+        contract.original_audio is not None
+        and "original_audio" not in skipped
+        and declaration.adapter == "cloud_classic"
+        and archetype not in CLASSIC_EVIDENCE_ARCHETYPES
+        and _creative_mode(creative_check_mode) == LOG_ONLY
+        and not (receipt_ok or evidence is not None)
+    ):
+        # The same receipt-less archetypes cannot prove a confirmed mute or
+        # preserve. Preflight already let log_only continue.
+        _cloud_creative(
+            noted,
+            contract,
+            name="original_audio_unverified",
+            mode=LOG_ONLY,
+            requirement="original_audio",
+            message="This edit couldn't verify confirmed camera-audio muting or preservation.",
+            expected=contract.original_audio,
+            actual=None,
+        )
+        skipped.add("original_audio")
     remaining = any(
         (
             contract.require_voiceover and "voice" not in skipped,

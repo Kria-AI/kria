@@ -1456,7 +1456,7 @@ def test_log_only_receiptless_voice_and_slides_audio_ship_instead_of_failing_pub
     assert slide_receipts[0]["blocking"] is False
     with pytest.raises(CloudRenderContractError, match="camera-audio"):
         verify_cloud_variant(slides_assembly, slides, adapter="cloud_slides")
-    # Classic can emit the camera-audio probe, so a missing receipt still blocks.
+    # Montage and narrated can emit the camera-audio probe, so a missing receipt still blocks.
     classic_audio = _assembly({"audio_strategy": "original_audio"}, creative_check_mode="log_only")
     with pytest.raises(CloudRenderContractError, match="no verified render evidence"):
         verify_cloud_variant(
@@ -1468,6 +1468,59 @@ def test_log_only_receiptless_voice_and_slides_audio_ship_instead_of_failing_pub
             },
             creative_check_mode="log_only",
         )
+
+
+def test_log_only_receiptless_classic_camera_audio_ships():
+    """Talking-head and subtitled never attach camera-audio evidence.
+
+    Preflight already records that miss. Publication must record it too, including
+    when a recorded voice is also confirmed, and must still refuse a montage that
+    can emit the probe.
+    """
+    choices = (
+        {"montage_audio": {"preserve_source_audio": False}},
+        {"audio_strategy": "original_audio"},
+        {
+            "audio_strategy": "voiceover",
+            "montage_audio": {"preserve_source_audio": True, "source_media_ids": ["clip-1"]},
+        },
+    )
+    for strategy in choices:
+        assembly = _assembly(strategy, creative_check_mode="log_only")
+        for archetype in ("talking_head", "subtitled"):
+            receipts: list[dict] = []
+            assert verify_cloud_variant(
+                assembly,
+                {
+                    "resolved_archetype": archetype,
+                    "render_status": "ready",
+                    "video_path": f"jobs/x/{archetype}.mp4",
+                },
+                creative_check_mode="log_only",
+                receipts=receipts,
+            )
+            assert any(row["check"] == "original_audio_unverified" for row in receipts)
+            assert all(row["blocking"] is False for row in receipts)
+        with pytest.raises(CloudRenderContractError, match="camera audio|camera-audio"):
+            verify_cloud_variant(
+                assembly,
+                {
+                    "resolved_archetype": "talking_head",
+                    "render_status": "ready",
+                    "video_path": "jobs/x/talking.mp4",
+                },
+            )
+        for evidenced in ("montage", "narrated"):
+            with pytest.raises(CloudRenderContractError, match="no verified render evidence"):
+                verify_cloud_variant(
+                    assembly,
+                    {
+                        "resolved_archetype": evidenced,
+                        "render_status": "ready",
+                        "video_path": f"jobs/x/{evidenced}.mp4",
+                    },
+                    creative_check_mode="log_only",
+                )
 
 
 def test_cloud_deviation_note_follows_the_reply_language():
