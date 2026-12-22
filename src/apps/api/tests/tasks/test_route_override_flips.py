@@ -42,6 +42,7 @@ def _stamp(job, *, strategy: dict, generation: str = "generation") -> None:
     contract = build_render_contract(strategy, generation_id=generation)
     assert contract is not None
     job.assembly_plan[CONTRACT_FIELD] = contract.model_dump(mode="json")
+    job.assembly_plan["creative_contract_check_mode"] = "enforce"
     job.all_candidates.update(
         {
             PLAN_AUTHORITY_FIELD: 1,
@@ -143,6 +144,7 @@ class CloudRun:
             contract = build_render_contract(strategy, generation_id="gen-1")
             assert contract is not None
             assembly[CONTRACT_FIELD] = contract.model_dump(mode="json")
+            assembly["creative_contract_check_mode"] = "enforce"
             candidates.update(
                 {
                     PLAN_AUTHORITY_FIELD: 1,

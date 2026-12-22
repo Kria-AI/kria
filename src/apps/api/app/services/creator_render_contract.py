@@ -89,6 +89,9 @@ _CREATIVE_DEVIATION_EVENT = "creator_contract_creative_deviation"
 
 CONTRACT_FIELD = "creator_render_requirements"
 REQUIREMENT_VERSION_FIELD = "creator_render_requirements_version"
+# Log-only creative misses recorded before a variant exists (dispatch, build,
+# cloud preflight). Note builders read this beside the device-record copy.
+CREATIVE_DEVIATIONS_FIELD = "creative_contract_deviations"
 # KRI-470 kill-switch stamp in Job.all_candidates. Written once at contract stamp
 # time when KRIA_PLAN_AUTHORITY_ENABLED is on; workers branch on the stamp and
 # never on the live flag. Absent = legacy behaviour.
@@ -1791,6 +1794,8 @@ def build_render_contract(
     has_voiceover: bool = False,
     composition: CompositionCommitments | None = None,
     duplicate_aliases: Mapping[str, str] | None = None,
+    creative_check_mode: str = ENFORCE,
+    receipts: list[dict[str, Any]] | None = None,
 ) -> CreatorRenderContract | None:
     """Pin only facts that a portable recipe can objectively demonstrate.
 
@@ -1804,6 +1809,10 @@ def build_render_contract(
     edit, so it is left out of ``order_ids`` like a hidden voice clip, and the clip intents
     are read with the kept copy in its place. ``strategy_digest`` still hashes the strategy
     as approved. ``None``/empty is byte-identical to before.
+
+    ``creative_check_mode`` defaults to ``enforce``. Production passes the job stamp.
+    ``log_only`` records an editorial order the selected footage cannot keep and still
+    returns the contract. Conflicting confirmed lengths still raise in both modes.
     """
     if strategy is None and brief is None:
         return None
@@ -2366,11 +2375,33 @@ def build_render_contract(
                 )
             )
         except ValueError as exc:
-            raise CreatorRenderContractError(
-                "The proposed story does not match the selected footage or confirmed order."
-            ) from exc
-        order_required = True
-        order_basis = "approved_editorial_plan"
+            # The footage and the confirmed story disagree. Enforce refuses the pin.
+            # Log-only keeps the order already derived above and says so.
+            if _creative_mode(creative_check_mode) != LOG_ONLY:
+                raise CreatorRenderContractError(
+                    "The proposed story does not match the selected footage or confirmed order."
+                ) from exc
+            noted = receipts if receipts is not None else []
+
+            def _editorial_order() -> None:
+                raise CreatorRenderContractError(
+                    "The proposed story does not match the selected footage or confirmed order.",
+                    decline_reason="requirement_conflict",
+                    field_path=REQUIREMENT_FIELD_PATHS["order_required"],
+                )
+
+            _creative_declined(
+                noted,
+                name="order_required",
+                mode=LOG_ONLY,
+                generation_id=generation_id,
+                verifier=_editorial_order,
+                expected="editorial_plan",
+                actual="conflict",
+            )
+        else:
+            order_required = True
+            order_basis = "approved_editorial_plan"
     if durations and any(abs(value - durations[0]) > 0.001 for value in durations[1:]):
         raise CreatorRenderContractError(
             "Your confirmed edit lengths conflict, so I can't render it safely.",
@@ -2565,14 +2596,23 @@ def check_phone_dispatch_contract(
     has_voiceover_candidate: bool,
     user_song: object = None,
     allow_voiceover_source_audio: bool = False,
+    creative_check_mode: str = ENFORCE,
+    receipts: list[dict[str, Any]] | None = None,
 ) -> bool:
     """Gate a phone dispatch on the pinned contract; return the voiceover route.
 
     Raised declines are typed so the reason survives the worker's
     ``phone_plan_unsupported`` collapse.  A recording's mere presence never
     overrides the approved soundtrack: the returned flag is the contract's.
+
+    ``creative_check_mode`` defaults to ``enforce``. Production passes the job
+    stamp. ``log_only`` records an open choice or a missing recording and still
+    returns; a missing recording returns False so dispatch does not enter the
+    voiceover writer without a file. A generation mismatch and a soundtrack
+    combination stay blocking in both modes.
     """
 
+    noted = receipts if receipts is not None else []
     if contract.generation_id != snapshot_generation_id:
         raise CreatorRenderContractError(
             "This edit belongs to a different approved revision.",
@@ -2580,14 +2620,40 @@ def check_phone_dispatch_contract(
             alternative="Ask me to make the edit again from your latest request.",
         )
     if contract.unresolved:
-        raise unresolved_decline(contract.unresolved[0])
-    if contract.require_voiceover and not has_voiceover_candidate:
-        raise CreatorRenderContractError(
-            "This edit needs your confirmed recorded voice.",
-            decline_reason="needs_choice",
-            field_path=REQUIREMENT_FIELD_PATHS["require_voiceover"],
-            alternative="Record or upload your voice, or tell me to use music instead.",
+        unresolved_message = contract.unresolved[0]
+
+        def _unresolved() -> None:
+            raise unresolved_decline(unresolved_message)
+
+        _creative_declined(
+            noted,
+            name="unresolved",
+            mode=creative_check_mode,
+            generation_id=contract.generation_id,
+            verifier=_unresolved,
+            expected=[],
+            actual=len(contract.unresolved),
         )
+    if contract.require_voiceover and not has_voiceover_candidate:
+
+        def _missing_voice() -> None:
+            raise CreatorRenderContractError(
+                "This edit needs your confirmed recorded voice.",
+                decline_reason="needs_choice",
+                field_path=REQUIREMENT_FIELD_PATHS["require_voiceover"],
+                alternative="Record or upload your voice, or tell me to use music instead.",
+            )
+
+        if _creative_declined(
+            noted,
+            name="require_voiceover",
+            mode=creative_check_mode,
+            generation_id=contract.generation_id,
+            verifier=_missing_voice,
+            expected=True,
+            actual=False,
+        ):
+            return False
     if contract.audio_source_ids and (
         user_song or (contract.require_voiceover and not allow_voiceover_source_audio)
     ):
@@ -2762,19 +2828,21 @@ def _creative_declined(
     verifier: Callable[[], None],
     expected: Any = None,
     actual: Any = None,
+    decline_type: type[BaseException] = CreatorRenderContractError,
 ) -> bool:
     """Run one creative commitment under its stamped mode.
 
     ``enforce`` re-raises the verifier's own error, so existing callers keep the
     same exception. ``log_only`` records a deviation and returns True.
+    ``decline_type`` lets the cloud verifier record its own error class.
     """
     resolved = _creative_mode(mode)
-    caught: list[CreatorRenderContractError] = []
+    caught: list[BaseException] = []
 
     def run() -> None:
         try:
             verifier()
-        except CreatorRenderContractError as exc:
+        except decline_type as exc:
             caught.append(exc)
             raise
 
@@ -2786,7 +2854,7 @@ def _creative_declined(
             approved=True,
             modes={name: resolved},
         ),
-        decline_exceptions=(CreatorRenderContractError,),
+        decline_exceptions=(decline_type,),
     )
     if result.outcome == "passed":
         return False

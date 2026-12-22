@@ -83,7 +83,10 @@ def speech_montage_deviation_fields(
         creator_contract_deviation_notes,
     )
 
-    deviations = creative_deviation_receipts(receipts)
+    stored = snapshot.get("creative_contract_deviations")
+    deviations = creative_deviation_receipts(
+        [*(stored if isinstance(stored, list) else []), *receipts]
+    )
     if not deviations:
         return {}
     language = snapshot.get("creator_reply_language")

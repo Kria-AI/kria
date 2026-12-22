@@ -18,6 +18,7 @@ from app.pipeline.cloud_render_evidence import (
     order_satisfied,
 )
 from app.pipeline.sequence_text_evidence import text_matches
+from app.services.contract_check_rollout import ENFORCE, LOG_ONLY
 from app.services.creator_render_contract import (
     CONTRACT_FIELD,
     CONTRACT_REQUIREMENTS,
@@ -28,6 +29,8 @@ from app.services.creator_render_contract import (
     CreatorRenderContractError,
     Decline,
     DeclineReason,
+    _creative_declined,
+    _creative_mode,
     chapter_text_matches,
     plan_voiceover_path,
     read_render_contract,
@@ -286,6 +289,58 @@ def _text_path(contract: CreatorRenderContract) -> str | None:
     return text_field_path(contract.exact_texts[0]) if contract.exact_texts else None
 
 
+def _measured_duration(actual: object) -> bool:
+    return not isinstance(actual, bool) and isinstance(actual, int | float) and actual > 0
+
+
+def _text_deviation_name(message: str) -> str | None:
+    """The creative note for a known text miss. ``None`` when the proof itself is missing."""
+    if "long enough" in message:
+        return "exact_texts_short"
+    if "wrong place" in message:
+        return "exact_texts_placement"
+    if "missing confirmed" in message:
+        return "exact_texts_missing"
+    return None
+
+
+def _cloud_creative(
+    receipts: list[dict[str, Any]],
+    contract: CreatorRenderContract,
+    *,
+    name: str,
+    mode: str,
+    requirement: str,
+    message: str,
+    field_path: str | None = None,
+    declaration: AdapterDeclaration | None = None,
+    evidence: bool = False,
+    expected: Any = None,
+    actual: Any = None,
+) -> None:
+    """Record one creative cloud miss, or re-raise it when the mode is enforce."""
+
+    def verifier() -> None:
+        raise _decline(
+            requirement,
+            message,
+            field_path=field_path,
+            declaration=declaration,
+            evidence=evidence,
+        )
+
+    _creative_declined(
+        receipts,
+        name=name,
+        mode=mode,
+        generation_id=contract.generation_id,
+        verifier=verifier,
+        expected=expected,
+        actual=actual,
+        decline_type=CloudRenderContractError,
+    )
+
+
 def _pinned_contract(
     assembly: Mapping[str, Any], candidates: Mapping[str, Any] | None
 ) -> CreatorRenderContract | None:
@@ -307,7 +362,8 @@ def preflight_cloud_contract(
     *,
     candidates: Mapping[str, Any] | None = None,
     adapter: str | None = None,
-) -> None:
+    creative_check_mode: str = ENFORCE,
+) -> list[dict[str, Any]]:
     """Decline requirements the dispatched cloud adapter cannot evidence, before work.
 
     With ``adapter`` the job's own adapter declaration decides: a requirement it
@@ -315,13 +371,32 @@ def preflight_cloud_contract(
     everything else declines with its declared reason.  Without an adapter the
     rule stays the conservative pre-PR one -- a requirement passes only if every
     cloud adapter proves it, so nothing is lifted on an unknown route.
+
+    ``creative_check_mode`` defaults to ``enforce``. Production passes the job
+    stamp. ``log_only`` records a creative miss (open choice, text, named audio
+    set, camera-audio preference, order, length, recorded voice) and returns
+    those receipts. A hidden part still raises in both modes: a cloud render
+    never proves it stayed out.
     """
 
     contract = _pinned_contract(assembly, candidates)
     if contract is None:
-        return
+        return []
+    receipts: list[dict[str, Any]] = []
+    if contract.hidden_parts:
+        # Privacy: a cloud render never proves a hidden part stayed out.
+        raise _decline("hidden_parts", _MESSAGE_PREFLIGHT["hidden_parts"])
     if contract.unresolved:
-        raise _decline("unresolved", contract.unresolved[0])
+        _cloud_creative(
+            receipts,
+            contract,
+            name="unresolved",
+            mode=creative_check_mode,
+            requirement="unresolved",
+            message=contract.unresolved[0],
+            expected=[],
+            actual=len(contract.unresolved),
+        )
     declaration = CLOUD_ADAPTER_DECLARATIONS[adapter] if adapter else None
 
     def declined(requirement: str) -> bool:
@@ -330,6 +405,16 @@ def preflight_cloud_contract(
         # Unknown adapter: only requirements the receipt-less default always refused.
         return requirement in CLOUD_UNEVIDENCED
 
+    # Hidden parts are privacy: never a note. The rest are creative commitments
+    # this adapter cannot prove; log_only records them and lets the render proceed.
+    creative_names = {
+        "exact_texts": "exact_texts_unverified",
+        "audio_source_ids": "audio_source_ids",
+        "original_audio": "original_audio_unverified",
+        "order_required": "order_unverified",
+        "duration_s": "duration_unverified",
+        "require_voiceover": "require_voiceover",
+    }
     checks = (
         ("exact_texts", bool(contract.exact_texts), _text_path(contract)),
         ("audio_source_ids", bool(contract.audio_source_ids), None),
@@ -339,20 +424,30 @@ def preflight_cloud_contract(
         # them for an adapter that structurally can never prove them.
         ("duration_s", contract.duration_s is not None and declaration is not None, None),
         ("require_voiceover", contract.require_voiceover and declaration is not None, None),
-        ("hidden_parts", bool(contract.hidden_parts), None),
     )
     for requirement, present, field_path in checks:
-        if present and declined(requirement):
-            raise _decline(
-                requirement,
-                _MESSAGE_PREFLIGHT[requirement],
-                field_path=field_path,
-                declaration=declaration,
-            )
+        if not (present and declined(requirement)):
+            continue
+        _cloud_creative(
+            receipts,
+            contract,
+            name=creative_names[requirement],
+            mode=creative_check_mode,
+            requirement=requirement,
+            message=_MESSAGE_PREFLIGHT[requirement],
+            field_path=field_path,
+            declaration=declaration,
+        )
+    return receipts
 
 
 def check_classic_archetype(
-    assembly: Mapping[str, Any], *, candidates: Mapping[str, Any] | None, archetype: str
+    assembly: Mapping[str, Any],
+    *,
+    candidates: Mapping[str, Any] | None,
+    archetype: str,
+    creative_check_mode: str = ENFORCE,
+    receipts: list[dict[str, Any]] | None = None,
 ) -> None:
     """Decline a classic archetype that emits no receipt for a receipt-only requirement.
 
@@ -361,6 +456,10 @@ def check_classic_archetype(
     archetype is known once the footage is analysed; this runs before any variant
     renders so a talking-head or subtitled edit is refused up front instead of
     rendering and then failing publication for lack of evidence.
+
+    ``log_only`` records that the recorded voice could not be proved and lets the
+    render continue. The note does not claim the voice is absent. Enforce still
+    raises.
     """
 
     contract = _pinned_contract(assembly, candidates)
@@ -371,15 +470,65 @@ def check_classic_archetype(
         "original_audio": contract.original_audio is not None,
         "order_required": contract.order_required,
     }
+    noted = receipts if receipts is not None else []
     for requirement in _CLASSIC_RECEIPT_REQUIREMENTS:
-        if present[requirement]:
-            raise CloudRenderContractError(
-                f"A {archetype.replace('_', ' ')} edit can't prove this confirmed requirement "
-                "in the cloud yet.",
-                decline_reason="capability_unavailable",
-                field_path=REQUIREMENT_FIELD_PATHS.get(requirement),
-                alternative=_ASK_PHONE,
-            )
+        if not present[requirement]:
+            continue
+        message = (
+            f"A {archetype.replace('_', ' ')} edit can't prove this confirmed requirement "
+            "in the cloud yet."
+        )
+        refusal = CloudRenderContractError(
+            message,
+            decline_reason="capability_unavailable",
+            field_path=REQUIREMENT_FIELD_PATHS.get(requirement),
+            alternative=_ASK_PHONE,
+        )
+        if requirement != "require_voiceover" or _creative_mode(creative_check_mode) != LOG_ONLY:
+            raise refusal
+
+        def _unproved_voice() -> None:
+            raise refusal
+
+        _creative_declined(
+            noted,
+            name="require_voiceover_unverified",
+            mode=LOG_ONLY,
+            generation_id=contract.generation_id,
+            verifier=_unproved_voice,
+            expected=True,
+            actual=False,
+            decline_type=CloudRenderContractError,
+        )
+
+
+def _note_or_raise(
+    receipts: list[dict[str, Any]],
+    contract: CreatorRenderContract,
+    error: CloudRenderContractError,
+    *,
+    name: str,
+    mode: str,
+    expected: Any = None,
+    actual: Any = None,
+) -> None:
+    """Re-raise ``error`` in enforce. In log_only, record it and continue."""
+    if _creative_mode(mode) != LOG_ONLY:
+        raise error
+
+    def verifier() -> None:
+        raise error
+
+    _creative_declined(
+        receipts,
+        name=name,
+        mode=LOG_ONLY,
+        generation_id=contract.generation_id,
+        verifier=verifier,
+        expected=expected,
+        actual=actual,
+        decline_type=CloudRenderContractError,
+    )
 
 
 def check_guided_plan_order(
@@ -387,6 +536,8 @@ def check_guided_plan_order(
     *,
     candidates: Mapping[str, Any] | None,
     plan: Mapping[str, Any],
+    creative_check_mode: str = ENFORCE,
+    receipts: list[dict[str, Any]] | None = None,
 ) -> None:
     """Decline, before any render spend, a guided plan that cannot satisfy a confirmed order.
 
@@ -403,11 +554,19 @@ def check_guided_plan_order(
     planned = collapse_adjacent(str(row["media_id"]) for row in plan.get("story_timeline") or [])
     if order_satisfied(contract.order_ids, planned):
         return
-    raise CloudRenderContractError(
-        "This guided edit's plan doesn't follow the clip order you confirmed.",
-        decline_reason="capability_unavailable",
-        field_path=REQUIREMENT_FIELD_PATHS.get("order_required"),
-        alternative=_ASK_CHRONOLOGICAL,
+    _note_or_raise(
+        receipts if receipts is not None else [],
+        contract,
+        CloudRenderContractError(
+            "This guided edit's plan doesn't follow the clip order you confirmed.",
+            decline_reason="capability_unavailable",
+            field_path=REQUIREMENT_FIELD_PATHS.get("order_required"),
+            alternative=_ASK_CHRONOLOGICAL,
+        ),
+        name="order_required",
+        mode=creative_check_mode,
+        expected=list(contract.order_ids),
+        actual=planned,
     )
 
 
@@ -416,6 +575,8 @@ def check_guided_plan_audio(
     *,
     candidates: Mapping[str, Any] | None,
     plan: Mapping[str, Any],
+    creative_check_mode: str = ENFORCE,
+    receipts: list[dict[str, Any]] | None = None,
 ) -> None:
     """Decline, before render spend, a plan whose audio contradicts a confirmed camera-audio choice.
 
@@ -433,22 +594,44 @@ def check_guided_plan_audio(
     if (contract.original_audio == "require") == keeps:
         return
     field_path = REQUIREMENT_FIELD_PATHS.get("original_audio")
+    noted = receipts if receipts is not None else []
     if contract.original_audio == "require":
         if contract.require_voiceover and plan.get("narration") is not None:
-            raise CloudRenderContractError(
-                "Your recorded voice replaces the camera audio in this edit.",
-                decline_reason="requirement_conflict",
-                field_path=field_path,
-                alternative="Choose either your recorded voice or the camera audio for this edit.",
+            _note_or_raise(
+                noted,
+                contract,
+                CloudRenderContractError(
+                    "Your recorded voice replaces the camera audio in this edit.",
+                    decline_reason="requirement_conflict",
+                    field_path=field_path,
+                    alternative=(
+                        "Choose either your recorded voice or the camera audio for this edit."
+                    ),
+                ),
+                name="original_audio_require",
+                mode=creative_check_mode,
+                expected="require",
+                actual="voiceover",
             )
+            return
         message = "This guided edit's plan won't keep the camera audio you confirmed."
+        check_name = "original_audio_require"
     else:
         message = "This guided edit's plan would keep camera audio you turned off."
-    raise CloudRenderContractError(
-        message,
-        decline_reason="capability_unavailable",
-        field_path=field_path,
-        alternative=_ASK_CAMERA_AUDIO,
+        check_name = "original_audio_forbid"
+    _note_or_raise(
+        noted,
+        contract,
+        CloudRenderContractError(
+            message,
+            decline_reason="capability_unavailable",
+            field_path=field_path,
+            alternative=_ASK_CAMERA_AUDIO,
+        ),
+        name=check_name,
+        mode=creative_check_mode,
+        expected=contract.original_audio,
+        actual="kept" if keeps else "replaced",
     )
 
 
@@ -457,6 +640,8 @@ def check_guided_plan_text(
     *,
     candidates: Mapping[str, Any] | None,
     plan: Mapping[str, Any],
+    creative_check_mode: str = ENFORCE,
+    receipts: list[dict[str, Any]] | None = None,
 ) -> None:
     """Decline, before render spend, confirmed text the pinned plan cannot show.
 
@@ -473,14 +658,24 @@ def check_guided_plan_text(
     try:
         _verify_text(contract, guided_plan_text_evidence(plan), plan.get("resolved_duration_s"))
     except CloudRenderContractError as exc:
-        raise CloudRenderContractError(
+        wrapped = CloudRenderContractError(
             "This guided edit's plan doesn't carry the on-screen text you confirmed.",
             decline_reason="capability_unavailable",
             field_path=exc.field_path,
             alternative=(
                 "Put that text in the title, closing title or a shot label, or tell me to drop it."
             ),
-        ) from exc
+        )
+        name = _text_deviation_name(str(exc)) or "exact_texts_missing"
+        if _creative_mode(creative_check_mode) != LOG_ONLY:
+            raise wrapped from exc
+        _note_or_raise(
+            receipts if receipts is not None else [],
+            contract,
+            wrapped,
+            name=name,
+            mode=LOG_ONLY,
+        )
 
 
 def check_guided_plan(
@@ -488,12 +683,32 @@ def check_guided_plan(
     *,
     candidates: Mapping[str, Any] | None,
     plan: Mapping[str, Any],
+    creative_check_mode: str = ENFORCE,
+    receipts: list[dict[str, Any]] | None = None,
 ) -> None:
     """Every cheap pre-render check of a guided plan against the pinned contract."""
 
-    check_guided_plan_order(assembly, candidates=candidates, plan=plan)
-    check_guided_plan_audio(assembly, candidates=candidates, plan=plan)
-    check_guided_plan_text(assembly, candidates=candidates, plan=plan)
+    check_guided_plan_order(
+        assembly,
+        candidates=candidates,
+        plan=plan,
+        creative_check_mode=creative_check_mode,
+        receipts=receipts,
+    )
+    check_guided_plan_audio(
+        assembly,
+        candidates=candidates,
+        plan=plan,
+        creative_check_mode=creative_check_mode,
+        receipts=receipts,
+    )
+    check_guided_plan_text(
+        assembly,
+        candidates=candidates,
+        plan=plan,
+        creative_check_mode=creative_check_mode,
+        receipts=receipts,
+    )
 
 
 def _numbers_match(actual: object, required: float) -> bool:
@@ -624,6 +839,8 @@ def verify_cloud_variant(
     *,
     candidates: Mapping[str, Any] | None = None,
     adapter: str | None = None,
+    creative_check_mode: str = ENFORCE,
+    receipts: list[dict[str, Any]] | None = None,
 ) -> CreatorRenderContract | None:
     """Verify a newly playable variant using renderer-produced receipt evidence.
 
@@ -632,6 +849,12 @@ def verify_cloud_variant(
     checked against the evidence its renderer emitted, and a missing or
     contradicting receipt field is ``evidence_missing``.  Desired metadata (intro
     text, timelines, or request fields) is intentionally never used as proof.
+
+    ``creative_check_mode`` defaults to ``enforce``. Production passes the job
+    stamp. ``log_only`` records a known creative miss and still returns the
+    contract. Hidden parts, a missing camera-audio probe (``source_audio_ids``
+    absent), an unmeasured length, and a missing order or text proof on an
+    adapter that was supposed to emit one still raise in both modes.
     """
 
     contract = _pinned_contract(assembly, candidates)
@@ -640,11 +863,21 @@ def verify_cloud_variant(
     from app.services.length_policy_state import read_length_policy  # noqa: PLC0415
 
     length_policy = read_length_policy(assembly, contract)
-    if contract.unresolved:
-        raise _decline("unresolved", contract.unresolved[0])
+    noted = receipts if receipts is not None else []
     if contract.hidden_parts:
         # Leverkusen M2: a cloud render never proves a hidden part stayed out.
         raise _decline("hidden_parts", _MESSAGE_PREFLIGHT["hidden_parts"])
+    if contract.unresolved:
+        _cloud_creative(
+            noted,
+            contract,
+            name="unresolved",
+            mode=creative_check_mode,
+            requirement="unresolved",
+            message=contract.unresolved[0],
+            expected=[],
+            actual=len(contract.unresolved),
+        )
     if not any(
         (
             contract.duration_s is not None,
@@ -661,37 +894,64 @@ def verify_cloud_variant(
     # before any receipt is read: a loose list of strings must not pass for
     # opening/closing/per-clip text (an end-card at the opening would be a false
     # positive), and a copied ``source_audio_preserved`` is not camera-audio proof.
+    # Log-only records that creative gap and skips the proof it cannot produce.
+    # Camera-audio preference still falls through: a missing source-id list blocks.
+    skipped: set[str] = set()
     if contract.exact_texts and "exact_texts" in declaration.declines:
-        raise _decline(
-            "exact_texts",
-            "This edit couldn't verify confirmed on-screen text.",
+        _cloud_creative(
+            noted,
+            contract,
+            name="exact_texts_unverified",
+            mode=creative_check_mode,
+            requirement="exact_texts",
+            message="This edit couldn't verify confirmed on-screen text.",
             field_path=_text_path(contract),
             declaration=declaration,
         )
+        skipped.add("exact_texts")
     if contract.audio_source_ids and "audio_source_ids" in declaration.declines:
-        raise _decline(
-            "audio_source_ids",
-            "This edit couldn't verify the confirmed camera-audio sources.",
+        _cloud_creative(
+            noted,
+            contract,
+            name="audio_source_ids",
+            mode=creative_check_mode,
+            requirement="audio_source_ids",
+            message="This edit couldn't verify the confirmed camera-audio sources.",
             declaration=declaration,
         )
-    if contract.original_audio is not None and "original_audio" in declaration.declines:
+        skipped.add("audio_source_ids")
+    if (
+        contract.original_audio is not None
+        and "original_audio" in declaration.declines
+        and _creative_mode(creative_check_mode) != LOG_ONLY
+    ):
         raise _decline(
             "original_audio",
             "This edit couldn't verify confirmed camera-audio muting or preservation.",
             declaration=declaration,
         )
     if contract.order_required and "order_required" in declaration.declines:
-        raise _decline(
-            "order_required",
-            "This edit couldn't verify the confirmed clip order.",
+        _cloud_creative(
+            noted,
+            contract,
+            name="order_unverified",
+            mode=creative_check_mode,
+            requirement="order_required",
+            message="This edit couldn't verify the confirmed clip order.",
             declaration=declaration,
         )
+        skipped.add("order")
     if contract.require_voiceover and "require_voiceover" in declaration.declines:
-        raise _decline(
-            "require_voiceover",
-            "This edit needs verified recorded voice evidence.",
+        _cloud_creative(
+            noted,
+            contract,
+            name="require_voiceover",
+            mode=creative_check_mode,
+            requirement="require_voiceover",
+            message="This edit needs verified recorded voice evidence.",
             declaration=declaration,
         )
+        skipped.add("voice")
     # Renderers report their measured output duration in `duration_s`; receipts
     # additionally carry `actual_duration_s`.  Neither desired timeline nor the
     # requested target is consulted here.
@@ -709,12 +969,18 @@ def verify_cloud_variant(
     )
     if contract.duration_s is not None:
         if "duration_s" in declaration.declines:
-            raise _decline(
-                "duration_s",
-                "This edit couldn't keep the confirmed length.",
+            _cloud_creative(
+                noted,
+                contract,
+                name="duration_unverified",
+                mode=creative_check_mode,
+                requirement="duration_s",
+                message="This edit couldn't keep the confirmed length.",
                 declaration=declaration,
+                expected=contract.duration_s,
+                actual=actual_duration,
             )
-        if length_policy is not None and isinstance(actual_duration, (int, float)):
+        elif length_policy is not None and isinstance(actual_duration, (int, float)):
             from app.services.length_policy_state import check_creator_duration  # noqa: PLC0415
 
             try:
@@ -726,55 +992,115 @@ def verify_cloud_variant(
                 )
             except CloudRenderContractError as exc:
                 raise _decline("duration_s", str(exc)) from exc
-        elif not _numbers_match(actual_duration, contract.duration_s):
+        elif not _measured_duration(actual_duration):
+            # No measured length is an integrity miss, in both modes.
             raise _decline("duration_s", "This edit couldn't keep the confirmed length.")
-    if not any(
+        elif not _numbers_match(actual_duration, contract.duration_s):
+            _cloud_creative(
+                noted,
+                contract,
+                name="duration_drift",
+                mode=creative_check_mode,
+                requirement="duration_s",
+                message="This edit couldn't keep the confirmed length.",
+                evidence=True,
+                expected=contract.duration_s,
+                actual=actual_duration,
+            )
+    remaining = any(
         (
-            contract.require_voiceover,
+            contract.require_voiceover and "voice" not in skipped,
             contract.original_audio is not None,
-            bool(contract.exact_texts),
-            contract.order_required,
+            bool(contract.exact_texts) and "exact_texts" not in skipped,
+            contract.order_required and "order" not in skipped,
         )
-    ):
+    )
+    if not remaining:
         return contract
     if not (receipt_ok or evidence is not None):
+        # A consumed requirement with no receipt cannot be told apart from a
+        # broken export. Camera-audio proof is the same failure.
         raise CloudRenderContractError(
             "This edit has no verified render evidence.",
             decline_reason="evidence_missing",
             alternative=_RETRY,
         )
     receipt = proof
-    if contract.require_voiceover and receipt.get("narration_applied") is not True:
-        raise _decline(
-            "require_voiceover",
-            "This edit needs verified recorded voice evidence.",
-            evidence=True,
-        )
+    if contract.require_voiceover and "voice" not in skipped:
+        applied = receipt.get("narration_applied")
+        if "narration_applied" not in receipt or not isinstance(applied, bool):
+            # A consumed voice requirement with no boolean proof is an integrity miss.
+            raise _decline(
+                "require_voiceover",
+                "This edit needs verified recorded voice evidence.",
+                evidence=True,
+            )
+        if applied is not True:
+            _cloud_creative(
+                noted,
+                contract,
+                name="require_voiceover",
+                mode=creative_check_mode,
+                requirement="require_voiceover",
+                message="This edit needs verified recorded voice evidence.",
+                evidence=True,
+                expected=True,
+                actual=applied,
+            )
     if contract.original_audio is not None:
         audible = _strings(receipt, "source_audio_ids")
         wanted = contract.original_audio
-        if (
-            audible is None
-            or (wanted == "forbid" and audible)
-            or (wanted == "require" and not audible)
-        ):
+        if audible is None:
+            # Missing probe metadata stays blocking in both modes.
             raise _decline(
                 "original_audio",
-                (
-                    "This edit couldn't verify confirmed camera-audio muting or preservation."
-                    if audible is None
-                    else "This edit's camera audio does not match what you confirmed."
-                ),
+                "This edit couldn't verify confirmed camera-audio muting or preservation.",
                 evidence=True,
             )
-    if contract.exact_texts:
-        _verify_text(contract, receipt, actual_duration)
-    if contract.order_required:
+        if (wanted == "forbid" and audible) or (wanted == "require" and not audible):
+            _cloud_creative(
+                noted,
+                contract,
+                name="original_audio_forbid" if wanted == "forbid" else "original_audio_require",
+                mode=creative_check_mode,
+                requirement="original_audio",
+                message="This edit's camera audio does not match what you confirmed.",
+                evidence=True,
+                expected=wanted,
+                actual=list(audible),
+            )
+    if contract.exact_texts and "exact_texts" not in skipped:
+        try:
+            _verify_text(contract, receipt, actual_duration)
+        except CloudRenderContractError as exc:
+            name = _text_deviation_name(str(exc))
+            if name is None:
+                raise
+            _note_or_raise(
+                noted,
+                contract,
+                exc,
+                name=name,
+                mode=creative_check_mode,
+            )
+    if contract.order_required and "order" not in skipped:
         actual_order = _strings(receipt, "actual_clip_order")
-        if actual_order is None or not order_satisfied(contract.order_ids, actual_order):
+        if actual_order is None:
             raise _decline(
                 "order_required",
                 "This edit couldn't verify the confirmed clip order.",
                 evidence=True,
+            )
+        if not order_satisfied(contract.order_ids, actual_order):
+            _cloud_creative(
+                noted,
+                contract,
+                name="order_required",
+                mode=creative_check_mode,
+                requirement="order_required",
+                message="This edit couldn't verify the confirmed clip order.",
+                evidence=True,
+                expected=list(contract.order_ids),
+                actual=list(actual_order),
             )
     return contract
