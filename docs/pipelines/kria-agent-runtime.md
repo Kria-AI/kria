@@ -1979,8 +1979,9 @@ with a score, are re-numbered `p1-fact-0` and carry `ResearchFact.part_id`. A pa
 `researched` and its windows are offered. A window never joins clips written from different facts
 (`_slot_source`). Over the captions a design holds, a part's runs are joined first; then a part
 keeps one window before the topic gives one up (the topic's neighbouring runs join); the topic
-always keeps one. b165db1a under A2: Salzburg 4.0 to 9.6 s (market and Konditorei), the Linz
-streets 9.6 to 12.0 s, and three match captions instead of four. The last clip of a searched part,
+always keeps one. b165db1a under A2 with KRI-1859's stand-in facts: Salzburg 4.0 to 9.6 s (market
+and Konditorei), the Linz streets 9.6 to 12.0 s, and three match captions instead of four (with
+the live run's facts and the fit below: the market 4.0 to 8.4 s, Linz bare, four match captions). The last clip of a searched part,
 too short to read alone, joins the window before it (the Konditorei photo); switch off, nothing
 moves. The writer is told a part's window takes only its `part_id`'s facts and every part with
 facts takes a caption; placement enforces the first (`_misbound`: sent back once, dropped on the
@@ -1993,14 +1994,15 @@ same table as the query: a clip shows the first setting its record names (the Ko
 a pastry shop, not a shopping street), a fact is about every setting its text names, and it fits a
 clip whose setting is among them. A clip its part's facts are not about stays bare
 (`_parts_by_slot`); each part window lists in `fits` the facts that fit a readable run of its clips
-(a titled line narrows to that run; a guide line or a legacy window needs every clip). A part with
+(a titled line narrows to that run; a guide line needs every clip; a legacy window is narrowed to
+the longest such run, since its line spans it whole). A part with
 no such window gets no window, its facts never reach the writer, and its receipt says `no_fit`.
 The hook takes a part's fact only when every opening clip shows what it is about
 (`hook_window.fits`), else it names the occasion. Placement refuses a part line citing a fact
 outside its `fits`, a part line or hook in the creator's voice (I, we, our; Turkish ben in Turkish
 copy, biz, bizim and their forms; a Turkish verb ending is left to the prompt and the reviewer), a
 heading in the words of the hook or the heading before it, and a part fact placed twice: sent back
-once, dropped on the last round (a dropped hook leaves the opening bare). A rejected part line or
+once, dropped on the last round, legacy explanations too (a dropped hook leaves the opening bare). A rejected part line or
 part hook costs only itself. b165db1a now: the occasion over her arrival, the market's fact over
 the four market photos (4.0 to 8.4 s), Linz bare (`no_fit`), the match on the stadium. The
 Konditorei photo (1.2 s) is too short for a line of its own, so its facts stay unused. Limits: the

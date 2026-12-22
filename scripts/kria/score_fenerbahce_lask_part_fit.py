@@ -54,7 +54,8 @@ origin/main (KRI-1901's red control) with this file and its fixture copied in.
 
 ``--live`` (PAID, needs approval) is ``score_fenerbahce_lask_part_research.py --live``: the same
 plan with the real search, writer and reviewer. ``--judge REPORT`` (free) judges its report
-against the same hand labels; a fact the labels do not know is listed to be labelled by hand.
+against the same hand labels; a fact the labels do not know is listed to be labelled by hand
+(exit 3: not judged for fit until it is), a wrong placement exits 1.
 """
 
 from __future__ import annotations
@@ -82,7 +83,13 @@ FIXTURE = (
 PART_RESEARCH = REPO / "scripts" / "kria" / "score_fenerbahce_lask_part_research.py"
 
 # The live run was design A2; B1 (a line on every window) reads the same facts another way.
-RUNS = (("recorded", "A2"), ("repeat", "A2"), ("follow", "A2"), ("follow", "B1"))
+RUNS = (
+    ("recorded", "A2"),
+    ("repeat", "A2"),
+    ("follow", "A2"),
+    ("follow", "B1"),
+    ("follow", None),  # legacy: no design, one explanation per offered window
+)
 # The checks that encode the live run's wrong placements: on origin/main they must fail.
 RED = (
     "arrival_opens_without_a_part_hook",
@@ -211,7 +218,7 @@ def _follow(copy_input: Any, guide: bool, *, voice: str | None = None) -> dict:
         sorted(
             snapshot["research_windows"],
             key=lambda w: (w.get("part") or {}).get("topic_relevant", True),
-        )[: snapshot["max_captions"]],
+        )[: snapshot.get("max_captions")],  # legacy: no cap, every window offered
         key=lambda w: w["start_s"],
     )
     used: set[str] = set()
@@ -304,7 +311,7 @@ def _repeat(copy_input: Any, answer: dict, guide: bool) -> dict:
     return {"hook": hook, "captions": captions}
 
 
-def _writer_factory(fit: dict, driver: str, **kwargs: Any) -> Any:
+def _writer_factory(fit: dict, driver: str, sc: Any = None, **kwargs: Any) -> Any:
     answer = fit["writer_answer"]
 
     def factory(calls: list, design: str | None) -> Any:
@@ -314,6 +321,14 @@ def _writer_factory(fit: dict, driver: str, **kwargs: Any) -> Any:
 
         def write(_self: Any, copy_input: Any, ctx: Any = None) -> Any:
             calls.append(copy_input)
+            if design is None:
+                # Legacy: the part-research scorecard's explanations ("Label: line").
+                out = _follow(copy_input, False, **kwargs)
+                return sc._legacy(
+                    out["captions"],
+                    copy_input.snapshot["research_windows"],
+                    copy_input.evidence.facts,
+                )
             if driver == "recorded":
                 out = {
                     "hook": {
@@ -479,13 +494,21 @@ def run_checks(
     approve = sc._approve
 
     def prepare(
-        driver: str, design: str, *, variant: Any = None, reviewer: Any = None, **kw
+        driver: str,
+        design: str | None,
+        *,
+        variant: Any = None,
+        reviewer: Any = None,
+        **kw,
     ):
-        monkeypatch.setattr(sc, "_writer", _writer_factory(fit, driver, **kw))
+        monkeypatch.setattr(sc, "_writer", _writer_factory(fit, driver, sc, **kw))
         monkeypatch.setattr(sc, "_approve", reviewer or approve)
         return sc.prepare(monkeypatch, variant or trip, design)
 
-    runs = {f"{driver}/{design}": prepare(driver, design) for driver, design in RUNS}
+    runs = {
+        f"{driver}/{design or 'legacy'}": prepare(driver, design)
+        for driver, design in RUNS
+    }
     views = {key: rows(trip, run) for key, run in runs.items()}
     verdicts = {key: judge(view, labels) for key, view in views.items()}
     receipts = {key: sc.receipts(run) for key, run in runs.items()}
@@ -610,17 +633,21 @@ def run_checks(
         why = failed_runs(RED[3])
         problems = [why] if why else []
         found = {}
-        for label, voice in (
-            ("turkish", "Biz Domplatz'ta başladık."),
-            ("english_i", "I loved the Domplatz market."),
+        for label, voice, design in (
+            ("turkish", "Biz Domplatz'ta başladık.", "A2"),
+            ("english_i", "I loved the Domplatz market.", "A2"),
+            # Legacy has no last-round fence of its own: the line goes, the match stays.
+            ("legacy_we", "We started at Domplatz.", None),
         ):
-            run = prepare("follow", "A2", voice=voice)
+            run = prepare("follow", design, voice=voice)
             view = rows(trip, run)
             found[label] = view
             if run.error or getattr(run.prepared, "status", None) != "ready":
                 problems.append(f"{label}: research {run.error}")
-            elif any(voice == row["text"] for row in view):
+            elif any(voice in row["text"] for row in view):
                 problems.append(f"{label}: “{voice}” was placed")
+            elif not any(not _part_facts(row) for row in view):
+                problems.append(f"{label}: the match lost its lines")
         return sc._check(RED[3], "; ".join(problems) or None, {"in_her_voice": found})
 
     checks.append(sc._guarded(RED[3], her_voice))
@@ -894,7 +921,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.judge:
         verdict = judge_report(args.judge)
         print(json.dumps(verdict, indent=2, ensure_ascii=False))
-        return 1 if verdict["wrong"] else 0
+        # 3: nothing wrong among the labelled facts, but some were never judged for fit.
+        return 1 if verdict["wrong"] else 3 if verdict["to_label"] else 0
     report = run()
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False, default=str))

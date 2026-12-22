@@ -1885,8 +1885,10 @@ def _offered_windows(snapshot: dict, windows: list[dict], by_slot: dict[str, dic
     for window in windows:
         if _window_source(by_slot, window["media_ids"]) is not None:
             part = _window_part(by_slot, window["media_ids"])
-            # Narrowed to the clips its facts fit, as a titled design's window is.
-            fitted = _fitted(snapshot, [{**window, "part": part}], min_window_s=_MIN_WINDOW_S)
+            # Narrowed to the clips its facts fit: a legacy line spans its whole window.
+            fitted = _fitted(
+                snapshot, [{**window, "part": part}], min_window_s=_MIN_WINDOW_S, one_run=True
+            )
             if fitted:
                 offered.append({**fitted[0], "id": f"window-{len(offered)}"})
     return offered if _over_the_topic(offered) else []
@@ -1906,10 +1908,18 @@ def _fact_settings(snapshot: dict, part: dict | None) -> dict[str, list[str]] | 
     return None
 
 
-def _fitted(snapshot: dict, windows: list[dict], *, min_window_s: float | None = None) -> list:
+def _fitted(
+    snapshot: dict,
+    windows: list[dict],
+    *,
+    min_window_s: float | None = None,
+    one_run: bool = False,
+) -> list:
     """``windows``, each over a part searched on its own with ``fits``: its facts about what its
     clips show (KRI-1901), and without those no fact fits. ``min_window_s`` (a titled design) lets
-    a fact fit a readable run of the clips (`_fitted_span`); otherwise it must fit every clip."""
+    a fact fit a readable run of the clips (`_fitted_span`); otherwise it must fit every clip.
+    ``one_run`` (a legacy window, whose line spans it whole): facts fitting different runs offer
+    only the longest run, with the facts that fit it."""
     out = []
     for window in windows:
         about = _fact_settings(snapshot, window.get("part"))
@@ -1926,6 +1936,16 @@ def _fitted(snapshot: dict, windows: list[dict], *, min_window_s: float | None =
         # Every fitting fact on the same clips: the writer is offered just those (the market's
         # photos without the Konditorei), with what they hold. Else the line narrows when placed.
         runs = {tuple(span["media_ids"]) for span in spans.values()}
+        if len(runs) > 1 and one_run:
+            longest = max(
+                spans.values(), key=lambda span: float(span["end_s"]) - float(span["start_s"])
+            )
+            spans = {
+                key: span
+                for key, span in spans.items()
+                if span["media_ids"] == longest["media_ids"]
+            }
+            runs = {tuple(longest["media_ids"])}
         shown = next(iter(spans.values())) if len(runs) == 1 else window
         out.append({**shown, "fits": list(spans)})
     return out
@@ -3560,6 +3580,10 @@ def run_researched_revision(
                     result, bare_opening = _fitting_part_lines(
                         result, evidence, snapshot, utterance, text_design
                     )
+                else:
+                    result = _captions_kept(
+                        result, _fitting_legacy_line(evidence, snapshot, utterance)
+                    )
             ops, uncovered, review_input = placed(result)
             if uncovered and not final:
                 raise ResearchUnavailable(
@@ -3717,6 +3741,32 @@ def _fitting_part_lines(
     kept = [caption for index, caption in enumerate(written.captions) if index not in dropped]
     refused = written.hook is not None and hook is None
     return written.model_copy(update={"hook": hook, "captions": kept}), refused
+
+
+def _fitting_legacy_line(evidence: ResearchEvidence, snapshot: dict, request: str) -> Any:
+    """Whether a legacy caption may stay on the last round (KRI-1901): one over a part searched
+    on its own whose facts are not about its clips, or in the creator's voice, is dropped."""
+    facts = {fact.id: fact for fact in evidence.facts}
+    windows = {row["id"]: row for row in _offered_research_windows(snapshot)}
+
+    def keep(caption: Any) -> bool:
+        window = windows.get(caption.window_id)
+        if window is None or "fits" not in window:
+            return True
+        cited = [facts[key] for key in caption.evidence_ids if key in facts]
+        _span, problem = _part_line(
+            snapshot,
+            caption,
+            window,
+            cited,
+            language=copy_language([caption.text], request),
+            characters=len(caption.text),
+            edge_tolerance_s=0.0,
+            titled=False,
+        )
+        return problem is None
+
+    return keep
 
 
 def _part_lines_missing(
