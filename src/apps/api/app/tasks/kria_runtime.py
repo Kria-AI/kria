@@ -1564,6 +1564,9 @@ def _unresolved_choice_plan(
                 if settings.kria_plan_authority_enabled
                 else None
             ),
+            # Same stamp the job will freeze. A creative order the footage cannot
+            # keep is recorded at build time; this dry run must not stop the turn.
+            creative_check_mode=settings.creator_creative_contract_check_mode,
         )
     except CreatorRenderContractError as exc:
         # KRI-667: the contract writes English; a Turkish chat gets the Turkish twin or a

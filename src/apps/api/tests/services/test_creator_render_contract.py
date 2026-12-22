@@ -1575,3 +1575,124 @@ def test_pinned_deviation_notes_join_that_variants_repair_notes():
     assert job.assembly_plan["variants"][0]["phone_repair_notes"].count(told) == 1
     _attach_pinned_deviation_notes(job, "narrated")
     assert "phone_repair_notes" not in job.assembly_plan["variants"][1]
+
+
+def test_dispatch_log_only_notes_an_open_choice_and_a_missing_voice():
+    from structlog.testing import capture_logs
+
+    from app.kria.reply_language import reply_language_for
+    from app.services.creator_render_contract import (
+        check_phone_dispatch_contract,
+        creator_contract_deviation_notes,
+    )
+
+    open_choice = CreatorRenderContract(generation_id="g").rebind(unresolved=("Pick one.",))
+    voice = CreatorRenderContract(generation_id="g").rebind(require_voiceover=True)
+    receipts: list[dict] = []
+    with capture_logs() as logs:
+        assert (
+            check_phone_dispatch_contract(
+                open_choice,
+                snapshot_generation_id="g",
+                has_voiceover_candidate=False,
+                creative_check_mode="log_only",
+                receipts=receipts,
+            )
+            is False
+        )
+        assert (
+            check_phone_dispatch_contract(
+                voice,
+                snapshot_generation_id="g",
+                has_voiceover_candidate=False,
+                creative_check_mode="log_only",
+                receipts=receipts,
+            )
+            is False
+        )
+    assert [row["check"] for row in receipts] == ["unresolved", "require_voiceover"]
+    assert all(row["blocking"] is False and row["mode"] == "log_only" for row in receipts)
+    events = [item for item in logs if item.get("event") == "creator_contract_creative_deviation"]
+    assert [item["check"] for item in events] == ["unresolved", "require_voiceover"]
+    assert all("message" not in item and "Pick one." not in str(item) for item in events)
+    english = creator_contract_deviation_notes(receipts)
+    with reply_language_for("tr"):
+        turkish = creator_contract_deviation_notes(receipts)
+    assert english and turkish and english != turkish
+    with pytest.raises(CreatorRenderContractError, match="different approved revision"):
+        check_phone_dispatch_contract(
+            open_choice,
+            snapshot_generation_id="other",
+            has_voiceover_candidate=False,
+            creative_check_mode="log_only",
+        )
+    with pytest.raises(CreatorRenderContractError, match="can't combine the confirmed soundtracks"):
+        check_phone_dispatch_contract(
+            voice.rebind(audio_source_ids=("talk",)),
+            snapshot_generation_id="g",
+            has_voiceover_candidate=True,
+            creative_check_mode="log_only",
+        )
+
+
+def test_build_log_only_keeps_a_story_the_footage_cannot_follow():
+    from structlog.testing import capture_logs
+
+    strategy = {
+        "editorial_plan": {
+            "viewer_goal": "A visitor journey",
+            "beats": [
+                {"purpose": "Open outside", "media_ids": ["a"]},
+                {"purpose": "End inside", "media_ids": ["b"]},
+            ],
+        },
+        "selected_media_ids": ["a", "c"],
+    }
+    media = {"clip_assignments": [{"media_id": "a"}, {"media_id": "c"}]}
+    with pytest.raises(CreatorRenderContractError, match="does not match"):
+        build_render_contract(strategy, generation_id="g", media_snapshot=media)
+    receipts: list[dict] = []
+    with capture_logs() as logs:
+        contract = build_render_contract(
+            strategy,
+            generation_id="g",
+            media_snapshot=media,
+            creative_check_mode="log_only",
+            receipts=receipts,
+        )
+    assert contract is not None
+    assert contract.order_basis != "approved_editorial_plan"
+    assert receipts[0]["check"] == "order_required"
+    assert receipts[0]["blocking"] is False
+    event = next(
+        item for item in logs if item.get("event") == "creator_contract_creative_deviation"
+    )
+    assert event["check"] == "order_required"
+    assert "message" not in event
+    from app.kria.brief import BriefRequirement, CreativeBrief
+
+    brief = CreativeBrief(
+        requirements=[
+            BriefRequirement(
+                id="short",
+                kind="timing",
+                scope="whole_video",
+                facts={"duration_s": 10},
+                description="10 seconds",
+            ),
+            BriefRequirement(
+                id="long",
+                kind="timing",
+                scope="whole_video",
+                facts={"duration_s": 20},
+                description="20 seconds",
+            ),
+        ]
+    )
+    with pytest.raises(CreatorRenderContractError, match="can't render it safely"):
+        build_render_contract(
+            {"creator_duration_s": 10},
+            generation_id="g",
+            brief=brief,
+            creative_check_mode="log_only",
+        )

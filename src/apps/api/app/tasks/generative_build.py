@@ -2991,10 +2991,17 @@ def _run_generative_job_impl(
                     # A recording's mere presence cannot override the approved
                     # soundtrack. Historical jobs retain their original dispatch.
                     # Every decline here is typed (decline_reason/field_path).
+                    from app.services.creative_contract_check import (  # noqa: PLC0415
+                        read_creative_check_mode,
+                    )
+                    from app.services.creator_render_contract import (  # noqa: PLC0415
+                        CREATIVE_DEVIATIONS_FIELD,
+                    )
                     from app.services.phone_rollout import (
                         phone_voiceover_source_audio_supported,  # noqa: PLC0415
                     )
 
+                    dispatch_receipts: list[dict] = []
                     has_voiceover_candidate = check_phone_dispatch_contract(
                         contract,
                         snapshot_generation_id=phone_snapshot.get("creator_generation_id"),
@@ -3004,7 +3011,15 @@ def _run_generative_job_impl(
                             phone_voiceover_source_audio_supported(require_client=False)
                             and declared_format in NARRATED_EDIT_FORMATS
                         ),
+                        creative_check_mode=read_creative_check_mode(phone_snapshot),
+                        receipts=dispatch_receipts,
                     )
+                    if dispatch_receipts:
+                        prior = phone_snapshot.get(CREATIVE_DEVIATIONS_FIELD)
+                        phone_snapshot[CREATIVE_DEVIATIONS_FIELD] = [
+                            *(prior if isinstance(prior, list) else []),
+                            *dispatch_receipts,
+                        ]
                 if isinstance(phone_snapshot.get("guided_edit"), dict):
                     _shadow_route(
                         job_id,
@@ -3292,10 +3307,15 @@ def _run_generative_job_impl(
         try:
             # KRI-470 PR-E: the dispatched adapter's declaration decides which
             # requirements its renderer can evidence (and so skip the early decline).
+            from app.services.creative_contract_check import (  # noqa: PLC0415
+                read_creative_check_mode,
+            )
+
             preflight_cloud_contract(
                 assembly,
                 candidates=candidates,
                 adapter=cloud_adapter_for_job(assembly, candidates),
+                creative_check_mode=read_creative_check_mode(assembly),
             )
         except CloudRenderContractError as exc:
             job.status = "processing_failed"
@@ -4174,8 +4194,14 @@ def _run_generative_job_impl(
         # KRI-470 PR-E: talking-head/subtitled renders emit no receipt, so a
         # receipt-only requirement is refused before any variant renders.
         from app.services.cloud_render_contract import check_classic_archetype  # noqa: PLC0415
+        from app.services.creative_contract_check import read_creative_check_mode  # noqa: PLC0415
 
-        check_classic_archetype(immutable_job_plan, candidates=all_candidates, archetype=archetype)
+        check_classic_archetype(
+            immutable_job_plan,
+            candidates=all_candidates,
+            archetype=archetype,
+            creative_check_mode=read_creative_check_mode(immutable_job_plan),
+        )
         cloud_evidence_ctx = _cloud_evidence_context_for(immutable_job_plan, all_candidates)
         if creator_opening_title and archetype == "subtitled":
             raise ValueError(f"opening_title is not supported by the {archetype} renderer")
@@ -4939,9 +4965,13 @@ def _phone_pin_contract(snapshot: dict, variant_id: str = "guided_story") -> Any
 
 def _stored_creative_receipts(snapshot: dict) -> list:
     """Creative-check rows already pinned on this job, if a device record has them."""
+    from app.services.creator_render_contract import CREATIVE_DEVIATIONS_FIELD  # noqa: PLC0415
     from app.services.device_render import DEVICE_RENDER_FIELD  # noqa: PLC0415
 
     rows: list = []
+    top = snapshot.get(CREATIVE_DEVIATIONS_FIELD)
+    if isinstance(top, list):
+        rows.extend(top)
     records = snapshot.get(DEVICE_RENDER_FIELD) or {}
     if not isinstance(records, dict):
         return rows
@@ -4996,15 +5026,20 @@ def _phone_repair_notes(
     return merged
 
 
-def _attach_pinned_deviation_notes(job: Any, variant_id: str) -> None:
+def _attach_pinned_deviation_notes(
+    job: Any, variant_id: str, *, snapshot: dict | None = None
+) -> None:
     """Put a log_only creative miss on the variant the pin just wrote.
 
-    The pin stores the receipts on the device record. Chat reads
-    ``phone_repair_notes``. Guided story merges them inside ``_phone_repair_notes``;
-    the voiceover, subtitled, and narrated builds call this so a shipped miss is
-    said the same way. A record with no creative deviation is left unchanged.
+    The pin stores the receipts on the device record. Dispatch and build also
+    leave rows on the in-memory snapshot, which the committed job row does not
+    yet have. Chat reads ``phone_repair_notes``. Guided story merges them inside
+    ``_phone_repair_notes``; the voiceover, subtitled, and narrated builds call
+    this so a shipped miss is said the same way. A record with no creative
+    deviation is left unchanged.
     """
     from app.services.creator_render_contract import (  # noqa: PLC0415
+        CREATIVE_DEVIATIONS_FIELD,
         creator_contract_deviation_notes,
     )
     from app.services.device_render import device_record  # noqa: PLC0415
@@ -5012,9 +5047,14 @@ def _attach_pinned_deviation_notes(job: Any, variant_id: str) -> None:
     try:
         record = device_record(job, variant_id)
     except KeyError:
-        return
-    receipts = record.get("creative_contract_deviations")
-    if not isinstance(receipts, list) or not receipts:
+        record = {}
+    stored = record.get("creative_contract_deviations") if isinstance(record, dict) else None
+    extra = (snapshot or {}).get(CREATIVE_DEVIATIONS_FIELD)
+    receipts = [
+        *(stored if isinstance(stored, list) else []),
+        *(extra if isinstance(extra, list) else []),
+    ]
+    if not receipts:
         return
     assembly = job.assembly_plan or {}
     variants = assembly.get("variants") or []
@@ -7440,7 +7480,7 @@ def _run_phone_voiceover_montage_job(
 
         request = compile_initial_split_screen(job, request)
         pin_device_request(job, request, base_generation=generation)
-        _attach_pinned_deviation_notes(job, variant_id)
+        _attach_pinned_deviation_notes(job, variant_id, snapshot=snapshot)
         job.status = "awaiting_device"
         job.error_detail = None
         job.failure_reason = None
@@ -15360,7 +15400,7 @@ def _run_phone_subtitled_job(
 
         request = compile_initial_split_screen(job, request)
         pin_device_request(job, request, base_generation=generation)
-        _attach_pinned_deviation_notes(job, variant_id)
+        _attach_pinned_deviation_notes(job, variant_id, snapshot=snapshot)
         job.status = "awaiting_device"
         job.error_detail = None
         job.failure_reason = None
@@ -21345,7 +21385,7 @@ def _run_phone_narrated_job(
             base_generation=generation,
             narration_binding=narration_binding,
         )
-        _attach_pinned_deviation_notes(job, variant_id)
+        _attach_pinned_deviation_notes(job, variant_id, snapshot=snapshot)
         job.status = "awaiting_device"
         job.error_detail = None
         job.failure_reason = None
@@ -31979,9 +32019,22 @@ def _reject_unverified_cloud_variant(
         CloudRenderContractError,
         verify_cloud_variant,
     )
+    from app.services.creative_contract_check import read_creative_check_mode  # noqa: PLC0415
+    from app.services.creator_render_contract import (  # noqa: PLC0415
+        CREATIVE_DEVIATIONS_FIELD,
+        creative_deviation_receipts,
+        creator_contract_deviation_notes,
+    )
 
+    deviation_receipts: list[dict] = []
     try:
-        verify_cloud_variant(assembly, result, candidates=candidates)
+        verify_cloud_variant(
+            assembly,
+            result,
+            candidates=candidates,
+            creative_check_mode=read_creative_check_mode(assembly),
+            receipts=deviation_receipts,
+        )
     except CloudRenderContractError as exc:
         blocked = {
             key: value
@@ -31996,7 +32049,34 @@ def _reject_unverified_cloud_variant(
             "error_class": "creator_render_contract_unverified",
             **_creator_decline_payload(exc),
         }
+    if deviation_receipts:
+        with _worker_reply_language(assembly):
+            notes = creator_contract_deviation_notes(deviation_receipts)
+        prior = result.get("phone_repair_notes")
+        merged: list[str] = []
+        for note in [*(prior if isinstance(prior, list) else []), *notes]:
+            if isinstance(note, str) and note not in merged:
+                merged.append(note)
+        return {
+            **result,
+            "phone_repair_notes": merged,
+            CREATIVE_DEVIATIONS_FIELD: creative_deviation_receipts(deviation_receipts),
+        }
     return result
+
+
+def _keep_shipped_creative_notes(updated: dict[str, Any], verified: dict[str, Any]) -> None:
+    """Keep a log_only miss on the variant that publication actually stores.
+
+    ``_reject_unverified_cloud_variant`` returns a new dict when it adds notes.
+    Replacement merges only copy that dict across on a hard refusal, so a
+    shipped miss has to be copied onto the variant the caller already built.
+    """
+    from app.services.creator_render_contract import CREATIVE_DEVIATIONS_FIELD  # noqa: PLC0415
+
+    for key in ("phone_repair_notes", CREATIVE_DEVIATIONS_FIELD):
+        if key in verified:
+            updated[key] = verified[key]
 
 
 def _cloud_contract_is_bound(plan: dict[str, Any], candidates: dict[str, Any]) -> bool:
@@ -32053,7 +32133,14 @@ def _guided_plan_contract_gate(job_id: str, plan: dict[str, Any]) -> bool:
     except Exception as exc:  # noqa: BLE001 - the verifier remains the last line of defence
         log.warning("guided_plan_gate_unreadable", job_id=job_id, error=str(exc)[:200])
         return False
-    check_guided_plan(assembly, candidates=candidates, plan=plan)
+    from app.services.creative_contract_check import read_creative_check_mode  # noqa: PLC0415
+
+    check_guided_plan(
+        assembly,
+        candidates=candidates,
+        plan=plan,
+        creative_check_mode=read_creative_check_mode(assembly),
+    )
     return True
 
 
@@ -32459,14 +32546,16 @@ def _update_variant_entry(
                                 rejected.setdefault(field, v[field])
                         updated_variant = rejected
                         rejection = True
-                    elif updated_variant.get("render_status") == "ready" or (
-                        v.get("error_class") == "creator_render_contract_unverified"
-                        and "ok" not in patch
-                    ):
-                        # A verified retry may still be composing. Remove the
-                        # prior failure's success flag along with its error so
-                        # the later ready-only transition can finish normally.
-                        updated_variant["ok"] = True
+                    else:
+                        _keep_shipped_creative_notes(updated_variant, rejected)
+                        if updated_variant.get("render_status") == "ready" or (
+                            v.get("error_class") == "creator_render_contract_unverified"
+                            and "ok" not in patch
+                        ):
+                            # A verified retry may still be composing. Remove the
+                            # prior failure's success flag along with its error so
+                            # the later ready-only transition can finish normally.
+                            updated_variant["ok"] = True
                 elif (
                     contract_bound
                     and has_objective_contract
@@ -32489,6 +32578,8 @@ def _update_variant_entry(
                                 rejected.setdefault(field, v[field])
                         updated_variant = rejected
                         rejection = True
+                    else:
+                        _keep_shipped_creative_notes(updated_variant, rejected)
                 variants[i] = updated_variant
                 accepted_variant = updated_variant
                 # Editor saves replace one already-published variant in place.
