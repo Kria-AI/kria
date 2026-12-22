@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.67.0] - 2026-12-22
+
+### Changed
+- docs(fal): physical iPhone checklist and evidence template for the 11 generated effects (KRI-1834) (#2870) <!-- release-pr: 2870 -->
+
 ## [0.92.66.0] - 2026-12-22
 
 ### Changed
