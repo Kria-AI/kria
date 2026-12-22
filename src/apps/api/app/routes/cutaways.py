@@ -84,6 +84,26 @@ class MakeBody(TakeBody):
     said_at_s: SaidAt | None = None
 
 
+class MoveBody(_Body):
+    """Where the phone shows the version this move takes off the card (KRI-1888): kept for when she
+    comes back to it. An older app sends nothing, and the draft's own trim is kept."""
+
+    left_take_id: uuid.UUID | None = None
+    left_trim_s: SaidAt | None = None
+
+    @model_validator(mode="after")
+    def _both(self) -> MoveBody:
+        if (self.left_take_id is None) != (self.left_trim_s is None):
+            raise ValueError("Send the version and where it starts, or neither")
+        return self
+
+
+def _left(body: MoveBody | None) -> cutaways.Left | None:
+    if body is None or body.left_take_id is None or body.left_trim_s is None:
+        return None
+    return cutaways.Left(body.left_take_id, body.left_trim_s)
+
+
 class QuoteOut(BaseModel):
     cutaway_id: uuid.UUID
     quote: str
@@ -423,13 +443,14 @@ async def poll_cutaway(
     user: CurrentUser,
     native_client: NativeClient = False,
     client_protocol: KriaClientProtocol = None,
+    body: MoveBody | None = None,
 ) -> CutawayOut:
     return await _run(
         user,
         item_id,
         native_client,
         client_protocol,
-        lambda db: cutaways.poll_cutaway(db, user.id, item_id, cutaway_id),
+        lambda db: cutaways.poll_cutaway(db, user.id, item_id, cutaway_id, _left(body)),
     )
 
 
@@ -441,13 +462,14 @@ async def choose_take(
     user: CurrentUser,
     native_client: NativeClient = False,
     client_protocol: KriaClientProtocol = None,
+    body: MoveBody | None = None,
 ) -> CutawayOut:
     return await _run(
         user,
         item_id,
         native_client,
         client_protocol,
-        lambda db: cutaways.choose_take(db, user.id, item_id, cutaway_id, take_id),
+        lambda db: cutaways.choose_take(db, user.id, item_id, cutaway_id, take_id, _left(body)),
     )
 
 
@@ -459,11 +481,12 @@ async def undo_change(
     user: CurrentUser,
     native_client: NativeClient = False,
     client_protocol: KriaClientProtocol = None,
+    body: MoveBody | None = None,
 ) -> CutawayOut:
     return await _run(
         user,
         item_id,
         native_client,
         client_protocol,
-        lambda db: cutaways.undo_change(db, user.id, item_id, cutaway_id, change_id),
+        lambda db: cutaways.undo_change(db, user.id, item_id, cutaway_id, change_id, _left(body)),
     )

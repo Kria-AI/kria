@@ -5075,6 +5075,7 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "None of your clips has sound.",
             "Want me to use music instead?",
             "I can rebuild the edit so it shows this, or you can relax the requirement.",
+            "Tell me which confirmed clip should keep its sound, or say I can leave one of them out.",
             (
                 "Ask for it to be rendered on your iPhone, where I can check it, or tell me to "
                 "drop that requirement."
@@ -5146,6 +5147,10 @@ EXPECTED: dict[str, dict[str, Any]] = {
             (
                 "Düzenlemeyi bunu gösterecek şekilde yeniden kurabilirim ya da bu isteği "
                 "esnetebilirsin."
+            ),
+            (
+                "Hangi onaylı klibin sesini tutmamı istediğini söyle, ya da birini "
+                "bırakabileceğimi söyle."
             ),
             (
                 "Kontrol edebilmem için iPhone'unda oluşturulmasını iste ya da bu isteği "

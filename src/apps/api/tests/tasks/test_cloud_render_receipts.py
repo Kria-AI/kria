@@ -54,6 +54,8 @@ def _assembly(strategy: dict[str, Any], *, order: bool = False) -> dict[str, Any
     assert contract is not None and not contract.unresolved
     return {
         CONTRACT_FIELD: contract.model_dump(mode="json"),
+        # These are the enforce controls. An unstamped job follows the log_only setting.
+        "creative_contract_check_mode": "enforce",
         "creator_brief_binding": {"media_snapshot": _SNAPSHOT},
     }
 
@@ -224,6 +226,25 @@ def test_the_same_render_without_a_receipt_is_the_old_rejection(monkeypatch, tmp
     assert stored["decline_reason"] == "evidence_missing"
 
 
+def test_log_only_still_rejects_a_classic_voiceover_with_no_receipt(monkeypatch, tmp_path):
+    """Production log_only must not treat an unset archetype as receipt-less."""
+    assembly = {
+        **_assembly({"audio_strategy": "voiceover"}),
+        "creative_contract_check_mode": "log_only",
+    }
+    _context(monkeypatch, assembly)
+    _stub_renderer(
+        monkeypatch, steps=_STEPS, voice=VoiceoverMixOutcome(applied=True, footage_audible=False)
+    )
+    result = _render(tmp_path, _VOICE_SPEC)
+    assert result.get("resolved_archetype") is None
+    assert "cloud_evidence" not in result
+    stored = _published(monkeypatch, assembly, result)
+    assert stored["render_status"] == "failed"
+    assert stored["error_class"] == "creator_render_contract_unverified"
+    assert stored["decline_reason"] == "evidence_missing"
+
+
 @pytest.mark.parametrize("outcome", [VoiceoverMixOutcome(False, True), None])
 def test_a_failed_voice_mix_is_never_reported_as_narration(monkeypatch, tmp_path, outcome):
     """The mixer copies the video through on failure; intent must not become proof."""
@@ -359,7 +380,10 @@ def _guided_gate_case(monkeypatch, contract, *, plan_changes=None):
     plan = guided_story.compile_execution_plan(_guided_snapshot(), track=None)
     plan = {**plan, **(plan_changes or {})}
     job = FakeJob(
-        assembly_plan={CONTRACT_FIELD: contract.model_dump(mode="json")},
+        assembly_plan={
+            CONTRACT_FIELD: contract.model_dump(mode="json"),
+            "creative_contract_check_mode": "enforce",
+        },
         all_candidates={REQUIREMENT_VERSION_FIELD: 1},
     )
     patch_job_session(monkeypatch, job)
@@ -397,7 +421,10 @@ def test_a_guided_plan_out_of_order_is_declined_before_any_render_spend(monkeypa
 
     # the same plan against a contract that matches it proceeds to the claim
     ok = contract.rebind(order_ids=_TIMELINE_ORDER)
-    job.assembly_plan = {CONTRACT_FIELD: ok.model_dump(mode="json")}
+    job.assembly_plan = {
+        CONTRACT_FIELD: ok.model_dump(mode="json"),
+        "creative_contract_check_mode": "enforce",
+    }
     claimed: list[str] = []
     monkeypatch.setattr(
         gb,

@@ -130,6 +130,14 @@ def capability(user_id: uuid.UUID, native_client: bool, protocol: int | None) ->
     return unavailable_to(user_id, native_client, protocol) is None
 
 
+class Left(NamedTuple):
+    """Where the phone shows the take a move takes off the card (KRI-1888). The phone never writes
+    the draft, so a trim made there and not saved yet reaches the server only this way."""
+
+    take_id: uuid.UUID
+    trim_s: float
+
+
 class Passage(NamedTuple):
     """Quoted words the video plays. ``start_s`` and ``end_s`` are on the speech clock
     (`scene_placement.Clock`), ``said_at_s`` is the first word's second on the recording."""
@@ -665,7 +673,11 @@ def _note(db: Session, take: GeneratedMediaOperation, **facts: Any) -> None:
 
 
 def poll_cutaway(
-    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, cutaway_id: uuid.UUID
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    cutaway_id: uuid.UUID,
+    left: Left | None = None,
 ) -> dict[str, Any]:
     """Put a finished take in the edit, the first time anyone asks after it is ready."""
     owned_item(db, owner_id, item_id)
@@ -675,7 +687,7 @@ def poll_cutaway(
         if _awaits_placement(takes):
             wanted_id = _wanted(takes).id
             try:
-                _show(db, owner_id, item_id, takes, _wanted(takes), by_itself=True)
+                _show(db, owner_id, item_id, takes, _wanted(takes), by_itself=True, left=left)
             except CutawayRefused as exc:
                 db.rollback()
                 _lock_video(db, owner_id, item_id)  # the rollback let others go first
@@ -693,6 +705,7 @@ def choose_take(
     item_id: uuid.UUID,
     cutaway_id: uuid.UUID,
     take_id: uuid.UUID,
+    left: Left | None = None,
 ) -> dict[str, Any]:
     owned_item(db, owner_id, item_id)
     _lock_video(db, owner_id, item_id)
@@ -706,7 +719,7 @@ def choose_take(
         _settle(db, [take for take in takes if take.id != chosen.id])
         _note(db, chosen, settled=False, replaces_card=False)
         retry_generated_storage(db, take_id, owner_id=owner_id, item_id=item_id)
-    elif _show(db, owner_id, item_id, takes, chosen) == BUSY:
+    elif _show(db, owner_id, item_id, takes, chosen, left=left) == BUSY:
         raise CutawayRefused("busy")
     db.commit()
     return read_cutaway(db, owner_id, item_id, cutaway_id)
@@ -718,10 +731,30 @@ def _settle(db: Session, takes: list[GeneratedMediaOperation]) -> None:
             _note(db, take, settled=True)
 
 
-def _leave(db: Session, shown: tuple[GeneratedMediaOperation, dict[str, Any]] | None) -> None:
+def _leave(
+    db: Session,
+    shown: tuple[GeneratedMediaOperation, dict[str, Any]] | None,
+    left: Left | None = None,
+) -> None:
     """Keep where in its video a take started, for when the creator goes back to it."""
     if shown:
-        _note(db, shown[0], left_trim_s=shown[1].get("clip_trim_start_s"))
+        _note(db, shown[0], left_trim_s=_starts_at(shown, left))
+
+
+def _starts_at(shown: tuple[GeneratedMediaOperation, dict[str, Any]], left: Left | None) -> Any:
+    """Where in its video the take on the card starts: where the phone shows it, when the phone
+    says so for this take and it starts inside its file, else where the draft has it."""
+    take, card = shown
+    if left is not None and left.take_id == take.id and left.trim_s < float(take.duration_s) - _EPS:
+        return left.trim_s
+    return card.get("clip_trim_start_s")
+
+
+def _fits(take: GeneratedMediaOperation, length_s: Any, trim_s: Any) -> Any:
+    """The earlier window, kept inside the take's file from where it starts again."""
+    if length_s is None or not trim_s:
+        return length_s
+    return min(float(length_s), float(take.duration_s) - float(trim_s))
 
 
 def _show(
@@ -732,6 +765,7 @@ def _show(
     chosen: GeneratedMediaOperation,
     *,
     by_itself: bool = False,
+    left: Left | None = None,
 ) -> Literal["busy"] | None:
     """Make ``chosen`` the card: in place of the take that shows, else over the words. A take that
     was bought to replace a card does not bring one back ``by_itself``."""
@@ -752,13 +786,13 @@ def _show(
         "n": 1 + sum(len(_facts(take).get("changes", [])) for take in takes),
         "from_take_id": str(shown[0].id) if shown else None,
         "from_length_s": before_s,
-        "from_trim_s": shown[1].get("clip_trim_start_s") if shown else None,
+        "from_trim_s": _starts_at(shown, left) if shown else None,
         "undone": False,
     }
 
     def written(card: dict[str, Any]) -> None:
         _settle(db, takes)
-        _leave(db, shown)
+        _leave(db, shown, left)
         _note(
             db,
             chosen,
@@ -823,6 +857,7 @@ def undo_change(
     item_id: uuid.UUID,
     cutaway_id: uuid.UUID,
     change_id: uuid.UUID,
+    left: Left | None = None,
 ) -> dict[str, Any]:
     owned_item(db, owner_id, item_id)
     _lock_video(db, owner_id, item_id)
@@ -848,7 +883,7 @@ def undo_change(
 
     def written(_card: dict[str, Any] | None) -> None:
         _settle(db, takes)
-        _leave(db, scene.card_of([take]))
+        _leave(db, scene.card_of([take]), left)
         changes = [
             {**c, "undone": True} if c["id"] == change["id"] else c for c in _facts(take)["changes"]
         ]
@@ -875,7 +910,7 @@ def undo_change(
             from_asset_id=None,
             from_path=take.output_path,
             to_asset_id=earlier.asset_id,
-            length_s=change["from_length_s"],
+            length_s=_fits(earlier, change["from_length_s"], change["from_trim_s"]),
             trim_start_s=change["from_trim_s"],
             undo=True,
             clip=True,
