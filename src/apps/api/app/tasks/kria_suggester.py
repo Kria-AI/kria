@@ -119,7 +119,7 @@ async def _prepare(
 ) -> tuple[SuggestionContext, CandidatePlan] | str:
     """Load the thread and build its candidates. A str is a skip reason.
 
-    Runs on the worker loop, which keeps one pooled engine for this thread.
+    Runs on the worker loop, which keeps one pooled engine for this process.
     A fresh loop plus ``NullPool`` opened a new Postgres connection on every
     suggestion; that handshake was most of this call. Live planning stays on
     its own unpooled engine (see ``kria_runtime._plan_with_live_agent``).
