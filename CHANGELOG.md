@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.63.0] - 2026-12-22
+
+### Changed
+- feat(kria): ship a phone render when a creative commitment cannot be kept (#2875) <!-- release-pr: 2875 -->
+
 ## [0.92.62.0] - 2026-12-21
 
 ### Changed
