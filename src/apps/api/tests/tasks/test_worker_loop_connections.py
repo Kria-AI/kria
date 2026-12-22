@@ -107,6 +107,25 @@ async def _burst() -> None:
         release_reply_language(token)
 
 
+def _require_test_postgres() -> None:
+    try:
+        with sync_session() as db:
+            db.execute(text("select 1"))
+    except OperationalError:
+        if postgres_required():
+            pytest.fail("NOVA_REQUIRE_POSTGRES_TESTS=1 but the *_test Postgres is not reachable")
+        pytest.skip("nova_test Postgres not reachable")
+
+
+def _named_like_the_worker_loop(database: str):
+    """Plain connections that carry the worker loop's application_name."""
+    return create_engine(
+        make_url(settings.database_url).set(database=database),
+        connect_args={"application_name": worker_loop.APPLICATION_NAME},
+        poolclass=NullPool,
+    )
+
+
 def test_a_worker_loop_connection_in_another_database_is_not_counted():
     """Another xdist worker's database on the same server is not this process's pool.
 
@@ -117,19 +136,8 @@ def test_a_worker_loop_connection_in_another_database_is_not_counted():
     test still holds one idle ``kria-worker-loop`` connection. Counted without a
     database filter, it read 1 where the cap check below expects 0.
     """
-    try:
-        with sync_session() as db:
-            db.execute(text("select 1"))
-    except OperationalError:
-        if postgres_required():
-            pytest.fail("NOVA_REQUIRE_POSTGRES_TESTS=1 but the *_test Postgres is not reachable")
-        pytest.skip("nova_test Postgres not reachable")
-
-    neighbour = create_engine(
-        make_url(settings.database_url).set(database="postgres"),
-        connect_args={"application_name": worker_loop.APPLICATION_NAME},
-        poolclass=NullPool,
-    )
+    _require_test_postgres()
+    neighbour = _named_like_the_worker_loop("postgres")
     try:
         with neighbour.connect() as other_worker:
             other_worker.execute(text("select 1"))
@@ -137,6 +145,33 @@ def test_a_worker_loop_connection_in_another_database_is_not_counted():
             assert _worker_loop_connections() == 0
     finally:
         neighbour.dispose()
+
+
+def test_a_leaked_worker_loop_connection_in_this_database_is_still_counted():
+    """The database filter must not hide a real leak.
+
+    Connections left open in this database by the worker loop's name are all
+    counted, so the cap test's ``== 0`` after the pool reset and its
+    ``<= MAX_CONNECTIONS`` after a burst both fail on a leak.
+    """
+    _require_test_postgres()
+    leaked_count = worker_loop.MAX_CONNECTIONS + 1
+    here = _named_like_the_worker_loop(make_url(settings.database_url).database)
+    leaked = []
+    try:
+        for _ in range(leaked_count):
+            connection = here.connect()
+            leaked.append(connection)
+            connection.execute(text("select 1"))
+        fresh_async_engine_pool()
+        counted = _worker_loop_connections()
+        assert counted == leaked_count
+        assert counted != 0
+        assert counted > worker_loop.MAX_CONNECTIONS
+    finally:
+        for connection in leaked:
+            connection.close()
+        here.dispose()
 
 
 def test_to_thread_callers_and_the_per_test_fixture_stay_within_the_pool_cap():
