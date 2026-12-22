@@ -11,8 +11,9 @@ The window is a hint for the search, never a claim shown to the creator, so it i
 creator time zone is stored: a phrase is read for every local date one day either side of the UTC
 ``today`` and the readings are joined, and a capture date is widened by a day each side. Weeks
 start on Monday or Sunday, so both are read. The footage is filmed in the past, so a bare weekday
-or "this weekend" is the most recent one, and future words ("tomorrow", "yarın", "morgen") give
-nothing. English, Turkish and German (KRI-1896) words are read, all against the same rules.
+or "this weekend" is the most recent one, and future words ("tomorrow", "yarın", "morgen", "next
+Saturday") give nothing. English, Turkish and German (KRI-1896) words are read, all against the
+same rules.
 
 A thread spans days: "last week" sent on 18 December still means that week when she sends one
 more edit on 30 December (KRI-1860). Given the messages with the day each was sent, each day's
@@ -209,9 +210,25 @@ _DE_THIS = r"dies(?:e|en|er|es|em)"
 # nächster Woche": still to come, so blanked before the bare-weekday rule reads the day as past.
 _DE_NEXT = r"(?:nachst|naechst|kommend)(?:e|en|er|es|em)"
 _DE_ANY_DAY = rf"(?:{'|'.join(_DE_DAYS)}){_DE_DAYTIME}"
-_DE_COMING_WEEKDAY = re.compile(
+# "next Saturday", "next week on Saturday", "Saturday night next week"; in "last Saturday next
+# week we ..." the Saturday is past. "this" goes too: "this coming Saturday evening" must not
+# leave "this evening" behind.
+_EN_NEXT = r"(?:this\s+)?(?:next|coming|upcoming)"
+_EN_ANY_DAY = rf"(?:{'|'.join(_EN_DAYS)})(?:'s)?"
+_EN_DAYTIME = r"(?:\s+(?:morning|afternoon|evening|night))?"
+# "gelecek cumartesi", "önümüzdeki hafta cumartesi", "haftaya cumartesi" ("geçen haftaya" is last
+# week). "bu" goes with it, as "this" does: "bu önümüzdeki cumartesi akşamı" is not "bu akşam".
+_TR_NEXT = (
+    r"(?:(?:bu\s+)?(?:gelecek|onumuzdeki)(?:\s+hafta(?:ki|nin|ya)?)?"
+    r"|(?<!gecen )(?<!gectigimiz )(?<!bu )haftaya)"
+)
+_TR_ANY_DAY = rf"(?:{'|'.join(_TR_DAYS)}){_TR_SUFFIX}"
+_COMING_WEEKDAY = re.compile(
     rf"\b{_DE_NEXT}\s+(?:woche\s+(?:am\s+)?)?{_DE_ANY_DAY}\b"
     rf"|\b{_DE_ANY_DAY}\s+(?:nachster|naechster|kommender)\s+woche\b"
+    rf"|\b{_EN_NEXT}\s+(?:week(?:'s)?\s+(?:on\s+)?)?{_EN_ANY_DAY}\b"
+    rf"|(?<!last )(?<!past )(?<!previous )\b{_EN_ANY_DAY}{_EN_DAYTIME}\s+(?:of\s+)?next\s+week\b"
+    rf"|\b{_TR_NEXT}\s+{_TR_ANY_DAY}\b"
 )
 _LAST = rf"(?:last|this past|past|previous|gecen|gectigimiz|{_DE_LAST})"
 
@@ -452,7 +469,7 @@ def _explicit_dates(text: str, today: date) -> tuple[list[date], str]:
 def _relative(text: str, today: date) -> tuple[list[Span], list[str]]:
     spans: list[Span] = []
     labels: list[str] = []
-    text = _DE_COMING_WEEKDAY.sub(lambda hit: " " * len(hit.group(0)), text)
+    text = _COMING_WEEKDAY.sub(lambda hit: " " * len(hit.group(0)), text)
     for rule in _RULES:
         for match in rule.pattern.finditer(text):
             reading = rule.span(match)
