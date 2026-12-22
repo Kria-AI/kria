@@ -296,8 +296,7 @@ fly secrets set -a nova-video \
 ### Dockerfile / .dockerignore coupling
 Check every new `COPY` in the prod `Dockerfile` against `.dockerignore` (a mismatch fails at Fly's builder after merge); `docker-build.yml` catches it on the PR. See agents/DECISIONS.md.
 
-## GBrain Search Guidance (configured by /sync-gbrain)
-<!-- gstack-gbrain-search-guidance:start -->
+## GBrain Search Guidance
 
 GBrain is set up and synced on this machine. The agent should prefer gbrain
 over Grep when the question is semantic or when you don't know the exact
@@ -312,10 +311,7 @@ commands need `--source "$(cat .gbrain-source)"`). Sibling worktrees each have
 their own pin and pages, so results match the code on disk here.
 
 Call-graph queries (`code-callers`/`code-callees`) also need the graph to be
-built first — run `/sync-gbrain --dream` (or `--full`) if they return
-`count: 0`. This only works if this source's gbrain schema pack extracts code
-symbols; on a non-code-aware pack `--dream` completes but the graph stays empty
-and reports a WARN. `code-def`/`code-refs` need the same extraction.
+built first. If they return `count: 0`, the graph may be empty: use Grep and say so.
 
 Two indexed corpora available via the `gbrain` CLI:
 - This worktree's code (auto-pinned via `.gbrain-source`).
@@ -332,15 +328,11 @@ Prefer gbrain when:
     `gbrain search "<terms>" --source default`
 
 Grep is still right for known exact strings, regex, multiline patterns, and
-file globs. Run `/sync-gbrain` after meaningful code changes; for ongoing
-auto-sync across all worktrees, run `gbrain autopilot --install` once per
-machine — gbrain's daemon handles incremental refresh on a schedule.
+file globs. A scheduled job refreshes the primary checkout's index; to refresh
+it now, run `bash scripts/brain/refresh-nova.sh`.
 
-Safety: don't run `/sync-gbrain` while `gbrain autopilot` is active (it
-refuses destructive source ops then; #1734). Register repos with `gbrain sources add --path <dir>`
+Register repos with `gbrain sources add --path <dir>`
 (no `--url`: URL sources can auto-reclone).
-
-<!-- gstack-gbrain-search-guidance:end -->
 
 ## Skill routing
 
