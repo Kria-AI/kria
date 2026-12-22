@@ -54,6 +54,8 @@ def _assembly(strategy: dict[str, Any], *, order: bool = False) -> dict[str, Any
     assert contract is not None and not contract.unresolved
     return {
         CONTRACT_FIELD: contract.model_dump(mode="json"),
+        # These are the enforce controls. An unstamped job follows the log_only setting.
+        "creative_contract_check_mode": "enforce",
         "creator_brief_binding": {"media_snapshot": _SNAPSHOT},
     }
 
@@ -359,7 +361,10 @@ def _guided_gate_case(monkeypatch, contract, *, plan_changes=None):
     plan = guided_story.compile_execution_plan(_guided_snapshot(), track=None)
     plan = {**plan, **(plan_changes or {})}
     job = FakeJob(
-        assembly_plan={CONTRACT_FIELD: contract.model_dump(mode="json")},
+        assembly_plan={
+            CONTRACT_FIELD: contract.model_dump(mode="json"),
+            "creative_contract_check_mode": "enforce",
+        },
         all_candidates={REQUIREMENT_VERSION_FIELD: 1},
     )
     patch_job_session(monkeypatch, job)
@@ -397,7 +402,10 @@ def test_a_guided_plan_out_of_order_is_declined_before_any_render_spend(monkeypa
 
     # the same plan against a contract that matches it proceeds to the claim
     ok = contract.rebind(order_ids=_TIMELINE_ORDER)
-    job.assembly_plan = {CONTRACT_FIELD: ok.model_dump(mode="json")}
+    job.assembly_plan = {
+        CONTRACT_FIELD: ok.model_dump(mode="json"),
+        "creative_contract_check_mode": "enforce",
+    }
     claimed: list[str] = []
     monkeypatch.setattr(
         gb,
