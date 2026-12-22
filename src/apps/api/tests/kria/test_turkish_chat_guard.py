@@ -1087,6 +1087,7 @@ def test_every_worker_sentence_the_chat_rewords_still_exists_and_is_covered() ->
     required = {
         contract._ASK_FOR_CHOICE,
         contract._PHONE_REPAIR,
+        contract.AUDIO_SOURCE_CHOICE,
         contract._ASK_PHONE,
         contract._SOUNDTRACK_TWICE.alternative,
         contract.NO_FOOTAGE_SOUND,

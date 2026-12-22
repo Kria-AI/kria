@@ -338,15 +338,26 @@ def _near_dup(clip: Clip) -> dict[str, Any]:
     }
 
 
-def _audio_quality(clip: Clip) -> dict[str, Any]:
-    from app.services.clip_signals import audio_quality
-    from app.services.clip_signals.registry import SignalInputs
+# The fixture recordings do not change. Measuring one with ffmpeg is the same dict every
+# time, and a scenario seeds the same handful of files over and over. The first call in a
+# process still runs the real measurement; later calls return that result.
+_AUDIO_QUALITY: dict[str, dict[str, Any]] = {}
 
-    record = audio_quality.compute(
-        SignalInputs(media_id=clip.media_id, kind="video", local_path=str(AUDIO / clip.audio))
-    )
-    assert record is not None, f"{clip.audio} was not measured"
-    return dict(record)
+
+def _audio_quality(clip: Clip) -> dict[str, Any]:
+    path = str(AUDIO / clip.audio)
+    cached = _AUDIO_QUALITY.get(path)
+    if cached is None:
+        from app.services.clip_signals import audio_quality
+        from app.services.clip_signals.registry import SignalInputs
+
+        record = audio_quality.compute(
+            SignalInputs(media_id=clip.media_id, kind="video", local_path=path)
+        )
+        assert record is not None, f"{clip.audio} was not measured"
+        cached = dict(record)
+        _AUDIO_QUALITY[path] = cached
+    return copy.deepcopy(cached)
 
 
 def _distinct_shots(clips: tuple[Clip, ...]) -> tuple[Clip, ...]:

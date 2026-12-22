@@ -388,6 +388,7 @@ async def undo_scene_change(
                 from_operation_id=uuid.UUID(change["operation_id"]),
                 to_operation_id=uuid.UUID(change["from_operation_id"]),
                 restore_length_s=change.get("from_length_s"),
+                restore_trim_start_s=change.get("from_trim_s"),
             )
         )
     except ChangeRefused as exc:

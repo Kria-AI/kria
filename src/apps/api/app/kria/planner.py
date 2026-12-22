@@ -8264,6 +8264,23 @@ def _with_clip_order_entries(
     return replace(planned, clip_order_entries=tuple(payloads))
 
 
+def _without_draft_order_rows(planned: PlannedKriaTurn) -> PlannedKriaTurn:
+    """KRI-1873: a turn that ends without a draft (the choice gate asked, or the clips changed
+    while it planned) keeps only the ledger rows that stand without one: the creator's hand edit
+    it found and the take-back rows. The order rows its draft seated (``creator_text``) go with
+    that draft; the turn that drafts seats them again from the creator's words."""
+    if planned.plan.mode == "act":
+        return planned
+    kept = tuple(
+        row
+        for row in planned.clip_order_entries
+        if row.get("actor") != clip_order_ledger.CREATOR_TEXT
+    )
+    if len(kept) == len(planned.clip_order_entries):
+        return planned
+    return replace(planned, clip_order_entries=kept)
+
+
 # What the story sequencer leaves a turn after it answers: the draft commit.
 _STORY_ORDER_RESERVE_S = 30.0
 
@@ -8538,24 +8555,22 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
     else:
         after = snapshot_media(current)
     if media_identity(before) != media_identity(after):
-        return replace(
-            planned,
-            plan=KriaTurnPlan(
-                mode="respond",
-                turn_value="recovery",
-                diagnostics=outcome_diagnostics("recovery", MEDIA_CHANGED_DURING_PLANNING),
-                response=say(
-                    en=(
-                        "Your clips changed while I was planning. Your draft hasn't changed. "
-                        "Ask again and I'll use the clips you have now."
-                    ),
-                    tr=(
-                        "Ben planlarken kliplerin değişti. Taslağın değişmedi. Tekrar iste, "
-                        "şimdiki kliplerini kullanayım."
-                    ),
+        recovery = KriaTurnPlan(
+            mode="respond",
+            turn_value="recovery",
+            diagnostics=outcome_diagnostics("recovery", MEDIA_CHANGED_DURING_PLANNING),
+            response=say(
+                en=(
+                    "Your clips changed while I was planning. Your draft hasn't changed. "
+                    "Ask again and I'll use the clips you have now."
+                ),
+                tr=(
+                    "Ben planlarken kliplerin değişti. Taslağın değişmedi. Tekrar iste, "
+                    "şimdiki kliplerini kullanayım."
                 ),
             ),
         )
+        return _without_draft_order_rows(replace(planned, plan=recovery))
     if turn_order is not None:
         after = clip_order_ledger.with_clip_order_ids(
             after, clip_order_ledger.planning_state(turn_order)
@@ -8570,6 +8585,7 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
         creator_text=kwargs.get("user_message"),
         answers_moment_questions=answers_moment_questions,
     )
+    planned = _without_draft_order_rows(planned)
     if turn_order is not None:
         # After the gate: the story order is decided on the draft approval will bind (the gate's
         # answers and its final snapshot), and a turn that ends in a question writes nothing.

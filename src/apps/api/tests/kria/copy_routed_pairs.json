@@ -1973,6 +1973,11 @@
   ],
   [
    "app/tasks/kria_runtime.py",
+   "Tell me which confirmed clip should keep its sound, or say I can leave one of them out.",
+   "Hangi onaylı klibin sesini tutmamı istediğini söyle, ya da birini bırakabileceğimi söyle."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
    "Balanced pacing",
    "Tempo: Dengeli"
   ],
@@ -4865,6 +4870,101 @@
    "app/agents/editor_ops_v2/caption_lines.py",
    "The captions would cover your face if they moved that way",
    "Altyazılar o yöne giderse yüzünü kapatır"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "One choice is still open, so this video is the version I could finish",
+   "Bir seçim hâlâ açık, o yüzden videoyu bitirebildiğim haliyle hazırladım"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "Your recorded voice isn't in this video",
+   "Kayıtlı sesin bu videoda yok"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "This video still plays camera sound you asked me to turn off",
+   "Bu videoda kapatmamı istediğin kamera sesi hâlâ var"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "This video doesn't play the camera sound you asked for",
+   "Bu videoda istediğin kamera sesi yok"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "None of your clips has sound, so this video has no camera audio",
+   "Kliplerinin hiçbirinde ses yok, o yüzden bu videoda kamera sesi yok"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "This video doesn't play the exact camera-audio clips you confirmed",
+   "Bu video, onayladığın kamera sesi kliplerini aynen çalmıyor"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "This video shows a clip that was only meant to be heard",
+   "Bu video, yalnızca duyulması gereken bir klibi gösteriyor"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "Confirmed text stays on screen after the picture ends",
+   "Onaylanan yazı, görüntü bittikten sonra da ekranda kalıyor"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "The voice or text runs past the end of the picture",
+   "Ses veya yazı, görüntünün bitişinden sonra da sürüyor"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "This video has a soundtrack you didn't ask for",
+   "Bu videoda istemediğin bir müzik var"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "The voice has a gap or starts late instead of playing straight through",
+   "Ses, baştan sona kesintisiz çalmak yerine geç başlıyor ya da arada kesiliyor"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "The voice stops before the end of the picture",
+   "Ses, görüntü bitmeden kesiliyor"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "One shot is shorter than it needs to be to read",
+   "Bir sahne, okunacak kadar uzun değil"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "Some confirmed on-screen text is missing from this video",
+   "Onaylanan ekran yazısının bir kısmı bu videoda yok"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "Confirmed text doesn't stay on screen as long as you asked",
+   "Onaylanan yazı, istediğin süre boyunca ekranda kalmıyor"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "Confirmed text isn't in the place you asked for",
+   "Onaylanan yazı, istediğin yerde değil"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "The clips aren't in the order you confirmed",
+   "Klipler, onayladığın sırada değil"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "This video isn't the length you confirmed",
+   "Bu video, onayladığın uzunlukta değil"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "This video leaves out one detail I couldn't match exactly",
+   "Bu videoda tam tutturamadığım bir ayrıntı eksik"
   ],
   [
    "app/kria/planner.py",
