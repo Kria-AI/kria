@@ -84,10 +84,16 @@ style agent generates on clarify intents — the things you can't catch from rea
 prompt files alone. Use this by default.
 
 **Mode A — static catalog (cheap, fast, reproducible).** Extract the example questions
-baked into `interviewer.txt`. No LLM calls needed. Good for a quick
+baked into `interviewer.txt`. Extraction makes no LLM calls; grading by script does. Good for a quick
 regression check or when API keys aren't available.
 
 You can run both — Mode B for the live signal, Mode A to confirm static copy is clean.
+
+**Paid steps need approval.** `simulate_conversations.py` (Gemini + Claude) and
+`grade_surfaces.py` (Claude Sonnet) call paid models with the keys from the repo-root `.env`.
+Before running either one, say what it will run and get the user's explicit approval for that
+paid run. Without approval, use Mode A's extraction and grade by hand against
+`references/user_empathy_rubric.md`; both are free.
 
 ## Procedure
 
@@ -101,7 +107,7 @@ mkdir -p /tmp/empathy-audit
 cd src/apps/api
 ```
 
-### Mode B — live simulation
+### Mode B — live simulation (paid, needs approval)
 
 1. Run the real agents over the persona bank (Gemini interviewer + Claude responder, ~$0.05/run):
    ```bash
@@ -132,8 +138,8 @@ cd src/apps/api
 
 ### Both modes — grade and report
 
-2. Grade everything against the empathy rubric (one Claude Sonnet call per surface group;
-   needs `ANTHROPIC_API_KEY`). Writes `graded.json` + `report.md` skeleton:
+2. Grade everything against the empathy rubric (paid, needs approval: one Claude Sonnet call per
+   surface group; needs `ANTHROPIC_API_KEY`). Writes `graded.json` + `report.md` skeleton:
    ```bash
    $VENV $SKILL/scripts/grade_surfaces.py \
      --inputs /tmp/empathy-audit/conversations.json /tmp/empathy-audit/surfaces.json \
@@ -162,8 +168,9 @@ prompt-change rule so whoever applies it doesn't ship a stale-cache bug:
 - for `style_intent.txt`, optionally (paid, needs approval, not a merge requirement) re-run
   `tests/evals/test_style_intent_evals.py` live without the judge, using the approval flags under
   "Live-mode cost cap" in `tests/evals/README.md` (hard cap $2). `--with-judge` is a separate
-  replay run that scores the recorded answers, so re-record the fixtures first ("Fixture pins"
-  in the same README);
+  replay run. It is also paid (Claude) and needs its own approval; the $2 live-run cap does not
+  cover it. It scores the recorded answers, so re-record the fixtures first ("Fixture pins" in
+  the same README);
 - a `style_intent.txt` rewrite is also testable with a candidate prompt in a temp dir
   + `--shadow-prompts-dir=<dir>`: it compares structural checks against prod, as a paid live
   run with the same approval flags.

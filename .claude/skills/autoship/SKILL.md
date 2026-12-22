@@ -239,14 +239,16 @@ VENV=/Users/emirerben/Projects/nova/src/apps/api/.venv-test/bin/python
 SKILL=../../../.claude/skills/audit-user-empathy   # from src/apps/api
 mkdir -p /tmp/empathy-audit
 cd src/apps/api
-$VENV $SKILL/scripts/extract_surfaces.py --out /tmp/empathy-audit/surfaces.json
-$VENV $SKILL/scripts/grade_surfaces.py \
-  --inputs /tmp/empathy-audit/surfaces.json \
-  --out /tmp/empathy-audit/graded.json --report /tmp/empathy-audit/report.md
+$VENV $SKILL/scripts/extract_surfaces.py --out /tmp/empathy-audit/surfaces.json   # free, no model call
 cd ../../..
 ```
 
-Read `/tmp/empathy-audit/report.md`. Apply findings as follows:
+Then grade the extracted questions, plus any question the diff changes, in one of two ways:
+
+- **By hand (free, the default):** score them yourself against `.claude/skills/audit-user-empathy/references/user_empathy_rubric.md`.
+- **With the grader (paid):** `grade_surfaces.py` calls Claude Sonnet with the key from the repo `.env`. Never auto-decide this. Run it only after the user explicitly approves the paid run, with the command in `audit-user-empathy`'s "grade and report" step.
+
+Apply findings as follows:
 - `assumes_targeting_knowledge` or `puts_user_on_the_spot` on an **everyday persona** → **Blocker**. Stop. Surface the flagged question + proposed rewrite. Do not advance until addressed or the user explicitly overrides.
 - Any other flag on an everyday persona → **Taste** finding. Surface at the Approval Gate.
 - Flag on the marketer-savvy control only → log + continue (expected).
