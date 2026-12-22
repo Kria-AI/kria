@@ -98,9 +98,8 @@ def prod_profile_pre_cutover(monkeypatch):
     return apply_prod_profile(monkeypatch, hold_at_default=PRE_CUTOVER_SETTINGS)
 
 
-@pytest.fixture(autouse=True)
-def _fresh_async_engine_pool() -> None:
-    """Start every test with an empty pool on the shared async engine.
+def fresh_async_engine_pool() -> None:
+    """Drop pooled asyncpg connections left by the previous test.
 
     pytest-asyncio gives each test its own event loop, and an asyncpg connection is
     bound to the loop that opened it. A module that returns connections to
@@ -108,12 +107,26 @@ def _fresh_async_engine_pool() -> None:
     DB-backed async test on the same xdist worker, which then fails with "got Future
     attached to a different loop". Which module runs next depends on how CI shards
     the files, so the failure moves whenever a test file is added (#1539 hit it twice).
-    Swapping the pool without closing it needs no I/O and no event loop.
+    Swapping that pool without closing it needs no I/O and no event loop.
+
+    The suggestion and pinned-tap pool lives on its own loop, so a new pytest loop
+    does not invalidate it. Close it anyway: a pool left open for the whole shard
+    is one more set of connections on a Postgres capped at 100.
     """
 
     database = sys.modules.get("app.database")
     if database is not None:
         database.engine.sync_engine.dispose(close=False)
+    worker_loop = sys.modules.get("app.tasks.worker_loop")
+    if worker_loop is not None:
+        worker_loop.close_pool()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_async_engine_pool() -> None:
+    """Start every test with an empty pool on the shared async engine."""
+
+    fresh_async_engine_pool()
 
 
 @pytest.fixture

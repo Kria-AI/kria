@@ -16,8 +16,10 @@ Callers are often a thread-pool thread (``asyncio.to_thread``). A loop and a
 pool per caller thread holds one Postgres connection per thread for the life of
 the process. Four pytest-xdist workers then exhaust ``max_connections`` (CI's
 Postgres is the image default, 100) and later tests die with
-``sorry, too many clients already``. One loop per process keeps the pool at a
-few connections no matter how many caller threads there are.
+``sorry, too many clients already``. One loop per process, with a pool of
+``POOL_SIZE + MAX_OVERFLOW`` connections, stays at that cap no matter how many
+caller threads there are. ``tests/conftest.py`` closes the pool before each
+test, so a shard does not keep the connections after the test that opened them.
 
 The coroutine is scheduled inside a copy of the caller's context, the same way
 ``asyncio.run`` does, so context vars the caller set (reply language, the turn
@@ -40,10 +42,20 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.config import settings
 
 _T = TypeVar("_T")
+# One checked-out session is the steady state (callers await one plan at a time).
+# One overflow covers a suggester prepare overlapping a pinned-tap plan.
+# 4 xdist workers x (app async pool 5+10, sync pool 2+3, this 1+1) = 88,
+# under Postgres's 100, with the app and sync pools unchanged from before.
+POOL_SIZE = 1
+MAX_OVERFLOW = 1
+MAX_CONNECTIONS = POOL_SIZE + MAX_OVERFLOW
+APPLICATION_NAME = "kria-worker-loop"
+
 _guard = threading.Lock()
 _pid: int | None = None
 _loop: asyncio.AbstractEventLoop | None = None
 _thread: threading.Thread | None = None
+_engine = None
 _maker: async_sessionmaker[AsyncSession] | None = None
 
 
@@ -57,7 +69,7 @@ def _serve(ready: threading.Event) -> None:
 
 
 def _ensure() -> asyncio.AbstractEventLoop:
-    global _pid, _loop, _thread, _maker
+    global _engine, _pid, _loop, _thread, _maker
     pid = os.getpid()
     with _guard:
         if (
@@ -70,6 +82,7 @@ def _ensure() -> asyncio.AbstractEventLoop:
             return _loop
         # New process, or the loop thread died. Drop an engine inherited across
         # fork: its connections belong to the parent.
+        _engine = None
         _maker = None
         _pid = pid
         _loop = None
@@ -124,10 +137,8 @@ def session() -> AsyncSession:
 
     Call this from inside the coroutine passed to ``run``. The engine is
     created on first use and kept for every later call on this process's loop.
-    The pool stays small on purpose: a pytest shard's four workers share one
-    Postgres limited to 100 connections.
     """
-    global _maker
+    global _engine, _maker
     loop = asyncio.get_running_loop()
     if loop is not _loop:
         raise RuntimeError("worker_loop.session() must run on the worker loop")
@@ -137,9 +148,36 @@ def session() -> AsyncSession:
             settings.asyncpg_database_url,
             pool_pre_ping=True,
             pool_recycle=300,
-            pool_size=1,
-            max_overflow=2,
+            pool_size=POOL_SIZE,
+            max_overflow=MAX_OVERFLOW,
+            connect_args={"server_settings": {"application_name": APPLICATION_NAME}},
         )
         maker = async_sessionmaker(engine, expire_on_commit=False)
+        _engine = engine
         _maker = maker
     return maker()
+
+
+def close_pool() -> None:
+    """Close this process's worker-loop connections.
+
+    A no-op until :func:`session` has opened the engine, so the per-test fixture
+    can call it for every test without starting a loop. The loop thread stays
+    up; the next :func:`session` opens a new pool on it.
+    """
+    global _engine, _maker
+    with _guard:
+        engine = _engine
+        loop = _loop
+        thread = _thread
+        _engine = None
+        _maker = None
+    if (
+        engine is None
+        or loop is None
+        or thread is None
+        or not thread.is_alive()
+        or loop.is_closed()
+    ):
+        return
+    asyncio.run_coroutine_threadsafe(engine.dispose(), loop).result(timeout=30)
