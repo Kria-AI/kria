@@ -579,6 +579,13 @@ def build_generative_job(
                 contract,
                 mode=settings.creator_duration_check_mode,
             )
+            from app.services.creative_contract_check import (  # noqa: PLC0415
+                stamp_creative_check_mode,
+            )
+
+            creator_contract = stamp_creative_check_mode(
+                creator_contract, settings.creator_creative_contract_check_mode
+            )
             all_candidates[REQUIREMENT_VERSION_FIELD] = 1
             # KRI-470 kill switch, evaluated once here and persisted as a plain
             # JSON key (no migration). Workers read the stamp, never the flag.
