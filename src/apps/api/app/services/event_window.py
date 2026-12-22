@@ -216,9 +216,30 @@ _DE_COMING_WEEKDAY = re.compile(
 _LAST = rf"(?:last|this past|past|previous|gecen|gectigimiz|{_DE_LAST})"
 
 
+def _weekday_before_last(weekday: int) -> Callable[[date], Span]:
+    """ "vorletzten Samstag": the one before "last Saturday"."""
+
+    last = _last_weekday(weekday)
+
+    def span(day: date) -> Span:
+        start, end = last(day)
+        return start - timedelta(days=7), end - timedelta(days=7)
+
+    return span
+
+
 def _weekday_rules() -> list[_Rule]:
     rules = []
     days = list(zip(_EN_DAYS, _TR_DAYS, _DE_DAYS, strict=True))
+    for index, (en, _tr, de) in enumerate(days):
+        # Before "last <day>" and the bare day, which would read the most recent one.
+        rules.append(
+            _rule(
+                f"the {en.capitalize()} before last",
+                rf"\b(?:am\s+)?vorletzt(?:e|en|er|es|em)?\s+(?:{de}){_DE_DAYTIME}\b",
+                _weekday_before_last(index),
+            )
+        )
     for index, (en, tr, de) in enumerate(days):
         name = en.capitalize()
         rules.append(
@@ -274,7 +295,7 @@ _RULES: tuple[_Rule, ...] = (
     _rule(
         "this weekend",
         r"\b(?:this|the|over\s+the|at\s+the)\s+weekend\b|\b(?:bu\s+)?hafta\s?sonu\w*"
-        rf"|\b(?:am|ubers?|(?:an\s+)?{_DE_THIS})\s+wochenende\b",
+        rf"|\b(?:am|u(?:e)?bers?|(?:an\s+)?{_DE_THIS})\s+wochenende\b",
         _this_weekend,
     ),
     _rule(
@@ -376,10 +397,14 @@ _YEAR = r"(?:,?\s+(\d{4}))?"
 _DATES: tuple[tuple[re.Pattern[str], tuple[int, int, int]], ...] = (
     (re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b"), (1, 2, 3)),
     (re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b"), (3, 2, 1)),
-    # German day and month without a year: "9.12." or "am 9.12". The empty group is the year. A
-    # kickoff "21.00" has no trailing dot and no "am", and German scorelines use a colon.
-    (re.compile(r"\b(\d{1,2})\.(\d{1,2})\.()(?!\d)"), (3, 2, 1)),
-    (re.compile(r"\bam\s+(\d{1,2})\.(\d{1,2})()\b(?!\.\d)"), (3, 2, 1)),
+    # German day and month without a year ("am 9.12.", "vom 9.12", "den 9.12."), only after a
+    # German date word: a bare "1.2." ends "version 1.2." as often as it is a date, and an
+    # explicit date overrides the creator's own time words. "I am 5.11" is English, and a German
+    # decimal takes a comma. The empty group is the year.
+    (
+        re.compile(r"(?<!\bi\s)\b(?:am|vom|den)\s+(\d{1,2})\.(\d{1,2})()\b(?!\.\d)"),
+        (3, 2, 1),
+    ),
     (
         re.compile(
             rf"\b(\d{{1,2}}){_DAY_ORDINAL}\s+(?:of\s+)?{_alternation(_MONTHS)}\b\.?(?:'\w+)?{_YEAR}"
