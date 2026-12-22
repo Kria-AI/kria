@@ -1097,7 +1097,7 @@ def _summary_block(plan: dict[str, Any], section: str) -> dict[str, Any]:
         typography = plan.get("typography")
         style_id = typography.get("style_id") if isinstance(typography, dict) else None
         if style_id:
-            return block("look", "decided", str(style_id).replace("_", " ").capitalize())
+            return block("look", "decided", plan_payloads.look_name(style_id))
         return _skipped("look")
     if section == "post_caption":
         caption = plan.get("post_caption")
@@ -1235,7 +1235,7 @@ def blocks_from_phone_recipe(
     )
     clean_look = str(look or "").strip()
     by_section["look"] = (
-        block("look", "decided", clean_look.replace("_", " ").capitalize())
+        block("look", "decided", plan_payloads.look_name(clean_look))
         if clean_look
         else _skipped("look")
     )
@@ -1332,7 +1332,7 @@ def cloud_decision_blocks(
         else block("title", "decided", "Not used", skipped=True)
     )
     look = (
-        block("look", "decided", str(style_set_id).replace("_", " ").capitalize())
+        block("look", "decided", plan_payloads.look_name(style_set_id))
         if style_set_id
         else block("look", "decided", "Not used", skipped=True)
     )

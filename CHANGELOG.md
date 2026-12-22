@@ -2,6 +2,96 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.69.0] - 2026-12-22
+
+### Changed
+- fix(kria): a clip version's unsaved trim survives closing the app and Undo (KRI-1888) (#2871) <!-- release-pr: 2871 -->
+
+## [0.92.68.0] - 2026-12-22
+
+### Changed
+- fix(ios): newest Visuals read wins and a dropped ask is read again (KRI-1889) (#2867) <!-- release-pr: 2867 -->
+
+## [0.92.67.0] - 2026-12-22
+
+### Changed
+- docs(fal): physical iPhone checklist and evidence template for the 11 generated effects (KRI-1834) (#2870) <!-- release-pr: 2870 -->
+
+## [0.92.66.0] - 2026-12-22
+
+### Changed
+- feat(kria): ship dispatch and cloud renders when a creative commitment cannot be kept (#2877) <!-- release-pr: 2877 -->
+
+## [0.92.65.0] - 2026-12-22
+
+### Changed
+- perf(kria): speed up suggestion end-to-end tests (KRI-1900) (#2876) <!-- release-pr: 2876 -->
+
+## [0.92.64.0] - 2026-12-22
+
+### Changed
+- fix(kria): keep every confirmed camera-audio source in a speech montage (#2874) <!-- release-pr: 2874 -->
+
+## [0.92.63.0] - 2026-12-22
+
+### Changed
+- feat(kria): ship a phone render when a creative commitment cannot be kept (#2875) <!-- release-pr: 2875 -->
+
+## [0.92.62.0] - 2026-12-21
+
+### Changed
+- fix(kria): undoing a scene change brings the earlier scene back on its trimmed frames (KRI-1870) (#2866) <!-- release-pr: 2866 -->
+
+## [0.92.61.0] - 2026-12-21
+
+### Changed
+- fix(kria): a turn that ends in a question stores no clip-order row (KRI-1873) (#2865) <!-- release-pr: 2865 -->
+
+## [0.92.60.0] - 2026-12-21
+
+### Changed
+- fix(ios): record how the app's last run ended; re-read suggestions after the editor is gone (KRI-1849) (#2857) <!-- release-pr: 2857 -->
+
+## [0.92.59.0] - 2026-12-21
+
+### Changed
+- test(kria): a story part with only a blocked window is not searched, a free one still is (KRI-1893) (#2864) <!-- release-pr: 2864 -->
+
+## [0.92.58.0] - 2026-12-21
+
+### Changed
+- fix(kria): read "last week" on the day its message was sent (KRI-1860) (#2868) <!-- release-pr: 2868 -->
+
+## [0.92.57.0] - 2026-12-21
+
+### Fixed
+- fix(kria): Turkish chat says its steps, colours, sizes and names in Turkish (KRI-1845) (#2856) <!-- release-pr: 2856 -->
+
+## [0.92.56.0] - 2026-12-21
+
+### Changed
+- fix(kria): the review tells a dropped change from a missing text; a place label stays on its clips (KRI-1847) (#2850) <!-- release-pr: 2850 -->
+
+## [0.92.55.0] - 2026-12-21
+
+### Changed
+- fix(ios): keep the chat at its end after scrolling to the newest message (KRI-1886) (#2844) <!-- release-pr: 2844 -->
+
+## [0.92.54.0] - 2026-12-21
+
+### Changed
+- test(locks): guards that keep the creator locked first, plus creator craft's lock (KRI-1865 T5) (#2855) <!-- release-pr: 2855 -->
+
+## [0.92.53.0] - 2026-12-21
+
+### Changed
+- fix(locks): store a generated picture with no lock held (KRI-1865 PR C) (#2854) <!-- release-pr: 2854 -->
+
+## [0.92.52.0] - 2026-12-21
+
+### Changed
+- fix(kria): research refusals in the chat's language, with the real reason (KRI-1847) (#2836) <!-- release-pr: 2836 -->
+
 ## [0.92.51.0] - 2026-12-21
 
 ### Changed

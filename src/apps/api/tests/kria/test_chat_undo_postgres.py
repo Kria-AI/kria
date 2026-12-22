@@ -209,7 +209,9 @@ async def test_undo_puts_back_the_chat_turn_and_says_what_it_undid(copilot) -> N
         receipt = _reply(thread_id)
         assert receipt.event_type == "draft_applied"
         assert receipt.content.startswith("I undid my last change"), receipt.content
-        assert "white (#FFFFFF) on the title" in receipt.content, "F14: names what it put back"
+        # KRI-1845 PR A: a colour is said as a word, never its code.
+        assert "white on the title" in receipt.content, "F14: names what it put back"
+        assert "#FFFFFF" not in receipt.content
         assert _record(undone["id"]) is None, "F4: an undo turn stores no record"
 
         drafts = len(_drafts(thread_id))

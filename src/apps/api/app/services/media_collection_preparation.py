@@ -110,6 +110,48 @@ class PreparedCollectionStory(BaseModel):
     source_contexts: list[PreparedSourceContext] = Field(
         default_factory=list, max_length=MAX_STORY_MOMENTS, exclude_if=lambda value: not value
     )
+    creative_contract_deviations: list[dict] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+
+
+def note_unpreserved_wording(
+    actual: list,
+    expected: list,
+    *,
+    mode: str,
+    receipts: list[dict],
+) -> None:
+    """Refuse a reviewed wording the compiler dropped, or note it in log_only.
+
+    The 422 detail stays the same sentence in enforce. A matching list does nothing.
+    """
+    if actual == expected:
+        return
+    from app.services.contract_check_rollout import LOG_ONLY
+    from app.services.creator_render_contract import (
+        CreatorRenderContractError,
+        _creative_declined,
+        _creative_mode,
+    )
+
+    if _creative_mode(mode) != LOG_ONLY:
+        raise HTTPException(422, "This project cannot preserve the reviewed on-screen wording")
+
+    def _wording() -> None:
+        raise CreatorRenderContractError(
+            "This project cannot preserve the reviewed on-screen wording",
+            decline_reason="capability_unavailable",
+            field_path="exact_texts",
+        )
+
+    _creative_declined(
+        receipts,
+        name="exact_texts_missing",
+        mode=LOG_ONLY,
+        generation_id="camera-roll-preflight",
+        verifier=_wording,
+    )
 
 
 def _without_open_questions(plan):
@@ -167,7 +209,7 @@ def prepared_story_readiness(raw, *, strategy, media):
     return selected_story_requirement(prepared), execution_digest(prepared.model_dump(mode="json"))
 
 
-async def prepare_story_snapshot(db, owner, story, item):
+async def prepare_story_snapshot(db, owner, story, item, *, creative_check_mode: str = "enforce"):
     from app.pipeline.guided_story import compile_proposal_execution_plan
     from app.pipeline.phone_recipe_shared import EXPORT_SAFETY_MARGIN_S
     from app.services.phone_sources import bind_phone_sources
@@ -335,8 +377,13 @@ async def prepare_story_snapshot(db, owner, story, item):
         if content_plan
         else []
     )
-    if [value["text"] for value in compiled.get("text_elements", [])] != expected_copy:
-        raise HTTPException(422, "This project cannot preserve the reviewed on-screen wording")
+    wording_receipts: list[dict] = []
+    note_unpreserved_wording(
+        [value["text"] for value in compiled.get("text_elements", [])],
+        expected_copy,
+        mode=creative_check_mode,
+        receipts=wording_receipts,
+    )
     strategy = {
         "direction": "fast_montage",
         "edit_format": "montage",
@@ -363,10 +410,11 @@ async def prepare_story_snapshot(db, owner, story, item):
         )
         validate_phone_pilot_recipe(recipe)
         contract = build_render_contract(strategy, generation_id="camera-roll-preflight")
-        verify_phone_recipe(
+        recipe_receipts = verify_phone_recipe(
             contract,
             recipe,
             source_audio={key: value.original.has_audio for key, value in phone_bindings.items()},
+            creative_check_mode=creative_check_mode,
         )
     except (UnsupportedPhonePlan, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -382,6 +430,7 @@ async def prepare_story_snapshot(db, owner, story, item):
         research=story_out(story).research,
         source_contexts=contexts,
         source_window_adjustments=source_window_adjustments,
+        creative_contract_deviations=[*wording_receipts, *recipe_receipts],
     )
 
 
@@ -411,7 +460,15 @@ async def plan_selected_story(db, *, reference, thread_id, item_id, creator_id):
     plan = await db.get(ContentPlan, item.content_plan_id) if item else None
     if plan is None or plan.user_id != creator_id or item.current_job_id is not None:
         raise HTTPException(409, "Choose a new chat for this story")
-    prepared = await prepare_story_snapshot(db, creator_id, story, item)
+    from app.services.creative_contract_check import read_creative_check_mode  # noqa: PLC0415
+
+    prepared = await prepare_story_snapshot(
+        db,
+        creator_id,
+        story,
+        item,
+        creative_check_mode=read_creative_check_mode(None),
+    )
     persona = await db.get(Persona, plan.persona_id)
     manifest, _ = await resolve_item_creator_context(
         db, item, persona=persona, runs_guided_voiceover=False
@@ -450,6 +507,14 @@ async def plan_selected_story(db, *, reference, thread_id, item_id, creator_id):
             + " / ".join(json.dumps(value, ensure_ascii=False) for value in wording)
             + ". No added music or narration."
         )
+    if prepared.creative_contract_deviations:
+        from app.services.creator_render_contract import (  # noqa: PLC0415
+            creator_contract_deviation_notes,
+        )
+
+        notes = creator_contract_deviation_notes(prepared.creative_contract_deviations)
+        if notes:
+            summary += " " + " ".join(notes)
     if prepared.source_window_adjustments:
         summary += " Clip ends are shortened slightly to fit your iPhone originals."
     if prepared.source_contexts:
@@ -632,7 +697,11 @@ async def validate_prepared_story_for_approval(db, *, owner, item, raw):
         for value in story.events_json
     ):
         raise HTTPException(409, "This story was rejected")
-    current = await prepare_story_snapshot(db, owner, story, item)
+    from app.services.creative_contract_check import read_creative_check_mode  # noqa: PLC0415
+
+    current = await prepare_story_snapshot(
+        db, owner, story, item, creative_check_mode=read_creative_check_mode(None)
+    )
     if (
         current.compiled_digest != prepared.compiled_digest
         or current.research != prepared.research

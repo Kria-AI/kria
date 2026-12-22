@@ -1644,3 +1644,349 @@ async def test_fm_r9_switch_off_writes_todays_events_and_never_runs_the_reissue(
     assert [row[1] for row in off_events] == ["user_message", "clip_order_card"]
     pending_events, _pending_statuses, _ = await _confirm_shape(deny=False)
     assert off_events == pending_events
+
+
+# ═══ KRI-1873: a turn the choice gate turns into a question writes no clip-order row ═══════════
+#
+# Prod thread b165db1a, turn 82b2dbd8: the model drafted "first: Salzburg pictures", the choice
+# gate then asked which photos go where, and the question still stored the draft's seated order
+# row (actor creator_text) and its card. Every later turn replayed that row as the creator's
+# order, though no draft was ever made. Only the Main Creator call is replaced below
+# (`planner._plan_live_turn`, the `test_choice_conflict_journey` pattern): the ledger, the real
+# choice gate, the worker's completion and the stored events are real. Ways this can fail,
+# written before the fix:
+#
+#  Q1  a draft that seats an order row becomes a clip question at the gate: the row is stored.
+#  Q2  the same through a choice question the gate asks (duration vs count).
+#  Q3  the creator reordered by hand and the turn ends in a question: the hand edit is lost.
+#  Q4  a restart before a render plus a question with brief updates: the reset row is lost.
+#  Q5  the creator answers the question next turn: the order they stated is not honoured.
+#  Q6  a draft that stands: its entries change (also the positive control: the harness seats).
+#  Q7  the next turn's card starts from the question turn's order, not the order before it.
+#  Q8  the clips change while the turn plans (the "your draft hasn't changed" recovery): the
+#      draft's row is stored all the same.
+#
+# Recorded vs reconstructed: the event shape (a clip question carrying a creator_text row) is
+# the prod turn's; the clips, the words and the model's answers are reconstructed.
+
+WHISK_FIRST = ["m3", "m1", "m2", "m4", "m5"]
+
+
+def _whisk_first_row() -> dict[str, Any]:
+    return {
+        "op": "order",
+        "status": "resolved",
+        "attribute": "the whisk",
+        "intent_id": "first-whisk",
+        "position": "first",
+        "assignments": [{"media_id": "m3", "confidence": 0.9, "evidence": "described"}],
+    }
+
+
+def _seed_footage(count: int = 5) -> tuple[uuid.UUID, uuid.UUID]:
+    """4-second clips the brief's length checks can read (`_seed` has no footage rows)."""
+    user_id, thread_id = _seed(count)
+    with sync_session() as db:
+        item = db.get(PlanItem, db.get(CreationThread, thread_id).active_plan_item_id)
+        item.clip_gcs_paths = [f"clips/{row['media_id']}.mp4" for row in item.clip_assignments]
+        item.clip_assignments = [
+            {
+                **row,
+                "gcs_path": f"clips/{row['media_id']}.mp4",
+                "storage_generation": "g1",
+                "duration_s": 4.0,
+            }
+            for row in item.clip_assignments
+        ]
+        db.commit()
+    return user_id, thread_id
+
+
+@pytest.fixture
+def briefed(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in (
+        ("kria_creative_brief_enabled", True),
+        ("kria_creative_brief_user_ids", []),
+        ("kria_brief_binding_enabled", True),
+        ("kria_brief_binding_user_ids", []),
+        ("kria_choice_questions_enabled", True),
+    ):
+        monkeypatch.setattr(settings, name, value)
+
+
+def _model_drafts(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    rows: tuple[dict[str, Any], ...] = (),
+    updates: tuple[Any, ...] = (),
+    restart: bool = False,
+    meanwhile: Any = None,
+    **strategy: Any,
+) -> None:
+    """The Main Creator's answer on every turn: a draft whose server-resolved order rows are
+    ``rows``; ``restart`` is the planner noting that this message restarts the request, and
+    ``meanwhile`` runs while the model "thinks"."""
+    from app.kria import planner  # noqa: PLC0415
+
+    async def _model(*_args, **_kwargs) -> PlannedKriaTurn:  # noqa: ANN002, ANN003
+        if restart:
+            ledger.note_restarted(ledger.RESTART_STARTS_FRESH)
+        if meanwhile is not None:
+            meanwhile()
+        plan = _strategy_plan(**strategy)
+        if rows:
+            plan.intents[0].arguments["strategy"]["resolved_clip_intents"] = [
+                dict(row) for row in rows
+            ]
+        return PlannedKriaTurn(
+            plan=plan,
+            manifest_hash="a" * 64,
+            context_hash="b" * 64,
+            brief_updates=tuple(updates),
+            brief_route="replan" if updates else None,
+        )
+
+    monkeypatch.setattr(planner, "_plan_live_turn", _model)
+
+
+def _gate_asks_where_photos_go(monkeypatch: pytest.MonkeyPatch, *, asks: bool = True) -> None:
+    """The gate's photo-placement card (prod's question). Its own decision needs a phone build
+    with timed cards; it is the one part of the gate replaced, and only to say "ask"."""
+    from app.kria import photo_placement_ask, planner  # noqa: PLC0415
+    from app.services.clip_selection import build_clip_question  # noqa: PLC0415
+
+    def _card(**_kwargs: Any) -> tuple[str, dict[str, Any]] | None:
+        if not asks:
+            return None
+        question = build_clip_question(
+            [
+                {
+                    "key": photo_placement_ask.PHOTO_OVERLAY_KEY,
+                    "label": "On top of a video",
+                    "op": photo_placement_ask.PHOTO_OVERLAY_OP,
+                    "candidate_media_ids": ["m4", "m5"],
+                    "suggested_media_ids": [],
+                }
+            ],
+            media_kinds={"m4": "image", "m5": "image"},
+        )
+        return "Which photos go on top of a video?", question
+
+    monkeypatch.setattr(planner, "photo_overlay_question", _card)
+
+
+async def _say(user_id: uuid.UUID, thread_id: uuid.UUID, message: str) -> dict[str, Any]:
+    set_client_protocol(CLIP_ORDER_CARD_PROTOCOL)
+    async with AsyncSessionLocal() as db:
+        accepted, _ = await _submit(
+            db,
+            user_id,
+            thread_id,
+            SubmitTurnBody(
+                message=message,
+                client_event_id=f"say-{uuid.uuid4().hex}",
+                expected_thread_revision=_revision(thread_id),
+            ),
+        )
+    return await asyncio.to_thread(run_kria_turn.run, accepted.turn_id)
+
+
+def _last_reply(thread_id: uuid.UUID) -> CreationThreadEvent:
+    return [e for e in _events(thread_id) if e.role == "assistant"][-1]
+
+
+@pytest.mark.asyncio
+async def test_kri1873_q1_a_draft_the_gate_turns_into_a_clip_question_stores_no_order_row(
+    monkeypatch: pytest.MonkeyPatch, briefed: None
+) -> None:
+    user_id, thread_id = _seed_footage()
+    _model_drafts(monkeypatch, rows=(_whisk_first_row(),))
+    _gate_asks_where_photos_go(monkeypatch)
+    try:
+        await _say(user_id, thread_id, "Open on the whisk")
+        reply = _last_reply(thread_id)
+        assert reply.event_type == "assistant_response" and reply.payload.get("clip_question")
+        assert ledger.LEDGER_KEY not in reply.payload, reply.payload[ledger.LEDGER_KEY]
+        assert card_mod.CARD_KEY not in reply.payload
+        assert _entries(thread_id) == ()
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_kri1873_q6_a_draft_that_stands_stores_its_seated_row_unchanged(
+    monkeypatch: pytest.MonkeyPatch, briefed: None
+) -> None:
+    user_id, thread_id = _seed_footage()
+    _model_drafts(monkeypatch, rows=(_whisk_first_row(),))
+    _gate_asks_where_photos_go(monkeypatch, asks=False)
+    try:
+        result = await _say(user_id, thread_id, "Open on the whisk")
+        assert result["status"] == "awaiting_approval", _last_reply(thread_id).content
+        (entry,) = _entries(thread_id)
+        assert entry.actor == ledger.CREATOR_TEXT
+        assert list(entry.before_ids) == IDS and list(entry.after_ids) == WHISK_FIRST
+        assert card_mod.card_order(_draft_event(thread_id).payload[card_mod.CARD_KEY]) == (
+            WHISK_FIRST
+        )
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_kri1873_q2_a_draft_the_gate_turns_into_a_choice_question_stores_no_order_row(
+    monkeypatch: pytest.MonkeyPatch, briefed: None
+) -> None:
+    """The gate's own choice (41 clips cannot all fit 3 seconds), nothing of it replaced."""
+    from app.kria.brief import BriefUpdate  # noqa: PLC0415
+
+    user_id, thread_id = _seed_footage(41)
+    _model_drafts(
+        monkeypatch,
+        rows=(_whisk_first_row(),),
+        updates=(
+            BriefUpdate(
+                kind="timing", scope="global", description="3 seconds", facts={"duration_s": 3}
+            ),
+        ),
+        target_duration_s=3,
+        target_duration_requested=True,
+    )
+    try:
+        await _say(user_id, thread_id, "Keep 3 seconds and use all of my clips, whisk first")
+        reply = _last_reply(thread_id)
+        assert reply.payload["choice_question"]["kind"] == "duration_vs_count"
+        assert ledger.LEDGER_KEY not in reply.payload, reply.payload[ledger.LEDGER_KEY]
+        assert _entries(thread_id) == ()
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_kri1873_q3_a_hand_reorder_found_on_a_question_turn_is_still_recorded(
+    monkeypatch: pytest.MonkeyPatch, briefed: None
+) -> None:
+    """Only the draft's row goes with the draft: the creator's own edit is theirs either way."""
+    user_id, thread_id = _seed_footage()
+    edited = ["m2", "m1", "m3", "m4", "m5"]
+    target = SimpleNamespace(
+        snapshot={"slots": [{"media_id": m} for m in edited]}, variant={"user_timeline": True}
+    )
+
+    async def _loaded(*_a, **_k):  # noqa: ANN002, ANN003, ANN202
+        return target
+
+    monkeypatch.setattr("app.kria.planner._load_editor_target", _loaded)
+    _model_drafts(monkeypatch, rows=(_whisk_first_row(),))
+    _gate_asks_where_photos_go(monkeypatch)
+    try:
+        await _say(user_id, thread_id, "Open on the whisk")
+        reply = _last_reply(thread_id)
+        assert reply.payload.get("clip_question")
+        assert [
+            (row["actor"], row["before_ids"], row["after_ids"])
+            for row in reply.payload[ledger.LEDGER_KEY]
+        ] == [(ledger.CREATOR_EDITOR, IDS, edited)]
+        assert [entry.actor for entry in _entries(thread_id)] == [ledger.CREATOR_EDITOR]
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_kri1873_q4_a_restart_with_brief_changes_still_takes_the_old_order_back(
+    monkeypatch: pytest.MonkeyPatch, briefed: None
+) -> None:
+    """KRI-1594: a restart that changes the brief stands even when the turn ends in a question;
+    the order rows its draft would have seated do not."""
+    from app.kria.brief import BriefUpdate  # noqa: PLC0415
+
+    user_id, thread_id = _seed_footage()
+    _append_entry(thread_id, ledger.CREATOR_DRAG, IDS, ["m5", "m1", "m2", "m3", "m4"])
+    _model_drafts(
+        monkeypatch,
+        rows=(_whisk_first_row(),),
+        updates=(BriefUpdate(kind="style", scope="global", description="calm and warm"),),
+        restart=True,
+    )
+    _gate_asks_where_photos_go(monkeypatch)
+    try:
+        await _say(user_id, thread_id, "Start over: calm and warm, whisk first")
+        reply = _last_reply(thread_id)
+        assert reply.payload.get("clip_question")
+        assert [
+            {key: value for key, value in row.items() if key != "turn_id"}
+            for row in reply.payload[ledger.LEDGER_KEY]
+        ] == [ledger.reset_row()]
+        assert _entries(thread_id) == ()
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_kri1873_q5_the_answer_turn_seats_the_order_the_creator_stated(
+    monkeypatch: pytest.MonkeyPatch, briefed: None
+) -> None:
+    """The stated order is re-derived on the turn that makes the draft, and is that turn's."""
+    user_id, thread_id = _seed_footage()
+    _model_drafts(monkeypatch, rows=(_whisk_first_row(),))
+    _gate_asks_where_photos_go(monkeypatch)
+    try:
+        await _say(user_id, thread_id, "Open on the whisk")
+        assert _last_reply(thread_id).payload.get("clip_question")
+        _gate_asks_where_photos_go(monkeypatch, asks=False)
+        answered = await _say(user_id, thread_id, "Both photos full screen")
+        assert answered["status"] == "awaiting_approval", _last_reply(thread_id).content
+        (entry,) = _entries(thread_id)
+        assert entry.actor == ledger.CREATOR_TEXT and entry.turn_id == answered["turn_id"]
+        assert list(entry.before_ids) == IDS and list(entry.after_ids) == WHISK_FIRST
+        assert card_mod.card_order(_draft_event(thread_id).payload[card_mod.CARD_KEY]) == (
+            WHISK_FIRST
+        )
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_kri1873_q7_the_next_card_starts_from_the_order_before_the_question_turn(
+    monkeypatch: pytest.MonkeyPatch, briefed: None
+) -> None:
+    """The prod harm: a later draft that seats nothing still played the question turn's order."""
+    user_id, thread_id = _seed_footage()
+    _model_drafts(monkeypatch, rows=(_whisk_first_row(),))
+    _gate_asks_where_photos_go(monkeypatch)
+    try:
+        await _say(user_id, thread_id, "Open on the whisk")
+        assert _last_reply(thread_id).payload.get("clip_question")
+        _model_drafts(monkeypatch)
+        _gate_asks_where_photos_go(monkeypatch, asks=False)
+        later = await _say(user_id, thread_id, "Actually just keep my clips as they are")
+        assert later["status"] == "awaiting_approval", _last_reply(thread_id).content
+        card = _draft_event(thread_id).payload[card_mod.CARD_KEY]
+        assert card_mod.card_order(card) == IDS
+        assert {c["source"] for c in card["cards"]} == {ledger.SERVER_DEFAULT}
+        assert _entries(thread_id) == ()
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_kri1873_q8_clips_changed_while_planning_store_no_order_row(
+    monkeypatch: pytest.MonkeyPatch, briefed: None
+) -> None:
+    user_id, thread_id = _seed_footage()
+
+    def _creator_adds_a_clip() -> None:
+        with sync_session() as db:
+            item = db.get(PlanItem, db.get(CreationThread, thread_id).active_plan_item_id)
+            item.clip_assignments = [*item.clip_assignments, {"media_id": "m6", "kind": "video"}]
+            db.commit()
+
+    _model_drafts(monkeypatch, rows=(_whisk_first_row(),), meanwhile=_creator_adds_a_clip)
+    try:
+        await _say(user_id, thread_id, "Open on the whisk")
+        reply = _last_reply(thread_id)
+        assert reply.payload["turn_value"] == "recovery", reply.content
+        assert ledger.LEDGER_KEY not in reply.payload, reply.payload[ledger.LEDGER_KEY]
+        assert _entries(thread_id) == ()
+    finally:
+        await async_engine.dispose()

@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     cloud_render_execution_enabled: bool = True
     # Frozen into each newly approved generation; workers do not read this flag.
     creator_duration_check_mode: Literal["log_only", "enforce"] = "log_only"
+    # Frozen the same way (`creative_contract_check_mode` on the job). Creative
+    # phone-contract misses (order, text, audio choice, composition, legacy
+    # length drift) record a note instead of blocking when this is log_only.
+    # Integrity and privacy checks stay blocking either way. Workers read the
+    # stamp; this flag is only the fallback for a job approved before the stamp.
+    creator_creative_contract_check_mode: Literal["log_only", "enforce"] = "log_only"
 
     # Phone rendering remains off until a capability group has device evidence.
     phone_rendering_enabled: bool = False
