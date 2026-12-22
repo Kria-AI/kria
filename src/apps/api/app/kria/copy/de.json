@@ -519,7 +519,6 @@
     "I couldn't check which language the captions are in.": "Ich konnte nicht prüfen, in welcher Sprache die Untertitel sind.",
     "I couldn't confidently place that phrase in the original speech": "Ich konnte diese Stelle nicht sicher in der Originalsprache zuordnen",
     "I couldn't confirm all the on-screen text in the finished video was readable (around {at:.0f}s). If a line looks off, tell me and I'll fix it.": "Ich konnte nicht bestätigen, dass der ganze Text im fertigen Video lesbar war (etwa bei {at:.0f} s). Wenn eine Zeile komisch aussieht, sag mir Bescheid, dann korrigiere ich sie.",
-    "I couldn't confirm that a hidden end of a clip stayed out": "Ich konnte nicht bestätigen, dass ein ausgeblendetes Clip-Ende nicht im Video ist",
     "I couldn't confirm the clips are in a random order.": "Ich konnte nicht bestätigen, dass die Clips in zufälliger Reihenfolge liegen.",
     "I couldn't confirm the order your edit used.": "Ich konnte die Reihenfolge, die dein Edit nutzt, nicht bestätigen.",
     "I couldn't confirm the part of the clip that plays shows the moment you named": "Ich konnte nicht bestätigen, dass der abgespielte Teil des Clips den Moment zeigt, den du genannt hast",

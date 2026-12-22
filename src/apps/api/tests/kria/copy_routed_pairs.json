@@ -4958,11 +4958,6 @@
   ],
   [
    "app/services/creator_render_contract.py",
-   "I couldn't confirm that a hidden end of a clip stayed out",
-   "Bir klibin gizlenen sonunun videoda olmadığını doğrulayamadım"
-  ],
-  [
-   "app/services/creator_render_contract.py",
    "This video leaves out one detail I couldn't match exactly",
    "Bu videoda tam tutturamadığım bir ayrıntı eksik"
   ]

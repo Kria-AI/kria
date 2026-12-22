@@ -3312,10 +3312,6 @@ _DEVIATION_NOTES: dict[str, tuple[str, str]] = {
         "This video isn't the length you confirmed",
         "Bu video, onayladığın uzunlukta değil",
     ),
-    "hidden_part_length": (
-        "I couldn't confirm that a hidden end of a clip stayed out",
-        "Bir klibin gizlenen sonunun videoda olmadığını doğrulayamadım",
-    ),
 }
 _GENERIC_DEVIATION_NOTE = (
     "This video leaves out one detail I couldn't match exactly",
@@ -3360,16 +3356,15 @@ def _verify_hidden_parts(
     contract: CreatorRenderContract,
     recipe: EditRecipeV2,
     manifest: Mapping[str, Any],
-    *,
-    creative_check_mode: str = ENFORCE,
-    receipts: list[dict[str, Any]] | None = None,
 ) -> None:
     """Leverkusen M2: no clip of the recipe reads a second of a part the creator hid.
 
     Every track (picture, sound, overlay) of every original or Visuals video is checked by
     its own source window: a crossfade overlaps two clips on the timeline, never reads
     outside either window (`KriaMediaEngine` ClipTransitionTiming), and a held frame is the
-    window's last one. An end part needs the file's length; a clip without one is refused.
+    window's last one. An end part needs the file's length. A clip without one is refused
+    in both check modes: passing an unknown length as infinite would place the hidden end
+    at infinity, and the overlap check would never see it.
     """
     by_media: dict[str, list[HiddenPart]] = {}
     for row in contract.hidden_parts:
@@ -3386,21 +3381,9 @@ def _verify_hidden_parts(
                 continue
             length = lengths.get(clip.source_asset_id)
             if length is None and any(part.edge == "end" for part in parts):
-
-                def _missing_length(media_id: str = media_id) -> None:
-                    raise _phone_decline(
-                        "hidden_parts",
-                        "I couldn't check that this edit leaves out the part you hid.",
-                    )
-
-                _creative_declined(
-                    receipts if receipts is not None else [],
-                    name="hidden_part_length",
-                    mode=creative_check_mode,
-                    generation_id=contract.generation_id,
-                    verifier=_missing_length,
-                    expected={"media_id": media_id, "edge": "end"},
-                    actual={"file_length": None},
+                raise _phone_decline(
+                    "hidden_parts",
+                    "I couldn't check that this edit leaves out the part you hid.",
                 )
             if shows_hidden(
                 clip.source_start,
@@ -3440,8 +3423,9 @@ def verify_phone_recipe(
     ``creative_check_mode`` defaults to ``enforce`` so tests and internal probes stay
     strict. Production passes the job's stamped mode. ``log_only`` records a creative
     miss (order, text, audio choice, composition, legacy length drift) and still
-    returns receipts. Schema, hidden-part, export-cap, doubled-soundtrack, missing
-    probe and unverified-source checks always raise.
+    returns receipts. Schema, hidden-part (a shown span, and an end whose file length
+    is unknown), export-cap, doubled-soundtrack, missing probe and unverified-source
+    checks always raise.
     """
     mode = _creative_mode(creative_check_mode)
     receipts: list[dict[str, Any]] = []
@@ -3462,9 +3446,7 @@ def verify_phone_recipe(
         )
     manifest = {asset.id: asset for asset in recipe.asset_manifest.assets}
     if contract.hidden_parts:
-        _verify_hidden_parts(
-            contract, recipe, manifest, creative_check_mode=mode, receipts=receipts
-        )
+        _verify_hidden_parts(contract, recipe, manifest)
     observation = check_recipe_duration(
         contract,
         recipe.duration,

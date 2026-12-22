@@ -561,7 +561,6 @@
     "I couldn't check which language the captions are in.": "Altyazıların dilini kontrol edemedim.",
     "I couldn't confidently place that phrase in the original speech": "O ifadeyi orijinal konuşmada güvenle yerleştiremedim",
     "I couldn't confirm all the on-screen text in the finished video was readable (around {at:.0f}s). If a line looks off, tell me and I'll fix it.": "Bitmiş videodaki ekran yazılarının hepsinin okunaklı olduğunu doğrulayamadım (yaklaşık {at:.0f}. saniye). Bir satır yanlış görünüyorsa söyle, düzelteyim.",
-    "I couldn't confirm that a hidden end of a clip stayed out": "Bir klibin gizlenen sonunun videoda olmadığını doğrulayamadım",
     "I couldn't confirm that your video started. Your approved draft is saved, and I won't start it a second time until I know.": "Videonun başlayıp başlamadığını doğrulayamadım. Onayladığın taslak kayıtlı; durum netleşene kadar ikinci kez başlatmayacağım.",
     "I couldn't confirm the clips are in a random order.": "Kliplerin rastgele sırada olduğunu doğrulayamadım.",
     "I couldn't confirm the order your edit used.": "Düzenlemenin kullandığı sırayı doğrulayamadım.",

@@ -4976,6 +4976,54 @@ def _phone_repair_notes(
     return merged
 
 
+def _attach_pinned_deviation_notes(job: Any, variant_id: str) -> None:
+    """Put a log_only creative miss on the variant the pin just wrote.
+
+    The pin stores the receipts on the device record. Chat reads
+    ``phone_repair_notes``. Guided story merges them inside ``_phone_repair_notes``;
+    the voiceover, subtitled, and narrated builds call this so a shipped miss is
+    said the same way. A record with no creative deviation is left unchanged.
+    """
+    from app.services.creator_render_contract import (  # noqa: PLC0415
+        creator_contract_deviation_notes,
+    )
+    from app.services.device_render import device_record  # noqa: PLC0415
+
+    try:
+        record = device_record(job, variant_id)
+    except KeyError:
+        return
+    receipts = record.get("creative_contract_deviations")
+    if not isinstance(receipts, list) or not receipts:
+        return
+    assembly = job.assembly_plan or {}
+    variants = assembly.get("variants") or []
+    index = next(
+        (
+            i
+            for i, variant in enumerate(variants)
+            if isinstance(variant, dict) and variant.get("variant_id") == variant_id
+        ),
+        None,
+    )
+    if index is None:
+        return
+    existing = [
+        note
+        for note in (variants[index].get("phone_repair_notes") or [])
+        if isinstance(note, str) and note
+    ]
+    with _worker_reply_language(assembly):
+        additions = [
+            note for note in creator_contract_deviation_notes(receipts) if note not in existing
+        ]
+    if not additions:
+        return
+    updated = copy.deepcopy(assembly)
+    updated["variants"][index]["phone_repair_notes"] = [*existing, *additions]
+    job.assembly_plan = updated
+
+
 def _phone_timed_card_lane(
     job_id: str,
     *,
@@ -7372,6 +7420,7 @@ def _run_phone_voiceover_montage_job(
 
         request = compile_initial_split_screen(job, request)
         pin_device_request(job, request, base_generation=generation)
+        _attach_pinned_deviation_notes(job, variant_id)
         job.status = "awaiting_device"
         job.error_detail = None
         job.failure_reason = None
@@ -15291,6 +15340,7 @@ def _run_phone_subtitled_job(
 
         request = compile_initial_split_screen(job, request)
         pin_device_request(job, request, base_generation=generation)
+        _attach_pinned_deviation_notes(job, variant_id)
         job.status = "awaiting_device"
         job.error_detail = None
         job.failure_reason = None
@@ -21275,6 +21325,7 @@ def _run_phone_narrated_job(
             base_generation=generation,
             narration_binding=narration_binding,
         )
+        _attach_pinned_deviation_notes(job, variant_id)
         job.status = "awaiting_device"
         job.error_detail = None
         job.failure_reason = None

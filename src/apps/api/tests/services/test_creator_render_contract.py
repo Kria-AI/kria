@@ -1498,7 +1498,7 @@ def test_default_creative_check_still_refuses():
         verify_phone_recipe(contract, recipe, source_audio={"talk": True})
 
 
-def test_missing_hidden_end_length_is_a_note_but_a_shown_part_still_refuses():
+def test_missing_hidden_end_length_refuses_even_in_log_only():
     recipe = _speech_recipe()
     picture = next(item for track in recipe.tracks if track.kind == "video" for item in track.clips)
     media = next(
@@ -1519,10 +1519,11 @@ def test_missing_hidden_end_length_is_a_note_but_a_shown_part_still_refuses():
     contract = CreatorRenderContract(generation_id="g").rebind(
         hidden_parts=(HiddenPartRequirement(media_id=media, edge="end", seconds=1),)
     )
-    receipts = verify_phone_recipe(contract, unknown, creative_check_mode="log_only")
-    _deviation(receipts, "hidden_part_length")
-    with pytest.raises(CreatorRenderContractError, match="couldn't check"):
-        verify_phone_recipe(contract, unknown)
+    # An unknown file length cannot prove the hidden end stayed out. Logging it
+    # and treating the length as infinite would hide that span from the overlap check.
+    for mode in ("log_only", "enforce"):
+        with pytest.raises(CreatorRenderContractError, match="couldn't check"):
+            verify_phone_recipe(contract, unknown, creative_check_mode=mode)
 
 
 def test_creative_check_stamp_beats_a_later_flag_change(monkeypatch):
@@ -1537,3 +1538,40 @@ def test_creative_check_stamp_beats_a_later_flag_change(monkeypatch):
     assert read_creative_check_mode(stamped) == "enforce"
     assert read_creative_check_mode({}) == "log_only"
     assert read_creative_check_mode({"creative_contract_check_mode": "nope"}) == "enforce"
+
+
+def test_pinned_deviation_notes_join_that_variants_repair_notes():
+    from types import SimpleNamespace
+
+    from app.tasks.generative_build import _attach_pinned_deviation_notes
+
+    told = "Klipler, onayladığın sırada değil"
+    plan = {
+        "creator_reply_language": "tr",
+        "_device_render_v1": {
+            "subtitled": {
+                "creative_contract_deviations": [
+                    {
+                        "check": "order_required",
+                        "mode": "log_only",
+                        "outcome": "declined",
+                        "blocking": False,
+                        "message": "The clips aren't in the order you confirmed",
+                    }
+                ]
+            },
+            "narrated": {"status": "awaiting_device"},
+        },
+        "variants": [
+            {"variant_id": "subtitled", "phone_repair_notes": ["already said"]},
+            {"variant_id": "narrated"},
+        ],
+    }
+    job = SimpleNamespace(assembly_plan=plan)
+    _attach_pinned_deviation_notes(job, "subtitled")
+    assert job.assembly_plan["variants"][0]["phone_repair_notes"] == ["already said", told]
+    assert job.assembly_plan["_device_render_v1"]["narrated"]["status"] == "awaiting_device"
+    _attach_pinned_deviation_notes(job, "subtitled")
+    assert job.assembly_plan["variants"][0]["phone_repair_notes"].count(told) == 1
+    _attach_pinned_deviation_notes(job, "narrated")
+    assert "phone_repair_notes" not in job.assembly_plan["variants"][1]
