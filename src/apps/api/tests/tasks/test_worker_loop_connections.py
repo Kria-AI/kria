@@ -25,9 +25,10 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.pool import NullPool
 
 from app.config import settings
 from app.database import engine as async_engine
@@ -64,7 +65,10 @@ def _worker_loop_connections() -> int:
     with sync_session() as db:
         return int(
             db.execute(
-                text("select count(*) from pg_stat_activity where application_name = :name"),
+                text(
+                    "select count(*) from pg_stat_activity"
+                    " where application_name = :name and datname = current_database()"
+                ),
                 {"name": worker_loop.APPLICATION_NAME},
             ).scalar_one()
         )
@@ -101,6 +105,38 @@ async def _burst() -> None:
         await asyncio.gather(*(_one() for _ in range(_CALLERS)))
     finally:
         release_reply_language(token)
+
+
+def test_a_worker_loop_connection_in_another_database_is_not_counted():
+    """Another xdist worker's database on the same server is not this process's pool.
+
+    CI gives every xdist worker its own copy of the database on one Postgres
+    server, and ``pg_stat_activity`` lists the sessions of every database. The
+    autouse ``_fresh_async_engine_pool`` closes the worker-loop pool only when a
+    worker's next test starts, so a worker that has just run a ``kria_runtime``
+    test still holds one idle ``kria-worker-loop`` connection. Counted without a
+    database filter, it read 1 where the cap check below expects 0.
+    """
+    try:
+        with sync_session() as db:
+            db.execute(text("select 1"))
+    except OperationalError:
+        if postgres_required():
+            pytest.fail("NOVA_REQUIRE_POSTGRES_TESTS=1 but the *_test Postgres is not reachable")
+        pytest.skip("nova_test Postgres not reachable")
+
+    neighbour = create_engine(
+        make_url(settings.database_url).set(database="postgres"),
+        connect_args={"application_name": worker_loop.APPLICATION_NAME},
+        poolclass=NullPool,
+    )
+    try:
+        with neighbour.connect() as other_worker:
+            other_worker.execute(text("select 1"))
+            fresh_async_engine_pool()
+            assert _worker_loop_connections() == 0
+    finally:
+        neighbour.dispose()
 
 
 def test_to_thread_callers_and_the_per_test_fixture_stay_within_the_pool_cap():
