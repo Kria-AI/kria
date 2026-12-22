@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import uuid
 from dataclasses import dataclass, replace
 from typing import Any, Literal, NamedTuple
@@ -153,6 +154,28 @@ def _find(
     return place if place and abs(place.said_at_s - near_s) <= within_s else None
 
 
+def align_said_at(take: SceneTake, quote: str, said_at_s: float | None) -> float | None:
+    """``said_at_s`` on the recording. A caption time from the cut video is mapped back."""
+    if said_at_s is None:
+        return None
+    found = _find(take, quote, said_at_s)
+    if found is not None:
+        return found.said_at_s
+    places = [
+        Passage(first["start_s"], last["end_s"], first.get("said_at_s", first["start_s"]))
+        for first, last in (
+            (take.words[a], take.words[b])
+            for a, b in _runs(quote, [word["text"] for word in take.words])
+        )
+    ]
+    if not places:
+        return said_at_s
+    video = min(places, key=lambda place: abs(take.clock.to_video(place.start_s) - said_at_s))
+    if abs(take.clock.to_video(video.start_s) - said_at_s) <= SAME_PLACE_S:
+        return video.said_at_s
+    return said_at_s
+
+
 def _window(take: SceneTake, passage: Passage, longest_s: float = LONGEST_CLIP_S) -> float | None:
     """How long a clip that starts with the passage may run, or None when there is no room."""
     start = passage.start_s
@@ -171,11 +194,73 @@ def _in_the_way(take: SceneTake, passage: Passage) -> str:
     return "video_ends" if ends else "no_room"
 
 
+_QUOTE_WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)?", re.UNICODE)
+_QUOTE_COMMON = frozenset(
+    {
+        "i",
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "but",
+        "when",
+        "then",
+        "this",
+        "that",
+        "with",
+        "from",
+        "in",
+        "on",
+        "at",
+        "to",
+        "of",
+        "for",
+        "my",
+        "me",
+        "we",
+        "our",
+        "you",
+        "your",
+        "was",
+        "were",
+    }
+)
+_KNOWN_PERSON = re.compile(
+    r"\b(messi|ronaldo|mbappe|mbappé|neymar|haaland|salah|kane|benzema|modric|"
+    r"lewandowski|de bruyne|vinicius|bellingham|lebron(?:\s+james)?|"
+    r"arda(?:\s+güler|\s+guler)?|güler|guler)\b",
+    re.I,
+)
+
+
+def _quote_without_person_names(quote: str) -> str:
+    """The spoken words with real-person names replaced, so the backup prompt never carries one."""
+    text = _KNOWN_PERSON.sub("someone", quote)
+    words = _QUOTE_WORD.findall(text)
+    skip: set[str] = set()
+    for first, second in zip(words, words[1:], strict=False):
+        if (
+            first[:1].isupper()
+            and second[:1].isupper()
+            and first.lower() not in _QUOTE_COMMON
+            and second.lower() not in _QUOTE_COMMON
+        ):
+            skip.update({first, second})
+    for index, word in enumerate(words):
+        if index and word[:1].isupper() and word.lower() not in _QUOTE_COMMON and len(word) >= 3:
+            skip.add(word)
+    for name in sorted(skip, key=len, reverse=True):
+        text = re.sub(rf"\b{re.escape(name)}\b", "someone", text)
+    return " ".join(text.split()) or "the spoken passage"
+
+
 def template_prompt(quote: str) -> str:
     """The fixed prompt used when chat has not stored a passage-specific one."""
+    safe = _quote_without_person_names(quote)
     return (
         "Realistic cinematic cutaway for a spoken video. One continuous shot that illustrates "
-        f"these words: “{quote}”. One clear subject, one simple action, one setting. Natural "
+        f"these words: “{safe}”. One clear subject, one simple action, one setting. Natural "
         "light, shallow depth of field, vertical framing. Any person is anonymous, with no face "
         "in view. No text, captions, logos, brand names or watermarks."
     )
@@ -196,9 +281,56 @@ def stored_prompt(
         )
     )
     offers = (thread.state or {}).get("cutaway_offers") if thread is not None else None
-    rec = offers.get(str(cutaway_id)) if isinstance(offers, dict) else None
+    if not isinstance(offers, dict):
+        return None
+    rec = offers.get(str(cutaway_id))
+    if not isinstance(rec, dict) or rec.get("cutaway_id") not in (None, str(cutaway_id)):
+        rec = next(
+            (
+                row
+                for row in reversed(list(offers.values()))
+                if isinstance(row, dict) and row.get("cutaway_id") == str(cutaway_id)
+            ),
+            None,
+        )
     prompt = rec.get("prompt") if isinstance(rec, dict) else None
     return prompt if isinstance(prompt, str) and prompt.strip() else None
+
+
+def _stored_prompt_version(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, cutaway_id: uuid.UUID
+) -> str:
+    """Writer version only when chat stored a passage-specific prompt, not the template."""
+    thread = db.scalar(
+        select(CreationThread).where(
+            CreationThread.active_plan_item_id == item_id,
+            CreationThread.creator_id == owner_id,
+        )
+    )
+    offers = (thread.state or {}).get("cutaway_offers") if thread is not None else None
+    rec = None
+    if isinstance(offers, dict):
+        rec = offers.get(str(cutaway_id))
+        if not isinstance(rec, dict) or rec.get("cutaway_id") not in (None, str(cutaway_id)):
+            rec = next(
+                (
+                    row
+                    for row in reversed(list(offers.values()))
+                    if isinstance(row, dict) and row.get("cutaway_id") == str(cutaway_id)
+                ),
+                None,
+            )
+    stored = rec.get("prompt_version") if isinstance(rec, dict) else None
+    if stored in {"cutaway-writer.v1", PROMPT_VERSION}:
+        return stored
+    prompt = rec.get("prompt") if isinstance(rec, dict) else None
+    if (
+        isinstance(prompt, str)
+        and prompt.strip()
+        and prompt != template_prompt(rec.get("quote") or "")
+    ):
+        return "cutaway-writer.v1"
+    return PROMPT_VERSION
 
 
 def _edit(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:
@@ -433,11 +565,7 @@ def approve_take(
         "quote": offer.quote,
         "said_at_s": offer.said_at_s,
         "replaces_card": offer.replaces_card,
-        "prompt_version": (
-            "cutaway-writer.v1"
-            if stored_prompt(db, owner_id, item_id, offer.cutaway_id)
-            else PROMPT_VERSION
-        ),
+        "prompt_version": _stored_prompt_version(db, owner_id, item_id, offer.cutaway_id),
     }
     try:
         submit_video_job(

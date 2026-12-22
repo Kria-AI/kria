@@ -599,10 +599,13 @@ async def run_copilot_turn(
     # no longer makes the turn a question (KRI-1386), so the surviving ops of an edit
     # apply; only a question the model itself asks (the prompt's contract: a question
     # carries no ops) keeps them back.
-    ops = [] if (output.needs_clarification or output.intent != "edit") else output.ops
+    asked = output.ops
+    ops = [] if (output.needs_clarification or output.intent != "edit") else asked
     # KRI-1730: a scene action is no draft edit; the chat planner starts it on its own.
     scene_actions = [op for op in ops if op.get("op") in SCENE_ACTIONS]
-    cutaway_actions = [op for op in ops if op.get("op") in CUTAWAY_ACTIONS]
+    # KRI-1891: a question back must not drop a clip request the model already named.
+    cutaway_source = asked if output.needs_clarification else ops
+    cutaway_actions = [op for op in cutaway_source if op.get("op") in CUTAWAY_ACTIONS]
     visual_reviews = [
         op
         for op in ops

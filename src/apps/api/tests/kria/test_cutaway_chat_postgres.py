@@ -7,13 +7,23 @@ Failure list:
   H2 TR ask: Turkish reply, same offer.
   H3 after a pause cut, start_s is on the edited-video clock.
   H4 collision (no_room): refuse, no event, no pay.
-  H5 suitable creator footage: name the clip, skip generation.
+  H5 suitable creator footage: name the clip and still offer a new one.
   H5b a generated scene whose words match is not creator footage; the turn still offers.
+  H5c one shared word is not a reason to refuse the clip.
   H6 flag off, or a build without protocol 78 and generatedCutaways: no family, no offer.
   H7 stored prompt is used on the later quote; digest stays stable.
-  H8 a writer prompt with a logo or a named player is sanitized before it is stored.
+  H8 a writer prompt with a logo or a named player is rejected before it is stored.
   H9 Voiceover host can offer; a host that is neither Talking nor Voiceover cannot.
   H10 redelivered task offers once.
+  H11 asking again posts a new offer card.
+  H12 two clip requests, or a clip beside a scene, both start.
+  H13 a lost earlier offer is still redriven after a later ask.
+  H14 a video-clock second after a pause cut maps to the recording.
+  H15 a suggestion dismissed while the writer runs stays dismissed.
+  H16 a quote over 300 characters is explained, not "Try again".
+  H17 a question back still starts the clip request.
+  H18 a refused clip does not claim changes were prepared.
+  H19 an older redelivery after a newer offer does not rewrite the prompt.
 """
 
 from __future__ import annotations
@@ -106,7 +116,7 @@ async def test_h2_a_turkish_ask_replies_in_turkish(world, rig, monkeypatch):
     _ready_voiceover_chat(world)
     turn = await cc.chat(world, rig, TR)
     assert turn["status"] == "completed", turn
-    assert "Klip yap" in (turn["reply"] or "")
+    assert "Klip oluştur" in (turn["reply"] or "")
     assert await cc.run_enqueued(rig) == [["offered"]]
     assert cc.events(world)[0].payload["quote"] == TURKISH_QUOTE
     assert world.fake.submits == []
@@ -129,7 +139,7 @@ async def test_h4_a_collision_is_refused_and_nothing_is_offered(world, rig):
     assert world.fake.submits == []
 
 
-async def test_h5_suitable_footage_skips_generation(world, rig):
+async def test_h5_suitable_footage_still_offers_a_clip(world, rig):
     with sync_session() as db:
         db.add(
             PlanItemAsset(
@@ -147,8 +157,10 @@ async def test_h5_suitable_footage_skips_generation(world, rig):
         db.commit()
     turn = await cc.chat(world, rig, EN)
     assert "I scored 12 goals this season" in (turn["reply"] or "")
-    assert not turn["cutaway_actions"]
-    assert cc.events(world) == []
+    assert "Make clip" in (turn["reply"] or "")
+    assert turn["cutaway_actions"] and turn["enqueued"] == 1
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    assert cc.events(world)
     assert world.fake.submits == []
 
 
@@ -216,9 +228,10 @@ async def test_h8_a_dirty_writer_prompt_is_sanitized(world, rig, monkeypatch):
     await cc.chat(world, rig, EN)
     await cc.run_enqueued(rig)
     prompt = next(iter(cc.offers(world).values()))["prompt"]
+    assert prompt == cutaways.template_prompt(QUOTE)
     assert "nike" not in prompt.lower()
     assert "messi" not in prompt.lower()
-    assert "logo" not in prompt.lower()
+    assert "nike logo" not in prompt.lower()
 
 
 async def test_h9_a_non_speech_host_starts_nothing(world, rig):
@@ -300,3 +313,341 @@ def test_h6_visible_events_keep_the_offer_for_a_qualifying_build(monkeypatch):
     finally:
         clear_request_context()
         del token
+
+
+async def test_h5c_one_shared_word_still_offers_the_clip(world, rig):
+    with sync_session() as db:
+        db.add(
+            PlanItemAsset(
+                user_id=world.edit.user_id,
+                plan_item_id=world.edit.item_id,
+                kind="video",
+                status="ready",
+                media_status="ready",
+                gcs_path=f"users/{world.edit.user_id}/pasta.mp4",
+                source_filename="pasta.mp4",
+                user_context="A young woman cooking pasta",
+                analysis={"description": "A young woman cooking pasta"},
+            )
+        )
+        db.commit()
+    spec = {
+        **EN,
+        "copilot": {
+            **EN["copilot"],
+            "ops": [
+                {
+                    "op": "request_cutaway",
+                    "quote": QUOTE,
+                    "idea": "When I was young in Istanbul",
+                }
+            ],
+        },
+    }
+    turn = await cc.chat(world, rig, spec)
+    assert "young woman cooking pasta" in (turn["reply"] or "").lower()
+    assert "Make clip" in (turn["reply"] or "")
+    assert turn["cutaway_actions"] and turn["enqueued"] == 1
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    assert world.fake.submits == []
+
+
+async def test_h11_asking_again_posts_a_new_offer_card(world, rig):
+    first = await cc.chat(world, rig, EN)
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    second = await cc.chat(world, rig, EN)
+    assert "Make clip" in (second["reply"] or "")
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    events = cc.events(world)
+    assert len(events) == 2
+    assert events[0].payload["offer_id"] != events[1].payload["offer_id"]
+    assert events[0].payload["cutaway_id"] == events[1].payload["cutaway_id"]
+    assert first["turn_id"] != second["turn_id"]
+    assert world.fake.submits == []
+
+
+async def test_h12_two_clip_requests_both_start(world, rig):
+    spec = {
+        **EN,
+        "message": "show a clip when I say I scored 12 goals and when I say We won 3 games",
+        "copilot": {
+            **EN["copilot"],
+            "ops": [
+                {"op": "request_cutaway", "quote": QUOTE},
+                {"op": "request_cutaway", "quote": "We won 3 games"},
+            ],
+        },
+    }
+    turn = await cc.chat(world, rig, spec)
+    assert turn["status"] == "completed", turn
+    assert turn["cutaway_actions"] and len(turn["cutaway_actions"]) == 2
+    assert turn["enqueued"] == 1
+    assert await cc.run_enqueued(rig) == [["offered", "offered"]]
+    assert len(cc.events(world)) == 2
+    assert world.fake.submits == []
+
+
+async def test_h12_a_clip_beside_a_scene_still_starts(world, rig, monkeypatch):
+    from app.tasks import scene_sets as scene_set_tasks
+
+    scene_jobs: list[dict] = []
+    monkeypatch.setattr(
+        scene_set_tasks.run_chat_scene_actions,
+        "apply_async",
+        lambda *a, **k: scene_jobs.append(k["kwargs"]),
+        raising=False,
+    )
+    spec = {
+        **EN,
+        "message": "add a scene about the formation and show a clip when I say I scored 12 goals",
+        "copilot": {
+            **EN["copilot"],
+            "ops": [
+                {"op": "request_scenes", "request": "a scene about the formation"},
+                {"op": "request_cutaway", "quote": QUOTE},
+            ],
+        },
+    }
+    turn = await cc.chat(world, rig, spec)
+    assert turn["status"] == "completed", turn
+    assert turn["cutaway_actions"] and turn["enqueued"] == 1
+    assert "Make clip" in (turn["reply"] or "")
+    assert scene_jobs
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    assert world.fake.submits == []
+
+
+async def test_h13_a_lost_earlier_offer_is_redriven_after_a_later_ask(world, rig, monkeypatch):
+    from app.tasks import scene_sets as scene_set_tasks
+
+    def broker_refuses(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        raise ConnectionError("broker down")
+
+    real = scene_set_tasks.run_chat_cutaway_actions.apply_async
+    monkeypatch.setattr(
+        scene_set_tasks.run_chat_cutaway_actions, "apply_async", broker_refuses, raising=False
+    )
+    lost = await cc.chat(world, rig, EN)
+    monkeypatch.setattr(
+        scene_set_tasks.run_chat_cutaway_actions, "apply_async", real, raising=False
+    )
+    later = {
+        **EN,
+        "message": "show a clip when I say We won 3 games",
+        "copilot": {
+            **EN["copilot"],
+            "ops": [{"op": "request_cutaway", "quote": "We won 3 games"}],
+        },
+    }
+    asked = await cc.chat(world, rig, later)
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    cc.age_turn(lost["turn_id"], seconds=scene_set_tasks.CHAT_REDRIVE_GRACE_S + 10)
+    cc.age_turn(asked["turn_id"], seconds=scene_set_tasks.CHAT_REDRIVE_GRACE_S + 5)
+    assert cc.redrive() == 1
+    assert rig.enqueued[0]["turn_id"] == lost["turn_id"]
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    assert len(cc.events(world)) == 2
+
+
+async def test_h14_a_video_clock_second_maps_to_the_recording_after_a_pause_cut(world, rig):
+    from app.services.scene_set_backend import load_take
+    from tests.kria import scene_set_chain as chain
+
+    chain.pin_cut(world.edit, [(0.0, 6.1), (12.1, chain.TAKE_S)])
+    world.set_variant(render_status="ready")
+    with sync_session() as db:
+        take = load_take(db, world.edit.user_id, world.edit.item_id)
+        later = next(
+            word
+            for word in take.words
+            if word["text"] == "We" and float(word.get("said_at_s", word["start_s"])) > 10
+        )
+        video_s = take.clock.to_video(float(later["start_s"]))
+        recording_s = float(later.get("said_at_s", later["start_s"]))
+    spec = {
+        **EN,
+        "message": "show a clip the second time I say We",
+        "copilot": {
+            **EN["copilot"],
+            "ops": [{"op": "request_cutaway", "quote": "We", "said_at_s": video_s}],
+        },
+    }
+    turn = await cc.chat(world, rig, spec)
+    assert turn["cutaway_actions"], turn
+    assert turn["cutaway_actions"][0]["said_at_s"] == pytest.approx(recording_s, abs=0.15)
+    assert "SPOKEN WORDS" in "".join(rig.copilot.prompts)
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    stored = next(rec for rec in cc.offers(world).values() if rec.get("quote") == "We")
+    assert stored["said_at_s"] == pytest.approx(recording_s, abs=0.15)
+
+
+async def test_h15_a_dismiss_during_the_writer_stays_dismissed(world, rig, monkeypatch):
+    def dismiss_while_writing(**_k):  # noqa: ANN003
+        with sync_session() as db:
+            thread = db.get(CreationThread, world.edit.thread_id, with_for_update=True)
+            thread.state = {**(thread.state or {}), "suggestion_suppressed": ["card-1"]}
+            db.commit()
+        return cc.WRITTEN
+
+    monkeypatch.setattr(cutaway_chat, "write_prompt", dismiss_while_writing)
+    await cc.chat(world, rig, EN)
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    with sync_session() as db:
+        state = db.get(CreationThread, world.edit.thread_id).state or {}
+    assert state.get("suggestion_suppressed") == ["card-1"]
+    assert cc.events(world)
+
+
+async def test_h16_a_quote_over_300_characters_is_explained(world, rig):
+    spec = {
+        **EN,
+        "copilot": {
+            **EN["copilot"],
+            "ops": [{"op": "request_cutaway", "quote": ("goal " * 80).strip()}],
+        },
+    }
+    turn = await cc.chat(world, rig, spec)
+    assert "too long" in (turn["reply"] or "").lower()
+    assert "try again" not in (turn["reply"] or "").lower()
+    assert not turn["cutaway_actions"]
+    assert cc.events(world) == []
+
+
+async def test_h17_a_question_back_still_starts_the_clip_request(world, rig):
+    spec = {
+        **EN,
+        "copilot": {
+            "intent": "clarify",
+            "confidence": 0.9,
+            "needs_clarification": True,
+            "reply": "Which moment should the clip cover?",
+            "ops": [{"op": "request_cutaway", "quote": QUOTE}],
+        },
+    }
+    turn = await cc.chat(world, rig, spec)
+    assert turn["status"] == "completed", turn
+    assert turn["cutaway_actions"] and turn["enqueued"] == 1
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    assert cc.events(world)
+
+
+async def test_h18_a_refused_clip_does_not_claim_changes_were_prepared(world, rig):
+    spec = {
+        **EN,
+        "message": (
+            "make the first caption say Hello team and show a clip when I say see you next week"
+        ),
+        "copilot": {
+            "intent": "edit",
+            "confidence": 0.9,
+            "reply": "I've prepared the changes.",
+            "claimed_ops": ["edit_caption"],
+            "ops": [
+                {"op": "edit_caption", "cue_index": 0, "text": "Hello team"},
+                {"op": "request_cutaway", "quote": "See you next week"},
+            ],
+        },
+    }
+    turn = await cc.chat(world, rig, spec)
+    assert turn["status"] == "completed", turn
+    assert "prepar" not in (turn["reply"] or "").lower()
+    assert not turn["cutaway_actions"]
+    assert cc.events(world) == []
+
+
+async def test_h19_an_older_redelivery_after_a_newer_offer_does_not_rewrite(
+    world, rig, monkeypatch
+):
+    calls: list[dict] = []
+
+    def counting(**kwargs):  # noqa: ANN003
+        calls.append(kwargs)
+        return cc.WRITTEN
+
+    monkeypatch.setattr(cutaway_chat, "write_prompt", counting)
+    first = await cc.chat(world, rig, EN)
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    await cc.chat(world, rig, EN)
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    rig.enqueued.append({"turn_id": first["turn_id"]})
+    assert await cc.run_enqueued(rig) == [["exists"]]
+    assert len(calls) == 2
+    assert len(cc.events(world)) == 2
+
+
+async def test_h2_a_german_ask_names_the_apps_button(world, rig, monkeypatch):
+    monkeypatch.setattr(settings, "kria_german_replies_enabled", True)
+    spec = {**EN, "language": "de", "message": "zeig einen Clip wenn ich sage I scored 12 goals"}
+    turn = await cc.chat(world, rig, spec)
+    assert "Clip erstellen" in (turn["reply"] or "")
+    assert "Make clip" not in (turn["reply"] or "")
+
+
+async def test_the_writer_gets_the_chat_language_and_creator(world, rig, monkeypatch):
+    seen: dict = {}
+
+    def capture(**kwargs):  # noqa: ANN003
+        seen.update(kwargs)
+        return cc.WRITTEN
+
+    monkeypatch.setattr(cutaway_chat, "write_prompt", capture)
+    await cc.chat(world, rig, {**EN, "language": "tr"})
+    await cc.run_enqueued(rig)
+    assert seen.get("language") == "tr"
+    assert seen.get("creator_id") == str(world.edit.user_id)
+
+
+def test_cutaway_offer_does_not_close_an_open_question():
+    from app.services.suggestion_chips import _open_question
+
+    assert _open_question([("cutaway_offer", {"v": 1}), ("assistant_question", {})])
+
+
+def test_stored_offers_are_trimmed():
+    offers = {}
+    for index in range(25):
+        rec = {"offer_id": f"offer-{index}", "cutaway_id": f"clip-{index}"}
+        offers[rec["offer_id"]] = rec
+        offers[rec["cutaway_id"]] = rec
+    trimmed = cutaway_chat._trim_offers(offers)
+    unique = {rec["offer_id"] for rec in trimmed.values()}
+    assert len(unique) == cutaway_chat.MAX_STORED_OFFERS
+    assert "offer-0" not in unique
+    assert "offer-24" in unique
+
+
+async def test_h8_approve_records_the_template_version_for_a_rejected_prompt(
+    world, rig, monkeypatch
+):
+    monkeypatch.setattr(
+        cutaway_chat,
+        "write_prompt",
+        lambda **_k: "Nike logo of Messi, anonymous boots on wet grass at dusk, one shot.",
+    )
+    await cc.chat(world, rig, EN)
+    await cc.run_enqueued(rig)
+    stored = next(iter(cc.offers(world).values()))
+    assert stored["prompt_version"] == "cutaway-template.v1"
+    token = bind_sending_build(99)
+    set_client_features("sceneSets,generatedCutaways")
+    try:
+        with sync_session() as db:
+            offer = cutaways.quote_cutaway(db, world.edit.user_id, world.edit.item_id, quote=QUOTE)
+            card = cutaways.approve_take(
+                db,
+                world.edit.user_id,
+                world.edit.item_id,
+                digest=offer.digest,
+                quote=QUOTE,
+            )
+    finally:
+        clear_request_context()
+        del token
+    world.work()
+    facts = world.operations()[0].request_metadata["cutaway"]
+    assert facts["prompt_version"] == cutaways.PROMPT_VERSION
+    assert card["cutaway_id"]
+    assert "nike" not in offer.payload["prompt"].lower()
+    assert "messi" not in offer.payload["prompt"].lower()
+    assert "arda" not in cutaways.template_prompt("When I met Arda Güler").lower()
+    assert "lebron" not in cutaways.template_prompt("I watched LeBron James dunk").lower()
