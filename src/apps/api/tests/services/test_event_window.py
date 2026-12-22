@@ -38,6 +38,18 @@ p. German (KRI-1896): the same rules as the English and Turkish rows. Inflection
    "Monat", "Morgen" alone is tomorrow (future) while "heute Morgen" is this morning, a scoreline
    "2:1" is not a date. A coming weekday ("nächsten Samstag", "nächste Woche Mittwoch") gives
    nothing and leaves a past event in the same message as it was.
+
+q. A coming weekday in English and Turkish (KRI-1907). It could fail by:
+   - reading "next / coming / gelecek / önümüzdeki / haftaya" + a weekday as the past one, in
+     capitals, ASCII typing, with a suffix ("cumartesiye") or a day part ("Saturday night");
+   - missing the week forms ("next week Saturday", "Saturday next week", "gelecek hafta
+     cumartesi", "gelecek haftanın cumartesi günü");
+   - leaving "this" or "bu" behind, so "this coming Saturday evening" reads as this evening;
+   - hiding or widening the past event named beside it, on either side, or in the run-on "last
+     Saturday next week we ...";
+   - taking "geçen haftaya" (last week) for "haftaya" (next week);
+   - reaching over a full stop: "next week. Saturday I went";
+   - changing "last Saturday", "geçen cumartesi", "this Saturday" or a bare weekday.
 """
 
 from __future__ import annotations
@@ -217,6 +229,38 @@ def test_last_saturday_said_on_a_saturday_is_a_week_ago() -> None:
         "nächste Woche Samstag",
         "nächste Woche am Mittwoch",
         "Samstag nächster Woche",
+        # English and Turkish coming weekdays (KRI-1907).
+        "next Saturday",
+        "NEXT SATURDAY",
+        "On next Saturday's match",
+        "next Saturday night we play LASK",
+        "coming Saturday",
+        "the upcoming Wednesday",
+        "this coming Saturday evening",
+        "next week Saturday",
+        "next week on Wednesday",
+        "next week's Saturday game",
+        "Saturday next week",
+        "Saturday night next week",
+        "on Wednesday of next week",
+        "gelecek cumartesi",
+        "GELECEK CUMARTESİ",
+        "gelecek salı akşamı",
+        "gelecek çarşambaya",
+        "gelecek cuma'ya kadar",
+        "gelecek pazar günü",
+        "önümüzdeki cumartesi",
+        "onumuzdeki cumartesi",
+        "önümüzdeki perşembeki maç",
+        "bu önümüzdeki cumartesi akşamı",
+        "haftaya cumartesi",
+        "haftaya pazartesi günü",
+        "haftaya pazar günü",
+        "haftaya carsamba",
+        "gelecek hafta cumartesi",
+        "önümüzdeki hafta çarşamba günü",
+        "gelecek haftaki cumartesi",
+        "gelecek haftanın cumartesi günü",
         "heutzutage filmt jeder",
         "meine Monatskarte",
         "Endstand 2:1",
@@ -291,6 +335,42 @@ def test_the_window_label_is_the_rule_never_the_creators_text() -> None:
     ],
 )
 def test_a_coming_german_weekday_leaves_the_past_event(
+    utterance: str, start: int, end: int
+) -> None:
+    window = resolve_relative_window(utterance, FRI)
+    assert window is not None
+    assert (window.start, window.end) == (d(12, start), d(12, end))
+
+
+@pytest.mark.parametrize(
+    ("utterance", "start", "end"),
+    [
+        # KRI-1907: the past event beside a coming English or Turkish weekday is still found.
+        ("Last Saturday I went to the match, next Saturday we play again", 12, 12),
+        ("Next Saturday we play again. On Wednesday I was at the match", 16, 16),
+        ("I went on Tuesday, the rematch is this coming Saturday evening", 15, 15),
+        ("Yesterday I was at the stadium, next Monday again", 16, 18),
+        ("Last week we won, Saturday next week we play again", 6, 18),
+        ("Last Saturday next week we go again", 12, 12),
+        ("We fly next week. Saturday I was at the match", 12, 19),
+        ("Geçen cumartesi maça gittim, gelecek cumartesi yine oynuyoruz", 12, 12),
+        ("Önümüzdeki cumartesi yine maç var. Çarşamba günü maçtaydım", 16, 16),
+        ("Salı günü maç vardı, haftaya cumartesi rövanş", 15, 15),
+        ("Dün stattaydım, haftaya pazartesi yine", 16, 18),
+        ("Geçen hafta kazandık, gelecek hafta cumartesi yine oynuyoruz", 6, 18),
+        ("Haftaya uçuyoruz. Cumartesi maçtaydım", 12, 19),
+        # Unchanged: past and bare weekdays, whatever word stands before them.
+        ("Saturday", 12, 19),
+        ("this Saturday", 12, 19),
+        ("last week Saturday", 6, 19),
+        ("cumartesi", 12, 19),
+        ("geçen cumartesi", 12, 12),
+        ("geçen hafta cumartesi", 6, 19),
+        ("geçen haftaya cumartesi", 6, 19),
+        ("bu hafta cumartesi", 12, 19),
+    ],
+)
+def test_a_coming_english_or_turkish_weekday_leaves_the_past_event(
     utterance: str, start: int, end: int
 ) -> None:
     window = resolve_relative_window(utterance, FRI)
