@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.69.0] - 2026-12-22
+
+### Changed
+- fix(kria): a clip version's unsaved trim survives closing the app and Undo (KRI-1888) (#2871) <!-- release-pr: 2871 -->
+
 ## [0.92.68.0] - 2026-12-22
 
 ### Changed
