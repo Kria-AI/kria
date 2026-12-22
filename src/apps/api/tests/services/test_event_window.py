@@ -385,3 +385,43 @@ def test_an_explicit_date_in_any_message_still_wins() -> None:
         assert window == EventWindow(
             start=MATCH_DAY, end=MATCH_DAY, basis="explicit", phrase="2026-12-09"
         )
+
+
+# Gatekeeper review of #2858 (KRI-1896): a dotted number in an English or Turkish sentence
+# ("version 1.2.", "rating 4.5.", "I am 12.5 kg") is not a German date, and it must not override
+# the creator's real time words (an explicit date wins over relative words).
+@pytest.mark.parametrize(
+    ("utterance", "start", "end", "basis"),
+    [
+        (
+            "Last week I went to the match. The app was on version 1.2.",
+            d(12, 6),
+            d(12, 18),
+            "relative_phrase",
+        ),
+        ("geçen hafta maça gittim. sürüm 2.3.", d(12, 6), d(12, 18), "relative_phrase"),
+        (
+            "The rating is 4.5. Last week we filmed the final",
+            d(12, 6),
+            d(12, 18),
+            "relative_phrase",
+        ),
+        ("I am 12.5 kg and last week I ran", d(12, 6), d(12, 18), "relative_phrase"),
+        # German cues still read a day-and-month date.
+        ("Am 9.12. war das Spiel", MATCH_DAY, MATCH_DAY, "explicit"),
+        ("das Spiel vom 9.12.", MATCH_DAY, MATCH_DAY, "explicit"),
+        ("Mittwoch, den 9.12.", MATCH_DAY, MATCH_DAY, "explicit"),
+        # "vorletzten Samstag" is the Saturday before last, not the most recent one.
+        ("vorletzten Samstag", d(12, 5), d(12, 5), "relative_phrase"),
+        ("uebers Wochenende", d(12, 12), d(12, 19), "relative_phrase"),
+    ],
+)
+def test_dotted_numbers_and_german_cues(utterance: str, start: date, end: date, basis: str) -> None:
+    window = resolve_relative_window(utterance, FRI)
+    assert window is not None, utterance
+    assert (window.start, window.end, window.basis) == (start, end, basis), utterance
+
+
+@pytest.mark.parametrize("utterance", ["I am 12.5 kg", "I am 5.11", "version 1.2.", "sürüm 2.3."])
+def test_a_dotted_number_alone_gives_no_window(utterance: str) -> None:
+    assert resolve_relative_window(utterance, FRI) is None
