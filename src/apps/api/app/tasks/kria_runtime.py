@@ -283,6 +283,8 @@ from app.services.turn_checkpoint import (
     turn_run_id,
     turn_run_recorder,
 )
+from app.tasks.worker_loop import run as worker_run
+from app.tasks.worker_loop import session as worker_session
 from app.text_fold import loose_words
 from app.worker import celery_app
 
@@ -5416,14 +5418,16 @@ async def _plan_pinned_turn(
 ) -> PlannedKriaTurn:
     """A tapped suggestion card, planned from its stored action. No model, no planner.
 
-    Same unpooled engine and sending-build binding as `_plan_with_live_agent` (the editor
-    snapshot's families depend on the sender's protocol); the caller renews the lease.
+    The sending-build binding matches `_plan_with_live_agent` (the editor snapshot's families
+    depend on the sender's protocol); the caller renews the lease. The session comes from the
+    worker loop's pooled engine: a tap is a short read, and a creation taps many cards. Live
+    planning stays on a fresh ``asyncio.run`` loop and a ``NullPool`` engine, because a pooled
+    asyncpg connection cannot cross those loops.
     """
     protocol = stamped_client_protocol(snapshot.get("client_protocol"))
-    engine = create_async_engine(settings.asyncpg_database_url, poolclass=NullPool)
     sender = bind_sending_build(protocol)
     try:
-        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+        async with worker_session() as db:
             planned = await plan_pinned_suggestion_turn(
                 db,
                 thread_id=uuid.UUID(str(snapshot["thread_id"])),
@@ -5444,7 +5448,6 @@ async def _plan_pinned_turn(
             )
     finally:
         unbind_sending_build(sender)
-        await engine.dispose()
 
 
 def _names_caption_spot(updates) -> bool:
@@ -6589,7 +6592,7 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                 with _lease_heartbeat_thread(
                     identifier, lease_owner=lease_owner, lease_epoch=lease_epoch
                 ):
-                    planned = asyncio.run(
+                    planned = worker_run(
                         _plan_pinned_turn(
                             snapshot,
                             user_message,
