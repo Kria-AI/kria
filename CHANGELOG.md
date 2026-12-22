@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.75.0] - 2026-12-22
+
+### Changed
+- test(api): count only this database's worker-loop connections (KRI-1900 follow-up) (#2882) <!-- release-pr: 2882 -->
+
 ## [0.92.74.0] - 2026-12-22
 
 ### Changed
