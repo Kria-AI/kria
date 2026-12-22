@@ -1177,6 +1177,7 @@
     "Tell me what you'd like to change and I'll try a different approach.": "Sag mir, was du ändern möchtest, dann probiere ich es anders.",
     "Tell me where it should go": "Sag mir, wohin es soll",
     "Tell me which clip you mean, and I'll make a new draft.": "Sag mir, welchen Clip du meinst, dann mache ich einen neuen Entwurf.",
+    "Tell me which confirmed clip should keep its sound, or say I can leave one of them out.": "Sag mir, welcher bestätigte Clip seinen Ton behalten soll, oder sag, dass ich einen davon weglassen kann.",
     "Tell me which length you want.": "Sag mir, welche Länge du möchtest.",
     "Tell me which option you want and I'll continue.": "Sag mir, welche Option du möchtest, dann mache ich weiter.",
     "Text landed on {count} of {total} clips.": "Text ist auf {count} von {total} Clips gelandet.",

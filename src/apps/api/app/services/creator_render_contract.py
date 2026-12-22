@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 from types import UnionType
 from typing import Annotated, Any, Literal, Union, get_args, get_origin, get_type_hints
@@ -176,11 +176,34 @@ class AudioChoiceError(CreatorRenderContractError):
     editor Save (the creator muted or un-muted a clip, or moved the camera-sound level)
     clears that field instead of refusing (KRI-736); automatic callers see the ordinary
     refusal this subclasses.
+
+    ``expected_audio_source_ids`` and ``actual_audible_source_ids`` are media ids only.
+    The planning trace records them when this refusal is the set-equality check, so a
+    later failure shows whether a confirmed source was missing or an extra one stayed
+    audible. They are never creator copy.
     """
 
-    def __init__(self, message: str, *, field: str, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        field: str,
+        expected_audio_source_ids: Sequence[str] | None = None,
+        actual_audible_source_ids: Sequence[str] | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(message, **kwargs)
         self.field = field
+        self.expected_audio_source_ids = (
+            None
+            if expected_audio_source_ids is None
+            else tuple(str(item) for item in expected_audio_source_ids)
+        )
+        self.actual_audible_source_ids = (
+            None
+            if actual_audible_source_ids is None
+            else tuple(str(item) for item in actual_audible_source_ids)
+        )
 
 
 def decline_payload(exc: BaseException) -> dict[str, str]:
@@ -2491,7 +2514,14 @@ def _placement_decline(
     )
 
 
-def _audio_decline(requirement: str, message: str) -> CreatorRenderContractError:
+def _audio_decline(
+    requirement: str,
+    message: str,
+    *,
+    alternative: str | None = None,
+    expected_audio_source_ids: Sequence[str] | None = None,
+    actual_audible_source_ids: Sequence[str] | None = None,
+) -> AudioChoiceError:
     """A camera-sound refusal that remembers which contract field it came from."""
 
     typed = _phone_decline(requirement, message)
@@ -2500,12 +2530,20 @@ def _audio_decline(requirement: str, message: str) -> CreatorRenderContractError
         field=requirement,
         decline_reason=typed.decline_reason,
         field_path=typed.field_path,
-        alternative=typed.alternative,
+        alternative=typed.alternative if alternative is None else alternative,
+        expected_audio_source_ids=expected_audio_source_ids,
+        actual_audible_source_ids=actual_audible_source_ids,
     )
 
 
 NO_FOOTAGE_SOUND = "None of your clips has sound."
 USE_MUSIC_INSTEAD = "Want me to use music instead?"
+# A rebuild of the same confirmed set is what trapped this failure in a loop
+# ("Fix it" / "Do it" re-ran the identical sources). The way out is a choice.
+AUDIO_SOURCE_MISMATCH = "This edit couldn't keep the confirmed camera-audio sources."
+AUDIO_SOURCE_CHOICE = (
+    "Tell me which confirmed clip should keep its sound, or say I can leave one of them out."
+)
 
 
 def _no_footage_sound_decline(requirement: str) -> CreatorRenderContractError:
@@ -3402,6 +3440,132 @@ def _text_layer_index(layer_id: str) -> int | None:
     return int(tail) if head == "text" and tail.isdigit() else None
 
 
+def _camera_media_id(asset: object) -> str | None:
+    """The camera file a render asset plays, when it is one."""
+    if isinstance(asset, OriginalRenderAsset):
+        return asset.media_id
+    if isinstance(asset, ProcessedAudioRenderAsset):
+        return asset.source_media_id
+    return None
+
+
+def audible_camera_source_ids(
+    recipe: EditRecipeV2,
+    source_audio: Mapping[str, bool] | None = None,
+) -> set[str]:
+    """Camera-file ids that reach the mix. The same set ``verify_phone_recipe`` requires.
+
+    A processed-audio clip is still the creator's camera audio, merely a pinned
+    derivative, so it counts as its declared source. A music bed that names a
+    camera file counts too. ``source_audio`` drops files the probe says are silent.
+    """
+    manifest = {asset.id: asset for asset in recipe.asset_manifest.assets}
+
+    def heard(media_id: str) -> bool:
+        return source_audio is None or source_audio.get(media_id) is True
+
+    original_ids = {
+        asset.media_id
+        for asset in manifest.values()
+        if isinstance(asset, OriginalRenderAsset)
+        and heard(asset.media_id)
+        and any(
+            (
+                track.kind in {"video", "audio"}
+                or (
+                    track.kind == "overlay"
+                    and clip.visual_placement is None
+                    and clip.overlay_preserve_alpha is None
+                )
+            )
+            and clip.source_asset_id == asset.id
+            and _clip_audible(recipe, track, clip)
+            for track in recipe.tracks
+            for clip in track.clips
+        )
+    }
+    original_ids.update(
+        asset.source_media_id
+        for asset in manifest.values()
+        if isinstance(asset, ProcessedAudioRenderAsset)
+        and heard(asset.source_media_id)
+        and any(
+            track.kind == "audio"
+            and clip.source_asset_id == asset.id
+            and _clip_audible(recipe, track, clip)
+            for track in recipe.tracks
+            for clip in track.clips
+        )
+    )
+    bed_asset = manifest.get(music_bed_audible(recipe) or "")
+    if isinstance(bed_asset, OriginalRenderAsset) and heard(bed_asset.media_id):
+        original_ids.add(bed_asset.media_id)
+    return original_ids
+
+
+def silence_extra_camera_sources(
+    recipe: EditRecipeV2,
+    *,
+    keep: Collection[str],
+    source_audio: Mapping[str, bool] | None = None,
+) -> EditRecipeV2:
+    """Mute camera clips that are audible but not in ``keep``. Required sources stay.
+
+    B-roll, cutaways and a camera-file music bed can otherwise stay audible after
+    assembly and fail the set check. Photos seated on muted picture are not camera
+    audio and are left alone.
+    """
+    keep_ids = set(keep)
+    manifest = {asset.id: asset for asset in recipe.asset_manifest.assets}
+    for track in recipe.tracks:
+        for clip in track.clips:
+            media_id = _camera_media_id(manifest.get(clip.source_asset_id))
+            if media_id is None or media_id in keep_ids:
+                continue
+            if source_audio is not None and source_audio.get(media_id) is not True:
+                continue
+            if _clip_audible(recipe, track, clip):
+                clip.volume = 0.0
+    bed_asset = manifest.get(music_bed_audible(recipe) or "")
+    if (
+        isinstance(bed_asset, OriginalRenderAsset)
+        and bed_asset.media_id not in keep_ids
+        and (source_audio is None or source_audio.get(bed_asset.media_id) is True)
+    ):
+        recipe.audio.music_volume = 0.0
+    return recipe
+
+
+def _audio_source_mismatch(expected: Sequence[str], actual: Collection[str]) -> AudioChoiceError:
+    """The set check failed. Ask which source to keep; do not offer the same rebuild."""
+    return _audio_decline(
+        "audio_source_ids",
+        AUDIO_SOURCE_MISMATCH,
+        alternative=AUDIO_SOURCE_CHOICE,
+        expected_audio_source_ids=tuple(expected),
+        actual_audible_source_ids=tuple(sorted(actual)),
+    )
+
+
+def refuse_unmatched_camera_sources(
+    recipe: EditRecipeV2,
+    expected: Sequence[str],
+    source_audio: Mapping[str, bool] | None,
+) -> EditRecipeV2:
+    """Silence unconfirmed camera audio, then refuse if a confirmed source is still missing.
+
+    Called before ``verify_phone_recipe`` so a mismatch is a choice, not a rebuild of
+    the same confirmed set. Ids ride on the error for the planning trace only.
+    """
+    if not expected:
+        return recipe
+    silence_extra_camera_sources(recipe, keep=expected, source_audio=source_audio)
+    actual = audible_camera_source_ids(recipe, source_audio)
+    if actual == set(expected):
+        return recipe
+    raise _audio_source_mismatch(expected, actual)
+
+
 def verify_phone_recipe(
     contract: CreatorRenderContract,
     recipe: EditRecipeV2,
@@ -3497,48 +3661,7 @@ def verify_phone_recipe(
                 expected=True,
                 actual=False,
             )
-    original_ids = {
-        asset.media_id
-        for asset in manifest.values()
-        if isinstance(asset, OriginalRenderAsset)
-        and any(
-            (
-                track.kind in {"video", "audio"}
-                or (
-                    track.kind == "overlay"
-                    and clip.visual_placement is None
-                    and clip.overlay_preserve_alpha is None
-                )
-            )
-            and clip.source_asset_id == asset.id
-            and audible(track, clip)
-            and (source_audio is None or source_audio.get(asset.media_id) is True)
-            for track in recipe.tracks
-            for clip in track.clips
-        )
-    }
-    # A processed-audio clip is still the creator's camera audio, merely a
-    # pinned, server-made derivative.  Treat it as its declared source for
-    # original-audio requirements; otherwise muting the video clip before
-    # adding the timed derivative would falsely look like dropped audio.
-    original_ids.update(
-        asset.source_media_id
-        for asset in manifest.values()
-        if isinstance(asset, ProcessedAudioRenderAsset)
-        and any(
-            track.kind == "audio"
-            and clip.source_asset_id == asset.id
-            and audible(track, clip)
-            and (source_audio is None or source_audio.get(asset.source_media_id) is True)
-            for track in recipe.tracks
-            for clip in track.clips
-        )
-    )
-    if isinstance(bed_asset, OriginalRenderAsset) and (
-        source_audio is None or source_audio.get(bed_asset.media_id) is True
-    ):
-        # A bed that names the camera's file plays the camera audio too.
-        original_ids.add(bed_asset.media_id)
+    original_ids = audible_camera_source_ids(recipe, source_audio)
     if contract.original_audio == "forbid" and original_ids:
 
         def _forbid_camera() -> None:
@@ -3582,6 +3705,24 @@ def verify_phone_recipe(
             expected=silent_field,
             actual="silent",
         )
+    # A confirmed source list is checked before the generic "needs camera audio"
+    # refusal. An empty audible set is still that list failing, and the generic
+    # refusal's rebuild offer is what sent "Fix it" back through the same plan.
+    # Both refusals follow the stamped mode: enforce raises, log_only records.
+    if contract.audio_source_ids and original_ids != set(contract.audio_source_ids):
+
+        def _audio_sources() -> None:
+            raise _audio_source_mismatch(contract.audio_source_ids, original_ids)
+
+        _creative_declined(
+            receipts,
+            name="audio_source_ids",
+            mode=mode,
+            generation_id=contract.generation_id,
+            verifier=_audio_sources,
+            expected=list(contract.audio_source_ids),
+            actual=sorted(original_ids),
+        )
     if contract.original_audio == "require" and not original_ids:
 
         def _require_camera() -> None:
@@ -3594,22 +3735,6 @@ def verify_phone_recipe(
             generation_id=contract.generation_id,
             verifier=_require_camera,
             expected="require",
-            actual=sorted(original_ids),
-        )
-    if contract.audio_source_ids and original_ids != set(contract.audio_source_ids):
-
-        def _audio_sources() -> None:
-            raise _audio_decline(
-                "audio_source_ids", "This edit couldn't keep the confirmed camera-audio sources."
-            )
-
-        _creative_declined(
-            receipts,
-            name="audio_source_ids",
-            mode=mode,
-            generation_id=contract.generation_id,
-            verifier=_audio_sources,
-            expected=list(contract.audio_source_ids),
             actual=sorted(original_ids),
         )
 

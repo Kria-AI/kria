@@ -816,3 +816,217 @@ def test_pool_photos_are_seated_over_broll_and_the_voice_and_length_do_not_move(
         end = still.timeline_start + still.source_duration
         assert end <= on_camera[0] + 1e-6 or still.timeline_start >= on_camera[1] - 1e-6
     assert len(world.job.assembly_plan["speech_montage"]["photo_seats"]) == 2
+
+
+def _source_audio(world) -> dict[str, bool]:
+    return {
+        PhoneSourceBinding.model_validate(row).media_id: PhoneSourceBinding.model_validate(
+            row
+        ).original.has_audio
+        for row in world.snapshot[PHONE_SOURCES_FIELD]
+    }
+
+
+def _add_confirmed_speaker(world, media_id: str) -> None:
+    binding = _binding(media_id)
+    sources = list(world.snapshot[PHONE_SOURCES_FIELD]) + [binding.model_dump(mode="json")]
+    world.snapshot[PHONE_SOURCES_FIELD] = sources
+    world.job.assembly_plan[PHONE_SOURCES_FIELD] = sources
+    world.assignments.append(
+        {
+            "gcs_path": binding.proxy_path,
+            "kind": "video",
+            "analysis": {
+                "understanding": {
+                    "summary": "second person talking",
+                    "speech": {"has_speech": True, "to_camera": True, "transcript": SPEECH},
+                }
+            },
+        }
+    )
+    world.candidates["clip_paths"] = [
+        *world.candidates["clip_paths"],
+        binding.proxy_path,
+    ]
+
+
+def test_two_confirmed_sources_survive_a_planner_that_uses_only_one(world, monkeypatch):
+    """Incident shape: photos + videos, original audio required, two confirmed sources.
+
+    The planner quotes only the first source. The compiled recipe must still play
+    both, and the phone verifier must accept it.
+    """
+    from app.services.creator_render_contract import (
+        PLAN_AUTHORITY_FIELD,
+        audible_camera_source_ids,
+    )
+    from app.services.device_render import (
+        device_record,
+        device_status,
+        verify_device_record_contract,
+    )
+
+    _add_confirmed_speaker(world, "src-b")
+    _contract(world, original_audio="require", audio_source_ids=("talk", "src-b"))
+    world.candidates.update(
+        {
+            PLAN_AUTHORITY_FIELD: 1,
+            "creator_strategy": {"voice_mode": "excerpts"},
+            "creator_request": "Use the confirmed camera-audio sources.",
+        }
+    )
+    _prod_phone_with_photos(world, monkeypatch, count=2)
+    plan = _plan(
+        {"kind": "montage", "duration_s": 4.0, "cut_s": 1.0},
+        {
+            "kind": "speech",
+            "clip_ref": "c1",
+            "quote": "never rush a good espresso",
+            "visual": "cutaways",
+        },
+    )
+    assert _run(world, plan) is True
+    status = device_status(world.job, "speech_montage")
+    recipe = status.request.recipe
+    source_audio = _source_audio(world)
+    assert audible_camera_source_ids(recipe, source_audio) == {"talk", "src-b"}
+    verify_device_record_contract(world.job, device_record(world.job, "speech_montage"), status)
+    assert len(world.job.assembly_plan["speech_montage"]["photo_seats"]) == 2
+
+
+def test_extra_audible_original_is_silenced_before_the_post_approval_check(world):
+    from app.services.creator_render_contract import (
+        audible_camera_source_ids,
+        refuse_unmatched_camera_sources,
+        verify_phone_recipe,
+    )
+    from app.services.device_render import device_status
+
+    contract = _contract(world, original_audio="require", audio_source_ids=("talk",))
+    assert _run(
+        world,
+        _plan(
+            {"kind": "montage", "duration_s": 4.0, "cut_s": 1.0},
+            {"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"},
+        ),
+    )
+    recipe = device_status(world.job, "speech_montage").request.recipe
+    source_audio = _source_audio(world)
+    broll = next(
+        clip
+        for track in recipe.tracks
+        if track.kind == "video"
+        for clip in track.clips
+        if clip.volume == 0
+    )
+    broll.volume = 1.0
+    assert audible_camera_source_ids(recipe, source_audio) != {"talk"}
+    refuse_unmatched_camera_sources(recipe, contract.audio_source_ids, source_audio)
+    assert audible_camera_source_ids(recipe, source_audio) == {"talk"}
+    verify_phone_recipe(contract, recipe, source_audio=source_audio)
+
+
+def test_missing_required_source_asks_instead_of_offering_the_same_rebuild(world):
+    from app.services.creator_render_contract import (
+        _PHONE_REPAIR,
+        AUDIO_SOURCE_CHOICE,
+        AUDIO_SOURCE_MISMATCH,
+        AudioChoiceError,
+        verify_phone_recipe,
+    )
+    from app.services.device_render import device_status
+
+    contract = _contract(world, original_audio="require", audio_source_ids=("talk", "src-b"))
+    _add_confirmed_speaker(world, "src-b")
+    # Re-bind after the speaker exists so the contract still names both, then compile
+    # a recipe that only heard `talk` by running before src-b was required... The
+    # planner below quotes only c1; src-b's words are too thin to ground, so the
+    # job asks instead of pinning a recipe verify would reject.
+    thin = []
+    clock = 0.0
+    for token in ("one", "two", "three", "four", "five", "six"):
+        thin.append({"text": token, "start_s": round(clock, 3), "end_s": round(clock + 0.02, 3)})
+        clock += 0.05
+
+    def load_words(candidate):
+        if candidate.media_id == "src-b":
+            return thin, "en"
+        return _words(), "en"
+
+    with pytest.raises(job_module.SpeechMontageClarification, match="spoken line") as info:
+        job_module.run_phone_speech_montage_job(
+            JOB_ID,
+            world.snapshot,
+            world.candidates,
+            ownership_epoch=3,
+            run_planner=lambda _input: _plan(
+                {"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"}
+            ),
+            load_words=load_words,
+        )
+    assert "src-b" not in str(info.value)
+    assert world.db.commits == 0
+
+    # A recipe that still reaches the verifier with the wrong audible set names
+    # the ids and does not invite rebuilding that same set.
+    contract = _contract(world, original_audio="require", audio_source_ids=("talk",))
+    assert _run(
+        world, _plan({"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"})
+    )
+    recipe = device_status(world.job, "speech_montage").request.recipe
+    for track in recipe.tracks:
+        for clip in track.clips:
+            clip.volume = 0.0
+    source_audio = _source_audio(world)
+    with pytest.raises(AudioChoiceError) as mismatch:
+        verify_phone_recipe(contract, recipe, source_audio=source_audio)
+    assert mismatch.value.alternative == AUDIO_SOURCE_CHOICE
+    assert mismatch.value.alternative != _PHONE_REPAIR
+    assert str(mismatch.value) == AUDIO_SOURCE_MISMATCH
+    assert mismatch.value.expected_audio_source_ids == ("talk",)
+    assert mismatch.value.actual_audible_source_ids == ()
+    assert mismatch.value.field_path == "montage_audio.source_media_ids[]"
+
+
+def test_phone_plan_failed_trace_records_audio_source_ids_only(monkeypatch):
+    from app.services.creator_render_contract import AudioChoiceError
+    from app.tasks.generative_build import _record_phone_plan_failure
+
+    events = []
+    monkeypatch.setattr(
+        "app.services.pipeline_trace.record_pipeline_event",
+        lambda stage, event, data: events.append((stage, event, data)),
+    )
+    _record_phone_plan_failure(
+        AudioChoiceError(
+            "This edit couldn't keep the confirmed camera-audio sources.",
+            field="audio_source_ids",
+            decline_reason="evidence_missing",
+            field_path="montage_audio.source_media_ids[]",
+            alternative=(
+                "Tell me which confirmed clip should keep its sound, "
+                "or say I can leave one of them out."
+            ),
+            expected_audio_source_ids=("talk", "src-b"),
+            actual_audible_source_ids=("talk",),
+        ),
+        failure_reason="phone_plan_unsupported",
+        kind="plan_defect",
+        retry_in_s=None,
+    )
+    assert len(events) == 1
+    stage, event, data = events[0]
+    assert stage == "assembly" and event == "phone_plan_failed"
+    assert data["expected_audio_source_ids"] == ["talk", "src-b"]
+    assert data["actual_audible_source_ids"] == ["talk"]
+    assert "espresso" not in str(data)
+    assert "transcript" not in str(data)
+
+    events.clear()
+    _record_phone_plan_failure(
+        RuntimeError("boom"),
+        failure_reason="phone_plan_failed",
+        kind="bug",
+        retry_in_s=None,
+    )
+    assert "expected_audio_source_ids" not in events[0][2]

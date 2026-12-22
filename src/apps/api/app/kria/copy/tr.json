@@ -1300,6 +1300,7 @@
     "Tell me what you'd like to change and I'll try a different approach.": "Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
     "Tell me where it should go": "Nereye koyayım, söyle",
     "Tell me which clip you mean, and I'll make a new draft.": "Hangi klibi kastettiğini söyle, yeni bir taslak hazırlayayım.",
+    "Tell me which confirmed clip should keep its sound, or say I can leave one of them out.": "Hangi onaylı klibin sesini tutmamı istediğini söyle, ya da birini bırakabileceğimi söyle.",
     "Tell me which length you want.": "Hangi uzunluğu istediğini söyle.",
     "Tell me which option you want and I'll continue.": "Hangi seçeneği istediğini söyle, devam edeyim.",
     "Text landed on {count} of {total} clips.": "Yazı {total} klibin {count} tanesine geldi.",
