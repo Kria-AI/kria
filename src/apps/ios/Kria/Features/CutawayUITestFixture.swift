@@ -25,7 +25,7 @@ enum CutawayUITestFixture {
     }
 
     /// `edit` counts the changes of the edit; `takes` are the versions; `active` is the shown one's place in them.
-    fileprivate static func start(takes: [[String: Any]] = [], active: Int? = nil, review: Bool = false) -> [String: Any] {
+    static func start(takes: [[String: Any]] = [], active: Int? = nil, review: Bool = false) -> [String: Any] {
         ["edit": 0, "takes": takes, "active": active as Any? ?? NSNull(), "undo": NSNull(), "approved": [String](), "review": review]
     }
 
