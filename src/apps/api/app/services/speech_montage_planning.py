@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 import structlog
@@ -484,7 +484,12 @@ def _reclaim(sections: list[GroundedSection], seconds: float) -> bool:
         cut = min(spare, left)
         if cut <= 1e-6:
             continue
-        section.duration_s = section.duration_s - cut
+        # GroundedSection is frozen. Match by identity: two montage parts can compare equal.
+        shortened = replace(section, duration_s=section.duration_s - cut)
+        for index, current in enumerate(sections):
+            if current is section:
+                sections[index] = shortened
+                break
         left -= cut
         changed = True
         if left <= 1e-3:

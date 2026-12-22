@@ -513,6 +513,36 @@ def test_omitted_required_source_is_grounded_before_the_plan_is_ready() -> None:
     assert any("confirmed audio clip" in note for note in result.adjustments)
 
 
+def test_omitted_source_shortens_a_fast_cut_instead_of_crashing() -> None:
+    """The extra confirmed line fits only after a montage part gives up spare time.
+
+    GroundedSection is frozen, so shortening that part must replace it. Mutating
+    duration_s raises FrozenInstanceError and the job never returns a plan.
+    """
+    first, words_a = _speaker("src-a")
+    second, words_b = _speaker("src-b", text="please keep this whole spoken line")
+    result, _ = _run(
+        [first, second, *_others(2)],
+        _plan(
+            {"kind": "montage", "duration_s": 4.0, "cut_s": 1.0},
+            {"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"},
+        ),
+        {"src-a": words_a, "src-b": words_b},
+        required_source_ids=("src-a", "src-b"),
+        speech_required=True,
+        target_duration_s=7,
+        target_is_ceiling=True,
+    )
+    assert result.status == "ready"
+    heard = {section.media_id for section in result.sections if section.kind == "speech"}
+    assert heard == {"src-a", "src-b"}
+    montage = [section for section in result.sections if section.kind == "montage"]
+    assert len(montage) == 1
+    assert 1.0 <= montage[0].duration_s < 4.0
+    assert _span(result) <= 7.0 + 1e-6
+    assert any("shortened a fast-cut" in note for note in result.adjustments)
+
+
 def test_both_required_sources_already_used_stay_unchanged() -> None:
     first, words_a = _speaker("src-a")
     second, words_b = _speaker("src-b")
