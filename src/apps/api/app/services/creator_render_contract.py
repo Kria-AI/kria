@@ -10,11 +10,12 @@ from __future__ import annotations
 import hashlib
 import json
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 from types import UnionType
 from typing import Annotated, Any, Literal, Union, get_args, get_origin, get_type_hints
 
+import structlog
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from app.agents._schemas.creator_agent import CreativeStrategy
@@ -66,6 +67,13 @@ from app.services.clip_order_sequence import (
     stated_anchors,
     unresolved_questions,
 )
+from app.services.contract_check_rollout import (
+    ENFORCE,
+    LOG_ONLY,
+    GenerationCheckRollout,
+    RolloutMode,
+    run_contract_check,
+)
 from app.services.creator_label_reply import label_text_reply
 from app.services.length_policy import (
     DurationBound,
@@ -75,6 +83,9 @@ from app.services.length_policy import (
 )
 from app.services.order_mode import order_mode
 from app.services.talking_clip_anchors import talking_anchor_rows
+
+log = structlog.get_logger(__name__)
+_CREATIVE_DEVIATION_EVENT = "creator_contract_creative_deviation"
 
 CONTRACT_FIELD = "creator_render_requirements"
 REQUIREMENT_VERSION_FIELD = "creator_render_requirements_version"
@@ -2715,6 +2726,111 @@ _SOUNDTRACK_UNREQUESTED = Decline(
 )
 
 
+def _creative_mode(mode: str) -> RolloutMode:
+    if mode in {LOG_ONLY, ENFORCE}:
+        return mode
+    return ENFORCE
+
+
+def _emit_creative_deviation(
+    *,
+    check: str,
+    field_path: str | None,
+    decline_reason: str | None,
+    generation_id: str,
+) -> None:
+    """Check names and ids only. The receipt keeps the creator-facing sentence."""
+    log.info(
+        _CREATIVE_DEVIATION_EVENT,
+        check=check,
+        field_path=field_path,
+        decline_reason=decline_reason,
+        generation_id=generation_id,
+        mode=LOG_ONLY,
+        outcome="declined",
+        blocking=False,
+        count=1,
+    )
+
+
+def _creative_declined(
+    receipts: list[dict[str, Any]],
+    *,
+    name: str,
+    mode: str,
+    generation_id: str,
+    verifier: Callable[[], None],
+    expected: Any = None,
+    actual: Any = None,
+) -> bool:
+    """Run one creative commitment under its stamped mode.
+
+    ``enforce`` re-raises the verifier's own error, so existing callers keep the
+    same exception. ``log_only`` records a deviation and returns True.
+    """
+    resolved = _creative_mode(mode)
+    caught: list[CreatorRenderContractError] = []
+
+    def run() -> None:
+        try:
+            verifier()
+        except CreatorRenderContractError as exc:
+            caught.append(exc)
+            raise
+
+    result = run_contract_check(
+        name,
+        run,
+        rollout=GenerationCheckRollout(
+            generation_id=generation_id,
+            approved=True,
+            modes={name: resolved},
+        ),
+        decline_exceptions=(CreatorRenderContractError,),
+    )
+    if result.outcome == "passed":
+        return False
+    exc = caught[0]
+    if result.blocking:
+        raise exc
+    receipts.append(
+        {
+            "check": name,
+            "field_path": exc.field_path,
+            "decline_reason": exc.decline_reason,
+            "message": str(exc),
+            "expected": expected,
+            "actual": actual,
+            "mode": LOG_ONLY,
+            "outcome": "declined",
+            "blocking": False,
+        }
+    )
+    _emit_creative_deviation(
+        check=name,
+        field_path=exc.field_path,
+        decline_reason=exc.decline_reason,
+        generation_id=generation_id,
+    )
+    return True
+
+
+def creative_deviation_receipts(receipts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Log-only creative declines in ``receipts``, in the order they were recorded."""
+    rows: list[dict[str, Any]] = []
+    for row in receipts:
+        if (
+            isinstance(row, Mapping)
+            and row.get("mode") == LOG_ONLY
+            and row.get("outcome") == "declined"
+            and row.get("blocking") is False
+            and isinstance(row.get("check"), str)
+            and "message" in row
+        ):
+            rows.append(dict(row))
+    return rows
+
+
 def _verify_composition(
     contract: CreatorRenderContract,
     recipe: EditRecipeV2,
@@ -2724,6 +2840,8 @@ def _verify_composition(
     audible: Any,
     picture: Sequence[Any],
     frame: float,
+    creative_check_mode: str = ENFORCE,
+    receipts: list[dict[str, Any]] | None = None,
 ) -> None:
     """The checks that only make sense once the plan commits to a composition (KRI-479).
 
@@ -2735,30 +2853,69 @@ def _verify_composition(
     over ALL tracks, so a long voice would silently stretch the video).
     """
 
+    noted = receipts if receipts is not None else []
+    generation_id = contract.generation_id
     voice_ids = set(contract.audio_source_ids)
     if composition.voice_picture == "hidden" and any(
         isinstance(manifest.get(clip.source_asset_id), OriginalRenderAsset)
         and manifest[clip.source_asset_id].media_id in voice_ids
         for clip in picture
     ):
-        raise _phone_decline(
-            "order_required",
-            "This edit shows the picture of the clip that is only meant to be heard.",
+
+        def _voice_picture() -> None:
+            raise _phone_decline(
+                "order_required",
+                "This edit shows the picture of the clip that is only meant to be heard.",
+            )
+
+        _creative_declined(
+            noted,
+            name="voice_picture_visible",
+            mode=creative_check_mode,
+            generation_id=generation_id,
+            verifier=_voice_picture,
+            expected="hidden",
+            actual="shown",
         )
 
     picture_end = max((c.timeline_start + c.source_duration / c.rate for c in picture), default=0.0)
     if any(layer.end > picture_end + frame for layer in recipe.text_layers):
         # A title held past the last shot would sit over black (or stretch the video).
-        raise _phone_decline(
-            "exact_texts",
-            "This edit keeps confirmed text on screen after the picture has ended.",
-            field_path="opening_title_duration_s",
+        text_end = max(layer.end for layer in recipe.text_layers)
+
+        def _text_past() -> None:
+            raise _phone_decline(
+                "exact_texts",
+                "This edit keeps confirmed text on screen after the picture has ended.",
+                field_path="opening_title_duration_s",
+            )
+
+        _creative_declined(
+            noted,
+            name="text_past_picture",
+            mode=creative_check_mode,
+            generation_id=generation_id,
+            verifier=_text_past,
+            expected=round(picture_end, 3),
+            actual=round(text_end, 3),
         )
     if recipe.duration > picture_end + frame:
-        raise _phone_decline(
-            "duration_s",
-            "This edit's voice or text runs past the end of the picture.",
-            field_path="target_duration_s",
+
+        def _duration_past() -> None:
+            raise _phone_decline(
+                "duration_s",
+                "This edit's voice or text runs past the end of the picture.",
+                field_path="target_duration_s",
+            )
+
+        _creative_declined(
+            noted,
+            name="duration_past_picture",
+            mode=creative_check_mode,
+            generation_id=generation_id,
+            verifier=_duration_past,
+            expected=round(picture_end, 3),
+            actual=round(recipe.duration, 3),
         )
 
     extras = [
@@ -2770,11 +2927,23 @@ def _verify_composition(
         and not isinstance(manifest.get(clip.source_asset_id), OriginalRenderAsset)
     ]
     if extras or music_bed_audible(recipe) is not None or recipe.audio.narration_asset_id:
-        raise CreatorRenderContractError(
-            "This edit has a soundtrack you didn't ask for.",
-            decline_reason=_SOUNDTRACK_UNREQUESTED.reason,
-            field_path="audio_strategy",
-            alternative=_SOUNDTRACK_UNREQUESTED.alternative,
+
+        def _extra_soundtrack() -> None:
+            raise CreatorRenderContractError(
+                "This edit has a soundtrack you didn't ask for.",
+                decline_reason=_SOUNDTRACK_UNREQUESTED.reason,
+                field_path="audio_strategy",
+                alternative=_SOUNDTRACK_UNREQUESTED.alternative,
+            )
+
+        _creative_declined(
+            noted,
+            name="unrequested_soundtrack",
+            mode=creative_check_mode,
+            generation_id=generation_id,
+            verifier=_extra_soundtrack,
+            expected="voice_only",
+            actual="extra_soundtrack",
         )
 
     voice = sorted(
@@ -2789,18 +2958,45 @@ def _verify_composition(
         ),
         key=lambda clip: clip.timeline_start,
     )
-    expected = composition.voice_span_s if composition.voice_span_s is not None else picture_end
+    voice_end = composition.voice_span_s if composition.voice_span_s is not None else picture_end
     covered = 0.0
+    gap_noted = False
     for clip in voice:
-        if clip.timeline_start > covered + frame:
-            raise _phone_decline(
-                "audio_source_ids",
-                "This edit's voice has a gap or starts late instead of playing straight through.",
+        if clip.timeline_start > covered + frame and not gap_noted:
+
+            def _voice_gap() -> None:
+                raise _phone_decline(
+                    "audio_source_ids",
+                    "This edit's voice has a gap or starts late instead of playing "
+                    "straight through.",
+                )
+
+            gap_noted = True
+            _creative_declined(
+                noted,
+                name="voice_gap",
+                mode=creative_check_mode,
+                generation_id=generation_id,
+                verifier=_voice_gap,
+                expected="contiguous",
+                actual="gap",
             )
         covered = max(covered, clip.timeline_start + clip.source_duration / clip.rate)
-    if not voice or covered < expected - voice_tail_slack_s(expected) - frame:
-        raise _phone_decline(
-            "audio_source_ids", "This edit's voice stops before the end of the picture."
+    if not voice or covered < voice_end - voice_tail_slack_s(voice_end) - frame:
+
+        def _voice_early() -> None:
+            raise _phone_decline(
+                "audio_source_ids", "This edit's voice stops before the end of the picture."
+            )
+
+        _creative_declined(
+            noted,
+            name="voice_early_end",
+            mode=creative_check_mode,
+            generation_id=generation_id,
+            verifier=_voice_early,
+            expected=round(voice_end, 3),
+            actual=round(covered, 3),
         )
 
     from app.pipeline.unified_montage import MIN_READABLE_SHOT_S  # noqa: PLC0415
@@ -2812,11 +3008,24 @@ def _verify_composition(
         whole = source_seconds.get(clip.source_asset_id)
         if shown + frame / 2 >= floor or (whole is not None and shown + 0.05 + 2 * frame >= whole):
             continue
-        raise _phone_decline(
-            "duration_s",
-            "A shot in this edit is too short to be seen.",
-            field_path="target_duration_s",
+
+        def _short_shot() -> None:
+            raise _phone_decline(
+                "duration_s",
+                "A shot in this edit is too short to be seen.",
+                field_path="target_duration_s",
+            )
+
+        _creative_declined(
+            noted,
+            name="short_shot",
+            mode=creative_check_mode,
+            generation_id=generation_id,
+            verifier=_short_shot,
+            expected=round(floor, 3),
+            actual=round(shown, 3),
         )
+        break
 
 
 def text_source_group(
@@ -2940,6 +3149,8 @@ def check_recipe_duration(
     brand_tail_s: float | None = None,
     exact_tolerance_s: float | None = None,
     emit_observation: bool = True,
+    creative_check_mode: str = ENFORCE,
+    receipts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """The length promise `verify_phone_recipe` checks, for an edit of ``duration_s``.
 
@@ -2974,7 +3185,22 @@ def check_recipe_duration(
         drift = abs(duration_s - contract.duration_s)
         allowed = exact_tolerance_s if exact_tolerance_s is not None else contract.duration_s * 0.1
         if drift > allowed + 1e-9:
-            raise _phone_decline("duration_s", "This edit couldn't keep the confirmed length.")
+            noted = receipts if receipts is not None else []
+
+            def _drift() -> None:
+                raise _phone_decline("duration_s", "This edit couldn't keep the confirmed length.")
+
+            declined = _creative_declined(
+                noted,
+                name="duration_drift",
+                mode=creative_check_mode,
+                generation_id=contract.generation_id,
+                verifier=_drift,
+                expected=contract.duration_s,
+                actual=duration_s,
+            )
+            if declined and receipts is None:
+                return noted[-1]
     return None
 
 
@@ -3011,6 +3237,106 @@ def creator_length_note(
     return f"The video runs about {actual} seconds; you asked for {requested:g}"
 
 
+# One honest line per creative miss. No creator wording: the receipt already has the
+# check, and the chat must not repeat private on-screen text.
+_DEVIATION_NOTES: dict[str, tuple[str, str]] = {
+    "unresolved": (
+        "One choice is still open, so this video is the version I could finish",
+        "Bir seçim hâlâ açık, o yüzden videoyu bitirebildiğim haliyle hazırladım",
+    ),
+    "require_voiceover": (
+        "Your recorded voice isn't in this video",
+        "Kayıtlı sesin bu videoda yok",
+    ),
+    "original_audio_forbid": (
+        "This video still plays camera sound you asked me to turn off",
+        "Bu videoda kapatmamı istediğin kamera sesi hâlâ var",
+    ),
+    "original_audio_require": (
+        "This video doesn't play the camera sound you asked for",
+        "Bu videoda istediğin kamera sesi yok",
+    ),
+    "original_audio_silent": (
+        "None of your clips has sound, so this video has no camera audio",
+        "Kliplerinin hiçbirinde ses yok, o yüzden bu videoda kamera sesi yok",
+    ),
+    "audio_source_ids": (
+        "This video doesn't play the exact camera-audio clips you confirmed",
+        "Bu video, onayladığın kamera sesi kliplerini aynen çalmıyor",
+    ),
+    "voice_picture_visible": (
+        "This video shows a clip that was only meant to be heard",
+        "Bu video, yalnızca duyulması gereken bir klibi gösteriyor",
+    ),
+    "text_past_picture": (
+        "Confirmed text stays on screen after the picture ends",
+        "Onaylanan yazı, görüntü bittikten sonra da ekranda kalıyor",
+    ),
+    "duration_past_picture": (
+        "The voice or text runs past the end of the picture",
+        "Ses veya yazı, görüntünün bitişinden sonra da sürüyor",
+    ),
+    "unrequested_soundtrack": (
+        "This video has a soundtrack you didn't ask for",
+        "Bu videoda istemediğin bir müzik var",
+    ),
+    "voice_gap": (
+        "The voice has a gap or starts late instead of playing straight through",
+        "Ses, baştan sona kesintisiz çalmak yerine geç başlıyor ya da arada kesiliyor",
+    ),
+    "voice_early_end": (
+        "The voice stops before the end of the picture",
+        "Ses, görüntü bitmeden kesiliyor",
+    ),
+    "short_shot": (
+        "One shot is shorter than it needs to be to read",
+        "Bir sahne, okunacak kadar uzun değil",
+    ),
+    "exact_texts_missing": (
+        "Some confirmed on-screen text is missing from this video",
+        "Onaylanan ekran yazısının bir kısmı bu videoda yok",
+    ),
+    "exact_texts_short": (
+        "Confirmed text doesn't stay on screen as long as you asked",
+        "Onaylanan yazı, istediğin süre boyunca ekranda kalmıyor",
+    ),
+    "exact_texts_placement": (
+        "Confirmed text isn't in the place you asked for",
+        "Onaylanan yazı, istediğin yerde değil",
+    ),
+    "order_required": (
+        "The clips aren't in the order you confirmed",
+        "Klipler, onayladığın sırada değil",
+    ),
+    "duration_drift": (
+        "This video isn't the length you confirmed",
+        "Bu video, onayladığın uzunlukta değil",
+    ),
+}
+_GENERIC_DEVIATION_NOTE = (
+    "This video leaves out one detail I couldn't match exactly",
+    "Bu videoda tam tutturamadığım bir ayrıntı eksik",
+)
+
+
+def creator_contract_deviation_notes(receipts: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Honest lines for creative commitments this render could not keep.
+
+    ``say`` follows the reply language the caller has bound, the same channel as
+    the other "what Kria changed" notes. One line per kind of miss.
+    """
+    notes: list[str] = []
+    seen: set[str] = set()
+    for row in creative_deviation_receipts(receipts):
+        en, tr = _DEVIATION_NOTES.get(str(row.get("check") or ""), _GENERIC_DEVIATION_NOTE)
+        note = say(en=en, tr=tr)
+        if note in seen:
+            continue
+        seen.add(note)
+        notes.append(note)
+    return notes
+
+
 def visual_contract_media_id(visual_id: str) -> str:
     """The creator order contract's identity for a Visuals-pool source."""
     return f"asset-{visual_id}"
@@ -3027,14 +3353,18 @@ def _contract_media_id(asset: object) -> str | None:
 
 
 def _verify_hidden_parts(
-    contract: CreatorRenderContract, recipe: EditRecipeV2, manifest: Mapping[str, Any]
+    contract: CreatorRenderContract,
+    recipe: EditRecipeV2,
+    manifest: Mapping[str, Any],
 ) -> None:
     """Leverkusen M2: no clip of the recipe reads a second of a part the creator hid.
 
     Every track (picture, sound, overlay) of every original or Visuals video is checked by
     its own source window: a crossfade overlaps two clips on the timeline, never reads
     outside either window (`KriaMediaEngine` ClipTransitionTiming), and a held frame is the
-    window's last one. An end part needs the file's length; a clip without one is refused.
+    window's last one. An end part needs the file's length. A clip without one is refused
+    in both check modes: passing an unknown length as infinite would place the hidden end
+    at infinity, and the overlap check would never see it.
     """
     by_media: dict[str, list[HiddenPart]] = {}
     for row in contract.hidden_parts:
@@ -3052,7 +3382,8 @@ def _verify_hidden_parts(
             length = lengths.get(clip.source_asset_id)
             if length is None and any(part.edge == "end" for part in parts):
                 raise _phone_decline(
-                    "hidden_parts", "I couldn't check that this edit leaves out the part you hid."
+                    "hidden_parts",
+                    "I couldn't check that this edit leaves out the part you hid.",
                 )
             if shows_hidden(
                 clip.source_start,
@@ -3080,6 +3411,7 @@ def verify_phone_recipe(
     length_policy: Any = None,
     max_export_duration_s: float | None = None,
     brand_tail_s: float | None = None,
+    creative_check_mode: RolloutMode = ENFORCE,
 ) -> list[dict[str, Any]]:
     """Check a compiled phone recipe against the pinned contract.
 
@@ -3087,13 +3419,34 @@ def verify_phone_recipe(
     commitments: it adds the voice / shot-floor / soundtrack / overrun checks and tightens
     the duration tolerance from 10 % to ``max(0.1 s, 1 frame)`` (the composer sums exact
     shots, so a looser bound only hides drift). ``None`` leaves every legacy lane unchanged.
+
+    ``creative_check_mode`` defaults to ``enforce`` so tests and internal probes stay
+    strict. Production passes the job's stamped mode. ``log_only`` records a creative
+    miss (order, text, audio choice, composition, legacy length drift) and still
+    returns receipts. Schema, hidden-part (a shown span, and an end whose file length
+    is unknown), export-cap, doubled-soundtrack, missing probe and unverified-source
+    checks always raise.
     """
+    mode = _creative_mode(creative_check_mode)
+    receipts: list[dict[str, Any]] = []
     if contract.unresolved:
-        raise unresolved_decline(contract.unresolved[0])
+        unresolved_message = contract.unresolved[0]
+
+        def _unresolved() -> None:
+            raise unresolved_decline(unresolved_message)
+
+        _creative_declined(
+            receipts,
+            name="unresolved",
+            mode=mode,
+            generation_id=contract.generation_id,
+            verifier=_unresolved,
+            expected=[],
+            actual=len(contract.unresolved),
+        )
     manifest = {asset.id: asset for asset in recipe.asset_manifest.assets}
     if contract.hidden_parts:
         _verify_hidden_parts(contract, recipe, manifest)
-    receipts: list[dict[str, Any]] = []
     observation = check_recipe_duration(
         contract,
         recipe.duration,
@@ -3101,6 +3454,8 @@ def verify_phone_recipe(
         max_export_duration_s=max_export_duration_s,
         brand_tail_s=brand_tail_s,
         exact_tolerance_s=max(0.1, 1 / recipe.frame_rate) if composition is not None else None,
+        creative_check_mode=mode,
+        receipts=receipts,
     )
     if observation is not None:
         receipts.append(observation)
@@ -3126,8 +3481,21 @@ def verify_phone_recipe(
             for clip in track.clips
         )
         if not voice_is_audible:
-            raise _phone_decline(
-                "require_voiceover", "This edit needs your recorded voice before it can render."
+
+            def _missing_voice() -> None:
+                raise _phone_decline(
+                    "require_voiceover",
+                    "This edit needs your recorded voice before it can render.",
+                )
+
+            _creative_declined(
+                receipts,
+                name="require_voiceover",
+                mode=mode,
+                generation_id=contract.generation_id,
+                verifier=_missing_voice,
+                expected=True,
+                actual=False,
             )
     original_ids = {
         asset.media_id
@@ -3172,9 +3540,23 @@ def verify_phone_recipe(
         # A bed that names the camera's file plays the camera audio too.
         original_ids.add(bed_asset.media_id)
     if contract.original_audio == "forbid" and original_ids:
-        raise _audio_decline(
-            "original_audio", "This edit can't use the camera audio you turned off."
+
+        def _forbid_camera() -> None:
+            raise _audio_decline(
+                "original_audio", "This edit can't use the camera audio you turned off."
+            )
+
+        _creative_declined(
+            receipts,
+            name="original_audio_forbid",
+            mode=mode,
+            generation_id=contract.generation_id,
+            verifier=_forbid_camera,
+            expected="forbid",
+            actual=sorted(original_ids),
         )
+    # Missing probe metadata is an integrity failure: the render cannot prove what
+    # it played, so this stays blocking in both modes.
     if (contract.original_audio == "require" or contract.audio_source_ids) and source_audio is None:
         raise _phone_decline(
             "audio_source_ids" if contract.audio_source_ids else "original_audio",
@@ -3186,14 +3568,49 @@ def verify_phone_recipe(
         and source_audio
         and not any(source_audio.values())
     ):
-        raise _no_footage_sound_decline(
-            "audio_source_ids" if contract.audio_source_ids else "original_audio"
+        silent_field = "audio_source_ids" if contract.audio_source_ids else "original_audio"
+
+        def _silent_clips() -> None:
+            raise _no_footage_sound_decline(silent_field)
+
+        _creative_declined(
+            receipts,
+            name="original_audio_silent",
+            mode=mode,
+            generation_id=contract.generation_id,
+            verifier=_silent_clips,
+            expected=silent_field,
+            actual="silent",
         )
     if contract.original_audio == "require" and not original_ids:
-        raise _audio_decline("original_audio", "This edit needs audible camera audio.")
+
+        def _require_camera() -> None:
+            raise _audio_decline("original_audio", "This edit needs audible camera audio.")
+
+        _creative_declined(
+            receipts,
+            name="original_audio_require",
+            mode=mode,
+            generation_id=contract.generation_id,
+            verifier=_require_camera,
+            expected="require",
+            actual=sorted(original_ids),
+        )
     if contract.audio_source_ids and original_ids != set(contract.audio_source_ids):
-        raise _audio_decline(
-            "audio_source_ids", "This edit couldn't keep the confirmed camera-audio sources."
+
+        def _audio_sources() -> None:
+            raise _audio_decline(
+                "audio_source_ids", "This edit couldn't keep the confirmed camera-audio sources."
+            )
+
+        _creative_declined(
+            receipts,
+            name="audio_source_ids",
+            mode=mode,
+            generation_id=contract.generation_id,
+            verifier=_audio_sources,
+            expected=list(contract.audio_source_ids),
+            actual=sorted(original_ids),
         )
 
     picture = sorted(
@@ -3210,6 +3627,8 @@ def verify_phone_recipe(
             audible=audible,
             picture=picture,
             frame=frame,
+            creative_check_mode=mode,
+            receipts=receipts,
         )
 
     def _run_can_be_visible(run) -> bool:  # noqa: ANN001
@@ -3324,12 +3743,26 @@ def verify_phone_recipe(
             # line. Every name must still be a whole visible layer.
             continue
         if not matches:
-            raise _phone_decline(
-                "exact_texts",
-                "This edit is missing confirmed on-screen text.",
-                field_path=text_field_path(requirement),
-                missing_text=requirement.text,
+            missing = requirement
+
+            def _missing_text(req: TextRequirement = missing) -> None:
+                raise _phone_decline(
+                    "exact_texts",
+                    "This edit is missing confirmed on-screen text.",
+                    field_path=text_field_path(req),
+                    missing_text=req.text,
+                )
+
+            _creative_declined(
+                receipts,
+                name="exact_texts_missing",
+                mode=mode,
+                generation_id=contract.generation_id,
+                verifier=_missing_text,
+                expected={"role": missing.role, "present": True},
+                actual={"matches": 0},
             )
+            continue
         if requirement.duration_s is not None:
             matches = [
                 row
@@ -3337,15 +3770,29 @@ def verify_phone_recipe(
                 if row["end_s"] - row["start_s"] + frame >= requirement.duration_s
             ]
             if not matches:
-                raise _placement_decline(
-                    requirement,
-                    "This edit couldn't keep confirmed text on screen long enough.",
-                    field_path=(
-                        "opening_title_duration_s"
-                        if requirement.role == "opening"
-                        else text_field_path(requirement)
-                    ),
+                short = requirement
+
+                def _short_text(req: TextRequirement = short) -> None:
+                    raise _placement_decline(
+                        req,
+                        "This edit couldn't keep confirmed text on screen long enough.",
+                        field_path=(
+                            "opening_title_duration_s"
+                            if req.role == "opening"
+                            else text_field_path(req)
+                        ),
+                    )
+
+                _creative_declined(
+                    receipts,
+                    name="exact_texts_short",
+                    mode=mode,
+                    generation_id=contract.generation_id,
+                    verifier=_short_text,
+                    expected={"role": short.role, "duration_s": short.duration_s},
+                    actual={"long_enough": False},
                 )
+                continue
         if requirement.role == "opening":
             matches = [row for row in matches if row["start_s"] <= frame]
         elif requirement.role == "closing":
@@ -3404,26 +3851,52 @@ def verify_phone_recipe(
             ):
                 matches = []
         if not matches:
-            raise _placement_decline(
-                requirement,
-                "This edit put confirmed text in the wrong place.",
-                field_path=text_field_path(requirement),
+            misplaced = requirement
+
+            def _misplaced_text(req: TextRequirement = misplaced) -> None:
+                raise _placement_decline(
+                    req,
+                    "This edit put confirmed text in the wrong place.",
+                    field_path=text_field_path(req),
+                )
+
+            _creative_declined(
+                receipts,
+                name="exact_texts_placement",
+                mode=mode,
+                generation_id=contract.generation_id,
+                verifier=_misplaced_text,
+                expected={"role": misplaced.role},
+                actual={"placed": False},
             )
     if contract.order_required:
-        actual: list[str] = []
+        actual_order: list[str] = []
         for clip in picture:
             # KRI-1069: a Visuals photo or video sits in the order under its manifest id.
+            # An unverified source is an integrity failure and stays blocking.
             media_id = _contract_media_id(manifest.get(clip.source_asset_id))
             if media_id is None:
                 raise _phone_decline(
                     "order_required",
                     "This edit has an unverified picture source in the confirmed order.",
                 )
-            if not actual or actual[-1] != media_id:
-                actual.append(media_id)
-        if not contract.order_ids or tuple(actual) != contract.order_ids:
-            raise _phone_decline(
-                "order_required", "This edit couldn't keep the confirmed clip order."
+            if not actual_order or actual_order[-1] != media_id:
+                actual_order.append(media_id)
+        if not contract.order_ids or tuple(actual_order) != contract.order_ids:
+
+            def _wrong_order() -> None:
+                raise _phone_decline(
+                    "order_required", "This edit couldn't keep the confirmed clip order."
+                )
+
+            _creative_declined(
+                receipts,
+                name="order_required",
+                mode=mode,
+                generation_id=contract.generation_id,
+                verifier=_wrong_order,
+                expected=list(contract.order_ids),
+                actual=list(actual_order),
             )
     receipts.append({"duration_s": recipe.duration, "verified": True})
     return receipts
