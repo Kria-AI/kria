@@ -533,6 +533,23 @@ def _cases() -> dict[str, tuple[str, list]]:
             story_footage=footage,
         ),
     )
+    from app.kria.recap_highlights_ask import RecapCandidate
+
+    add(
+        "recap_highlights",
+        cq.CONFLICT_RECAP_HIGHLIGHTS,
+        {"edit_format": "montage", "montage_mode": "recap_2026"},
+        _brief(),
+        {"clip_assignments": []},
+        ChoiceCapability(
+            creator_id="u",
+            creator_request="2026 recap",
+            recap_footage=[
+                RecapCandidate("p1", "Fenerbahçe maçı", ("a", "b"), 7),
+                RecapCandidate("p2", "Bodrum'da yaz", ("c",), 8),
+            ],
+        ),
+    )
     return cases
 
 

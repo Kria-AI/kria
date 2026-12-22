@@ -818,6 +818,8 @@ class UnifiedMontagePlan:
     text_question: dict[str, Any] | None = None
     # Phase 1 glossary stamp details: curve id, skip reason, per-cut nominal vs final.
     glossary_receipt: dict[str, Any] = field(default_factory=dict)
+    # Opt-in 2026 recap receipt. Empty on every other plan so records stay as is.
+    recap_receipt: dict[str, Any] = field(default_factory=dict)
 
     @property
     def text_parts(self) -> list[StoryPart]:
@@ -1054,6 +1056,8 @@ class UnifiedMontagePlan:
         record["glossary"] = glossary_stamp(self.glossary_receipt.get("pacing_curve"))
         if self.glossary_receipt:
             record["pacing"] = self.glossary_receipt
+        if self.recap_receipt:
+            record["recap"] = dict(self.recap_receipt)
         return record
 
     def guided_edit(self, *, generation_attempt_id: str | None = None) -> dict[str, Any]:
@@ -1116,14 +1120,22 @@ def _grow(frames: list[int], ceilings: Sequence[int], target: int) -> int:
     return total
 
 
-def _shrink(frames: list[int], labelled: Sequence[bool], total: int, target: int) -> int:
+def _shrink(
+    frames: list[int],
+    labelled: Sequence[bool],
+    total: int,
+    target: int,
+    *,
+    min_frames: int | None = None,
+) -> int:
     """Take one frame at a time from unlabelled cuts down to the shortest cut."""
+    floor = _MIN_UNLABELLED_FRAMES if min_frames is None else min_frames
     while total > target:
         shrank = False
         for index in range(len(frames)):
             if total <= target:
                 break
-            if not labelled[index] and frames[index] > _MIN_UNLABELLED_FRAMES:
+            if not labelled[index] and frames[index] > floor:
                 frames[index] -= 1
                 total -= 1
                 shrank = True
@@ -2291,6 +2303,41 @@ def plan_unified_montage(
         # promises it. A hand reorder made since is the later word and keeps its order.
         view = replace(view, order_by_capture=True)
     strategy = _without_withdrawn_texts(strategy or {}, view.withdrawn_texts)
+    from app.kria.recap_highlights_ask import confirmed_from_strategy  # noqa: PLC0415
+    from app.kria.reply_language import current_reply_language  # noqa: PLC0415
+    from app.pipeline.recap_2026 import (
+        FLOOR_S as RECAP_FLOOR_S,
+    )
+    from app.pipeline.recap_2026 import (
+        assign_months,
+        choose_submode,
+        early_window_start,
+        half_beat_grid,
+        is_recap,
+        month_name,
+        pick_highlight_items,
+        space_breathers,
+        thin_items,
+        title_lines,
+        trim_callout,
+        year_of,
+    )
+
+    recap = is_recap(strategy)
+    recap_language = current_reply_language() or "en"
+    recap_zone, recap_zone_basis = display_timezone([clip.facts for clip in (*clips, *visuals)])
+    recap_submode = "event_highlight"
+    recap_confirmed, recap_skipped = confirmed_from_strategy(strategy)
+    recap_highlight_ids: list[str] = []
+    recap_callouts: dict[str, str] = {}
+    recap_ai_breathers: list[str] = []
+    recap_month_by_id: dict[str, int] = {}
+    recap_dropped: list[str] = []
+    recap_years: list[int] = []
+    recap_opening_swapped = False
+    recap_creator_labels = bool(
+        view.wants_per_clip_text or strategy.get("shot_labels") or view.clip_literals
+    )
     creator_omissions = creator_omission_outcomes(strategy)
     if (
         view.version is not None
@@ -2352,6 +2399,16 @@ def plan_unified_montage(
     # the chronology by its own capture time, before the creator's sequence ("open on the
     # lineup sheet") seats anything, exactly as the render contract pins it. Undated
     # Visuals keep their spread slot below.
+    if recap and not creator_order and not view.order_said:
+        recap_submode = str(strategy.get("recap_submode") or "") or choose_submode(
+            [*clips, *visuals],
+            zone=recap_zone,
+            highlights_only=strategy.get("recap_highlights_only") is True,
+        )
+        if recap_submode == "chronological":
+            view = replace(view, order_by_capture=True)
+        elif not creator_order and not view.order_said:
+            story_default = True
     timed_visuals = (
         [visual for visual in visuals if visual.capture_time is not None]
         if view.order_by_capture
@@ -2456,6 +2513,61 @@ def plan_unified_montage(
         # Visuals that did not join the chronology keep their spread slot, and the
         # receipt says their place is not the filmed order.
         fallback_ids = [*fallback_ids, *(v.media_id for v in spread_visuals)]
+
+    if recap:
+        recap_month_by_id = assign_months(ordered, recap_zone)
+        recap_years = sorted(
+            {
+                year
+                for clip in ordered
+                if (year := year_of(clip.capture_time, recap_zone)) is not None
+            }
+        )
+        groups: list[list[str]] = []
+        for row in recap_confirmed:
+            label_words = set(row["label"].casefold().split())
+            matched = [
+                clip.media_id
+                for clip in ordered
+                if label_words
+                & set(
+                    " ".join(
+                        str((clip.analysis or {}).get(key) or "")
+                        for key in ("summary", "activity", "setting", "subject", "description")
+                    )
+                    .casefold()
+                    .split()
+                    + str(clip.place or "").casefold().split()
+                )
+            ]
+            groups.append(matched or [clip.media_id for clip in ordered[1:-1][:1]])
+        if recap_confirmed and not recap_skipped and not recap_creator_labels:
+            recap_highlight_ids = space_breathers(
+                ordered_ids(ordered), pick_highlight_items(ordered, groups)
+            )
+            for media_id, row in zip(recap_highlight_ids, recap_confirmed, strict=False):
+                recap_callouts[media_id] = trim_callout(row["label"])
+        elif recap_skipped or not recap_confirmed:
+            ranked = sorted(
+                ordered[1:-1], key=lambda clip: -float((clip.analysis or {}).get("hook_score") or 0)
+            )
+            recap_ai_breathers = space_breathers(
+                ordered_ids(ordered), [clip.media_id for clip in ranked[:3]]
+            )
+            recap_highlight_ids = list(recap_ai_breathers)
+        ordered, recap_dropped = thin_items(
+            ordered,
+            highlight_ids=recap_highlight_ids,
+            month_by_id=recap_month_by_id,
+            submode=recap_submode,
+        )
+        if ordered and str((ordered[0].analysis or {}).get("visual_quality") or "").casefold() in {
+            "poor",
+            "blurry",
+        }:
+            if len(ordered) > 1:
+                ordered = [ordered[1], ordered[0], *ordered[2:]]
+                recap_opening_swapped = True
 
     # Leverkusen M2: parts of a clip the creator asked never to show. Every window below is
     # kept out of them, and a privacy ask nobody settled (no clip, edge or seconds) is never
@@ -2636,6 +2748,24 @@ def plan_unified_montage(
             group_id=group_id,
         )
 
+    recap_subtitle = None
+    if recap and not recap_creator_labels:
+        labels = {}
+        if recap_submode == "chronological":
+            for index, clip in enumerate(ordered):
+                if index == 0:
+                    continue
+                month = recap_month_by_id.get(clip.media_id)
+                if month is None:
+                    continue
+                labels[clip.media_id] = ClipLabel(
+                    media_id=clip.media_id,
+                    text=month_name(month, recap_language),
+                    provenance="brief",
+                    min_display_s=0.2,
+                    group_id=f"recap-month-{month}",
+                )
+
     # ── title and typography ─────────────────────────────────────────────────
     title, title_source = _title(
         strategy,
@@ -2664,6 +2794,11 @@ def plan_unified_montage(
             dropped_reasons[media_id] = "no_fact"
     if not title:
         title_source = "none"
+    if recap and not _nfc(strategy.get("opening_title")):
+        line1, recap_subtitle = title_lines(recap_language)
+        title, title_source = line1, "recap"
+    elif recap:
+        _line1, recap_subtitle = title_lines(recap_language, title)
 
     from app.pipeline.glossary_pacing import (  # noqa: PLC0415
         explicit_burst_ask,
@@ -2688,20 +2823,25 @@ def plan_unified_montage(
         ),
         approved_windows=has_approved_windows,
         holds=curve_hold,
-        labels=bool(labels),
+        labels=bool(labels) and not recap,
         cadence=bool(strategy.get("montage_cadence")) or mixed_media_timing is not None,
         story=story_floor_s is not None,
         spoken=bool(seats.roles) or seats.opening is not None or seats.quiet_close is not None,
         freezes=bool(view.freezes),
         clip_speed=bool(view.speeds),
         explicit_burst=explicit_burst_ask(strategy),
+        recap=recap,
+        recap_creator_labels=recap_creator_labels,
     )
-    curve_nominals = nominals_for(curve_id, ordered) if curve_id else None
+    curve_nominals = (
+        nominals_for(curve_id, ordered, highlight_ids=recap_highlight_ids) if curve_id else None
+    )
 
     if (
         approved_length_plan is None
         and song_duration_s is None
         and not visuals
+        and not recap
         and not creator_duration_proven
         and view.target_duration_s is None
         and natural_length_owner(strategy) == "footage"
@@ -2850,6 +2990,8 @@ def plan_unified_montage(
             want_s = holds[clip.media_id].hold_s
         elif row is not None:
             want_s = row.nominal_s
+        elif recap and not recap_creator_labels and clip.kind == "image":
+            want_s = unheld_still_frames(None) / FPS
         elif clip.kind == "image" and (mixed_media_timing is not None or label is None):
             want_s = unheld_still_frames(mixed_media_timing) / FPS
         else:
@@ -2871,7 +3013,9 @@ def plan_unified_montage(
             short.append(clip.media_id)
         wanted.append(min(want, cap))
         capacity.append(cap)
-    labelled = [clip.media_id in labels for clip in ordered]
+    labelled = [
+        False if recap and not recap_creator_labels else clip.media_id in labels for clip in ordered
+    ]
     floor_frames = int(math.ceil(MIN_TOTAL_S * FPS))
     # A strategy target is model/client data until the caller supplies
     # authoritative creator-duration proof. Brief timing is already trusted.
@@ -2944,14 +3088,26 @@ def plan_unified_montage(
     if not approved_windows and total > target_frames and target_s:
         # Longer than the creator asked for: only unlabelled cuts may shrink,
         # and never below the shortest cut a montage should have.
-        total = _shrink(wanted, labelled, total, max(target_frames, floor_frames))
+        total = _shrink(
+            wanted,
+            labelled,
+            total,
+            max(target_frames, floor_frames),
+            min_frames=int(round(RECAP_FLOOR_S * FPS)) if recap else None,
+        )
     song_dropped: list[str] = []
     if song_duration_s is not None and not approved_windows:
         song_cap = int(math.floor(float(song_duration_s) * FPS + 1e-6))
         if song_cap < floor_frames:
             raise ValueError("the song is too short to make a montage")
         if total > song_cap:
-            total = _shrink(wanted, labelled, total, max(song_cap, floor_frames))
+            total = _shrink(
+                wanted,
+                labelled,
+                total,
+                max(song_cap, floor_frames),
+                min_frames=int(round(RECAP_FLOOR_S * FPS)) if recap else None,
+            )
         # Still longer than the song: trim the last cut, and drop trailing clips
         # whose cut would fall under the shortest a cut can be. Dropped ids are
         # named on the receipt; nothing is silently cut.
@@ -2961,7 +3117,8 @@ def plan_unified_montage(
             last = max((i for i, held in enumerate(pinned) if not held), default=None)
             if last is None:
                 raise ValueError("the song is too short for the photo lengths you asked for")
-            if wanted[last] - excess >= int(math.ceil(MIN_VIDEO_CUT_S * FPS)) or len(ordered) == 1:
+            video_floor = RECAP_FLOOR_S if recap else MIN_VIDEO_CUT_S
+            if wanted[last] - excess >= int(math.ceil(video_floor * FPS)) or len(ordered) == 1:
                 wanted[last] = max(1, wanted[last] - excess)
                 total = sum(wanted)
                 break
@@ -3000,13 +3157,19 @@ def plan_unified_montage(
         for clip, frames, cap_frames, ceiling, row in zip(
             ordered, wanted, capacity, growth_ceiling, curve_rows, strict=True
         ):
-            tiny = clip.kind != "image" and clip.duration_s < MIN_VIDEO_CUT_S
+            tiny = clip.kind != "image" and clip.duration_s < (
+                RECAP_FLOOR_S if recap else MIN_VIDEO_CUT_S
+            )
             nominal = (
                 int(math.floor(clip.duration_s * 1000)) if tiny else int(round(frames * 1000 / FPS))
             )
             label = labels.get(clip.media_id)
             floor_ms = (
-                int(math.floor(label.min_display_s * 1000)) - 1 if label else _MIN_UNLABELLED_MS
+                int(round(RECAP_FLOOR_S * 1000))
+                if recap
+                else int(math.floor(label.min_display_s * 1000)) - 1
+                if label
+                else _MIN_UNLABELLED_MS
             )
             nominal_ms.append(nominal)
             if clip.media_id in holds:
@@ -3014,7 +3177,7 @@ def plan_unified_montage(
                 lo_ms.append(nominal)
                 hi_ms.append(nominal)
                 continue
-            if row is not None and curve_id == "steady_phrase" and not tiny:
+            if row is not None and curve_id in {"steady_phrase", "recap_2026"} and not tiny:
                 band_lo = int(round(row.lo_s * 1000))
                 band_hi = int(round(row.hi_s * 1000))
                 cap_ms = int(round(cap_frames * 1000 / FPS))
@@ -3042,6 +3205,8 @@ def plan_unified_montage(
         total_ms = sum(nominal_ms)
         window_s = total_ms / 1000
         beats = sorted({float(b) for b in (song_beats or ()) if math.isfinite(float(b))})
+        if recap:
+            beats = half_beat_grid(beats)
         window_start, _window_end = auto_best_section(
             beats,
             window_s=window_s,
@@ -3098,7 +3263,7 @@ def plan_unified_montage(
             start, end = 0.0, round(duration, 3)
         elif selected_window is not None:
             start, end = selected_window.source_start_s, selected_window.source_end_s
-        elif clip.duration_s < MIN_VIDEO_CUT_S:
+        elif clip.duration_s < (RECAP_FLOOR_S if recap else MIN_VIDEO_CUT_S):
             # Whole frames stop a fraction of a frame short of a 0.298s clip,
             # which the snapshot refuses: a clip this short is shown whole.
             start, end = 0.0, math.floor(clip.duration_s * 1000) / 1000
@@ -3113,7 +3278,9 @@ def plan_unified_montage(
                 quiet_start, quiet_end = seats.quiet_close[1]
                 start = round(quiet_start + max(0.0, (quiet_end - quiet_start - duration) / 2), 3)
             else:
-                start = _window_start_s(clip, duration)
+                start = (
+                    early_window_start(clip, duration) if recap else _window_start_s(clip, duration)
+                )
             end = round(start + duration, 3)
             if end > clip.duration_s + 0.001:
                 start = round(max(0.0, clip.duration_s - duration), 3)
@@ -3249,6 +3416,31 @@ def plan_unified_montage(
     # Keep the exact frame sum: rounding it to milliseconds can disagree with
     # the frame-aligned cuts by a third of a frame.
     total_s = sum(cut.output_duration_s for cut in cuts)
+    recap_omitted_months: list[dict[str, Any]] = []
+    if recap and recap_submode == "chronological" and not recap_creator_labels:
+        recap_month_by_id = assign_months(ordered, recap_zone)
+        span_by_month: dict[int, float] = {}
+        for cut in cuts:
+            month = recap_month_by_id.get(cut.media_id)
+            if month is None:
+                continue
+            span_by_month[month] = span_by_month.get(month, 0.0) + cut.output_duration_s
+        omitted_seen: set[int] = set()
+        for media_id, label in list(labels.items()):
+            month = recap_month_by_id.get(media_id)
+            if month is None:
+                continue
+            if span_by_month.get(month, 0.0) + 1e-9 < 0.8:
+                labels.pop(media_id, None)
+                if month not in omitted_seen:
+                    omitted_seen.add(month)
+                    recap_omitted_months.append(
+                        {
+                            "month": month,
+                            "reason": "short_span",
+                            "span_s": round(span_by_month.get(month, 0.0), 3),
+                        }
+                    )
     ref_of = {clip.media_id: clip.ref_id for clip in ordered}
     pins = drawable_pins(pins, total_s, [cut.output_duration_s for cut in cuts])
     # KRI-522: the brief is cumulative, so the creator's ask survives a later turn whose
@@ -3287,6 +3479,9 @@ def plan_unified_montage(
     hold = strategy.get("opening_title_duration_s")
     if isinstance(hold, (int, float)) and not isinstance(hold, bool):
         snapshot_kwargs["opening_title_duration_s"] = hold
+    elif recap and cuts:
+        # Title leaves on the same frame as the first body cut.
+        snapshot_kwargs["opening_title_duration_s"] = cuts[0].output_duration_s
     if song_plan is not None:
         snapshot_kwargs["user_song"] = song_plan
     if mixed_media_timing is not None:
@@ -3323,6 +3518,21 @@ def plan_unified_montage(
         style["font_family"] = family
     if isinstance(strategy.get("text_color"), str) and strategy.get("text_color"):
         style["text_color"] = strategy["text_color"]
+    if recap:
+        if not strategy.get("font_family"):
+            style["font_family"] = "Inter"
+        if not strategy.get("text_color"):
+            style["text_color"] = "#FFFFFF"
+        snapshot_kwargs["montage_mode"] = "recap_2026"
+        if recap_subtitle:
+            snapshot_kwargs["recap_subtitle"] = recap_subtitle
+        if recap_callouts and not recap_creator_labels:
+            snapshot_kwargs["recap_callouts"] = [
+                {"media_id": media_id, "text": text}
+                for media_id, text in recap_callouts.items()
+                if text
+            ]
+        snapshot_kwargs["recap_fade_out_s"] = 1.5
 
     # The strategy's direction where this route can build it; else fast_montage, and the plan
     # records what was asked (the approval card's disclosure reads it).
@@ -3460,6 +3670,26 @@ def plan_unified_montage(
         text_shapes=text_shapes,
         glossary_receipt=_glossary_receipt(
             curve_id, curve_skip, curve_nominals, ordered, cuts, song_duration_s is not None
+        ),
+        recap_receipt=(
+            {
+                "mode": "recap_2026",
+                "submode": recap_submode,
+                "ordering_basis": basis,
+                "month_timezone_basis": recap_zone_basis,
+                "years": recap_years,
+                "confirmed_highlights": recap_confirmed,
+                "highlight_ids": recap_highlight_ids,
+                "ai_breathers": recap_ai_breathers,
+                "callouts": recap_callouts,
+                "dropped_ids": recap_dropped,
+                "month_label_omitted": recap_omitted_months,
+                "opening_swapped": recap_opening_swapped,
+                "audio_lift": "skipped",
+                "fade_out_s": 1.5,
+            }
+            if recap
+            else {}
         ),
         requested_direction=direction_not_built(strategy),
         hidden_parts=[

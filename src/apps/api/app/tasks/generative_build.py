@@ -8514,6 +8514,7 @@ def _unified_montage_clips(
     binding_by_path: Mapping[str, Any],
     *,
     facts_on: bool,
+    recap_capture: bool = False,
 ) -> list:
     """One ``UnifiedClip`` per montage clip, in ``clip_paths`` order (KRI-190).
 
@@ -8536,6 +8537,10 @@ def _unified_montage_clips(
         binding = binding_by_path[path]
         facts = facts_for_prompt(assignment_facts(entry)) if facts_on and entry else []
         original = binding.original
+        capture_time = capture_time_from_facts(facts)
+        if capture_time is None and recap_capture and entry:
+            stored = capture_from_assignment(entry)
+            capture_time = stored.capture_time if stored is not None else None
         clips.append(
             UnifiedClip(
                 media_id=binding.media_id,
@@ -8547,7 +8552,7 @@ def _unified_montage_clips(
                 orientation_degrees=int(original.orientation_degrees),
                 analysis=entry.get("analysis") or {},
                 facts=tuple(facts),
-                capture_time=capture_time_from_facts(facts),
+                capture_time=capture_time,
                 place=place_of(facts),
                 city=city_of(capture_from_assignment(entry)) if facts else None,
                 camera_number=camera_number((entry or {}).get("source_filename")),
@@ -8896,7 +8901,14 @@ def _run_phone_unified_montage_job(
                 dict(enriched_by_path.get(path) or entry)
                 for path, entry in zip(clip_paths, entries, strict=True)
             ]
-        clips = _unified_montage_clips(clip_paths, entries, binding_by_path, facts_on=facts_on)
+        clips = _unified_montage_clips(
+            clip_paths,
+            entries,
+            binding_by_path,
+            facts_on=facts_on,
+            recap_capture=isinstance(strategy, dict)
+            and strategy.get("montage_mode") == "recap_2026",
+        )
         user_song = all_candidates.get("user_song")
         if isinstance(user_song, dict) and user_song.get("gcs_path"):
             from app.services import phone_rollout  # noqa: PLC0415

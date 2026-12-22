@@ -201,13 +201,22 @@ def steady_nominals(clips: Sequence[Any]) -> list[CutNominal]:
     return out
 
 
-def nominals_for(curve_id: str, clips: Sequence[Any]) -> list[CutNominal]:
+def nominals_for(
+    curve_id: str,
+    clips: Sequence[Any],
+    *,
+    highlight_ids: Sequence[str] = (),
+) -> list[CutNominal]:
     if curve_id == "hourglass":
         return hourglass_nominals(clips)
     if curve_id == "clustered_burst":
         return clustered_nominals(clips)
     if curve_id == "steady_phrase":
         return steady_nominals(clips)
+    if curve_id == "recap_2026":
+        from app.pipeline.recap_2026 import recap_nominals  # noqa: PLC0415
+
+        return recap_nominals(clips, highlight_ids)
     raise ValueError(curve_id)
 
 
@@ -234,8 +243,35 @@ def select_pacing_curve(
     freezes: bool,
     clip_speed: bool,
     explicit_burst: bool,
+    recap: bool = False,
+    recap_creator_labels: bool = False,
 ) -> tuple[str | None, str | None]:
     """Return ``(curve_id, skip_reason)``. A skip leaves every cut length as on main."""
+    if recap:
+        # Recap text is mode-owned, so month and highlight labels do not count as
+        # creator labels. Explicit creator pace, length, holds, cadence and order
+        # still win. The recap curve also runs on a song.
+        if not enabled:
+            return None, "flag_off"
+        if approved_windows:
+            return None, "approved_windows"
+        if creator_length:
+            return None, "creator_length"
+        if holds or freezes:
+            return None, "creator_holds"
+        if recap_creator_labels:
+            return None, "labels"
+        if cadence:
+            return None, "montage_cadence"
+        if creator_pace:
+            return None, "creator_pace"
+        if story:
+            return None, "story_direction"
+        if spoken:
+            return None, "spoken_holds"
+        if clip_speed:
+            return None, "clip_speed"
+        return "recap_2026", None
     if not enabled:
         return None, "flag_off"
     if approved_windows:
@@ -273,6 +309,15 @@ def disclosure_pair(
     from app.services.length_policy import effective_pace, story_direction  # noqa: PLC0415
 
     data = strategy or {}
+    if data.get("montage_mode") == "recap_2026":
+        from app.kria.reply_language import current_reply_language  # noqa: PLC0415
+        from app.pipeline.recap_2026 import disclosure_line  # noqa: PLC0415
+
+        submode = str(data.get("recap_submode") or "chronological")
+        language = current_reply_language() or "en"
+        line = disclosure_line(language, submode)
+        pair = (line, line)
+        return pair, pair
     clip_count = data.get("clip_count")
     spoken = data.get("spoken_order") if isinstance(data.get("spoken_order"), dict) else {}
     skipped = (

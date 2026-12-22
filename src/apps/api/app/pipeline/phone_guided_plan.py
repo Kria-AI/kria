@@ -1185,6 +1185,8 @@ def compile_phone_guided_plan(
         lipsync = user_song.mode == "lipsync"
         fade_in = song.fade_in_s if song.fade_in_s is not None else (0.05 if lipsync else 0.5)
         fade_out = song.fade_out_s if song.fade_out_s is not None else (0.3 if lipsync else 0.5)
+        if not lipsync and song.fade_out_s is None and getattr(plan, "recap_fade_out_s", None):
+            fade_out = float(plan.recap_fade_out_s)
         if (
             not lipsync
             and song.fade_out_s is None

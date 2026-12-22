@@ -46,6 +46,11 @@ SERVER_FIELDS = {
     "planner_declines",
     "pacing_curve",
     "transition_creator_asked",
+    "montage_mode",
+    "recap_submode",
+    "recap_highlights",
+    "recap_ask",
+    "recap_highlights_only",
 }
 MODEL_HIDDEN = {
     "clip_intents",

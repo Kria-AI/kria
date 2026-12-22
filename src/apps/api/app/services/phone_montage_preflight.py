@@ -488,6 +488,8 @@ def preflight_montage_plan(
         [dict(by_path.get(path) or {}) for path in paths],
         {source.proxy_path: source for source in sources},
         facts_on=settings.clip_facts_for(creator_id),
+        recap_capture=isinstance(planned_strategy, dict)
+        and planned_strategy.get("montage_mode") == "recap_2026",
     )
     # KRI-1024: the worker plans under the job's phone text policy. Without it this plan
     # took a typography branch the worker never takes and passed text the worker refused.

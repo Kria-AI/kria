@@ -53,6 +53,26 @@ def _catalog_pacing_copy() -> None:
         en="the cuts follow the song in short phrases",
         tr="kesimler şarkıyı kısa cümlelerle izliyor",
     )
+    say(
+        en=(
+            "2026 recap: a quick opening title, fast photo and video cuts month by month, "
+            "pauses on your highlights, and a calm ending"
+        ),
+        tr=(
+            "2026 özeti: kısa bir açılış başlığı, ay ay hızlı fotoğraf ve video geçişleri, "
+            "öne çıkan anlarında duraklamalar ve sakin bir final"
+        ),
+    )
+    say(
+        en=(
+            "2026 recap: a quick opening title, fast photo and video cuts, "
+            "pauses on your highlights, and a calm ending"
+        ),
+        tr=(
+            "2026 özeti: kısa bir açılış başlığı, hızlı fotoğraf ve video geçişleri, "
+            "öne çıkan anlarında duraklamalar ve sakin bir final"
+        ),
+    )
 
 
 def _disclosure_strategy(

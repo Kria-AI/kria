@@ -444,6 +444,19 @@ FIELD_MATRIX: dict[str, FieldRule] = {
     ),
     **_rules(
         "upstream_resolved",
+        "recap_2026:planner_pin",
+        "montage_mode",
+        "recap_submode",
+        "recap_highlights[]",
+        "recap_ask",
+        "recap_highlights_only",
+        note=(
+            "server-owned: the planner pins the opt-in 2026 recap mode, sub-mode and "
+            "confirmed highlights before approval; the montage worker reads the pins"
+        ),
+    ),
+    **_rules(
+        "upstream_resolved",
         "transitions:planner_pin",
         "transition_creator_asked",
         note=(
@@ -1639,7 +1652,7 @@ class CompositionCommitments(BaseModel):
     # the creator chose). None = the voice covers the whole timeline.
     voice_span_s: float | None = Field(default=None, gt=0)
     # Readable-shot floor in force. None = the policy constant (`MIN_READABLE_SHOT_S`).
-    min_shot_s: float | None = Field(default=None, ge=0.4)
+    min_shot_s: float | None = Field(default=None, ge=0.2)
 
 
 def commitments_from_strategy(

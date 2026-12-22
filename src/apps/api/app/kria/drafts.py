@@ -129,6 +129,11 @@ def _sanitize_strategy_duration_provenance(
                     "planner_declines",
                     "pacing_curve",
                     "transition_creator_asked",
+                    "montage_mode",
+                    "recap_submode",
+                    "recap_highlights",
+                    "recap_ask",
+                    "recap_highlights_only",
                 )
             },
             **({"planner_declines": head_declines} if head_declines else {}),
@@ -155,6 +160,17 @@ def _sanitize_strategy_duration_provenance(
             "clustered_burst" if head.get("pacing_curve") == "clustered_burst" else None
         ),
         "transition_creator_asked": True if head.get("transition_creator_asked") is True else None,
+        "montage_mode": "recap_2026" if head.get("montage_mode") == "recap_2026" else None,
+        "recap_submode": (
+            head.get("recap_submode")
+            if head.get("recap_submode") in {"chronological", "event_highlight"}
+            else None
+        ),
+        "recap_highlights": head.get("recap_highlights")
+        if isinstance(head.get("recap_highlights"), list)
+        else None,
+        "recap_ask": head.get("recap_ask") if isinstance(head.get("recap_ask"), str) else None,
+        "recap_highlights_only": True if head.get("recap_highlights_only") is True else None,
     }
     if brief_binding is not None:
         length_plan = brief_binding.media_snapshot.get("length_plan")

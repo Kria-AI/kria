@@ -2200,6 +2200,17 @@ class EditProposalSnapshot(BaseModel):
         max_length=MAX_EDIT_PROPOSAL_MEDIA,
         exclude_if=lambda value: not value,
     )
+    # Opt-in 2026 recap. Absent on every other snapshot so hashes stay identical.
+    montage_mode: Literal["recap_2026"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    recap_subtitle: str | None = Field(
+        default=None, max_length=40, exclude_if=lambda value: value is None
+    )
+    recap_callouts: list[dict[str, str]] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    recap_fade_out_s: float | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_beat_media(self) -> EditProposalSnapshot:
