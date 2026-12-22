@@ -1224,7 +1224,10 @@ struct NativeEditorView: View {
     }
 
     private func loadEditor() async {
-        session.isClipCard = { [weak clips = cutaways ?? ownCutaways] in clips?.cutaway(card: $0) != nil }
+        session.isClipCard = { [weak clips = cutaways ?? ownCutaways] card in
+            guard let clips else { return false }
+            return clips.isClip(card: card)
+        }
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-ui-testing-editor-overlays") {

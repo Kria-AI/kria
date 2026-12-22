@@ -22,9 +22,11 @@ final class CutawayUITests: XCTestCase {
         return app
     }
 
-    private func launchEditor(language: String? = nil, textSize: String? = nil, unread: Bool = false) -> XCUIApplication {
+    private func launchEditor(language: String? = nil, textSize: String? = nil, unread: Bool = false,
+                              skippedMedia: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-scene-trim"]
+        if skippedMedia { app.launchArguments += ["-ui-testing-editor-live-preview", "-ui-testing-editor-skipped-media"] }
         if let language { app.launchArguments += ["-AppleLanguages", "(\(language))", "-AppleLocale", "\(language)_\(language.uppercased())"] }
         app.launchEnvironment = ["UI_TEST_REDUCE_MOTION": "1", "KRIA_CHAT_SCENE_SETS": "1", "KRIA_EDITOR_SCENE_CARD": "upload-on-top",
                                  "KRIA_EDITOR_CUTAWAY_CARD": "scene-cover"]
@@ -254,6 +256,15 @@ final class CutawayUITests: XCTestCase {
         shot(app, "cutaway-unread")
         XCTAssertFalse(element(app, "cutaway-versions").exists)
         for id in Self.sceneActions { XCTAssertFalse(element(app, id).exists, "\(id) is for scenes") }
+        // KRI-1889: nor is it called a scene at its last frame; her Visuals say it is a clip.
+        app.buttons["native-editor-visuals-done"].tap()
+        let grip = element(app, "native-editor-trim-trailing")
+        XCTAssertTrue(grip.waitForExistence(timeout: 5))
+        let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 160, dy: 0)), withVelocity: 300, thenHoldForDuration: 0.3)
+        let hint = try? element(app, "native-editor-timeline-trim-hint").snapshot()
+        XCTAssertNotEqual(hint?.label, "End of the scene")
+        XCTAssertEqual(hint?.label, "End of the clip")
     }
 
     func testD11AClipsEdgeStopsAtItsLastFrameAndSaysClip() {
@@ -266,6 +277,21 @@ final class CutawayUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 160, dy: 0)), withVelocity: 300, thenHoldForDuration: 0.3)
         let hint = try? element(app, "native-editor-timeline-trim-hint").snapshot()
         XCTAssertEqual(hint?.label, "End of the clip")
+    }
+
+    /// KRI-1889: the note for a card the preview could not draw, in German, whose sentence never fits one line on the
+    /// preview: Retry goes under the sentence, at its leading edge, instead of squeezing it into a narrow column beside it.
+    func testTheCouldNotLoadNoteInGermanPutsRetryUnderItsSentence() {
+        let app = launchEditor(language: "de", skippedMedia: true)
+        // The preview's identifier masks those of what it draws, so the note is found by its words.
+        let sentence = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "1 Foto oder Video konnte")).firstMatch
+        let retry = app.buttons[localized("Retry", "de")].firstMatch
+        XCTAssertTrue(sentence.waitForExistence(timeout: 15))
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        shot(app, "skipped-media-de")
+        XCTAssertGreaterThanOrEqual(retry.frame.minY, sentence.frame.maxY - 1, "Retry is under the sentence")
+        XCTAssertLessThan(abs(retry.frame.minX - sentence.frame.minX), 2, "Retry starts at the sentence's leading edge")
+        XCTAssertGreaterThan(sentence.frame.width, retry.frame.width, "the sentence keeps the note's width")
     }
 
     func testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed() {

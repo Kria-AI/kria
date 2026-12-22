@@ -259,5 +259,130 @@ import XCTest
         XCTAssertEqual(api.retriedVisualIDs.count, VisualAutoRetryScheduler.maximumAttempts, "a dead network can't turn into a retry loop")
         XCTAssertFalse(session.visualLibraryNeedsPolling)
     }
+
+    // MARK: KRI-1889 two reads of her Visuals at once
+    //
+    // Failure modes, written before the code:
+    // 1. A slow older read lands after a newer list (a read, or a replaced picture) and is stored over it.
+    //    (The replaced picture: `NativeEditorSessionTests.testAPictureReplacedWhileAnOlderListIsOnTheWireStaysReady`.)
+    // 2. A read asked for during another read is dropped, so the list stays one change behind.
+    // 3. Many asks during one read become many reads, or reads that never stop (nothing else bounds them).
+    // 4. A file an older list made the preview skip is never tried again: "couldn't load" until Save or reopen.
+    //    (`NativeEditorSessionTests.testASceneFileAnOlderListLackedPlaysOnceANewerListHasIt`.)
+    // 5. The edit changes to another item during a read, and the earlier item's list is stored.
+    // 6. The first read fails, the next one succeeds, and the failure banner stays.
+    // 7. The busy flag drops between two reads of one chain, or a waiting caller gets the older read's answer.
+
+    private func ready(_ id: String) -> CreationVisual { visual(id, status: "ready", code: nil, detail: nil, retryable: false) }
+
+    /// Waits until read number `call` reached the spy and is held there (`suspendNextVisuals`).
+    private func heldRead(_ api: EditorCommitSpy, call: Int) async -> Bool {
+        for _ in 0..<1_000 where !(api.visualsCallCount >= call && api.visualsIsSuspended) {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return api.visualsCallCount >= call && api.visualsIsSuspended
+    }
+
+    /// Lets the tasks just started reach the session before the test goes on.
+    private func settle() async { for _ in 0..<20 { await Task.yield() } }
+
+    func testAReadAskedForDuringASlowReadStillHappensAndItsNewerListIsKept() async {
+        let (session, api) = await loadedSession { api in api.visualPool = [self.ready("before")] }
+        await settle()
+        let reads = api.visualsCallCount
+        api.suspendNextVisuals = true
+        let slow = Task { await session.refreshVisualLibrary() }
+        let held = await heldRead(api, call: reads + 1)
+        XCTAssertTrue(held, "the first read reached the server")
+        api.visualPool = [ready("after")]
+        let asked = Task { await session.refreshVisualLibrary() }
+        await settle()
+        api.resumeVisuals()
+        let slowStored = await slow.value, askedStored = await asked.value
+        XCTAssertEqual(session.visualLibrary.map(\.id), ["after"], "the list asked for last is the one kept")
+        XCTAssertEqual(api.visualsCallCount - reads, 2, "the ask during the read is read once, after it")
+        XCTAssertTrue(askedStored, "the caller that asked during the read gets the newer list's answer")
+        XCTAssertTrue(slowStored)
+    }
+
+    /// Failure mode 3, the critical one: a read loop drains data and battery without a word, and nothing else stops it.
+    func testTenAsksDuringOneReadAreReadOnceMoreAndThenNothing() async {
+        let (session, api) = await loadedSession { api in api.visualPool = [self.ready("before")] }
+        await settle()
+        let reads = api.visualsCallCount
+        api.suspendNextVisuals = true
+        let slow = Task { await session.refreshVisualLibrary() }
+        let held = await heldRead(api, call: reads + 1)
+        XCTAssertTrue(held)
+        api.visualPool = [ready("after")]
+        let asks = (0..<10).map { _ in Task { await session.refreshVisualLibrary(quiet: true) } }
+        await settle()
+        XCTAssertEqual(api.visualsCallCount - reads, 1, "nothing more goes out while the read is out")
+        api.resumeVisuals()
+        _ = await slow.value
+        for ask in asks {
+            let stored = await ask.value
+            XCTAssertTrue(stored, "every ask gets the newer list's answer")
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(api.visualsCallCount - reads, 2, "ten asks during one read are one more read, and never a loop")
+        XCTAssertFalse(session.visualLibraryLoading)
+        XCTAssertEqual(session.visualLibrary.map(\.id), ["after"])
+    }
+
+    /// Failure modes 6 and 7.
+    func testAFailedReadFollowedByAGoodOneLeavesNoErrorAndStaysBusyUntilTheLastRead() async {
+        let (session, api) = await loadedSession { _ in }
+        await settle()
+        let reads = api.visualsCallCount
+        api.suspendNextVisuals = true
+        let slow = Task { await session.refreshVisualLibrary() }
+        let held = await heldRead(api, call: reads + 1)
+        XCTAssertTrue(held, "the first read reached the server, which has no list to give yet")
+        api.visualPool = [ready("after")]
+        let asked = Task { await session.refreshVisualLibrary() }
+        await settle()
+        api.suspendNextVisuals = true
+        api.resumeVisuals()
+        let followUpHeld = await heldRead(api, call: reads + 2)
+        XCTAssertTrue(followUpHeld, "the ask during the failed read is read after it")
+        XCTAssertTrue(session.visualLibraryLoading, "busy across the whole chain: the scene-kind waits rely on it")
+        api.resumeVisuals()
+        let slowStored = await slow.value, askedStored = await asked.value
+        XCTAssertTrue(slowStored, "the first caller gets the newest read's answer, not its own failure")
+        XCTAssertTrue(askedStored)
+        XCTAssertNil(session.visualError, "no failure banner is left from the older read")
+        XCTAssertFalse(session.visualLibraryLoading)
+        XCTAssertEqual(session.visualLibrary.map(\.id), ["after"])
+    }
+
+    /// Failure mode 5.
+    func testAListReadForAnEarlierItemIsNeverStored() async {
+        let (session, api) = await loadedSession { api in api.visualPool = [self.ready("before")] }
+        await settle()
+        let reads = api.visualsCallCount
+        api.visualPool = [ready("earlier-item")]
+        api.suspendNextVisuals = true
+        let slow = Task { await session.refreshVisualLibrary() }
+        let held = await heldRead(api, call: reads + 1)
+        XCTAssertTrue(held)
+        let draft = NativeEditorUITestFixtures.allLanes
+        api.draftSnapshot = DraftSnapshot(draftID: "d2", itemID: "item-2", variantKey: "variant", draftRevision: 1,
+            snapshotHash: "h", etag: "e", baseJobID: UUID().uuidString, baseGenerationID: "g1",
+            snapshot: draft.serverSnapshot, canUndo: false, createdAt: .now)
+        api.visualPool = [ready("later-item")]
+        let reopen = Task { await session.load(api: api, threadID: UUID()) }
+        let switched = await waitForItem(session, "item-2")
+        XCTAssertTrue(switched, "setup: the editor moved to the other item")
+        api.resumeVisuals()
+        _ = await slow.value
+        await reopen.value
+        XCTAssertFalse(session.visualLibrary.contains { $0.id == "earlier-item" }, "the earlier item's list is never stored")
+    }
+
+    private func waitForItem(_ session: NativeEditorSession, _ item: String) async -> Bool {
+        for _ in 0..<1_000 where session.visualItemID != item { try? await Task.sleep(for: .milliseconds(10)) }
+        return session.visualItemID == item
+    }
 }
 #endif
