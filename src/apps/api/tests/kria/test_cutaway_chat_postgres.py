@@ -24,6 +24,9 @@ Failure list:
   H17 a question back still starts the clip request.
   H18 a refused clip does not claim changes were prepared.
   H19 an older redelivery after a newer offer does not rewrite the prompt.
+  H20 asking again keeps the newest prompt after a Postgres JSONB reload.
+  H21 more than 20 offers keeps the 20 newest after a JSONB reload.
+  H22 a cut-video second near another recording second still names the later word.
 """
 
 from __future__ import annotations
@@ -598,17 +601,77 @@ def test_cutaway_offer_does_not_close_an_open_question():
     assert _open_question([("cutaway_offer", {"v": 1}), ("assistant_question", {})])
 
 
+def _jsonb_key_order(mapping: dict) -> dict:
+    """Postgres jsonb sorts object keys by length, then bytewise."""
+    return {key: mapping[key] for key in sorted(mapping, key=lambda key: (len(key), key))}
+
+
 def test_stored_offers_are_trimmed():
     offers = {}
-    for index in range(25):
-        rec = {"offer_id": f"offer-{index}", "cutaway_id": f"clip-{index}"}
+    started = []
+    for index in range(24):
+        rec = {"offer_id": f"offer-{index:02d}", "cutaway_id": f"clip-{index:02d}"}
         offers[rec["offer_id"]] = rec
         offers[rec["cutaway_id"]] = rec
-    trimmed = cutaway_chat._trim_offers(offers)
+        started.append(rec["offer_id"])
+    newest = {"offer_id": "a", "cutaway_id": "clip-new"}
+    offers[newest["offer_id"]] = newest
+    offers[newest["cutaway_id"]] = newest
+    started.append(newest["offer_id"])
+    trimmed = cutaway_chat._trim_offers(_jsonb_key_order(offers), started)
     unique = {rec["offer_id"] for rec in trimmed.values()}
     assert len(unique) == cutaway_chat.MAX_STORED_OFFERS
-    assert "offer-0" not in unique
-    assert "offer-24" in unique
+    assert "offer-00" not in unique
+    assert "offer-04" not in unique
+    assert "a" in unique
+    assert unique == {*(f"offer-{index:02d}" for index in range(5, 24)), "a"}
+
+
+def test_jsonb_key_order_keeps_the_newest_offer_for_the_same_passage():
+    older = {"offer_id": "zzzz", "cutaway_id": "clip-a", "prompt": "first"}
+    newer = {"offer_id": "a", "cutaway_id": "clip-a", "prompt": "second"}
+    offers = {
+        older["offer_id"]: older,
+        older["cutaway_id"]: older,
+        newer["offer_id"]: newer,
+        newer["cutaway_id"]: newer,
+    }
+    started = [older["offer_id"], newer["offer_id"]]
+    reordered = _jsonb_key_order(offers)
+    trimmed = cutaway_chat._trim_offers(reordered, started)
+    assert trimmed["clip-a"]["prompt"] == "second"
+    state = {
+        cutaway_chat.STATE_KEY: reordered,
+        cutaway_chat.STARTED_KEY: started,
+    }
+    assert cutaways.newest_offer_for(state, "clip-a")["prompt"] == "second"
+
+
+def test_prepared_claim_keeps_the_other_sentence():
+    english = cutaway_chat._without_prepared_claim(
+        "I've prepared the changes. I can add a scene about the formation."
+    )
+    assert english == "I can add a scene about the formation."
+    german = cutaway_chat._without_prepared_claim(
+        "Ich habe die Änderungen vorbereitet. Ich kann eine Szene zur Formation hinzufügen."
+    )
+    assert "vorbereitet" not in german.lower()
+    assert "Szene" in german
+
+
+def test_h22_a_cut_video_second_near_another_recording_second_keeps_the_later_word():
+    from types import SimpleNamespace
+
+    take = SimpleNamespace(
+        words=(
+            {"text": "We", "start_s": 5.0, "end_s": 5.2, "said_at_s": 5.0},
+            {"text": "We", "start_s": 5.2, "end_s": 5.4, "said_at_s": 12.0},
+        ),
+        clock=SimpleNamespace(to_video=lambda start: start),
+    )
+    assert cutaways.align_said_at(take, "We", 5.2) == 12.0
+    assert cutaways.align_said_at(take, "We", 12.0) == 12.0
+    assert cutaways.align_said_at(take, "We", 5.0) == 5.0
 
 
 async def test_h8_approve_records_the_template_version_for_a_rejected_prompt(
@@ -646,3 +709,88 @@ async def test_h8_approve_records_the_template_version_for_a_rejected_prompt(
     assert "messi" not in offer.payload["prompt"].lower()
     assert "arda" not in cutaways.template_prompt("When I met Arda Güler").lower()
     assert "lebron" not in cutaways.template_prompt("I watched LeBron James dunk").lower()
+
+
+async def test_h20_asking_again_keeps_the_newest_prompt_after_jsonb_reload(world, rig, monkeypatch):
+    prompts = iter(
+        [
+            "First anonymous boots on wet grass at dusk, one continuous vertical shot, no faces.",
+            "Second anonymous boots on wet grass at dusk, one continuous vertical shot, no faces.",
+        ]
+    )
+    monkeypatch.setattr(cutaway_chat, "write_prompt", lambda **_k: next(prompts))
+    await cc.chat(world, rig, EN)
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    await cc.chat(world, rig, EN)
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    with sync_session() as db:
+        thread = db.get(CreationThread, world.edit.thread_id)
+        state = dict(thread.state or {})
+        offers = dict(state.get(cutaway_chat.STATE_KEY) or {})
+        started = list(state.get(cutaway_chat.STARTED_KEY) or [])
+        newest_id = started[-1]
+        cutaway_id = offers[newest_id]["cutaway_id"]
+        assert offers[cutaway_id]["prompt"].startswith("Second")
+        assert cutaways.newest_offer_for(state, cutaway_id)["prompt"].startswith("Second")
+        stored = cutaways.stored_prompt(db, world.edit.user_id, world.edit.item_id, cutaway_id)
+        assert stored is not None and stored.startswith("Second")
+    token = bind_sending_build(99)
+    set_client_features("sceneSets,generatedCutaways")
+    try:
+        with sync_session() as db:
+            offer = cutaways.quote_cutaway(db, world.edit.user_id, world.edit.item_id, quote=QUOTE)
+    finally:
+        clear_request_context()
+        del token
+    assert offer.payload["prompt"].startswith("Second")
+
+
+def test_h21_jsonb_reload_keeps_the_twenty_newest_offers(world):
+    offers = {}
+    started = []
+    for index in range(24):
+        rec = {
+            "offer_id": f"offer-{index:02d}",
+            "cutaway_id": f"clip-{index:02d}",
+            "item_id": str(world.edit.item_id),
+            "prompt": f"prompt-{index:02d}",
+        }
+        offers[rec["offer_id"]] = rec
+        offers[rec["cutaway_id"]] = rec
+        started.append(rec["offer_id"])
+    newest = {
+        "offer_id": "a",
+        "cutaway_id": "clip-new",
+        "item_id": str(world.edit.item_id),
+        "prompt": "prompt-new",
+    }
+    offers[newest["offer_id"]] = newest
+    offers[newest["cutaway_id"]] = newest
+    started.append(newest["offer_id"])
+    with sync_session() as db:
+        thread = db.get(CreationThread, world.edit.thread_id)
+        thread.state = {
+            **(thread.state or {}),
+            cutaway_chat.STATE_KEY: offers,
+            cutaway_chat.STARTED_KEY: started,
+        }
+        db.commit()
+    with sync_session() as db:
+        thread = db.get(CreationThread, world.edit.thread_id)
+        state = dict(thread.state or {})
+        reloaded = dict(state.get(cutaway_chat.STATE_KEY) or {})
+        ids = list(state.get(cutaway_chat.STARTED_KEY) or [])
+        trimmed = cutaway_chat._trim_offers(reloaded, ids)
+        thread.state = {**state, cutaway_chat.STATE_KEY: trimmed}
+        db.commit()
+    with sync_session() as db:
+        thread = db.get(CreationThread, world.edit.thread_id)
+        kept = {
+            rec["offer_id"]
+            for rec in (thread.state or {}).get(cutaway_chat.STATE_KEY, {}).values()
+            if isinstance(rec, dict)
+        }
+    assert kept == {*(f"offer-{index:02d}" for index in range(5, 24)), "a"}
+    assert "offer-00" not in kept
+    assert "offer-04" not in kept
+    assert "a" in kept

@@ -51,6 +51,8 @@ SHORTEST_CLIP_S = 2
 LONGEST_CLIP_S = 3
 SAME_PLACE_S = 1.0  # a word this far away on the recording was said another time
 PROMPT_VERSION = "cutaway-template.v1"
+OFFERS_STATE_KEY = "cutaway_offers"
+OFFER_IDS_STATE_KEY = "cutaway_offer_ids"
 _NAMESPACE = uuid.UUID("3d1f0a52-6c1e-5f0b-9a37-52c5d3a7e911")
 _FIELD = "cutaway"
 _MAKING = frozenset({"pending", "submitting", "queued"})
@@ -154,25 +156,41 @@ def _find(
     return place if place and abs(place.said_at_s - near_s) <= within_s else None
 
 
-def align_said_at(take: SceneTake, quote: str, said_at_s: float | None) -> float | None:
-    """``said_at_s`` on the recording. A caption time from the cut video is mapped back."""
-    if said_at_s is None:
-        return None
-    found = _find(take, quote, said_at_s)
-    if found is not None:
-        return found.said_at_s
-    places = [
+def _places(take: SceneTake, quote: str) -> list[Passage]:
+    return [
         Passage(first["start_s"], last["end_s"], first.get("said_at_s", first["start_s"]))
         for first, last in (
             (take.words[a], take.words[b])
             for a, b in _runs(quote, [word["text"] for word in take.words])
         )
     ]
+
+
+def align_said_at(take: SceneTake, quote: str, said_at_s: float | None) -> float | None:
+    """``said_at_s`` on the recording. A caption time from the cut video is mapped back.
+
+    A recording match wins when it is at least as close as any cut-video match, so a
+    timestamp the prompt asked for stays on the occurrence the creator named. A cut-video
+    second wins only when it is strictly closer than every recording second.
+    """
+    if said_at_s is None:
+        return None
+    places = _places(take, quote)
     if not places:
         return said_at_s
-    video = min(places, key=lambda place: abs(take.clock.to_video(place.start_s) - said_at_s))
-    if abs(take.clock.to_video(video.start_s) - said_at_s) <= SAME_PLACE_S:
+    recording = min(places, key=lambda place: abs(place.said_at_s - said_at_s))
+    recording_gap = abs(recording.said_at_s - said_at_s)
+    video_gap = None
+    video = None
+    if take.clock is not None:
+        video = min(places, key=lambda place: abs(take.clock.to_video(place.start_s) - said_at_s))
+        video_gap = abs(take.clock.to_video(video.start_s) - said_at_s)
+    if recording_gap <= SAME_PLACE_S and (video_gap is None or recording_gap <= video_gap):
+        return recording.said_at_s
+    if video is not None and video_gap is not None and video_gap <= SAME_PLACE_S:
         return video.said_at_s
+    if recording_gap <= SAME_PLACE_S:
+        return recording.said_at_s
     return said_at_s
 
 
@@ -270,6 +288,47 @@ def _prompt(quote: str) -> str:
     return template_prompt(quote)
 
 
+def ordered_offer_records(state: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Offer records oldest first, from ``cutaway_offer_ids``. JSONB key order is ignored."""
+    if not isinstance(state, dict):
+        return []
+    offers = state.get(OFFERS_STATE_KEY)
+    records: dict[str, dict[str, Any]] = {}
+    if isinstance(offers, dict):
+        for rec in offers.values():
+            if not isinstance(rec, dict):
+                continue
+            key = str(rec.get("offer_id") or rec.get("cutaway_id") or "")
+            if key:
+                records[key] = rec
+    ordered: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    started = state.get(OFFER_IDS_STATE_KEY)
+    if isinstance(started, list):
+        for item in started:
+            key = str(item)
+            rec = records.get(key)
+            if rec is not None and key not in seen:
+                ordered.append(rec)
+                seen.add(key)
+    for key in sorted(records):
+        if key not in seen:
+            ordered.append(records[key])
+            seen.add(key)
+    return ordered
+
+
+def newest_offer_for(
+    state: dict[str, Any] | None, cutaway_id: uuid.UUID | str
+) -> dict[str, Any] | None:
+    """The newest stored offer for this passage, independent of JSONB key order."""
+    wanted = str(cutaway_id)
+    for rec in reversed(ordered_offer_records(state)):
+        if rec.get("cutaway_id") == wanted:
+            return rec
+    return None
+
+
 def stored_prompt(
     db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, cutaway_id: uuid.UUID
 ) -> str | None:
@@ -280,19 +339,7 @@ def stored_prompt(
             CreationThread.creator_id == owner_id,
         )
     )
-    offers = (thread.state or {}).get("cutaway_offers") if thread is not None else None
-    if not isinstance(offers, dict):
-        return None
-    rec = offers.get(str(cutaway_id))
-    if not isinstance(rec, dict) or rec.get("cutaway_id") not in (None, str(cutaway_id)):
-        rec = next(
-            (
-                row
-                for row in reversed(list(offers.values()))
-                if isinstance(row, dict) and row.get("cutaway_id") == str(cutaway_id)
-            ),
-            None,
-        )
+    rec = newest_offer_for(thread.state if thread is not None else None, cutaway_id)
     prompt = rec.get("prompt") if isinstance(rec, dict) else None
     return prompt if isinstance(prompt, str) and prompt.strip() else None
 
@@ -307,19 +354,7 @@ def _stored_prompt_version(
             CreationThread.creator_id == owner_id,
         )
     )
-    offers = (thread.state or {}).get("cutaway_offers") if thread is not None else None
-    rec = None
-    if isinstance(offers, dict):
-        rec = offers.get(str(cutaway_id))
-        if not isinstance(rec, dict) or rec.get("cutaway_id") not in (None, str(cutaway_id)):
-            rec = next(
-                (
-                    row
-                    for row in reversed(list(offers.values()))
-                    if isinstance(row, dict) and row.get("cutaway_id") == str(cutaway_id)
-                ),
-                None,
-            )
+    rec = newest_offer_for(thread.state if thread is not None else None, cutaway_id)
     stored = rec.get("prompt_version") if isinstance(rec, dict) else None
     if stored in {"cutaway-writer.v1", PROMPT_VERSION}:
         return stored

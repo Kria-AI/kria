@@ -23,6 +23,7 @@ Failure list and guard: ``tests/kria/test_cutaway_chat_postgres.py``.
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -43,6 +44,7 @@ from app.services.cutaways import (
     align_said_at,
     available,
     build_ok,
+    ordered_offer_records,
     quote_cutaway,
     template_prompt,
 )
@@ -136,11 +138,14 @@ class CutawayTurn:
         return plan.model_copy(update=update)
 
 
+_PREPARED_CLAIM = re.compile(r"prepar|hazırlad|vorbereitet", re.I)
+
+
 def _without_prepared_claim(text: str) -> str:
-    lowered = text.lower()
-    if "prepar" in lowered or "hazırlad" in lowered:
-        return ""
-    return text
+    """Drop sentences that claim changes were prepared; keep every other sentence."""
+    parts = re.split(r"(?<=[.!?])\s+", text.strip())
+    kept = [part for part in parts if part and _PREPARED_CLAIM.search(part) is None]
+    return " ".join(kept)
 
 
 def visible_events(rows: list[Any]) -> list[Any]:
@@ -214,14 +219,13 @@ async def view(
     """The ``cutaways`` section of the copilot snapshot, or None while chat clips are closed."""
     if not (available(thread.creator_id) and _host_ok(variant) and await _sending_build_ok(db)):
         return None
-    offers = (thread.state or {}).get(STATE_KEY) or {}
     listed = []
     seen: set[str] = set()
-    for rec in offers.values() if isinstance(offers, dict) else []:
-        if not isinstance(rec, dict) or rec.get("item_id") != str(item_id):
+    for rec in reversed(ordered_offer_records(thread.state)):
+        if rec.get("item_id") != str(item_id):
             continue
         cutaway_id = rec.get("cutaway_id")
-        if cutaway_id in seen:
+        if not cutaway_id or str(cutaway_id) in seen:
             continue
         seen.add(str(cutaway_id))
         listed.append(
@@ -439,20 +443,14 @@ def unstarted(
     )
 
 
-def _trim_offers(offers: dict[str, Any]) -> dict[str, Any]:
-    unique: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for rec in offers.values() if isinstance(offers, dict) else []:
-        if not isinstance(rec, dict):
-            continue
-        offer_id = str(rec.get("offer_id") or "")
-        if not offer_id or offer_id in seen:
-            continue
-        seen.add(offer_id)
-        unique.append(rec)
+def _trim_offers(offers: dict[str, Any], started_ids: list[Any] | None = None) -> dict[str, Any]:
+    """Keep the newest offers. Recency comes from ``started_ids``, never from JSONB key order."""
+    ordered = ordered_offer_records({STATE_KEY: offers, STARTED_KEY: list(started_ids or [])})
+    kept = [rec for rec in ordered if rec.get("offer_id")][-MAX_STORED_OFFERS:]
     trimmed: dict[str, Any] = {}
-    for rec in unique[-MAX_STORED_OFFERS:]:
+    for rec in kept:
         trimmed[str(rec["offer_id"])] = rec
+    for rec in kept:
         if rec.get("cutaway_id"):
             trimmed[str(rec["cutaway_id"])] = rec
     return trimmed
@@ -536,9 +534,8 @@ async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
                 await db.rollback()
                 continue
             offers[str(action.offer_id)] = rec
-            offers[str(action.cutaway_id)] = rec
-            offers = _trim_offers(offers)
             started_ids.append(str(action.offer_id))
+            offers = _trim_offers(offers, started_ids)
             locked.state = {
                 **(locked.state or {}),
                 STATE_KEY: offers,

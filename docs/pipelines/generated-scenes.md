@@ -1363,3 +1363,6 @@ Tests: `tests/kria/test_cutaway_chat_postgres.py`, `tests/agents/test_cutaway_ch
 | H17 | Question back with a clip ask | The clip request still starts | 0 |
 | H18 | Refused clip beside another request | Do not claim changes were prepared | 0 |
 | H19 | Older task redelivered after a newer offer | No extra writer calls | 0 |
+| H20 | Asking again, then reload from Postgres JSONB | `cutaway_id` and the stored prompt are the newest offer | 0 |
+| H21 | More than 20 stored offers, JSONB reload | The 20 newest offers stay | 0 |
+| H22 | Cut-video second within 1s of another recording second | The later word keeps its recording second | 0 |
