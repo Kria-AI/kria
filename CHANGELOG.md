@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.68.0] - 2026-12-22
+
+### Changed
+- fix(ios): newest Visuals read wins and a dropped ask is read again (KRI-1889) (#2867) <!-- release-pr: 2867 -->
+
 ## [0.92.67.0] - 2026-12-22
 
 ### Changed
