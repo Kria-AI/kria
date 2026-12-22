@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.65.0] - 2026-12-22
+
+### Changed
+- perf(kria): speed up suggestion end-to-end tests (KRI-1900) (#2876) <!-- release-pr: 2876 -->
+
 ## [0.92.64.0] - 2026-12-22
 
 ### Changed
