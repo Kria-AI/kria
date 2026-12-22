@@ -27,8 +27,8 @@ by a `Persona` from `generate_persona.txt`).
 The failure this skill hunts is the one that made a real creator close the app:
 ideas that aren't real filmable moments — thought-leadership monologues, forced
 metaphors, cheesy hooks, generic motivation, or things this specific person
-can't actually film. The prompt already has anti-cringe guardrails (prompt_version
-`2026-05-31`). Your job is to **check whether they hold across many personas**,
+can't actually film. The prompt already has anti-cringe guardrails.
+Your job is to **check whether they hold across many personas**,
 quantify what leaks through, and **trace each leak back to the prompt clause that
 allows it** so the guardrails get sharper over time.
 
@@ -170,11 +170,9 @@ applies it doesn't ship a stale-cache bug (CLAUDE.md "Prompt-change rule"):
   fingerprints of the prompt files and banks and move on their own;
 - if you touched `tiktok_success_factors.json`'s `version`, bump the intro writer's
   `prompt_version` too (guarded by `tests/agents/test_market_research_banks.py`);
-- optionally (paid, not a merge requirement) re-run the eval and compare scores to the prior version:
-  ```
-  NOVA_EVAL_MODE=live GEMINI_API_KEY=… ANTHROPIC_API_KEY=… \
-    pytest tests/evals/test_content_plan_generator_evals.py -v --eval-mode=live --with-judge
-  ```
+- optionally (paid, needs approval, not a merge requirement) re-run the eval live without the
+  judge, using the command and approval flags under "Live-mode cost cap" in
+  `tests/evals/README.md` (hard cap $2); run `--with-judge` separately, in replay mode;
 - the strongest proposed edits are the ones you can *test*: a candidate prompt in
   a dir + `--shadow-prompts-dir=<dir>` shows the per-fixture score delta against
   prod without touching the live prompt. Mention this when an edit is non-trivial.

@@ -28,7 +28,7 @@ The failure this skill hunts: questions/copy that make a real user hesitate, fee
 dumb or judged, or close the app. The flagship example:
 > "Who are you secretly filming for?" / "Who do you imagine watching your videos?"
 
-This traces to `prompts/interviewer.txt:33-36` (AUDIENCE turn) and the forced
+This traces to the "Turn 3 — AUDIENCE" block of `prompts/interviewer.txt` and the forced
 `Target audience — specific, not 'everyone'` output field at line 6. Your job is to
 **quantify this class of problem across all question-asking AI surfaces**, and
 **trace each failure to the prompt clause that allows it** so the guardrails get sharper.
@@ -40,7 +40,6 @@ apply an edit to a prod prompt or open a PR.
 
 - `InterviewerAgent` — `app/agents/interviewer_agent.py` / `prompts/interviewer.txt`
 - `StyleIntentAgent` (clarify intent) — `app/agents/style_intent.py` / `prompts/style_intent.txt`
-- Static questionnaire — `src/apps/web/src/app/plan/_components/OnboardingStep.tsx` FIELDS
 - Route greeting/fallback strings — `app/routes/personas.py`
 
 Built config-driven; add a surface by extending `SURFACES` in `simulate_conversations.py`
@@ -85,8 +84,7 @@ style agent generates on clarify intents — the things you can't catch from rea
 prompt files alone. Use this by default.
 
 **Mode A — static catalog (cheap, fast, reproducible).** Extract the example questions
-baked into `interviewer.txt`, the `OnboardingStep.tsx` FIELDS form questions, and the
-hardcoded route greeting/fallback strings. No LLM calls needed. Good for a quick
+baked into `interviewer.txt` and the hardcoded route greeting/fallback strings. No LLM calls needed. Good for a quick
 regression check or when API keys aren't available.
 
 You can run both — Mode B for the live signal, Mode A to confirm static copy is clean.
@@ -128,7 +126,7 @@ cd src/apps/api
    $VENV $SKILL/scripts/extract_surfaces.py \
      --out /tmp/empathy-audit/surfaces.json
    ```
-   Reads `prompts/interviewer.txt`, `OnboardingStep.tsx`, and hardcoded greeting strings.
+   Reads `prompts/interviewer.txt` and hardcoded greeting strings.
    Outputs a flat list of `{surface_id, question, source, context}` records.
 
 ### Both modes — grade and report
@@ -145,8 +143,8 @@ cd src/apps/api
    Per surface it returns: score 1–5, flags that fired, one-sentence reason, is-flagged.
 
 3. **Fill the two `<!-- FILL -->` sections** the script left in `report.md`:
-   *Root cause* (name the specific prompt clause — e.g. `interviewer.txt:33-36` AUDIENCE
-   turn, or the `Target audience — specific, not 'everyone'` output field at line 6)
+   *Root cause* (name the specific prompt clause — e.g. the "Turn 3 — AUDIENCE"
+   block of `interviewer.txt`, or the `Target audience — specific, not 'everyone'` output field at line 6)
    and *Proposed edits* (concrete minimal rewrites, see rule below).
    Open the prompt files and cite real line content when you trace a cause.
 
@@ -159,11 +157,9 @@ prompt-change rule so whoever applies it doesn't ship a stale-cache bug:
 - bump `INTERVIEWER_PROMPT_VERSION` in `app/agents/interviewer_agent.py` to a fresh
   date string (add `.1`/`.2` if today's is already committed);
 - or `STYLE_INTENT_PROMPT_VERSION` in `app/agents/style_intent.py` if touching style_intent;
-- optionally (paid, not a merge requirement) re-run the agent's eval:
-  ```
-  NOVA_EVAL_MODE=live GEMINI_API_KEY=… ANTHROPIC_API_KEY=… \
-    pytest tests/evals/ -v --eval-mode=live --with-judge -k interviewer
-  ```
+- optionally (paid, needs approval, not a merge requirement) re-run the eval live without the
+  judge, using the command and approval flags under "Live-mode cost cap" in
+  `tests/evals/README.md` (hard cap $2); run `--with-judge` separately, in replay mode;
 - the strongest proposed rewrites are testable: a candidate prompt in a temp dir
   + `--shadow-prompts-dir=<dir>` shows per-fixture score delta without touching prod.
 

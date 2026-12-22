@@ -8,7 +8,7 @@ Start: [code/tests](docs/README.md), [request-to-output standard](docs/runbooks/
 
 iPhone app/native output and iOS-required backend only. Web-editor implementation or browser investigation/repair requires explicit request. Preserve mandatory checks; report web-only blockers. Carry in handoffs.
 
-## Codex agent routing
+## Codex agent routing (Codex only, not Claude)
 
 Routine delegation is explicitly authorized: use bounded subagents for independent work. Parent default: Astra Low; parent owns architecture, integration, and high-risk review. Choose Luna Medium (`default`/`cheap_worker`: mechanical edits; `explorer`: read-only), Terra Medium (`implementer`: normal multi-file work), or Astra Medium (`debugger`: ambiguous/risky analysis).
 
@@ -344,7 +344,7 @@ refuses destructive source ops then; #1734). Register repos with `gbrain sources
 
 ## Skill routing
 
-When the user's request matches an available skill, invoke it via the Skill tool. When in doubt, invoke the skill.
+Invoke a skill via the Skill tool when it fits the request; do small asks directly.
 
 Key routing rules:
 - Product ideas/brainstorming → invoke /office-hours
