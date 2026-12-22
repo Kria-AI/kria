@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.64.0] - 2026-12-22
+
+### Changed
+- fix(kria): keep every confirmed camera-audio source in a speech montage (#2874) <!-- release-pr: 2874 -->
+
 ## [0.92.63.0] - 2026-12-22
 
 ### Changed
