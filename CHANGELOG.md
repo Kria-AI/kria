@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.72.0] - 2026-12-22
+
+### Changed
+- docs(agents): fix stale and conflicting skill instructions (KRI-1906) (#2880) <!-- release-pr: 2880 -->
+
 ## [0.92.71.0] - 2026-12-22
 
 ### Changed
