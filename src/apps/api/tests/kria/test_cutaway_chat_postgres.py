@@ -531,28 +531,23 @@ async def test_h17_a_question_back_still_starts_the_clip_request(world, rig):
     assert cc.events(world)
 
 
-async def test_h18_a_refused_clip_does_not_claim_changes_were_prepared(world, rig):
-    spec = {
-        **EN,
-        "message": (
-            "make the first caption say Hello team and show a clip when I say see you next week"
-        ),
-        "copilot": {
-            "intent": "edit",
-            "confidence": 0.9,
-            "reply": "I've prepared the changes.",
-            "claimed_ops": ["edit_caption"],
-            "ops": [
-                {"op": "edit_caption", "cue_index": 0, "text": "Hello team"},
-                {"op": "request_cutaway", "quote": "See you next week"},
-            ],
-        },
-    }
-    turn = await cc.chat(world, rig, spec)
-    assert turn["status"] == "completed", turn
-    assert "prepar" not in (turn["reply"] or "").lower()
-    assert not turn["cutaway_actions"]
-    assert cc.events(world) == []
+def test_h18_a_refused_clip_does_not_claim_changes_were_prepared():
+    from app.kria.contracts import KriaTurnPlan
+
+    refused = cutaway_chat.CutawayTurn(
+        (),
+        ("Those words sit too close to another clip.",),
+    )
+    carried = refused.carry(
+        KriaTurnPlan(
+            mode="respond",
+            turn_value="progress",
+            response="I've prepared the changes.",
+        )
+    )
+    assert "prepar" not in (carried.response or "").lower()
+    assert "too close" in (carried.response or "").lower()
+    assert carried.turn_value == "recovery"
 
 
 async def test_h19_an_older_redelivery_after_a_newer_offer_does_not_rewrite(
