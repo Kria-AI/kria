@@ -28,7 +28,7 @@ The failure this skill hunts: questions/copy that make a real user hesitate, fee
 dumb or judged, or close the app. The flagship example:
 > "Who are you secretly filming for?" / "Who do you imagine watching your videos?"
 
-This traces to `prompts/interviewer.txt:33-36` (AUDIENCE turn) and the forced
+This traces to the "Turn 3 — AUDIENCE" block of `prompts/interviewer.txt` and the forced
 `Target audience — specific, not 'everyone'` output field at line 6. Your job is to
 **quantify this class of problem across all question-asking AI surfaces**, and
 **trace each failure to the prompt clause that allows it** so the guardrails get sharper.
@@ -40,7 +40,6 @@ apply an edit to a prod prompt or open a PR.
 
 - `InterviewerAgent` — `app/agents/interviewer_agent.py` / `prompts/interviewer.txt`
 - `StyleIntentAgent` (clarify intent) — `app/agents/style_intent.py` / `prompts/style_intent.txt`
-- Static questionnaire — `src/apps/web/src/app/plan/_components/OnboardingStep.tsx` FIELDS
 - Route greeting/fallback strings — `app/routes/personas.py`
 
 Built config-driven; add a surface by extending `SURFACES` in `simulate_conversations.py`
@@ -85,11 +84,16 @@ style agent generates on clarify intents — the things you can't catch from rea
 prompt files alone. Use this by default.
 
 **Mode A — static catalog (cheap, fast, reproducible).** Extract the example questions
-baked into `interviewer.txt`, the `OnboardingStep.tsx` FIELDS form questions, and the
-hardcoded route greeting/fallback strings. No LLM calls needed. Good for a quick
+baked into `interviewer.txt`. Extraction makes no LLM calls; grading by script does. Good for a quick
 regression check or when API keys aren't available.
 
 You can run both — Mode B for the live signal, Mode A to confirm static copy is clean.
+
+**Paid steps need approval.** `simulate_conversations.py` (Gemini + Claude) and
+`grade_surfaces.py` (Claude Sonnet) call paid models with the keys from the repo-root `.env`.
+Before running either one, say what it will run and get the user's explicit approval for that
+paid run. Without approval, use Mode A's extraction and grade by hand against
+`references/user_empathy_rubric.md`; both are free.
 
 ## Procedure
 
@@ -103,7 +107,7 @@ mkdir -p /tmp/empathy-audit
 cd src/apps/api
 ```
 
-### Mode B — live simulation
+### Mode B — live simulation (paid, needs approval)
 
 1. Run the real agents over the persona bank (Gemini interviewer + Claude responder, ~$0.05/run):
    ```bash
@@ -123,18 +127,19 @@ cd src/apps/api
 
 ### Mode A — static catalog
 
-1. Extract fixed questions and copy strings from prompts + UI (no LLM, no keys needed):
+1. Extract fixed questions and copy strings from the prompt (no LLM, no keys needed):
    ```bash
    $VENV $SKILL/scripts/extract_surfaces.py \
      --out /tmp/empathy-audit/surfaces.json
    ```
-   Reads `prompts/interviewer.txt`, `OnboardingStep.tsx`, and hardcoded greeting strings.
+   Reads `prompts/interviewer.txt`. It also scans `app/routes/personas.py` but currently
+   extracts no greeting strings from it, so read those by hand.
    Outputs a flat list of `{surface_id, question, source, context}` records.
 
 ### Both modes — grade and report
 
-2. Grade everything against the empathy rubric (one Claude Sonnet call per surface group;
-   needs `ANTHROPIC_API_KEY`). Writes `graded.json` + `report.md` skeleton:
+2. Grade everything against the empathy rubric (paid, needs approval: one Claude Sonnet call per
+   surface group; needs `ANTHROPIC_API_KEY`). Writes `graded.json` + `report.md` skeleton:
    ```bash
    $VENV $SKILL/scripts/grade_surfaces.py \
      --inputs /tmp/empathy-audit/conversations.json /tmp/empathy-audit/surfaces.json \
@@ -145,8 +150,8 @@ cd src/apps/api
    Per surface it returns: score 1–5, flags that fired, one-sentence reason, is-flagged.
 
 3. **Fill the two `<!-- FILL -->` sections** the script left in `report.md`:
-   *Root cause* (name the specific prompt clause — e.g. `interviewer.txt:33-36` AUDIENCE
-   turn, or the `Target audience — specific, not 'everyone'` output field at line 6)
+   *Root cause* (name the specific prompt clause — e.g. the "Turn 3 — AUDIENCE"
+   block of `interviewer.txt`, or the `Target audience — specific, not 'everyone'` output field at line 6)
    and *Proposed edits* (concrete minimal rewrites, see rule below).
    Open the prompt files and cite real line content when you trace a cause.
 
@@ -159,13 +164,16 @@ prompt-change rule so whoever applies it doesn't ship a stale-cache bug:
 - bump `INTERVIEWER_PROMPT_VERSION` in `app/agents/interviewer_agent.py` to a fresh
   date string (add `.1`/`.2` if today's is already committed);
 - or `STYLE_INTENT_PROMPT_VERSION` in `app/agents/style_intent.py` if touching style_intent;
-- optionally (paid, not a merge requirement) re-run the agent's eval:
-  ```
-  NOVA_EVAL_MODE=live GEMINI_API_KEY=… ANTHROPIC_API_KEY=… \
-    pytest tests/evals/ -v --eval-mode=live --with-judge -k interviewer
-  ```
-- the strongest proposed rewrites are testable: a candidate prompt in a temp dir
-  + `--shadow-prompts-dir=<dir>` shows per-fixture score delta without touching prod.
+- for `interviewer.txt`: there is no eval; run `tests/agents/test_interviewer_agent.py`;
+- for `style_intent.txt`, optionally (paid, needs approval, not a merge requirement) re-run
+  `tests/evals/test_style_intent_evals.py` live without the judge, using the approval flags under
+  "Live-mode cost cap" in `tests/evals/README.md` (hard cap $2). `--with-judge` is a separate
+  replay run. It is also paid (Claude) and needs its own approval; the $2 live-run cap does not
+  cover it. It scores the recorded answers, so re-record the fixtures first ("Fixture pins" in
+  the same README);
+- a `style_intent.txt` rewrite is also testable with a candidate prompt in a temp dir
+  + `--shadow-prompts-dir=<dir>`: it compares structural checks against prod, as a paid live
+  run with the same approval flags.
 
 ## Guardrails
 
