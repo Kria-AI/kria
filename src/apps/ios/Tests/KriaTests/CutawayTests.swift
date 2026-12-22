@@ -321,6 +321,57 @@ import XCTest
         XCTAssertEqual(clips.cutaway(Self.id)?.undoChangeID, "change-9")
     }
 
+    /// KRI-1888 (failure list C58): where the editor shows the version a move takes off the card rides on the move, read
+    /// after the edit was settled, so the server keeps a trim the phone never saved. Without an editor, nothing rides.
+    func testD25AMoveSaysWhereTheEditorShowsTheVersionItLeaves() async {
+        let second = Self.cutaway(active: Self.second, undo: "change-2", [Self.take(Self.first, "ready"), Self.take(Self.second, "ready")])
+        let client = FakeCutawayClient(lists: [[Self.placed]], moves: [.success(second)])
+        let clips = rig(client)
+        await clips.load()
+        var trim = 0.2
+        clips.shownVersion = { CutawayLeaving(takeID: $0.activeTakeID ?? "none", trimS: trim) }
+        clips.choose(Self.id, take: Self.second) { trim = 0.4; return true }
+        await clips.waitForIdle()
+        clips.undo(Self.id)
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["list", "choose \(Self.second) left \(Self.first)@0.4", "draft", "undo change-2 left \(Self.second)@0.4", "draft"])
+    }
+
+    func testD25AVersionPlacedByItselfSaysWhereTheEditorShowsTheOneItReplaces() async {
+        let making = Self.cutaway(pending: true, active: Self.first, undo: "change-1", [Self.take(Self.first, "ready"), Self.take(Self.second, "making")])
+        let replaced = Self.cutaway(active: Self.second, undo: "change-2", [Self.take(Self.first, "ready"), Self.take(Self.second, "ready")])
+        let client = FakeCutawayClient(lists: [[making]], polls: [replaced])
+        let clips = rig(client)
+        clips.shownVersion = { CutawayLeaving(takeID: $0.activeTakeID ?? "none", trimS: 0.3) }
+        await clips.load()
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["list", "poll left \(Self.first)@0.3", "draft"])
+    }
+
+    /// What leaves the phone: the two fields the server reads (`MoveBody`), or an empty body as before.
+    func testD25TheMovesSendTheVersionTheyLeaveAsTheServerReadsIt() async throws {
+        let bodies = CutawaySentBodies()
+        let answer = try JSONSerialization.data(withJSONObject: ["cutaway": true, "cutaway_id": Self.id, "quote": "I scored 12 goals",
+            "pending": false, "needs_review": false, "active_take_id": Self.first, "card_id": "card-1", "start_s": 8.8, "end_s": 10.8,
+            "undo_change_id": "change-1", "takes": [Self.take(Self.first, "ready")]] as [String: Any])
+        NativeEditorURLProtocol.handler = { request in Self.answer(request, with: answer, recordingInto: bodies) }
+        defer { NativeEditorURLProtocol.handler = nil }
+        let api = NativeEditorTestSupport.api()
+        let leaving = CutawayLeaving(takeID: Self.first, trimS: 0.4)
+        _ = try await api.chooseCutawayTake(itemID: "item", cutawayID: Self.id, takeID: Self.second, leaving: leaving)
+        _ = try await api.undoCutawayChange(itemID: "item", cutawayID: Self.id, changeID: "change-1", leaving: leaving)
+        _ = try await api.pollCutaway(itemID: "item", cutawayID: Self.id, leaving: leaving)
+        _ = try await api.chooseCutawayTake(itemID: "item", cutawayID: Self.id, takeID: Self.second, leaving: nil)
+        let left = "left_take_id=\(Self.first) left_trim_s=0.4"
+        XCTAssertEqual(bodies.all, [left, left, left, ""])
+    }
+
+    nonisolated private static func answer(_ request: URLRequest, with answer: Data, recordingInto bodies: CutawaySentBodies) -> (Int, Data) {
+        let sent = (try? JSONSerialization.jsonObject(with: NativeEditorTestSupport.bodyData(request))) as? [String: Any]
+        bodies.append(sent.map { fields in fields.keys.sorted().map { "\($0)=\(fields[$0] ?? "")" }.joined(separator: " ") } ?? "unreadable")
+        return (200, answer)
+    }
+
     func testAnotherEditForgetsThisOne() async {
         let client = FakeCutawayClient(lists: [[Self.placed], []])
         let clips = rig(client)
@@ -366,7 +417,15 @@ import XCTest
     }
 }
 
-private final class FakeCutawayClient: CutawayClient, @unchecked Sendable {
+private final class CutawaySentBodies: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bodies: [String] = []
+    var all: [String] { lock.withLock { bodies } }
+    func append(_ body: String) { lock.withLock { bodies.append(body) } }
+}
+
+/// Also drives the editor's clip card in `NativeEditorSessionTests` (KRI-1888).
+final class FakeCutawayClient: CutawayClient, @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [String] = []
     private var lists: [[Cutaway]], quoteFailures: [Error], quotes: [CutawayQuote]
@@ -407,19 +466,22 @@ private final class FakeCutawayClient: CutawayClient, @unchecked Sendable {
         record("another \(quote.digest)")
         return try lock.withLock { try next(&makes).get() }
     }
-    func pollCutaway(itemID: String, cutawayID: String) async throws -> Cutaway {
-        record("poll")
+    private static func left(_ leaving: CutawayLeaving?) -> String {
+        leaving.map { " left \($0.takeID)@\(($0.trimS * 1_000).rounded() / 1_000)" } ?? ""
+    }
+    func pollCutaway(itemID: String, cutawayID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+        record("poll" + Self.left(leaving))
         return try lock.withLock {
             if pollFailures > 0 { pollFailures -= 1; throw pollError }
             return try next(&polls)
         }
     }
-    func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String) async throws -> Cutaway {
-        record("choose \(takeID)")
+    func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+        record("choose \(takeID)" + Self.left(leaving))
         return try lock.withLock { try next(&moves).get() }
     }
-    func undoCutawayChange(itemID: String, cutawayID: String, changeID: String) async throws -> Cutaway {
-        record("undo \(changeID)")
+    func undoCutawayChange(itemID: String, cutawayID: String, changeID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+        record("undo \(changeID)" + Self.left(leaving))
         return try lock.withLock { try next(&moves).get() }
     }
 }

@@ -2733,6 +2733,11 @@ enum EditorOpenIntent { case warm, open }
             let take = NativePhoneTalkingSource.Speaker(clipIndex: 0, duration: NativeEditorUITestFixtures.sceneSegmentTakeS)
             let hydrate: (EditorDocument) throws -> EditorDocument = { try NativePhoneTalkingSource.hydrate($0, speakers: [take]) }
             talkingHydration = hydrate
+            // KRI-1888: a clip card shows what its offline server's draft shows, on a relaunch and after each move.
+            if let card = CutawayUITestFixture.editorCardID {
+                if let saved = CutawayUITestFixture.savedEditorCard { document = withDraftCard(card, saved.path, saved.fromS, in: document) }
+                CutawayUITestFixture.showsCard = { [weak self] path, fromS in self?.showFixtureDraftCard(card, path, fromS) }
+            }
             if let hydrated = try? hydrate(document) { document = hydrated }
             cleanDocument = document
         }
@@ -12255,6 +12260,10 @@ enum EditorOpenIntent { case warm, open }
     /// The window belongs to the card, so one she changed stays. Where it starts in the file belongs to the file: a
     /// version she goes back to starts where she left it, any other where the server starts it. Either way it ends
     /// inside the file.
+    ///
+    /// Where a version starts, first to last (KRI-1888): where she left it in this session (`versionsLeft`, a trim not
+    /// saved yet included); else where the server puts it, which is where the phone last showed it (`shownVersion(of:)`
+    /// rides on every move), so it outlives the app; else the file's first frame.
     private func replacingVideo(from old: [EditorTimedEffect], to new: [EditorTimedEffect], in local: EditorDocument) -> EditorDocument? {
         // A retime in the editor leaves the times in `raw` behind, also once it is saved.
         func timed(_ card: EditorTimedEffect) -> EditorTimedEffect {
@@ -12294,9 +12303,44 @@ enum EditorOpenIntent { case warm, open }
         return result
     }
 
+    /// KRI-1888: the version a clip's card shows here and where in its file it starts, an unsaved trim included. Nil
+    /// while the card is not a video of this clip, or her Visuals that name its versions are not read yet.
+    func shownVersion(of clip: Cutaway) -> CutawayLeaving? {
+        guard let cardID = clip.cardID, let card = document.mediaOverlays.first(where: { $0.id == cardID }), card.kind == "video"
+        else { return nil }
+        let path = Self.cardPath(card)
+        guard !path.isEmpty, let asset = visualLibrary.first(where: { $0.gcsPath == path })?.id,
+              let take = clip.takes.first(where: { $0.assetID == asset }) else { return nil }
+        return CutawayLeaving(takeID: take.id, trimS: Self.sourceStart(card))
+    }
+
     private static func sourceStart(_ card: EditorTimedEffect) -> Double {
         max(0, (card.raw["clip_trim_start_s"] ?? card.raw["source_start_s"])?.numberValue ?? 0)
     }
+
+    #if DEBUG
+    /// UI testing only (KRI-1888): the clip card as the offline clip server's draft shows it, a file and where in it the card
+    /// starts, over the saved window.
+    private func withDraftCard(_ id: String, _ path: String, _ fromS: Double, in document: EditorDocument) -> EditorDocument {
+        var next = document
+        mutateMediaOverlay(id: id, in: &next) { card in
+            card.raw["src_gcs_path"] = .string(path)
+            card.raw["clip_trim_start_s"] = .number(fromS)
+        }
+        return next
+    }
+
+    /// A move changed the clip's card in the offline server's draft: the editor reads it again, as `synchronizePromptRevision`
+    /// does, and the card is the draft's (her unsaved edits to it go, the rest stay).
+    private func showFixtureDraftCard(_ id: String, _ path: String, _ fromS: Double) {
+        let clean = withDraftCard(id, path, fromS, in: cleanDocument)
+        guard let card = clean.mediaOverlays.first(where: { $0.id == id }) else { return }
+        var next = document
+        mutateMediaOverlay(id: id, in: &next) { $0 = card }
+        cleanDocument = clean
+        document = next
+    }
+    #endif
 
     private func rememberVersionsLeft(in old: EditorDocument) {
         guard loadState == .loaded, old.mediaOverlays != document.mediaOverlays else { return }

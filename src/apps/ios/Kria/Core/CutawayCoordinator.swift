@@ -28,6 +28,10 @@ import Foundation
     /// Clips the server still called `pending` when their checks stopped: refused, unreadable, or no connection for too long.
     @Published private var unchecked: Set<String> = []
 
+    /// KRI-1888: the version the editor shows for a clip and where it starts there, a trim not saved yet included. The
+    /// editor that owns the session sets it. It is read as a move or a poll is sent, after the edit was settled.
+    var shownVersion: @MainActor (Cutaway) -> CutawayLeaving? = { _ in nil }
+
     private var edit: Edit?
     private var offers: [String: CutawayOffer] = [:]
     private var tasks: [String: Task<Void, Never>] = [:]
@@ -161,24 +165,30 @@ import Foundation
 
     /// `settle` saves an edit the server does not have yet. False sends nothing.
     func choose(_ id: String, take: String, settle: @escaping () async -> Bool = { true }) {
-        move(id, .choosing(take), settle) { try await $0.client.chooseCutawayTake(itemID: $0.itemID, cutawayID: id, takeID: take) }
+        move(id, .choosing(take), settle) {
+            try await $0.client.chooseCutawayTake(itemID: $0.itemID, cutawayID: id, takeID: take, leaving: $1)
+        }
     }
 
     func undo(_ id: String, settle: @escaping () async -> Bool = { true }) {
         guard let change = cutaways[id]?.undoChangeID else { return }
-        move(id, .undoing, settle) { try await $0.client.undoCutawayChange(itemID: $0.itemID, cutawayID: id, changeID: change) }
+        move(id, .undoing, settle) {
+            try await $0.client.undoCutawayChange(itemID: $0.itemID, cutawayID: id, changeID: change, leaving: $1)
+        }
     }
 
     // MARK: Requests
 
-    private func move(_ id: String, _ step: Step, _ settle: @escaping () async -> Bool, _ request: @escaping @MainActor (Edit) async throws -> Cutaway) {
+    private func move(_ id: String, _ step: Step, _ settle: @escaping () async -> Bool,
+                      _ request: @escaping @MainActor (Edit, CutawayLeaving?) async throws -> Cutaway) {
         begin(id, step) { clips in
             guard await settle() else {
                 clips.problems[id] = CutawayProblem.failed.message
                 return
             }
+            let leaving = clips.leaving(id)
             do {
-                let moved = try await clips.send(request)
+                let moved = try await clips.send { try await request($0, leaving) }
                 guard !Task.isCancelled else { return }
                 clips.take(moved, draftWritten: true)
                 await clips.edit?.draftChanged()
@@ -268,7 +278,7 @@ import Foundation
                 try? await Task.sleep(for: retryDelay)
                 guard !Task.isCancelled else { return }
                 do {
-                    let answer = try await edit.client.pollCutaway(itemID: edit.itemID, cutawayID: id)
+                    let answer = try await edit.client.pollCutaway(itemID: edit.itemID, cutawayID: id, leaving: self?.leaving(id))
                     unanswered = 0
                     self?.take(answer)
                 } catch {
@@ -283,6 +293,11 @@ import Foundation
                 }
             }
         }
+    }
+
+    private func leaving(_ id: String) -> CutawayLeaving? {
+        guard let clip = cutaways[id] else { return nil }
+        return shownVersion(clip)
     }
 
     private func clearUnchecked(_ id: String) {

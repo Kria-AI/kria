@@ -250,6 +250,120 @@ final class CutawayUITests: XCTestCase {
         XCTAssertTrue(another.isEnabled)
     }
 
+    // MARK: Closing the app (KRI-1888)
+
+    /// KRI-1888: the editor fixture's clip, whose offline server keeps the clip and its draft card under `persist`, so a
+    /// relaunch with the same key reopens what the server kept.
+    private func launchEditorKeepingClip(_ persist: String, relaunching app: XCUIApplication? = nil) -> XCUIApplication {
+        let app = app ?? XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-scene-trim"]
+        app.launchEnvironment = ["UI_TEST_REDUCE_MOTION": "1", "KRIA_CHAT_SCENE_SETS": "1", "KRIA_EDITOR_SCENE_CARD": "upload-on-top",
+                                 "KRIA_EDITOR_CUTAWAY_CARD": "scene-cover", "KRIA_GENERATED_MEDIA_PERSIST": persist]
+        app.launch()
+        let card = element(app, "native-editor-timeline-media_overlay-scene-cover")
+        XCTAssertTrue(card.waitForExistence(timeout: 30))
+        card.tap()
+        return app
+    }
+
+    /// Where in its file the clip's bar starts (`from=` in the scene-trim fixture's bar value), the `clip_trim_start_s` a
+    /// Save would send.
+    private func clipFromS(_ bar: XCUIElement) -> Double? {
+        guard let value = bar.value as? String, let range = value.range(of: "from=") else { return nil }
+        return Double(value[range.upperBound...].prefix { $0 == "." || $0.isNumber })
+    }
+
+    private func waitForClipFrom(_ bar: XCUIElement, _ expected: Double, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        let settled = NSPredicate { _, _ in self.clipFromS(bar).map { abs($0 - expected) < 0.002 } ?? false }
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: bar)], timeout: 10)
+        XCTAssertEqual(clipFromS(bar) ?? -1, expected, accuracy: 0.002, "\(message): \(bar.value ?? "no value")", file: file, line: line)
+    }
+
+    /// Closes the clip's panel, so the timeline (and the selected bar's handles) is on screen.
+    private func closeClipPanel(_ app: XCUIApplication) {
+        let done = app.buttons["native-editor-visuals-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(element(app, "cutaway-versions").waitForNonExistence(timeout: 5), "Done closes the clip's panel")
+    }
+
+    /// Taps the clip's bar: its panel opens again with the versions.
+    private func openClipPanel(_ app: XCUIApplication, _ bar: XCUIElement) {
+        bar.tap()
+        XCTAssertTrue(element(app, "cutaway-versions").waitForExistence(timeout: 10), "the clip's versions are back")
+    }
+
+    /// Picks a version in the clip's panel, then closes the panel.
+    private func pickClipVersion(_ app: XCUIApplication, _ version: XCUIElement) {
+        reveal(version, in: app)
+        version.tap()
+        wait(for: version, "selected == true")
+        closeClipPanel(app)
+    }
+
+    /// Drags the selected bar's leading handle in by `seconds` of its window, with the panel closed, and returns where the
+    /// bar now starts in its file. Nothing is saved.
+    private func trimClipStart(_ app: XCUIApplication, _ bar: XCUIElement, by seconds: Double) -> Double? {
+        let grip = element(app, "native-editor-trim-leading")
+        XCTAssertTrue(grip.waitForExistence(timeout: 5), "the clip has its leading handle")
+        let before = clipFromS(bar)
+        let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: seconds * bar.frame.width, dy: 0)),
+                    withVelocity: 300, thenHoldForDuration: 0.3)
+        guard let before, let after = clipFromS(bar), after > before + 0.1 else {
+            XCTFail("the leading handle trimmed the version: \(bar.value ?? "no value")")
+            return nil
+        }
+        return after
+    }
+
+    /// D27: she trims the version on the card with its handle and does not save, picks the other version, and the app is
+    /// closed. Opened again, picking her version brings it back where she trimmed it (the first report), and so does Undo
+    /// (the second). Each reopened editor knows only what the server kept.
+    func testD27HerUnsavedTrimComesBackWithItsVersionAfterTheAppIsClosed() {
+        let persist = UUID().uuidString
+        let app = launchEditorKeepingClip(persist)
+        let bar = element(app, "native-editor-timeline-media_overlay-scene-cover")
+        let first = app.buttons["cutaway-version-0"], second = app.buttons["cutaway-version-1"]
+        XCTAssertTrue(second.waitForExistence(timeout: 15))
+        XCTAssertTrue(second.isSelected)
+        closeClipPanel(app)
+        waitForClipFrom(bar, 0.5, "the second version starts where the draft placed it")
+        guard let trimmed = trimClipStart(app, bar, by: 0.4) else { return }
+        shot(app, "cutaway-trimmed-unsaved")
+        openClipPanel(app, bar)
+        pickClipVersion(app, first)
+        waitForClipFrom(bar, 0.5, "the first version starts where the draft placed it")
+        app.terminate()
+
+        _ = launchEditorKeepingClip(persist, relaunching: app)
+        XCTAssertTrue(first.waitForExistence(timeout: 15))
+        XCTAssertTrue(first.isSelected, "the reopened editor shows the version the server placed")
+        closeClipPanel(app)
+        waitForClipFrom(bar, 0.5, "the first version, as the server placed it")
+        openClipPanel(app, bar)
+        pickClipVersion(app, second)
+        waitForClipFrom(bar, trimmed, "picked again after the app was closed, her version starts where she trimmed it")
+        shot(app, "cutaway-picked-again-after-relaunch")
+
+        guard let trimmedAgain = trimClipStart(app, bar, by: 0.2) else { return }
+        openClipPanel(app, bar)
+        pickClipVersion(app, first)
+        waitForClipFrom(bar, 0.5, "the first version keeps its own start")
+        app.terminate()
+
+        _ = launchEditorKeepingClip(persist, relaunching: app)
+        XCTAssertTrue(first.waitForExistence(timeout: 15))
+        XCTAssertTrue(first.isSelected)
+        let undo = app.buttons["cutaway-undo"]
+        reveal(undo, in: app)
+        undo.tap()
+        wait(for: second, "selected == true")
+        closeClipPanel(app)
+        waitForClipFrom(bar, trimmedAgain, "Undo after the app was closed brings her version back where she trimmed it")
+        shot(app, "cutaway-undo-after-relaunch")
+    }
+
     func testD24AClipWhoseListCannotBeReadOffersNoSceneAction() {
         let app = launchEditor(unread: true)
         XCTAssertTrue(app.staticTexts["Edit clip"].waitForExistence(timeout: 15))
