@@ -205,6 +205,14 @@ _DE_DAYTIME = r"(?:abend|nacht|nachmittag|vormittag|morgen|mittag)?"
 # letzte/letzten/letzter/letztes, vergangene/vergangenen/... (German adjective endings).
 _DE_LAST = r"(?:letzt|vergangen)(?:e|en|er|es|em)?"
 _DE_THIS = r"dies(?:e|en|er|es|em)"
+# "nächsten Samstag", "am kommenden Mittwochabend", "nächste Woche (am) Samstag", "Samstag
+# nächster Woche": still to come, so blanked before the bare-weekday rule reads the day as past.
+_DE_NEXT = r"(?:nachst|naechst|kommend)(?:e|en|er|es|em)"
+_DE_ANY_DAY = rf"(?:{'|'.join(_DE_DAYS)}){_DE_DAYTIME}"
+_DE_COMING_WEEKDAY = re.compile(
+    rf"\b{_DE_NEXT}\s+(?:woche\s+(?:am\s+)?)?{_DE_ANY_DAY}\b"
+    rf"|\b{_DE_ANY_DAY}\s+(?:nachster|naechster|kommender)\s+woche\b"
+)
 _LAST = rf"(?:last|this past|past|previous|gecen|gectigimiz|{_DE_LAST})"
 
 
@@ -410,6 +418,7 @@ def _explicit_dates(text: str, today: date) -> tuple[list[date], str]:
 def _relative(text: str, today: date) -> tuple[list[Span], list[str]]:
     spans: list[Span] = []
     labels: list[str] = []
+    text = _DE_COMING_WEEKDAY.sub(lambda hit: " " * len(hit.group(0)), text)
     for rule in _RULES:
         for match in rule.pattern.finditer(text):
             reading = rule.span(match)
