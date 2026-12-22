@@ -1349,6 +1349,11 @@ async def test_a_newer_instruction_is_researched_again_not_served_from_the_cache
 
     newer = copy.deepcopy(payload)
     newer["creator_request"] = f"{payload['creator_request']}\nKeep each explanation under 6 words."
+    # KRI-1860: a newer turn's payload carries its newer message with the day it was sent.
+    newer["dated_messages"] = [
+        *payload["dated_messages"],
+        ["Keep each explanation under 6 words.", payload["asked_on"]],
+    ]
     brief = CreativeBrief.model_validate(newer["brief"])
     newer["brief"] = apply_updates(
         brief,

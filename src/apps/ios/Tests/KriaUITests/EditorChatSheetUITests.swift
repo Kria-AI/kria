@@ -62,23 +62,7 @@ final class EditorChatSheetUITests: XCTestCase {
         let app = launchEditorWithHistory(extra: ["KRIA_PERF_COUNTERS": "1"])
         defer { app.terminate() }
         let before = counters(app)
-        guard let sheet = openEditorConversation(app) else { return }
-        let prompt = "Make the title bigger please"
-        guard send(prompt, app: app) else { return }
-        let settled = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == nil OR value == %@", ""), object: app.buttons["native-editor-conversation"])
-        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 60), .completed, "the editor turn finishes")
-        // Close the sheet from its ready card's Open editor, keyboard still up (KRI-986). The card sits above the sent
-        // prompt and the reply: scroll the sheet's conversation back to it.
-        let openEditor = sheet.buttons["Open editor"]
-        XCTAssertTrue(openEditor.waitForExistence(timeout: 10), "the sheet's ready card offers Open editor")
-        for _ in 0..<6 where !openEditor.isHittable {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 160)))
-        }
-        XCTAssertTrue(openEditor.isHittable, "Open editor is reachable in the sheet")
-        openEditor.tap()
-        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), "Open editor closes the editor's chat sheet")
+        guard sendAChatEditAndCloseTheSheet(app) else { return }
         let back = app.buttons["native-editor-back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 5), "the editor shows its back button")
         back.tap()
@@ -91,6 +75,82 @@ final class EditorChatSheetUITests: XCTestCase {
         print("KRI-1846 back from the editor: main viewport=\(after["chat.main.viewport"] ?? -1) bottomInset=\(after["chat.main.bottomInset"] ?? -1) scrollToEnd+\((after["chat.scrollToEnd"] ?? 0) - (before["chat.scrollToEnd"] ?? 0)) visibleRows=\(after["chat.visibleRows"] ?? -1)")
         let blank = (after["chat.blankViewport"] ?? 0) - (before["chat.blankViewport"] ?? 0)
         XCTAssertEqual(blank, 0, "the transcript reported itself blank \(blank) times (KRI-1846 detector)")
+    }
+
+    /// KRI-1849: a creator applied a chat edit in the editor, tapped its Chat tab, and the app closed (twice). On that
+    /// tap the editor tears itself down and the chat comes back, and the chat used to re-read its suggestions in the
+    /// same turn, so their rows changed and the transcript pinned its end while the editor was still going. The re-read
+    /// now waits until the editor is gone and the chat has drawn once. This does not reproduce the close (nothing on a
+    /// simulator has); it checks that order, that the re-read still happens exactly once, and how long the main thread
+    /// was held after the tap.
+    func testAChatEditThenTheChatTabReReadsSuggestionsOnceAfterTheEditorIsGone() {
+        let app = launchEditorWithHistory(extra: ["KRIA_PERF_COUNTERS": "1"])
+        defer { app.terminate() }
+        guard sendAChatEditAndCloseTheSheet(app) else { return }
+        let chatTab = app.buttons["native-editor-chat-tab"]
+        XCTAssertTrue(chatTab.waitForExistence(timeout: 5), "the editor shows its Chat tab")
+        let before = counters(app)
+        XCTAssertNotNil(before["main.uptimeMs"], "the app's perf counters can be read")
+
+        chatTab.tap()
+
+        XCTAssertTrue(chatTab.waitForNonExistence(timeout: 10), "the editor closed")
+        XCTAssertTrue(app.buttons["workspace-menu-toggle"].waitForExistence(timeout: 10), "the main chat shows again")
+        // The chat has settled once the re-read has gone out and come back.
+        Thread.sleep(forTimeInterval: 3)
+        let after = counters(app)
+        let refreshes = (after["chat.returnRefresh"] ?? 0) - (before["chat.returnRefresh"] ?? 0)
+        let coversGone = (after["editor.coverGone"] ?? 0) - (before["editor.coverGone"] ?? 0)
+        let tappedAt = before["main.uptimeMs"] ?? 0
+        let worst = after.filter { $0.key.hasPrefix("main.stall@") && Int($0.key.dropFirst("main.stall@".count)) ?? 0 >= tappedAt }
+            .map(\.value).max() ?? 0
+        print("KRI-1849 chat tab after a chat edit: worstBlockAfterTapMs=\(worst) refreshes=\(refreshes) coversGone=\(coversGone) "
+              + "scrollToEnd+\((after["chat.scrollToEnd"] ?? 0) - (before["chat.scrollToEnd"] ?? 0))")
+        XCTAssertEqual(coversGone, 1, "the editor closed once")
+        XCTAssertEqual(refreshes, 1, "coming back re-reads the chat's suggestions exactly once")
+        XCTAssertEqual(after["chat.returnRefresh.afterCoverGone"], after["editor.coverGone"],
+                       "the suggestions were re-read before the editor was gone")
+        // iOS ends an app whose main thread misses a scene update for about 10 s. Far under that, and loose enough for a
+        // loaded CI Mac: only a near-kill fails here. The figure above is the reading to compare between runs.
+        XCTAssertLessThan(worst, 5_000, "the main thread was held \(worst) ms after the Chat tab")
+    }
+
+    /// KRI-1849: the app records whether its last run ended while it was on screen, and what it was doing. Closing the app
+    /// from the test while it is on screen is what an iOS kill looks like to the app: no warning, no chance to clean up.
+    func testAnAppClosedRightAfterLeavingTheEditorIsReportedAtTheNextLaunch() {
+        let app = launchChatWithCounters()
+        defer { app.terminate() }
+        app.buttons["Open editor"].tap()
+        let chatTab = app.buttons["native-editor-chat-tab"]
+        XCTAssertTrue(chatTab.waitForExistence(timeout: 20), "the editor opened")
+        chatTab.tap()
+        // Gone only once the editor has closed, which is when it names its step.
+        XCTAssertTrue(chatTab.waitForNonExistence(timeout: 10), "the editor closed")
+        XCTAssertTrue(app.buttons["workspace-menu-toggle"].waitForExistence(timeout: 10), "the chat is back")
+
+        app.terminate()
+        app.launch()
+
+        let next = counters(app)
+        XCTAssertEqual(next["app.previousRunEndedOnScreen"], 1, "the next launch knows the last run ended on screen")
+        XCTAssertEqual(next["app.previousRunStep.editor-return"], 1, "and that it had just left the editor")
+    }
+
+    /// The other side: pressing Home first (as before a swipe-away from the app switcher, or iOS ending a backgrounded app
+    /// to free memory) is not a close the creator saw, and must not be reported as one.
+    func testAnAppThatLeftTheScreenBeforeClosingIsNotReportedAtTheNextLaunch() {
+        let app = launchChatWithCounters()
+        defer { app.terminate() }
+        XCUIDevice.shared.press(.home)
+        let backgrounded = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "state != %ld", Int(XCUIApplication.State.runningForeground.rawValue)), object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed, "the app left the screen")
+
+        app.terminate()
+        app.launch()
+
+        let next = counters(app)
+        XCTAssertEqual(next["app.previousRunEndedOnScreen"], 0, "a run that left the screen first is not reported")
     }
 
     private func sendWithTheSheetOpen(suggestions: [String: String]) {
@@ -155,6 +215,39 @@ final class EditorChatSheetUITests: XCTestCase {
             return nil
         }
         return sheet
+    }
+
+    /// Sends a chat edit from the editor's AI chat sheet, waits for the turn, and closes the sheet from its ready card's
+    /// Open editor, keyboard still up (KRI-986). The card sits above the sent prompt and the reply: the sheet's
+    /// conversation is scrolled back to it.
+    private func sendAChatEditAndCloseTheSheet(_ app: XCUIApplication) -> Bool {
+        guard let sheet = openEditorConversation(app), send("Make the title bigger please", app: app) else { return false }
+        let settled = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == nil OR value == %@", ""), object: app.buttons["native-editor-conversation"])
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 60), .completed, "the editor turn finishes")
+        let openEditor = sheet.buttons["Open editor"]
+        XCTAssertTrue(openEditor.waitForExistence(timeout: 10), "the sheet's ready card offers Open editor")
+        for _ in 0..<6 where !openEditor.isHittable {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 160)))
+        }
+        XCTAssertTrue(openEditor.isHittable, "Open editor is reachable in the sheet")
+        openEditor.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), "Open editor closes the editor's chat sheet")
+        return true
+    }
+
+    /// The chat alone (no editor opened yet), with the perf counters readable.
+    private func launchChatWithCounters() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat", "-perf-reset", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment = [
+            "KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_CHAT_SEED_THREADS": "3", "KRIA_CHAT_LONG_HISTORY": "12",
+            "KRIA_EDITOR_FIXTURE": "1", "KRIA_PERF_COUNTERS": "1",
+        ]
+        app.launch()
+        XCTAssertTrue(app.buttons["Open editor"].waitForExistence(timeout: 30), "the chat offers Open editor")
+        return app
     }
 
     private func composer(_ app: XCUIApplication) -> XCUIElement? {

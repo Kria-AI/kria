@@ -18,7 +18,7 @@ from tests.tasks.conftest import FakeJob, patch_job_session
 pytestmark = pytest.mark.journey("kri-492-length-ownership")
 
 
-def _assembly(strategy: dict) -> dict:
+def _assembly(strategy: dict, *, creative_check_mode: str = "enforce") -> dict:
     # These fixtures model an already-confirmed creator request.  The old
     # marker represented that fact before KRI-498 made the exact server-owned
     # target explicit.
@@ -30,7 +30,12 @@ def _assembly(strategy: dict) -> dict:
         strategy = {**strategy, "creator_duration_s": strategy["target_duration_s"]}
     contract = build_render_contract(strategy, generation_id="generation-1")
     assert contract is not None
-    return {CONTRACT_FIELD: contract.model_dump(mode="json")}
+    return {
+        CONTRACT_FIELD: contract.model_dump(mode="json"),
+        # Worker tests are the enforce control. Production reads the stamp;
+        # an unstamped job follows the log_only setting.
+        "creative_contract_check_mode": creative_check_mode,
+    }
 
 
 def test_no_contract_preserves_legacy_output() -> None:
@@ -1020,9 +1025,9 @@ def test_classic_worker_lifts_the_recorded_voice_but_not_camera_audio_or_order(
         calls: list[tuple[str | None, str]] = []
         real = crc.preflight_cloud_contract
 
-        def spy(assembly, *, candidates=None, adapter=None):
+        def spy(assembly, *, candidates=None, adapter=None, **kwargs):
             try:
-                real(assembly, candidates=candidates, adapter=adapter)
+                real(assembly, candidates=candidates, adapter=adapter, **kwargs)
             except CloudRenderContractError:
                 calls.append((adapter, "declined"))
                 raise
@@ -1265,3 +1270,361 @@ def test_a_staged_replacement_artifact_never_inherits_the_previous_staged_eviden
     )
     assert staged.get("cloud_evidence") is None
     assert staged.get("render_receipt") is None
+
+
+def test_log_only_ships_a_classic_text_miss_and_keeps_privacy_blocking():
+    from structlog.testing import capture_logs
+
+    from app.kria.reply_language import reply_language_for
+    from app.services.creator_render_contract import (
+        CreatorRenderContract,
+        creator_contract_deviation_notes,
+    )
+
+    assembly = _assembly({"opening_title": "Exact approved title"}, creative_check_mode="log_only")
+    receipts: list[dict] = []
+    ready = {
+        "variant_id": "original_text",
+        "resolved_archetype": "montage",
+        "ok": True,
+        "render_status": "ready",
+        "video_path": "jobs/x/output.mp4",
+        "duration_s": 12,
+    }
+    with capture_logs() as logs:
+        assert verify_cloud_variant(
+            assembly,
+            ready,
+            creative_check_mode="log_only",
+            receipts=receipts,
+        )
+    assert receipts[0]["check"] == "exact_texts_unverified"
+    assert receipts[0]["blocking"] is False
+    event = next(
+        item for item in logs if item.get("event") == "creator_contract_creative_deviation"
+    )
+    assert event["check"] == "exact_texts_unverified"
+    assert event["blocking"] is False
+    assert "Exact approved title" not in str(event)
+    assert "message" not in event
+    english = creator_contract_deviation_notes(receipts)
+    with reply_language_for("tr"):
+        turkish = creator_contract_deviation_notes(receipts)
+    assert english and turkish and english != turkish
+    with pytest.raises(CloudRenderContractError, match="on-screen text"):
+        verify_cloud_variant(assembly, ready)
+
+    hidden = CreatorRenderContract(generation_id="generation-1").rebind(
+        hidden_parts=[{"media_id": "a", "edge": "end", "seconds": 1.5}]
+    )
+    hidden_assembly = {CONTRACT_FIELD: hidden.model_dump(mode="json")}
+    with pytest.raises(CloudRenderContractError, match="hide"):
+        preflight_cloud_contract(
+            hidden_assembly, adapter="cloud_classic", creative_check_mode="log_only"
+        )
+    with pytest.raises(CloudRenderContractError, match="hide"):
+        verify_cloud_variant(hidden_assembly, ready, creative_check_mode="log_only")
+    with pytest.raises(CloudRenderContractError, match="hide"):
+        preflight_cloud_contract(hidden_assembly, adapter="cloud_classic")
+
+
+def test_log_only_notes_a_measured_audio_miss_and_refuses_a_missing_probe():
+    from app.services.creator_render_contract import creator_contract_deviation_notes
+
+    contract = build_render_contract(
+        {"montage_audio": {"preserve_source_audio": False}}, generation_id="generation-1"
+    )
+    assert contract is not None
+    assembly = {CONTRACT_FIELD: contract.model_dump(mode="json")}
+    proved = {
+        "resolved_archetype": "guided_story",
+        "render_status": "ready",
+        "video_path": "jobs/x/output.mp4",
+        "render_receipt": {
+            "verified": True,
+            "actual_duration_s": 12,
+            "source_audio_ids": ["talk"],
+        },
+    }
+    receipts: list[dict] = []
+    assert verify_cloud_variant(
+        assembly,
+        proved,
+        adapter="cloud_guided_story",
+        creative_check_mode="log_only",
+        receipts=receipts,
+    )
+    assert receipts[0]["check"] == "original_audio_forbid"
+    assert creator_contract_deviation_notes(receipts)
+    unprobed = {
+        "resolved_archetype": "guided_story",
+        "render_status": "ready",
+        "video_path": "jobs/x/output.mp4",
+        "render_receipt": {"verified": True, "actual_duration_s": 12},
+    }
+    with pytest.raises(CloudRenderContractError, match="couldn't verify confirmed camera-audio"):
+        verify_cloud_variant(
+            assembly, unprobed, adapter="cloud_guided_story", creative_check_mode="log_only"
+        )
+    with pytest.raises(CloudRenderContractError, match="couldn't verify confirmed camera-audio"):
+        verify_cloud_variant(assembly, unprobed, adapter="cloud_guided_story")
+
+
+def test_log_only_notes_length_drift_and_refuses_an_unmeasured_length():
+    assembly = _assembly(
+        {"target_duration_s": 24, "target_duration_requested": True, "creator_duration_s": 24},
+        creative_check_mode="log_only",
+    )
+    receipts: list[dict] = []
+    drifted = {
+        "resolved_archetype": "montage",
+        "render_status": "ready",
+        "video_path": "jobs/x/output.mp4",
+        "duration_s": 40,
+    }
+    assert verify_cloud_variant(
+        assembly, drifted, creative_check_mode="log_only", receipts=receipts
+    )
+    assert receipts[0]["check"] == "duration_drift"
+    with pytest.raises(CloudRenderContractError, match="length"):
+        verify_cloud_variant(
+            assembly,
+            {"resolved_archetype": "montage", "render_status": "ready", "video_path": "x.mp4"},
+            creative_check_mode="log_only",
+        )
+    with pytest.raises(CloudRenderContractError, match="length"):
+        verify_cloud_variant(assembly, drifted)
+
+
+def test_log_only_receiptless_voice_and_slides_audio_ship_instead_of_failing_publication():
+    """A gate that already allowed the render must not reject it for a receipt it cannot emit."""
+    from app.services.cloud_render_contract import check_classic_archetype
+
+    voice = _assembly({"audio_strategy": "voiceover"}, creative_check_mode="log_only")
+    for archetype in ("talking_head", "subtitled"):
+        variant = {
+            "resolved_archetype": archetype,
+            "render_status": "ready",
+            "video_path": f"jobs/x/{archetype}.mp4",
+        }
+        check_classic_archetype(
+            voice, candidates=None, archetype=archetype, creative_check_mode="log_only"
+        )
+        receipts: list[dict] = []
+        assert verify_cloud_variant(
+            voice, variant, creative_check_mode="log_only", receipts=receipts
+        )
+        assert receipts[0]["check"] == "require_voiceover_unverified"
+        assert receipts[0]["blocking"] is False
+    with pytest.raises(CloudRenderContractError, match="can't prove"):
+        check_classic_archetype(voice, candidates=None, archetype="talking_head")
+    with pytest.raises(CloudRenderContractError, match="no verified render evidence"):
+        verify_cloud_variant(
+            voice,
+            {
+                "resolved_archetype": "talking_head",
+                "render_status": "ready",
+                "video_path": "jobs/x/talking.mp4",
+            },
+        )
+
+    slides_contract = build_render_contract(
+        {"montage_audio": {"preserve_source_audio": False}}, generation_id="generation-1"
+    )
+    assert slides_contract is not None
+    slides_assembly = {
+        CONTRACT_FIELD: slides_contract.model_dump(mode="json"),
+        "creative_contract_check_mode": "log_only",
+    }
+    slides = {
+        "resolved_archetype": "slides",
+        "render_status": "ready",
+        "video_path": "jobs/x/slides.mp4",
+    }
+    preflight_cloud_contract(
+        slides_assembly, adapter="cloud_slides", creative_check_mode="log_only"
+    )
+    slide_receipts: list[dict] = []
+    assert verify_cloud_variant(
+        slides_assembly,
+        slides,
+        adapter="cloud_slides",
+        creative_check_mode="log_only",
+        receipts=slide_receipts,
+    )
+    assert slide_receipts[0]["check"] == "original_audio_unverified"
+    assert slide_receipts[0]["blocking"] is False
+    with pytest.raises(CloudRenderContractError, match="camera-audio"):
+        verify_cloud_variant(slides_assembly, slides, adapter="cloud_slides")
+    # Montage and narrated can emit the camera-audio probe, so a missing receipt still blocks.
+    classic_audio = _assembly({"audio_strategy": "original_audio"}, creative_check_mode="log_only")
+    with pytest.raises(CloudRenderContractError, match="no verified render evidence"):
+        verify_cloud_variant(
+            classic_audio,
+            {
+                "resolved_archetype": "montage",
+                "render_status": "ready",
+                "video_path": "jobs/x/montage.mp4",
+            },
+            creative_check_mode="log_only",
+        )
+
+
+def test_log_only_unset_classic_archetype_still_requires_a_receipt():
+    """Montage and voiceover store resolved_archetype None and can emit a receipt."""
+    bare = {
+        "render_status": "ready",
+        "video_path": "jobs/x/classic.mp4",
+        "resolved_archetype": None,
+    }
+    for strategy in ({"audio_strategy": "voiceover"}, {"audio_strategy": "original_audio"}):
+        assembly = _assembly(strategy, creative_check_mode="log_only")
+        with pytest.raises(CloudRenderContractError, match="no verified render evidence"):
+            verify_cloud_variant(assembly, bare, creative_check_mode="log_only")
+        with pytest.raises(CloudRenderContractError, match="no verified render evidence"):
+            verify_cloud_variant(
+                assembly, {**bare, "resolved_archetype": ""}, creative_check_mode="log_only"
+            )
+
+
+def test_log_only_receiptless_classic_camera_audio_ships():
+    """Talking-head and subtitled never attach camera-audio evidence.
+
+    Preflight already records that miss. Publication must record it too, including
+    when a recorded voice is also confirmed, and must still refuse a montage that
+    can emit the probe.
+    """
+    choices = (
+        {"montage_audio": {"preserve_source_audio": False}},
+        {"audio_strategy": "original_audio"},
+        {
+            "audio_strategy": "voiceover",
+            "montage_audio": {"preserve_source_audio": True, "source_media_ids": ["clip-1"]},
+        },
+    )
+    for strategy in choices:
+        assembly = _assembly(strategy, creative_check_mode="log_only")
+        for archetype in ("talking_head", "subtitled"):
+            receipts: list[dict] = []
+            assert verify_cloud_variant(
+                assembly,
+                {
+                    "resolved_archetype": archetype,
+                    "render_status": "ready",
+                    "video_path": f"jobs/x/{archetype}.mp4",
+                },
+                creative_check_mode="log_only",
+                receipts=receipts,
+            )
+            assert any(row["check"] == "original_audio_unverified" for row in receipts)
+            assert all(row["blocking"] is False for row in receipts)
+        with pytest.raises(CloudRenderContractError, match="camera audio|camera-audio"):
+            verify_cloud_variant(
+                assembly,
+                {
+                    "resolved_archetype": "talking_head",
+                    "render_status": "ready",
+                    "video_path": "jobs/x/talking.mp4",
+                },
+            )
+        for evidenced in ("montage", "narrated"):
+            with pytest.raises(CloudRenderContractError, match="no verified render evidence"):
+                verify_cloud_variant(
+                    assembly,
+                    {
+                        "resolved_archetype": evidenced,
+                        "render_status": "ready",
+                        "video_path": f"jobs/x/{evidenced}.mp4",
+                    },
+                    creative_check_mode="log_only",
+                )
+
+
+def test_cloud_deviation_note_follows_the_reply_language():
+    assembly = {
+        **_assembly({"opening_title": "Exact approved title"}, creative_check_mode="log_only"),
+        "creator_reply_language": "tr",
+    }
+    stored = generative_build._reject_unverified_cloud_variant(
+        assembly,
+        {
+            "variant_id": "original_text",
+            "ok": True,
+            "render_status": "ready",
+            "video_path": "jobs/x/output.mp4",
+            "resolved_archetype": "montage",
+        },
+    )
+    assert stored["render_status"] == "ready"
+    assert stored["video_path"] == "jobs/x/output.mp4"
+    assert stored["phone_repair_notes"] == ["Bu videoda tam tutturamadığım bir ayrıntı eksik"]
+    assert stored["creative_contract_deviations"][0]["check"] == "exact_texts_unverified"
+    assert "Exact approved title" not in str(stored["creative_contract_deviations"])
+
+
+def test_log_only_replacement_keeps_the_deviation_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = FakeJob(
+        assembly_plan={
+            **_assembly({"opening_title": "Exact approved title"}, creative_check_mode="log_only"),
+            "variants": [
+                {
+                    "variant_id": "original_text",
+                    "ok": True,
+                    "render_status": "ready",
+                    "video_path": "generative-jobs/job/last-good.mp4",
+                }
+            ],
+        }
+    )
+    patch_job_session(monkeypatch, job)
+    monkeypatch.setattr(
+        generative_build,
+        "_attach_variant_posters",
+        lambda result, **_kwargs: (dict(result), []),
+    )
+
+    assert generative_build._update_variant_entry(
+        "11111111-1111-1111-1111-111111111111",
+        "original_text",
+        {
+            "video_path": "generative-jobs/job/replacement.mp4",
+            "render_status": "ready",
+            "resolved_archetype": "montage",
+        },
+    )
+
+    stored = job.assembly_plan["variants"][0]
+    assert stored["render_status"] == "ready"
+    assert stored["video_path"] == "generative-jobs/job/replacement.mp4"
+    assert stored["phone_repair_notes"] == [
+        "This video leaves out one detail I couldn't match exactly"
+    ]
+    assert stored["creative_contract_deviations"][0]["check"] == "exact_texts_unverified"
+    assert stored["creative_contract_deviations"][0]["blocking"] is False
+
+    # A later ready-only transition is the other publication branch.
+    staged = FakeJob(
+        assembly_plan={
+            **_assembly({"opening_title": "Exact approved title"}, creative_check_mode="log_only"),
+            "variants": [
+                {
+                    "variant_id": "original_text",
+                    "render_status": "rendering",
+                    "video_path": "generative-jobs/job/staged.mp4",
+                }
+            ],
+        }
+    )
+    patch_job_session(monkeypatch, staged)
+    assert generative_build._update_variant_entry(
+        "11111111-1111-1111-1111-111111111111",
+        "original_text",
+        {"render_status": "ready", "resolved_archetype": "montage"},
+    )
+    promoted = staged.assembly_plan["variants"][0]
+    assert promoted["render_status"] == "ready"
+    assert promoted["video_path"] == "generative-jobs/job/staged.mp4"
+    assert promoted["phone_repair_notes"]
+    assert promoted["creative_contract_deviations"][0]["check"] == "exact_texts_unverified"
