@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.70.0] - 2026-12-22
+
+### Changed
+- test(ios): a clip is changed in an edit opened from the Gallery (KRI-1890) (#2873) <!-- release-pr: 2873 -->
+
 ## [0.92.69.0] - 2026-12-22
 
 ### Changed
