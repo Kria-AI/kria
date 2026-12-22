@@ -1470,6 +1470,23 @@ def test_log_only_receiptless_voice_and_slides_audio_ship_instead_of_failing_pub
         )
 
 
+def test_log_only_unset_classic_archetype_still_requires_a_receipt():
+    """Montage and voiceover store resolved_archetype None and can emit a receipt."""
+    bare = {
+        "render_status": "ready",
+        "video_path": "jobs/x/classic.mp4",
+        "resolved_archetype": None,
+    }
+    for strategy in ({"audio_strategy": "voiceover"}, {"audio_strategy": "original_audio"}):
+        assembly = _assembly(strategy, creative_check_mode="log_only")
+        with pytest.raises(CloudRenderContractError, match="no verified render evidence"):
+            verify_cloud_variant(assembly, bare, creative_check_mode="log_only")
+        with pytest.raises(CloudRenderContractError, match="no verified render evidence"):
+            verify_cloud_variant(
+                assembly, {**bare, "resolved_archetype": ""}, creative_check_mode="log_only"
+            )
+
+
 def test_log_only_receiptless_classic_camera_audio_ships():
     """Talking-head and subtitled never attach camera-audio evidence.
 

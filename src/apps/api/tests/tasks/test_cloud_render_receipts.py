@@ -226,6 +226,25 @@ def test_the_same_render_without_a_receipt_is_the_old_rejection(monkeypatch, tmp
     assert stored["decline_reason"] == "evidence_missing"
 
 
+def test_log_only_still_rejects_a_classic_voiceover_with_no_receipt(monkeypatch, tmp_path):
+    """Production log_only must not treat an unset archetype as receipt-less."""
+    assembly = {
+        **_assembly({"audio_strategy": "voiceover"}),
+        "creative_contract_check_mode": "log_only",
+    }
+    _context(monkeypatch, assembly)
+    _stub_renderer(
+        monkeypatch, steps=_STEPS, voice=VoiceoverMixOutcome(applied=True, footage_audible=False)
+    )
+    result = _render(tmp_path, _VOICE_SPEC)
+    assert result.get("resolved_archetype") is None
+    assert "cloud_evidence" not in result
+    stored = _published(monkeypatch, assembly, result)
+    assert stored["render_status"] == "failed"
+    assert stored["error_class"] == "creator_render_contract_unverified"
+    assert stored["decline_reason"] == "evidence_missing"
+
+
 @pytest.mark.parametrize("outcome", [VoiceoverMixOutcome(False, True), None])
 def test_a_failed_voice_mix_is_never_reported_as_narration(monkeypatch, tmp_path, outcome):
     """The mixer copies the video through on failure; intent must not become proof."""

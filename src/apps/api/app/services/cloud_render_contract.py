@@ -189,6 +189,9 @@ CLOUD_EVIDENCES: dict[str, frozenset[str]] = {
 CLASSIC_EVIDENCE_ARCHETYPES = frozenset(
     {"montage", "day_vlog", "single_hero", "voiceover", "narrated"}
 )
+# The only classic archetypes that structurally emit no receipt. An unset
+# archetype is montage, which can emit one, so it is not in this set.
+_RECEIPTLESS_CLASSIC_ARCHETYPES = frozenset({"talking_head", "subtitled"})
 # The honoured classic requirements only a receipt can prove.
 _CLASSIC_RECEIPT_REQUIREMENTS = ("require_voiceover",)
 
@@ -1022,12 +1025,16 @@ def verify_cloud_variant(
                 expected=contract.duration_s,
                 actual=actual_duration,
             )
-    archetype = str(variant.get("resolved_archetype") or "")
+    # An ordinary montage or voiceover stores ``resolved_archetype: None``.
+    # That is montage, which can emit a receipt. Only talking-head and
+    # subtitled are allowed to ship without one.
+    archetype = str(variant.get("resolved_archetype") or "montage")
+    receiptless = archetype in _RECEIPTLESS_CLASSIC_ARCHETYPES
     if (
         contract.require_voiceover
         and "voice" not in skipped
         and declaration.adapter == "cloud_classic"
-        and archetype not in CLASSIC_EVIDENCE_ARCHETYPES
+        and receiptless
         and _creative_mode(creative_check_mode) == LOG_ONLY
         and not (receipt_ok or evidence is not None)
     ):
@@ -1048,7 +1055,7 @@ def verify_cloud_variant(
         contract.original_audio is not None
         and "original_audio" not in skipped
         and declaration.adapter == "cloud_classic"
-        and archetype not in CLASSIC_EVIDENCE_ARCHETYPES
+        and receiptless
         and _creative_mode(creative_check_mode) == LOG_ONLY
         and not (receipt_ok or evidence is not None)
     ):
