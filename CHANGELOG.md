@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.66.0] - 2026-12-22
+
+### Changed
+- feat(kria): ship dispatch and cloud renders when a creative commitment cannot be kept (#2877) <!-- release-pr: 2877 -->
+
 ## [0.92.65.0] - 2026-12-22
 
 ### Changed
