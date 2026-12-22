@@ -63,6 +63,13 @@ Failure list (written before the code; ``tests/routes/test_scene_change.py`` run
       scene, with the failed render as its repair.
   C22 (KRI-1730) a change a chat turn starts (``record_change``) has no lease: the phone's
       resume poll designs it at once (``tests/kria/test_scene_chat_postgres.py``).
+  C23 (KRI-1870) the creator cut the start of a scene in the editor, then changed it: Undo
+      brings the earlier scene back on the same frames (its start trim, start and end), whether
+      or not the change asked for a length; with no trim it stays at the beginning. The new
+      scene starts at its own beginning, never at the earlier one's trim. Two changes: each
+      Undo brings back the trim its own earlier scene had. An Undo recorded before the trim was
+      kept still brings the scene back, from its beginning. A restored trim with its window
+      never runs past the end of the earlier scene's file.
 """
 
 from __future__ import annotations
@@ -544,6 +551,8 @@ async def finish_change(
         if made.length_s is not None:
             change["from_length_s"] = made.previous_length_s or row["length_s"]
             row["length_s"] = made.length_s
+        if made.previous_trim_start_s is not None:
+            change["from_trim_s"] = made.previous_trim_start_s
         row.update(
             operation_id=operation,
             prompt=change["prompt"],

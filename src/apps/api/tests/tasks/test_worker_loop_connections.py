@@ -1,0 +1,142 @@
+"""The suggestion worker's Postgres pool stays bounded across thread-pool callers.
+
+A pool per ``asyncio.to_thread`` thread, left open for the life of the process,
+exhausted Postgres (``max_connections`` 100) on the api shards: four xdist
+workers each kept every thread's connections, and later tests died with
+``sorry, too many clients already``. ``_fresh_async_engine_pool`` only reset
+``app.database.engine``, so it did not release them.
+
+What would still fail, and what this test catches:
+
+* one engine per caller thread: 20 threads leave about 20 ``kria-worker-loop``
+  connections, above ``MAX_CONNECTIONS``;
+* a new engine on every call, without disposing the previous one: repeating the
+  burst, or calling ``_fresh_async_engine_pool``, grows the count;
+* the per-test fixture disposing the pool but the next burst opening more than
+  the cap.
+
+The caller's context is copied onto the worker loop the way ``asyncio.run``
+does, so the reply language set on the caller thread is the one the body sees,
+and a sending-build bind inside the body does not leak back to the caller.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import OperationalError
+
+from app.config import settings
+from app.database import engine as async_engine
+from app.database import sync_engine, sync_session
+from app.kria.reply_language import (
+    bind_reply_language,
+    current_reply_language,
+    release_reply_language,
+)
+from app.services.client_protocol import (
+    bind_sending_build,
+    current_client_protocol,
+    unbind_sending_build,
+)
+from app.tasks import worker_loop
+from tests.conftest import fresh_async_engine_pool
+from tests.postgres_required import postgres_required
+
+_CALLERS = 20
+
+if not (make_url(settings.database_url).database or "").endswith("_test"):
+    if postgres_required():
+        raise RuntimeError(
+            "NOVA_REQUIRE_POSTGRES_TESTS=1 but DATABASE_URL is not a *_test database"
+        )
+    pytest.skip("requires a *_test database", allow_module_level=True)
+
+
+def _pool_cap(pool) -> int:
+    return pool._pool.maxsize + pool._max_overflow
+
+
+def _worker_loop_connections() -> int:
+    with sync_session() as db:
+        return int(
+            db.execute(
+                text("select count(*) from pg_stat_activity where application_name = :name"),
+                {"name": worker_loop.APPLICATION_NAME},
+            ).scalar_one()
+        )
+
+
+def _ping() -> str | None:
+    """One checkout on the shared worker loop, from whatever thread called it."""
+    assert current_reply_language() == "tr"
+
+    async def _body() -> str | None:
+        assert current_reply_language() == "tr"
+        sender = bind_sending_build(21)
+        try:
+            assert current_client_protocol() == 21
+            async with worker_loop.session() as db:
+                await db.scalar(text("select 1"))
+        finally:
+            unbind_sending_build(sender)
+        return current_reply_language()
+
+    seen = worker_loop.run(_body())
+    # The bind inside the body ran on the copied context, not on this thread.
+    assert current_client_protocol() is None
+    return seen
+
+
+async def _burst() -> None:
+    token = bind_reply_language("tr")
+    try:
+
+        async def _one() -> None:
+            assert await asyncio.to_thread(_ping) == "tr"
+
+        await asyncio.gather(*(_one() for _ in range(_CALLERS)))
+    finally:
+        release_reply_language(token)
+
+
+def test_to_thread_callers_and_the_per_test_fixture_stay_within_the_pool_cap():
+    """20 thread-pool callers, then the per-test pool reset, never pass the cap."""
+    try:
+        with sync_session() as db:
+            db.execute(text("select 1"))
+    except OperationalError:
+        if postgres_required():
+            pytest.fail("NOVA_REQUIRE_POSTGRES_TESTS=1 but the *_test Postgres is not reachable")
+        pytest.skip("nova_test Postgres not reachable")
+
+    # The app async pool is SQLAlchemy's default (5 + 10) and the sync pool is
+    # 2 + 3. Four xdist workers share max_connections=100. The worker loop's
+    # own cap has to leave that sum well under 100.
+    app_cap = _pool_cap(async_engine.pool)
+    sync_cap = _pool_cap(sync_engine.pool)
+    assert app_cap == 15
+    assert sync_cap == 5
+    assert worker_loop.MAX_CONNECTIONS == worker_loop.POOL_SIZE + worker_loop.MAX_OVERFLOW
+    assert worker_loop.MAX_CONNECTIONS <= 2
+    per_process = app_cap + sync_cap + worker_loop.MAX_CONNECTIONS
+    assert 4 * (app_cap + worker_loop.MAX_CONNECTIONS) <= 72
+    assert 4 * per_process < 100
+
+    asyncio.run(_burst())
+    held = _worker_loop_connections()
+    assert 1 <= held <= worker_loop.MAX_CONNECTIONS
+
+    for _ in range(5):
+        fresh_async_engine_pool()
+    assert _worker_loop_connections() == 0
+
+    asyncio.run(_burst())
+    held_again = _worker_loop_connections()
+    assert 1 <= held_again <= worker_loop.MAX_CONNECTIONS
+
+    fresh_async_engine_pool()
+    assert _worker_loop_connections() == 0

@@ -119,13 +119,58 @@ enum CutawayUITestFixture {
     // MARK: The editor fixture's clip
 
     /// `KRIA_EDITOR_CUTAWAY_CARD`: this card of the editor fixture is a clip with two versions, the second one shown and to be
-    /// checked.
-    private static var card: String { environment["KRIA_EDITOR_CUTAWAY_CARD"] ?? "card-1" }
+    /// checked. Each version is a file of her Visuals, and the card shows the shown version's file.
+    ///
+    /// KRI-1888: like `routes/cutaways.py`, a move keeps where in its file the version it leaves starts (where the move says
+    /// the editor shows it, else the draft's start) and brings a version back where it was kept. The draft's card then goes
+    /// onto the editor (`showsCard`), as the real editor reads the draft again. `KRIA_GENERATED_MEDIA_PERSIST` keeps the
+    /// clip and its draft card for a relaunch, which reopens the editor on that card (`savedEditorCard`).
+    static var editorCardID: String? { environment["KRIA_EDITOR_CUTAWAY_CARD"] }
+    private static var card: String { editorCardID ?? "card-1" }
+    /// Where the fixture draft places the clip in its file (`NativeEditorUITestFixtures.sceneTrim`), and each file's length.
+    private static let placedStartS = 0.5
+    private static let versionLengthS = NativeEditorUITestFixtures.sceneTrimSceneS
+
+    /// The second version is the fixture card's own scene; the others are files of their own.
+    private static func editorPath(takeID: String) -> String {
+        takeID == "take-1" ? NativeEditorUITestFixtures.sceneTrimScenePath : "users/fixture/plan/fixture/pool/scene-op/\(takeID).mp4"
+    }
+
+    private static func editorAsset(takeID: String) -> String { takeID == "take-1" ? "fixture-scene" : "fixture-\(takeID)" }
+
+    /// Her Visuals hold the first version's file too, so the editor can say which version its card shows.
+    static var editorVisuals: [CreationVisual] {
+        guard editorCardID != nil else { return [] }
+        return [CreationVisual(generatedScene: true, cutaway: false, id: editorAsset(takeID: "take-0"), kind: "video", status: "ready",
+                               sourceFilename: "take-0.mp4", displayURL: nil, previewURL: nil, retryable: nil,
+                               gcsPath: editorPath(takeID: "take-0"), durationS: versionLengthS)]
+    }
+
+    /// Set by the editor fixture: puts the draft's card (its file and where in it the card starts) on the editor.
+    @MainActor static var showsCard: ((_ path: String, _ fromS: Double) -> Void)?
+
+    private static var editorKey: String? { environment["KRIA_GENERATED_MEDIA_PERSIST"].map { "kria.cutaway-editor-fixture." + $0 } }
+
+    private static var savedEditor: [String: Any]? {
+        guard let editorKey, let data = UserDefaults.standard.data(forKey: editorKey) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    /// The card the clip's draft showed when the app was closed.
+    static var savedEditorCard: (path: String, fromS: Double)? {
+        guard let card = savedEditor?["card"] as? [String: Any], let path = card["path"] as? String,
+              let fromS = card["from_s"] as? Double else { return nil }
+        return (path, fromS)
+    }
 
     @MainActor static func editorCoordinator() -> CutawayCoordinator? {
-        guard environment["KRIA_EDITOR_CUTAWAY_CARD"] != nil else { return nil }
+        guard editorCardID != nil else { return nil }
         let clips = CutawayCoordinator(retryDelay: .milliseconds(300))
-        clips.configure(client: EditorClient(), itemID: "fixture", consent: { .granted }, draftChanged: {})
+        let client = EditorClient()
+        clips.configure(client: client, itemID: "fixture", consent: { .granted }, draftChanged: { [client] in
+            guard let card = client.draftCard else { return }
+            await MainActor.run { showsCard?(card.path, card.fromS) }
+        })
         Task { await clips.load() }
         return clips
     }
@@ -133,23 +178,70 @@ enum CutawayUITestFixture {
     /// The same routes, called in process: the editor fixture has no chat transport.
     private final class EditorClient: CutawayClient, @unchecked Sendable {
         private let lock = NSLock()
-        private var clip = start(takes: [take(0, "ready"), take(1, "ready")], active: 1, review: true)
+        private var clip: [String: Any]
+        /// Where in its file each version starts again when it comes back.
+        private var kept: [String: Double]
+        /// Where in its file the draft's card starts.
+        private var cardFromS: Double
 
-        private func call<T: Decodable>(_ method: String, _ path: [String], _ sent: [String: Any] = [:]) throws -> T {
+        init() {
+            let saved = savedEditor
+            var first = take(0, "ready"), second = take(1, "ready")
+            first["asset_id"] = editorAsset(takeID: "take-0")
+            second["asset_id"] = editorAsset(takeID: "take-1")
+            clip = saved?["clip"] as? [String: Any] ?? start(takes: [first, second], active: 1, review: true)
+            kept = saved?["kept"] as? [String: Double] ?? [:]
+            cardFromS = savedEditorCard?.fromS ?? placedStartS
+        }
+
+        var draftCard: (path: String, fromS: Double)? { lock.withLock { shownTake.map { (editorPath(takeID: $0), cardFromS) } } }
+
+        private var shownTake: String? {
+            guard let index = clip["active"] as? Int, let takes = clip["takes"] as? [[String: Any]], takes.indices.contains(index) else { return nil }
+            return takes[index]["take_id"] as? String
+        }
+
+        private func call<T: Decodable>(_ method: String, _ path: [String], _ sent: [String: Any] = [:], leaving: CutawayLeaving? = nil) throws -> T {
             let (status, reply) = lock.withLock {
-                respond(method: method, path: path, body: sent, features: "generatedCutaways", clip: &clip)
+                let before = shownTake
+                let answer = respond(method: method, path: path, body: sent, features: "generatedCutaways", clip: &clip)
+                if let after = shownTake, after != before { moved(from: before, to: after, leaving: leaving) }
+                save()
+                return answer
             }
             guard status == 200 else { throw APIError.requestFailed(status: status) }
             return try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: reply))
+        }
+
+        /// `_leave` and `_starts_at` in `services/cutaways.py`.
+        private func moved(from before: String?, to after: String, leaving: CutawayLeaving?) {
+            if let before {
+                let phone = leaving.flatMap { $0.takeID == before && $0.trimS < versionLengthS - 0.001 ? $0.trimS : nil }
+                kept[before] = phone ?? cardFromS
+            }
+            cardFromS = kept[after] ?? placedStartS
+        }
+
+        private func save() {
+            guard let editorKey else { return }
+            var value: [String: Any] = ["clip": clip, "kept": kept]
+            if let shownTake { value["card"] = ["path": editorPath(takeID: shownTake), "from_s": cardFromS] }
+            if let data = try? JSONSerialization.data(withJSONObject: value) { UserDefaults.standard.set(data, forKey: editorKey) }
         }
 
         func cutaways(itemID: String) async throws -> [Cutaway] { (try call("GET", []) as CutawayList).cutaways }
         func quoteCutaway(itemID: String, _ ask: CutawayAsk) async throws -> CutawayQuote { try call("POST", ["quote"]) }
         func makeCutaway(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway { try call("POST", [], ["digest": quote.digest]) }
         func makeCutawayTake(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway { try call("POST", [quote.cutawayID, "takes"], ["digest": quote.digest]) }
-        func pollCutaway(itemID: String, cutawayID: String) async throws -> Cutaway { try call("POST", [cutawayID, "poll"]) }
-        func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String) async throws -> Cutaway { try call("POST", [cutawayID, "takes", takeID, "choose"]) }
-        func undoCutawayChange(itemID: String, cutawayID: String, changeID: String) async throws -> Cutaway { try call("POST", [cutawayID, "changes", changeID, "undo"]) }
+        func pollCutaway(itemID: String, cutawayID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+            try call("POST", [cutawayID, "poll"], leaving: leaving)
+        }
+        func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+            try call("POST", [cutawayID, "takes", takeID, "choose"], leaving: leaving)
+        }
+        func undoCutawayChange(itemID: String, cutawayID: String, changeID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+            try call("POST", [cutawayID, "changes", changeID, "undo"], leaving: leaving)
+        }
     }
 }
 #endif
