@@ -304,10 +304,14 @@ final class CutawayUITests: XCTestCase {
         XCTAssertTrue(second.waitForExistence(timeout: 15), "the clip's versions are read in an edit opened from the Gallery")
         XCTAssertTrue(first.isSelected)
         shot(app, "cutaway-gallery-versions")
+        // The versions are greyed until the edit has finished opening (its preview built); a tap before then does nothing
+        // (KRI-1890 probe: CI tapped at 22 s while both were still disabled).
+        wait(for: second, "enabled == true", timeout: 30, "the versions can be picked once the edit has opened")
         second.tap()
         wait(for: second, "selected == true", timeout: 15, "the card shows the version picked")
         let undo = app.buttons["cutaway-undo"]
         reveal(undo, in: app)
+        wait(for: undo, "enabled == true", timeout: 15, "Undo can be tapped once the version is in")
         undo.tap()
         wait(for: first, "selected == true", timeout: 15, "Undo brings the first version back")
         shot(app, "cutaway-gallery-undone")
