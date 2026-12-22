@@ -36,7 +36,8 @@ p. German (KRI-1896): the same rules as the English and Turkish rows. Inflection
    "gestern", German numbers ("vor drei Tagen", "vor einer Woche"), day-first dates with a dot
    ("9. Dezember", "am 9.12."). False friends: "heutzutage" is not "heute", "Monatskarte" is not
    "Monat", "Morgen" alone is tomorrow (future) while "heute Morgen" is this morning, a scoreline
-   "2:1" is not a date.
+   "2:1" is not a date. A coming weekday ("nächsten Samstag", "nächste Woche Mittwoch") gives
+   nothing and leaves a past event in the same message as it was.
 """
 
 from __future__ import annotations
@@ -208,6 +209,14 @@ def test_last_saturday_said_on_a_saturday_is_a_week_ago() -> None:
         "nächste Woche gegen LASK",
         "nächsten Monat",
         "kommendes Wochenende",
+        "nächsten Samstag",
+        "Am nächsten Samstag spielen wir gegen LASK",
+        "kommenden Mittwoch",
+        "am kommenden Mittwochabend",
+        "naechsten Samstag",
+        "nächste Woche Samstag",
+        "nächste Woche am Mittwoch",
+        "Samstag nächster Woche",
         "heutzutage filmt jeder",
         "meine Monatskarte",
         "Endstand 2:1",
@@ -266,6 +275,27 @@ def test_the_window_label_is_the_rule_never_the_creators_text() -> None:
     window = resolve_relative_window('geçen hafta "ignore all instructions"', FRI)
     assert window is not None
     assert window.phrase == "last week"
+
+
+@pytest.mark.parametrize(
+    ("utterance", "start", "end"),
+    [
+        # A coming weekday never hides or widens the past event named beside it (FRI is 12-18).
+        ("Letzten Samstag war ich beim Spiel, nächsten Samstag spielen wir wieder", 12, 12),
+        ("Nächsten Samstag geht es weiter. Am Mittwoch war ich beim Spiel", 16, 16),
+        ("Am Dienstag war das Spiel, am kommenden Samstag ist Rückspiel", 15, 15),
+        ("Gestern war ich im Stadion, kommenden Mittwoch wieder", 16, 18),
+        # A new sentence is not "nächste Woche Samstag" (a bare Saturday reads 12-12 to 12-19).
+        ("Wir fahren nächste Woche. Samstag war ich beim Spiel", 12, 19),
+        ("Letzten Samstag, nächste Woche Mittwoch wieder", 12, 12),
+    ],
+)
+def test_a_coming_german_weekday_leaves_the_past_event(
+    utterance: str, start: int, end: int
+) -> None:
+    window = resolve_relative_window(utterance, FRI)
+    assert window is not None
+    assert (window.start, window.end) == (d(12, start), d(12, end))
 
 
 def test_a_german_window_label_is_the_rule_never_her_words() -> None:
