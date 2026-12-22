@@ -8,7 +8,9 @@ unique per source row and occurrence so a refresh never counts twice. ``creator_
 is the refresh's single cursor row. The refresh reads chat turns changed since its cursor, so
 ``creator_agent_turns`` gets an ``(updated_at, id)`` index. That table is written on every chat
 turn, so the index is built outside a transaction and dropped first, so a retry after a partial
-deploy cannot leave an invalid index under the same name (as 0142).
+deploy cannot leave an invalid index under the same name (as 0142). It is built before the tables:
+the autocommit block commits whatever DDL precedes it, so a later failure must not find tables
+created and 0150 unrecorded.
 """
 
 import sqlalchemy as sa
@@ -24,6 +26,12 @@ TURN_INDEX = "idx_creator_agent_turns_updated_cursor"
 
 
 def upgrade() -> None:
+    # Before any transactional DDL, so a failed build leaves nothing to undo (module docstring).
+    with op.get_context().autocommit_block():
+        op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {TURN_INDEX}")
+        op.execute(
+            f"CREATE INDEX CONCURRENTLY {TURN_INDEX} ON creator_agent_turns (updated_at, id)"
+        )
     op.create_table(
         "creator_incidents",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
@@ -96,11 +104,6 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint("id = 1", name="ck_creator_incident_cursor_singleton"),
     )
-    with op.get_context().autocommit_block():
-        op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {TURN_INDEX}")
-        op.execute(
-            f"CREATE INDEX CONCURRENTLY {TURN_INDEX} ON creator_agent_turns (updated_at, id)"
-        )
 
 
 def downgrade() -> None:
