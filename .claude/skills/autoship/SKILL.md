@@ -313,7 +313,7 @@ Present:
 Then ask via `AskUserQuestion`:
 
 - **A) Land now** — proceed to Phase 6.
-- **B) Wait for human review first** — pause; exit cleanly; user resumes later by saying "land it" or invoking `/land-and-deploy`.
+- **B) Wait for human review first** — pause; exit cleanly; user resumes later by re-running `/autoship`, which picks up at this gate.
 - **C) Revise** — there's something in the PR they want changed before landing.
 - **D) Cancel** — abandon the pipeline. Leave the PR open; user decides what to do with it.
 
@@ -385,7 +385,7 @@ In every failure case: the restore point captured in Phase 0 is the recovery pat
 - A second invocation while a PR is already open jumps to Phase 5.
 - A second invocation after merge sees no diff and exits cleanly with "nothing to do."
 
-If you need to retry a specific phase only, invoke that phase's underlying gstack skill directly (`/review`, `/ship`, `/land-and-deploy`) — `/autoship` is the chain, not a replacement for the individual skills.
+If you need to retry a specific phase only, read and follow that phase's skill file from the Step 3 list. Those gstack skills are kept on disk for `/autoship` but are not registered as slash commands.
 
 ---
 
