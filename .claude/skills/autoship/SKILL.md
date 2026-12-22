@@ -208,6 +208,7 @@ When implementation is complete:
    ```bash
    (cd src/apps/api && ruff check . && ruff format --check .)
    (cd src/apps/api && pytest -x)
+   # only if the diff touches src/apps/web (the web app is frozen):
    (cd src/apps/web && npm run lint)
    (cd src/apps/web && npx tsc --noEmit)
    ```
@@ -271,6 +272,8 @@ Execute `ship`'s loaded instructions. Auto-decide all of:
 **Do NOT auto-decide:**
 - A VERSION major bump — surface as a User Challenge with the framing "this is a breaking change; here's the diff that justifies major; confirm or downgrade?"
 - A PR against any branch other than `$_BASE` — confirm with the user.
+
+**Before opening the PR (Nova, every mode):** commit the work, write the PR body to `.dev/pr-body.md` with the `request-evidence` block (template: `.github/PULL_REQUEST_TEMPLATE.md`), and run `bash scripts/preship-check.sh`. Fix every FAIL and re-run; do not open the PR while it is red. If the diff changes afterwards, refresh the block's `patch_id` and run it again.
 
 Output: "PR opened: [url]. Ready for approval gate."
 

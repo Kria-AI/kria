@@ -36,7 +36,7 @@ Rules:
 - When done, `git worktree remove ../nova-<topic>` after the PR merges. List active worktrees with `git worktree list`.
 - `.claude/worktrees/agent-*` are auto-managed by the Agent tool (`isolation: "worktree"`) — leave those alone.
 - Skip the worktree only for read-only investigation or one-file config tweaks.
-- At most three concurrent sessions, each on a separate area; never two on one branch.
+- Give each concurrent session its own area; never two on one branch.
 - Client protocol numbers: run `scripts/bump-protocol.py <feature> [--config-field <name>]` when rebasing, never hand-pick ([runbook](docs/runbooks/ios-development.md)).
 
 ## Stack
@@ -96,7 +96,7 @@ Use `make local-render` for byte-equivalent output before merging a render-affec
 - Reliability (KRI-577): `python3 scripts/reliability-gates.py select|run|red-control`; evidence and scratch-DB steps: `docs/runbooks/pr-acceptance-checklist.md`.
 
 ## Testing rules
-- **Never write unit tests after you write code** (they restate the implementation and pass by construction).
+- **Never write unit tests after you write code** (they restate the implementation and pass by construction). Exception: a test that reproduces a real bug and fails without the fix.
 - 2 fix PRs on a ticket ⇒ failure-mode list before the 3rd (`docs/runbooks/linear-workflow.md`).
 - **Highly prefer E2E tests as the sole testing mechanism.** Use them to verify complex features work, and end with a verifiable, repeatable artifact (`make verify-overlays` `report.json` + `montage.png`, Playwright report/trace, XCUITest result bundle, `make local-render` MP4 + its command).
 - **If you must test a system in isolation, first write down all the ways it could fail, then write the code.**
@@ -298,9 +298,9 @@ Check every new `COPY` in the prod `Dockerfile` against `.dockerignore` (a misma
 
 ## GBrain Search Guidance
 
-GBrain is set up and synced on this machine. The agent should prefer gbrain
-over Grep when the question is semantic or when you don't know the exact
-identifier yet.
+This section applies only if gbrain is installed (`command -v gbrain`); otherwise
+use Grep. With gbrain, prefer it over Grep when the question is semantic or when
+you don't know the exact identifier yet.
 
 **This worktree is pinned to a worktree-scoped code source** via the
 `.gbrain-source` file in the repo root (kubectl-style context).
