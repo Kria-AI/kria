@@ -304,6 +304,12 @@ def ordered_offer_records(state: dict[str, Any] | None) -> list[dict[str, Any]]:
     ordered: list[dict[str, Any]] = []
     seen: set[str] = set()
     started = state.get(OFFER_IDS_STATE_KEY)
+    listed = {str(item) for item in started} if isinstance(started, list) else set()
+    # Legacy rows written before cutaway_offer_ids stay older than every listed offer.
+    for key in sorted(records):
+        if key not in listed:
+            ordered.append(records[key])
+            seen.add(key)
     if isinstance(started, list):
         for item in started:
             key = str(item)
@@ -311,10 +317,6 @@ def ordered_offer_records(state: dict[str, Any] | None) -> list[dict[str, Any]]:
             if rec is not None and key not in seen:
                 ordered.append(rec)
                 seen.add(key)
-    for key in sorted(records):
-        if key not in seen:
-            ordered.append(records[key])
-            seen.add(key)
     return ordered
 
 

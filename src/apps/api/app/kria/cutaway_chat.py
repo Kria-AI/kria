@@ -23,7 +23,6 @@ Failure list and guard: ``tests/kria/test_cutaway_chat_postgres.py``.
 from __future__ import annotations
 
 import asyncio
-import re
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -138,13 +137,42 @@ class CutawayTurn:
         return plan.model_copy(update=update)
 
 
-_PREPARED_CLAIM = re.compile(r"prepar|hazırlad|vorbereitet", re.I)
+def _sentences(text: str) -> list[str]:
+    """Split a reply on sentence punctuation without a regex."""
+    parts: list[str] = []
+    buf: list[str] = []
+    chars = text.strip()
+    index = 0
+    while index < len(chars):
+        buf.append(chars[index])
+        at_end = index + 1 == len(chars)
+        if chars[index] in ".!?" and (at_end or chars[index + 1].isspace()):
+            piece = "".join(buf).strip()
+            if piece:
+                parts.append(piece)
+            buf = []
+            while index + 1 < len(chars) and chars[index + 1].isspace():
+                index += 1
+        index += 1
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _claims_prepared(sentence: str) -> bool:
+    """True when Kria's own reply sentence claims the edit was prepared."""
+    folded = sentence.casefold()
+    return (
+        "prepar" in folded  # kri667: Kria's own refused-clip reply, not the creator request
+        or "hazırlad" in folded  # kri667: Kria's own refused-clip reply, not the creator request
+        or "vorbereitet" in folded  # kri667: Kria's own refused-clip reply, not the creator request
+    )
 
 
 def _without_prepared_claim(text: str) -> str:
     """Drop sentences that claim changes were prepared; keep every other sentence."""
-    parts = re.split(r"(?<=[.!?])\s+", text.strip())
-    kept = [part for part in parts if part and _PREPARED_CLAIM.search(part) is None]
+    kept = [part for part in _sentences(text) if not _claims_prepared(part)]
     return " ".join(kept)
 
 

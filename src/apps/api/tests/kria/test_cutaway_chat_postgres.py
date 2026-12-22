@@ -647,6 +647,18 @@ def test_jsonb_key_order_keeps_the_newest_offer_for_the_same_passage():
     assert cutaways.newest_offer_for(state, "clip-a")["prompt"] == "second"
 
 
+def test_legacy_offer_without_an_id_list_entry_stays_older_than_a_listed_offer():
+    legacy = {"cutaway_id": "clip-a", "prompt": "legacy"}
+    newer = {"offer_id": "offer-new", "cutaway_id": "clip-a", "prompt": "second"}
+    state = {
+        cutaway_chat.STATE_KEY: {"clip-a": legacy, "offer-new": newer},
+        cutaway_chat.STARTED_KEY: ["offer-new"],
+    }
+    ordered = cutaways.ordered_offer_records(state)
+    assert [rec["prompt"] for rec in ordered] == ["legacy", "second"]
+    assert cutaways.newest_offer_for(state, "clip-a")["prompt"] == "second"
+
+
 def test_prepared_claim_keeps_the_other_sentence():
     english = cutaway_chat._without_prepared_claim(
         "I've prepared the changes. I can add a scene about the formation."

@@ -1366,3 +1366,4 @@ Tests: `tests/kria/test_cutaway_chat_postgres.py`, `tests/agents/test_cutaway_ch
 | H20 | Asking again, then reload from Postgres JSONB | `cutaway_id` and the stored prompt are the newest offer | 0 |
 | H21 | More than 20 stored offers, JSONB reload | The 20 newest offers stay | 0 |
 | H22 | Cut-video second within 1s of another recording second | The later word keeps its recording second | 0 |
+| H23 | A legacy offer with no `cutaway_offer_ids` entry, plus a newer listed offer | The listed offer stays newest | 0 |
