@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import copy
 import uuid
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import structlog
@@ -43,6 +44,7 @@ from app.services.creator_render_contract import (
     CONTRACT_FIELD,
     job_requires_camera_speech,
     read_render_contract,
+    silence_extra_camera_sources,
     verify_phone_recipe,
 )
 from app.services.phone_sfx_choice import RECEIPT_FIELD as SFX_CHOICE_FIELD
@@ -66,6 +68,35 @@ _MAX_REQUEST_CHARS = 9000
 
 class SpeechMontageClarification(UnsupportedPhonePlan):
     """The creator must answer one specific question before this edit can render."""
+
+
+def speech_montage_deviation_fields(
+    snapshot: Mapping[str, Any], receipts: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """Variant fields for creative contract misses on a speech-montage render.
+
+    ``phone_repair_notes`` is the channel the finished video shows in chat. The
+    structured rows stay on the variant for the worker trace.
+    """
+    from app.kria.reply_language import reply_language_for  # noqa: PLC0415
+    from app.services.creator_render_contract import (  # noqa: PLC0415
+        creative_deviation_receipts,
+        creator_contract_deviation_notes,
+    )
+
+    stored = snapshot.get("creative_contract_deviations")
+    deviations = creative_deviation_receipts(
+        [*(stored if isinstance(stored, list) else []), *receipts]
+    )
+    if not deviations:
+        return {}
+    language = snapshot.get("creator_reply_language")
+    with reply_language_for(language if isinstance(language, str) else None):
+        notes = creator_contract_deviation_notes(deviations)
+    fields: dict[str, Any] = {"creative_contract_deviations": deviations}
+    if notes:
+        fields["phone_repair_notes"] = notes
+    return fields
 
 
 def _sfx_ask_receipt(snapshot: dict, strategy: Any) -> dict | None:
@@ -377,17 +408,28 @@ def run_phone_speech_montage_job(
         job_id, recipe, speech_photos, video_track_id=MAIN_TRACK_ID, brief=brief, muted_only=True
     )
     validate_phone_pilot_recipe(recipe, allow_editor_media=bool(photo_receipt))
+    contract_receipts: list[dict[str, Any]] = []
     if contract:
+        from app.services.creative_contract_check import read_creative_check_mode  # noqa: PLC0415
         from app.services.export_duration_policy import approved_export_maximum  # noqa: PLC0415
         from app.services.length_policy_state import read_length_policy  # noqa: PLC0415
 
-        verify_phone_recipe(
+        source_audio = {b.media_id: b.original.has_audio for b in bindings}
+        # Mute a non-required original before the set check. A remaining miss
+        # follows the stamped mode inside verify_phone_recipe.
+        if contract.audio_source_ids:
+            silence_extra_camera_sources(
+                recipe, keep=contract.audio_source_ids, source_audio=source_audio
+            )
+        contract_receipts = verify_phone_recipe(
             contract,
             recipe,
-            source_audio={b.media_id: b.original.has_audio for b in bindings},
+            source_audio=source_audio,
             length_policy=read_length_policy(snapshot, contract),
             max_export_duration_s=approved_export_maximum(snapshot, contract),
+            creative_check_mode=read_creative_check_mode(snapshot),
         )
+    deviation_fields = speech_montage_deviation_fields(snapshot, contract_receipts)
     if not gb._phone_rendering_globally_available():
         raise ValueError(
             "Phone rendering is currently unavailable; originals remain on the device."
@@ -483,6 +525,7 @@ def run_phone_speech_montage_job(
                 "orientation": "portrait",
                 "ok": False,
                 **({SFX_CHOICE_FIELD: sfx_receipt} if sfx_receipt is not None else {}),
+                **deviation_fields,
             }
         ]
         current[SPEECH_MONTAGE_FIELD] = record
@@ -805,17 +848,25 @@ def run_phone_voice_behind_footage_job(
         verified = composition.model_copy(
             update={"voice_span_s": min(composition.voice_span_s, window.length_s)}
         )
+    from app.services.creative_contract_check import read_creative_check_mode  # noqa: PLC0415
     from app.services.export_duration_policy import approved_export_maximum  # noqa: PLC0415
     from app.services.length_policy_state import read_length_policy  # noqa: PLC0415
 
-    verify_phone_recipe(
+    source_audio = {b.media_id: b.original.has_audio for b in bindings}
+    if contract.audio_source_ids:
+        silence_extra_camera_sources(
+            recipe, keep=contract.audio_source_ids, source_audio=source_audio
+        )
+    contract_receipts = verify_phone_recipe(
         contract,
         recipe,
-        source_audio={b.media_id: b.original.has_audio for b in bindings},
+        source_audio=source_audio,
         composition=verified,
         length_policy=read_length_policy(snapshot, contract),
         max_export_duration_s=approved_export_maximum(snapshot, contract),
+        creative_check_mode=read_creative_check_mode(snapshot),
     )
+    deviation_fields = speech_montage_deviation_fields(snapshot, contract_receipts)
     if not gb._phone_rendering_globally_available():
         raise ValueError(
             "Phone rendering is currently unavailable; originals remain on the device."
@@ -924,6 +975,7 @@ def run_phone_voice_behind_footage_job(
                 "orientation": "portrait",
                 "ok": False,
                 **({SFX_CHOICE_FIELD: sfx_receipt} if sfx_receipt is not None else {}),
+                **deviation_fields,
             }
         ]
         current[SPEECH_MONTAGE_FIELD] = record

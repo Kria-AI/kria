@@ -2959,6 +2959,15 @@ def _dispatch_item_render(
                 authority_on = (job.all_candidates or {}).get(PLAN_AUTHORITY_FIELD) is not None or (
                     not already_stamped and settings.kria_plan_authority_enabled
                 )
+                from app.services.creative_contract_check import (  # noqa: PLC0415
+                    CREATIVE_CHECK_MODE_FIELD,
+                )
+                from app.services.creator_render_contract import (  # noqa: PLC0415
+                    CREATIVE_DEVIATIONS_FIELD,
+                )
+
+                existing_creative = (job.assembly_plan or {}).get(CREATIVE_CHECK_MODE_FIELD)
+                build_receipts: list[dict] = []
                 contract = build_render_contract(
                     strategy_payload,
                     generation_id=job.assembly_plan["creator_generation_id"],
@@ -2969,6 +2978,12 @@ def _dispatch_item_render(
                         commitments_from_strategy(strategy_payload) if authority_on else None
                     ),
                     duplicate_aliases=duplicate_aliases,
+                    creative_check_mode=(
+                        existing_creative
+                        if existing_creative in {"log_only", "enforce"}
+                        else settings.creator_creative_contract_check_mode
+                    ),
+                    receipts=build_receipts,
                 )
                 if contract is not None:
                     job.all_candidates = {**job.all_candidates, REQUIREMENT_VERSION_FIELD: 1}
@@ -3011,6 +3026,23 @@ def _dispatch_item_render(
                         # KRI-847: "under 10 seconds" is a ceiling, not 10 s +/- 10 %.
                         duration_bound=contract_duration_bound(contract, strategy_payload, brief),
                     )
+                    from app.services.creative_contract_check import (  # noqa: PLC0415
+                        stamp_creative_check_mode,
+                    )
+
+                    # Keep a mode already frozen at job creation. Only an unstamped
+                    # job reads the live flag, and only here, before the worker runs.
+                    job.assembly_plan = stamp_creative_check_mode(
+                        job.assembly_plan,
+                        existing_creative
+                        if existing_creative in {"log_only", "enforce"}
+                        else settings.creator_creative_contract_check_mode,
+                    )
+                    if build_receipts:
+                        job.assembly_plan = {
+                            **job.assembly_plan,
+                            CREATIVE_DEVIATIONS_FIELD: build_receipts,
+                        }
         from app.services.creator_direction_snapshot import ensure_job_snapshot  # noqa: PLC0415
 
         ensure_job_snapshot(
