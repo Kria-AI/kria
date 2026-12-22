@@ -521,6 +521,10 @@ def _contract_run(monkeypatch, *, flag: bool):
     assert contract is not None
     stamped = {CONTRACT_FIELD: contract.model_dump(mode="json")}
     stamped.update(stamp_length_policy({}, strategy, contract, mode="log_only"))
+    # Flag off pins labels the recipe does not draw. That creative miss refuses only
+    # while the job is enforce; a log_only render would ship and say the text is missing.
+    if not flag:
+        stamped["creative_contract_check_mode"] = "enforce"
     job.assembly_plan.update(copy.deepcopy(stamped))
     gb._run_generative_job(str(job.id))
     return job, contract

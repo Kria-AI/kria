@@ -3382,6 +3382,30 @@ def _redo_offer() -> str:
     return say(en=_REDO_OFFER, tr=_REDO_OFFER_TR)
 
 
+def _remake_can_help(
+    requirements: Sequence[BriefRequirement],
+    rejections: Sequence[Mapping[str, str]],
+    snapshot: dict,
+) -> bool:
+    """KRI-1845: whether a refused in-place edit is worth a fresh version.
+
+    With no brief for the turn the copilot alone read the message, which may ask for a new
+    version it cannot make (KRI-1392), so its refusal keeps the way to one. With a brief, the
+    extractor already read it as an edit of this video: a remake plans that same edit, and helps
+    only where this draft lacks the lane for it (`remake_could_open`). A 3D logo or a song
+    suggestion is refused on every version, and offering "redo" for it sent her nowhere.
+    """
+    from app.agents.edit_copilot import remake_could_open  # noqa: PLC0415
+
+    if not requirements:
+        return True
+    return any(
+        item.get("reason") == "capability_unavailable"
+        and remake_could_open(str(item.get("op") or ""), snapshot)
+        for item in rejections
+    )
+
+
 def _redo_offer_words() -> dict[str, str]:
     """Each language's offer sentence -> the word it asks the creator to reply with."""
     from app.kria.copy_catalog import translate  # noqa: PLC0415
@@ -3835,6 +3859,9 @@ async def _plan_editor_revision(
             and not placement_asks
             and _REDO_OFFER not in reply
             and _REDO_OFFER_TR not in reply
+            and _remake_can_help(
+                requirements, getattr(response, "rejection_reasons", None) or (), target.snapshot
+            )
         ):
             offer = _redo_offer()
             reply = f"{trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS - len(offer))}{offer}"
@@ -4253,10 +4280,17 @@ async def _call_main_creator(
         )
 
     async def _call() -> MainCreatorOutput:
-        publish_step("Planning your edit from your clips")
+        publish_step(
+            say(en="Planning your edit from your clips", tr="Kliplerinden düzenlemeni planlıyorum")
+        )
         try:
             plan = await asyncio.to_thread(_run_agent)
-            publish_step("Checking the plan against your request")
+            publish_step(
+                say(
+                    en="Checking the plan against your request",
+                    tr="Planı isteğinle karşılaştırıyorum",
+                )
+            )
             return plan
         except (ProviderOutcomeUnknownError, ProviderQuotaExceededError, AiBudgetExceededError):
             # Provider work may still be billable, or a spend cap answers the same on every
@@ -8227,6 +8261,23 @@ def _with_clip_order_entries(
     return replace(planned, clip_order_entries=tuple(payloads))
 
 
+def _without_draft_order_rows(planned: PlannedKriaTurn) -> PlannedKriaTurn:
+    """KRI-1873: a turn that ends without a draft (the choice gate asked, or the clips changed
+    while it planned) keeps only the ledger rows that stand without one: the creator's hand edit
+    it found and the take-back rows. The order rows its draft seated (``creator_text``) go with
+    that draft; the turn that drafts seats them again from the creator's words."""
+    if planned.plan.mode == "act":
+        return planned
+    kept = tuple(
+        row
+        for row in planned.clip_order_entries
+        if row.get("actor") != clip_order_ledger.CREATOR_TEXT
+    )
+    if len(kept) == len(planned.clip_order_entries):
+        return planned
+    return replace(planned, clip_order_entries=kept)
+
+
 # What the story sequencer leaves a turn after it answers: the draft commit.
 _STORY_ORDER_RESERVE_S = 30.0
 
@@ -8501,24 +8552,22 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
     else:
         after = snapshot_media(current)
     if media_identity(before) != media_identity(after):
-        return replace(
-            planned,
-            plan=KriaTurnPlan(
-                mode="respond",
-                turn_value="recovery",
-                diagnostics=outcome_diagnostics("recovery", MEDIA_CHANGED_DURING_PLANNING),
-                response=say(
-                    en=(
-                        "Your clips changed while I was planning. Your draft hasn't changed. "
-                        "Ask again and I'll use the clips you have now."
-                    ),
-                    tr=(
-                        "Ben planlarken kliplerin değişti. Taslağın değişmedi. Tekrar iste, "
-                        "şimdiki kliplerini kullanayım."
-                    ),
+        recovery = KriaTurnPlan(
+            mode="respond",
+            turn_value="recovery",
+            diagnostics=outcome_diagnostics("recovery", MEDIA_CHANGED_DURING_PLANNING),
+            response=say(
+                en=(
+                    "Your clips changed while I was planning. Your draft hasn't changed. "
+                    "Ask again and I'll use the clips you have now."
+                ),
+                tr=(
+                    "Ben planlarken kliplerin değişti. Taslağın değişmedi. Tekrar iste, "
+                    "şimdiki kliplerini kullanayım."
                 ),
             ),
         )
+        return _without_draft_order_rows(replace(planned, plan=recovery))
     if turn_order is not None:
         after = clip_order_ledger.with_clip_order_ids(
             after, clip_order_ledger.planning_state(turn_order)
@@ -8533,6 +8582,7 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
         creator_text=kwargs.get("user_message"),
         answers_moment_questions=answers_moment_questions,
     )
+    planned = _without_draft_order_rows(planned)
     if turn_order is not None:
         # After the gate: the story order is decided on the draft approval will bind (the gate's
         # answers and its final snapshot), and a turn that ends in a question writes nothing.

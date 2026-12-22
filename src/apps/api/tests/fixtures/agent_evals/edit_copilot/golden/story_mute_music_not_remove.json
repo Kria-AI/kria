@@ -38,5 +38,5 @@
     "source": "hand_authored_golden",
     "case": "mute remains set_mix and is distinct from remove_music"
   },
-  "prompt_sha": "d0c1d716df65ee10"
+  "prompt_sha": "b2edfef40a1353f4"
 }

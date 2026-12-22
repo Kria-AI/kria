@@ -171,5 +171,5 @@
     "source": "hand_authored_golden",
     "case": "funny ask → punchline identified from SPEECH WORDS text (joke setup/payoff) + slot moment; comedic-role effect chosen from catalog; at_s is the pause start after the punchline, copied verbatim"
   },
-  "prompt_sha": "30101b8340ae93fb"
+  "prompt_sha": "db12be2737bfe0eb"
 }

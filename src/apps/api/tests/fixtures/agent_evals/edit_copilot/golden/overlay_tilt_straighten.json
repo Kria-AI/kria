@@ -70,5 +70,5 @@
     "case": "straighten: rotation_deg 0 puts the card back upright",
     "lane": "overlay_tilt"
   },
-  "prompt_sha": "fa4731b414c90acf"
+  "prompt_sha": "007bad28d16a9cff"
 }

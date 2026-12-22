@@ -70,5 +70,5 @@
     "source": "hand_authored_golden",
     "case": "KRI-716: a group title is ONE add_text from the first grouped slot's start to the last slot's end, with no clip_id (never one label per clip)"
   },
-  "prompt_sha": "34672081787f6f39"
+  "prompt_sha": "85139f721521fab6"
 }

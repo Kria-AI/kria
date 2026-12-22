@@ -192,7 +192,8 @@ enum EditorOpenIntent { case warm, open }
     @Published var sceneToOpen: SceneSet.Scene?
     /// The card of the generated clip the chat's "Open" asked for. The Visuals panel selects it and clears this.
     @Published var clipToOpen: String?
-    var isClipCard: @MainActor (String) -> Bool = { _ in false }
+    /// Whether the card shows a generated clip: nil while the editor's list of clips is unread (KRI-1889).
+    var isClipCard: @MainActor (String) -> Bool? = { _ in false }
     var reviewLibraryItemID: String?
     var hasReviewLibrarySelection: Bool { reviewLibraryIDs != nil && reviewLibraryItemID == visualItemID }
     @Published var reviewLibraryIDs: Set<String>? = nil
@@ -1690,6 +1691,16 @@ enum EditorOpenIntent { case warm, open }
     @Published private(set) var visualLibrary: [CreationVisual] = []
     @Published private(set) var visualLibraryLimit = 20
     @Published private(set) var visualLibraryLoading = false
+    /// KRI-1889: the read of her Visuals that is out. An ask while it is out is followed by one more read, however many
+    /// asked (`visualLibraryWantedAgain`), and every caller gets the last read's answer. `visualLibraryLoading` stays
+    /// true across the chain.
+    private var visualLibraryRead: Task<Bool, Never>?
+    private var visualLibraryWantedAgain = false
+    /// The follow-up says it failed when any caller who asked for it would have heard (`quiet: false`).
+    private var visualLibraryFollowUpQuiet = true
+    /// KRI-1889: bumped by every read that starts and every list stored (`storeVisualLibrary`), so a read's answer is
+    /// stored only while nothing newer was, as `promptRefreshSequence` does for the draft.
+    private var visualLibrarySequence: UInt64 = 0
     /// KRI-1790: the video files of `item` whose kind a finished Visuals read settled, listed as a scene or not.
     private var settledCardFiles: (item: String, files: Set<String>)?
     /// KRI-1790: an edge drag on a video card that ended while her Visuals had not said whether it shows a scene, and the
@@ -2715,13 +2726,18 @@ enum EditorOpenIntent { case warm, open }
                     document = reopened
                 }
             } else if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-trim") {
-                visualLibrary = NativeEditorUITestFixtures.sceneTrimVisuals
+                storeVisualLibrary(NativeEditorUITestFixtures.sceneTrimVisuals)
             }
             rendersOnDevice = true
             previewVariant = ["resolved_archetype": .string("subtitled"), "render_destination": .string("device")]
             let take = NativePhoneTalkingSource.Speaker(clipIndex: 0, duration: NativeEditorUITestFixtures.sceneSegmentTakeS)
             let hydrate: (EditorDocument) throws -> EditorDocument = { try NativePhoneTalkingSource.hydrate($0, speakers: [take]) }
             talkingHydration = hydrate
+            // KRI-1888: a clip card shows what its offline server's draft shows, on a relaunch and after each move.
+            if let card = CutawayUITestFixture.editorCardID {
+                if let saved = CutawayUITestFixture.savedEditorCard { document = withDraftCard(card, saved.path, saved.fromS, in: document) }
+                CutawayUITestFixture.showsCard = { [weak self] path, fromS in self?.showFixtureDraftCard(card, path, fromS) }
+            }
             if let hydrated = try? hydrate(document) { document = hydrated }
             cleanDocument = document
         }
@@ -3471,10 +3487,10 @@ enum EditorOpenIntent { case warm, open }
             let restored = conversationRuntimeVersion == 2 && sameTarget
                 ? snapshot.restoredChatSections(over: Self.snapshotPreservingClipMetadata(nextDraft), variant: variant,
                                                 appliedRevision: appliedChatDraftRevision) : []
-            // A version that lands in a window she changed must end inside its own file, and her Visuals know its length.
+            // A version that lands in a window she changed must end inside its own file, and her Visuals know its length. A
+            // read already out is followed by one for this version (KRI-1889), so this waits for that one, never drops it.
             if hasUnsavedChanges, staged?.document.mediaOverlays.contains(where: sceneKindUnknown) == true {
-                for _ in 0..<40 where visualLibraryLoading { try? await Task.sleep(for: .milliseconds(50)) }
-                if staged?.document.mediaOverlays.contains(where: sceneKindUnknown) == true { await refreshVisualLibrary(quiet: true) }
+                await refreshVisualLibrary(quiet: true)
             }
             guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner, sequence == promptRefreshSequence, !Task.isCancelled else { return }
             // A save/load completed while this request was suspended. Its newer
@@ -4958,6 +4974,8 @@ enum EditorOpenIntent { case warm, open }
                 authoredVisualSources["visual:paper-media:paper-media"] = source
             }
             await rebuildSourcePreview(sequence: sequence)
+            // KRI-1889: a card this preview could not draw, for the note's layout (no resolver here recounts it).
+            if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-skipped-media") { previewSkippedMediaCount = 1 }
         } catch {
             guard workTicket == currentPreviewWork, !Task.isCancelled else { return }
             #if DEBUG
@@ -5715,9 +5733,7 @@ enum EditorOpenIntent { case warm, open }
             guard pooledPath(card.id) == path(card) else { return nil }
             return sourcePool?.nativeAssets.first { $0.kind == "media_overlay" && $0.id == card.id }
         }
-        func visual(at path: String) -> CreationVisual? {
-            visualLibrary.first { $0.gcsPath == path && ["image", "video"].contains($0.kind) && $0.status == "ready" }
-        }
+        func visual(at path: String) -> CreationVisual? { visualLibrary.first { Self.readyCardFile($0) == path } }
         if let resolver = sourceResolver {
             let pending = cards.filter { !path($0).isEmpty && cardMediaByPath[path($0)] == nil && !cardMediaUnreadable.contains(path($0)) }
             if pending.contains(where: { pooled($0) == nil && visual(at: path($0)) == nil }) { await refreshVisualLibrary() }
@@ -7281,6 +7297,23 @@ enum EditorOpenIntent { case warm, open }
         }
     }
 
+    /// Test seam (KRI-1861): returns once the preview rebuild the latest edit asked for has settled (built or failed), or
+    /// once the task running it ended without settling it (superseded, deferred or dropped; `sourcePreviewProgressForTesting`
+    /// then says where it stopped). A test awaits the rebuild itself instead of polling its state against a clock.
+    func finishSourcePreviewForTesting() async {
+        while !Task.isCancelled, !sourcePreviewSettled, let task = sourcePreviewTask {
+            await task.value
+            if sourcePreviewTask == task { return }
+        }
+    }
+
+    /// Where the source preview stands, for a test's failure message: its state, the open's preparation step, and the last
+    /// rebuild that settled against the last one asked for.
+    var sourcePreviewProgressForTesting: String {
+        "\(sourcePreviewState), step \(previewPreparationStage), rebuild \(sourcePreviewSettledSequence) of \(sourcePreviewSequence)"
+            + (sourcePreviewUpdateDeferred ? ", deferred" : "")
+    }
+
     /// Test seam (KRI-770): stage slot fields (`playback_rate`, a talking-source id) that a bare draft cannot carry.
     func replaceDocumentForTesting(_ value: EditorDocument) { document = value }
     func setResolvedSourcesForTesting(_ value: [Int: ResolvedEditorSource]) { resolvedSources = value }
@@ -8121,43 +8154,77 @@ enum EditorOpenIntent { case warm, open }
     private func readVisualLibrary(quiet: Bool) async -> Bool {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-library-video") {
-            visualLibrary = [CreationVisual(id: "fixture", kind: "video", status: "ready", sourceFilename: "Training.mp4",
+            storeVisualLibrary([CreationVisual(id: "fixture", kind: "video", status: "ready", sourceFilename: "Training.mp4",
                 displayURL: nil, previewURL: nil, retryable: nil, gcsPath: "fixture.mp4",
-                sourceURL: Bundle.main.url(forResource: "montage", withExtension: "mp4"), durationS: 4)]
+                sourceURL: Bundle.main.url(forResource: "montage", withExtension: "mp4"), durationS: 4)])
             return true
         }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-analyzing-gallery") {
-            visualLibrary = (0..<24).map { index in
+            storeVisualLibrary((0..<24).map { index in
                 CreationVisual(id: "analyzing-\(index)", kind: "video", status: index == 0 ? "analyzing" : "ready",
                     sourceFilename: "Gallery video \(index)", displayURL: nil, previewURL: nil, retryable: nil,
                     sourceURL: Bundle.main.url(forResource: "montage", withExtension: "mp4"))
-            }
+            })
             return true
         }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-photo-placement") {
-            visualLibrary = NativeEditorUITestFixtures.photoPlacementLibrary
+            storeVisualLibrary(NativeEditorUITestFixtures.photoPlacementLibrary)
             return true
         }
         // KRI-1118: the Background fixture's canned pool.
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-speaker-background")
             || ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-tilt-media") {
-            visualLibrary = NativeEditorUITestFixtures.speakerBackgroundVisuals
+            storeVisualLibrary(NativeEditorUITestFixtures.speakerBackgroundVisuals)
             return true
         }
         #endif
-        guard let api, let itemID, !visualLibraryLoading else { return false }
+        guard api != nil, itemID != nil else { return false }
+        if let running = visualLibraryRead {
+            // KRI-1889: never drop an ask. The read that is out can predate what this caller needs (a scene's new file),
+            // so one more read follows it for everyone who asked meanwhile.
+            visualLibraryWantedAgain = true
+            if !quiet { visualLibraryFollowUpQuiet = false }
+            return await running.value
+        }
         visualLibraryLoading = true
-        defer { visualLibraryLoading = false }
+        // Not run in the caller's task: a caller that goes away (a preview build a newer edit replaced) must not cancel
+        // the read others are waiting on.
+        let chain = Task { () async -> Bool in
+            var stored = await self.readVisualLibraryOnce(quiet: quiet)
+            while self.visualLibraryWantedAgain {
+                self.visualLibraryWantedAgain = false
+                let followUpQuiet = self.visualLibraryFollowUpQuiet
+                self.visualLibraryFollowUpQuiet = true
+                stored = await self.readVisualLibraryOnce(quiet: followUpQuiet)
+            }
+            self.visualLibraryRead = nil
+            self.visualLibraryLoading = false
+            return stored
+        }
+        visualLibraryRead = chain
+        return await chain.value
+    }
+
+    private func readVisualLibraryOnce(quiet: Bool) async -> Bool {
+        guard let api, let itemID else { return false }
+        visualLibrarySequence &+= 1
+        let sequence = visualLibrarySequence
         do {
             let library = try await api.visuals(itemID: itemID)
             guard self.itemID == itemID, !Task.isCancelled else { return false }
+            // A newer list was stored while this one was out (a replaced picture): read again rather than store it.
+            guard sequence == visualLibrarySequence else {
+                visualLibraryWantedAgain = true
+                if !quiet { visualLibraryFollowUpQuiet = false }
+                return false
+            }
             #if DEBUG
             NativePreviewDiagnostics.record("gallery-refresh", fields: [
                 "count": String(library.assets.count),
                 "pending": String(library.assets.filter { $0.status != "ready" }.count)
             ])
             #endif
-            visualLibrary = library.versionedAssets
+            storeVisualLibrary(library.versionedAssets)
             visualLibraryLimit = library.maxAssets
             var clock = visualPreparation
             clock.observe(library.assets, now: visualAutoRetryClock())
@@ -8169,6 +8236,25 @@ enum EditorOpenIntent { case warm, open }
             if !quiet, !Task.isCancelled { visualError = String(localized: "Your visuals couldn’t load. Try again. \(error.localizedDescription)") }
             return false
         }
+    }
+
+    /// KRI-1889: the one place a list of her Visuals is stored. A read still out is now older, and is read again rather
+    /// than stored (`readVisualLibraryOnce`). A card file the preview skipped because an older list lacked it
+    /// (`cardMediaUnreadable`) is tried again once a list has it; the preview is rebuilt only when one was.
+    private func storeVisualLibrary(_ assets: [CreationVisual]) {
+        visualLibrarySequence &+= 1
+        let before = Set(visualLibrary.compactMap(Self.readyCardFile))
+        visualLibrary = assets
+        let found = cardMediaUnreadable.intersection(Set(assets.compactMap(Self.readyCardFile)).subtracting(before))
+        guard !found.isEmpty else { return }
+        cardMediaUnreadable.subtract(found)
+        scheduleSourcePreviewUpdate()
+    }
+
+    /// The file a card read by path plays from this Visual: a ready picture or video (`preparePathCardMedia`).
+    private static func readyCardFile(_ visual: CreationVisual) -> String? {
+        guard ["image", "video"].contains(visual.kind), visual.status == "ready" else { return nil }
+        return visual.gcsPath
     }
 
     /// Whether the Visuals panel should keep polling: an asset is still
@@ -9027,8 +9113,9 @@ enum EditorOpenIntent { case warm, open }
         // Replacing the source removes its old inline editor. Publish the accepted asset in the
         // same turn as the document change, before that editor cancels its outstanding work.
         func publishReplacement() {
-            if let index = visualLibrary.firstIndex(where: { $0.id == asset.id }) { visualLibrary[index] = asset }
-            else { visualLibrary.append(asset) }
+            var assets = visualLibrary
+            if let index = assets.firstIndex(where: { $0.id == asset.id }) { assets[index] = asset } else { assets.append(asset) }
+            storeVisualLibrary(assets)
         }
         if isCard {
             guard let path = asset.gcsPath else { throw APIError.invalidResponse }
@@ -10030,6 +10117,15 @@ enum EditorOpenIntent { case warm, open }
     private func learnPlacedScenes(in document: EditorDocument) {
         guard !visualLibraryLoading, document.mediaOverlays.contains(where: sceneKindUnknown) else { return }
         Task { await refreshVisualLibrary(quiet: true) }
+    }
+
+    /// KRI-1889: true when her Visuals or the list of clips call the card a generated clip, false for a scene, and nil
+    /// while the list of clips is unread and her Visuals don't say: the timeline then names neither at the card's last
+    /// frame, since "scene" could be as wrong as "clip".
+    private func cardIsClip(_ id: String, in document: EditorDocument) -> Bool? {
+        if let path = document.mediaOverlays.first(where: { $0.id == id })?.raw["src_gcs_path"]?.stringValue,
+           visualLibrary.contains(where: { $0.gcsPath == path && $0.cutaway == true }) { return true }
+        return isClipCard(id)
     }
 
     /// The file of a video card her Visuals could list as a generated scene; nil for any other card.
@@ -12164,6 +12260,10 @@ enum EditorOpenIntent { case warm, open }
     /// The window belongs to the card, so one she changed stays. Where it starts in the file belongs to the file: a
     /// version she goes back to starts where she left it, any other where the server starts it. Either way it ends
     /// inside the file.
+    ///
+    /// Where a version starts, first to last (KRI-1888): where she left it in this session (`versionsLeft`, a trim not
+    /// saved yet included); else where the server puts it, which is where the phone last showed it (`shownVersion(of:)`
+    /// rides on every move), so it outlives the app; else the file's first frame.
     private func replacingVideo(from old: [EditorTimedEffect], to new: [EditorTimedEffect], in local: EditorDocument) -> EditorDocument? {
         // A retime in the editor leaves the times in `raw` behind, also once it is saved.
         func timed(_ card: EditorTimedEffect) -> EditorTimedEffect {
@@ -12203,9 +12303,44 @@ enum EditorOpenIntent { case warm, open }
         return result
     }
 
+    /// KRI-1888: the version a clip's card shows here and where in its file it starts, an unsaved trim included. Nil
+    /// while the card is not a video of this clip, or her Visuals that name its versions are not read yet.
+    func shownVersion(of clip: Cutaway) -> CutawayLeaving? {
+        guard let cardID = clip.cardID, let card = document.mediaOverlays.first(where: { $0.id == cardID }), card.kind == "video"
+        else { return nil }
+        let path = Self.cardPath(card)
+        guard !path.isEmpty, let asset = visualLibrary.first(where: { $0.gcsPath == path })?.id,
+              let take = clip.takes.first(where: { $0.assetID == asset }) else { return nil }
+        return CutawayLeaving(takeID: take.id, trimS: Self.sourceStart(card))
+    }
+
     private static func sourceStart(_ card: EditorTimedEffect) -> Double {
         max(0, (card.raw["clip_trim_start_s"] ?? card.raw["source_start_s"])?.numberValue ?? 0)
     }
+
+    #if DEBUG
+    /// UI testing only (KRI-1888): the clip card as the offline clip server's draft shows it, a file and where in it the card
+    /// starts, over the saved window.
+    private func withDraftCard(_ id: String, _ path: String, _ fromS: Double, in document: EditorDocument) -> EditorDocument {
+        var next = document
+        mutateMediaOverlay(id: id, in: &next) { card in
+            card.raw["src_gcs_path"] = .string(path)
+            card.raw["clip_trim_start_s"] = .number(fromS)
+        }
+        return next
+    }
+
+    /// A move changed the clip's card in the offline server's draft: the editor reads it again, as `synchronizePromptRevision`
+    /// does, and the card is the draft's (her unsaved edits to it go, the rest stay).
+    private func showFixtureDraftCard(_ id: String, _ path: String, _ fromS: Double) {
+        let clean = withDraftCard(id, path, fromS, in: cleanDocument)
+        guard let card = clean.mediaOverlays.first(where: { $0.id == id }) else { return }
+        var next = document
+        mutateMediaOverlay(id: id, in: &next) { $0 = card }
+        cleanDocument = clean
+        document = next
+    }
+    #endif
 
     private func rememberVersionsLeft(in old: EditorDocument) {
         guard loadState == .loaded, old.mediaOverlays != document.mediaOverlays else { return }
@@ -12779,7 +12914,7 @@ enum EditorOpenIntent { case warm, open }
                 sourceStart: scene.sourceStart, length: scene.length, floor: scene.cardFloor ?? 0, floorIsCard: scene.cardFloor != nil,
                 ceiling: min(scene.cardCeiling ?? videoEnd, videoEnd), ceilingIsCard: (scene.cardCeiling ?? .infinity) < videoEnd)
             start = trimmed.start; end = trimmed.end; sceneTrim = trimmed
-            let hint = trimmed.hint(clip: isClipCard(active.selection.id))
+            let hint = trimmed.hint(clip: cardIsClip(active.selection.id, in: next))
             if splitTrimHint != hint { splitTrimHint = hint }
         }
         // KRI-1162: a background window snaps to its neighbours' edges and the video ends, never overlaps a

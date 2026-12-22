@@ -261,6 +261,13 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "buildScenePreview sceneAssetInLibrary",
         reason="The phone plays a copy of the timeline until the creator taps Add to video.",
     ),
+    # KRI-1888: which version of a generated clip the card shows, and where it starts, sent with
+    # the clip's moves so the server keeps a trim not saved yet.
+    "generated_clip_shown_version": _g(
+        "not_an_edit",
+        "shownVersion",
+        reason="Read-only lookup of the version on a clip's card and its start in the file.",
+    ),
     # KRI-1784: finishGestureOffer also gives every picture one picture's place; chat does that
     # with set_visual_media_layout.
     "picture_placement_queries": _g(
@@ -608,7 +615,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "auditPreviewWindow configureClipAudioForTesting configureReplacementSourcesForTesting "
         "discardPlaybackForNewJobForTesting finishScrubFramesForTesting "
         "setResolvedSourcesForTesting setPendingAddAdmissionForTesting previewSourceURLForTesting "
-        "installLivePreviewForTesting scrubCopiesReadyForTesting",
+        "installLivePreviewForTesting scrubCopiesReadyForTesting finishSourcePreviewForTesting",
         reason="Loading, saving, rendering, importing and test fixtures change no creative lane.",
     ),
     "playback_and_selection": _g(

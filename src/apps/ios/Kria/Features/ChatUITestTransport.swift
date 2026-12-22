@@ -187,6 +187,15 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             Perf.mark("fixture.full.arrived")
             PerfCounters.shared.setOnce("fixture fullDelayMS", Int(PerfFixture.delay(for: request) * 1000))
         }
+        // KRI-1849: `KRIA_CHAT_CANCEL_DELAY` answers a turn's cancel (Steer now's trash, Edit and Steer) that many seconds
+        // late, so the waiting bar's busy state stays on screen long enough to be seen.
+        if request.httpMethod == "POST", request.url?.lastPathComponent == "cancel",
+           let delay = ProcessInfo.processInfo.environment["KRIA_CHAT_CANCEL_DELAY"].flatMap(Double.init), delay > 0 {
+            let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
+            delayedResponse = work
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
+            return
+        }
         if request.httpMethod == "POST", ["turns", "messages"].contains(request.url?.lastPathComponent ?? ""),
            let delay = ProcessInfo.processInfo.environment["KRIA_CHAT_SEND_DELAY"].flatMap(Double.init), delay > 0 {
             let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
@@ -218,7 +227,7 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
         if answersHeldReserve { PerfUploadBench.shared.heldReserveAnswered() }
         if PerfFixture.isFullProjectionRead(request) { Perf.mark("fixture.full.sent") }
         let served = buffered ?? request
-        if let perf = SceneChangeExportFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? PerfFixture.respond(served) {
+        if let perf = GalleryClipUITestFixture.respond(served) ?? SceneChangeExportFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? PerfFixture.respond(served) {
             guard let url = request.url,
                   let response = HTTPURLResponse(url: url, statusCode: perf.status, httpVersion: nil, headerFields: perf.headers.merging(["Content-Type": "application/json"]) { first, _ in first }) else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badURL))

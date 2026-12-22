@@ -8,7 +8,7 @@ Start: [code/tests](docs/README.md), [request-to-output standard](docs/runbooks/
 
 iPhone app/native output and iOS-required backend only. Web-editor implementation or browser investigation/repair requires explicit request. Preserve mandatory checks; report web-only blockers. Carry in handoffs.
 
-## Codex agent routing
+## Codex agent routing (Codex only, not Claude)
 
 Routine delegation is explicitly authorized: use bounded subagents for independent work. Parent default: Astra Low; parent owns architecture, integration, and high-risk review. Choose Luna Medium (`default`/`cheap_worker`: mechanical edits; `explorer`: read-only), Terra Medium (`implementer`: normal multi-file work), or Astra Medium (`debugger`: ambiguous/risky analysis).
 
@@ -161,7 +161,7 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 - **Single-pass CFR-before-xfade invariant:** every per-clip chain in `app/pipeline/single_pass.py` (`_per_clip_filter_chain`) must end with `fps={output_fps}, setpts=PTS-STARTPTS, settb=AVTB` before its labelled output. It covers `avg_frame_rate=1/0` inputs (phone HEVC, screen recordings) where `framerate=fps=N` aborts. Locked by `test_per_clip_chain_forces_cfr_before_xfade` in `tests/pipeline/test_single_pass.py`. See agents/DECISIONS.md (2026-05-18).
 - **Renderer split:** agentic templates + music-job lyrics → `text_overlay_skia.py` (skia-python, HarfBuzz); classic non-music + non-agentic → Pillow + libass. Dispatch: `_burn_text_overlays(use_skia=...)` + `_pre_burn_curtain_slot_text(is_agentic=...)` in `template_orchestrate.py`. Kill switch: `TEXT_RENDERER_SKIA_ENABLED=false`.
 - **Renderer-parity invariant:** any overlay field plumbed through the burn dict MUST be honored by BOTH renderers. Guard: `test_both_renderers_honor_text_anchor` in `tests/pipeline/test_text_overlay_skia.py` — extend for any new anchor/position field. An agentic/music overlay change is NOT verified by the admin preview. Incident: agents/DECISIONS.md (2026-05 #296/#297).
-- **Pre-PR text-overlay verify (`make verify-overlays`):** before any PR touching the Skia renderer, overlay layout, or the burn dict. Renders the REAL Skia path in the prod image, asserts overlays un-clipped, writes `.overlay-verify/{montage.png,report.json}`. Guard: `tests/pipeline/test_overlay_verify.py`. **Agent pre-PR gate:** run it, read both files, fix any FAIL, then `/ship`.
+- **Pre-PR text-overlay verify (`make verify-overlays`):** before any PR touching the Skia renderer, overlay layout, or the burn dict. Renders the REAL Skia path in the prod image, asserts overlays un-clipped, writes `.overlay-verify/{montage.png,report.json}`. Guard: `tests/pipeline/test_overlay_verify.py`. **Agent pre-PR gate:** run it, read both files, fix any FAIL, then open the PR.
 - **Gemini metadata never becomes on-screen overlay text** (architectural invariant). Overlay substitution input is exclusively user-provided (`inputs.location`). `TestNoGeminiTextLeaks` in `tests/tasks/test_template_orchestrate.py` is the sentinel. See agents/DECISIONS.md (2026-05-13). Does NOT cover `copy_writer` captions.
 - Placeholder substitution: `_resolve_overlay_text()` + `_is_subject_placeholder()` in `template_orchestrate.py`. Literal overlays SHOULD set `"subject_substitute": False`; `tests/scripts/test_seed_overlays_literal.py` enforces this.
 - Font bundle: Playfair Display (Bold + Regular) in `assets/fonts/`, referenced via `fontsdir` in ASS subtitle filters.
@@ -201,14 +201,15 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 - `SMART_MUSIC_BED_ENABLED` / `SMART_MUSIC_BED_REQUIRES_REQUEST_ENABLED` — default `true`: v2 bed kill switch; KRI-20 creator-chosen only. `TALKING_MUSIC_ENABLED` — default `false` (KRI-1562): song under Talking/Voiceover, ducked; needs `speechDuck`+`musicBed`+`audioMix`, protocol 53. Talking: upload; library: `TALKING_LIBRARY_MUSIC_ENABLED` (off, KRI-1578).
 - `SPEECH_EXCERPT_MONTAGE_ENABLED` — default `true`; false = legacy. `docs/pipelines/speech-excerpt-montage.md`
 - `SOUND_EFFECTS_ENABLED` / `MEDIA_OVERLAYS_ENABLED` — default **`false`**; gate SFX/overlay lane routes (404 off). **Dual-flag trap:** `NEXT_PUBLIC_` twins; web on + API off ⇒ saves 404. Fly first, then Vercel. Detail: DECISIONS.md "CLAUDE.md flag detail".
-- `MEDIA_OVERLAY_ALPHA_ENABLED` — defaults **`false`**. When true, transparent image pip cards keep alpha; off is byte-identical JPEG flatten. Apply: fly secret + worker restart.
+- `MEDIA_OVERLAY_ALPHA_ENABLED` — default **`false`**; transparent pip cards keep alpha (off = JPEG flatten).
 - `FULLSCREEN_CUTAWAYS_ENABLED` — default **`false`**; AI fullscreen branch. Dual-flag with `NEXT_PUBLIC_FULLSCREEN_CUTAWAYS_ENABLED`: **Fly first, then Vercel**. Rollback = `MEDIA_OVERLAYS_ENABLED`. Guards: `tests/test_overlay_fullscreen_rules.py`, `tests/test_media_overlay_command.py`; plans/009.
-- `SUBTITLED_TEXT_LANE_ENABLED` — default **`false`**; text burns onto the caption-free base first, captions last (`_compose_subtitled_final`); fast-reburns mint a NEW GCS key. Dual-flag `NEXT_PUBLIC_SUBTITLED_TEXT_LANE_ENABLED`; Fly first, then Vercel; restart api + worker. Internals: `docs/pipelines/generative.md`.
+- `SUBTITLED_TEXT_LANE_ENABLED` — default **`false`**; text on the caption-free base, captions last (`_compose_subtitled_final`). Twin `NEXT_PUBLIC_…`: Fly first, then Vercel. `docs/pipelines/generative.md`.
 - `SUBTITLED_ARCHETYPE_ENABLED` — **ON in prod** (code default `false`); off ⇒ montage. Dual-flag `NEXT_PUBLIC_SUBTITLED_ENABLED` (Vercel, build-time inlined ⇒ `vercel --prod`). Companions: `SUBTITLED_CAPTION_CORRECTION_ENABLED`, `CAPTION_CORRECTION_MODEL`. Rollback + detail: DECISIONS.md "CLAUDE.md flag detail".
 - `NARRATED_SELF_NARRATION_ENABLED` — default **`false`**; narrated items without a voiceover use the footage's own audio. SOLE gate, bypasses the archetype flags. Twin `NEXT_PUBLIC_NARRATED_SELF_NARRATION_ENABLED`; Fly first. Guards: `tests/tasks/test_generative_dispatch.py`. Detail: DECISIONS.md "CLAUDE.md flag detail".
 - `CAPTION_PUNCTUATION_ENABLED` — default `true`; restores punctuation/case onto timed words (fail-open). `false` ⇒ byte-identical. `docs/pipelines/smart-captions.md`. Apply: fly secret + restart.
 - `POSTER_ONDEMAND_REPAIR_ENABLED` / `POSTER_REPAIR_QUEUE` — default **`false`** / `celery`. **Set the queue FIRST** — needs `autoplace-jobs` (2GB), never `light` (hosts Beat). Guards: `test_poster_repair.py`, `test_me_jobs.py`. Apply order: DECISIONS.md "Storage retention incidents".
-- `RECONCILE_STUCK_VARIANTS_ENABLED` — default `true`. Kill switch for the stuck-variant watchdog (WRITES state). **Invariant:** every reaper jsonpath is param-bound and run against real Postgres by `tests/tasks/test_reaper_jsonpath.py`; migration 0099's index predicate must match `_STUCK_VARIANT_JSONPATH`. Apply: fly secret `…=false` + worker restart.
+- `BEAT_WATCHDOG_ENABLED` — default `true` (KRI-1650): `light` exits 70 (Fly restarts it) when its Beat child dies or sends nothing for 5 min. `docs/runbooks/stalled-scheduler-recovery.md`.
+- `RECONCILE_STUCK_VARIANTS_ENABLED` — default `true`; stuck-variant watchdog (writes). **Invariant:** reaper jsonpaths param-bound, run on real Postgres (`tests/tasks/test_reaper_jsonpath.py`); 0099 index predicate = `_STUCK_VARIANT_JSONPATH`.
 - `SILENCE_CUT_ENABLED` / `RETAKE_CUT_ENABLED` — `false`; speech paths only, fail-open. **"cleanup cut a word" is a guard bug, not this lever.** Runbook: `docs/runbooks/chat-speech-cleanup-rollout.md` (fingerprint levers: DECISIONS.md "CLAUDE.md flag detail"); pins `test_silence_cut*.py`; plans/010/019/021.
 - `PHONE_TALKING_HEAD_RENDERING_ENABLED` — `false`. 2+-clip self-narration renders on the phone. `docs/reviews/kri-132/phone-format-matrix.md`.
 - `USER_SONG_MONTAGE_ENABLED` — default `true` (KRI-374). Creator song montages; off hides `media.song` + refuses `user_song`. Needs `musicBed`+`audioMix` verified. Apply: fly secret `…=false` (api+worker) + restart; `phone-rendering.md`. Same for `SONG_CAPTIONS_ENABLED` (lyrics) and `SONG_CAPTIONS_AVAILABLE_BY_DEFAULT` (unasked = hidden).
@@ -295,8 +296,7 @@ fly secrets set -a nova-video \
 ### Dockerfile / .dockerignore coupling
 Check every new `COPY` in the prod `Dockerfile` against `.dockerignore` (a mismatch fails at Fly's builder after merge); `docker-build.yml` catches it on the PR. See agents/DECISIONS.md.
 
-## GBrain Search Guidance (configured by /sync-gbrain)
-<!-- gstack-gbrain-search-guidance:start -->
+## GBrain Search Guidance
 
 GBrain is set up and synced on this machine. The agent should prefer gbrain
 over Grep when the question is semantic or when you don't know the exact
@@ -311,10 +311,7 @@ commands need `--source "$(cat .gbrain-source)"`). Sibling worktrees each have
 their own pin and pages, so results match the code on disk here.
 
 Call-graph queries (`code-callers`/`code-callees`) also need the graph to be
-built first — run `/sync-gbrain --dream` (or `--full`) if they return
-`count: 0`. This only works if this source's gbrain schema pack extracts code
-symbols; on a non-code-aware pack `--dream` completes but the graph stays empty
-and reports a WARN. `code-def`/`code-refs` need the same extraction.
+built first. If they return `count: 0`, the graph may be empty: use Grep and say so.
 
 Two indexed corpora available via the `gbrain` CLI:
 - This worktree's code (auto-pinned via `.gbrain-source`).
@@ -331,32 +328,18 @@ Prefer gbrain when:
     `gbrain search "<terms>" --source default`
 
 Grep is still right for known exact strings, regex, multiline patterns, and
-file globs. Run `/sync-gbrain` after meaningful code changes; for ongoing
-auto-sync across all worktrees, run `gbrain autopilot --install` once per
-machine — gbrain's daemon handles incremental refresh on a schedule.
+file globs. A scheduled job refreshes the primary checkout's index; to refresh
+it now, run `bash scripts/brain/refresh-nova.sh`.
 
-Safety: don't run `/sync-gbrain` while `gbrain autopilot` is active (it
-refuses destructive source ops then; #1734). Register repos with `gbrain sources add --path <dir>`
+Register repos with `gbrain sources add --path <dir>`
 (no `--url`: URL sources can auto-reclone).
-
-<!-- gstack-gbrain-search-guidance:end -->
 
 ## Skill routing
 
-When the user's request matches an available skill, invoke it via the Skill tool. When in doubt, invoke the skill.
+Invoke a skill via the Skill tool when it fits the request; do small asks directly.
 
 Key routing rules:
-- Product ideas/brainstorming → invoke /office-hours
-- Strategy/scope → invoke /plan-ceo-review
-- Architecture → invoke /plan-eng-review
-- Design system/plan review → invoke /design-consultation or /plan-design-review
-- Full review pipeline → invoke /autoplan
-- Bugs/errors → invoke /investigate; red CI → /ci-triage
-- QA/testing site behavior → invoke /qa or /qa-only
-- Code review/diff check → invoke /review
-- Visual polish → invoke /design-review
-- Ship/deploy/PR → invoke /ship or /land-and-deploy
-- Save progress → invoke /context-save
-- Resume context → invoke /context-restore
-- Author a backlog-ready spec/issue → invoke /spec
+- Red CI → /ci-triage
+- Run checks and tests → invoke /verify
+- Ship, merge and deploy end to end → invoke /autoship
 - Feature idea, backlog triage, weekly review → /roadmap (Linear; TODOS.md closed to new entries; docs/runbooks/linear-workflow.md)

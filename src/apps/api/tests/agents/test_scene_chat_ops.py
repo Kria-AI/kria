@@ -49,11 +49,13 @@ MADE = {
     ]
 }
 # Computed on 8c0788db6c (before KRI-1730) by building exactly these inputs. The prompt was
-# re-pinned by KRI-1848, whose CLIP SLOTS block lists clips in play order (every prompt changed).
+# re-pinned by KRI-1848, whose CLIP SLOTS block lists clips in play order (every prompt changed),
+# and again (with the tools request, whose system text carries the prompt) by KRI-1848 PR C,
+# whose CORRECTIONS rule lets undo_last_edit lead an ops list.
 BEFORE = {
     "snapshot": "734d950351e970a8a2cf0493645c4b0b177df78bf01d3cce0f1f0bc94e04c758",
-    "prompt": "f9101a1b19708b414f845a2168ec2169c0c22d2263e3362d3a456019ed99bc1a",
-    "tools": "0df8983296dad3616102ba92e871403ec425db6c3fc3b4f7d6cf88f55daa56d4",
+    "prompt": "45d0a59d5e5fbcd7ddb61a0214d52c320fead02a59bd791040cabc63b032fe31",
+    "tools": "56556ae97366dcbbd8c6e3e88babdcd1e7283f097b1eb4c3e8f4e5fbaba9d96a",
 }
 
 

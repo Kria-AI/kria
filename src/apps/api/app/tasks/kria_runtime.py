@@ -130,7 +130,12 @@ from app.kria.reply_language import (
     say,
     thread_reply_language,
 )
-from app.kria.request_budget import creator_request_text_sync, request_over_budget
+from app.kria.request_budget import (
+    DatedMessage,
+    creator_messages_sync,
+    request_over_budget,
+    request_text,
+)
 from app.kria.route_disclosure import (
     UNIFIED_MONTAGE,
     Disclosure,
@@ -278,6 +283,8 @@ from app.services.turn_checkpoint import (
     turn_run_id,
     turn_run_recorder,
 )
+from app.tasks.worker_loop import run as worker_run
+from app.tasks.worker_loop import session as worker_session
 from app.text_fold import loose_words
 from app.worker import celery_app
 
@@ -391,8 +398,46 @@ def _text_timing_conflict_plan(exc: TextTimingConflict) -> KriaTurnPlan:
 
 def _full_creator_request_sync(db, *, thread_id: uuid.UUID, through_sequence: int) -> str | None:  # noqa: ANN001
     """Pin every creator instruction visible to the approved source turn."""
-    request = creator_request_text_sync(db, thread_id=thread_id, through_sequence=through_sequence)
-    return None if request_over_budget(request, tap_message="", brief=None) else request
+    request, _messages = _dated_creator_request_sync(
+        db, thread_id=thread_id, through_sequence=through_sequence
+    )
+    return request
+
+
+def _dated_creator_request_sync(
+    db,  # noqa: ANN001
+    *,
+    thread_id: uuid.UUID,
+    through_sequence: int,
+) -> tuple[str | None, tuple[DatedMessage, ...]]:
+    """``_full_creator_request_sync`` and the messages it joins, each with the day it was sent
+    (KRI-1860: research reads "last week" on that day). Over budget, neither."""
+    messages = creator_messages_sync(db, thread_id=thread_id, through_sequence=through_sequence)
+    request = request_text(messages)
+    if request_over_budget(request, tap_message="", brief=None):
+        return None, ()
+    return request, tuple(messages)
+
+
+def _ask_messages_sync(db, requirements: Iterable[Any]) -> dict[str, str]:  # noqa: ANN001
+    """KRI-1845: the creator's message behind each ask, by its turn id, so the reply can say the
+    done asks of one message as one row in her own words (`brief_checks._one_row_per_message`).
+    Reads only those turns' source messages."""
+    turn_ids: set[uuid.UUID] = set()
+    for req in requirements:
+        try:
+            turn_ids.add(uuid.UUID(str(req.source_turn_id)))
+        except (TypeError, ValueError):
+            continue
+    if db is None or not turn_ids:
+        # A review built with no session (a unit caller) has no messages to read.
+        return {}
+    rows = db.execute(
+        select(CreatorAgentTurn.id, CreationThreadEvent.content)
+        .join(CreationThreadEvent, CreationThreadEvent.id == CreatorAgentTurn.source_event_id)
+        .where(CreatorAgentTurn.id.in_(turn_ids))
+    ).all()
+    return {str(turn_id): content for turn_id, content in rows if isinstance(content, str)}
 
 
 def _with_recorded_refusals_sync(  # noqa: ANN001
@@ -1519,6 +1564,9 @@ def _unresolved_choice_plan(
                 if settings.kria_plan_authority_enabled
                 else None
             ),
+            # Same stamp the job will freeze. A creative order the footage cannot
+            # keep is recorded at build time; this dry run must not stop the turn.
+            creative_check_mode=settings.creator_creative_contract_check_mode,
         )
     except CreatorRenderContractError as exc:
         # KRI-667: the contract writes English; a Turkish chat gets the Turkish twin or a
@@ -3019,6 +3067,7 @@ def _complete_draft_turn(
                 arguments.operations,
                 preserve_text=preserve_text,
                 pool_assets=pool_assets,
+                caption_spot_named=_names_caption_spot(planned.brief_updates),
             )
             verify_intent_repair(
                 planned.intent_repair, before=compiled.before, payload=compiled.payload
@@ -3686,12 +3735,12 @@ def _complete_draft_turn(
                                 checked,
                                 bound_receipts,
                                 unbound=also_changed,
-                                notices=planned.policy_notices,
+                                notices=_editor_reply_notices(planned, compiled),
                                 notes=arguments.notes,
                             )
                             reply_lead = receipt_lead(
                                 bound_receipts,
-                                notices=planned.policy_notices,
+                                notices=_editor_reply_notices(planned, compiled),
                                 notes=arguments.notes,
                                 also_changed=also_changed,
                             )
@@ -3717,7 +3766,11 @@ def _complete_draft_turn(
                         # KRI-1346: an ask the plan changed is one Partly line, not "have a
                         # look" plus a notice that says it won't happen (switch-gated no-op).
                         receipts, draft_notices = reconcile_notices(
-                            answered, receipts, planned.policy_notices
+                            answered,
+                            receipts,
+                            _editor_reply_notices(planned, compiled)
+                            if editor_turn
+                            else planned.policy_notices,
                         )
                         # KRI-1878: a length the card's heads-up declines is said there once,
                         # never also under "Have a look". The same rule as the card lines below.
@@ -3732,6 +3785,7 @@ def _complete_draft_turn(
                         receipt_parts = reply_parts_from_receipts(
                             CreativeBrief(version=brief.version, requirements=answered),
                             receipts,
+                            messages=_ask_messages_sync(db, answered),
                             summary=arguments.summary,
                             notices=draft_notices,
                             # KRI-1508: the Talking captions plan reads as the promise
@@ -3757,11 +3811,20 @@ def _complete_draft_turn(
                     )
                     if phrases:
                         reply_text = reply_from_diff(
-                            phrases, notices=planned.policy_notices, notes=arguments.notes
+                            phrases,
+                            notices=_editor_reply_notices(planned, compiled),
+                            notes=arguments.notes,
                         )
+                    elif notices := getattr(compiled, "notices", None):
+                        # KRI-1844: no change to list, but a caption move that stopped short of
+                        # the face still says so.
+                        reply_text = " ".join([reply_text, *notices]).strip()
         if undo_turn:
             # KRI-1384: the receipt names what the undo put back, never the model's guess.
-            reply_text = kria_editor_undo.undo_reply(compiled)
+            # KRI-1848: and what the ops after it changed, and any part that was not done.
+            reply_text = kria_editor_undo.undo_reply(
+                compiled, [item.model_dump() for item in arguments.unmet_requests]
+            )
             reply_lead, also_changed, receipt_reply = None, [], None
         if speed_notice:
             reply_text = f"{reply_text}\n{speed_notice}"
@@ -5361,14 +5424,16 @@ async def _plan_pinned_turn(
 ) -> PlannedKriaTurn:
     """A tapped suggestion card, planned from its stored action. No model, no planner.
 
-    Same unpooled engine and sending-build binding as `_plan_with_live_agent` (the editor
-    snapshot's families depend on the sender's protocol); the caller renews the lease.
+    The sending-build binding matches `_plan_with_live_agent` (the editor snapshot's families
+    depend on the sender's protocol); the caller renews the lease. The session comes from the
+    worker loop's pooled engine: a tap is a short read, and a creation taps many cards. Live
+    planning stays on a fresh ``asyncio.run`` loop and a ``NullPool`` engine, because a pooled
+    asyncpg connection cannot cross those loops.
     """
     protocol = stamped_client_protocol(snapshot.get("client_protocol"))
-    engine = create_async_engine(settings.asyncpg_database_url, poolclass=NullPool)
     sender = bind_sending_build(protocol)
     try:
-        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+        async with worker_session() as db:
             planned = await plan_pinned_suggestion_turn(
                 db,
                 thread_id=uuid.UUID(str(snapshot["thread_id"])),
@@ -5389,7 +5454,22 @@ async def _plan_pinned_turn(
             )
     finally:
         unbind_sending_build(sender)
-        await engine.dispose()
+
+
+def _names_caption_spot(updates) -> bool:
+    """KRI-1844: this turn's brief names where the captions go ("in the middle"), so that spot
+    wins over the chat face guard (KRI-1177). A nudge ("a little up") names none."""
+    from app.kria.caption_look_ask import caption_look_ask  # noqa: PLC0415
+
+    return any(
+        (ask := caption_look_ask(update)) is not None and ask.position is not None
+        for update in updates or ()
+    )
+
+
+def _editor_reply_notices(planned, compiled) -> list[str]:
+    """The plan's notices, then what an op said the reply must carry (KRI-1844)."""
+    return [*planned.policy_notices, *getattr(compiled, "notices", ())]
 
 
 def _with_editor_order_entry(
@@ -6518,7 +6598,7 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                 with _lease_heartbeat_thread(
                     identifier, lease_owner=lease_owner, lease_epoch=lease_epoch
                 ):
-                    planned = asyncio.run(
+                    planned = worker_run(
                         _plan_pinned_turn(
                             snapshot,
                             user_message,
@@ -8171,6 +8251,9 @@ _WORKER_TEXT_TR: dict[str, str] = {
     "I can rebuild the edit so it shows this, or you can relax the requirement.": (
         "Düzenlemeyi bunu gösterecek şekilde yeniden kurabilirim ya da bu isteği esnetebilirsin."
     ),
+    "Tell me which confirmed clip should keep its sound, or say I can leave one of them out.": (
+        "Hangi onaylı klibin sesini tutmamı istediğini söyle, ya da birini bırakabileceğimi söyle."
+    ),
     (
         "Ask for it to be rendered on your iPhone, where I can check it, or tell me to drop "
         "that requirement."
@@ -9420,7 +9503,13 @@ def _unified_montage_review(
         requirements=[live[receipt.requirement_id] for receipt in receipts],
     )
     return (
-        reply_from_receipts(checked, receipts, summary=default_text, outcomes=outcomes),
+        reply_from_receipts(
+            checked,
+            receipts,
+            summary=default_text,
+            outcomes=outcomes,
+            messages=_ask_messages_sync(db, checked.requirements),
+        ),
         [receipt.model_dump(mode="json") for receipt in receipts],
     )
 
@@ -10072,7 +10161,9 @@ def _approved_generation_requirements_reply(
     ]
     # KRI-1347: a "Done" the render receipt contradicts is never shown (switch-gated no-op).
     receipts = reconcile_review(brief.live(), receipts, variant)
-    parts = reply_parts_from_receipts(brief, receipts, summary=default_text)
+    parts = reply_parts_from_receipts(
+        brief, receipts, summary=default_text, messages=_ask_messages_sync(db, brief.live())
+    )
     return ReviewReply(
         _with_left_out(parts.text, left_out),
         [receipt.model_dump(mode="json") for receipt in receipts],

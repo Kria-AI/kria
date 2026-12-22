@@ -105,9 +105,14 @@ def test_prod_150d30b4_the_confirmed_title_renders_instead_of_a_refusal(harness,
 
 
 def test_without_the_repair_the_prod_refusal_reproduces(harness, monkeypatch):  # noqa: F811
-    """Guard for failure mode 9: the fixture really is prod's refusal shape."""
+    """Guard for failure mode 9: with creative checks enforced, this fixture is still a refusal.
+
+    A log_only production render ships the video and says the text is missing. This
+    guard keeps the strict path, which is what the repair exists to avoid.
+    """
     job, *_ = harness(brief=_brief())
     _stamp_contract(job, exact_texts=(TextRequirement(role="opening", text=MARATHON),))
+    job.assembly_plan["creative_contract_check_mode"] = "enforce"
     monkeypatch.setattr(
         phone_plan_repair, "repair_plan_for_contract", lambda plan, _contract, **_k: (plan, [])
     )

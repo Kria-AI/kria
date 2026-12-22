@@ -1252,7 +1252,8 @@ def manage_render_worker_lifecycle(self) -> str:
     return action
 
 
-@celery_app.task(name="tasks.reconcile_generated_media")
+# Beat every 300 s on `light`; ends before the next run (KRI-1650 FM11).
+@celery_app.task(name="tasks.reconcile_generated_media", soft_time_limit=120, time_limit=150)
 def reconcile_generated_media_task():
     from app.services.fal_video_jobs import sweep_fal_request_deletions
     from app.services.generated_media import reconcile_generated_media

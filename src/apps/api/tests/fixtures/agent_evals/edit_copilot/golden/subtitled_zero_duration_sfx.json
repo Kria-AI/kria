@@ -74,5 +74,5 @@
     "source": "hand_authored_golden",
     "case": "REGRESSION (prod 2026-07-21): slot-less subtitled variant reports total_duration_s 0 — the coerce step must treat that as unknown duration and preserve at_s, not clamp every placement to 0.0s"
   },
-  "prompt_sha": "9c435db3f71d8aa8"
+  "prompt_sha": "411f7e2cc5bee597"
 }

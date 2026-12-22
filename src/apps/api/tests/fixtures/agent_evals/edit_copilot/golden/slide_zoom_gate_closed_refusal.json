@@ -121,5 +121,5 @@
     "case": "gate closed (tilt open, zoom not): the zoom is refused in a sentence, not applied",
     "lane": "kria-1170-slide-zoom"
   },
-  "prompt_sha": "38f4ef0dd91e68c9"
+  "prompt_sha": "ab321fa7ff132fb4"
 }
