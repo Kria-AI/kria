@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.71.0] - 2026-12-22
+
+### Changed
+- docs: point agents at /verify and /autoship, drop removed gstack skills (KRI-1904) (#2878) <!-- release-pr: 2878 -->
+
 ## [0.92.70.0] - 2026-12-22
 
 ### Changed
