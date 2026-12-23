@@ -934,7 +934,9 @@ actor NativeEditorSourceResolver {
             configuration.protocolClasses = [GeneratedMediaImageFixtureProtocol.self]
         } else if ProcessInfo.processInfo.environment["KRIA_CHAT_LIBRARY_REQUEST"] == "1" || SceneSetUITestFixture.isEnabled {
             configuration.protocolClasses = [GeneratedMediaImageFixtureProtocol.self, PerfSourceURLProtocol.self]
-        } else if PerfFixture.editorFixture || SceneChangeExportFixture.isEnabled { configuration.protocolClasses = [PerfSourceURLProtocol.self] }
+        } else if PerfFixture.editorFixture || SceneChangeExportFixture.isEnabled || GalleryClipUITestFixture.isEnabled {
+            configuration.protocolClasses = [PerfSourceURLProtocol.self]
+        }
         #endif
         return URLSession(configuration: configuration)
     }

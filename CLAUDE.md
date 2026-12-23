@@ -8,7 +8,7 @@ Start: [code/tests](docs/README.md), [request-to-output standard](docs/runbooks/
 
 iPhone app/native output and iOS-required backend only. Web-editor implementation or browser investigation/repair requires explicit request. Preserve mandatory checks; report web-only blockers. Carry in handoffs.
 
-## Codex agent routing
+## Codex agent routing (Codex only, not Claude)
 
 Routine delegation is explicitly authorized: use bounded subagents for independent work. Parent default: Astra Low; parent owns architecture, integration, and high-risk review. Choose Luna Medium (`default`/`cheap_worker`: mechanical edits; `explorer`: read-only), Terra Medium (`implementer`: normal multi-file work), or Astra Medium (`debugger`: ambiguous/risky analysis).
 
@@ -36,7 +36,7 @@ Rules:
 - When done, `git worktree remove ../nova-<topic>` after the PR merges. List active worktrees with `git worktree list`.
 - `.claude/worktrees/agent-*` are auto-managed by the Agent tool (`isolation: "worktree"`) — leave those alone.
 - Skip the worktree only for read-only investigation or one-file config tweaks.
-- At most three concurrent sessions, each on a separate area; never two on one branch.
+- Give each concurrent session its own area; never two on one branch.
 - Client protocol numbers: run `scripts/bump-protocol.py <feature> [--config-field <name>]` when rebasing, never hand-pick ([runbook](docs/runbooks/ios-development.md)).
 
 ## Stack
@@ -96,7 +96,7 @@ Use `make local-render` for byte-equivalent output before merging a render-affec
 - Reliability (KRI-577): `python3 scripts/reliability-gates.py select|run|red-control`; evidence and scratch-DB steps: `docs/runbooks/pr-acceptance-checklist.md`.
 
 ## Testing rules
-- **Never write unit tests after you write code** (they restate the implementation and pass by construction).
+- **Never write unit tests after you write code** (they restate the implementation and pass by construction). Exception: a test that reproduces a real bug and fails without the fix.
 - 2 fix PRs on a ticket ⇒ failure-mode list before the 3rd (`docs/runbooks/linear-workflow.md`).
 - **Highly prefer E2E tests as the sole testing mechanism.** Use them to verify complex features work, and end with a verifiable, repeatable artifact (`make verify-overlays` `report.json` + `montage.png`, Playwright report/trace, XCUITest result bundle, `make local-render` MP4 + its command).
 - **If you must test a system in isolation, first write down all the ways it could fail, then write the code.**
@@ -161,7 +161,7 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 - **Single-pass CFR-before-xfade invariant:** every per-clip chain in `app/pipeline/single_pass.py` (`_per_clip_filter_chain`) must end with `fps={output_fps}, setpts=PTS-STARTPTS, settb=AVTB` before its labelled output. It covers `avg_frame_rate=1/0` inputs (phone HEVC, screen recordings) where `framerate=fps=N` aborts. Locked by `test_per_clip_chain_forces_cfr_before_xfade` in `tests/pipeline/test_single_pass.py`. See agents/DECISIONS.md (2026-05-18).
 - **Renderer split:** agentic templates + music-job lyrics → `text_overlay_skia.py` (skia-python, HarfBuzz); classic non-music + non-agentic → Pillow + libass. Dispatch: `_burn_text_overlays(use_skia=...)` + `_pre_burn_curtain_slot_text(is_agentic=...)` in `template_orchestrate.py`. Kill switch: `TEXT_RENDERER_SKIA_ENABLED=false`.
 - **Renderer-parity invariant:** any overlay field plumbed through the burn dict MUST be honored by BOTH renderers. Guard: `test_both_renderers_honor_text_anchor` in `tests/pipeline/test_text_overlay_skia.py` — extend for any new anchor/position field. An agentic/music overlay change is NOT verified by the admin preview. Incident: agents/DECISIONS.md (2026-05 #296/#297).
-- **Pre-PR text-overlay verify (`make verify-overlays`):** before any PR touching the Skia renderer, overlay layout, or the burn dict. Renders the REAL Skia path in the prod image, asserts overlays un-clipped, writes `.overlay-verify/{montage.png,report.json}`. Guard: `tests/pipeline/test_overlay_verify.py`. **Agent pre-PR gate:** run it, read both files, fix any FAIL, then `/ship`.
+- **Pre-PR text-overlay verify (`make verify-overlays`):** before any PR touching the Skia renderer, overlay layout, or the burn dict. Renders the REAL Skia path in the prod image, asserts overlays un-clipped, writes `.overlay-verify/{montage.png,report.json}`. Guard: `tests/pipeline/test_overlay_verify.py`. **Agent pre-PR gate:** run it, read both files, fix any FAIL, then open the PR.
 - **Gemini metadata never becomes on-screen overlay text** (architectural invariant). Overlay substitution input is exclusively user-provided (`inputs.location`). `TestNoGeminiTextLeaks` in `tests/tasks/test_template_orchestrate.py` is the sentinel. See agents/DECISIONS.md (2026-05-13). Does NOT cover `copy_writer` captions.
 - Placeholder substitution: `_resolve_overlay_text()` + `_is_subject_placeholder()` in `template_orchestrate.py`. Literal overlays SHOULD set `"subject_substitute": False`; `tests/scripts/test_seed_overlays_literal.py` enforces this.
 - Font bundle: Playfair Display (Bold + Regular) in `assets/fonts/`, referenced via `fontsdir` in ASS subtitle filters.
@@ -296,12 +296,11 @@ fly secrets set -a nova-video \
 ### Dockerfile / .dockerignore coupling
 Check every new `COPY` in the prod `Dockerfile` against `.dockerignore` (a mismatch fails at Fly's builder after merge); `docker-build.yml` catches it on the PR. See agents/DECISIONS.md.
 
-## GBrain Search Guidance (configured by /sync-gbrain)
-<!-- gstack-gbrain-search-guidance:start -->
+## GBrain Search Guidance
 
-GBrain is set up and synced on this machine. The agent should prefer gbrain
-over Grep when the question is semantic or when you don't know the exact
-identifier yet.
+This section applies only if gbrain is installed (`command -v gbrain`); otherwise
+use Grep. With gbrain, prefer it over Grep when the question is semantic or when
+you don't know the exact identifier yet.
 
 **This worktree is pinned to a worktree-scoped code source** via the
 `.gbrain-source` file in the repo root (kubectl-style context).
@@ -312,10 +311,7 @@ commands need `--source "$(cat .gbrain-source)"`). Sibling worktrees each have
 their own pin and pages, so results match the code on disk here.
 
 Call-graph queries (`code-callers`/`code-callees`) also need the graph to be
-built first — run `/sync-gbrain --dream` (or `--full`) if they return
-`count: 0`. This only works if this source's gbrain schema pack extracts code
-symbols; on a non-code-aware pack `--dream` completes but the graph stays empty
-and reports a WARN. `code-def`/`code-refs` need the same extraction.
+built first. If they return `count: 0`, the graph may be empty: use Grep and say so.
 
 Two indexed corpora available via the `gbrain` CLI:
 - This worktree's code (auto-pinned via `.gbrain-source`).
@@ -332,32 +328,18 @@ Prefer gbrain when:
     `gbrain search "<terms>" --source default`
 
 Grep is still right for known exact strings, regex, multiline patterns, and
-file globs. Run `/sync-gbrain` after meaningful code changes; for ongoing
-auto-sync across all worktrees, run `gbrain autopilot --install` once per
-machine — gbrain's daemon handles incremental refresh on a schedule.
+file globs. A scheduled job refreshes the primary checkout's index; to refresh
+it now, run `bash scripts/brain/refresh-nova.sh`.
 
-Safety: don't run `/sync-gbrain` while `gbrain autopilot` is active (it
-refuses destructive source ops then; #1734). Register repos with `gbrain sources add --path <dir>`
+Register repos with `gbrain sources add --path <dir>`
 (no `--url`: URL sources can auto-reclone).
-
-<!-- gstack-gbrain-search-guidance:end -->
 
 ## Skill routing
 
-When the user's request matches an available skill, invoke it via the Skill tool. When in doubt, invoke the skill.
+Invoke a skill via the Skill tool when it fits the request; do small asks directly.
 
 Key routing rules:
-- Product ideas/brainstorming → invoke /office-hours
-- Strategy/scope → invoke /plan-ceo-review
-- Architecture → invoke /plan-eng-review
-- Design system/plan review → invoke /design-consultation or /plan-design-review
-- Full review pipeline → invoke /autoplan
-- Bugs/errors → invoke /investigate; red CI → /ci-triage
-- QA/testing site behavior → invoke /qa or /qa-only
-- Code review/diff check → invoke /review
-- Visual polish → invoke /design-review
-- Ship/deploy/PR → invoke /ship or /land-and-deploy
-- Save progress → invoke /context-save
-- Resume context → invoke /context-restore
-- Author a backlog-ready spec/issue → invoke /spec
+- Red CI → /ci-triage
+- Run checks and tests → invoke /verify
+- Ship, merge and deploy end to end → invoke /autoship
 - Feature idea, backlog triage, weekly review → /roadmap (Linear; TODOS.md closed to new entries; docs/runbooks/linear-workflow.md)

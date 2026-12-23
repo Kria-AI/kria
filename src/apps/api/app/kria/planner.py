@@ -3642,7 +3642,14 @@ async def _plan_editor_revision(
             creator_message=user_message if not ops and len(scene_asks) == 1 else "",
             snapshot=target.snapshot,
         )
-        if not ops and title_answer is None and scenes.sentences and _answers_only_scenes(response):
+        cutaway_asks_early = getattr(response, "cutaway_actions", None)
+        if (
+            not ops
+            and title_answer is None
+            and scenes.sentences
+            and _answers_only_scenes(response)
+            and not (isinstance(cutaway_asks_early, list) and cutaway_asks_early)
+        ):
             return (
                 scenes.plan().model_copy(update={"visual_request": visual_request})
                 if visual_request
@@ -4254,10 +4261,17 @@ async def _call_main_creator(
         )
 
     async def _call() -> MainCreatorOutput:
-        publish_step("Planning your edit from your clips")
+        publish_step(
+            say(en="Planning your edit from your clips", tr="Kliplerinden düzenlemeni planlıyorum")
+        )
         try:
             plan = await asyncio.to_thread(_run_agent)
-            publish_step("Checking the plan against your request")
+            publish_step(
+                say(
+                    en="Checking the plan against your request",
+                    tr="Planı isteğinle karşılaştırıyorum",
+                )
+            )
             return plan
         except (ProviderOutcomeUnknownError, ProviderQuotaExceededError, AiBudgetExceededError):
             # Provider work may still be billable, or a spend cap answers the same on every
@@ -8228,6 +8242,23 @@ def _with_clip_order_entries(
     return replace(planned, clip_order_entries=tuple(payloads))
 
 
+def _without_draft_order_rows(planned: PlannedKriaTurn) -> PlannedKriaTurn:
+    """KRI-1873: a turn that ends without a draft (the choice gate asked, or the clips changed
+    while it planned) keeps only the ledger rows that stand without one: the creator's hand edit
+    it found and the take-back rows. The order rows its draft seated (``creator_text``) go with
+    that draft; the turn that drafts seats them again from the creator's words."""
+    if planned.plan.mode == "act":
+        return planned
+    kept = tuple(
+        row
+        for row in planned.clip_order_entries
+        if row.get("actor") != clip_order_ledger.CREATOR_TEXT
+    )
+    if len(kept) == len(planned.clip_order_entries):
+        return planned
+    return replace(planned, clip_order_entries=kept)
+
+
 # What the story sequencer leaves a turn after it answers: the draft commit.
 _STORY_ORDER_RESERVE_S = 30.0
 
@@ -8502,24 +8533,22 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
     else:
         after = snapshot_media(current)
     if media_identity(before) != media_identity(after):
-        return replace(
-            planned,
-            plan=KriaTurnPlan(
-                mode="respond",
-                turn_value="recovery",
-                diagnostics=outcome_diagnostics("recovery", MEDIA_CHANGED_DURING_PLANNING),
-                response=say(
-                    en=(
-                        "Your clips changed while I was planning. Your draft hasn't changed. "
-                        "Ask again and I'll use the clips you have now."
-                    ),
-                    tr=(
-                        "Ben planlarken kliplerin değişti. Taslağın değişmedi. Tekrar iste, "
-                        "şimdiki kliplerini kullanayım."
-                    ),
+        recovery = KriaTurnPlan(
+            mode="respond",
+            turn_value="recovery",
+            diagnostics=outcome_diagnostics("recovery", MEDIA_CHANGED_DURING_PLANNING),
+            response=say(
+                en=(
+                    "Your clips changed while I was planning. Your draft hasn't changed. "
+                    "Ask again and I'll use the clips you have now."
+                ),
+                tr=(
+                    "Ben planlarken kliplerin değişti. Taslağın değişmedi. Tekrar iste, "
+                    "şimdiki kliplerini kullanayım."
                 ),
             ),
         )
+        return _without_draft_order_rows(replace(planned, plan=recovery))
     if turn_order is not None:
         after = clip_order_ledger.with_clip_order_ids(
             after, clip_order_ledger.planning_state(turn_order)
@@ -8534,6 +8563,7 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
         creator_text=kwargs.get("user_message"),
         answers_moment_questions=answers_moment_questions,
     )
+    planned = _without_draft_order_rows(planned)
     if turn_order is not None:
         # After the gate: the story order is decided on the draft approval will bind (the gate's
         # answers and its final snapshot), and a turn that ends in a question writes nothing.

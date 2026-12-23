@@ -793,3 +793,121 @@ async def test_explicit_duration_resizes_the_card_and_undo_restores_it(world):
     assert world.replay.designer_payloads[-1]["scene"]["duration_frames"] == 360
     await cc.undo_change(world, scene.placement_id, change_id)
     assert cc.card(world, scene.placement_id)["end_s"] == before["end_s"]
+
+
+# ── C23 (KRI-1870) ─────────────────────────────────────────────────────────────────────────────
+
+
+async def _trimmed(world, trim_s: float):  # noqa: ANN001, ANN202
+    """A placed scene whose start the creator cut in the editor: the left-edge drag starts the
+    card ``trim_s`` later on the video and plays its file from ``trim_s`` in."""
+    _, (scene,) = await cc.placed(world, picks=[(0, None)])
+    before = cc.card(world, scene.placement_id)
+    trimmed = {
+        "start_s": round(before["start_s"] + trim_s, 3),
+        "end_s": before["end_s"],
+        "clip_trim_start_s": trim_s,
+    }
+    _edit_card(world, scene.placement_id, **trimmed)
+    return scene, trimmed
+
+
+def _frames(card: dict) -> dict:
+    return {key: card[key] for key in ("start_s", "end_s", "clip_trim_start_s")}
+
+
+def _within_its_file(card: dict, operation_id: str) -> bool:
+    duration = cc.operation(operation_id).duration_s
+    return card["clip_trim_start_s"] + card["end_s"] - card["start_s"] <= duration + 1e-6
+
+
+def _forget_trim(world, card_id: str) -> None:  # noqa: ANN001
+    """The change as an Undo record written before KRI-1870 holds it: no ``from_trim_s``."""
+    with sync_session() as db:
+        thread = db.get(CreationThread, world.thread_id, with_for_update=True)
+        state = copy.deepcopy(thread.state)
+        for rec in state[scene_set.STATE_KEY].values():
+            for row in rec["scenes"]:
+                if row.get("placement_id") == card_id:
+                    for change in row.get("changes") or []:
+                        change.pop("from_trim_s", None)
+        thread.state = state
+        db.commit()
+
+
+@pytest.mark.parametrize("trim_s", [0.3, 0.0])
+async def test_c23_undo_brings_the_earlier_scene_back_on_the_same_frames(world, trim_s):
+    scene, trimmed = await _trimmed(world, trim_s)
+    change_id = uuid.uuid4()
+    await cc.changed(
+        world, scene.placement_id, change_id, kind="again", operation_id=scene.operation_id
+    )
+    swapped = cc.card(world, scene.placement_id)
+    assert swapped["clip_trim_start_s"] == 0.0, "the new scene starts at its own beginning"
+    assert (swapped["start_s"], swapped["end_s"]) == (trimmed["start_s"], trimmed["end_s"])
+    await cc.undo_change(world, scene.placement_id, change_id)
+    back = cc.card(world, scene.placement_id)
+    assert back["src_gcs_path"] == cc.operation(scene.operation_id).output_path
+    assert _frames(back) == pytest.approx(trimmed)
+    assert _within_its_file(back, scene.operation_id)
+
+
+async def test_c23_a_change_that_asks_for_a_length_and_its_undo_keep_the_earlier_trim(world):
+    scene, trimmed = await _trimmed(world, 0.3)
+    prompt = "Make the overlay 8 seconds long"
+    world.replay.designs[prompt] = chain.scene_answer("3 wins", facts=[WON_3])
+    change_id = uuid.uuid4()
+    view = await cc.changed(
+        world,
+        scene.placement_id,
+        change_id,
+        kind="prompt",
+        operation_id=scene.operation_id,
+        prompt=prompt,
+    )
+    assert cc.by_card(view, scene.placement_id).length_s == 8
+    swapped = cc.card(world, scene.placement_id)
+    assert swapped["clip_trim_start_s"] == 0.0, "the new scene starts at its own beginning"
+    assert swapped["end_s"] == pytest.approx(trimmed["start_s"] + 8)
+    await cc.undo_change(world, scene.placement_id, change_id)
+    back = cc.card(world, scene.placement_id)
+    assert _frames(back) == pytest.approx(trimmed)
+    assert _within_its_file(back, scene.operation_id)
+
+
+async def test_c23_each_undo_brings_back_the_trim_of_its_own_earlier_scene(world):
+    scene, first = await _trimmed(world, 0.3)
+    older, newer = uuid.uuid4(), uuid.uuid4()
+    view = await cc.changed(
+        world, scene.placement_id, older, kind="again", operation_id=scene.operation_id
+    )
+    middle = cc.by_card(view, scene.placement_id)
+    cut = {"start_s": round(first["start_s"] + 0.2, 3), "clip_trim_start_s": 0.2}
+    _edit_card(world, scene.placement_id, **cut)
+    await cc.changed(
+        world, scene.placement_id, newer, operation_id=middle.operation_id, **_words("3 wins")
+    )
+    assert cc.card(world, scene.placement_id)["clip_trim_start_s"] == 0.0
+    await cc.undo_change(world, scene.placement_id, newer)
+    back = cc.card(world, scene.placement_id)
+    assert back["src_gcs_path"] == cc.operation(middle.operation_id).output_path
+    assert _frames(back) == pytest.approx({**first, **cut})
+    await cc.undo_change(world, scene.placement_id, older)
+    back = cc.card(world, scene.placement_id)
+    assert back["src_gcs_path"] == cc.operation(scene.operation_id).output_path
+    assert back["clip_trim_start_s"] == pytest.approx(0.3)
+    assert _within_its_file(back, scene.operation_id)
+
+
+async def test_c23_an_undo_recorded_before_the_trim_was_kept_still_brings_the_scene_back(world):
+    scene, trimmed = await _trimmed(world, 0.3)
+    change_id = uuid.uuid4()
+    await cc.changed(
+        world, scene.placement_id, change_id, kind="again", operation_id=scene.operation_id
+    )
+    _forget_trim(world, scene.placement_id)
+    view = await cc.undo_change(world, scene.placement_id, change_id)
+    assert cc.by_card(view, scene.placement_id).operation_id == scene.operation_id
+    back = cc.card(world, scene.placement_id)
+    assert back["src_gcs_path"] == cc.operation(scene.operation_id).output_path
+    assert _frames(back) == pytest.approx({**trimmed, "clip_trim_start_s": 0.0})

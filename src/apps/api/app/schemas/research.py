@@ -194,6 +194,8 @@ class PartSearchOutcome(StrEnum):
 
     FOUND = "found"  # the search cited facts for the part
     NO_SOURCES = "no_sources"  # the search cited no fact for it
+    # KRI-1901: facts found, but none about what its footage shows long enough to read
+    NO_FIT = "no_fit"
     SEARCH_FAILED = "search_failed"  # the answer could not be read
     TIMED_OUT = "timed_out"  # no answer within its own time limit or the turn's
     REFUSED = "refused"  # the cost guard refused it before the provider was called
