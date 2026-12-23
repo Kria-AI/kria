@@ -3073,6 +3073,7 @@ def _complete_draft_turn(
                 preserve_text=preserve_text,
                 pool_assets=pool_assets,
                 caption_spot_named=_names_caption_spot(planned.brief_updates),
+                caption_spot=_typed_caption_spot(planned.brief_updates),
             )
             verify_intent_repair(
                 planned.intent_repair, before=compiled.before, payload=compiled.payload
@@ -5479,6 +5480,19 @@ def _names_caption_spot(updates) -> bool:
 def _editor_reply_notices(planned, compiled) -> list[str]:
     """The plan's notices, then what an op said the reply must carry (KRI-1844)."""
     return [*planned.policy_notices, *getattr(compiled, "notices", ())]
+
+
+def _typed_caption_spot(updates) -> str | None:
+    """KRI-1844: the caption spot this turn's brief typed ("in the middle"); a chat caption move
+    may not go away from it. Typed facts only (KRI-667); two different spots name none."""
+    from app.kria.caption_look_ask import caption_look_ask  # noqa: PLC0415
+
+    spots = {
+        ask.position
+        for update in updates or ()
+        if (ask := caption_look_ask(update)) is not None and ask.position is not None
+    }
+    return next(iter(spots)) if len(spots) == 1 else None
 
 
 def _with_editor_order_entry(

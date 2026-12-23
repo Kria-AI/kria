@@ -3877,6 +3877,10 @@ class _DraftState:
     # guard (KRI-1177), and `notices` carries what an op wants the reply to say.
     caption_spot_named: bool = False
     notices: list[str] = field(default_factory=list)
+    # KRI-1844: the caption spot this turn's brief typed (a move away from it is refused), and
+    # the way a `position_y_delta` step moved the captions (-1 up, 1 down) for the reply.
+    caption_spot: str | None = None
+    caption_nudge: int = 0
     mix_level: float | None = None
     original_level: float | None = None
     music_gain_db: float | None = None
@@ -4668,7 +4672,8 @@ def _op_set_caption_meta(state: _DraftState, op: dict[str, Any]) -> None:
                     state.changed.add(lane)
     y = patch.get("y_frac")
     if isinstance(y, (int, float)) and not isinstance(y, bool):
-        # KRI-1844: the lane-wide height moves every caption, so the face guard holds it too.
+        # KRI-1844: the lane-wide height moves every caption: it keeps to the asked way and off a
+        # face too.
         from app.agents.editor_ops_v2.caption_lines import guard_caption_move  # noqa: PLC0415
 
         patch["y_frac"] = guard_caption_move(state, asked=float(y))
@@ -4839,6 +4844,7 @@ def compile_editor_ops(
     preserve_text: bool = False,
     pool_assets: Mapping[str, PoolAsset] | None = None,
     caption_spot_named: bool = False,
+    caption_spot: str | None = None,
 ) -> CompiledEditorDraft:
     """Compile one all-or-nothing portable operation bundle.
 
@@ -4943,6 +4949,7 @@ def compile_editor_ops(
     )
     state.pool_assets = dict(pool_assets or {})
     state.caption_spot_named = caption_spot_named
+    state.caption_spot = caption_spot
     state.split_screen_sections = _variant_split_sections(variant)
     state.initial_split_screen_sections = copy.deepcopy(state.split_screen_sections)
     if state.split_screen_sections:
