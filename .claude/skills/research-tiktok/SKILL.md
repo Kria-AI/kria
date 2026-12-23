@@ -98,9 +98,10 @@ verbatim captions — attribution lives in `source`. `applies_to` is a subset of
    `version` and the hand-numbered prompt_version constants match — update those asserts when you
    bump (they are the intended gate, not an obstacle).
 
-6. **(Optional, paid — flag in the PR)** the CLAUDE.md prompt-change rule wants a
-   live + judge eval for prompt edits. That costs Gemini (~$2–5). Run once if the
-   change is large; otherwise rely on the structural evals + this PR's human review.
+6. **(Optional, paid — flag in the PR)** for a large change, ask for approval
+   to run the live eval once, without the judge (hard cap $2; command in
+   `src/apps/api/tests/evals/README.md`, "Live-mode cost cap"). Otherwise rely on the
+   structural evals + this PR's human review.
 
 7. **Open the PR**: `chore(research): weekly TikTok artifact refresh <date>`.
    Body = accounts fetched (and any skipped), counts added per bank, versions

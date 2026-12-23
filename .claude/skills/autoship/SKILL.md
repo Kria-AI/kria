@@ -83,7 +83,7 @@ Copied verbatim from `/autoplan`. These auto-answer every intermediate question:
 **Conflict tiebreakers per phase:**
 - Plan Review: P5 (explicit) + P3 (pragmatic) dominate.
 - Diff Review: P3 (pragmatic) + P6 (bias toward action) dominate. Block on correctness, allow non-blocking findings.
-- Ship: P6 (bias toward action) dominates. Default to "yes" on routine ship questions (VERSION bump, CHANGELOG entry, base branch).
+- Ship: P6 (bias toward action) dominates. Default to "yes" on routine ship questions (base branch, PR title).
 - Land & Deploy: P6 dominates pre-CI, P1 (completeness) dominates post-deploy verification.
 
 ---
@@ -92,18 +92,18 @@ Copied verbatim from `/autoplan`. These auto-answer every intermediate question:
 
 Every auto-decision is classified the same way as `/autoplan`:
 
-- **Mechanical** — one clearly right answer. Auto-decide silently. (e.g. "run tests", "bump VERSION", "open PR against the detected base.")
+- **Mechanical** — one clearly right answer. Auto-decide silently. (e.g. "run tests", "open PR against the detected base.")
 - **Taste** — reasonable people could disagree. Auto-decide with a recommendation, but log to the audit trail and surface at the final approval gate if non-trivial.
 - **User Challenge** — both models (Claude + Codex when invoked) agree your stated direction should change. NEVER auto-decided. Surface immediately with the User-Challenge framing from `/autoplan` (what you said / what models recommend / why / what context we might be missing / if we're wrong, the cost).
 - **Blocker** — a finding that makes the change unsafe to ship (security hole, broken migration, failing test). Stops the pipeline at the phase it surfaced in.
 
 ---
 
-## Sequential Execution — MANDATORY
+## Sequential execution
 
-Phases MUST execute in strict order: Plan Review → Implement → Diff Review → Ship → Approval Gate → Land & Deploy.
+Run the phases in this order, one at a time: Plan Review → Implement → Diff Review → Ship → Approval Gate → Land & Deploy.
 
-Each phase MUST complete fully before the next begins. Between phases, emit a one-paragraph transition summary stating what the prior phase produced. Never run phases in parallel.
+Finish each phase before starting the next, because each one uses the last one's result. Between phases, say in a paragraph what the finished phase produced.
 
 If a phase emits a **Blocker**, STOP. Do not advance. Surface to the user with: what was found, which file, why it blocks, recommended fix. Wait for user direction.
 
@@ -234,21 +234,22 @@ Execute `review`'s loaded instructions against `git diff origin/$_BASE...HEAD`. 
 If the diff touches any of these files, run the user-empathy audit before advancing:
 - `src/apps/api/prompts/interviewer.txt`
 - `src/apps/api/prompts/style_intent.txt`
-- `src/apps/web/src/app/plan/_components/OnboardingStep.tsx`
 
 ```bash
 VENV=/Users/emirerben/Projects/nova/src/apps/api/.venv-test/bin/python
-SKILL=.claude/skills/audit-user-empathy
+SKILL=../../../.claude/skills/audit-user-empathy   # from src/apps/api
 mkdir -p /tmp/empathy-audit
 cd src/apps/api
-$VENV $SKILL/scripts/extract_surfaces.py --out /tmp/empathy-audit/surfaces.json
-$VENV $SKILL/scripts/grade_surfaces.py \
-  --inputs /tmp/empathy-audit/surfaces.json \
-  --out /tmp/empathy-audit/graded.json --report /tmp/empathy-audit/report.md
-cd ../..
+$VENV $SKILL/scripts/extract_surfaces.py --out /tmp/empathy-audit/surfaces.json   # free, no model call
+cd ../../..
 ```
 
-Read `/tmp/empathy-audit/report.md`. Apply findings as follows:
+Then grade the extracted questions, plus any question the diff changes, in one of two ways:
+
+- **By hand (free, the default):** score them yourself against `.claude/skills/audit-user-empathy/references/user_empathy_rubric.md`.
+- **With the grader (paid):** `grade_surfaces.py` calls Claude Sonnet with the key from the repo `.env`. Never auto-decide this. Run it only after the user explicitly approves the paid run, with the command in `audit-user-empathy`'s "grade and report" step.
+
+Apply findings as follows:
 - `assumes_targeting_knowledge` or `puts_user_on_the_spot` on an **everyday persona** → **Blocker**. Stop. Surface the flagged question + proposed rewrite. Do not advance until addressed or the user explicitly overrides.
 - Any other flag on an everyday persona → **Taste** finding. Surface at the Approval Gate.
 - Flag on the marketer-savvy control only → log + continue (expected).
@@ -264,13 +265,12 @@ Output: "Diff review complete. [N] findings ([M] auto-fixed, [K] deferred, [J] b
 Execute `ship`'s loaded instructions. Auto-decide all of:
 
 - **Base branch detection** — `$_BASE` from preamble.
-- **VERSION bump size** (patch/minor/major) — apply ship's own logic; default to patch for non-feature work, minor for new features, major never auto-decided.
-- **CHANGELOG entry** — generate from commit messages + diff summary.
+- **Release metadata** — skip ship's VERSION and CHANGELOG steps and follow its `NO_VERSION` path everywhere else (no `v…` prefix in the PR title, `"version":null` in the ship log). Feature PRs leave `VERSION`, `CHANGELOG.md` and the root package version alone; a workflow writes them after merge (`docs/runbooks/release-metadata.md`). Patch is the default; add the `release:minor` label for a new feature.
 - **PR title** — auto-derive from the plan title (Mode A) or first commit subject (Modes B/C).
 - **PR body** — use `.github/PULL_REQUEST_TEMPLATE.md`, not ship's template; auto-fill the test plan from Phase 3's quality-check output.
 
 **Do NOT auto-decide:**
-- A VERSION major bump — surface as a User Challenge with the framing "this is a breaking change; here's the diff that justifies major; confirm or downgrade?"
+- A `release:major` label — surface as a User Challenge with the framing "this is a breaking change; here's the diff that justifies major; confirm or downgrade?" If the label does not exist on GitHub yet, ask the user to create it before merging; a missing label releases as a patch.
 - A PR against any branch other than `$_BASE` — confirm with the user.
 
 **Before opening the PR (Nova, Modes A and B):**
@@ -303,7 +303,7 @@ Present:
 - Plan Review: [N] decisions ([M] auto, [K] taste, [J] challenges) — see audit trail
 - Implementation: [N] tasks completed, [M] quality checks green
 - Diff Review: [N] findings ([M] auto-fixed, [K] deferred, [J] blockers — 0 blockers required to reach here)
-- Ship: VERSION bumped [old → new], CHANGELOG updated, PR opened
+- Ship: PR opened, release label [none = patch / minor / major]
 
 ### Taste decisions surfaced for your review
 [For each non-trivial taste decision across all phases, formatted per /autoplan's gate]
@@ -339,6 +339,7 @@ Execute `land-and-deploy`'s loaded instructions. Auto-decide all of:
 - **Wait for CI** — yes, always. Don't merge red.
 - **Delete branch after merge** — yes (Nova convention).
 - **Run canary after deploy** — yes.
+- **VERSION drift check (Step 3.4)** — skip it, and ignore "VERSION/CHANGELOG not updated" warnings: this repo writes both after merge.
 
 **Do NOT auto-decide:**
 - A merge against a failing required check — surface as a Blocker.

@@ -15,6 +15,12 @@ snapshot (``history_state``), the copilot's family and the compile all read one 
 
 The phone shows the result only from protocol ``chat_undo_min_client_protocol``: an older build
 keeps a staged chat lane that a newer head returns to the saved value.
+
+KRI-1848: "No, not that. Make the title yellow" is one turn. An undo bundle may carry more ops
+after its single, leading ``undo_last_edit``: the last turn's lanes are put back, then the rest
+compile on the undone editor, as ONE draft and one receipt ("I undid ... Then: ..."). Either part
+failing refuses the whole turn. When the copilot undoes on its own is its call (it undoes only
+when the creator clearly rejects the change it just made); this module keeps the offer rule.
 """
 
 from __future__ import annotations
@@ -36,6 +42,7 @@ from app.services.kria_editor_ops import (
     _variant_slots,
     _variant_split_sections,
     build_editor_snapshot,
+    compile_editor_ops,
     editor_payload_dump,
     merge_editor_draft,
     project_editor_draft,
@@ -81,6 +88,10 @@ class CompiledUndo(CompiledEditorDraft):
     over the current draft, minus the keys the record deletes. The commit stores it as is."""
 
     draft: dict[str, Any] = dataclasses.field(default_factory=dict)
+    # KRI-1848: what the undo alone put back, and what the ops after it then changed (None for
+    # an undo on its own). ``diff`` is the turn's whole change, current editor -> written draft.
+    undone_diff: EditorDiff | None = None
+    then_diff: EditorDiff | None = None
 
 
 class ChatUndoUnavailable(EditorStateReplyError):
@@ -437,14 +448,21 @@ def _diff(
 
 
 def compile_undo(
-    job: Any, variant: dict[str, Any], ops: list[dict[str, Any]]
-) -> CompiledEditorDraft:  # noqa: ANN401
-    """The draft that puts back the last chat turn's lanes over the editor's current state."""
-    if len(ops) != 1:
+    job: Any,  # noqa: ANN401
+    variant: dict[str, Any],
+    ops: list[dict[str, Any]],
+    *,
+    preserve_text: bool = False,
+    pool_assets: Any = None,  # noqa: ANN401
+) -> CompiledEditorDraft:
+    """The draft that puts back the last chat turn's lanes over the editor's current state, then
+    applies the ops after the undo, if any (KRI-1848)."""
+    rest = ops[1:]
+    if str(ops[0].get("op") or "") != UNDO_OP or is_undo_bundle(rest):
         raise ChatUndoUnavailable(
             say(
-                en="Undo has to be its own request. Nothing was changed.",
-                tr="Geri alma ayrı bir istek olmalı. Hiçbir şey değişmedi.",
+                en="An undo has to come first, and only once. Nothing was changed.",
+                tr="Geri alma en başta ve yalnızca bir kez olmalı. Hiçbir şey değişmedi.",
             )
         )
     point = variant.get(POINT_KEY)
@@ -459,33 +477,97 @@ def compile_undo(
     undone = "; ".join(point.get("changes") or []) or say(
         en="your last change", tr="son değişikliğin"
     )
-    before = {}
-    for lane in lanes:
-        value = _lane(point["current"], lane)
-        before[lane] = None if value is _MISSING else copy.deepcopy(value)
-    return CompiledUndo(
-        payload=request,
-        changes=[say(en="Undid: {what}", tr="Geri alındı: {what}", what=undone)],
-        text_diff=text_diff,
-        diff=diff,
-        before=before,
-        draft=draft,
+    changes = [say(en="Undid: {what}", tr="Geri alındı: {what}", what=undone)]
+    if not rest:
+        return CompiledUndo(
+            payload=request,
+            changes=changes,
+            text_diff=text_diff,
+            diff=diff,
+            before=_before(point["current"], lanes),
+            draft=draft,
+        )
+    # The rest compile on the editor as the undo leaves it; a refusal there refuses the turn.
+    undone_variant = project_editor_draft(
+        {k: v for k, v in variant.items() if k != POINT_KEY}, draft, job
     )
+    then = compile_editor_ops(
+        job, undone_variant, rest, preserve_text=preserve_text, pool_assets=pool_assets
+    )
+    if not isinstance(then.payload, EditorCommitRequest):
+        raise ChatUndoUnavailable(
+            say(
+                en="That change can't follow an undo in the same message. Nothing was changed.",
+                tr="Bu değişiklik aynı mesajda bir geri almanın ardından yapılamıyor. "
+                "Hiçbir şey değişmedi.",
+            )
+        )
+    then_data = editor_payload_dump(then.payload)
+    written = merge_editor_draft(draft, then_data)
+    combined = merge_editor_draft(data, then_data)
+    # An undo turn is never section-scoped (`plan_review.NEVER_IN_SCOPE`), so the merge's
+    # sections overlay is draft bookkeeping, not part of the commit.
+    combined.pop("sections", None)
+    payload = EditorCommitRequest.model_validate(combined)
+    total, total_text = _diff(job, variant, editor_payload_dump(payload), payload)
+    return CompiledUndo(
+        payload=payload,
+        changes=[*changes, *then.changes],
+        text_diff=total_text,
+        diff=total,
+        before=_before(point["current"], sorted({*lanes, *_edit_lanes(then_data)})),
+        timeline_rebase=then.timeline_rebase,
+        canonical_duration_s=then.canonical_duration_s,
+        draft=written,
+        undone_diff=diff,
+        then_diff=then.diff,
+    )
+
+
+def _before(current: dict[str, Any], lanes: list[str]) -> dict[str, Any]:
+    out = {}
+    for lane in lanes:
+        value = _lane(current, lane)
+        out[lane] = None if value is _MISSING else copy.deepcopy(value)
+    return out
 
 
 _UNDO_REPLY = "I undid my last change ({what}). Save when you're happy with it."
 _UNDO_REPLY_TR = "Son değişikliğimi geri aldım ({what}). Memnun kaldığında kaydet."
+_UNDO_THEN_REPLY = "I undid my last change ({what}). Then: {then}. Save when you're happy with it."
+_UNDO_THEN_REPLY_TR = (
+    "Son değişikliğimi geri aldım ({what}). Ardından: {then}. Memnun kaldığında kaydet."
+)
 
 
-def undo_reply(compiled: CompiledEditorDraft) -> str:
-    """The receipt of an undo turn: what it put back, in the diff's words when it has them."""
-    phrases = (
-        describe_diff(compiled.diff.entries, live_text_count=compiled.diff.live_text_count)
-        if not compiled.diff.unavailable
-        else []
-    )
-    what = "; ".join(phrases) if phrases else "; ".join(compiled.changes)
-    return say(en=_UNDO_REPLY, tr=_UNDO_REPLY_TR, what=what)
+def _phrases(diff: EditorDiff | None) -> list[str]:
+    if diff is None or diff.unavailable:
+        return []
+    return describe_diff(diff.entries, live_text_count=diff.live_text_count)
+
+
+def undo_reply(compiled: CompiledEditorDraft, unmet: list[dict[str, Any]] | tuple[()] = ()) -> str:
+    """The receipt of an undo turn: what it put back, in the diff's words when it has them, then
+    what the ops after the undo changed (KRI-1848), and any part of the ask that was not done."""
+    undone = compiled.undone_diff if isinstance(compiled, CompiledUndo) else None
+    phrases = _phrases(undone if undone is not None else compiled.diff)
+    then_diff = compiled.then_diff if isinstance(compiled, CompiledUndo) else None
+    what = "; ".join(phrases) if phrases else "; ".join(compiled.changes[:1])
+    if then_diff is None:
+        text = say(en=_UNDO_REPLY, tr=_UNDO_REPLY_TR, what=what)
+    else:
+        then = "; ".join(_phrases(then_diff)) or "; ".join(compiled.changes[1:])
+        text = say(en=_UNDO_THEN_REPLY, tr=_UNDO_THEN_REPLY_TR, what=what, then=then)
+    # KRI-1848: an ask the copilot dropped (a refused op) is said, never silently lost.
+    for item in list(unmet)[:3]:
+        request = " ".join(str(item.get("request") or "").split())[:160]
+        if request:
+            text += "\n" + say(
+                en="I didn't do this part: {request}.",
+                tr="Bu kısmı yapmadım: {request}.",
+                request=request,
+            )
+    return text
 
 
 def is_undo_receipt(text: str) -> bool:
@@ -496,6 +578,9 @@ def is_undo_receipt(text: str) -> bool:
     templates = {
         _UNDO_REPLY,
         _UNDO_REPLY_TR,
+        _UNDO_THEN_REPLY,
+        _UNDO_THEN_REPLY_TR,
         *(translate(language, _UNDO_REPLY) for language in CATALOG_REPLY_LANGUAGES),
+        *(translate(language, _UNDO_THEN_REPLY) for language in CATALOG_REPLY_LANGUAGES),
     }
     return any(template and text.startswith(template.split("{what}")[0]) for template in templates)
