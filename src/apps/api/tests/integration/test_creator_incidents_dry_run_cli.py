@@ -37,6 +37,18 @@ operation"), written before the script changed:
  D13 the output carries an identifier or raw text: a UUID, a support code, an email, a file
      path, a project key or a failure message, or a key outside the aggregate allowlist.
 
+Added for Tadic's review of the draft (2026-12-23, "max_seconds is checked only between
+batches"), written before the script changed:
+ D14 one batch outlives the time limit: the limit is checked only between batches, or the
+     deadline's error is an ordinary exception that refresh()'s per-row catch-all swallows, so
+     the batch carries on, stores rows, moves the cursor and still ends in a report;
+ D15 a statement already running when the limit arrives keeps running on its own 60 s bound;
+ D16 a batch whose rows could not be stored (a statement or lock timeout caught inside the
+     row-store path and counted in `errors`) still ends in a successful, caught-up report;
+ D17 an invalid limit is accepted (no batch, no time bound, NaN, infinity, or long enough to
+     hold production for hours), or a run stopped by the limit leaves its connection or the
+     refresh lock behind, or prints a traceback instead of one plain line.
+
 Every test holds the incident-state lock and starts from an empty table and no cursor (the tool
 refuses anything else), and runs the script itself, the same path a production run takes.
 """
@@ -169,11 +181,13 @@ def load_script():
     return module
 
 
-def seed_one_failure(owners: list[uuid.UUID]) -> None:
+def seed_one_failure(owners: list[uuid.UUID]) -> uuid.UUID:
     owner = account()
     owners.append(owner)
     _, item = project(owner)
-    job(owner, "processing_failed", at=NOW - timedelta(hours=1), item=item, reason="x_failed")
+    return job(
+        owner, "processing_failed", at=NOW - timedelta(hours=1), item=item, reason="x_failed"
+    )
 
 
 # ── D1, D2, D3, D5, D7, D8: one full dry run ─────────────────────────────────
@@ -496,4 +510,204 @@ async def test_the_lock_timeout_stops_a_lock_wait_instead_of_queueing_behind_it(
         finally:
             holder.rollback()
     assert getattr(caught.value.orig, "sqlstate", None) == "55P03"  # lock_not_available
+    assert await counts() == (0, 0)
+
+
+# ── D14–D17: one hard deadline, fail closed (Tadic's review of the draft) ────
+
+
+def wait_until_gone(observer, name: str) -> int:
+    """The run's backends left once it returned (a closing backend can linger a moment)."""
+    for _ in range(40):
+        left = observer.execute(
+            text(
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE datname = current_database() AND application_name = :name"
+            ),
+            {"name": name},
+        ).scalar_one()
+        if not left:
+            return 0
+        time.sleep(0.05)
+    return left
+
+
+def refresh_lock_is_free(observer) -> bool:
+    got = observer.execute(
+        text("SELECT pg_try_advisory_lock(:key)"), {"key": ci.LOCK_ID}
+    ).scalar_one()
+    if got:
+        observer.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": ci.LOCK_ID})
+    return bool(got)
+
+
+@pytest.mark.timeout(120)
+async def test_a_batch_that_outlives_the_deadline_is_stopped_inside_it_and_rolled_back(
+    empty_state, monkeypatch
+):
+    seeded = {seed_one_failure(empty_state), seed_one_failure(empty_state)}
+    script = load_script()
+    monkeypatch.setattr(settings, "creator_incidents_refresh_enabled", False)
+    real_detect, real_refresh = ci.detect_job, ci.refresh
+    stalled: list[bool] = []
+    looked_at: list[uuid.UUID] = []
+    finished: list[dict] = []
+
+    def slow_detect(row, now):
+        if not stalled:
+            stalled.append(True)
+            time.sleep(1.5)  # Python work inside the batch, past the 1 s limit
+        looked_at.append(row["id"])
+        return real_detect(row, now)
+
+    async def watched_refresh(db, **kwargs):
+        summary = await real_refresh(db, **kwargs)
+        finished.append(summary)
+        return summary
+
+    monkeypatch.setattr(ci, "detect_job", slow_detect)
+    monkeypatch.setattr(ci, "refresh", watched_refresh)
+    started = time.monotonic()
+    with pytest.raises(BaseException) as caught:
+        await script.dry_run(max_runs=100, max_seconds=1.0)
+    elapsed = time.monotonic() - started
+
+    assert type(caught.value).__name__ == "DeadlineExceeded"
+    assert stalled and finished == []  # stopped inside the batch: it never returned a summary
+    # It stopped at its first statement past the deadline: refresh()'s per-row catch-all did
+    # not swallow the stop and walk on through the other failed Jobs.
+    assert len(seeded & set(looked_at)) <= 1, looked_at
+    assert elapsed < 4
+    assert await counts() == (0, 0)
+    assert settings.creator_incidents_refresh_enabled is False
+    with sync_session() as observer:
+        assert wait_until_gone(observer, script.APPLICATION_NAME) == 0
+        assert refresh_lock_is_free(observer)
+
+
+@pytest.mark.timeout(120)
+async def test_a_statement_running_when_the_deadline_comes_is_cut_at_the_deadline(
+    empty_state, monkeypatch
+):
+    seed_one_failure(empty_state)
+    script = load_script()
+    monkeypatch.setattr(settings, "creator_incidents_refresh_enabled", False)
+    real_refresh = ci.refresh
+
+    async def sleep_then_refresh(db, **kwargs):
+        await db.execute(text("SELECT pg_sleep(10)"))  # well inside the 60 s statement timeout
+        return await real_refresh(db, **kwargs)
+
+    monkeypatch.setattr(ci, "refresh", sleep_then_refresh)
+    started = time.monotonic()
+    with pytest.raises(BaseException) as caught:
+        await script.dry_run(max_runs=100, max_seconds=1.5)
+    elapsed = time.monotonic() - started
+
+    assert type(caught.value).__name__ == "DeadlineExceeded"
+    assert elapsed < 4  # cut at the limit, not after the 10 s sleep
+    assert await counts() == (0, 0)
+    with sync_session() as observer:
+        assert wait_until_gone(observer, script.APPLICATION_NAME) == 0
+
+
+@pytest.mark.timeout(120)
+async def test_a_timeout_caught_in_the_row_store_path_fails_closed_without_a_report(
+    empty_state, monkeypatch
+):
+    owner = account()
+    empty_state.append(owner)
+    _, item = project(owner)
+    at = NOW - timedelta(hours=1)
+    job_id = job(owner, "processing_failed", at=at, item=item, reason="x_failed")
+    script = load_script()
+    monkeypatch.setattr(settings, "creator_incidents_refresh_enabled", False)
+    monkeypatch.setattr(script, "LOCK_TIMEOUT", "500ms")
+    real_refresh = ci.refresh
+    summaries: list[dict] = []
+
+    async def watched_refresh(db, **kwargs):
+        summary = await real_refresh(db, **kwargs)
+        summaries.append(summary)
+        return summary
+
+    monkeypatch.setattr(ci, "refresh", watched_refresh)
+    # Another transaction holds the same occurrence, uncommitted. The refresh's insert waits on
+    # it, hits the lock timeout inside its savepoint, and refresh() counts that in `errors`.
+    with sync_session() as holder:
+        holder.add(
+            CreatorIncident(
+                creator_id=owner,
+                project_key=f"job:{job_id}",
+                kind="terminal_failure",
+                stage="render",
+                code="x_failed",
+                source_kind="job",
+                source_id=job_id,
+                occurrence_key="failure#1",
+                occurred_at=at,
+                evidence="full",
+            )
+        )
+        holder.flush()
+        try:
+            with pytest.raises(Exception) as caught:
+                await script.dry_run(max_runs=100, max_seconds=60)
+        finally:
+            holder.rollback()
+
+    assert type(caught.value).__name__ == "BatchFailed"
+    assert summaries and summaries[0]["errors"] >= 1  # the timeout was caught inside refresh()
+    assert not UUID_SHAPED.search(str(caught.value))
+    assert await counts() == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("max_runs", "max_seconds"),
+    [
+        (0, 60),
+        (-1, 60),
+        (1001, 60),
+        (True, 60),
+        (100, 0),
+        (100, -5),
+        (100, float("nan")),
+        (100, float("inf")),
+        (100, 1801),
+    ],
+)
+async def test_an_invalid_limit_is_refused_before_connecting(
+    empty_state, monkeypatch, max_runs, max_seconds
+):
+    script = load_script()
+    monkeypatch.setattr(settings, "creator_incidents_refresh_enabled", False)
+    connects: list[int] = []
+
+    def listener(*_args):
+        connects.append(1)
+
+    event.listen(Pool, "connect", listener)
+    try:
+        with pytest.raises(Exception) as caught:
+            await script.dry_run(max_runs=max_runs, max_seconds=max_seconds)
+    finally:
+        event.remove(Pool, "connect", listener)
+    assert type(caught.value).__name__ == "Refused"
+    assert connects == []
+
+
+@pytest.mark.timeout(120)
+async def test_the_command_line_refuses_a_bad_limit_and_stops_plainly_at_the_deadline(
+    empty_state,
+):
+    seed_one_failure(empty_state)
+    for args in (("--max-runs", "0"), ("--max-seconds", "nan"), ("--max-seconds", "7200")):
+        refused = run(*args)
+        assert refused.returncode == 2, (args, refused.stdout, refused.stderr)
+        assert "Refusing" in refused.stderr and refused.stdout == ""
+
+    stopped = run("--max-seconds", "0.001")  # ends before the first statement
+    assert stopped.returncode == 1, stopped.stdout
+    assert "deadline" in stopped.stderr.lower()
+    assert "Traceback" not in stopped.stderr and stopped.stdout == ""
     assert await counts() == (0, 0)

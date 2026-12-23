@@ -17,9 +17,17 @@ docs/runbooks/creator-attempts-report.md; without `--allow-prod` a non-local dat
 prod proxy port) is refused.
 
 It refuses to start when the real refresh could run or already has: the switch on in its own
-environment, the refresh's advisory lock held elsewhere, a cursor row, or any incident row. The
-whole run is one transaction under that same lock, with statement, lock and idle timeouts, so
-the real task (if switched on meanwhile) finds the lock taken and skips its turn.
+environment (it cannot see the deployed switch: that is a Fly secret, see the runbook), the
+refresh's advisory lock held elsewhere, a cursor row, or any incident row. The whole run is one
+transaction under that same lock, with statement, lock and idle timeouts, so the real task (if
+switched on meanwhile) finds the lock taken and skips its turn.
+
+`--max-seconds` is a hard deadline for the whole run, enforced inside a batch, not only between
+batches: past it no further statement runs, and before each statement the statement and idle
+timeouts are lowered to the time left, so Postgres itself cuts a statement or a pause that
+would outlast it. Then everything is rolled back and the connection closed; no report. A batch
+that could not store every row (`errors`, e.g. a timeout the refresh caught inside its per-row
+savepoint) or did not complete also ends the run with no report. Out-of-range limits are refused.
 
 Output: kinds, stages, codes, counts, UTC days, per-batch runtime against the task's 240 s soft
 limit, and the weak-pair share. Never chat text, titles, file names, error messages or ids.
@@ -30,6 +38,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import sys
 import time
 from datetime import timedelta
@@ -50,6 +59,10 @@ STATEMENT_TIMEOUT = "60s"
 LOCK_TIMEOUT = "5s"
 IDLE_TIMEOUT = "60s"
 SOFT_LIMIT_SECONDS = 240  # the refresh task's soft_time_limit
+MAX_RUNS_CAP = 1000  # batches of up to 500 turns and 500 Jobs each
+MAX_SECONDS_CAP = 1800  # the transaction holds the refresh lock for at most this long
+DEADLINE_MARGIN_MS = 50  # "past the deadline" includes the last 50 ms
+DEADLINE_SLACK_MS = 500  # a statement or pause ends at most this long after the deadline
 GROUP_FIELDS = (
     "kind", "stage", "code", "creators", "attempts", "open", "recovered", "repeated",
     "related_ticket", "evidence",
@@ -58,6 +71,76 @@ GROUP_FIELDS = (
 
 class Refused(Exception):
     """A reason not to run; nothing was written."""
+
+
+class BatchFailed(Exception):
+    """A batch did not finish clean; everything was rolled back and no report is given."""
+
+
+class DeadlineExceeded(BaseException):
+    """The run reached --max-seconds; everything was rolled back and no report is given.
+
+    A BaseException, so refresh()'s per-row `except Exception` cannot swallow it and carry on.
+    """
+
+
+def check_limits(max_runs: object, max_seconds: object) -> None:
+    if isinstance(max_runs, bool) or not isinstance(max_runs, int):
+        raise Refused(f"--max-runs must be a whole number from 1 to {MAX_RUNS_CAP}")
+    if not 1 <= max_runs <= MAX_RUNS_CAP:
+        raise Refused(f"--max-runs must be a whole number from 1 to {MAX_RUNS_CAP}")
+    if isinstance(max_seconds, bool) or not isinstance(max_seconds, (int, float)):
+        raise Refused(f"--max-seconds must be above 0 and at most {MAX_SECONDS_CAP}")
+    if not math.isfinite(max_seconds) or not 0 < max_seconds <= MAX_SECONDS_CAP:
+        raise Refused(f"--max-seconds must be above 0 and at most {MAX_SECONDS_CAP}")
+
+
+class Deadline:
+    """One hard end for the whole run, held on the run's own connection.
+
+    Before each statement: past the end, it raises DeadlineExceeded and the statement never
+    runs. Otherwise, once the statement/idle timeout in force would reach more than
+    DEADLINE_SLACK_MS past the end, both are lowered to the time left (SET LOCAL via
+    set_config), so Postgres itself cuts a statement that is already running, or a pause
+    between statements, by then. Nothing opens a second connection (cancelling the asyncio task
+    would: asyncpg sends its cancel request on a new one).
+    """
+
+    def __init__(self, seconds: float) -> None:
+        self.ends_at = time.monotonic() + seconds
+        self.configured_ms: int | None = None  # lower of the statement/idle timeouts, once read
+        self.timeout_ms: int | None = None  # the highest it can be in force right now
+        self.armed = False
+
+    def start_lowering(self, configured_ms: int) -> None:
+        self.configured_ms = self.timeout_ms = configured_ms
+
+    def left_ms(self) -> int:
+        return int((self.ends_at - time.monotonic()) * 1000)
+
+    def passed(self) -> bool:
+        return self.left_ms() <= DEADLINE_MARGIN_MS
+
+    def before_statement(self, conn, cursor, statement, parameters, context, executemany):
+        if not self.armed:
+            return statement, parameters
+        left = self.left_ms()
+        if left <= DEADLINE_MARGIN_MS:
+            raise DeadlineExceeded
+        if self.timeout_ms is None:
+            return statement, parameters
+        if statement.lstrip()[:8].upper() == "ROLLBACK":
+            # A savepoint rollback may run in an aborted transaction, where nothing else can,
+            # and it undoes a SET LOCAL made inside that savepoint: lower again after it.
+            self.timeout_ms = self.configured_ms
+        elif self.timeout_ms - left > DEADLINE_SLACK_MS:
+            # The driver's own cursor: no SQLAlchemy event, so this hook is not re-entered.
+            cursor.execute(
+                f"SELECT set_config('statement_timeout', '{left}', true),"
+                f" set_config('idle_in_transaction_session_timeout', '{left}', true)"
+            )
+            self.timeout_ms = left
+        return statement, parameters
 
 
 def is_local(database_url: str) -> bool:
@@ -75,7 +158,10 @@ def shown_group(group: dict[str, Any]) -> dict[str, Any]:
 
 
 async def dry_run(*, max_runs: int, max_seconds: float) -> dict[str, Any]:
-    from sqlalchemy import func, select, text
+    check_limits(max_runs, max_seconds)
+    deadline = Deadline(max_seconds)
+
+    from sqlalchemy import event, func, select, text
     from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
     from sqlalchemy.pool import NullPool
 
@@ -86,11 +172,16 @@ async def dry_run(*, max_runs: int, max_seconds: float) -> dict[str, Any]:
     engine = create_async_engine(
         settings.asyncpg_database_url,
         poolclass=NullPool,
-        connect_args={"server_settings": {"application_name": APPLICATION_NAME}},
+        connect_args={
+            "server_settings": {"application_name": APPLICATION_NAME},
+            "timeout": max_seconds,  # asyncpg's connect timeout
+        },
     )
     switch_was = settings.creator_incidents_refresh_enabled
     try:
         async with engine.connect() as conn:
+            event.listen(conn.sync_connection, "before_cursor_execute", deadline.before_statement)
+            deadline.armed = True
             outer = await conn.begin()
             try:
                 for name, value in (
@@ -107,6 +198,14 @@ async def dry_run(*, max_runs: int, max_seconds: float) -> dict[str, Any]:
                         "idle_in_transaction_session_timeout",
                     )
                 }
+                deadline.start_lowering(
+                    await conn.scalar(
+                        text(
+                            "SELECT min(setting::int) FROM pg_settings WHERE name IN"
+                            " ('statement_timeout', 'idle_in_transaction_session_timeout')"
+                        )
+                    )
+                )
                 # The real task's lock, held until the rollback below.
                 if not await conn.scalar(
                     text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": ci.LOCK_ID}
@@ -123,19 +222,21 @@ async def dry_run(*, max_runs: int, max_seconds: float) -> dict[str, Any]:
                 )
                 settings.creator_incidents_refresh_enabled = True
                 runs: list[dict[str, Any]] = []
-                started = time.monotonic()
                 stopped = None
                 while True:
                     begun = time.monotonic()
                     summary = await ci.refresh(db)
                     runs.append({**summary, "seconds": round(time.monotonic() - begun, 3)})
-                    if summary.get("status") != "complete" or summary.get("caught_up"):
+                    if summary.get("status") != "complete":
+                        raise BatchFailed(f"batch {len(runs)} did not complete")
+                    if summary.get("errors"):
+                        raise BatchFailed(
+                            f"batch {len(runs)} could not store {int(summary['errors'])} row(s)"
+                        )
+                    if summary.get("caught_up"):
                         break
                     if len(runs) >= max_runs:
                         stopped = "max_runs"
-                        break
-                    if time.monotonic() - started >= max_seconds:
-                        stopped = "max_seconds"
                         break
 
                 now = await db.scalar(select(func.now()))
@@ -151,7 +252,14 @@ async def dry_run(*, max_runs: int, max_seconds: float) -> dict[str, Any]:
                 seen_once = [shown_group(g) for g in grouped["seen_once"]]
                 await db.close()
             finally:
+                deadline.armed = False
                 await outer.rollback()
+    except Exception:
+        # A connect or statement Postgres cut at the deadline, or the connection it dropped at
+        # the deadline (then the rollback above fails too: Postgres already rolled back).
+        if deadline.passed():
+            raise DeadlineExceeded from None
+        raise
     finally:
         settings.creator_incidents_refresh_enabled = switch_was
         await engine.dispose()
@@ -182,12 +290,17 @@ def main() -> int:
     parser.add_argument(
         "--allow-prod", action="store_true", help="allow a non-local database (rolled back)"
     )
-    parser.add_argument("--max-runs", type=int, default=100, help="most batches (default 100)")
+    parser.add_argument(
+        "--max-runs",
+        type=int,
+        default=100,
+        help=f"most batches (default 100, at most {MAX_RUNS_CAP})",
+    )
     parser.add_argument(
         "--max-seconds",
         type=float,
         default=600,
-        help="stop starting new batches after this long (default 600)",
+        help=f"hard deadline for the whole run in seconds (default 600, at most {MAX_SECONDS_CAP})",
     )
     args = parser.parse_args()
     try:
@@ -204,8 +317,9 @@ def main() -> int:
         return 2
     if settings.creator_incidents_refresh_enabled:
         print(
-            "Refusing: CREATOR_INCIDENTS_REFRESH_ENABLED is on here, so the real refresh may run. "
-            "A dry run only makes sense before the switch.",
+            "Refusing: CREATOR_INCIDENTS_REFRESH_ENABLED is on in this environment, so the real "
+            "refresh may run. A dry run only makes sense before the switch. (This checks only "
+            "this process's environment, not the deployed Fly secret.)",
             file=sys.stderr,
         )
         return 2
@@ -214,6 +328,18 @@ def main() -> int:
     except Refused as reason:
         print(f"Refusing: {reason}. Nothing written.", file=sys.stderr)
         return 2
+    except DeadlineExceeded:
+        print(
+            f"Stopped at the {args.max_seconds:g} s deadline. Rolled back; nothing written; "
+            "no report.",
+            file=sys.stderr,
+        )
+        return 1
+    except BatchFailed as reason:
+        print(
+            f"Dry run failed: {reason}. Rolled back; nothing written; no report.", file=sys.stderr
+        )
+        return 1
     except Exception as exc:  # noqa: BLE001 - never echo a connection string
         print(
             f"Dry run failed ({type(exc).__name__}). Rolled back; nothing written.",
