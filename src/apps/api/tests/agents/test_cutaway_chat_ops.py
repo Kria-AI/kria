@@ -70,6 +70,7 @@ def test_p2_open_chat_clips_add_the_family_the_section_and_the_tools(monkeypatch
     assert "cutaway" in snapshot["allowed_op_families"]
     assert snapshot["cutaways"] == OPEN
     assert "GENERATED CLIPS FROM CHAT" in prompt and "OFFERED CLIPS" in prompt
+    assert "SPOKEN WORDS" in prompt
     names = {tool["name"] for tool in json.loads(tools)[1]}
     assert "request_cutaway" in names
 
@@ -79,7 +80,7 @@ def test_p2_open_chat_clips_add_the_family_the_section_and_the_tools(monkeypatch
     [
         ({"op": "request_cutaway", "quote": "  I scored  12 goals "}, True),
         ({"op": "request_cutaway", "quote": "   "}, False),
-        ({"op": "request_cutaway", "quote": "x" * 301}, False),
+        ({"op": "request_cutaway", "quote": "x" * 301}, True),
         ({"op": "request_cutaway", "quote": "I scored 12 goals", "said_at_s": 9.8}, True),
         ({"op": "request_cutaway", "quote": "I scored 12 goals", "said_at_s": -1}, False),
         (
@@ -92,8 +93,10 @@ def test_p3_the_parser_keeps_only_what_the_snapshot_lists(monkeypatch, raw, kept
     snapshot = _snapshot(monkeypatch, {"chat_cutaways": OPEN})
     parsed = _parse_op(raw, snapshot, _ParseState(0.9))
     assert (parsed is not None) is kept
-    if kept and raw["quote"].strip():
+    if kept and raw["quote"].strip() and len(raw["quote"].strip()) <= 300:
         assert parsed["quote"] == "I scored 12 goals"
+    if kept and len(str(raw.get("quote") or "").strip()) > 300:
+        assert parsed["too_long"] is True
 
 
 @pytest.mark.parametrize("families", [None, ["all"], ["overlay", "cutaway"]])

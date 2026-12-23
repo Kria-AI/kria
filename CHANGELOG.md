@@ -2,6 +2,41 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.82.0] - 2026-12-23
+
+### Changed
+- feat(api): flag repeat creator failures, grouped by stage and code (KRI-1809) (#2807) <!-- release-pr: 2807 -->
+
+## [0.92.81.0] - 2026-12-23
+
+### Changed
+- fix(kria): a message sent while Kria works builds on the draft the earlier turn wrote (KRI-1883) (#2872) <!-- release-pr: 2872 -->
+
+## [0.92.80.0] - 2026-12-23
+
+### Changed
+- fix(api): German time words date the match search (KRI-1896) (#2858) <!-- release-pr: 2858 -->
+
+## [0.92.79.0] - 2026-12-23
+
+### Fixed
+- fix(ios): the text-look tiles carry design-preview-strip again (KRI-1902) (#2888) <!-- release-pr: 2888 -->
+
+## [0.92.78.0] - 2026-12-23
+
+### Changed
+- docs(agents): fit autoship checks and three CLAUDE.md rules to the team (KRI-1908) (#2884) <!-- release-pr: 2884 -->
+
+## [0.92.77.0] - 2026-12-23
+
+### Changed
+- Fix asking for a clip in chat before generated clips are switched on (KRI-1891) (#2879) <!-- release-pr: 2879 -->
+
+## [0.92.76.0] - 2026-12-23
+
+### Changed
+- fix(kria): a part's sourced line only over footage that shows it (KRI-1901) (#2881) <!-- release-pr: 2881 -->
+
 ## [0.92.75.0] - 2026-12-22
 
 ### Changed

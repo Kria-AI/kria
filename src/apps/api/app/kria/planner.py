@@ -314,11 +314,14 @@ from app.services.creator_song_rule import planner_catalog_song_blocked, withhel
 from app.services.kept_sound_lines import kept_line_records
 from app.services.kria_editor_ops import (
     EDITOR_STATE_STALE_REPLY,
+    EDITOR_STATE_UNSAVED_REPLY,
     MAX_BACKGROUND_POOL_ROWS,
     MAX_EDITOR_OPS,
     SPEECH_CUT_NEEDS_SAVE_REPLY,
     EditorDraftBasis,
     EditorStateStaleError,
+    EditorStateUnsavedEditsError,
+    aload_seen_draft,
     background_state,
     build_editor_snapshot,
     client_state_payload,
@@ -2700,6 +2703,7 @@ _GUARDED_MISSES = frozenset(
         "no_ready_variant",
         "no_allowed_families",
         "editor_state_stale",
+        "editor_state_unsaved",
         "failed_draft_unavailable",
         "render_outcome_unknown",
     }
@@ -3224,13 +3228,24 @@ async def _load_editor_target(
     # ONE resolver (client state > fresh head > saved variant) shared with the draft
     # compile in tasks/kria_runtime so the snapshot and the compile base cannot diverge.
     try:
-        resolved = resolve_editor_base(job, variant, head, editor_state)
+        resolved = resolve_editor_base(
+            job, variant, head, editor_state, await aload_seen_draft(db, head, editor_state)
+        )
     except EditorStateStaleError:
         _miss(
             "editor_state_stale",
             session_id=str(session.id),
             state_base_generation=getattr(editor_state, "base_generation", None),
             variant_baseline=variant_render_baseline(variant),
+        )
+        return None
+    except EditorStateUnsavedEditsError:
+        # KRI-1883: a queued turn's unsaved edits cannot be told from the head's change.
+        _miss(
+            "editor_state_unsaved",
+            session_id=str(session.id),
+            state_draft_revision=getattr(editor_state, "draft_revision", None),
+            head_draft_revision=getattr(head, "draft_revision", None),
         )
         return None
     saved_variant, variant = variant, resolved.projected
@@ -3642,7 +3657,14 @@ async def _plan_editor_revision(
             creator_message=user_message if not ops and len(scene_asks) == 1 else "",
             snapshot=target.snapshot,
         )
-        if not ops and title_answer is None and scenes.sentences and _answers_only_scenes(response):
+        cutaway_asks_early = getattr(response, "cutaway_actions", None)
+        if (
+            not ops
+            and title_answer is None
+            and scenes.sentences
+            and _answers_only_scenes(response)
+            and not (isinstance(cutaway_asks_early, list) and cutaway_asks_early)
+        ):
             return (
                 scenes.plan().model_copy(update={"visual_request": visual_request})
                 if visual_request
@@ -7826,22 +7848,36 @@ def _title_kw(title_answer: _TitleAnswer | None) -> dict[str, Any]:
 
 _EDITOR_STATE_STALE_REPLY_TR = "Videon değişti. Editörü yeniden açıp tekrar dene."
 _SPEECH_CUT_NEEDS_SAVE_REPLY_TR = "Önce düzenlemelerini kaydet, sonra sessiz kısımları kesebilirim."
+_EDITOR_STATE_UNSAVED_REPLY_TR = (
+    "Kaydedilmemiş düzenlemelerini son değişikliğimle eşleştiremedim, bu yüzden hiçbir şeyi "
+    "değiştirmedim. Önce düzenlemelerini kaydet, sonra tekrar gönder."
+)
+# Misses on the creator's unsaved editor state, each answered by `_editor_state_miss_reply`.
+_EDITOR_STATE_MISSES = frozenset({"editor_state_stale", "editor_state_unsaved"})
 
 
 def _editor_state_stale_reply() -> str:
     return say(en=EDITOR_STATE_STALE_REPLY, tr=_EDITOR_STATE_STALE_REPLY_TR)
 
 
+def _editor_state_miss_reply(miss: str | None) -> str:
+    if miss == "editor_state_unsaved":
+        return localized_editor_state_reply(EDITOR_STATE_UNSAVED_REPLY)
+    return _editor_state_stale_reply()
+
+
 def localized_editor_state_reply(reply: str) -> str:
     """The chat-language wording of an ``EditorStateReplyError.reply`` (KRI-520).
 
-    The two replies are module constants in ``kria_editor_ops`` (English, shared with the
+    The replies are module constants in ``kria_editor_ops`` (English, shared with the
     compile-time refusal in ``tasks/kria_runtime``); any other text passes through.
     """
     if reply == EDITOR_STATE_STALE_REPLY:
         return _editor_state_stale_reply()
     if reply == SPEECH_CUT_NEEDS_SAVE_REPLY:
         return say(en=SPEECH_CUT_NEEDS_SAVE_REPLY, tr=_SPEECH_CUT_NEEDS_SAVE_REPLY_TR)
+    if reply == EDITOR_STATE_UNSAVED_REPLY:
+        return say(en=EDITOR_STATE_UNSAVED_REPLY, tr=_EDITOR_STATE_UNSAVED_REPLY_TR)
     return reply
 
 
@@ -7914,8 +7950,8 @@ def _editor_target_recovery(manifest: object) -> PlannedKriaTurn:
             response=(
                 say(en=_EDITOR_TARGET_IN_FLIGHT_REPLY, tr=_EDITOR_TARGET_IN_FLIGHT_REPLY_TR)
                 if miss == "render_in_flight"
-                else _editor_state_stale_reply()
-                if miss == "editor_state_stale"
+                else _editor_state_miss_reply(miss)
+                if miss in _EDITOR_STATE_MISSES
                 else say(en=_EDITOR_TARGET_RECOVERY_REPLY, tr=_EDITOR_TARGET_RECOVERY_REPLY_TR)
                 + _redo_offer()
             ),
@@ -9576,8 +9612,8 @@ async def _plan_scoped_turn(
             return _reply(
                 say(en=_EDITOR_TARGET_IN_FLIGHT_REPLY, tr=_EDITOR_TARGET_IN_FLIGHT_REPLY_TR)
             )
-        if miss == "editor_state_stale":
-            return _reply(_editor_state_stale_reply())
+        if miss in _EDITOR_STATE_MISSES:
+            return _reply(_editor_state_miss_reply(miss))
         if miss == "source_replaced":
             return _reply(
                 say(
@@ -9881,8 +9917,8 @@ async def plan_pinned_suggestion_turn(
                 say(en=_EDITOR_TARGET_IN_FLIGHT_REPLY, tr=_EDITOR_TARGET_IN_FLIGHT_REPLY_TR),
                 pinned.TARGET_UNAVAILABLE,
             )
-        if miss == "editor_state_stale":
-            return _reply(_editor_state_stale_reply(), pinned.TARGET_UNAVAILABLE)
+        if miss in _EDITOR_STATE_MISSES:
+            return _reply(_editor_state_miss_reply(miss), pinned.TARGET_UNAVAILABLE)
         return _no_longer_fits(pinned.TARGET_UNAVAILABLE)
     if target.recovery_basis is not None:
         # A failed render's correction carries a pinned recovery basis only the copilot path mints.

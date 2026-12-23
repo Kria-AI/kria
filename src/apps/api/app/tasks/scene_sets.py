@@ -245,7 +245,6 @@ def redrive_chat_cutaway_actions() -> int:
     from app.kria import cutaway_chat  # noqa: PLC0415
 
     age = CreatorAgentTurn.created_at
-    later = aliased(CreatorAgentTurn)
     with sync_session() as db:
         turns = db.execute(
             select(
@@ -255,11 +254,6 @@ def redrive_chat_cutaway_actions() -> int:
             )
             .where(
                 text("jsonb_typeof(plan_json -> 'cutaway_actions') = 'array'"),
-                ~exists().where(
-                    later.thread_id == CreatorAgentTurn.thread_id,
-                    later.created_at > age,
-                    func.jsonb_typeof(later.plan_json["cutaway_actions"]) == "array",
-                ),
                 age > func.now() - timedelta(seconds=CHAT_REDRIVE_WINDOW_S),
                 age < func.now() - timedelta(seconds=CHAT_REDRIVE_GRACE_S),
                 CreatorAgentTurn.updated_at < func.now() - timedelta(seconds=CHAT_REDRIVE_GRACE_S),
@@ -270,8 +264,11 @@ def redrive_chat_cutaway_actions() -> int:
         pending = []
         for turn_id, thread_id, payload in turns:
             thread = db.get(CreationThread, thread_id)
+            state = (thread.state or {}) if thread is not None else {}
             if thread is not None and cutaway_chat.unstarted(
-                payload, (thread.state or {}).get(cutaway_chat.STATE_KEY) or {}
+                payload,
+                state.get(cutaway_chat.STATE_KEY) or {},
+                state.get(cutaway_chat.STARTED_KEY) or [],
             ):
                 pending.append((turn_id, thread.creator_id))
     republished = sum(

@@ -81,14 +81,16 @@ struct CutawayOffer: Equatable, Sendable, Identifiable {
     static let eventType = "cutaway_offer"
 
     let itemID: String
+    let offerID: String
     let cutawayID: String
     let quote: String
     let saidAt: Double
     let sequence: Int
 
-    var id: String { "cutaway-\(cutawayID)" }
+    var id: String { "cutaway-\(offerID.isEmpty ? cutawayID : offerID)" }
 
-    /// One offer per clip of this edit, where it was first made.
+    /// One card per offer of this edit. Asking again posts a new offer_id, so a new card shows.
+    /// An older event with no offer_id still draws once per clip, where it was first made.
     static func offers(in events: [ThreadEvent], itemID: String?) -> [Self] {
         guard let itemID else { return [] }
         var seen: Set<String> = []
@@ -97,8 +99,11 @@ struct CutawayOffer: Equatable, Sendable, Identifiable {
                   let item = payload["item_id"]?.stringValue, item.caseInsensitiveCompare(itemID) == .orderedSame,
                   let cutawayID = payload["cutaway_id"]?.stringValue, !cutawayID.isEmpty,
                   let quote = payload["quote"]?.stringValue, !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  let saidAt = payload["said_at_s"]?.numberValue, seen.insert(cutawayID).inserted else { return nil }
-            return Self(itemID: item, cutawayID: cutawayID, quote: quote, saidAt: saidAt, sequence: event.sequence)
+                  let saidAt = payload["said_at_s"]?.numberValue else { return nil }
+            let offerID = payload["offer_id"]?.stringValue ?? ""
+            let key = offerID.isEmpty ? cutawayID : offerID
+            guard seen.insert(key).inserted else { return nil }
+            return Self(itemID: item, offerID: offerID, cutawayID: cutawayID, quote: quote, saidAt: saidAt, sequence: event.sequence)
         }
     }
 }
