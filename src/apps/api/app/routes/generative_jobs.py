@@ -1522,6 +1522,11 @@ class EditorCaptionAppearance(BaseModel):
     stroke_color: str | None = None
     shadow_color: str | None = None
     shadow_opacity: float | None = Field(None, ge=0, le=1, allow_inf_nan=False)
+    # Treatment F: track-level luma-tier shadow and optional bright-sky scrim.
+    # Round-tripped like the per-cue fields on CaptionCue so a Save cannot 422
+    # or strip the generated look.
+    shadow_style: str | None = Field(default=None, max_length=40)
+    scrim: dict | None = None
     animation_phases: TextAnimationPhases | None = None
     highlight_spoken_word: bool | None = None
     position_x_frac: float | None = Field(None, ge=0.05, le=0.95, allow_inf_nan=False)

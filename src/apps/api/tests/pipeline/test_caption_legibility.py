@@ -525,3 +525,47 @@ def test_luma_tiers_hysteresis_and_bright_scrim_geometry():
     bottom = caption_hybrid_f_scrim(0.78)
     assert bottom["top_frac"] == 0.60 and bottom["bottom_frac"] == 1.00
     assert bottom["stops"][-1] == (1.0, 0.18)
+
+
+def test_treatment_f_appearance_survives_editor_save_validation(media):
+    """KRI-648 / journey-offline: generation writes Treatment F onto
+    `caption_editor_style`, and the editor Save route validates that dict as
+    `EditorCommitCaptionMeta.appearance`. Failure modes: Save 422s because
+    `shadow_style` is an extra field; Save 422s because a bright look's `scrim`
+    is extra; the dump drops either field so a later compile loses the locked
+    tier; an unknown appearance key is accepted."""
+    from pydantic import ValidationError
+
+    from app.pipeline.caption_legibility import caption_hybrid_f_scrim
+    from app.routes.generative_jobs import EditorCaptionAppearance, EditorCommitCaptionMeta
+
+    _, fields = _compile()
+    appearance = fields["caption_editor_style"]
+    assert appearance["shadow_style"].startswith("caption_hybrid_f_")
+    saved = EditorCommitCaptionMeta.model_validate(
+        {
+            "font": fields["voiceover_caption_font"],
+            "font_set": True,
+            "stroke_width": fields["caption_stroke_width"],
+            "shadow_enabled": fields["caption_shadow_enabled"],
+            "appearance": appearance,
+        }
+    )
+    dumped = saved.appearance.model_dump(exclude_none=True)
+    assert dumped["shadow_style"] == appearance["shadow_style"]
+
+    bright = {
+        **appearance,
+        "shadow_style": "caption_hybrid_f_bright",
+        "scrim": caption_hybrid_f_scrim(0.78),
+    }
+    bright_saved = EditorCaptionAppearance.model_validate(bright).model_dump(exclude_none=True)
+    assert bright_saved["shadow_style"] == "caption_hybrid_f_bright"
+    assert bright_saved["scrim"]["opacity"] == 0.18
+
+    try:
+        EditorCaptionAppearance.model_validate({**appearance, "not_a_caption_field": True})
+    except ValidationError:
+        pass
+    else:
+        raise AssertionError("Unknown caption appearance keys must still be rejected")
