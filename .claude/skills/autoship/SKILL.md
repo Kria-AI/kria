@@ -208,6 +208,7 @@ When implementation is complete:
    ```bash
    (cd src/apps/api && ruff check . && ruff format --check .)
    (cd src/apps/api && pytest -x)
+   # only if the diff touches src/apps/web (frozen) or src/packages/motion-runtime (compiled into it):
    (cd src/apps/web && npm run lint)
    (cd src/apps/web && npx tsc --noEmit)
    ```
@@ -266,11 +267,18 @@ Execute `ship`'s loaded instructions. Auto-decide all of:
 - **Base branch detection** — `$_BASE` from preamble.
 - **Release metadata** — skip ship's VERSION and CHANGELOG steps and follow its `NO_VERSION` path everywhere else (no `v…` prefix in the PR title, `"version":null` in the ship log). Feature PRs leave `VERSION`, `CHANGELOG.md` and the root package version alone; a workflow writes them after merge (`docs/runbooks/release-metadata.md`). Patch is the default; add the `release:minor` label for a new feature.
 - **PR title** — auto-derive from the plan title (Mode A) or first commit subject (Modes B/C).
-- **PR body** — use ship's template; auto-fill the test plan from Phase 3's quality-check output.
+- **PR body** — use `.github/PULL_REQUEST_TEMPLATE.md`, not ship's template; auto-fill the test plan from Phase 3's quality-check output.
 
 **Do NOT auto-decide:**
 - A `release:major` label — surface as a User Challenge with the framing "this is a breaking change; here's the diff that justifies major; confirm or downgrade?" If the label does not exist on GitHub yet, ask the user to create it before merging; a missing label releases as a patch.
 - A PR against any branch other than `$_BASE` — confirm with the user.
+
+**Before opening the PR (Nova, Modes A and B):**
+
+1. Commit the work, then write the PR body to `.dev/pr-body.md`, including the `request-evidence` block.
+2. Run `bash scripts/preship-check.sh`. Fix every FAIL and re-run. Do not open a PR, drafts included, while it is red; skip ship's Step 6.5, which can open one early.
+3. Open the PR with exactly that file: `--body-file .dev/pr-body.md`.
+4. If the diff changes afterwards (Phase 5 "Revise" included), commit, re-run the affected evidence, update its rows and `patch_id`, run the check again, then push and update the PR body from the file.
 
 Output: "PR opened: [url]. Ready for approval gate."
 
