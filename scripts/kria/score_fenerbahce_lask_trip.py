@@ -434,11 +434,18 @@ def _first_seen(window: dict) -> str:
     )
 
 
-# What the stub writer puts over a part searched on its own, from that part's first fact.
+# What the stub writer puts over a part searched on its own, from that part's first fact its
+# window shows (``fits``, KRI-1901): the Linz videos show a street, so Landstraße's.
 _PART_LINES = {
     "p1": "Christkindlmarkt since 1974",
-    "p2": "Linz's market of craftspeople",
+    "p2": "Landstraße, a shopping street",
 }
+
+
+def _own_fact(window: dict, first: dict, part_id: str) -> str:
+    """The fact a writer following the prompt puts over ``window`` of a part searched on its
+    own: the first its clips show (KRI-1901), else the part's first."""
+    return (window.get("fits") or [first[part_id]])[0]
 
 
 def _guide_writer(  # noqa: ANN202
@@ -476,7 +483,7 @@ def _guide_writer(  # noqa: ANN202
             if part_lines and part and not part["topic_relevant"]:
                 line, fact_id = (
                     _PART_LINES[part["part_id"]],
-                    part_facts[part["part_id"]],
+                    _own_fact(by_id[window_id], part_facts, part["part_id"]),
                 )
             quote = _first_seen(by_id[window_id]) if window_id in by_id else "stadium"
             captions.append(
@@ -502,11 +509,11 @@ def _guide_writer(  # noqa: ANN202
 
 
 def _hook(copy_input: Any, own: dict, occasion: tuple[str, str]) -> tuple[str, str]:
-    """The hook a writer following KRI-1859 writes: over a part searched on its own, that part's
-    own opening line from its first fact; else the occasion."""
-    part = (copy_input.snapshot.get("hook_window") or {}).get("part") or {}
-    if part and not part["topic_relevant"] and part["part_id"] in own:
-        return "Salzburg before kick-off.", own[part["part_id"]]
+    """The hook a writer following the prompt writes: over a part searched on its own, that
+    part's own opening line from a fact every opening clip shows (``fits``, KRI-1901); else
+    the occasion."""
+    if fits := (copy_input.snapshot.get("hook_window") or {}).get("fits"):
+        return "Salzburg before kick-off.", fits[0]
     return occasion
 
 
@@ -1825,7 +1832,8 @@ LABEL_TOPICS = {
 }
 _PART_DOMAINS = {
     "p1": {"salzburg.info"},
-    "p2": {"oberoesterreich.at", "upperaustria.com"},
+    # KRI-1901: Landstraße, the one Linz fact about what its videos show (a street).
+    "p2": {"oberoesterreich.at", "upperaustria.com", "de.wikipedia.org"},
 }
 
 
@@ -1906,10 +1914,11 @@ def _a_writer(calls: list) -> Any:
             heading = "Goal"
             part = window.get("part") or {}
             if part and not part["topic_relevant"]:
+                # Its own heading per part: one repeating the heading before it is refused.
                 line, fact_id, heading = (
                     _PART_LINES[part["part_id"]],
-                    first[part["part_id"]],
-                    "Before",
+                    _own_fact(window, first, part["part_id"]),
+                    {"p1": "Before", "p2": "Linz"}[part["part_id"]],
                 )
             # A heading and its detail are read together: the design holds 30 characters here.
             while len(heading) + len(line) > 26:
@@ -1959,7 +1968,10 @@ def _legacy_writer(calls: list) -> Any:
             line, fact_id = _GOAL_LINES[index % len(_GOAL_LINES)]
             part = window.get("part") or {}
             if part and not part["topic_relevant"]:
-                line, fact_id = _PART_LINES[part["part_id"]], first[part["part_id"]]
+                line, fact_id = (
+                    _PART_LINES[part["part_id"]],
+                    _own_fact(window, first, part["part_id"]),
+                )
             label = min(re.findall(r"[A-ZÇ][\w’'-]{3,}", facts[fact_id].text), key=len)
             while len(f"{label}: {line}") > window["max_characters"] and " " in line:
                 line = line.split(" ", 1)[1]
@@ -2387,9 +2399,10 @@ def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[di
     except researched_text.ResearchUnavailable as exc:
         refused_move = str(exc)
     why = None
-    if len(market) != 2:
-        # KRI-1859: the hook over Salzburg is the market part's own line too.
-        why = f"the hook and the market line are not the market's facts on the card: {market}"
+    if len(market) != 1:
+        # KRI-1901: the opening (a shopping street, then the market) is not all the market, so
+        # the hook names the occasion and the market's fact is its line alone.
+        why = f"the market line is not the market's one fact on the card: {market}"
     elif "p1" in _by_source(without) or set(_by_source(without)) != {"topic", "p2"}:
         why = "dropping the market fact did not keep exactly the other facts"
     elif set(_by_source(only)) != {"p1"} or _domains(only.texts[0].sources) != {

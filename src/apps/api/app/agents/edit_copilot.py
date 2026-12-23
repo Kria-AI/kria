@@ -210,8 +210,11 @@ log = structlog.get_logger()
 # [last=true]` and names removed rows once, so every prompt with clips changes.
 # v150 (KRI-1848 PR C): CORRECTIONS — undo_last_edit may lead an ops list ("no, not that, do X"),
 # only when the creator clearly rejects the change just made and can_undo_last_turn is true.
-# v151: caption_clips selects complete sentences from the current picture cuts.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-23-v151"
+# v151 (KRI-1891): SPOKEN WORDS lists recording seconds for chat clips, so a repeated
+# passage after a pause cut is timed on the recording, not the cut-video caption clock.
+# v151 combines KRI-1848 PR C and KRI-1891.
+# v152: caption_clips selects complete sentences from the current picture cuts.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-23-v152"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -2519,6 +2522,21 @@ def _format_snapshot(snapshot: dict) -> str:
                 f"start_s={_fmt_round3(_first_number(row, ('start_s',)))}"
             )
         if not rows:
+            lines.append("(none)")
+        spoken = snapshot["cutaways"].get("spoken")
+        lines.append(
+            "\nSPOKEN WORDS (said_at_s is the recording second; start_s is the cut-video second):"
+        )
+        spoken_rows = (
+            [row for row in spoken if isinstance(row, dict)] if isinstance(spoken, list) else []
+        )
+        for row in spoken_rows[:80]:
+            lines.append(
+                f"- text={_field(row.get('text'), max_chars=40)!r} "
+                f"said_at_s={_fmt_round3(_first_number(row, ('said_at_s',)))} "
+                f"start_s={_fmt_round3(_first_number(row, ('start_s',)))}"
+            )
+        if not spoken_rows:
             lines.append("(none)")
 
     shape = snapshot.get("video_shape")

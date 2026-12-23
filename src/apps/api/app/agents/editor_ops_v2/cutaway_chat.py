@@ -32,6 +32,15 @@ def _clean(value: object, limit: int) -> str | None:
     return cleaned if cleaned and len(cleaned) <= limit else None
 
 
+def _quote(value: object) -> tuple[str, bool] | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(value.split())
+    if not cleaned:
+        return None
+    return cleaned, len(cleaned) > MAX_QUOTE_CHARS
+
+
 def _said_at(value: object) -> float | None | bool:
     if value is None:
         return None
@@ -44,13 +53,17 @@ def _said_at(value: object) -> float | None | bool:
 
 
 def _coerce_request_cutaway(name: str, payload: dict, snapshot: dict, state: Any) -> dict | None:
-    quote = _clean(payload.get("quote"), MAX_QUOTE_CHARS)
+    parsed = _quote(payload.get("quote"))
     idea = payload.get("idea")
     said = _said_at(payload.get("said_at_s"))
-    if offered(snapshot) is None or quote is None or said is False:
+    if offered(snapshot) is None or parsed is None or said is False:
         state.invalid_value()
         return None
-    op: dict[str, Any] = {"quote": quote}
+    quote, too_long = parsed
+    op: dict[str, Any] = {"quote": quote[:MAX_QUOTE_CHARS] if too_long else quote}
+    if too_long:
+        op["too_long"] = True
+        op["quote"] = quote[:MAX_QUOTE_CHARS]
     if said is not None:
         op["said_at_s"] = said
     if idea is not None:
