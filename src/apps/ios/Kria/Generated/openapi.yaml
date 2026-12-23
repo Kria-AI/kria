@@ -13869,6 +13869,33 @@
         "title": "SpeakerLayoutWindow",
         "type": "object"
       },
+      "SpeechSegment": {
+        "description": "One timed spoken sentence of a clip (KRI-282), from the cached whisper words.\n\nTimes are seconds in the SOURCE clip. The text is verbatim speech (sanitised\nlike every transcript), so a planner can quote it and a worker can ground the\nquote back to word timings.",
+        "properties": {
+          "end_s": {
+            "exclusiveMinimum": true,
+            "minimum": 0,
+            "title": "End S",
+            "type": "number"
+          },
+          "start_s": {
+            "minimum": 0,
+            "title": "Start S",
+            "type": "number"
+          },
+          "text": {
+            "default": "",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_s",
+          "end_s"
+        ],
+        "title": "SpeechSegment",
+        "type": "object"
+      },
       "SpeechWindow": {
         "additionalProperties": false,
         "description": "Seconds of the finished timeline where a person is speaking (KRI-1562).",
@@ -15884,6 +15911,13 @@
             "nullable": true,
             "title": "Signed Url",
             "type": "string"
+          },
+          "speech_segments": {
+            "items": {
+              "$ref": "#/components/schemas/SpeechSegment"
+            },
+            "title": "Speech Segments",
+            "type": "array"
           },
           "used": {
             "default": false,

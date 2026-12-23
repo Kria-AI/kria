@@ -16,6 +16,7 @@ the server compares the brief's live ``audio`` requirements before and after the
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -61,6 +62,91 @@ def sound_asks_unchanged(before: CreativeBrief | None, after: CreativeBrief | No
 def has_sound_ask(brief: CreativeBrief | None) -> bool:
     """True when the brief holds any live ``audio`` requirement."""
     return bool(_audio_asks(brief))
+
+
+def montage_caption_audio(
+    strategy: CreativeStrategy, brief: CreativeBrief | None, media_context: list[dict] | None = None
+) -> CreativeStrategy:
+    """A subtitle request alone never detaches the sound from its picture."""
+    from app.kria.route_capabilities._lines import asks_captions_on
+
+    if strategy.on_camera_captions:
+        from app.schemas.edit_proposal import MontageAudioPlan
+        from app.services.montage_captions import sentence_evidence
+
+        picks = strategy.on_camera_captions
+        strategy = strategy.model_copy(update={"on_camera_captions": []})
+        live = brief.live() if brief else []
+        asks = [req for req in live if asks_captions_on(req)]
+        scoped = {r.scope[5:] for r in asks if r.scope.startswith("clip:")}
+        if (
+            asks
+            and strategy.edit_format == "montage"
+            and strategy.audio_strategy == "original_audio"
+            and strategy.voice_mode == "per_clip"
+            and not strategy.execution_contract
+            and not any(r.kind == "audio" and not asks_captions_on(r) for r in live)
+        ):
+            selected = {}
+            for row in sentence_evidence(media_context or []):
+                key = row.get("media_id")
+                if (
+                    not key
+                    or row.get("kind") != "video"
+                    or (scoped and key not in scoped)
+                    or (
+                        strategy.media_scope == "selected"
+                        and key not in strategy.selected_media_ids
+                    )
+                ):
+                    continue
+                segments = ((row.get("analysis_only_not_copy") or {}).get("speech") or {}).get(
+                    "segments"
+                ) or []
+                found = [s["sentence_id"] for s in segments if s.get("sentence_id") in picks]
+                if len(found) == 1:
+                    selected[key] = found[0]
+            if selected:
+                return strategy.model_copy(
+                    update={
+                        "montage_audio": MontageAudioPlan(source_media_ids=list(selected)),
+                        "on_camera_captions": list(selected.values()),
+                    }
+                )
+    audio = strategy.montage_audio
+    if (
+        brief is None
+        or strategy.edit_format != "montage"
+        or strategy.audio_strategy in {"user_song", "voiceover"}
+        or strategy.execution_contract is not None
+        or strategy.voice_mode not in (None, "excerpts")
+        or not audio
+        or not audio.preserve_source_audio
+        or not audio.source_media_ids
+    ):
+        return strategy
+    requirements = brief.live()
+    if not any(asks_captions_on(r) for r in requirements):
+        return strategy
+    for req in requirements:
+        if req.kind != "audio":
+            continue
+        if asks_captions_on(req) and set(req.facts) <= {"captions", "caption_language"}:
+            continue
+        # Older briefs sometimes duplicate a caption as a sentence-selection task.
+        # Preserve independent sound instructions, including unrecognized ones.
+        if (
+            req.facts
+            or req.literal
+            or not re.fullmatch(
+                r"(?:select|pick|choose|find) [^.!?]+ for (?:the |the requested )?"
+                r"(?:transcription|captions|subtitles)(?:,? if possible)?[.]?",
+                (req.description or "").strip(),
+                re.IGNORECASE,
+            )
+        ):
+            return strategy
+    return strategy.model_copy(update={"voice_mode": "per_clip"})
 
 
 def asks_camera_sound(brief: CreativeBrief | None) -> bool:

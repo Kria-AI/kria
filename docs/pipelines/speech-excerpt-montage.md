@@ -63,6 +63,29 @@ byte-identically, and nothing is transcribed or stored. Apply:
   a future face-tracked `source_crop` (needs `sourceCrop` verified) would fix that. Only a clip
   with no video picture or over 5 minutes is refused.
 
+## iPhone timeline and captions
+
+A request for subtitles alone keeps camera sound with its picture. The planner checks the
+brief before approval. A separate request to hear a speaker across cuts can still select
+spoken excerpts.
+
+The editor reads picture cuts from the saved device recipe. With client protocol 79 or later
+and `phone_voiceover_timeline_edits_enabled`, a mapped `speech-montage` track supports picture
+cuts and timed text. **Save** keeps the separate audio and photo tracks on the output clock.
+Shortening the video trims those tracks at the new end. Continuous voice and recipes with
+read-only titles keep their existing edit restrictions.
+
+**Caption clip** uses the selected cut's original video, trim range, and speed. The timeline
+returns cached sentences for that source. Each complete sentence in the range becomes editable
+text at its output time. Repeated uses of the video stay separate. The action requires a
+complete sentence and leaves the soundtrack unchanged.
+
+In an existing iPhone montage, ask chat to “pick one meaningful line each from the toast
+and the vows.” Chat sees complete transcribed lines in playback order and chooses sentence IDs.
+The server checks each ID against the current cut and source again before staging one text edit.
+If a named video has no complete line, chat asks for another clip. A caption request leaves
+existing text, picture cuts, sound, and duration alone. **Undo** removes the additions together.
+
 ## Asking instead of failing
 
 `needs_creator` becomes `SpeechMontageClarification` (an `UnsupportedPhonePlan`); the dispatcher

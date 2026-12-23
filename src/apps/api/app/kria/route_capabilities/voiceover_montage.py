@@ -42,6 +42,7 @@ FIELD_HANDLING: dict[str, Handling] = {
             "seslendirmenin altında bir montaj olarak kesiliyor",
         )
     ),
+    "on_camera_captions": NotApplied(lines.on_camera_only),
     "caption_style": NotApplied(lines.caption_style),
     "target_duration_s": NotApplied(
         stated_length("its length follows your voiceover", "uzunluğu seslendirmeni takip ediyor")
