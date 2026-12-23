@@ -29,7 +29,7 @@ import XCTest
 
     private static let making = cutaway(pending: true, [take(first, "making")])
     private static let placed = cutaway(active: first, undo: "change-1", [take(first, "ready")])
-    private static let offer = CutawayOffer(itemID: "item", cutawayID: id, quote: "I scored 12 goals", saidAt: 9.8, sequence: 4)
+    private static let offer = CutawayOffer(itemID: "item", offerID: "", cutawayID: id, quote: "I scored 12 goals", saidAt: 9.8, sequence: 4)
 
     private func rig(_ client: FakeCutawayClient, consent: GeneratedMediaConsentAnswer = .granted) -> CutawayCoordinator {
         let coordinator = CutawayCoordinator(retryDelay: .milliseconds(1))
@@ -60,6 +60,14 @@ import XCTest
         let offers = CutawayOffer.offers(in: [try event(4), try event(9)], itemID: "item")
         XCTAssertEqual(offers.map(\.sequence), [4], "a repeated offer keeps its first place")
         XCTAssertEqual(offers.first?.saidAt, 9.8)
+        let again = CutawayOffer.offers(
+            in: [
+                try event(4) { $0["offer_id"] = "offer-1" },
+                try event(9) { $0["offer_id"] = "offer-2" },
+            ],
+            itemID: "item"
+        )
+        XCTAssertEqual(again.map(\.sequence), [4, 9], "asking again draws a new card")
         for broken: (inout [String: Any]) -> Void in [
             { $0["v"] = 2 }, { $0["quote"] = " " }, { $0["cutaway_id"] = nil }, { $0["said_at_s"] = nil }, { $0["item_id"] = "another" },
         ] {

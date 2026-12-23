@@ -3668,7 +3668,14 @@ async def _plan_editor_revision(
             creator_message=user_message if not ops and len(scene_asks) == 1 else "",
             snapshot=target.snapshot,
         )
-        if not ops and title_answer is None and scenes.sentences and _answers_only_scenes(response):
+        cutaway_asks_early = getattr(response, "cutaway_actions", None)
+        if (
+            not ops
+            and title_answer is None
+            and scenes.sentences
+            and _answers_only_scenes(response)
+            and not (isinstance(cutaway_asks_early, list) and cutaway_asks_early)
+        ):
             return (
                 scenes.plan().model_copy(update={"visual_request": visual_request})
                 if visual_request
