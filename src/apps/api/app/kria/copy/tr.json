@@ -633,6 +633,7 @@
     "I couldn't match that request to your clips just now. Try again in a moment.": "Bu isteği şu an kliplerinle eşleştiremedim. Birazdan tekrar dene.",
     "I couldn't match the narration to the actions reliably. Your draft is saved. Should I try again or use a simpler clip sequence?": "Seslendirmeyi kliplerle güvenilir bir şekilde eşleştiremedim. Taslağın kaydedildi. Tekrar mı deneyeyim, yoksa daha basit bir klip sırası mı kullanayım?",
     "I couldn't match your description to the clips, so they stay in the order you attached them.": "Anlattığını kliplerle eşleştiremedim, o yüzden klipler eklediğin sırada kaldı.",
+    "I couldn't match your unsaved edits to my last change, so I didn't change anything. Save your edits first, then send that again.": "Kaydedilmemiş düzenlemelerini son değişikliğimle eşleştiremedim, bu yüzden hiçbir şeyi değiştirmedim. Önce düzenlemelerini kaydet, sonra tekrar gönder.",
     "I couldn't measure the quiet parts of some of your takes, so I didn't shorten their shorter pauses": "Bazı çekimlerindeki sessiz kısımları ölçemedim, o yüzden onların kısa duraklamalarını kısaltmadım",
     "I couldn't measure the quiet parts of your take, so I didn't shorten the shorter pauses": "Çekimindeki sessiz kısımları ölçemedim, o yüzden kısa duraklamaları kısaltmadım",
     "I couldn't open your current edit to change it in place. Try again, or ask me for a new version.": "Şu anki düzenlemeni açıp yerinde değiştiremedim. Tekrar dene ya da benden yeni bir sürüm iste.",
