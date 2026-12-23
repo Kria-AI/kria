@@ -71,6 +71,10 @@ struct ChatStyleCarousel: View {
                         .disabled(isSending || isLocked || pick.isSubmitting)
                     }
                 }
+                // On the tiles, not on this view's outermost stack: `ChoiceQuestionCard` puts "choice-card" there,
+                // and one element keeps only the outer identifier (KRI-1902).
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("design-preview-strip")
             }
             .accessibilityIdentifier("chat-style-carousel")
             if pick.failed != nil {
@@ -82,8 +86,6 @@ struct ChatStyleCarousel: View {
                     .accessibilityIdentifier("answer-try-again")
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("design-preview-strip")
         .onChange(of: isSending) { wasSending, nowSending in
             guard wasSending, !nowSending, pick.isSubmitting else { return }
             pick.sendEnded()
