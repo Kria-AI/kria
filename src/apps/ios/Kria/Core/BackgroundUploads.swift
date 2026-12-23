@@ -1236,6 +1236,18 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                       message: UploadIntakeFailure.outOfSpaceMessage, cause: .outOfSpace)
         intakeRetries[id] = {}
     }
+
+    /// UI-test fixture (KRI-1916): once three uploads of this chat failed, the last one becomes a leftover that can no
+    /// longer be resumed: its bytes are up, but it never got a server ID. The real attach then turns it down for good.
+    func makeLastFailedUploadUnresumableForTesting(projectID: UUID) async {
+        while failures.filter({ $0.projectID == projectID && $0.cause == .uploadFailed }).count < 3 {
+            guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
+        }
+        guard let index = records.lastIndex(where: { $0.projectID == projectID && $0.uploadFailed == true }) else { return }
+        records[index].mediaID = nil
+        records[index].uploadCompleted = true
+        await attach(records[index])
+    }
     #endif
 
     private func clearUploadFailed(_ id: UUID) {

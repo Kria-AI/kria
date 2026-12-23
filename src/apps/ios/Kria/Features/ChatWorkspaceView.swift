@@ -2907,6 +2907,7 @@ private struct CreationWorkspaceView: View {
         // KRI-211 fixtures: `1` = one file that couldn't be read; `record` = an upload that failed on
         // the way and still has its record (Retry). Neither may block Send.
         // KRI-1840: `full` = a file the phone had no room for (Retry).
+        // KRI-1916: `unresumable` = with `KRIA_CHAT_PARTIAL_UPLOADS`, the last of three failed uploads cannot be resumed.
         .task(id: project.id) {
             switch ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] {
             case "1":
@@ -2918,6 +2919,8 @@ private struct CreationWorkspaceView: View {
                 model.uploads.seedFailedUploadForTesting(projectID: project.id)
             case "full":
                 model.uploads.seedOutOfSpaceFailureForTesting(projectID: project.id)
+            case "unresumable":
+                await model.uploads.makeLastFailedUploadUnresumableForTesting(projectID: project.id)
             default:
                 break
             }

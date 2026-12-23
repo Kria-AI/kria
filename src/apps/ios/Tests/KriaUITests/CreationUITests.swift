@@ -954,6 +954,91 @@ final class CreationUITests: XCTestCase {
         capture("Eight unique clips ready after Retry")
     }
 
+    /// KRI-1916: Retry on one failed tile sends that clip again and nothing else, and a failed clip that can no longer be
+    /// resumed offers no Retry. Six picks: three attach, two fail on the way, one cannot be resumed.
+    /// Failure modes: Retry on a tile restarts the other failed clip too; the clip comes back as a second tile, or the
+    /// attached ones are added again; the clip that cannot be resumed has a Retry that does nothing.
+    func testRetryOnOneFailedTileResumesOnlyThatUpload() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.resetAuthorizationStatus(for: .photos)
+        app.launchArguments = ["-ui-testing-chat", "-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launchEnvironment["KRIA_CHAT_UPLOADS_LAND"] = "1"
+        app.launchEnvironment["KRIA_CHAT_PARTIAL_UPLOADS"] = "1"
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "unresumable"
+        let picks = 6
+        app.launchEnvironment["KRIA_SEED_PHOTO_VIDEO_COUNT"] = "\(picks)"
+        let monitor = addUIInterruptionMonitor(withDescription: "Photos access") { alert in
+            guard alert.buttons.count == 3 else { return false }
+            alert.buttons.element(boundBy: 1).tap()
+            return true
+        }
+        defer { removeUIInterruptionMonitor(monitor) }
+        app.launch()
+        createFreshChat(in: app)
+        app.chooseFormat("talking_to_camera")
+
+        let plus = app.buttons["chat-attach"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 10))
+        plus.tap()
+        app.buttons["attach-upload"].tap()
+        app.buttons["upload-source-photos"].tap()
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: app.buttons["gallery-tile-0"], timeout: 50), app.debugDescription)
+        let count = app.staticTexts["gallery-count"]
+        for index in 0..<picks {
+            let tile = app.buttons["gallery-tile-\(index)"]
+            XCTAssertTrue(tile.waitForExistence(timeout: 20))
+            tile.tap()
+            let expected = "\(index + 1) of"
+            if !eventually(timeout: 6, { count.label.hasPrefix(expected) }), tile.value as? String == "Not selected" {
+                tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            XCTAssertTrue(eventually(timeout: 10) { count.label.hasPrefix(expected) }, count.label)
+        }
+        app.buttons["photos-picker-done"].tap()
+        XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 10))
+        func capture(_ name: String) {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+
+        /// The IDs behind the strip's tiles whose identifier starts with `prefix`, only failed ones if asked.
+        func tiles(_ prefix: String, failed: Bool = false) -> Set<String> {
+            let named = NSPredicate(format: "identifier BEGINSWITH %@", prefix)
+            let predicate = failed ? NSCompoundPredicate(andPredicateWithSubpredicates: [named, NSPredicate(format: "label CONTAINS %@", "Upload failed")]) : named
+            return Set(app.descendants(matching: .any).matching(predicate).allElementsBoundByIndex.map { String($0.identifier.dropFirst(prefix.count)) })
+        }
+        func retryable() -> Set<String> { tiles("media-strip-retry-", failed: true) }
+        /// A failed tile with no Retry is no button and keeps its upload's own identifier.
+        func withoutRetry() -> Set<String> { tiles("chat-upload-", failed: true) }
+        func attached() -> Set<String> { tiles("chat-media-") }
+        let ready = app.descendants(matching: .any)["footage-ready-count"]
+
+        XCTAssertTrue(eventually(timeout: 90) { withoutRetry().count == 1 && retryable().count == 2 },
+                      "two failed clips offer Retry, the one that cannot be resumed does not\n\(app.debugDescription)")
+        XCTAssertEqual(ready.label, "3 clips · 3 videos")
+        let before = attached(), stuck = withoutRetry()
+        XCTAssertEqual(before.count, 3, "\(before)")
+        let failed = retryable().sorted()
+        let tapped = failed[0], other = failed[1]
+        capture("Three attached, two with Retry, one without")
+
+        app.buttons["media-strip-retry-\(tapped)"].tap()
+        XCTAssertTrue(eventually(timeout: 30) { !retryable().contains(tapped) }, "Retry puts the tapped clip back in progress\n\(app.debugDescription)")
+        XCTAssertEqual(retryable(), [other], "the other failed clip was not started")
+        // The fixture names an attached clip after the upload it came from.
+        let resumed = "analysis-proxy-ios-\(tapped).mp4"
+        XCTAssertTrue(eventually(timeout: 90) { attached().contains(resumed) }, "the tapped clip is attached\n\(app.debugDescription)")
+        XCTAssertEqual(attached(), before.union([resumed]), "the three clips from before, and only the tapped one added")
+        XCTAssertEqual(ready.label, "4 clips · 4 videos", "nothing is in the strip twice")
+        XCTAssertEqual(retryable(), [other], "the other failed clip still waits for its own Retry")
+        XCTAssertEqual(withoutRetry(), stuck, "the clip that cannot be resumed is unchanged")
+        capture("Only the tapped clip is attached")
+    }
+
     /// KRI-1351: fifteen videos picked through the composer's +, then a long prompt typed and sent with the keyboard
     /// up. The sent prompt and the clips above it stay on screen. Before the fix the fifteen receipts were one lazy
     /// row far taller than the chat left visible above the keyboard, and Send left the transcript blank (top bar

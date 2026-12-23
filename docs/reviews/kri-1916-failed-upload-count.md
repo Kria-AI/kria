@@ -7,9 +7,9 @@ five of them fail to upload. The notice says "5 files couldn’t upload", and th
 The five failed tiles show a spinner, as if they were still uploading.
 
 `CreationUITests/testTalkingBatchRetryKeepsThreeSuccessfulClipsAndAddsFiveMore` expects "3 clips · 3 videos" there. It
-passed in the iPhone nightly of 12-19 (run 50542014783, `6308e3abe`), when the count still read "3 clips ready", and has failed three of three attempts in each later
-run that reached it, always with `("8 clips · 8 videos") is not equal to ("3 clips · 3 videos")`: nightlies 50938660459
-(12-22) and 51196150839 (12-23), and PR run 51339461131.
+passed in the iPhone nightly of 12-19 (run 50542014783, `6308e3abe`), when the count still read "3 clips ready", and
+has failed three of three attempts in each later run that reached it, always with `("8 clips · 8 videos") is not equal
+to ("3 clips · 3 videos")`: nightlies 50938660459 (12-22) and 51196150839 (12-23), and PR run 51339461131.
 
 ## Acceptance
 
@@ -35,8 +35,13 @@ Add media reads the same mark (`UploadViews.pendingUploadRow`) and was right all
 | 2 | A failed upload's tile spins as if it were on its way | UI test: five tiles read "Upload failed" |
 | 3 | The tile stays failed, or uncounted, once Retry has put the file back in progress | UI test (no failed tile, "8 clips"), unit test |
 | 4 | A clip still being prepared, with no record yet, reads as failed | unit test |
-| 5 | Retry is offered for a leftover that cannot be resumed, where it does nothing | by reading: no Retry when the failure's cause is not retryable |
+| 5 | Retry is offered for a leftover that cannot be resumed, where it does nothing | `testRetryOnOneFailedTileResumesOnlyThatUpload`: that tile reads "Upload failed" and is no button |
 | 6 | A failure without a record keeps a tile | by reading: `releaseSelection` drops the pick, so there is no row |
+| 7 | Retry on one tile restarts the other failed clips too | same test: the other failed clip still waits for its own Retry |
+| 8 | Retry brings the clip back as a second tile, or attaches the others again | same test: the three clips from before plus exactly the tapped one, "4 clips" |
+
+Rows 7 and 8, and the test for row 5, were added in review (#2891). In that test the clip that cannot be resumed is made
+by the fixture: its upload record loses its server ID, and the app's own attach step then turns it down.
 
 ## Unchanged
 
