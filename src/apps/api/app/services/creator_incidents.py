@@ -49,6 +49,8 @@ from app.kria.turn_outcome import (
 )
 from app.models import (
     CreationThread,
+    CreationThreadEvent,
+    CreativeBriefVersion,
     CreatorAgentExecution,
     CreatorAgentTurn,
     CreatorIncident,
@@ -349,6 +351,146 @@ def group_incidents(
     }
 
 
+# ── replies that contradict their own draft (PR 2) ──────────────────────────
+
+# The lead said "I couldn't do that." while the same draft changed something (KRI-1783).
+COULDNT_OVER_CHANGE = "couldnt_over_change"
+
+
+def couldnt_leads() -> frozenset[str]:
+    """Every "I couldn't do that/those." lead the server writes, in each reply language. The
+    lead is the server's own copy (`outcome_lead`), never the creator's words (KRI-667)."""
+    from app.kria.editor_receipts import outcome_lead  # noqa: PLC0415
+    from app.kria.reply_language import reply_language_for  # noqa: PLC0415
+
+    leads = set()
+    for language in (None, "tr", "de"):
+        with reply_language_for(language):
+            for total in (1, 2):
+                leads.add(
+                    outcome_lead(
+                        total=total, failed=total, completed=0, partial=False, unchecked=False
+                    )
+                )
+    return frozenset(leads)
+
+
+def _records(value: Any) -> list[Mapping[str, Any]]:
+    return [v for v in value if isinstance(v, Mapping)] if isinstance(value, list) else []
+
+
+def detect_reply(
+    payload: Mapping[str, Any], requirements: list[Any] | None, *, leads: frozenset[str]
+) -> list[str]:
+    """The contradiction codes of one stored `draft_applied` payload, code-shaped only.
+
+    `reply_consistency.contradictions` (needs the brief the receipts were bound to) gives
+    `<kind>:<capability>`; a "couldn't" lead over a draft that listed other changes gives
+    `couldnt_over_change`. Reads the reply's structure, stores none of its text.
+    """
+    from app.kria.reply_consistency import contradictions  # noqa: PLC0415
+
+    receipts = [r for r in _records(payload.get("requirement_receipts")) if r.get("requirement_id")]
+    codes: set[str] = set()
+    if receipts and requirements:
+        try:
+            found = contradictions(
+                requirements, receipts, disclosures=_records(payload.get("not_applied"))
+            )
+        except Exception:  # noqa: BLE001 - an odd old payload is not a contradiction
+            found = []
+        codes.update(code_only(f"{c.kind}:{c.capability}") for c in found)
+    lead = payload.get("reply_lead")
+    also = payload.get("also_changed")
+    if (
+        receipts
+        and isinstance(lead, str)
+        and isinstance(also, list)
+        and also
+        and all(r.get("status") == "not_possible" for r in receipts)
+        and any(lead.startswith(known) for known in leads)
+    ):
+        codes.add(COULDNT_OVER_CHANGE)
+    return sorted(c for c in codes if c)
+
+
+def _bound_version(payload: Mapping[str, Any]) -> int | None:
+    versions = [
+        r.get("brief_version")
+        for r in _records(payload.get("requirement_receipts"))
+        if isinstance(r.get("brief_version"), int)
+    ]
+    return max(versions) if versions else None
+
+
+def _requirements(rows, payload, at) -> list[Any] | None:
+    """The live requirements of the brief the receipts were bound to (else the newest one
+    written before the reply); None when there is none or it does not validate."""
+    from app.kria.brief import CreativeBrief  # noqa: PLC0415
+
+    wanted = _bound_version(payload)
+    if wanted is not None:
+        row = next((r for r in rows if r.version == wanted), None)
+    else:
+        row = max(
+            (r for r in rows if r.created_at is None or at is None or r.created_at <= at),
+            key=lambda r: r.version,
+            default=None,
+        )
+    if row is None:
+        return None
+    try:
+        return CreativeBrief.model_validate(
+            {"version": int(row.version), "requirements": row.requirements or []}
+        ).live()
+    except Exception:  # noqa: BLE001 - a corrupt brief row: check the lead only
+        return None
+
+
+async def _reply_events(db: AsyncSession, turns) -> list[Any]:
+    """The `draft_applied` events of the turns read in this batch (no cursor of their own)."""
+    if not turns:
+        return []
+    payload = CreationThreadEvent.payload
+    pairs = {(t.thread_id, str(t.id)) for t in turns}
+    rows = list(
+        await db.execute(
+            select(
+                CreationThreadEvent.id,
+                CreationThreadEvent.thread_id,
+                CreationThreadEvent.created_at,
+                payload["turn_id"].astext.label("turn_id"),
+                payload["requirement_receipts"].label("requirement_receipts"),
+                payload["not_applied"].label("not_applied"),
+                payload["also_changed"].label("also_changed"),
+                payload["reply_lead"].label("reply_lead"),
+            ).where(
+                CreationThreadEvent.event_type == "draft_applied",
+                CreationThreadEvent.thread_id.in_({t.thread_id for t in turns}),
+                payload["turn_id"].astext.in_([str(t.id) for t in turns]),
+            )
+        )
+    )
+    # Both filters hold separately; keep only an event whose turn is in its own thread.
+    return [r for r in rows if (r.thread_id, r.turn_id) in pairs]
+
+
+async def _briefs(db: AsyncSession, thread_ids) -> dict[uuid.UUID, list[Any]]:
+    if not thread_ids:
+        return {}
+    out: dict[uuid.UUID, list[Any]] = defaultdict(list)
+    for row in await db.execute(
+        select(
+            CreativeBriefVersion.thread_id,
+            CreativeBriefVersion.version,
+            CreativeBriefVersion.requirements,
+            CreativeBriefVersion.created_at,
+        ).where(CreativeBriefVersion.thread_id.in_(thread_ids))
+    ):
+        out[row.thread_id].append(row)
+    return out
+
+
 # ── refresh (the timer-driven writer) ───────────────────────────────────────
 
 LOCK_ID = 202612191809
@@ -570,6 +712,8 @@ async def refresh(db: AsyncSession, *, now: datetime | None = None) -> dict[str,
     stalled = [j for j in (await db.execute(_stalled_job_query(now))).all() if j.id not in seen]
     projects = await _job_projects(db, [*jobs, *stalled])
     links = await _turn_links(db, [t.id for t in turns if t.status == TURN_FAILED or t.cleared])
+    events = await _reply_events(db, turns)
+    briefs = await _briefs(db, {e.thread_id for e in events})
 
     inserted: Counter = Counter()
     set_aside: Counter = Counter()
@@ -621,6 +765,26 @@ async def refresh(db: AsyncSession, *, now: datetime | None = None) -> dict[str,
             item_ids, job_ids = touched[project]
             item_ids.update(i for i in (t.active_plan_item_id,) if i)
             job_ids.update(j for j in (t.active_job_id,) if j)
+    creators = {t.thread_id: t.creator_id for t in turns}
+    leads = couldnt_leads()
+    for e in events:
+        payload = e._mapping
+        codes = detect_reply(
+            payload, _requirements(briefs.get(e.thread_id, []), payload, e.created_at), leads=leads
+        )
+        occurrences = [
+            Occurrence("contradiction", "chat", code, code, e.created_at) for code in codes
+        ]
+        await store(
+            "event",
+            e,
+            Detection(occurrences),
+            {
+                "creator_id": creators[e.thread_id],
+                "thread_id": e.thread_id,
+                "project_key": str(e.thread_id),
+            },
+        )
     for j in [*jobs, *stalled]:
         project, thread_id = projects[j.id]
         detection = detect_job(j._mapping, now)
@@ -670,6 +834,7 @@ async def refresh(db: AsyncSession, *, now: datetime | None = None) -> dict[str,
         "caught_up": caught_up,
         "lag_seconds": 0 if caught_up or not behind else int((now - min(behind)).total_seconds()),
         "turns_read": len(turns),
+        "replies_read": len(events),
         "jobs_read": len(jobs) + len(stalled),
         "inserted": dict(inserted),
         "recovered": recovered,
@@ -703,7 +868,13 @@ DEFINITIONS: dict[str, str] = {
         "Work that stopped without an answer: a chat turn out of claims, a phone render the reaper "
         "gave up on, a cloud render with no worker heartbeat for 30 minutes."
     ),
-    "contradiction": "A reply that said an edit was applied when it was not (not stored yet).",
+    "contradiction": (
+        "A reply whose lines disagree with each other or with its own draft: a Done beside a "
+        "heads-up that the same thing won't be applied (draft_self), a can't that names another "
+        'capability than the ask (wrong_capability), or "I couldn\'t do that." over a draft '
+        "that changed something (couldnt_over_change, KRI-1783). Read from the reply's structure "
+        "and the server's own lead; no reply text is stored."
+    ),
     "repeated": (
         "The group's failure came back: one creator twice within 7 days, or two creators. A "
         "one-off group (repeated false) stays listed after every repeat: a failure in groups, a "
