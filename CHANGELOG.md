@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.85.0] - 2026-12-23
+
+### Changed
+- feat(api): flag replies that contradict their own draft (KRI-1809 PR 2) (#2811) <!-- release-pr: 2811 -->
+
 ## [0.92.84.0] - 2026-12-23
 
 ### Changed
