@@ -4965,6 +4965,36 @@
    "app/services/creator_render_contract.py",
    "This video leaves out one detail I couldn't match exactly",
    "Bu videoda tam tutturamadığım bir ayrıntı eksik"
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "An undo has to come first, and only once. Nothing was changed.",
+   "Geri alma en başta ve yalnızca bir kez olmalı. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "I didn't do this part: {request}.",
+   "Bu kısmı yapmadım: {request}."
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "I undid my last change ({what}). Then: {then}. Save when you're happy with it.",
+   "Son değişikliğimi geri aldım ({what}). Ardından: {then}. Memnun kaldığında kaydet."
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "That change can't follow an undo in the same message. Nothing was changed.",
+   "Bu değişiklik aynı mesajda bir geri almanın ardından yapılamıyor. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/routes/_copilot.py",
+   "I couldn't make that change, so I left everything as it was, my last change included. Tell me what to change, or say \"undo\" to only undo my last change.",
+   "Bu değişikliği yapamadım, o yüzden son değişikliğim dahil her şeyi olduğu gibi bıraktım. Neyi değiştireyim söyle ya da yalnızca son değişikliğimi geri almam için \"geri al\" de."
+  ],
+  [
+   "app/routes/_copilot.py",
+   "I can't undo my last change from chat right now, so I left everything as it was and didn't make the new change either. Tell me exactly what to change and I'll do just that.",
+   "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden her şeyi olduğu gibi bıraktım ve yeni değişikliği de yapmadım. Neyi değiştireyim, tam olarak söyle; yalnızca onu yapayım."
   ]
  ],
  "retired": [
@@ -6247,6 +6277,11 @@
    "app/services/kria_editor_ops_diff.py",
    "Made {who} smaller ({old:g}→{new:g}px)",
    "{who} küçülttüm ({old:g}→{new:g}px)"
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "Undo has to be its own request. Nothing was changed.",
+   "Geri alma ayrı bir istek olmalı. Hiçbir şey değişmedi."
   ]
  ]
 }
