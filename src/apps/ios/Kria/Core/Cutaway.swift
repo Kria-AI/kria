@@ -61,6 +61,16 @@ struct CutawayQuote: Codable, Equatable, Sendable {
     }
 }
 
+/// KRI-1888: the version a move may take off the card, and where in its file the phone shows it start. The phone never
+/// writes the draft, so a trim made here and not saved yet reaches the server only this way; the server keeps it for when
+/// she comes back to that version. Without it the server keeps the draft's own trim.
+struct CutawayLeaving: Equatable, Sendable {
+    let takeID: String
+    let trimS: Double
+
+    var body: [String: JSONValue] { ["left_take_id": .string(takeID), "left_trim_s": .number(trimS)] }
+}
+
 enum CutawayAsk: Equatable, Sendable {
     case words(String, saidAt: Double)
     case cutaway(String)
@@ -71,14 +81,16 @@ struct CutawayOffer: Equatable, Sendable, Identifiable {
     static let eventType = "cutaway_offer"
 
     let itemID: String
+    let offerID: String
     let cutawayID: String
     let quote: String
     let saidAt: Double
     let sequence: Int
 
-    var id: String { "cutaway-\(cutawayID)" }
+    var id: String { "cutaway-\(offerID.isEmpty ? cutawayID : offerID)" }
 
-    /// One offer per clip of this edit, where it was first made.
+    /// One card per offer of this edit. Asking again posts a new offer_id, so a new card shows.
+    /// An older event with no offer_id still draws once per clip, where it was first made.
     static func offers(in events: [ThreadEvent], itemID: String?) -> [Self] {
         guard let itemID else { return [] }
         var seen: Set<String> = []
@@ -87,8 +99,11 @@ struct CutawayOffer: Equatable, Sendable, Identifiable {
                   let item = payload["item_id"]?.stringValue, item.caseInsensitiveCompare(itemID) == .orderedSame,
                   let cutawayID = payload["cutaway_id"]?.stringValue, !cutawayID.isEmpty,
                   let quote = payload["quote"]?.stringValue, !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  let saidAt = payload["said_at_s"]?.numberValue, seen.insert(cutawayID).inserted else { return nil }
-            return Self(itemID: item, cutawayID: cutawayID, quote: quote, saidAt: saidAt, sequence: event.sequence)
+                  let saidAt = payload["said_at_s"]?.numberValue else { return nil }
+            let offerID = payload["offer_id"]?.stringValue ?? ""
+            let key = offerID.isEmpty ? cutawayID : offerID
+            guard seen.insert(key).inserted else { return nil }
+            return Self(itemID: item, offerID: offerID, cutawayID: cutawayID, quote: quote, saidAt: saidAt, sequence: event.sequence)
         }
     }
 }
@@ -135,9 +150,9 @@ protocol CutawayClient: Sendable {
     func quoteCutaway(itemID: String, _ ask: CutawayAsk) async throws -> CutawayQuote
     func makeCutaway(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway
     func makeCutawayTake(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway
-    func pollCutaway(itemID: String, cutawayID: String) async throws -> Cutaway
-    func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String) async throws -> Cutaway
-    func undoCutawayChange(itemID: String, cutawayID: String, changeID: String) async throws -> Cutaway
+    func pollCutaway(itemID: String, cutawayID: String, leaving: CutawayLeaving?) async throws -> Cutaway
+    func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String, leaving: CutawayLeaving?) async throws -> Cutaway
+    func undoCutawayChange(itemID: String, cutawayID: String, changeID: String, leaving: CutawayLeaving?) async throws -> Cutaway
 }
 
 extension KriaAPIClient {
@@ -145,9 +160,13 @@ extension KriaAPIClient {
     func quoteCutaway(itemID: String, _ ask: CutawayAsk) async throws -> CutawayQuote { throw APIError.unsupported }
     func makeCutaway(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway { throw APIError.unsupported }
     func makeCutawayTake(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway { throw APIError.unsupported }
-    func pollCutaway(itemID: String, cutawayID: String) async throws -> Cutaway { throw APIError.unsupported }
-    func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String) async throws -> Cutaway { throw APIError.unsupported }
-    func undoCutawayChange(itemID: String, cutawayID: String, changeID: String) async throws -> Cutaway { throw APIError.unsupported }
+    func pollCutaway(itemID: String, cutawayID: String, leaving: CutawayLeaving?) async throws -> Cutaway { throw APIError.unsupported }
+    func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+        throw APIError.unsupported
+    }
+    func undoCutawayChange(itemID: String, cutawayID: String, changeID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+        throw APIError.unsupported
+    }
 }
 
 extension KriaAPI {
@@ -167,12 +186,14 @@ extension KriaAPI {
     func makeCutawayTake(itemID: String, _ quote: CutawayQuote) async throws -> Cutaway {
         try await cutaway(itemID, "/\(quote.cutawayID)/takes", ["digest": .string(quote.digest)])
     }
-    func pollCutaway(itemID: String, cutawayID: String) async throws -> Cutaway { try await cutaway(itemID, "/\(cutawayID)/poll", [:]) }
-    func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String) async throws -> Cutaway {
-        try await cutaway(itemID, "/\(cutawayID)/takes/\(takeID)/choose", [:])
+    func pollCutaway(itemID: String, cutawayID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+        try await cutaway(itemID, "/\(cutawayID)/poll", leaving?.body ?? [:])
     }
-    func undoCutawayChange(itemID: String, cutawayID: String, changeID: String) async throws -> Cutaway {
-        try await cutaway(itemID, "/\(cutawayID)/changes/\(changeID)/undo", [:])
+    func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+        try await cutaway(itemID, "/\(cutawayID)/takes/\(takeID)/choose", leaving?.body ?? [:])
+    }
+    func undoCutawayChange(itemID: String, cutawayID: String, changeID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+        try await cutaway(itemID, "/\(cutawayID)/changes/\(changeID)/undo", leaving?.body ?? [:])
     }
     private func cutaway<T: Decodable & Sendable>(_ itemID: String, _ path: String, _ body: [String: JSONValue]) async throws -> T {
         try await request(path: "plan-items/\(itemID)/cutaways" + path, method: "POST", bodyData: JSONEncoder().encode(body), decode: T.self)

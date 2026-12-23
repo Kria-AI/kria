@@ -183,6 +183,8 @@ class ResearchFailure(StrEnum):
     STALE = "stale"  # the draft changed while its sources were checked
     TIMED_OUT = "timed_out"  # the search, writer or reviewer did not answer in time
     SERVICE_ERROR = "service_error"  # the model service refused or failed the call
+    NO_ROOM = "no_room"  # no free spot for the text without covering other text (KRI-1847)
+    NO_PAUSE = "no_pause"  # a Talking edit has no pause long enough to read the text
     LEFT_OUT = "left_out"  # she chose the version without the sourced facts
 
 
@@ -192,6 +194,8 @@ class PartSearchOutcome(StrEnum):
 
     FOUND = "found"  # the search cited facts for the part
     NO_SOURCES = "no_sources"  # the search cited no fact for it
+    # KRI-1901: facts found, but none about what its footage shows long enough to read
+    NO_FIT = "no_fit"
     SEARCH_FAILED = "search_failed"  # the answer could not be read
     TIMED_OUT = "timed_out"  # no answer within its own time limit or the turn's
     REFUSED = "refused"  # the cost guard refused it before the provider was called

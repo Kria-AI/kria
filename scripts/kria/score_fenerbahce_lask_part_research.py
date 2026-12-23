@@ -36,7 +36,8 @@ Failure modes (written before the fix; each is a check below):
 7. A part with no city or no public setting is searched for something the footage does not show.
 8. Two parts ask the same words: one search paid twice.
 9. A part's fact lands on another part, or the score lands before the match.
-10. The hook over the opening part is not that part's own line.
+10. The hook over the opening part uses a part's fact its clips do not show (KRI-1901: her
+    arrival, a parking lot, under the market's name): it names the occasion instead.
 11. The cache key misses a part's query, so a result researched for other words is replayed.
 12. With the switch off anything changes.
 
@@ -101,9 +102,10 @@ _PART_LINES = {
             ("", "Around 100 market stands", "100 market"),
         ],
     },
+    # KRI-1901: the Linz streets show red flares, so only the flares fact may go over them.
     "p2": {
-        "A": [("Hauptplatz", "Baroque townhouses", "Baroque townh")],
-        "B": [("", "Baroque Hauptplatz in Linz", "Baroque townh")],
+        "A": [("Bengal flares", "Glare and dense smoke", "Bengal flares")],
+        "B": [("", "Bengal flares glare and smoke", "Bengal flares")],
     },
 }
 _GOAL_LINES = [
@@ -208,7 +210,8 @@ def _fact_with(facts: list, words: str) -> str:
 def _writer(calls: list, design: str | None) -> Any:
     """One line per window offered (a design's ``max_captions``), each from its own facts: a
     part's window from that part's, every other window from the match's. The hook is the opening
-    part's own line when that part has facts, else it names the occasion."""
+    part's own line from the facts its clips show (``hook_window.fits``, KRI-1901), else it names
+    the occasion."""
     from app.services.researched_text import DesignedCopyOutput
 
     def write(_self: Any, copy_input: Any, ctx: Any = None) -> Any:
@@ -261,15 +264,10 @@ def _writer(calls: list, design: str | None) -> Any:
             captions.append(caption)
         if design is None:
             return _legacy(captions, windows, facts)
-        hook_part = (copy_input.snapshot.get("hook_window") or {}).get("part") or {}
-        own = [
-            fact
-            for fact in facts
-            if fact.part_id and fact.part_id == hook_part.get("part_id")
-        ]
+        fits = (copy_input.snapshot.get("hook_window") or {}).get("fits") or []
         hook = (
-            {"text": "Salzburg before kick-off", "evidence_ids": [own[0].id]}
-            if own
+            {"text": "Salzburg before kick-off", "evidence_ids": [fits[0]]}
+            if fits
             else {"text": "Fenerbahçe away at LASK", "evidence_ids": [facts[0].id]}
         )
         return DesignedCopyOutput.model_validate({"hook": hook, "captions": captions})
@@ -531,16 +529,26 @@ def _part_lines_problem(
     if set(split) - {"topic", "p1", "p2"}:
         return f"{design}: a row cites facts of two sources: {sorted(split)}"
     hook = [row for row in view if row["level"] == "hook"]
-    if not hook or hook[0]["source"] != "p1" or not set(hook[0]["items"]) <= salzburg:
-        return f"{design}: the video does not open on Salzburg's own line: {hook}"
+    # KRI-1901: the opening is her arrival (a parking lot, a street, a Spar), not the market.
+    if (
+        not hook
+        or hook[0]["source"] != "topic"
+        or not set(hook[0]["items"]) <= salzburg
+    ):
+        return (
+            f"{design}: the video does not open on the occasion over Salzburg: {hook}"
+        )
     lines = [row for row in split.get("p1", []) if row["level"] != "hook"]
     if not lines or not items(lines) <= salzburg:
         return f"{design}: no Salzburg line after the hook, or one off the Salzburg footage"
-    if not {"7335", "baabdc96"} <= items(lines):
-        return f"{design}: the market and the Konditorei are not under a Salzburg line"
+    # The market's facts over the market photos only: never the Konditorei (1.2 s, too short
+    # for a line of its own).
+    if "7335" not in items(lines) or "baabdc96" in items(lines):
+        return f"{design}: the market's line is not over the market photos alone"
     if not split.get("p2") or items(split["p2"]) != linz:
         return f"{design}: no line over the Linz streets, or one off them"
-    if not split.get("topic") or not items(split["topic"]) <= set(_STADIUM):
+    topic = [row for row in split.get("topic", []) if row["level"] != "hook"]
+    if not topic or not items(topic) <= set(_STADIUM):
         return f"{design}: the match facts are not exactly over the stadium"
     if any(not row["sources"] for row in view):
         return f"{design}: a row has no source"
@@ -643,7 +651,7 @@ def run_checks(monkeypatch: Any, mixed: Any, fixtures: dict) -> list[dict]:
             why = f"a part's search has no time limit of its own: {caps}"
         elif {k: (v["outcome"], v.get("facts")) for k, v in got.items()} != {
             "p1": ("found", 4),
-            "p2": ("found", 4),
+            "p2": ("found", 5),
         }:
             why = f"the receipt is not both parts found (Linz's score dropped): {got}"
         return _check(

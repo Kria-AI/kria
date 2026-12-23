@@ -2,6 +2,266 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.82.0] - 2026-12-23
+
+### Changed
+- feat(api): flag repeat creator failures, grouped by stage and code (KRI-1809) (#2807) <!-- release-pr: 2807 -->
+
+## [0.92.81.0] - 2026-12-23
+
+### Changed
+- fix(kria): a message sent while Kria works builds on the draft the earlier turn wrote (KRI-1883) (#2872) <!-- release-pr: 2872 -->
+
+## [0.92.80.0] - 2026-12-23
+
+### Changed
+- fix(api): German time words date the match search (KRI-1896) (#2858) <!-- release-pr: 2858 -->
+
+## [0.92.79.0] - 2026-12-23
+
+### Fixed
+- fix(ios): the text-look tiles carry design-preview-strip again (KRI-1902) (#2888) <!-- release-pr: 2888 -->
+
+## [0.92.78.0] - 2026-12-23
+
+### Changed
+- docs(agents): fit autoship checks and three CLAUDE.md rules to the team (KRI-1908) (#2884) <!-- release-pr: 2884 -->
+
+## [0.92.77.0] - 2026-12-23
+
+### Changed
+- Fix asking for a clip in chat before generated clips are switched on (KRI-1891) (#2879) <!-- release-pr: 2879 -->
+
+## [0.92.76.0] - 2026-12-23
+
+### Changed
+- fix(kria): a part's sourced line only over footage that shows it (KRI-1901) (#2881) <!-- release-pr: 2881 -->
+
+## [0.92.75.0] - 2026-12-22
+
+### Changed
+- test(api): count only this database's worker-loop connections (KRI-1900 follow-up) (#2882) <!-- release-pr: 2882 -->
+
+## [0.92.74.0] - 2026-12-22
+
+### Changed
+- fix(editor-chat): "no, not that, do X" undoes the last change and does X in one turn (KRI-1848 PR C) (#2863) <!-- release-pr: 2863 -->
+
+## [0.92.73.0] - 2026-12-22
+
+### Changed
+- fix(api): the guided-voiceover test fake no longer outlives its test (KRI-1892) (#2861) <!-- release-pr: 2861 -->
+
+## [0.92.72.0] - 2026-12-22
+
+### Changed
+- docs(agents): fix stale and conflicting skill instructions (KRI-1906) (#2880) <!-- release-pr: 2880 -->
+
+## [0.92.71.0] - 2026-12-22
+
+### Changed
+- docs: point agents at /verify and /autoship, drop removed gstack skills (KRI-1904) (#2878) <!-- release-pr: 2878 -->
+
+## [0.92.70.0] - 2026-12-22
+
+### Changed
+- test(ios): a clip is changed in an edit opened from the Gallery (KRI-1890) (#2873) <!-- release-pr: 2873 -->
+
+## [0.92.69.0] - 2026-12-22
+
+### Changed
+- fix(kria): a clip version's unsaved trim survives closing the app and Undo (KRI-1888) (#2871) <!-- release-pr: 2871 -->
+
+## [0.92.68.0] - 2026-12-22
+
+### Changed
+- fix(ios): newest Visuals read wins and a dropped ask is read again (KRI-1889) (#2867) <!-- release-pr: 2867 -->
+
+## [0.92.67.0] - 2026-12-22
+
+### Changed
+- docs(fal): physical iPhone checklist and evidence template for the 11 generated effects (KRI-1834) (#2870) <!-- release-pr: 2870 -->
+
+## [0.92.66.0] - 2026-12-22
+
+### Changed
+- feat(kria): ship dispatch and cloud renders when a creative commitment cannot be kept (#2877) <!-- release-pr: 2877 -->
+
+## [0.92.65.0] - 2026-12-22
+
+### Changed
+- perf(kria): speed up suggestion end-to-end tests (KRI-1900) (#2876) <!-- release-pr: 2876 -->
+
+## [0.92.64.0] - 2026-12-22
+
+### Changed
+- fix(kria): keep every confirmed camera-audio source in a speech montage (#2874) <!-- release-pr: 2874 -->
+
+## [0.92.63.0] - 2026-12-22
+
+### Changed
+- feat(kria): ship a phone render when a creative commitment cannot be kept (#2875) <!-- release-pr: 2875 -->
+
+## [0.92.62.0] - 2026-12-21
+
+### Changed
+- fix(kria): undoing a scene change brings the earlier scene back on its trimmed frames (KRI-1870) (#2866) <!-- release-pr: 2866 -->
+
+## [0.92.61.0] - 2026-12-21
+
+### Changed
+- fix(kria): a turn that ends in a question stores no clip-order row (KRI-1873) (#2865) <!-- release-pr: 2865 -->
+
+## [0.92.60.0] - 2026-12-21
+
+### Changed
+- fix(ios): record how the app's last run ended; re-read suggestions after the editor is gone (KRI-1849) (#2857) <!-- release-pr: 2857 -->
+
+## [0.92.59.0] - 2026-12-21
+
+### Changed
+- test(kria): a story part with only a blocked window is not searched, a free one still is (KRI-1893) (#2864) <!-- release-pr: 2864 -->
+
+## [0.92.58.0] - 2026-12-21
+
+### Changed
+- fix(kria): read "last week" on the day its message was sent (KRI-1860) (#2868) <!-- release-pr: 2868 -->
+
+## [0.92.57.0] - 2026-12-21
+
+### Fixed
+- fix(kria): Turkish chat says its steps, colours, sizes and names in Turkish (KRI-1845) (#2856) <!-- release-pr: 2856 -->
+
+## [0.92.56.0] - 2026-12-21
+
+### Changed
+- fix(kria): the review tells a dropped change from a missing text; a place label stays on its clips (KRI-1847) (#2850) <!-- release-pr: 2850 -->
+
+## [0.92.55.0] - 2026-12-21
+
+### Changed
+- fix(ios): keep the chat at its end after scrolling to the newest message (KRI-1886) (#2844) <!-- release-pr: 2844 -->
+
+## [0.92.54.0] - 2026-12-21
+
+### Changed
+- test(locks): guards that keep the creator locked first, plus creator craft's lock (KRI-1865 T5) (#2855) <!-- release-pr: 2855 -->
+
+## [0.92.53.0] - 2026-12-21
+
+### Changed
+- fix(locks): store a generated picture with no lock held (KRI-1865 PR C) (#2854) <!-- release-pr: 2854 -->
+
+## [0.92.52.0] - 2026-12-21
+
+### Changed
+- fix(kria): research refusals in the chat's language, with the real reason (KRI-1847) (#2836) <!-- release-pr: 2836 -->
+
+## [0.92.51.0] - 2026-12-21
+
+### Changed
+- Beat hardening: time limits on untimed Beat tasks, light-sized memory recycle, broker socket timeouts (KRI-1650) (#2812) <!-- release-pr: 2812 -->
+
+## [0.92.50.0] - 2026-12-21
+
+### Changed
+- fix(ios): one tap on the composer after the editor; waiting bar shows busy and spaces its controls (KRI-1849) (#2832) <!-- release-pr: 2832 -->
+
+## [0.92.49.0] - 2026-12-21
+
+### Changed
+- test(ios): fix the flaky changed-scene test, explain the scrub-follow flake, CI repeat job (KRI-1861) (#2851) <!-- release-pr: 2851 -->
+
+## [0.92.48.0] - 2026-12-21
+
+### Changed
+- feat(api): record what the iPhone saw when a send or save failed (KRI-1810, server) (#2824) <!-- release-pr: 2824 -->
+
+## [0.92.47.0] - 2026-12-21
+
+### Changed
+- fix(locks): plan tasks lock the creator and her media lock first (KRI-1865 PR B) (#2853) <!-- release-pr: 2853 -->
+
+## [0.92.46.0] - 2026-12-21
+
+### Fixed
+- fix(kria): name, offer and group Turkish chat replies truthfully (KRI-1845) (#2852) <!-- release-pr: 2852 -->
+
+## [0.92.45.0] - 2026-12-21
+
+### Fixed
+- fix(kria): a title look she picked keeps going when she asks for a title colour, in her colour (KRI-1864) (#2848) <!-- release-pr: 2848 -->
+
+## [0.92.44.0] - 2026-12-21
+
+### Changed
+- fix(api): delete a kept take file once the last edit lets go of it (KRI-1866) (#2833) <!-- release-pr: 2833 -->
+
+## [0.92.43.0] - 2026-12-21
+
+### Changed
+- fix(captions): stop a chat caption move before the face (KRI-1844 PR C) (#2829) <!-- release-pr: 2829 -->
+
+## [0.92.42.0] - 2026-12-21
+
+### Changed
+- Batch portable journey-offline pytest steps onto four workers (#2849) <!-- release-pr: 2849 -->
+
+## [0.92.41.0] - 2026-12-20
+
+### Changed
+- Light worker restarts itself when its embedded Beat dies or goes silent (KRI-1650) (#2810) <!-- release-pr: 2810 -->
+
+## [0.92.40.0] - 2026-12-20
+
+### Changed
+- chore(research): weekly TikTok artifact refresh 2026-12-06 (#2721) <!-- release-pr: 2721 -->
+
+## [0.92.39.0] - 2026-12-20
+
+### Changed
+- fix(ios): render a slide's exact tilt preview once the drag rests, not once per step (KRI-1885) (#2837) <!-- release-pr: 2837 -->
+
+## [0.92.38.0] - 2026-12-20
+
+### Changed
+- Add a pstack verification skill for the Kria web app and iOS simulator (#2761) <!-- release-pr: 2761 -->
+
+## [0.92.37.0] - 2026-12-20
+
+### Fixed
+- fix(kria): never announce the previous video as ready before a remake is queued (KRI-1863) (#2823) <!-- release-pr: 2823 -->
+
+## [0.92.36.0] - 2026-12-20
+
+### Changed
+- ios(chat): pin after a resize everywhere, report a blank chat (KRI-1846) (#2815) <!-- release-pr: 2815 -->
+
+## [0.92.35.0] - 2026-12-20
+
+### Changed
+- test(prod-profile): record 109 production-on switches in the prod flag snapshot (KRI-1879) (#2822) <!-- release-pr: 2822 -->
+
+## [0.92.34.0] - 2026-12-20
+
+### Changed
+- fix(ios): "I don't want this plan" and "Use this order" never race (KRI-1862) (#2806) <!-- release-pr: 2806 -->
+
+## [0.92.33.0] - 2026-12-20
+
+### Changed
+- feat(api): admin list of every signup and what they tried to make (KRI-1807) (#2808) <!-- release-pr: 2808 -->
+
+## [0.92.32.0] - 2026-12-20
+
+### Changed
+- fix(editor-chat): count clips as the screen plays them and name the one removed (KRI-1848 PR A) (#2818) <!-- release-pr: 2818 -->
+
+## [0.92.31.0] - 2026-12-20
+
+### Changed
+- fix(api): delete a generated take's files when its post is deleted (KRI-1866) (#2820) <!-- release-pr: 2820 -->
+
 ## [0.92.30.0] - 2026-12-20
 
 ### Changed

@@ -133,7 +133,7 @@ def script_dir() -> ScriptDirectory:
 
 def test_single_alembic_head(script_dir: ScriptDirectory) -> None:
     heads = script_dir.get_heads()
-    assert heads == ["0147"], f"expected a single head 0147, got {heads}"
+    assert heads == ["0150"], f"expected a single head 0150, got {heads}"
 
 
 def test_video_poster_cleanup_sweep_index_matches_query_order() -> None:
@@ -190,6 +190,51 @@ def test_video_poster_cleanup_index_migration_is_concurrent(monkeypatch) -> None
     assert events[-1] == "exit"
     assert len(events) == 3
     assert "DROP INDEX CONCURRENTLY IF EXISTS" in events[1][1]
+
+
+def test_0150_builds_the_concurrent_turn_index_before_any_transactional_ddl(monkeypatch) -> None:
+    """An autocommit block commits the DDL before it. If the concurrent index failed after
+    the tables, they stayed while 0150 went unrecorded, and the retry's create_table failed."""
+    migration = importlib.import_module("app.migrations.versions.0150_creator_incidents")
+    events: list[object] = []
+
+    class AutocommitBlock:
+        def __enter__(self):
+            events.append("enter")
+
+        def __exit__(self, *_args):
+            events.append("exit")
+
+    class Context:
+        def autocommit_block(self):
+            return AutocommitBlock()
+
+    monkeypatch.setattr(migration.op, "get_context", lambda: Context())
+    monkeypatch.setattr(migration.op, "execute", lambda sql: events.append(("execute", sql)))
+    monkeypatch.setattr(
+        migration.op, "create_table", lambda name, *a, **k: events.append(("table", name))
+    )
+    monkeypatch.setattr(
+        migration.op, "create_index", lambda name, *a, **k: events.append(("index", name))
+    )
+
+    migration.upgrade()
+
+    assert events[:4] == [
+        "enter",
+        ("execute", f"DROP INDEX CONCURRENTLY IF EXISTS {migration.TURN_INDEX}"),
+        (
+            "execute",
+            f"CREATE INDEX CONCURRENTLY {migration.TURN_INDEX}"
+            " ON creator_agent_turns (updated_at, id)",
+        ),
+        "exit",
+    ]
+    assert "enter" not in events[4:]
+    assert {name for kind, name in events[4:] if kind == "table"} == {
+        "creator_incidents",
+        "creator_incident_cursor",
+    }
 
 
 def test_storage_attempt_cleanup_sweep_index_matches_query_order() -> None:

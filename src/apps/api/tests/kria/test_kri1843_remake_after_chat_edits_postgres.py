@@ -191,11 +191,14 @@ def _scripted(monkeypatch) -> SimpleNamespace:
         LOGO: [BriefUpdate(kind="style", scope="global", description=LOGO)],
     }
 
-    async def extractor(_inputs, *, creator_request, **_kwargs):  # noqa: ANN001, ANN202
+    async def extractor(inputs, *, creator_request, **_kwargs):  # noqa: ANN001, ANN202
         latest = next((m for m in updates if creator_request.rstrip().endswith(m)), None)
+        # KRI-1845: the logo's refusal no longer offers "redo" (a remake cannot add a 3D logo),
+        # so her "redo" reaches the extractor, which reads it as a rebuild, as production's does.
+        rebuild = inputs.agent_input.user_message.strip() == "redo"
         return SimpleNamespace(
             brief_updates=list(updates.get(latest, [])),
-            request_scope="edit",
+            request_scope="rebuild" if rebuild else "edit",
             clarification=None,
         )
 
@@ -254,7 +257,8 @@ def _approval_binding(turn_id) -> BriefBinding:  # noqa: ANN001
 
 async def _chat_to_redo(saved: SimpleNamespace, *, logo: bool = True) -> SimpleNamespace:
     """Production's order: ask for a title, skip it, ask for hers (an in-place edit), ask for a 3D
-    logo (refused, with the redo offer), then "redo"."""
+    logo (refused; since KRI-1845 with no redo offer, which a remake could not keep), then
+    "redo"."""
     chat = saved.chat
     asked = await chat.send("Add an opening title", {})
     assert asked.payload["choice_question"]["kind"] == "creative_copy_authorship", asked.content
@@ -271,7 +275,7 @@ async def _chat_to_redo(saved: SimpleNamespace, *, logo: bool = True) -> SimpleN
         return SimpleNamespace(chat=chat, skipped=skipped, titled=titled, redone=redone)
     refused = await chat.send(LOGO, {})
     assert refused.event_type == "assistant_response", refused.content
-    assert "redo" in refused.content, refused.content
+    assert planner._REDO_OFFER not in refused.content, refused.content
     receipts = {r["requirement_id"]: r for r in refused.payload["requirement_receipts"]}
     assert [r["status"] for r in receipts.values()] == ["not_possible"]
     redone = await chat.send("redo", copy.deepcopy(REDO))

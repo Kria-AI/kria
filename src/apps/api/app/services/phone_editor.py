@@ -652,6 +652,18 @@ def _rebind_editor_render_contract(
         )
 
 
+def _pin_editor_recipe(staged: Any, request: Any, *, base_generation: str) -> bool:
+    """A manual Save stays a strict creative probe.
+
+    Production renders read the job's stamped mode and ship with a note. A Save
+    still raises, so the editor can relax the one requirement the creator moved
+    (KRI-736) instead of pinning a contract the recipe no longer meets.
+    """
+    return pin_device_request(
+        staged, request, base_generation=base_generation, creative_check_mode="enforce"
+    )
+
+
 def _compile_editor_commit(
     job: Any,
     staged: _StagedJob,
@@ -681,7 +693,7 @@ def _compile_editor_commit(
             revision=previous.identity.recipe_revision + 1,
             recipe=recipe,
         )
-        pin_device_request(staged, request, base_generation=prep["generation"])
+        _pin_editor_recipe(staged, request, base_generation=prep["generation"])
         variant = next(
             v for v in staged.assembly_plan["variants"] if v.get("variant_id") == variant_id
         )
@@ -841,7 +853,7 @@ def _compile_editor_commit(
             revision=previous.identity.recipe_revision + 1,
             recipe=recipe,
         )
-        pin_device_request(staged, request, base_generation=prep["generation"])
+        _pin_editor_recipe(staged, request, base_generation=prep["generation"])
         for variant in staged.assembly_plan["variants"]:
             if variant.get("variant_id") == variant_id:
                 variant["render_status"] = "awaiting_device"
@@ -2013,7 +2025,7 @@ def _compile_subtitled_editor_commit(
         revision=previous.identity.recipe_revision + 1,
         recipe=recipe,
     )
-    pin_device_request(staged, request, base_generation=prep["generation"])
+    _pin_editor_recipe(staged, request, base_generation=prep["generation"])
 
     labels, paths = _settle_lane_labels_and_paths(
         lanes, labels, paths, prep=prep, sfx_catalog_paths=sfx_catalog_paths
@@ -2762,7 +2774,7 @@ def _compile_narrated_editor_commit(
     )
     # The cleaned-narration binding (KRI-277) carries over: the voiceover
     # asset is unchanged, and `pin_device_request` reuses a matching binding.
-    pin_device_request(staged, request, base_generation=prep["generation"])
+    _pin_editor_recipe(staged, request, base_generation=prep["generation"])
     for row in staged.assembly_plan["variants"]:
         if row.get("variant_id") != variant_id:
             continue
@@ -2911,7 +2923,7 @@ def _compile_voiceover_montage_editor_commit(
         revision=previous.identity.recipe_revision + 1,
         recipe=recipe,
     )
-    pin_device_request(staged, request, base_generation=prep["generation"])
+    _pin_editor_recipe(staged, request, base_generation=prep["generation"])
     for row in staged.assembly_plan["variants"]:
         if row.get("variant_id") != variant_id:
             continue

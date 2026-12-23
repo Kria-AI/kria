@@ -74,6 +74,7 @@ from tests.evals.request_following.test_kri881_research_before_approval import (
     INSTITUTIONAL,
     _dispose_async_engine,  # noqa: F401 - autouse: the async engine per test
     _flags,  # noqa: F401 - autouse: prod flags + an in-memory research cache
+    _forget_seeded_creators,  # noqa: F401 - autouse: removes the creators _turn seeds
     _record,
     _Recorded,
     _render_worker,

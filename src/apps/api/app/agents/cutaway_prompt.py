@@ -1,9 +1,9 @@
 """nova.plan.cutaway_prompt -- the text-to-video prompt for one spoken passage (KRI-1822).
 
 Text-only. It reads the quoted words and the creator's optional idea and answers with one
-English prompt: a passage-specific action, setting and framing. The caller sanitizes the
-answer (titles, logos, named players) and falls back to the fixed template when the model
-fails or the sanitizer empties the prompt. Tests replay a hand-written answer; nothing here
+English prompt: a passage-specific action, setting and framing. The caller rejects a prompt
+that names a title, a logo or a real person and falls back to the fixed template when the
+model fails or the prompt cannot be used. Tests replay a hand-written answer; nothing here
 calls fal.
 """
 
@@ -32,10 +32,79 @@ _LOGO = re.compile(
 )
 _NAMED = re.compile(
     r"\b(messi|ronaldo|mbappe|mbappé|neymar|haaland|salah|kane|benzema|modric|"
-    r"lewandowski|de bruyne|vinicius|bellingham)\b",
+    r"lewandowski|de bruyne|vinicius|bellingham|lebron|james|güler|guler|"
+    r"arda güler|arda guler)\b",
     re.I,
 )
 _TITLEISH = re.compile(r"\b(title|caption|subtitle|headline)\b", re.I)
+_NEGATED = re.compile(
+    r"\b(?:no|without|never|not)\s+(?:[\w'-]+\s+){0,3}"
+    r"(?:logos?|watermarks?|brand names?|titles?|captions?|subtitles?|headlines?|"
+    r"on-screen text|jersey numbers?|nike|adidas|puma|uefa|fifa)\b",
+    re.I,
+)
+_WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)?", re.UNICODE)
+_COMMON = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "but",
+        "when",
+        "then",
+        "this",
+        "that",
+        "these",
+        "those",
+        "with",
+        "from",
+        "into",
+        "over",
+        "under",
+        "after",
+        "before",
+        "close",
+        "one",
+        "any",
+        "no",
+        "not",
+        "natural",
+        "vertical",
+        "realistic",
+        "cinematic",
+        "continuous",
+        "shot",
+        "anonymous",
+        "person",
+        "people",
+        "face",
+        "faces",
+        "light",
+        "framing",
+        "camera",
+        "slow",
+        "wide",
+        "medium",
+        "tracking",
+        "i",
+        "was",
+        "were",
+        "in",
+        "on",
+        "at",
+        "to",
+        "of",
+        "for",
+        "my",
+        "me",
+        "we",
+        "our",
+        "you",
+        "your",
+    }
+)
 
 
 class CutawayPromptInput(BaseModel):
@@ -48,23 +117,54 @@ class CutawayPromptOutput(BaseModel):
     prompt: str = Field(default="", max_length=MAX_PROMPT_CHARS)
 
 
+def _tokens(text: str) -> list[str]:
+    return _WORD.findall(text)
+
+
+def person_names(text: str, *, quote: str = "") -> list[str]:
+    """Real-person names in ``text``: known names, multi-word capitals, quote names."""
+    found: list[str] = []
+    for match in _NAMED.finditer(text):
+        found.append(match.group(0))
+    words = _tokens(text)
+    for first, second in zip(words, words[1:], strict=False):
+        if (
+            first[:1].isupper()
+            and second[:1].isupper()
+            and first.lower() not in _COMMON
+            and second.lower() not in _COMMON
+        ):
+            found.append(f"{first} {second}")
+    quote_names = {
+        word
+        for word in _tokens(quote)
+        if word[:1].isupper() and word.lower() not in _COMMON and len(word) >= 3
+    }
+    lowered = text.lower()
+    for name in quote_names:
+        if name.lower() in lowered:
+            found.append(name)
+    return found
+
+
+def _requested_mark(pattern: re.Pattern[str], text: str) -> bool:
+    cleaned = _NEGATED.sub(" ", text)
+    return pattern.search(cleaned) is not None
+
+
 def sanitize_prompt(prompt: str, quote: str) -> str:
-    """Drop titles, logos and named-player attributions. Empty when nothing usable remains."""
+    """Keep a clean prompt. Empty when it names a title, a logo or a real person."""
     text = " ".join(prompt.split())
     if not text:
         return ""
-    text = _LOGO.sub("", text)
-    text = _NAMED.sub("an anonymous athlete", text)
-    text = _TITLEISH.sub("", text)
-    text = " ".join(text.split())
+    if _requested_mark(_LOGO, text) or _requested_mark(_TITLEISH, text):
+        return ""
+    if person_names(text, quote=quote) or person_names(quote):
+        # A name in the quote is allowed only when the prompt itself does not repeat it.
+        if person_names(text, quote=quote):
+            return ""
     if len(text) < 40:
         return ""
-    lowered = text.lower()
-    if any(token in lowered for token in ("logo", "watermark", "nike", "adidas")):
-        return ""
-    if _NAMED.search(text):
-        return ""
-    # A prompt that only repeats the quote is not a passage-specific shot.
     if text.strip(" .") == quote.strip():
         return ""
     return text[:MAX_PROMPT_CHARS]
@@ -143,6 +243,7 @@ def write_prompt(
     quote: str,
     idea: str = "",
     language: str = "",
+    creator_id: str | None = None,
     client: Any = None,
 ) -> str:
     """One writer call, sanitized, or the template. Never raises into the offer path."""
@@ -153,7 +254,7 @@ def write_prompt(
         agent = CutawayPromptAgent(client or default_client())
         output = agent.run(
             CutawayPromptInput(quote=quote, idea=idea, language=language),
-            ctx=RunContext(),
+            ctx=RunContext(creator_id=creator_id),
         )
         return prompt_for(quote, output.prompt)
     except Exception:  # noqa: BLE001 - the offer still goes out with the template

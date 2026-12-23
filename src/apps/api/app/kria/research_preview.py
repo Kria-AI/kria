@@ -63,6 +63,7 @@ import structlog
 from app.config import settings
 from app.kria.brief import BriefRequirement, CreativeBrief
 from app.kria.reply_language import say
+from app.kria.request_budget import request_text
 from app.schemas.research import PreparedResearch, ResearchFailure
 from app.services.researched_text import ResearchRequest, approval_text_designs
 
@@ -295,6 +296,25 @@ class ResearchInputs:
     # The UTC day of the creator message this turn answers (ISO): the day "last week" is read
     # from. A persisted timestamp, not the clock, so every recomputed basis agrees.
     asked_on: str | None = None
+    # KRI-1860: ``creator_request`` as the messages it joins, each with the UTC day (ISO) it was
+    # sent, so each message's time words are read on its own day. None (a payload queued before
+    # them) reads the whole request on ``asked_on``. Not part of the basis: persisted messages
+    # never change their day, so the request and ``asked_on`` already fix them.
+    dated_messages: tuple[tuple[str, str], ...] | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            self.dated_messages is not None
+            and request_text(self.dated_messages) != self.creator_request
+        ):
+            raise ValueError("Message days must be for the messages of the creator request")
+
+    @property
+    def message_days(self) -> tuple[tuple[str, date], ...] | None:
+        """``dated_messages`` with their days as dates, for the search (`dated`)."""
+        if self.dated_messages is None:
+            return None
+        return tuple((text, date.fromisoformat(day)) for text, day in self.dated_messages)
 
     @property
     def found(self) -> tuple[BriefRequirement, ResearchRequest]:
@@ -342,6 +362,11 @@ class ResearchInputs:
         }
 
     def payload(self) -> dict[str, Any]:
+        dated = (
+            {"dated_messages": [list(row) for row in self.dated_messages]}
+            if self.dated_messages is not None
+            else {}
+        )
         return {
             "creator_id": self.creator_id,
             "thread_id": self.thread_id,
@@ -355,10 +380,11 @@ class ResearchInputs:
             "client_protocol": self.client_protocol,
             "analysis": self.analysis,
             "asked_on": self.asked_on,
-        }
+        } | dated
 
     @classmethod
     def from_payload(cls, raw: Mapping[str, Any]) -> ResearchInputs:
+        dated = raw.get("dated_messages")
         return cls(
             creator_id=str(raw["creator_id"]),
             thread_id=str(raw["thread_id"]),
@@ -372,6 +398,9 @@ class ResearchInputs:
             client_protocol=raw.get("client_protocol"),
             analysis=raw.get("analysis"),
             asked_on=raw.get("asked_on"),
+            dated_messages=(
+                tuple((str(text), str(day)) for text, day in dated) if dated is not None else None
+            ),
         )
 
 
@@ -393,14 +422,39 @@ def _failed(
     )
 
 
+def failure_of(exc: BaseException, ctx: Any = None) -> ResearchFailure:
+    """Why research that raised ``exc`` failed, by the rules a prepared result is filed with.
+
+    The editor chat's research (KRI-1847) answers from this, so one classification serves both
+    paths. ``ctx`` (its ``deadline_monotonic``) tells a call that ran out of time from a failing
+    service."""
+    from app.agents._runtime import AgentError  # noqa: PLC0415
+    from app.services.researched_text import ResearchUnavailable  # noqa: PLC0415
+
+    if isinstance(exc, ResearchUnavailable):
+        return _unavailable_failure(exc)
+    if isinstance(exc, AgentError):
+        return _agent_failure(exc) or _not_finished(exc, ctx).failure
+    return ResearchFailure.SERVICE_ERROR
+
+
 def _unavailable_failure(exc: BaseException) -> ResearchFailure:
     """The failure a ``ResearchUnavailable`` (or one an agent error wraps) names."""
     from app.services.researched_text import (  # noqa: PLC0415
+        NoClipMatch,
+        NoPause,
+        NoRoom,
         NoUsableSources,
         ReviewRejected,
         UnsourcedNumber,
     )
 
+    if isinstance(exc, NoPause):
+        return ResearchFailure.NO_PAUSE
+    if isinstance(exc, NoRoom):
+        return ResearchFailure.NO_ROOM
+    if isinstance(exc, NoClipMatch):
+        return ResearchFailure.NO_MATCH
     if isinstance(exc, NoUsableSources):
         return ResearchFailure.NO_SOURCES
     if isinstance(exc, ReviewRejected):
@@ -561,7 +615,8 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
     model_snapshot = with_story_parts(
         model_snapshot, plan.text_parts, request.topic, inputs.creator_request
     )
-    # The search reads "last week" from the day she asked and narrows it by when she filmed.
+    # The search reads "last week" from the day each message was sent (KRI-1860; the day she
+    # asked for a payload without them) and narrows it by when she filmed.
     asked_on = date.fromisoformat(inputs.asked_on) if inputs.asked_on else None
     filmed = [
         moment
@@ -589,6 +644,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
                 text_design=text_design,
                 asked_on=asked_on,
                 filmed=filmed,
+                dated_messages=inputs.message_days,
             )
         except ResearchUnavailable as exc:
             return _failed(request, requirement.id, basis, str(exc), _unavailable_failure(exc))
@@ -631,6 +687,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
             asked_on=asked_on,
             filmed=filmed,
             part_searches=part_searches,
+            dated_messages=inputs.message_days,
         )
     except ResearchUnavailable as exc:
         return _failed(request, requirement.id, basis, str(exc), _unavailable_failure(exc))
@@ -657,7 +714,9 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
     if unmet:
         # Sourced wording exists: the part the writer could not source is shown to the creator
         # next to it before they approve, instead of holding the whole draft back.
-        limitations = f"{limitations.strip()} Not covered: {'; '.join(unmet)}"
+        limitations = f"{limitations.strip()} " + say(
+            en="Not covered: {asks}", tr="Ekleyemediklerim: {asks}", asks="; ".join(unmet)
+        )
     return PreparedResearch(
         status="ready",
         requirement_id=requirement.id,
@@ -1122,7 +1181,7 @@ def load_inputs_sync(planned: Any, snapshot: Mapping[str, Any], *, turn_id: uuid
     from app.services.choice_questions import answered_brief  # noqa: PLC0415
     from app.services.phone_montage_preflight import _ready_visuals  # noqa: PLC0415
     from app.services.phone_rollout import stamped_client_protocol  # noqa: PLC0415
-    from app.tasks.kria_runtime import _full_creator_request_sync  # noqa: PLC0415
+    from app.tasks.kria_runtime import _dated_creator_request_sync  # noqa: PLC0415
 
     creator_id = snapshot.get("creator_id")
     if not settings.brief_binding_for(creator_id) or planned.brief_route is None:
@@ -1150,7 +1209,7 @@ def load_inputs_sync(planned: Any, snapshot: Mapping[str, Any], *, turn_id: uuid
         source = db.get(CreationThreadEvent, turn.source_event_id) if turn is not None else None
         if item is None or source is None:
             return None
-        request = _full_creator_request_sync(
+        request, messages = _dated_creator_request_sync(
             db, thread_id=thread_id, through_sequence=int(source.sequence)
         )
         media = (
@@ -1173,6 +1232,7 @@ def load_inputs_sync(planned: Any, snapshot: Mapping[str, Any], *, turn_id: uuid
             language=current_reply_language(),
             client_protocol=stamped_client_protocol(snapshot.get("client_protocol")),
             asked_on=asked_on_day(source),
+            dated_messages=tuple((text, day.isoformat()) for text, day in messages),
         ).with_visuals(visuals)
     return inputs, visuals
 

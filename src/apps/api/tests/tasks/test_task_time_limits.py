@@ -297,3 +297,62 @@ def test_scene_render_ends_inside_its_claim_lease_and_after_the_renderer() -> No
     )
     assert renderer and lease
     assert int(renderer.group(1)) < soft < hard == int(lease.group(1)) < visibility_timeout
+
+
+def test_creator_incident_refresh_is_bounded_on_the_two_slot_light_machine() -> None:
+    """KRI-1809 FM9: the refresh shares `light` with Beat and chat turns; it must end."""
+    decorator = _extract_celery_task_decorator(
+        _read_source("app/tasks/creator_incidents.py"), "app.tasks.creator_incidents.refresh"
+    )
+    assert _extract_limit_kwarg(decorator, "soft_time_limit") == 240
+    assert _extract_limit_kwarg(decorator, "time_limit") == 300
+
+
+def _beat_tasks():
+    """Every task Beat schedules, as registered on the app (all task modules imported)."""
+    from app.worker import celery_app
+
+    celery_app.loader.import_default_modules()
+    return {
+        entry["task"]: (entry["schedule"], celery_app.tasks[entry["task"]])
+        for entry in celery_app.conf.beat_schedule.values()
+    }
+
+
+def test_every_beat_task_has_a_time_limit() -> None:
+    """FM11 (KRI-1650): Beat tasks run on `light` (concurrency 2) next to chat turns.
+    One without a limit can hold a slot forever, and two of them stop every sweep,
+    finalizer and reconciler while Beat itself still looks fine. Any new Beat entry
+    must come with soft and hard limits under the broker visibility timeout. This
+    does not claim the limit is the right size."""
+    visibility_timeout = _extract_visibility_timeout(_read_source("app/worker.py"))
+    missing = []
+    for name, (_, task) in sorted(_beat_tasks().items()):
+        soft, hard = task.soft_time_limit, task.time_limit
+        if not soft or not hard or not soft < hard < visibility_timeout:
+            missing.append(f"{name}: soft={soft} hard={hard}")
+    assert missing == [], "Beat tasks need soft < hard < visibility_timeout:\n" + "\n".join(missing)
+
+
+def test_formerly_untimed_beat_tasks_end_before_their_next_run() -> None:
+    """The four Beat tasks that had no limit (KRI-1650 T5) end before Beat sends them
+    again, so a hung run never overlaps the next one. Raising one needs a decision."""
+    tasks = _beat_tasks()
+    limits = {
+        name: (tasks[name][1].soft_time_limit, tasks[name][1].time_limit)
+        for name in (
+            "tasks.reconcile_generated_media",
+            "tasks.reconcile_media_library_analysis",
+            "tasks.reconcile_slide_post_generations",
+            "tasks.send_daily_digest",
+        )
+    }
+    assert limits == {
+        "tasks.reconcile_generated_media": (120, 150),
+        "tasks.reconcile_media_library_analysis": (60, 90),
+        "tasks.reconcile_slide_post_generations": (45, 55),
+        "tasks.send_daily_digest": (120, 150),
+    }
+    for name in ("tasks.reconcile_generated_media", "tasks.reconcile_media_library_analysis"):
+        assert limits[name][1] < tasks[name][0]  # interval in seconds
+    assert limits["tasks.reconcile_slide_post_generations"][1] < 60

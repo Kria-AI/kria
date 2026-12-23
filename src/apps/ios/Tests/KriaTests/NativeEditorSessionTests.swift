@@ -2449,6 +2449,7 @@ final class NativeEditorSessionTests: XCTestCase {
     /// plays the new scene from her Visuals, never the file it resolved for that card before, and the editor's Undo of
     /// the staged change plays the earlier scene again.
     func testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne() async throws {
+        let record = try previewDiagnosticsFolder()
         let newScene = "users/u/plan/item/scenes/new.mp4"
         let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, card: true, cardPath: "users/u/plan/item/scenes/old.png",
                                                                  visualScenes: [newScene])
@@ -2460,19 +2461,129 @@ final class NativeEditorSessionTests: XCTestCase {
             "y_frac": .number(0.3), "scale": .number(0.35), "z": .number(1)])
         fake.draftSnapshot = Self.stagedCards([swapped], revision: 2, jobID: fake.draftSnapshot.baseJobID)
         await session.synchronizePromptRevision()
-        let changed = await waitUntil(timeout: .seconds(20)) {
+        let changed = await previewSettles(session) {
             Self.overlaySource(session, "card") == "scene-0" && session.sourcePreviewState == .ready
         }
-        XCTAssertTrue(changed, "the card plays the new scene: \(String(describing: Self.overlaySource(session, "card"))), \(session.sourcePreviewState)")
+        XCTAssertTrue(changed, "the card plays the new scene: \(String(describing: Self.overlaySource(session, "card"))), "
+                      + "\(session.sourcePreviewProgressForTesting); \(previewRecord(record))")
         XCTAssertEqual(session.previewSkippedMediaCount, 0)
         let videoCard = session.displayedSourcePreviewRecipe?.tracks.first { $0.kind == .overlay }?.clips.first
         XCTAssertEqual(videoCard?.overlayPreserveAlpha, false, "a video card stays opaque")
 
         session.undo()
-        let earlier = await waitUntil(timeout: .seconds(20)) {
+        let earlier = await previewSettles(session) {
             Self.overlaySource(session, "card") == "card-media" && session.sourcePreviewState == .ready
         }
-        XCTAssertTrue(earlier, "Undo plays the earlier scene: \(String(describing: Self.overlaySource(session, "card")))")
+        XCTAssertTrue(earlier, "Undo plays the earlier scene: \(String(describing: Self.overlaySource(session, "card"))), "
+                      + "\(session.sourcePreviewProgressForTesting); \(previewRecord(record))")
+    }
+
+    private static func changedSceneCard(_ path: String) -> JSONValue {
+        .object(["id": .string("card"), "kind": .string("video"), "src_gcs_path": .string(path),
+            "clip_trim_start_s": .number(0), "start_s": .number(0.2), "end_s": .number(0.8), "x_frac": .number(0.5),
+            "y_frac": .number(0.3), "scale": .number(0.35), "z": .number(1)])
+    }
+
+    /// KRI-1889 failure mode 4: her Visuals answer with a list from before a scene changed, so the preview skips the new
+    /// file ("1 photo or video couldn't load"). The next list that has it brings the scene in, with no Save or reopen.
+    func testASceneFileAnOlderListLackedPlaysOnceANewerListHasIt() async throws {
+        let record = try previewDiagnosticsFolder()
+        let newScene = "users/u/plan/item/scenes/new.mp4"
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, card: true, cardPath: "users/u/plan/item/scenes/old.png",
+                                                                 visualScenes: [newScene])
+        XCTAssertEqual(session.sourcePreviewState, .ready)
+        let listed = try XCTUnwrap(fake.visualPool)
+        fake.visualPool = []
+        fake.draftSnapshot = Self.stagedCards([Self.changedSceneCard(newScene)], revision: 2, jobID: fake.draftSnapshot.baseJobID)
+        await session.synchronizePromptRevision()
+        let skipped = await previewSettles(session) { session.sourcePreviewState == .ready && session.previewSkippedMediaCount == 1 }
+        XCTAssertTrue(skipped, "setup: the older list has no new scene, so the preview skips it: \(session.previewSkippedMediaCount), "
+                      + "\(session.sourcePreviewProgressForTesting); \(previewRecord(record))")
+
+        fake.visualPool = listed
+        await session.refreshVisualLibrary()
+        let plays = await previewSettles(session) {
+            Self.overlaySource(session, "card") == "scene-0" && session.sourcePreviewState == .ready
+        }
+        XCTAssertTrue(plays, "the newer list brings the scene in: \(String(describing: Self.overlaySource(session, "card"))), "
+                      + "\(session.sourcePreviewProgressForTesting); \(previewRecord(record))")
+        XCTAssertEqual(session.previewSkippedMediaCount, 0, "the couldn't-load message is gone without a Save")
+    }
+
+    /// KRI-1889, the bug as she met it: her Visuals are already being read, slowly and with the list from before, when a
+    /// scene's words change. The preview's own read waits for that one and reads again after it, instead of being
+    /// dropped and looking the new file up in the older list.
+    func testASceneChangedWhileAnOlderListIsOnTheWirePlaysItsNewFile() async throws {
+        let record = try previewDiagnosticsFolder()
+        let newScene = "users/u/plan/item/scenes/new.mp4"
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, card: true, cardPath: "users/u/plan/item/scenes/old.png",
+                                                                 visualScenes: [newScene])
+        XCTAssertEqual(session.sourcePreviewState, .ready)
+        let listed = try XCTUnwrap(fake.visualPool)
+        fake.visualPool = []
+        fake.suspendNextVisuals = true
+        let older = Task { await session.refreshVisualLibrary(quiet: true) }
+        let held = await waitUntil(timeout: .seconds(10)) { fake.visualsIsSuspended }
+        XCTAssertTrue(held, "setup: the older read is out")
+
+        fake.visualPool = listed
+        fake.draftSnapshot = Self.stagedCards([Self.changedSceneCard(newScene)], revision: 2, jobID: fake.draftSnapshot.baseJobID)
+        let change = Task { await session.synchronizePromptRevision() }
+        // The rebuild for the change asks for her Visuals while the older read is still out. Before the fix the ask
+        // was dropped and the scene skipped at once; give the rebuild a moment to get there.
+        _ = await waitUntil(timeout: .seconds(1)) { session.previewSkippedMediaCount > 0 }
+        fake.resumeVisuals()
+        _ = await older.value
+        await change.value
+        let plays = await previewSettles(session) {
+            Self.overlaySource(session, "card") == "scene-0" && session.sourcePreviewState == .ready
+        }
+        XCTAssertTrue(plays, "the changed scene plays its new file: \(String(describing: Self.overlaySource(session, "card"))), "
+                      + "\(session.sourcePreviewProgressForTesting); \(previewRecord(record))")
+        XCTAssertEqual(session.previewSkippedMediaCount, 0, "no couldn't-load message")
+    }
+
+    /// KRI-1861: the preview after a change. Awaits the rebuild the change asked for (`finishSourcePreviewForTesting`),
+    /// then `condition`, both within the file's 60 s wait. The 20 s poll this replaces failed on a slow runner while the
+    /// rebuild was still preparing; a preview that never settles still fails, with its step and rebuild numbers.
+    private func previewSettles(_ session: NativeEditorSession, within limit: Duration = .seconds(60),
+                                _ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + limit
+        let settled = XCTestExpectation(description: "the preview rebuild settled")
+        let wait = Task { @MainActor in
+            await session.finishSourcePreviewForTesting()
+            settled.fulfill()
+        }
+        _ = await XCTWaiter().fulfillment(of: [settled], timeout: limit / .seconds(1))
+        wait.cancel()
+        return await waitUntil(timeout: max(.zero, deadline - .now), condition)
+    }
+
+    /// KRI-1861: points the preview's diagnostics file (`NativePreviewDiagnostics`) at a folder of this test's own.
+    private func previewDiagnosticsFolder() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("kri1861-preview-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        NativePreviewDiagnostics.directoryOverride = directory
+        addTeardownBlock {
+            NativePreviewDiagnostics.directoryOverride = nil
+            try? FileManager.default.removeItem(at: directory)
+        }
+        return directory
+    }
+
+    /// What the preview recorded in `folder` (`previewDiagnosticsFolder`), for a failure message: attached in full (an
+    /// attachment is kept only when the test fails) and its last events summed up. A scene still being converted reads
+    /// `source-prepare:conversion-start` with no `conversion-complete` after it; a stuck build shows neither.
+    private func previewRecord(_ folder: URL) -> String {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("native-preview-diagnostics.json")) else {
+            return "the preview recorded nothing"
+        }
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+        attachment.name = "native-preview-diagnostics"
+        add(attachment)
+        let events = (try? JSONDecoder().decode([[String: String]].self, from: data)) ?? []
+        return "preview record (last \(min(events.count, 24)) of \(events.count)): "
+            + events.suffix(24).map { [$0["stage"], $0["step"]].compactMap { $0 }.joined(separator: ":") }.joined(separator: ", ")
     }
 
     // MARK: KRI-1822 another version on the same card: which file plays, and where in it
@@ -2627,6 +2738,34 @@ final class NativeEditorSessionTests: XCTestCase {
         await assertPlays(session, "photo-1", "the saved picture plays after Save") { session.setMediaOverlayScale(id: "card", scale: 0.5) }
     }
 
+    /// KRI-1889 failure mode 1, the direct write: a picture replaced while an older read of her Visuals is still out (one
+    /// that has the new picture still analyzing) is not undone when that older read lands.
+    func testAPictureReplacedWhileAnOlderListIsOnTheWireStaysReady() async throws {
+        let pictures = ["users/u/plan/item/pool/old.png", "users/u/plan/item/pool/new.png"]
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, card: true, visualPhotos: pictures.map { ($0, true) },
+                                                                 cardPath: pictures[0])
+        await assertPlays(session, "card-media", "setup: the saved picture")
+        await session.refreshVisualLibrary()
+        let listed = try XCTUnwrap(fake.visualPool)
+        fake.visualPool = listed.map { visual in
+            guard visual.id == "photo-1" else { return visual }
+            return CreationVisual(id: visual.id, kind: visual.kind, status: "analyzing", sourceFilename: nil, displayURL: nil, previewURL: nil,
+                                  retryable: nil, sourceGeneration: visual.sourceGeneration, gcsPath: visual.gcsPath, sourceURL: visual.sourceURL)
+        }
+        fake.suspendNextVisuals = true
+        let older = Task { await session.refreshVisualLibrary() }
+        let held = await waitUntil(timeout: .seconds(10)) { fake.visualsIsSuspended }
+        XCTAssertTrue(held, "setup: the older read is out")
+
+        fake.visualPool = listed
+        let target = EditorSelection(kind: .mediaOverlay, id: "card")
+        try await session.replaceVisualPicture(target, originalID: "photo-0", assetID: "photo-1", scope: XCTUnwrap(session.overlayPlanScope))
+        fake.resumeVisuals()
+        _ = await older.value
+        XCTAssertEqual(session.visualLibrary.first { $0.id == "photo-1" }?.status, "ready", "the older list does not undo the replacement")
+        await assertPlays(session, "photo-1", "the new picture plays on")
+    }
+
     func testB2AnUnsavedTrimComesBackWithItsVersion() async throws {
         let (session, fake) = try await Self.versionSession()
         await session.refreshVisualLibrary()
@@ -2706,6 +2845,115 @@ final class NativeEditorSessionTests: XCTestCase {
         await Self.show(1, revision: 3, session: session, fake: fake)
         await Self.show(0, revision: 4, session: session, fake: fake)
         XCTAssertEqual(ShownVersion(session), .init(0, 0.2, 0.8, from: 0))
+    }
+
+    // KRI-1888: a trim she has not saved, on a version a move takes off the card, outlives the app. The phone never
+    // writes the draft, so the move says where she left it (the server keeps it: `test_c58_*`), and a reopened editor
+    // starts each version where the server puts it.
+
+    /// A clip whose versions are her Visuals `scene-0` and `scene-1`, as the server lists it with `shown` on the card.
+    private static func clip(showing shown: Int?, card: String? = "card") -> Cutaway {
+        let takes: [[String: Any]] = (0..<2).map { ["take_id": "take-\($0 + 1)", "state": "ready", "can_choose": true,
+            "asset_id": "scene-\($0)", "created_at": "2026-12-21T10:00:00Z"] }
+        let body: [String: Any] = ["cutaway": true, "cutaway_id": "clip", "quote": "I scored 12 goals", "pending": false, "needs_review": false,
+            "active_take_id": shown.map { "take-\($0 + 1)" as Any } ?? NSNull(), "card_id": card as Any? ?? NSNull(),
+            "start_s": 0.2, "end_s": 0.8, "undo_change_id": "change-1", "takes": takes]
+        return try! JSONDecoder().decode(Cutaway.self, from: JSONSerialization.data(withJSONObject: body))
+    }
+
+    func testD25TheEditorSaysWhichVersionItShowsAndWhereItStarts() async throws {
+        let (session, fake) = try await Self.versionSession()
+        func shown(_ clip: Cutaway) -> String? {
+            session.shownVersion(of: clip).map { "\($0.takeID)@\(($0.trimS * 1_000).rounded() / 1_000)" }
+        }
+        await session.refreshVisualLibrary()
+        XCTAssertEqual(shown(Self.clip(showing: 0)), "take-1@0.0")
+        Self.trim(session, .leading, by: 0.25)
+        XCTAssertEqual(shown(Self.clip(showing: 0)), "take-1@0.25", "a trim not saved yet")
+        XCTAssertTrue(session.hasUnsavedChanges)
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        XCTAssertEqual(shown(Self.clip(showing: 1)), "take-2@0.0")
+        XCTAssertNil(shown(Self.clip(showing: nil, card: nil)), "a clip with no card")
+        XCTAssertNil(shown(Self.clip(showing: 1, card: "another")), "a card that is not on the video")
+    }
+
+    /// As she does it: trims version 1, does not save, picks version 2 in the clip's panel, then Undo. Each move says
+    /// where the editor shows the version it takes off the card, read once the edit is settled.
+    func testD25AnUnsavedTrimRidesOnTheMoveToAnotherVersion() async throws {
+        let (session, fake) = try await Self.versionSession()
+        await session.refreshVisualLibrary()
+        Self.trim(session, .leading, by: 0.2)
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.4, 0.8, from: 0.2), "setup: version 1 trimmed, not saved")
+        let client = FakeCutawayClient(lists: [[Self.clip(showing: 0)]], moves: [.success(Self.clip(showing: 1)), .success(Self.clip(showing: 0))])
+        let clips = CutawayCoordinator(retryDelay: .milliseconds(1))
+        clips.configure(client: client, itemID: "item", consent: { .granted }, draftChanged: { client.record("draft") })
+        clips.shownVersion = { [weak session] in session?.shownVersion(of: $0) }
+        await clips.load()
+        clips.choose("clip", take: "take-2") { true }
+        await clips.waitForIdle()
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        // The window stays above the 0.3 s a placed video keeps (`NativeSceneTrim.minimumLength`).
+        Self.trim(session, .leading, by: 0.075)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.475, 0.8, from: 0.075), "setup: version 2 trimmed, not saved")
+        clips.undo("clip")
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["list", "choose take-2 left take-1@0.2", "draft", "undo change-1 left take-2@0.075", "draft"])
+    }
+
+    /// A drag past the shortest window a placed video keeps (`NativeSceneTrim.minimumLength`, 0.3 s) stops there, and the
+    /// move sends the trim the editor kept, not the one she dragged.
+    func testD25ATrimStoppedAtTheShortestWindowRidesOnTheMoveAsTheEditorKeptIt() async throws {
+        let (session, fake) = try await Self.versionSession()
+        await session.refreshVisualLibrary()
+        Self.trim(session, .leading, by: 0.25)
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.45, 0.8, from: 0), "setup: version 2 in a 0.35 s window")
+        Self.trim(session, .leading, by: 0.125)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.5, 0.8, from: 0.05), "the drag stops at a 0.3 s window")
+        let client = FakeCutawayClient(lists: [[Self.clip(showing: 1)]], moves: [.success(Self.clip(showing: 0))])
+        let clips = CutawayCoordinator(retryDelay: .milliseconds(1))
+        clips.configure(client: client, itemID: "item", consent: { .granted }, draftChanged: { client.record("draft") })
+        clips.shownVersion = { [weak session] in session?.shownVersion(of: $0) }
+        await clips.load()
+        clips.undo("clip")
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["list", "undo change-1 left take-2@0.05", "draft"])
+    }
+
+    /// After a reopen nothing of the session is left: each version starts where the server puts it, which is where the
+    /// phone showed it last. In the same session her own trim still comes first.
+    func testD25AReopenedEditorStartsEachVersionWhereTheServerKeptIt() async throws {
+        let (session, fake) = try await Self.versionSession()
+        await session.refreshVisualLibrary()
+        await Self.show(1, revision: 2, trim: 0.25, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.2, 0.8, from: 0.25), "version 2 starts where the server kept it")
+
+        Self.trim(session, .leading, by: 0.125)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.325, 0.8, from: 0.375), "setup: her trim, not saved")
+        await Self.show(0, revision: 3, session: session, fake: fake)
+        await Self.show(1, revision: 4, trim: 0.25, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.325, 0.8, from: 0.375), "her trim in this session comes first")
+        XCTAssertNil(session.convergeNotice)
+    }
+
+    /// KRI-1888 case 2, the edit only the phone has: she resized the clip's card and trimmed the version on it, nothing
+    /// saved, and taps Undo of the clip. The earlier version comes back in her card, with her size, and the trim she left
+    /// on it.
+    func testD26UndoOfAClipKeepsHerUnsavedEdits() async throws {
+        let (session, fake) = try await Self.versionSession()
+        await session.refreshVisualLibrary()
+        Self.trim(session, .leading, by: 0.125)
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.325, 0.8, from: 0.125), "setup: version 1 trimmed, not saved")
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        session.setMediaOverlayScale(id: "card", scale: 0.5)
+        Self.trim(session, .trailing, by: -0.125)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.325, 0.675, from: 0), "setup: version 2 in her window, not saved")
+        // Undo of the clip: the server's draft has version 1 again, where the phone said it left it.
+        await Self.show(0, revision: 3, trim: 0.125, session: session, fake: fake)
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.325, 0.675, from: 0.125))
+        XCTAssertEqual(session.document.mediaOverlays.first { $0.id == "card" }?.raw["scale"]?.numberValue, 0.5)
+        XCTAssertNil(session.convergeNotice, "none of her edits was replaced")
+        XCTAssertTrue(session.hasUnsavedChanges)
     }
 
     /// KRI-1723: a scene the server placed as a new card is in no saved source pool yet; it plays from her Visuals instead
@@ -3315,10 +3563,15 @@ final class NativeEditorSessionTests: XCTestCase {
             let remote = try XCTUnwrap(URL(string: "https://storage.example/\(id).mp4"))
             let cache = NativePreviewAssetCache(project: project, jobID: jobID)
             let download = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
-            try FileManager.default.copyItem(at: XCTUnwrap(Bundle.main.url(forResource: sceneLengths != nil && index > 0 ? "montage" : "istanbul", withExtension: "mp4")), to: download)
+            // KRI-1861: a small SDR H.264 clip, which the preview plays as it is, in a colour of its own so every scene is its
+            // own file (KRI-1822 tells versions apart by file). The HDR footage these tests used was converted on its first
+            // use (`NativeVP9Source`), with no time limit: 6 s on a quick runner, over 20 s on a slow one. These tests are
+            // about which file plays; the conversion has its own (`NativeVP9SourceTests`).
+            let colors: [UIColor] = [.purple, .cyan, .orange, .magenta]
+            try await SpeakerBackgroundLivePreviewTests.writeSolidVideo(download, color: colors[index % colors.count], seconds: 6)
             var video = try await NativeDownloadedMedia.importAsset(from: download, sourceURL: remote,
                 response: URLResponse(url: remote, mimeType: "video/mp4", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
-            video.naturalSize = MediaSize(width: 1280, height: 720)
+            video.naturalSize = MediaSize(width: 90, height: 160)
             video.duration = 6
             try cache.store(video, for: "media:7:\(id)")
             visuals.append(CreationVisual(generatedScene: sceneLengths == nil ? nil : true, id: id, kind: "video", status: "ready",
@@ -11713,9 +11966,29 @@ final class EditorCommitSpy: KriaAPIClient {
     var suspendNextRetryVisual = false
     private(set) var retryVisualIsSuspended = false
     private var retryVisualContinuation: CheckedContinuation<Void, Never>?
+    /// KRI-1889: every Visuals read, and a hold on the next one until `resumeVisuals()`. A held read answers with the
+    /// pool as it was when the read arrived, as a slow server does.
+    private(set) var visualsCallCount = 0
+    var suspendNextVisuals = false
+    private(set) var visualsIsSuspended = false
+    private var visualsContinuation: CheckedContinuation<Void, Never>?
     func visuals(itemID: String) async throws -> CreationVisuals {
-        guard let visualPool else { throw APIError.unsupported }
-        return CreationVisuals(assets: visualPool, maxAssets: 20, occupiedAssets: visualPool.count)
+        visualsCallCount += 1
+        let pool = visualPool
+        if suspendNextVisuals {
+            suspendNextVisuals = false
+            await withCheckedContinuation { continuation in
+                visualsContinuation = continuation
+                visualsIsSuspended = true
+            }
+            visualsIsSuspended = false
+        }
+        guard let pool else { throw APIError.unsupported }
+        return CreationVisuals(assets: pool, maxAssets: 20, occupiedAssets: pool.count)
+    }
+    func resumeVisuals() {
+        visualsContinuation?.resume()
+        visualsContinuation = nil
     }
     func retryVisual(itemID: String, assetID: String) async throws -> CreationVisual {
         retriedVisualIDs.append(assetID)

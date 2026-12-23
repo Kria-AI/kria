@@ -1,0 +1,26 @@
+{
+  "reinstall": false,
+  "bundle_id": "com.kria.app.dev",
+  "launch_arguments": [
+    "-ui-testing-editor",
+    "-ui-testing-editor-caption-visuals",
+    "-ui-testing-editor-source-text"
+  ],
+  "launch_environment": {
+    "UI_TEST_REDUCE_MOTION": "1"
+  },
+  "note": "Debug editor fixture. Composes NativeEditorView with bundled preview media. Does not open a server project or export a file.",
+  "steps": [
+    {"op": "launch"},
+    {"op": "wait", "id": "native-editor-preview", "timeout": 40},
+    {"op": "wait", "id": "native-editor-tool-captions", "timeout": 20},
+    {"op": "shot", "name": "01-editor"},
+    {"op": "tap", "id": "native-editor-tool-captions"},
+    {"op": "wait", "id": "native-editor-captions-tab-Style", "timeout": 15},
+    {"op": "shot", "name": "02-captions"},
+    {"op": "tap", "id": "native-editor-captions-done"},
+    {"op": "tap", "id": "native-editor-tool-visuals"},
+    {"op": "wait_any", "ids": ["visuals-tools", "visuals-add-sources"], "timeout": 15},
+    {"op": "shot", "name": "03-visuals"}
+  ]
+}

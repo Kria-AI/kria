@@ -174,9 +174,27 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
             return
         }
+        // `KRIA_CHAT_DECIDE_DELAY` (KRI-1862): the create card's approve/deny POST answers late, so a test can tap while
+        // the decision is in flight.
+        if request.httpMethod == "POST", request.url?.pathComponents.dropLast(2).last == "approvals",
+           let delay = ProcessInfo.processInfo.environment["KRIA_CHAT_DECIDE_DELAY"].flatMap(Double.init), delay > 0 {
+            let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
+            delayedResponse = work
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
+            return
+        }
         if PerfFixture.isFullProjectionRead(request) {
             Perf.mark("fixture.full.arrived")
             PerfCounters.shared.setOnce("fixture fullDelayMS", Int(PerfFixture.delay(for: request) * 1000))
+        }
+        // KRI-1849: `KRIA_CHAT_CANCEL_DELAY` answers a turn's cancel (Steer now's trash, Edit and Steer) that many seconds
+        // late, so the waiting bar's busy state stays on screen long enough to be seen.
+        if request.httpMethod == "POST", request.url?.lastPathComponent == "cancel",
+           let delay = ProcessInfo.processInfo.environment["KRIA_CHAT_CANCEL_DELAY"].flatMap(Double.init), delay > 0 {
+            let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
+            delayedResponse = work
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
+            return
         }
         if request.httpMethod == "POST", ["turns", "messages"].contains(request.url?.lastPathComponent ?? ""),
            let delay = ProcessInfo.processInfo.environment["KRIA_CHAT_SEND_DELAY"].flatMap(Double.init), delay > 0 {
@@ -209,7 +227,7 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
         if answersHeldReserve { PerfUploadBench.shared.heldReserveAnswered() }
         if PerfFixture.isFullProjectionRead(request) { Perf.mark("fixture.full.sent") }
         let served = buffered ?? request
-        if let perf = SceneChangeExportFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? PerfFixture.respond(served) {
+        if let perf = GalleryClipUITestFixture.respond(served) ?? SceneChangeExportFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? PerfFixture.respond(served) {
             guard let url = request.url,
                   let response = HTTPURLResponse(url: url, statusCode: perf.status, httpVersion: nil, headerFields: perf.headers.merging(["Content-Type": "application/json"]) { first, _ in first }) else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badURL))
@@ -498,6 +516,8 @@ final class CreationChatFixture: @unchecked Sendable {
     Checking which moment of the clip the title should land on.
     """
     private let approvalID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    /// KRI-1862 (`KRIA_CHAT_CLIP_ORDER=reissue`): the create card "Use this order" brings back after a deny.
+    private static let reissuedApprovalID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
     /// `KRIA_CHAT_STEER_NOW` (Steer now): a message sent while Kria works on a turn waits behind it, like the server's
     /// one queue slot (`runtime.submit_turn`), and `POST …/turns/{id}/cancel {"steer": true}` hands over to it. Modes:
     /// `planning` (the first turn stays planning), `card` (its card is up), `rendering` (its approved video is being made),
@@ -856,6 +876,8 @@ final class CreationChatFixture: @unchecked Sendable {
                     (seededEvents, seededState) = Self.realShapeClipQuestionHistory(poolPhoto: true)
                 } else if HeldDraftReplayFixture.isEnabled {
                     (seededEvents, seededState) = HeldDraftReplayFixture.seededThread()
+                } else if let shape = PerfFixture.mixedHistory {
+                    (seededEvents, seededState) = Self.mixedHistory(shape)
                 }
                 let thread: [String: Any] = ["id": id, "title": "Untitled project", "status": "active", "revision": seededEvents.count, "runtime_version": runtime, "state": seededState, "events": seededEvents, "active_plan_item_id": id, "updated_at": "2026-09-10T10:00:00Z"]
                 threads[id] = thread
@@ -1533,6 +1555,16 @@ final class CreationChatFixture: @unchecked Sendable {
                     events.append(["id": UUID().uuidString, "sequence": events.count, "revision": revision, "role": "assistant", "event_type": "clip_order_card",
                                    "content": NSNull(), "payload": ["clip_order_card": card, "turn_id": turnID], "created_at": "2026-09-10T10:00:00Z"])
                 }
+                // `reissue` (KRI-1862): "Use this order" after "I don’t want this plan" brings the same create card back as a new
+                // pending approval, announced after the card event (`runtime._reissue_closed_approval`).
+                let lastDecision = events.last { ($0["event_type"] as? String ?? "").hasPrefix("approval_") }
+                if clipOrderMode == "reissue", clipOrderConfirmed, lastDecision?["event_type"] as? String == "approval_denied",
+                   let closed = lastDecision?["payload"] as? [String: Any] {
+                    append("approval_requested", role: "system", payload: [
+                        "approval_id": Self.reissuedApprovalID, "turn_id": closed["turn_id"] ?? turnID,
+                        "draft_id": closed["draft_id"] ?? id, "draft_revision": closed["draft_revision"] ?? 1,
+                        "reissued_from_approval_id": closed["approval_id"] ?? approvalID])
+                }
                 if ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_ORDER_ECHO"] == "1" {
                     append("status_update", text: "Got it. order[turn=\(clipOrderTurns) confirm=\(ops["confirm"] as? Bool ?? false) retry=\(turnID == clipOrderLostKey) ids=\(asked.joined(separator: "+"))]")
                 }
@@ -2133,6 +2165,17 @@ final class CreationChatFixture: @unchecked Sendable {
                     planStages[id] = 0; planTicks[id] = 0
                     planTurnIDs[id] = approved?["turn_id"] as? String ?? id
                 }
+            } else if parts.last == "deny", ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_ORDER"] == "reissue" {
+                // KRI-1862: "I don’t want this plan" closes the card; the real POST writes `approval_denied` and nothing else.
+                let requested = events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any]
+                let denied = requested?["approval_id"] as? String ?? approvalID
+                let turn = requested?["turn_id"] as? String ?? id
+                append("approval_denied", role: "system", payload: [
+                    "approval_id": denied, "turn_id": turn, "draft_id": requested?["draft_id"] ?? id,
+                    "draft_revision": requested?["draft_revision"] ?? 1, "render_dispatched": false])
+                thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
+                return response(["approval_id": denied, "turn_id": turn, "status": "denied", "thread_revision": revision,
+                                 "render_dispatched": false])
             } else {
                 let approvalPayload = events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any]
                 let turnID = approvalPayload?["turn_id"] as? String ?? id
@@ -2420,6 +2463,60 @@ final class CreationChatFixture: @unchecked Sendable {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
         }
+    }
+
+    /// KRI-1846: a Montage chat shaped like the ones that went white on phones (row shapes only, no creator content).
+    /// `.long(n)`: about `n` events of mixed heights: clip receipts (one row per file), short and long messages from
+    /// both sides, bulleted replies and status lines, ending on an exchange that is done, so the next send gets the
+    /// clip-order draft, its strip and the create card (with `KRIA_CHAT_CLIP_ORDER`). `.firstMessage`: a new chat with
+    /// its clips added and no message yet (TestFlight 2240 went white on the first message of such a chat).
+    static func mixedHistory(_ shape: PerfFixture.MixedHistory) -> (events: [[String: Any]], state: [String: Any]) {
+        var events: [[String: Any]] = []
+        var media: [[String: Any]] = []
+        func append(_ type: String, role: String, content: String = "", payload: [String: Any] = [:]) {
+            events.append(["id": UUID().uuidString, "sequence": events.count, "revision": events.count + 1, "role": role,
+                           "event_type": type, "content": content, "payload": payload, "created_at": "2026-12-18T10:00:00Z"])
+        }
+        func addClips(_ count: Int) {
+            for _ in 0..<count {
+                let number = media.count + 1
+                // The clip-order card names `fixture-clip`, `fixture-clip-2`...: the first four are those.
+                let id = number == 1 ? "fixture-clip" : "fixture-clip-\(number)"
+                let clip: [String: Any] = ["kind": "video", "filename": "IMG_\(4100 + number).MOV", "media_id": id, "duration_s": 6.4,
+                                           "content_type": "video/mp4", "upload_contract": ["purpose": "analysis_proxy"]]
+                media.append(clip)
+                append("media_added", role: "user", payload: ["media": [clip], "media_count": media.count])
+            }
+        }
+        append("action_select_format", role: "user", payload: ["action": "select_format", "format": "montage"])
+        switch shape {
+        case .firstMessage:
+            addClips(12)
+        case .long(let count):
+            let long = "I kept the market opening because it sets the place in the first second, then cut on the vendor's laugh. "
+                + "The tram shot is shorter now so the middle keeps moving, and the last clip holds a beat longer for the sunset. "
+                + "If you want the title over the second clip instead, say so and I'll move it."
+            let bullets = "Here is what changed:\n- The opening is the market, 1.2 s\n- Tram and street are tighter\n- The song starts on the first cut\n- The title sits low so it clears faces"
+            var turn = 0
+            while events.count < count {
+                turn += 1
+                switch turn % 6 {
+                case 1: addClips(3)
+                case 2: append("user_message", role: "user", content: "Make the cuts a bit faster.",
+                               payload: ["turn_id": "mixed-\(turn)", "turn_status": "accepted", "runtime_version": 2])
+                case 3: append("assistant_response", role: "assistant", content: long,
+                               payload: ["turn_id": "mixed-\(turn - 1)", "turn_value": "response", "schema_version": 2])
+                case 4: append("user_message", role: "user",
+                               content: "Keep the vendor laughing but drop the shaky one at the bus stop. And can the words be bigger at the end, it gets lost on the bright sky.",
+                               payload: ["turn_id": "mixed-\(turn)", "turn_status": "accepted", "runtime_version": 2])
+                case 5: append("assistant_response", role: "assistant", content: bullets,
+                               payload: ["turn_id": "mixed-\(turn - 1)", "turn_value": "response", "schema_version": 2])
+                default: append("assistant_response", role: "assistant", content: "Done.",
+                                payload: ["turn_id": "mixed-\(turn - 2)", "turn_value": "response", "schema_version": 2])
+                }
+            }
+        }
+        return (events, ["format": "montage", "media": media])
     }
 
     /// KRI-693: the Visuals photo the `photo` fixture's picker offers next to three chat clips.

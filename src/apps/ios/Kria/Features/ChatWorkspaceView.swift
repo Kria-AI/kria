@@ -574,6 +574,9 @@ private struct CreationWorkspaceView: View {
     @State private var scrollRequest = 0
     @State private var finishedEditSuggestionUpdate = 0
     @State private var finishedEditSuggestionRefresh = 0
+    /// Editor closes, and how many of them have re-read the suggestions (`refreshAfterLeavingTheEditor`).
+    @State private var editorReturns = 0
+    @State private var editorReturnsRefreshed = 0
     /// Values derived from the transcript, kept between redraws (see `ChatDerivedMemo`).
     @State private var derived = ChatDerivedMemo()
     /// KRI-1591: the clip-order strip's optimistic order, its one-at-a-time send and its sheet.
@@ -1089,7 +1092,7 @@ private struct CreationWorkspaceView: View {
     private func currentClipOrderStrip(_ card: ClipOrderCard) -> ClipOrderStripInput {
         let interactive = transcriptIsFresh && capabilities?.clipOrderCards != false && card.editable
         return ClipOrderStripInput(card: card, previous: clipOrderThread.previous, coordinator: clipOrder, interactive: interactive,
-                                   media: clipOrderMedia(ids: card.orderedMediaIDs), pool: clipPool) { order, moved in
+                                   media: clipOrderMedia(ids: card.orderedMediaIDs), pool: clipPool, busy: isActing) { order, moved in
             confirmClipOrder(order: order, moved: moved, card: card)
         }
     }
@@ -1160,6 +1163,7 @@ private struct CreationWorkspaceView: View {
     /// One `clip_order_ops` turn with the whole order. It is not a chat send: no bubble, no thinking row, no draft
     /// receipt, and it never waits behind a running turn (the server fences a turn that planned on an older order).
     private func confirmClipOrder(order: [String], moved: Set<String>, card: ClipOrderCard) {
+        guard !isActing else { return }  // KRI-1862: a decision on the create card is in flight.
         let api = model.api, threadID = project.id
         clipOrder.confirm(order: order, moved: moved, card: card, transport: .init(
             revision: { threadRevision },
@@ -2413,13 +2417,35 @@ private struct CreationWorkspaceView: View {
 
     private func dismissEditor() {
         editorSession.wantsKriaOverlayChoice = false
+        // KRI-1849: kept until the chat has settled, so a run that ends on screen meanwhile says so at the next launch.
+        AppRunMarkerStore.shared.step("editor-return")
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) { showsResult = false }
-        // A completed device export updates the job without necessarily
-        // advancing the chat revision. Re-read proposals on return.
-        finishedEditSuggestionRefresh += 1
-        suggestionLedger.requestRefresh()
+    }
+
+    /// A completed device export updates the job without necessarily advancing the chat revision, so the suggestions are
+    /// re-read on return. KRI-1849: not in the turn that closes the editor. The editor tears itself down in that turn,
+    /// and changed suggestion rows made the transcript pin its end at the same time; the app was closed twice on this
+    /// switch. Runs from the cover's dismissal (the editor is gone) and one display frame later (the chat has drawn).
+    private func refreshAfterLeavingTheEditor() async {
+        let thisReturn = editorReturns
+        guard thisReturn > editorReturnsRefreshed else { return }
+        editorReturnsRefreshed = thisReturn
+        await Perf.nextFrame()
+        // Cancelled by a newer return, which re-reads in its own turn, or by the chat closing.
+        if !Task.isCancelled {
+            finishedEditSuggestionRefresh += 1
+            suggestionLedger.requestRefresh()
+            Perf.event("chat.returnRefresh")
+            #if DEBUG
+            // How many editor covers were gone when the re-read ran: UI tests check it ran after this one's.
+            PerfCounters.shared.set("chat.returnRefresh.afterCoverGone", PerfCounters.shared.snapshot()["editor.coverGone"] ?? 0)
+            #endif
+            try? await Task.sleep(for: .seconds(5))
+        }
+        // A newer return set the step again and clears it in its own turn.
+        if editorReturns == thisReturn { AppRunMarkerStore.shared.clearStep("editor-return") }
     }
 
     private func attachmentSheet(rerecordTarget: RerecordTarget?) -> some View {
@@ -2721,7 +2747,11 @@ private struct CreationWorkspaceView: View {
         SlidePostRouting.isSlidePost(selectedFormat: selectedFormat, project: currentProject, thread: fullThread)
     }
 
-    var body: some View {
+    /// KRI-1849: the chat's modifier chain, in two halves (`chatBase`, then `chat`) that are type-checked one at a time.
+    /// As one expression it sat right at the type checker's limit: one added modifier failed the build, and so did the
+    /// same chain one modifier shorter outside `body` (runs 50793229491, 50797147434, 50809938286). A pure split: the
+    /// same views and modifiers in the same order. `body` adds the editor cover and the suggestion re-read after it.
+    @ViewBuilder private var chatBase: some View {
         Group {
             switch workspaceScreen {
             case .slideWorkspace:
@@ -2834,6 +2864,11 @@ private struct CreationWorkspaceView: View {
         .onReceive(model.uploads.$inFlight) { uploadInFlight = $0; rememberUploadAnchors() }
         .onReceive(model.uploads.$photoSelections) { photoSelections = $0; rememberUploadAnchors() }
         .onReceive(model.uploads.$failures) { uploadFailures = $0 }
+    }
+
+    /// The second half of the chat's chain (see `chatBase`).
+    @ViewBuilder private var chat: some View {
+        chatBase
         .task(id: capabilities == nil && latestClipQuestionID != nil) {
             // A question is waiting but the capability read failed or was cancelled: read it again (a few
             // times, backing off) instead of leaving this screen without a snapshot until the next send.
@@ -2969,14 +3004,24 @@ private struct CreationWorkspaceView: View {
         .onChange(of: researchAsk?.question.selectionID) { _, id in
             if let id { researchSelection.cardChanged(to: id) }
         }
-        .fullScreenCover(isPresented: $showsResult) {
-            // Chat <-> Editor is a switch, not a page rising from the bottom: the
-            // editor cross-dissolves over the chat (see `WorkspaceCrossfade`).
-            WorkspaceCrossfade(dismiss: { dismissEditor() }) { close in
-                if isSlidePostProject {
-                    // Defensive: never present the video editor for a slide post.
-                    Color.clear.onAppear { close() }
-                } else {
+    }
+
+    var body: some View {
+        chat
+            .task(id: editorReturns) { await refreshAfterLeavingTheEditor() }
+            // The cover is gone: `refreshAfterLeavingTheEditor` re-reads the suggestions for this return.
+            .fullScreenCover(isPresented: $showsResult, onDismiss: { editorReturns += 1 }) { editorCover }
+    }
+
+    /// The editor over the chat, its own property so neither chain above carries its closure.
+    private var editorCover: some View {
+        // Chat <-> Editor is a switch, not a page rising from the bottom: the
+        // editor cross-dissolves over the chat (see `WorkspaceCrossfade`).
+        WorkspaceCrossfade(dismiss: { dismissEditor() }) { close in
+            if isSlidePostProject {
+                // Defensive: never present the video editor for a slide post.
+                Color.clear.onAppear { close() }
+            } else {
                 NativeEditorView(
                     project: currentProject,
                     sharedSession: editorSession,
@@ -2990,9 +3035,9 @@ private struct CreationWorkspaceView: View {
                     onBack: close
                 )
                 .environmentObject(model)
-                }
             }
         }
+        .onDisappear { Perf.event("editor.coverGone") }
     }
 
     /// The transcript runs full-bleed and the header and composer float over it
@@ -3003,7 +3048,8 @@ private struct CreationWorkspaceView: View {
     private var genericChatWorkspace: some View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
+        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false },
+                                      isCovered: showsResult, rowCount: rows.history.count + rows.latest.count) {
             EmptyView()
         } content: {
             conversationHistory(rows.history, echoes: echoes)
@@ -3123,7 +3169,8 @@ private struct CreationWorkspaceView: View {
     private var editorConversation: some View {
         let rows = conversationRows
         let echoes = choiceAnswerEchoIDs
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 }, pinsEndAfterResize: true) {
+        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { editorBlurRequest += 1 },
+                                      surface: .editorSheet, rowCount: rows.history.count + rows.latest.count) {
             EmptyView()
         } content: {
             conversationHistory(rows.history, echoes: echoes)
@@ -3218,6 +3265,7 @@ private struct CreationWorkspaceView: View {
                     awaitsResearchChoice: awaitsResearchChoice,
                     replyLanguage: ClipAnswerLanguage(threadState: threadState),
                     isBusy: isActing || pendingUploadCount > 0,
+                    holdsChangeDirection: clipOrder.status == .sending,
                     waitsForFootage: capabilities?.heldSendEnabled == true && pendingUploadCount > 0,
                     responseStartedAt: activeProposalEvent.flatMap { responsePresentation.startTime(for: $0.id) },
                     decide: decide,
@@ -4785,6 +4833,11 @@ private struct CreationWorkspaceView: View {
         // tells the creator why, so "Create this video" never appears dead.
         guard !isActing else {
             logCreationAction("decide", "returned:double-tap-fence", "decision:\(decision);")
+            return
+        }
+        // KRI-1862: "Use this order" may bring this card back; a deny sent while it is on its way would race it.
+        if decision == "deny", clipOrder.status == .sending {
+            logCreationAction("decide", "returned:order-sending", "decision:\(decision);")
             return
         }
         guard let approval else {

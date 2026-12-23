@@ -1047,9 +1047,15 @@ the prompt, the model and its settings. No response holds a price.
 | `POST /quote` | `{"quote": "...", "said_at_s": 9.8}` or `{"cutaway_id": "..."}` | `Quote`. Pays for nothing. |
 | `POST` (the base path) | `{"quote": "...", "said_at_s": 9.8, "digest": "..."}` | `Cutaway`. "Make clip". |
 | `POST /{cutaway_id}/takes` | `{"digest": "..."}` | `Cutaway`. "Try another version". |
-| `POST /{cutaway_id}/poll` | | `Cutaway`. Places a finished take. Send it every 3 s while `pending`. |
-| `POST /{cutaway_id}/takes/{take_id}/choose` | | `Cutaway`. Shows this take. Never pays. |
-| `POST /{cutaway_id}/changes/{change_id}/undo` | | `Cutaway`. Takes back the newest change. |
+| `POST /{cutaway_id}/poll` | `{"left_take_id": "...", "left_trim_s": 0.4}`, or none | `Cutaway`. Places a finished take. Send it every 3 s while `pending`. |
+| `POST /{cutaway_id}/takes/{take_id}/choose` | `{"left_take_id": "...", "left_trim_s": 0.4}`, or none | `Cutaway`. Shows this take. Never pays. |
+| `POST /{cutaway_id}/changes/{change_id}/undo` | `{"left_take_id": "...", "left_trim_s": 0.4}`, or none | `Cutaway`. Takes back the newest change. |
+
+The three moves may say which version the phone shows on the card and where in its file it starts
+(KRI-1888). The phone never writes the draft, so a trim made there and not saved yet reaches the server
+only this way. The server keeps it as where that version starts when it comes back (`left_trim_s`, and
+the change's `from_trim_s` for Undo) when the take is the one on the card and starts inside its file;
+otherwise it keeps the draft's own. Both fields or neither; a negative or not-a-number start is 422.
 
 ```json
 {
@@ -1167,7 +1173,7 @@ at 1080x1920, 30 fps. fal's file comes out 6 to 9% darker and softer (sharpness 
 against 7.9, 6.1 and 10.5). The same crop of one clip, as reference, fal's file and our copy:
 `docs/reviews/generated-cutaways/phone-export-crops.jpg`.
 
-### Failure list (written before the code; C27 to C57 come from its reviews)
+### Failure list (written before the code; C27 to C57 come from its reviews, C58 and C59 from KRI-1888)
 
 Tests: `tests/services/test_cutaways_postgres.py`. "Submits" counts paid requests to fal.
 
@@ -1230,6 +1236,8 @@ Tests: `tests/services/test_cutaways_postgres.py`. "Submits" counts paid request
 | C55 | An older app, or another branch's build with the same protocol number, calls | `cutaways` is false in the capabilities and every route is 426 | 0 |
 | C56 | She goes back to a version she had trimmed at its start, by choosing it or by Undo | It starts where she left it (`left_trim_s`, kept when a version leaves the card) and ends inside its own file | as before |
 | C57 | The app cannot read the clips (the list failed, or the switch is off) and a clip is in the edit | Her Visuals still say which video is a clip (`cutaway`), so no scene action is offered | 0 |
+| C58 | She trimmed a version on the phone and did not save; a choice, Undo or another version takes it off the card; the app is closed; she goes back to it or taps Undo | It starts where the phone showed it. An edit waiting in the draft (Kria's, or her copy of the card) stays through Undo | as before |
+| C59 | The phone names a version that is not on the card, a start past its last frame, or a malformed body | The draft's own start, or 422 and nothing moves. Undo shortens the window rather than play past the file's end | 0 |
 
 ### On the iPhone (KRI-1822)
 
@@ -1272,8 +1280,10 @@ cannot read, or for another edit than the project's current one. It draws one ca
 offer, not a question: it never holds back the next ask, because she may ignore it.
 
 Failure list, written before the code. Tests: `CutawayTests.swift` (the app's side of the contract),
-`CutawayUITests.swift` (the screens), and `NativeEditorSessionTests.swift` for D12 and D23 (`testB1...`, `testB2...`),
-because the offline editor fixture does not read the draft again.
+`CutawayUITests.swift` (the screens), and `NativeEditorSessionTests.swift` for D12, D23, D25 and D26 (`testB1...`,
+`testB2...`, `testD25...`, `testD26...`), because the offline editor fixture does not read the draft again. For D27 it
+stands in for that read: its clip server keeps each version's start as `services/cutaways.py` does, puts the draft's card
+on the editor after each move, and keeps both for a relaunch (`KRIA_GENERATED_MEDIA_PERSIST`).
 
 | # | What goes wrong | What must happen |
 | --- | --- | --- |
@@ -1301,6 +1311,9 @@ because the offline editor fixture does not read the draft again.
 | D22 | The chat and the editor are closed while a clip is made | The checks end and nothing is kept alive. They go on when one opens |
 | D23 | A chosen version is saved | The preview goes on playing that version, before, while and after the video is finished |
 | D24 | The clips cannot be read, or the switch is off, and a clip is selected | No scene action |
+| D25 | She trimmed a version and did not save, then a choice, Undo or another version takes it off the card, and the app is closed | Each move says where the editor shows that version, read after the edit is settled (C58). A reopened editor starts each version where the server kept it; in one session her own trim comes first. A drag past the 0.3 s shortest window sends the trim the editor kept |
+| D26 | She has unsaved edits on the clip's card and taps its Undo | The earlier version comes back in her window, with her edits and the trim she left on it |
+| D27 | She trims the version on the card with its handle, does not save, picks the other version, and the app is closed | Opened again, picking her version, or Undo, brings it back where she trimmed it. Lost when: the editor never tells the clip which version it shows, the lookup reads the saved card instead of her drag, the card's file is not found in her Visuals, the start sent is the window's instead of the file's, the reopened editor shows its own card instead of the server's, or the other version takes her trim |
 
 ### Asking in chat (KRI-1822)
 
@@ -1310,14 +1323,16 @@ the account, the edit is Talking or Voiceover, and `cutaways.build_ok` accepts t
 build (protocol 78 and the `generatedCutaways` token). Closed: no `cutaway` family and no
 `cutaways` section, so the copilot prompt is byte-identical.
 
-The turn never pays. It finds the quoted words on the edited-video clock (including after a
-pause cut), refuses a collision, and prefers a suitable clip already in Visuals. After the
-commit, `tasks.run_chat_cutaway_actions` writes a passage-specific prompt (titles, logos and
-named players stripped; the fixed template if the writer fails), stores it so the later quote
-digest stays stable, and posts one `cutaway_offer` event:
+The turn never pays. It finds the quoted words on the recording clock (the snapshot lists
+`SPOKEN WORDS` with recording and cut-video seconds), refuses a collision, and still offers a
+clip when uploaded footage shares a word, naming that footage. After the commit,
+`tasks.run_chat_cutaway_actions` writes a passage-specific prompt (a prompt that names a
+title, a logo or a real person is rejected and the fixed template is used), stores it so the
+later quote digest stays stable, and posts one `cutaway_offer` event. Asking again posts a
+new `offer_id`, so the app draws a new card:
 
 ```json
-{"event_type":"cutaway_offer","payload":{"v":1,"item_id":"...","cutaway_id":"...","quote":"...","said_at_s":9.8}}
+{"event_type":"cutaway_offer","payload":{"v":1,"item_id":"...","offer_id":"...","cutaway_id":"...","quote":"...","said_at_s":9.8}}
 ```
 
 `visible_events` leaves that event out of the thread read and the delta read for a build that
@@ -1333,9 +1348,22 @@ Tests: `tests/kria/test_cutaway_chat_postgres.py`, `tests/agents/test_cutaway_ch
 | H2 | TR ask | Turkish reply and the same offer | 0 |
 | H3 | Pause cut before the words | `start_s` on the edited-video clock | 0 |
 | H4 | Collision (`no_room`) | Chat refusal; no event | 0 |
-| H5 | Suitable creator footage | Name the clip; skip generation | 0 |
+| H5 | Suitable creator footage | Name the clip and still offer a new one | 0 |
 | H6 | Flag off, protocol below 78, or no `generatedCutaways` token | No family, no offer, op dropped; the event is hidden | 0 |
 | H7 | Quote after the offer | Stored prompt; digest stable | 0 |
-| H8 | Writer names a logo or a player | Sanitized before store | 0 |
+| H8 | Writer names a logo or a player | Rejected; the template is stored | 0 |
 | H9 | Host is neither Talking nor Voiceover | No family, no offer | 0 |
 | H10 | Task redelivered | One offer | 0 |
+| H11 | Asking again | A new `offer_id` and a new card | 0 |
+| H12 | Two clip asks, or a clip beside a scene | Both start | 0 |
+| H13 | Lost earlier offer after a later ask | The repair job still redrives the first | 0 |
+| H14 | Repeated words after a pause cut | Video-clock second maps to the recording | 0 |
+| H15 | Suggestion dismissed while the writer runs | The dismiss stays | 0 |
+| H16 | Quote over 300 characters | Explain; no "Try again" | 0 |
+| H17 | Question back with a clip ask | The clip request still starts | 0 |
+| H18 | Refused clip beside another request | Do not claim changes were prepared | 0 |
+| H19 | Older task redelivered after a newer offer | No extra writer calls | 0 |
+| H20 | Asking again, then reload from Postgres JSONB | `cutaway_id` and the stored prompt are the newest offer | 0 |
+| H21 | More than 20 stored offers, JSONB reload | The 20 newest offers stay | 0 |
+| H22 | Cut-video second within 1s of another recording second | The later word keeps its recording second | 0 |
+| H23 | A legacy offer with no `cutaway_offer_ids` entry, plus a newer listed offer | The listed offer stays newest | 0 |

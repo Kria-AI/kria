@@ -120,6 +120,13 @@ found (``MATCH_DAY``, its first fact), not the resolver's output.
     parts' capture dates date the search instead.
 22. a_later_turn_keeps_the_footage_date: the same thread planned again on 2026-12-30, when "last
     week" alone points at 20-30 December: the footage's capture dates still date the search.
+22b. a_later_turn_reads_last_week_on_its_day (KRI-1860): the same, with media that lost its capture
+    time (KRI-1853) and one more edit sent on 2026-12-30: "last week" is read on 2026-12-18, the day
+    its message was sent, so the window holds the match day; the search is still told 2026-12-30.
+    Control: the joined request read on the later day misses the match.
+22c. one_day_threads_search_and_key_as_before (KRI-1860): messages all sent on the day asked give
+    the same search and the basis computed before message days (``TRIP_BASIS``); a payload queued
+    before them loads as it did; days that spell another request are refused.
 23. basis_reads_the_day_asked: research done for one day is never served for another, and the draft
     commit (from the persisted terms) and the background task (from the payload) recompute the
     same basis.
@@ -427,11 +434,18 @@ def _first_seen(window: dict) -> str:
     )
 
 
-# What the stub writer puts over a part searched on its own, from that part's first fact.
+# What the stub writer puts over a part searched on its own, from that part's first fact its
+# window shows (``fits``, KRI-1901): the Linz videos show a street, so Landstraße's.
 _PART_LINES = {
     "p1": "Christkindlmarkt since 1974",
-    "p2": "Linz's market of craftspeople",
+    "p2": "Landstraße, a shopping street",
 }
+
+
+def _own_fact(window: dict, first: dict, part_id: str) -> str:
+    """The fact a writer following the prompt puts over ``window`` of a part searched on its
+    own: the first its clips show (KRI-1901), else the part's first."""
+    return (window.get("fits") or [first[part_id]])[0]
 
 
 def _guide_writer(  # noqa: ANN202
@@ -469,7 +483,7 @@ def _guide_writer(  # noqa: ANN202
             if part_lines and part and not part["topic_relevant"]:
                 line, fact_id = (
                     _PART_LINES[part["part_id"]],
-                    part_facts[part["part_id"]],
+                    _own_fact(by_id[window_id], part_facts, part["part_id"]),
                 )
             quote = _first_seen(by_id[window_id]) if window_id in by_id else "stadium"
             captions.append(
@@ -495,11 +509,11 @@ def _guide_writer(  # noqa: ANN202
 
 
 def _hook(copy_input: Any, own: dict, occasion: tuple[str, str]) -> tuple[str, str]:
-    """The hook a writer following KRI-1859 writes: over a part searched on its own, that part's
-    own opening line from its first fact; else the occasion."""
-    part = (copy_input.snapshot.get("hook_window") or {}).get("part") or {}
-    if part and not part["topic_relevant"] and part["part_id"] in own:
-        return "Salzburg before kick-off.", own[part["part_id"]]
+    """The hook a writer following the prompt writes: over a part searched on its own, that
+    part's own opening line from a fact every opening clip shows (``fits``, KRI-1901); else
+    the occasion."""
+    if fits := (copy_input.snapshot.get("hook_window") or {}).get("fits"):
+        return "Salzburg before kick-off.", fits[0]
     return occasion
 
 
@@ -548,6 +562,7 @@ def _prepare(
     brief: Any = None,
     creator_request: str | None = None,
     asked_on: str | None = None,
+    dated_messages: tuple[tuple[str, str], ...] | None = None,
     parts: Any = _no_part_facts,
     searched: list | None = None,
     reviewer: Any = _approve,
@@ -588,6 +603,7 @@ def _prepare(
             media_snapshot={},
             creator_request=creator_request or fixture["creator_request"],
             asked_on=asked_on,
+            dated_messages=dated_messages,
         ),
         visuals=[],
     )
@@ -1536,6 +1552,9 @@ LAST_WEEK_REQUEST = (
     "match and create a vlog."
 )
 ASKED_ON = "2026-12-18"
+# The basis of the research for her request on that day, computed on main 75155bd69 before message
+# days (KRI-1860). A moved basis turns prepared research stale: a second wait and a paid search.
+TRIP_BASIS = "5493a5b0d5d50ed2fe447e14a595211761c071b0077eeb128948675911db6395"
 # The answer key: the day of the match, from the recorded search's own first fact.
 MATCH_DAY = "2026-12-09"
 LAST_WEEK_TOPIC = "Fenerbahçe away at LASK, UEFA Champions League, last week"
@@ -1565,6 +1584,7 @@ def _searched_window(
     brief: Any,
     *,
     asked_on: str = ASKED_ON,
+    dated_messages: tuple[tuple[str, str], ...] | None = None,
 ) -> tuple[Any, Any, str]:
     """The pre-approval research for ``request``: its result, the search's request and prompt."""
     from app.services.researched_text import GroundedResearchAgent
@@ -1578,6 +1598,7 @@ def _searched_window(
         brief=brief,
         creator_request=request,
         asked_on=asked_on,
+        dated_messages=dated_messages,
         searched=searched,
     )
     sent = searched[0] if searched else None
@@ -1671,7 +1692,11 @@ def _window_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
         _check("a_later_turn_keeps_the_footage_date", why, _window_detail(sent))
     )
 
-    def inputs(asked_on: str) -> Any:
+    def inputs(
+        asked_on: str,
+        dated_messages: tuple[tuple[str, str], ...] | None = None,
+        request: str = LAST_WEEK_REQUEST,
+    ) -> Any:
         return research_preview.ResearchInputs(
             creator_id="creator-1",
             thread_id="thread-1",
@@ -1680,9 +1705,81 @@ def _window_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
             brief=brief,
             strategy=fixture["creator_strategy"],
             media_snapshot={},
-            creator_request=LAST_WEEK_REQUEST,
+            creator_request=request,
             asked_on=asked_on,
+            dated_messages=dated_messages,
         )
+
+    # KRI-1860: the same thread with media that lost its capture time (KRI-1853). "Last week"
+    # was sent on 2026-12-18 and one more edit on 2026-12-30: her words keep their own day.
+    edit = "Make the title bigger"
+    resumed = f"{LAST_WEEK_REQUEST}\n{edit}"
+    sent_days = ((LAST_WEEK_REQUEST, ASKED_ON), (edit, later))
+    _prepared, joined, _prompt = _searched_window(
+        monkeypatch, fixture, undated, resumed, brief, asked_on=later
+    )
+    prepared, sent, prompt = _searched_window(
+        monkeypatch,
+        fixture,
+        undated,
+        resumed,
+        brief,
+        asked_on=later,
+        dated_messages=sent_days,
+    )
+    why = None
+    if joined is None or _holds_the_match(joined):
+        why = "the joined request read on the later day still holds the match: this tests nothing"
+    elif sent is None:
+        why = f"the search never ran: {prepared.status} {prepared.reason}"
+    elif not _holds_the_match(sent):
+        why = "a later turn without capture dates searched the later week"
+    elif sent.window.basis != "relative_phrase" or '"last week"' not in prompt:
+        why = f"the window came from {sent.window.basis}, not her words"
+    elif f"Today is {later}" not in prompt:
+        why = "the later turn's search was not told its own day"
+    elif inputs(later, sent_days, resumed).basis != inputs(later, None, resumed).basis:
+        why = "the message days moved the basis: they follow from the request and its thread"
+    checks.append(
+        _check("a_later_turn_reads_last_week_on_its_day", why, _window_detail(sent))
+    )
+
+    # A thread whose messages were all sent on the day asked searches and keys as before, and a
+    # task queued before message days existed (its payload has none) runs as it did then.
+    one_day = ((LAST_WEEK_REQUEST, ASKED_ON),)
+    _prepared, plain, plain_prompt = _searched_window(
+        monkeypatch, fixture, undated, LAST_WEEK_REQUEST, brief
+    )
+    _prepared, sent, prompt = _searched_window(
+        monkeypatch, fixture, undated, LAST_WEEK_REQUEST, brief, dated_messages=one_day
+    )
+    dated, legacy = inputs(ASKED_ON, one_day), inputs(ASKED_ON)
+    queued_before = {k: v for k, v in dated.payload().items() if k != "dated_messages"}
+    try:
+        inputs(later, sent_days)  # her days, but for a request without the later edit
+        foreign_days_refused = False
+    except ValueError:
+        foreign_days_refused = True
+    why = None
+    if not foreign_days_refused:
+        why = "message days of another request were accepted"
+    elif plain is None or sent != plain or prompt != plain_prompt:
+        why = "a one-day thread's search moved"
+    elif {dated.basis, legacy.basis} != {TRIP_BASIS}:
+        why = f"a one-day thread's basis moved ({dated.basis}): its research would be redone"
+    elif research_preview.ResearchInputs.from_payload(queued_before) != legacy:
+        why = "a payload queued before message days loads differently"
+    elif research_preview.ResearchInputs.from_payload(dated.payload()) != dated:
+        why = "the background task loses the message days"
+    elif "dated_messages" in legacy.payload():
+        why = "inputs without message days queue a payload that differs from before"
+    checks.append(
+        _check(
+            "one_day_threads_search_and_key_as_before",
+            why,
+            {"basis": dated.basis, **_window_detail(sent)},
+        )
+    )
 
     today, tomorrow = inputs(ASKED_ON), inputs("2026-12-19")
     terms = today.terms
@@ -1735,7 +1832,8 @@ LABEL_TOPICS = {
 }
 _PART_DOMAINS = {
     "p1": {"salzburg.info"},
-    "p2": {"oberoesterreich.at", "upperaustria.com"},
+    # KRI-1901: Landstraße, the one Linz fact about what its videos show (a street).
+    "p2": {"oberoesterreich.at", "upperaustria.com", "de.wikipedia.org"},
 }
 
 
@@ -1816,10 +1914,11 @@ def _a_writer(calls: list) -> Any:
             heading = "Goal"
             part = window.get("part") or {}
             if part and not part["topic_relevant"]:
+                # Its own heading per part: one repeating the heading before it is refused.
                 line, fact_id, heading = (
                     _PART_LINES[part["part_id"]],
-                    first[part["part_id"]],
-                    "Before",
+                    _own_fact(window, first, part["part_id"]),
+                    {"p1": "Before", "p2": "Linz"}[part["part_id"]],
                 )
             # A heading and its detail are read together: the design holds 30 characters here.
             while len(heading) + len(line) > 26:
@@ -1869,7 +1968,10 @@ def _legacy_writer(calls: list) -> Any:
             line, fact_id = _GOAL_LINES[index % len(_GOAL_LINES)]
             part = window.get("part") or {}
             if part and not part["topic_relevant"]:
-                line, fact_id = _PART_LINES[part["part_id"]], first[part["part_id"]]
+                line, fact_id = (
+                    _PART_LINES[part["part_id"]],
+                    _own_fact(window, first, part["part_id"]),
+                )
             label = min(re.findall(r"[A-ZÇ][\w’'-]{3,}", facts[fact_id].text), key=len)
             while len(f"{label}: {line}") > window["max_characters"] and " " in line:
                 line = line.split(" ", 1)[1]
@@ -2297,9 +2399,10 @@ def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[di
     except researched_text.ResearchUnavailable as exc:
         refused_move = str(exc)
     why = None
-    if len(market) != 2:
-        # KRI-1859: the hook over Salzburg is the market part's own line too.
-        why = f"the hook and the market line are not the market's facts on the card: {market}"
+    if len(market) != 1:
+        # KRI-1901: the opening (a shopping street, then the market) is not all the market, so
+        # the hook names the occasion and the market's fact is its line alone.
+        why = f"the market line is not the market's one fact on the card: {market}"
     elif "p1" in _by_source(without) or set(_by_source(without)) != {"topic", "p2"}:
         why = "dropping the market fact did not keep exactly the other facts"
     elif set(_by_source(only)) != {"p1"} or _domains(only.texts[0].sources) != {
