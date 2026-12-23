@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.83.0] - 2026-12-23
+
+### Changed
+- fix(api): a coming English or Turkish weekday gives no past search window (KRI-1907) (#2889) <!-- release-pr: 2889 -->
+
 ## [0.92.82.0] - 2026-12-23
 
 ### Changed
