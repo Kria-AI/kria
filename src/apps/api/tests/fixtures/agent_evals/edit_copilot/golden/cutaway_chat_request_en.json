@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2026-12-23-v152",
+  "prompt_version": "2026-12-23-v153",
   "input": {
     "utterance": "show a clip when I say I scored 12 goals",
     "prior_turns": [],

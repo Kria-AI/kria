@@ -3586,6 +3586,10 @@ class Settings(BaseSettings):
     request_following_user_ids: list[str] = []
     request_following_thread_ids: list[str] = []
     request_following_holdout_thread_ids: list[str] = []
+    # KRI-1809: the repeat-failure refresh (maintenance queue, every 600 s) reads turns and Jobs
+    # and stores code-only incidents. Off = no reads, no writes; the admin list still answers
+    # with what is stored and says the refresh is off. Turn on after the production dry run.
+    creator_incidents_refresh_enabled: bool = False
 
     creator_memory_enabled: bool = False
     # KRI-648: stamped only at dispatch; legacy generations are never restyled.

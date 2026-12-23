@@ -305,6 +305,7 @@ def _copilot_operations(tilt: dict | None = None):
         "window_end_s",
         "position_x_frac",
         "position_y_frac",
+        "position_y_delta",
         "dim",
     }
     list_strings = {"target_ids", "segments", "slide_ids", "asset_ids", "media_ids"}

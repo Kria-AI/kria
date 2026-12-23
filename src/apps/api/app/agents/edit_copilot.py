@@ -218,7 +218,14 @@ log = structlog.get_logger()
 # v151 on main (KRI-1891): SPOKEN WORDS lists recording seconds for chat clips, so a repeated
 # passage after a pause cut is timed on the recording, not the cut-video caption clock.
 # v152 combines the glossary skill, the cutaway offer, CLIP SLOTS, CORRECTIONS, and SPOKEN WORDS.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-23-v152"
+# v152 on main (KRI-1844): CAPTION LINE SIZE AND PLACE teaches patch_caption_line
+# "position_y_delta" (a step from where the captions sit, -0.30..0.30, up negative;
+# "a little" = 0.05), so "a little up" is never guessed as an absolute height.
+# Printed only where the snapshot shows `caption_line_placement: available`,
+# so every other prompt is byte-identical.
+# v153 combines the glossary skill, the cutaway offer, CLIP SLOTS, CORRECTIONS,
+# SPOKEN WORDS, and the caption step.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-23-v153"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).

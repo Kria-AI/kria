@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2026-12-23-v152",
+  "prompt_version": "2026-12-23-v153",
   "input": {
     "utterance": "12 gol attım derken bir klip göster",
     "prior_turns": [],
