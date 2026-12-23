@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.78.0] - 2026-12-23
+
+### Changed
+- docs(agents): fit autoship checks and three CLAUDE.md rules to the team (KRI-1908) (#2884) <!-- release-pr: 2884 -->
+
 ## [0.92.77.0] - 2026-12-23
 
 ### Changed
