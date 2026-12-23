@@ -27,8 +27,8 @@ by a `Persona` from `generate_persona.txt`).
 The failure this skill hunts is the one that made a real creator close the app:
 ideas that aren't real filmable moments — thought-leadership monologues, forced
 metaphors, cheesy hooks, generic motivation, or things this specific person
-can't actually film. The prompt already has anti-cringe guardrails (prompt_version
-`2026-05-31`). Your job is to **check whether they hold across many personas**,
+can't actually film. The prompt already has anti-cringe guardrails.
+Your job is to **check whether they hold across many personas**,
 quantify what leaks through, and **trace each leak back to the prompt clause that
 allows it** so the guardrails get sharper over time.
 
@@ -84,6 +84,11 @@ access; fall back to Mode A and say so if the DB isn't reachable.
 
 You can run both — synthetic for signal you can act on, prod to confirm it's real.
 
+**Paid steps need approval.** `generate_plans.py` (Gemini) and `grade_plan_items.py` (Claude
+Sonnet) call paid models with the keys from the repo-root `.env`. Before running either one, say
+what it will run and get the user's explicit approval for that paid run. Without approval, use
+Mode B's read-only export and grade by hand against `references/cringe_rubric.md`; both are free.
+
 ## Procedure
 
 Run everything from `src/apps/api`. The scripts import `app.*` and use the
@@ -102,7 +107,7 @@ mkdir -p /tmp/plan-audit
 ```
 
 ### Mode A
-1. Generate plans against the persona bank (real Gemini call per persona, ~$0.01 each):
+1. Generate plans against the persona bank (paid, needs approval: a real Gemini call per persona, ~$0.01 each):
    ```bash
    cd src/apps/api && $VENV $SKILL/scripts/generate_plans.py \
      --personas $SKILL/assets/audit_personas.json \
@@ -137,8 +142,8 @@ mkdir -p /tmp/plan-audit
    script only SELECTs.
 
 ### Both modes — grade and report
-2. Grade every item against the cringe rubric (one Claude Sonnet call per plan;
-   needs `ANTHROPIC_API_KEY`). This also writes a `report.md` skeleton next to
+2. Grade every item against the cringe rubric (paid, needs approval: one Claude Sonnet call per
+   plan; needs `ANTHROPIC_API_KEY`). This also writes a `report.md` skeleton next to
    `--out` with the quantitative half already filled in:
    ```bash
    $VENV $SKILL/scripts/grade_plan_items.py \
@@ -170,14 +175,16 @@ applies it doesn't ship a stale-cache bug (CLAUDE.md "Prompt-change rule"):
   fingerprints of the prompt files and banks and move on their own;
 - if you touched `tiktok_success_factors.json`'s `version`, bump the intro writer's
   `prompt_version` too (guarded by `tests/agents/test_market_research_banks.py`);
-- optionally (paid, not a merge requirement) re-run the eval and compare scores to the prior version:
-  ```
-  NOVA_EVAL_MODE=live GEMINI_API_KEY=… ANTHROPIC_API_KEY=… \
-    pytest tests/evals/test_content_plan_generator_evals.py -v --eval-mode=live --with-judge
-  ```
+- optionally (paid, needs approval, not a merge requirement) re-run
+  `tests/evals/test_content_plan_generator_evals.py` live without the judge, using the approval
+  flags under "Live-mode cost cap" in `tests/evals/README.md` (hard cap $2). `--with-judge` is a
+  separate replay run. It is also paid (Claude) and needs its own approval; the $2 live-run cap
+  does not cover it. It scores the recorded answers, so re-record the fixtures first
+  ("Fixture pins" in the same README);
 - the strongest proposed edits are the ones you can *test*: a candidate prompt in
-  a dir + `--shadow-prompts-dir=<dir>` shows the per-fixture score delta against
-  prod without touching the live prompt. Mention this when an edit is non-trivial.
+  a dir + `--shadow-prompts-dir=<dir>` compares structural checks against prod without
+  touching the live prompt. It is a paid live run with the same approval flags. Mention
+  this when an edit is non-trivial.
 
 ## Guardrails
 

@@ -75,6 +75,8 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     @State private var heightFollows = HeightFollowBudget()
     /// Bumped by each resize; the latest one pins the end on the next main-actor turn.
     @State private var resizesToPin = 0
+    /// The end as last measured, and the end the scroll view went past (nil while it rests within the content).
+    @State private var scrollEnd = ChatScrollEnd()
     /// KRI-1846: whether the transcript shows no row, and the timer that reports it.
     @State private var blankWatch = ChatBlankViewportWatch()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -101,7 +103,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             guard isLoaded else { return }
             heightFollows.refill()
             blankWatch.trigger = .load
-            scrollToEnd()
+            scrollToEnd(reason: "chat.end.load")
         }
         .scrollDismissesKeyboard(.interactively)
         .simultaneousGesture(TapGesture().onEnded(dismissKeyboard))
@@ -127,6 +129,8 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             if phase == .idle {
                 followsLatest = nearBottom
                 heightFollows.refill()
+                // An overshoot that landed while the scroll view was moving was skipped below; settle it now.
+                returnToEnd(scrollEnd.overshot)
             }
         }
         .onScrollGeometryChange(for: BottomLayout.self) { geometry in
@@ -153,13 +157,30 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 resizesToPin &+= 1
                 return
             }
-            scrollToEnd()
+            // KRI-1886: this layout already measured the end, so go there as a point. The bottom edge would overshoot,
+            // and setting it here, in the same layout as the overshoot correction below, can undo that correction
+            // with nothing left to change the reported offset again (the editor chat test, #2844 probe attempt 1).
+            scrollToEnd(to: new.end, reason: "chat.end.follow")
         }
         .task(id: resizesToPin) {
             guard resizesToPin > 0 else { return }
             await Task.yield()
             guard !Task.isCancelled, followsLatest, !userIsScrolling else { return }
-            scrollToEnd()
+            scrollToEnd(reason: "chat.end.resize")
+        }
+        .onScrollGeometryChange(for: EndPlacement.self) { geometry in
+            EndPlacement(geometry)
+        } action: { _, placement in
+            // KRI-1886: `scrollTo(edge: .bottom)` places the edge by the lazy stack (the scroll-target layout), not
+            // the content: it lands 16 pt to the side and past the end by the bottom inset less the 28 pt padding. The
+            // scroll view clamps that a frame later but keeps the edge as its position, so a later redraw puts the
+            // overshoot back and the chat rests there, shifted; a tap aimed a moment before misses ("Open editor" in
+            // the editor chat UI test). Once it overshoots, the clamped end becomes the position, so a redraw keeps the
+            // chat there. The placement carries the offset, so each new jump to the end is seen, even one that lands
+            // where the last one did.
+            scrollEnd.measured = placement.end
+            scrollEnd.overshot = placement.overshootEnd
+            returnToEnd(placement.overshootEnd)
         }
         .onChange(of: ConversationUpdate(token: updateToken, request: scrollRequest)) { old, new in
             // A lazy stack can replace a pending row with a tall reply before its estimated
@@ -168,9 +189,9 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             blankWatch.trigger = old.request != new.request ? .request : .update
             if old.request != new.request {
                 followsLatest = true
-                scrollToEnd()
+                scrollToEnd(reason: "chat.end.request")
             } else if followsLatest && !userIsScrolling {
-                scrollToEnd()
+                scrollToEnd(reason: "chat.end.update")
             }
         }
         .onChange(of: questionJump) { _, jump in
@@ -223,7 +244,10 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 if !followsLatest {
                     Button {
                         followsLatest = true
-                        scrollToEnd(animated: true)
+                        // KRI-1886: glide to the measured end. An animated bottom edge overshoots and keeps going
+                        // after the correction lands mid-glide, and then the position is no longer the edge, so it
+                        // rests past the end (#2844 repeat probe, jump 1).
+                        scrollToEnd(animated: true, to: scrollEnd.measured, reason: "chat.end.pill")
                     } label: {
                         Label("Latest", systemImage: "arrow.down")
                             .font(KriaFont.body(12).weight(.semibold))
@@ -277,6 +301,28 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         let height: CGFloat
         let inset: CGFloat
         let viewport: CGFloat
+
+        /// The end as a scroll position: a position's point is measured from the content's top.
+        var end: CGPoint { CGPoint(x: 0, y: max(0, height - viewport)) }
+    }
+
+    /// Where the scroll view rests, and the end it should rest at when it has gone past it.
+    private struct EndPlacement: Equatable {
+        let offset: CGPoint
+        /// The end as a scroll position. A position's point is measured from the content's top; the offset is
+        /// measured from under the top inset.
+        let end: CGPoint
+        let overshoots: Bool
+
+        /// The end, when the offset is past it or off to the side.
+        var overshootEnd: CGPoint? { overshoots ? end : nil }
+
+        init(_ geometry: ScrollGeometry) {
+            offset = geometry.contentOffset
+            let endY = max(0, geometry.contentSize.height - geometry.containerSize.height)
+            end = CGPoint(x: 0, y: endY)
+            overshoots = offset.y > endY - geometry.contentInsets.top + 0.5 || abs(offset.x) > 0.5
+        }
     }
 
     private struct ConversationUpdate: Equatable {
@@ -302,15 +348,45 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
 
     /// Streaming auto-follow stays instant (it must not fight the reader); only the
     /// explicit "Latest" tap glides.
-    private func scrollToEnd(animated: Bool = false) {
+    /// `end` is a point a layout just measured; without one the bottom edge stands in, and the watcher corrects it.
+    /// `reason` names the caller in the Debug perf counters, next to whether it scrolled to the edge or to a point.
+    private func scrollToEnd(animated: Bool = false, to end: CGPoint? = nil, reason: StaticString) {
         Perf.event("chat.scrollToEnd")
+        Perf.event(reason)
+        Perf.event(end == nil ? "chat.end.edge" : "chat.end.point")
+        let move = {
+            if let end { scrollPosition.scrollTo(point: end) } else { scrollPosition.scrollTo(edge: .bottom) }
+        }
         if animated && !reduceMotion {
-            withAnimation(.smooth(duration: 0.35)) { scrollPosition.scrollTo(edge: .bottom) }
+            withAnimation(.smooth(duration: 0.35)) { move() }
             return
         }
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
-        withTransaction(transaction) { scrollPosition.scrollTo(edge: .bottom) }
+        withTransaction(transaction) { move() }
+    }
+
+    /// Makes the clamped end the position while the chat follows the end (or the position is still the bottom edge
+    /// `scrollToEnd()` set) and the reader is not scrolling. A rest past the end or off to the side is never right.
+    /// KRI-1886: the position alone did not tell: the repeat probes (50677135997, 50683835927) caught the chat resting
+    /// in the edge overshoot after a jump that had set a point, so the position was no longer the edge and the
+    /// correction stood aside. The counters say which case each correction was, for the UI tests.
+    private func returnToEnd(_ end: CGPoint?) {
+        guard let end else { return }
+        guard !userIsScrolling else { Perf.event("chat.overshoot.skip.scrolling"); return }
+        if scrollPosition.edge == .bottom {
+            Perf.event("chat.overshoot.fix.edge")
+        } else if followsLatest {
+            Perf.event(scrollPosition.point != nil ? "chat.overshoot.fix.point"
+                       : scrollPosition.viewID != nil ? "chat.overshoot.fix.view" : "chat.overshoot.fix.other")
+            if scrollPosition.isPositionedByUser { Perf.event("chat.overshoot.fix.byUser") }
+        } else {
+            Perf.event("chat.overshoot.skip.reading")
+            return
+        }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { scrollPosition.scrollTo(point: end) }
     }
 }
 
@@ -352,6 +428,12 @@ enum ChatConversationSpacing {
     static let row: CGFloat = 20
     /// Between two files of one media strip. Each file is its own row, pulled up to this distance.
     static let mediaStrip: CGFloat = 8
+}
+
+/// Kept outside SwiftUI's state like `HeightFollowBudget`: recording it inside a geometry callback must not redraw.
+final class ChatScrollEnd {
+    var measured: CGPoint?
+    var overshot: CGPoint?
 }
 
 /// A count kept outside SwiftUI's state on purpose: spending it inside a geometry callback must not redraw the

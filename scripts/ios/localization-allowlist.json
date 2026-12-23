@@ -1,6 +1,8 @@
 {
  "about": "English literals in the iPhone app that are NOT shown to people (server values, keys, debug text, content that goes into the video). scripts/ios/localization.py scan fails on any literal that looks like screen text and is not listed here. Wrap screen text in String(localized:) instead of adding it.",
  "literals": {
+  "Core/AppExitDiagnostics.swift\t, Code ": 1,
+  "Core/AppExitDiagnostics.swift\tNamespace ": 1,
   "Core/AppState.swift\tA quiet Sunday": 1,
   "Core/AppState.swift\tMatcha launch": 1,
   "Core/AppState.swift\tSlow mornings": 1,

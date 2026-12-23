@@ -54,6 +54,29 @@ KNOWN_INVERSIONS: frozenset[str] = frozenset(
         "services/speech_cleanup_preflight.py::prepare_snapshot_mismatch_reanalysis",
         # Locks Job before the PlanItem it belongs to.
         "routes/creator_workspace.py::decide_relevance_proposal",
+        # Locks the creator (learning) after the Job, but is only reached from
+        # creation_threads.message_thread, which locks her row first (KRI-1865 F4). The
+        # guard does not follow calls across modules.
+        "services/creation_editor_actions.py::execute_copilot_edit",
+        # Locks the creator first (db.get(user_type, ...)); the guard splits the
+        # transaction at a rollback() that sits in an early-return branch, so it sees
+        # the later learning lock as a new window.
+        "services/creation_editor_actions.py::execute_visual_removal",
+    }
+)
+
+
+#: Calls that lock the creator's ``users`` row, wherever they are defined (KRI-1865): the
+#: helper, and the services that lock her row before they write learning or taste state.
+CREATOR_LOCKING_CALLS = frozenset(
+    {
+        "lock_creator",
+        "lock_creator_sync",
+        "lock_owner",  # creator_editorial_taste
+        "erase_project_learning",
+        "stage_style_edit",
+        "stage_prepared_style_edit",
+        "record_finished_style_edit",
     }
 )
 
@@ -64,10 +87,25 @@ def _locked_model(node: ast.AST) -> str | None:
     if not isinstance(node, ast.Call):
         return None
     func = node.func
-    # db.get(Model, ident, with_for_update=True)
+    name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+    if name in CREATOR_LOCKING_CALLS:
+        return "User"
+    # CreatorDirectionService._user(db, user_id, lock=True)
+    if name == "_user" and any(
+        kw.arg == "lock" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+        for kw in node.keywords
+    ):
+        return "User"
+    # db.get(Model, ident, with_for_update=True); db.get(type(user), ...) is the creator.
     if isinstance(func, ast.Attribute) and func.attr == "get":
         if any(kw.arg == "with_for_update" for kw in node.keywords) and node.args:
             first = node.args[0]
+            if (
+                isinstance(first, ast.Call)
+                and isinstance(first.func, ast.Name)
+                and first.func.id == "type"
+            ) or (isinstance(first, ast.Name) and first.id == "user_type"):  # = type(user)
+                return "User"
             return first.id if isinstance(first, ast.Name) else None
         return None
     # select(Model)....with_for_update()

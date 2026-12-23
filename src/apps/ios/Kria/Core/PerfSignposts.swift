@@ -74,6 +74,14 @@ enum Perf {
         }
     }
 
+    /// Returns after the next display frame, counted on a thread of its own as above (KRI-1849: the chat that comes back
+    /// from the editor draws once before it re-reads its suggestions).
+    static func nextFrame() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            FrameTick.after { continuation.resume() }
+        }
+    }
+
     /// Milestone for the launch timeline: records milliseconds since `KriaApp.init` the FIRST time `name` is reached,
     /// readable in the Debug `perf-counters` element as `t <name>`. Release builds compile it to nothing.
     static func mark(_ name: String) {
