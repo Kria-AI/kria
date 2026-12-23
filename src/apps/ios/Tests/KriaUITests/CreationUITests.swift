@@ -922,6 +922,9 @@ final class CreationUITests: XCTestCase {
         }
         XCTAssertTrue(reveal(failure, timeout: 60), app.debugDescription)
         XCTAssertEqual(ready.label, "3 clips · 3 videos")
+        // KRI-1916: a failed upload's own tile says so and offers Retry, instead of spinning as if it were on its way.
+        let failedTiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "media-strip-retry-", "Upload failed"))
+        XCTAssertEqual(failedTiles.count, 5, app.debugDescription)
         capture("Three ready and five failed")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "couldn’t be read")).firstMatch.exists)
 
@@ -941,6 +944,7 @@ final class CreationUITests: XCTestCase {
         app.buttons["Retry"].tap()
         XCTAssertTrue(eventually(timeout: 90) { ready.exists && ready.label == "8 clips · 8 videos" }, app.debugDescription)
         XCTAssertFalse(failure.exists)
+        XCTAssertEqual(failedTiles.count, 0, "Retry puts every failed tile back in progress")
         _ = reveal(ready, timeout: 15)
         let all = collect(8)
         XCTAssertEqual(all.count, 8)

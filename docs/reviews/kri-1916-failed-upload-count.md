@@ -1,0 +1,44 @@
+# KRI-1916: the chat counts failed uploads as clips
+
+## Report
+
+Found on 2026-12-23 while sorting the chat UI tests that fail on main. A creator adds eight clips to a Talking chat and
+five of them fail to upload. The notice says "5 files couldn’t upload", and the strip above it says "8 clips · 8 videos".
+The five failed tiles show a spinner, as if they were still uploading.
+
+`CreationUITests/testTalkingBatchRetryKeepsThreeSuccessfulClipsAndAddsFiveMore` expects "3 clips · 3 videos" there. It
+passed in the iPhone nightly of 12-19 (run 50542014783, `6308e3abe`), when the count still read "3 clips ready", and has failed three of three attempts in each later
+run that reached it, always with `("8 clips · 8 videos") is not equal to ("3 clips · 3 videos")`: nightlies 50938660459
+(12-22) and 51196150839 (12-23), and PR run 51339461131.
+
+## Acceptance
+
+- The count leaves out a file whose upload failed.
+- That file's tile looks failed and offers Retry, like a failed photo's tile.
+- After Retry the file counts again.
+- Still wrong: "8 clips" while the notice says five failed; a spinner on a file nothing is sending.
+
+## Root cause
+
+A picked file that is not attached yet is a `pendingUpload` row. Its record stays in the list after a failure, so that
+Retry has something to resume, and carries `uploadFailed == true`. The strip added in #2798 only asked whether a record
+exists, and drew every such row as uploading. The count leaves out failed tiles only, so it never left these out. Before
+#2798 the count was the server's number of attached clips.
+
+Add media reads the same mark (`UploadViews.pendingUploadRow`) and was right all along.
+
+## Failure modes (written before the fix)
+
+| # | Way it goes wrong | Checked by |
+| --- | --- | --- |
+| 1 | A failed upload counts as a clip | UI test (3 of 8), unit test |
+| 2 | A failed upload's tile spins as if it were on its way | UI test: five tiles read "Upload failed" |
+| 3 | The tile stays failed, or uncounted, once Retry has put the file back in progress | UI test (no failed tile, "8 clips"), unit test |
+| 4 | A clip still being prepared, with no record yet, reads as failed | unit test |
+| 5 | Retry is offered for a leftover that cannot be resumed, where it does nothing | by reading: no Retry when the failure's cause is not retryable |
+| 6 | A failure without a record keeps a tile | by reading: `releaseSelection` drops the pick, so there is no row |
+
+## Unchanged
+
+- A clip that is still uploading counts, as the strip's unit tests already say.
+- A failed file picked from Files has no row in the chat, only the notice.
