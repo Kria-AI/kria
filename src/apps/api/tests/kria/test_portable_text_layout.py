@@ -284,3 +284,55 @@ def test_karaoke_row_sizes_that_do_not_partition_the_words_wrap_as_usual(sizes):
         _karaoke_overlay(karaoke_row_sizes=sizes), layer_id="k", canvas=canvas
     )
     assert layer == natural
+
+
+def test_treatment_f_stamps_srgb_blend_and_karaoke_scrim_when_the_gate_is_open(monkeypatch):
+    from app.config import settings
+    from app.kria.portable_text import SCRIM_SUPPORTED_EFFECTS
+
+    monkeypatch.setattr(settings, "informative_text_designs_enabled", True)
+    monkeypatch.setattr(settings, "phone_render_verified_features", ["textDesigns"])
+    canvas = Canvas(1080, 1920)
+    overlay = {
+        "text": "Bright sky",
+        "start_s": 0.0,
+        "end_s": 1.5,
+        "font_family": "Inter",
+        "text_size_px": 54,
+        "text_color": "#FFFFFF",
+        "outline_px": 0,
+        "shadow_style": "caption_hybrid_f_bright",
+        "srgb_blend": True,
+        "scrim": {
+            "top_frac": 0.0,
+            "bottom_frac": 0.40,
+            "color": "#0B0E12",
+            "opacity": 0.18,
+            "stops": [(0.0, 0.18), (0.50, 0.12), (1.0, 0.0)],
+        },
+        "position_y_frac": 0.22,
+    }
+    layer, _ = compile_text_overlay(overlay, layer_id="caption-0", canvas=canvas)
+    assert layer.srgb_blend is True
+    assert layer.scrim is not None
+    assert layer.scrim.top == pytest.approx(0.0)
+    assert layer.scrim.height == pytest.approx(0.40 * 1920)
+    assert layer.runs[0].stroke_width == 0
+    assert len(layer.runs[0].blur_layers) == 3
+    karaoke, _ = compile_text_overlay(
+        {**_karaoke_overlay(), **{k: overlay[k] for k in ("shadow_style", "srgb_blend", "scrim")}},
+        layer_id="caption-k",
+        canvas=canvas,
+    )
+    assert "karaoke-line" in SCRIM_SUPPORTED_EFFECTS
+    assert "lyric-line" in SCRIM_SUPPORTED_EFFECTS
+    assert karaoke.effect == "karaoke-line"
+    assert karaoke.scrim is not None
+    mid, _ = compile_text_overlay(
+        {k: v for k, v in overlay.items() if k != "scrim"}
+        | {"shadow_style": "caption_hybrid_f_mid"},
+        layer_id="caption-mid",
+        canvas=canvas,
+    )
+    assert mid.srgb_blend is True
+    assert mid.scrim is None

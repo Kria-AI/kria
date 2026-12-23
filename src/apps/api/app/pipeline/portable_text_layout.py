@@ -148,7 +148,15 @@ def _outline_ink(overlay: dict):
     )
 
 
-def _resolve_paints(overlay: dict, *, width: float, height: float, left: float, top: float):
+def _resolve_paints(
+    overlay: dict,
+    *,
+    width: float,
+    height: float,
+    left: float,
+    top: float,
+    canvas_width: float | None = None,
+):
     import math
 
     from app.kria.portable_text import TextBlurLayer, TextGradient, TextGradientStop, TextInk
@@ -180,18 +188,21 @@ def _resolve_paints(overlay: dict, *, width: float, height: float, left: float, 
                     dy=0,
                 )
             )
-    for shadow in cloud._text_shadow_layers(cloud._text_shadow_style(overlay)):
+    style = cloud._text_shadow_style(overlay)
+    scale = cloud._caption_hybrid_f_scale(style, canvas_width)
+    for shadow in cloud._text_shadow_layers(style):
+        scaled = cloud._scaled_shadow_layer(shadow, scale)
         blurs.append(
             TextBlurLayer(
                 color=TextInk(
-                    red=shadow.red / 255,
-                    green=shadow.green / 255,
-                    blue=shadow.blue / 255,
-                    alpha=shadow.alpha / 255,
+                    red=scaled.red / 255,
+                    green=scaled.green / 255,
+                    blue=scaled.blue / 255,
+                    alpha=scaled.alpha / 255,
                 ),
-                sigma=shadow.sigma,
-                dx=shadow.dx,
-                dy=shadow.dy,
+                sigma=scaled.sigma,
+                dx=scaled.dx,
+                dy=scaled.dy,
             )
         )
     gradient = None
@@ -272,7 +283,13 @@ def compile_text_overlay(overlay: dict, *, layer_id: str, canvas, dissolve_seed:
         layer = layer.model_copy(update={"bend": bend})
     if overlay.get("behind_subject"):
         layer = _stamp_behind_subject(layer, layer_id=layer_id)
-    if isinstance(overlay.get("scrim"), dict) or overlay.get("shadow_blur") is not None:
+    hybrid = str(overlay.get("shadow_style") or "").startswith("caption_hybrid_f_")
+    if (
+        isinstance(overlay.get("scrim"), dict)
+        or overlay.get("shadow_blur") is not None
+        or overlay.get("srgb_blend")
+        or hybrid
+    ):
         layer = _stamp_design_paint(layer, overlay, layer_id=layer_id, canvas=canvas)
     return layer, font
 
@@ -312,12 +329,13 @@ def _stamp_design_paint(layer, overlay: dict, *, layer_id: str, canvas):
         )
         return layer
     top = float(scrim["top_frac"]) * canvas.height
+    bottom = float(scrim.get("bottom_frac", 1.0)) * canvas.height
     red, green, blue, _ = cloud._hex_to_rgba(scrim.get("color") or "#000000")
     return layer.model_copy(
         update={
             "scrim": TextScrim(
                 top=top,
-                height=canvas.height - top,
+                height=max(1.0, bottom - top),
                 stops=[
                     TextGradientStop(
                         position=position,
@@ -574,6 +592,7 @@ def _compile_text_overlay(
         height=block["block_h"],
         left=cloud._anchored_left_x(anchor, cx, max(block["widths"])),
         top=top,
+        canvas_width=canvas.width,
     )
     stroke = int(overlay.get("outline_px") or overlay.get("stroke_width") or 0)
     runs = [
@@ -782,6 +801,7 @@ def _compile_handwriting_overlay(overlay: dict, *, layer_id: str, canvas, motion
         height=max(layout.height_em * size, 1),
         left=cloud._anchored_left_x(anchor, cx, layout.width_em * size),
         top=top,
+        canvas_width=canvas.width,
     )
     strokes = []
     for stroke in layout.strokes:
@@ -855,6 +875,7 @@ def _compile_staggered_content(overlay, *, text, canvas, font, size, font_asset,
         height=block["block_h"],
         left=cloud._anchored_left_x(anchor, cx, max(block["widths"])),
         top=top,
+        canvas_width=canvas.width,
     )
     logical_glyphs = [cloud._segment_graphemes(line) for line in text.split("\n")]
     cursors = [0] * len(logical_glyphs)
@@ -998,7 +1019,12 @@ def _compile_karaoke_overlay(overlay: dict, *, layer_id: str, canvas):
     cx, cy = cloud._resolve_anchor(overlay, canvas)
     top = cloud._vertical_block_top(cloud._resolve_vertical_anchor(overlay), cy, block["block_h"])
     fill, blurs, _ = _resolve_paints(
-        {**overlay, "text_gradient": None}, width=1, height=1, left=0, top=0
+        {**overlay, "text_gradient": None},
+        width=1,
+        height=1,
+        left=0,
+        top=0,
+        canvas_width=canvas.width,
     )
     highlight, _, _ = _resolve_paints(
         {"text_color": overlay.get("highlight_color") or "#FFD24A"},
@@ -1006,6 +1032,7 @@ def _compile_karaoke_overlay(overlay: dict, *, layer_id: str, canvas):
         height=1,
         left=0,
         top=0,
+        canvas_width=canvas.width,
     )
     # The spoken word lights up on its own when the run is shaped (today) or the overlay asks
     # for it (`karaoke_active_only`: the dimmed-word caption look).
@@ -1163,7 +1190,12 @@ def _compile_pop_suffix_overlay(overlay: dict, *, layer_id: str, canvas):
     cx, cy = cloud._resolve_anchor(overlay, canvas)
     top = cloud._vertical_block_top(cloud._resolve_vertical_anchor(overlay), cy, block["block_h"])
     fill, blurs, _ = _resolve_paints(
-        {**overlay, "text_gradient": None}, width=1, height=1, left=0, top=0
+        {**overlay, "text_gradient": None},
+        width=1,
+        height=1,
+        left=0,
+        top=0,
+        canvas_width=canvas.width,
     )
     prefix = lines[-1].rstrip()[: -len(suffix)].rstrip()
     full_width = font.measureText(lines[-1])

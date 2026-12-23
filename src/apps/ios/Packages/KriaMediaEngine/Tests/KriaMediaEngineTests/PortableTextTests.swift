@@ -438,5 +438,111 @@ final class PortableTextTests: XCTestCase {
         XCTAssertEqual(plain.frame.width, rotated.frame.height, accuracy: 2)
         XCTAssertEqual(plain.frame.height, rotated.frame.width, accuracy: 2)
     }
+
+    func testKaraokeAndLyricLinesAcceptATreatmentFScrim() throws {
+        XCTAssertTrue(PortableTextLayer.scrimSupported(effect: .karaokeLine))
+        XCTAssertTrue(PortableTextLayer.scrimSupported(effect: .lyricLine))
+        XCTAssertTrue(PortableTextLayer.scrimSupported(effect: .fadeIn))
+        XCTAssertFalse(PortableTextLayer.scrimSupported(effect: .typewriter))
+        let scrim = TextScrim(top: 0, height: 768, stops: [
+            TextGradientStop(position: 0, color: TextInk(red: 11.0 / 255, green: 14.0 / 255, blue: 18.0 / 255, alpha: 0.18)),
+            TextGradientStop(position: 0.5, color: TextInk(red: 11.0 / 255, green: 14.0 / 255, blue: 18.0 / 255, alpha: 0.12)),
+            TextGradientStop(position: 1, color: TextInk(red: 11.0 / 255, green: 14.0 / 255, blue: 18.0 / 255, alpha: 0)),
+        ])
+        try scrim.validate()
+        let canvas = Canvas(width: 1080, height: 1920)
+        let image = RecipeVideoCompositor.scrimImage(scrim, canvas: CGRect(x: 0, y: 0, width: 1080, height: 1920))
+        XCTAssertFalse(image.extent.isEmpty)
+        XCTAssertEqual(canvas.height, 1920)
+    }
+
+    func testTreatmentFCompositorKeepsSrgbBlendAndWritesParityFrames() throws {
+        let root = String(#filePath.prefix(upTo: #filePath.range(of: "/src/apps/ios/")!.lowerBound))
+        let font = URL(fileURLWithPath: root).appendingPathComponent("src/apps/api/assets/fonts/Inter-Bold.ttf")
+        let canvas = Canvas(width: 1080, height: 1920)
+        let size = CGSize(width: 1080, height: 1920)
+        let charcoal = TextInk(red: 11.0 / 255, green: 14.0 / 255, blue: 18.0 / 255, alpha: 1)
+        func shadows(tier: String) -> [TextBlurLayer] {
+            switch tier {
+            case "dark":
+                return [
+                    TextBlurLayer(color: .init(red: charcoal.red, green: charcoal.green, blue: charcoal.blue, alpha: 31.0 / 255), sigma: 24, dx: 0, dy: 3),
+                    TextBlurLayer(color: .init(red: charcoal.red, green: charcoal.green, blue: charcoal.blue, alpha: 56.0 / 255), sigma: 9, dx: 0, dy: 2),
+                    TextBlurLayer(color: .init(red: 0, green: 0, blue: 0, alpha: 51.0 / 255), sigma: 2, dx: 0, dy: 1),
+                ]
+            case "bright":
+                return [
+                    TextBlurLayer(color: .init(red: charcoal.red, green: charcoal.green, blue: charcoal.blue, alpha: 77.0 / 255), sigma: 28, dx: 0, dy: 4),
+                    TextBlurLayer(color: .init(red: charcoal.red, green: charcoal.green, blue: charcoal.blue, alpha: 122.0 / 255), sigma: 10, dx: 0, dy: 2),
+                    TextBlurLayer(color: .init(red: 0, green: 0, blue: 0, alpha: 107.0 / 255), sigma: 2.2, dx: 0, dy: 1),
+                ]
+            default:
+                return [
+                    TextBlurLayer(color: .init(red: charcoal.red, green: charcoal.green, blue: charcoal.blue, alpha: 61.0 / 255), sigma: 28, dx: 0, dy: 4),
+                    TextBlurLayer(color: .init(red: charcoal.red, green: charcoal.green, blue: charcoal.blue, alpha: 97.0 / 255), sigma: 10, dx: 0, dy: 2),
+                    TextBlurLayer(color: .init(red: 0, green: 0, blue: 0, alpha: 82.0 / 255), sigma: 2.2, dx: 0, dy: 1),
+                ]
+            }
+        }
+        let proof = ProcessInfo.processInfo.environment["KRIA_CAPTION_SHADOW_PROOF_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        if let proof { try FileManager.default.createDirectory(at: proof, withIntermediateDirectories: true) }
+        let cases: [(String, String, CIColor, Bool)] = [
+            ("bright-sky", "bright", CIColor(red: 0.78, green: 0.88, blue: 0.96), true),
+            ("busy-crowd", "mid", CIColor(red: 0.38, green: 0.36, blue: 0.34), false),
+            ("dark-night", "dark", CIColor(red: 0.03, green: 0.04, blue: 0.06), false),
+        ]
+        for (name, tier, fill, bright) in cases {
+            var layout = try AuthoredTextLayout.compile(id: "caption", text: "Stay with the light", start: 0, end: 2,
+                style: .init(fontAssetID: "font", size: 54, widthFraction: 920.0 / 1080, xFraction: 0.5, yFraction: 0.28,
+                             color: white, strokeWidth: 0, shadows: shadows(tier: tier)),
+                fontURL: font, canvas: canvas)
+            layout.srgbBlend = true
+            if bright {
+                layout.scrim = TextScrim(top: 0, height: 0.40 * 1920, stops: [
+                    TextGradientStop(position: 0, color: TextInk(red: charcoal.red, green: charcoal.green, blue: charcoal.blue, alpha: 0.18)),
+                    TextGradientStop(position: 0.5, color: TextInk(red: charcoal.red, green: charcoal.green, blue: charcoal.blue, alpha: 0.12)),
+                    TextGradientStop(position: 1, color: TextInk(red: charcoal.red, green: charcoal.green, blue: charcoal.blue, alpha: 0)),
+                ])
+            }
+            XCTAssertEqual(layout.runs.first?.strokeWidth, 0)
+            XCTAssertEqual(layout.runs.first?.blurLayers.count, 3)
+            XCTAssertEqual(layout.srgbBlend, true)
+            if bright { XCTAssertNotNil(layout.scrim) } else { XCTAssertNil(layout.scrim) }
+            let text = try RecipeTextLayer.make(layout, assetURLs: ["font": font], canvas: size)
+            let background = CIImage(color: fill).cropped(to: CGRect(origin: .zero, size: size))
+            let painted = try RecipeVideoCompositor.paintText([text], over: background, canvas: background.extent, time: 0.5)
+            var withoutSrgb = layout
+            withoutSrgb.srgbBlend = nil
+            withoutSrgb.scrim = nil
+            let linear = try RecipeTextLayer.make(withoutSrgb, assetURLs: ["font": font], canvas: size)
+            let linearPainted = try RecipeVideoCompositor.paintText([linear], over: background, canvas: background.extent, time: 0.5)
+            var bytes = [UInt8](repeating: 0, count: 1080 * 1920 * 4)
+            var linearBytes = [UInt8](repeating: 0, count: 1080 * 1920 * 4)
+            let space = CGColorSpace(name: CGColorSpace.sRGB)!
+            CIContext().render(painted, toBitmap: &bytes, rowBytes: 1080 * 4, bounds: CGRect(origin: .zero, size: size), format: .RGBA8, colorSpace: space)
+            CIContext().render(linearPainted, toBitmap: &linearBytes, rowBytes: 1080 * 4, bounds: CGRect(origin: .zero, size: size), format: .RGBA8, colorSpace: space)
+            // CIContext writes row 0 at the top of `bounds`. Captions sit at yFraction 0.28.
+            let captionRow = Int(0.28 * 1920)
+            var lightGlyphs = 0
+            for y in (captionRow - 40)...(captionRow + 40) {
+                for x in 360..<720 {
+                    let index = (y * 1080 + x) * 4
+                    if bytes[index] > 180 && bytes[index + 1] > 180 && bytes[index + 2] > 180 { lightGlyphs += 1 }
+                }
+            }
+            XCTAssertGreaterThan(lightGlyphs, 80, "\(name) keeps a light caption glyph")
+            if !bright {
+                let delta = zip(bytes, linearBytes).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+                XCTAssertGreaterThan(delta, 0, "\(name) sRGB blend changes shadow density versus linear compositing")
+            }
+            if let proof {
+                let image = try XCTUnwrap(CIContext().createCGImage(painted, from: painted.extent))
+                let url = proof.appendingPathComponent("parity-ios-\(name).png")
+                let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+                CGImageDestinationAddImage(dest, image, nil)
+                XCTAssertTrue(CGImageDestinationFinalize(dest))
+            }
+        }
+    }
 }
 #endif

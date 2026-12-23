@@ -58,14 +58,16 @@ from app.text_fold import same_word
 
 # Caption look, mirrored from the cloud burn (`app.pipeline.narrated_assembler
 # .CAPTION_FONT` and `app.pipeline.captions._ass_header_for`'s
-# ``fontsize=78``): TikTok Sans at 78px, white fill, a thin black outline.
-# Both caption styles ("sentence" and "word") share this size/font -- only the
-# effect and (for "word") the per-word highlight differ, exactly like the two
-# cloud ASS styles share one `_ass_caption_header` call.
+# ``fontsize=78``): TikTok Sans at 78px, white fill, Treatment F (zero stroke,
+# 3-layer glyph-hugging shadow). Both caption styles ("sentence" and "word")
+# share this size/font -- only the effect and (for "word") the per-word
+# highlight differ, exactly like the two cloud ASS styles share one
+# `_ass_caption_header` call.
 CAPTION_FONT_FAMILY = "TikTok Sans"
 _CAPTION_TEXT_SIZE_PX = 78
-_CAPTION_OUTLINE_PX = 4
+_CAPTION_OUTLINE_PX = 0
 _CAPTION_TEXT_COLOR = "#FFFFFF"
+_CAPTION_HYBRID_F_MID = "caption_hybrid_f_mid"
 # `captions.py::_ACTIVE_WORD_ASS_COLOR` is ``"&H0016CC84"`` -- ASS BGR order,
 # so (B, G, R) = (0x16, 0xCC, 0x84) is this exact lime in "#RRGGBB".
 _CAPTION_HIGHLIGHT_COLOR = "#84CC16"
@@ -246,12 +248,12 @@ class PhoneCaptionTranslationLook:
 class PhoneCaptionLook:
     """Every caption-appearance knob `compile_caption_layers` honours.
 
-    The default (every field at its listed value) is BYTE-IDENTICAL to this
-    module's pre-KRI-216 hardcoded look -- `compile_caption_layers(look=None)`
-    and `compile_caption_layers(look=PhoneCaptionLook())` must always compile
-    the same layers. `caption_look_from_variant` is the only intended
-    constructor for a non-default look; fields mirror the cloud burn's own
-    persisted variant fields field-for-field (see that function's docstring).
+    The default (every field at its listed value) is Treatment F: zero stroke and the
+    mid-tier 3-layer glyph-hugging shadow. `compile_caption_layers(look=None)` and
+    `compile_caption_layers(look=PhoneCaptionLook())` must always compile the same
+    layers. `caption_look_from_variant` is the only intended constructor for a
+    non-default look; fields mirror the cloud burn's own persisted variant fields
+    field-for-field (see that function's docstring).
     """
 
     animation_phases: TextAnimationPhases | None = None
@@ -261,6 +263,8 @@ class PhoneCaptionLook:
     text_color: str = _CAPTION_TEXT_COLOR
     highlight_color: str = _CAPTION_HIGHLIGHT_COLOR
     outline_px: int = _CAPTION_OUTLINE_PX
+    shadow_style: str | None = _CAPTION_HYBRID_F_MID
+    scrim: dict | None = None
     position_y_frac: float = 1.0 - _CAPTION_BOTTOM_MARGIN_FRAC
     # None = not set -- karaoke-line is chosen purely from ``style``
     # (see `compile_caption_layers`); True forces karaoke-line even for
@@ -376,6 +380,21 @@ def _shadow_opacity_or_none(value: object) -> float | None:
     return max(0.0, min(1.0, float(value)))
 
 
+def _caption_shadow_style(editor_style: dict, shadow_enabled: bool | None) -> str | None:
+    """Treatment F unless the creator turned shadows off or authored a custom shadow."""
+    if shadow_enabled is False:
+        return None
+    raw = editor_style.get("shadow_style")
+    if isinstance(raw, str) and raw.startswith("caption_hybrid_f_"):
+        return raw
+    if (
+        editor_style.get("shadow_color") is not None
+        or editor_style.get("shadow_opacity") is not None
+    ):
+        return None
+    return _CAPTION_HYBRID_F_MID
+
+
 def caption_look_from_variant(variant: dict) -> PhoneCaptionLook:
     """Project a subtitled variant's persisted caption-appearance fields into a
     `PhoneCaptionLook`, mirroring the cloud burn's own field-by-field
@@ -395,7 +414,7 @@ def caption_look_from_variant(variant: dict) -> PhoneCaptionLook:
         `app.pipeline.captions.CaptionStyleOverrides.from_value`), default 78.
       - ``caption_text_color`` / ``caption_highlight_color`` -> ``text_color``
         / ``highlight_color``, default ``#FFFFFF`` / ``#84CC16``.
-      - ``caption_stroke_width`` -> ``outline_px``, clamped 0-12, default 4.
+      - ``caption_stroke_width`` -> ``outline_px``, clamped 0-12, default 0.
       - ``caption_margin_v`` -> ``position_y_frac``, resolved exactly like
         `app.tasks.generative_build._resolve_caption_margin_v` (absent/
         invalid/out-of-band -> the legacy `SUBTITLED_CAPTION_MARGIN_V`
@@ -528,6 +547,8 @@ def caption_look_from_variant(variant: dict) -> PhoneCaptionLook:
         shadow_color=_clean_hex_or_none(editor_style.get("shadow_color")),
         shadow_opacity=_shadow_opacity_or_none(editor_style.get("shadow_opacity")),
         shadow_enabled=shadow_enabled,
+        shadow_style=_caption_shadow_style(editor_style, shadow_enabled),
+        scrim=editor_style.get("scrim") if isinstance(editor_style.get("scrim"), dict) else None,
         single_word=_single_word_enabled(variant),
         default_animation_phases=_phases_or_none(variant.get("caption_animation_phases")),
         line_overrides=editor_style.get("line_overrides"),
@@ -2526,6 +2547,8 @@ def _base_overlay(cue: dict, look: PhoneCaptionLook) -> dict[str, Any]:
             ("size_px", "text_size_px"),
             ("stroke_width", "outline_px"),
             ("shadow_enabled", "shadow_enabled"),
+            ("shadow_style", "shadow_style"),
+            ("scrim", "scrim"),
         )
         if cue.get(source) is not None
     }
@@ -2575,6 +2598,23 @@ def _base_overlay(cue: dict, look: PhoneCaptionLook) -> dict[str, Any]:
         overlay["shadow_opacity"] = look.shadow_opacity
     if look.shadow_enabled is not None:
         overlay["shadow_enabled"] = look.shadow_enabled
+    hybrid = (
+        look.shadow_enabled is not False
+        and look.box_color is None
+        and look.shadow_color is None
+        and look.shadow_opacity is None
+        and isinstance(look.shadow_style, str)
+        and look.shadow_style.startswith("caption_hybrid_f_")
+    )
+    if hybrid:
+        overlay["shadow_style"] = look.shadow_style
+        overlay["srgb_blend"] = True
+        if look.scrim is not None:
+            overlay["scrim"] = look.scrim
+    elif look.shadow_style is not None:
+        overlay["shadow_style"] = look.shadow_style
+        if look.scrim is not None:
+            overlay["scrim"] = look.scrim
     if look.box_color is not None:
         overlay["background_color"] = look.box_color
         overlay["background_padding_x_px"] = _CAPTION_BOX_PAD_X_EM * look.text_size_px
@@ -2604,7 +2644,15 @@ def _prepare_cues(
         entry: dict[str, Any] = {"text": text, "start_s": start, "end_s": end}
         if isinstance(cue.get("id"), str):
             entry["id"] = cue["id"]
-        for key in ("font_family", "text_color", "size_px", "stroke_width", "shadow_enabled"):
+        for key in (
+            "font_family",
+            "text_color",
+            "size_px",
+            "stroke_width",
+            "shadow_enabled",
+            "shadow_style",
+            "scrim",
+        ):
             if cue.get(key) is not None:
                 entry[key] = cue[key]
         phases = _phases_or_none(cue.get("animation_phases"))

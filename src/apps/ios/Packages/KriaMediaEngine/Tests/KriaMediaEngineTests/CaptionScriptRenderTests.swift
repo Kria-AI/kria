@@ -56,11 +56,16 @@ final class CaptionScriptRenderTests: XCTestCase {
         return (name, fontURL(try XCTUnwrap(files[name], name)))
     }
 
-    /// The phone caption look (`NativeEditorRenderCompiler`'s default caption style).
+    /// The phone caption look (`NativeEditorRenderCompiler`'s default caption style): Treatment F mid.
     private func style(color: TextInk) -> AuthoredTextLayout.Style {
-        .init(fontAssetID: "font", size: 78, widthFraction: 920.0 / 1080, xFraction: 0.5, yFraction: 0.82, color: color,
-              stroke: .init(red: 0, green: 0, blue: 0, alpha: 1), strokeWidth: 4,
-              shadows: [TextBlurLayer(color: .init(red: 0, green: 0, blue: 0, alpha: 0.5), sigma: 0, dx: 1, dy: 1)],
+        let charcoal = TextInk(red: 11.0 / 255, green: 14.0 / 255, blue: 18.0 / 255, alpha: 1)
+        return .init(fontAssetID: "font", size: 78, widthFraction: 920.0 / 1080, xFraction: 0.5, yFraction: 0.82, color: color,
+              stroke: .init(red: 0, green: 0, blue: 0, alpha: 1), strokeWidth: 0,
+              shadows: [
+                TextBlurLayer(color: .init(red: charcoal.red, green: charcoal.green, blue: charcoal.blue, alpha: 61.0 / 255), sigma: 28, dx: 0, dy: 4),
+                TextBlurLayer(color: .init(red: charcoal.red, green: charcoal.green, blue: charcoal.blue, alpha: 97.0 / 255), sigma: 10, dx: 0, dy: 2),
+                TextBlurLayer(color: .init(red: 0, green: 0, blue: 0, alpha: 82.0 / 255), sigma: 2.2, dx: 0, dy: 1),
+              ],
               bottomAligned: true)
     }
 
@@ -278,8 +283,11 @@ final class CaptionScriptRenderTests: XCTestCase {
         let row = karaoke.runs.filter { $0.baselineY == compound.baselineY }
         XCTAssertEqual(row.map(\.text), [compound.text], "the compound gets a row of its own")
         let painted = try karaokeFrame(karaoke, font: font, at: 0.05)
-        XCTAssertGreaterThanOrEqual(painted.frame.minX, 0, "and stays on the canvas")
-        XCTAssertLessThanOrEqual(painted.frame.maxX, canvas.width)
+        // Treatment F's bloom can extend past the canvas; the compound's glyphs stay on it.
+        let glyphXs = whiteInk(painted) + limeInk(painted)
+        XCTAssertFalse(glyphXs.isEmpty, "the compound still paints")
+        XCTAssertGreaterThanOrEqual(glyphXs.min() ?? -1, 0, "and stays on the canvas")
+        XCTAssertLessThanOrEqual(glyphXs.max() ?? canvas.width + 1, canvas.width)
         // A word that fits keeps today's layout exactly (the plain line breaker's rows, same size).
         let short = "Für die besten Aussichten auf Hongkong sollten Sie die Insel verlassen"
         let shortWords = short.split(separator: " ").map(String.init)

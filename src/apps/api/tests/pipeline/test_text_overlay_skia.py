@@ -1800,7 +1800,9 @@ def test_karaoke_line_wraps_without_shrinking_font():
     seen_sizes: list[int] = []
     original_draw = tos._draw_line_with_layers
 
-    def capture_draw(canvas, line, x, baseline_y, font, fill_color, stroke_px, shadow_style):
+    def capture_draw(
+        canvas, line, x, baseline_y, font, fill_color, stroke_px, shadow_style, **kwargs
+    ):
         seen_sizes.append(int(font.getSize()))
         return original_draw(
             canvas,
@@ -1811,6 +1813,7 @@ def test_karaoke_line_wraps_without_shrinking_font():
             fill_color,
             stroke_px,
             shadow_style,
+            **kwargs,
         )
 
     with mock.patch.object(tos, "_draw_line_with_layers", side_effect=capture_draw):
@@ -2162,6 +2165,62 @@ def test_shadow_profiles_scale_alpha_and_derive_directional_bleed():
         tos._text_shadow_style({"shadow_enabled": False, "shadow_style": "high_visibility"})
         == "none"
     )
+
+
+def test_caption_hybrid_f_layers_match_treatment_f_and_scale_with_canvas_width():
+    dark = tos._CAPTION_HYBRID_F_DARK_LAYERS
+    mid = tos._CAPTION_HYBRID_F_MID_LAYERS
+    bright = tos._CAPTION_HYBRID_F_BRIGHT_LAYERS
+    assert [(layer.alpha, layer.sigma, layer.dx, layer.dy) for layer in dark] == [
+        (31, 24.0, 0.0, 3.0),
+        (56, 9.0, 0.0, 2.0),
+        (51, 2.0, 0.0, 1.0),
+    ]
+    assert [(layer.alpha, layer.sigma, layer.dy) for layer in mid] == [
+        (61, 28.0, 4.0),
+        (97, 10.0, 2.0),
+        (82, 2.2, 1.0),
+    ]
+    assert [(layer.alpha, layer.sigma, layer.dy) for layer in bright] == [
+        (77, 28.0, 4.0),
+        (122, 10.0, 2.0),
+        (107, 2.2, 1.0),
+    ]
+    assert dark[0].red == 11 and dark[0].green == 14 and dark[0].blue == 18
+    assert dark[2].red == 0 and dark[2].green == 0 and dark[2].blue == 0
+    assert (
+        tos._text_shadow_style({"shadow_style": "caption_hybrid_f_mid"}) == "caption_hybrid_f_mid"
+    )
+    scaled = tos._text_shadow_paints("caption_hybrid_f_bright", 1.0, canvas_width=540)
+    assert [layer.sigma for layer, _paint in scaled] == pytest.approx([14.0, 5.0, 1.1])
+    assert tos._STANDARD_TEXT_SHADOW_LAYERS[0].sigma == 12.0
+    assert tos._HIGH_VISIBILITY_TEXT_SHADOW_LAYERS[0].sigma == 14.0
+
+
+def test_treatment_f_scrim_honours_bottom_frac_and_explicit_stops():
+    from app.pipeline.text_overlay import scrim_alpha_mask, scrim_stops
+
+    top = {
+        "top_frac": 0.0,
+        "bottom_frac": 0.40,
+        "color": "#0B0E12",
+        "opacity": 0.18,
+        "stops": [(0.0, 0.18), (0.50, 0.12), (1.0, 0.0)],
+    }
+    assert scrim_stops(top)[0] == (0.0, 0.18)
+    mask = scrim_alpha_mask(top, (10, 100))
+    assert mask.getpixel((0, 0)) > mask.getpixel((0, 39))
+    assert mask.getpixel((0, 50)) == 0
+    bottom = {
+        "top_frac": 0.60,
+        "bottom_frac": 1.00,
+        "color": "#0B0E12",
+        "opacity": 0.18,
+        "stops": [(0.0, 0.0), (0.50, 0.12), (1.0, 0.18)],
+    }
+    mask = scrim_alpha_mask(bottom, (10, 100))
+    assert mask.getpixel((0, 60)) == 0
+    assert mask.getpixel((0, 99)) > mask.getpixel((0, 80))
 
 
 def test_dual_shadow_renders_strong_contact_and_weaker_ambient_bands():

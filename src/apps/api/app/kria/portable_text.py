@@ -333,6 +333,8 @@ SCRIM_SUPPORTED_EFFECTS = frozenset(
         "slide-down",
         "slide-in",
         "bounce",
+        "karaoke-line",
+        "lyric-line",
     }
 )
 

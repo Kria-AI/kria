@@ -12,7 +12,7 @@ is independent of the pass: it reads the compiled text layers and measures them 
 pixels drawn here, and checks the caption against the text boxes this file drew itself.
 
 Ways the fix could fail (written before the fix, full list in the session notes):
-1. An asked colour ("white") still means no treatment: white stays outline-free on cream.
+1. An asked colour ("white") still means no Treatment F: white stays outline-free on cream.
 2. The fill is changed (her white is hers).
 3. An explicit "no outline" ask is overridden (then a shadow is the treatment, never an outline).
 4. Photos are not measured; the look is decided once before the full-screen cards are known.
@@ -20,7 +20,7 @@ Ways the fix could fail (written before the fix, full list in the session notes)
 6. A moved line lands on her face while the take is up.
 7. A calm photo still moves the line (wrong-content control: only text/busy pictures move it).
 8. A page of text gets a line drawn over it anyway (it must hide for that window).
-9. The switch off changes anything.
+9. The switch off drops placement/hide, while Treatment F stays the default caption look.
 """
 
 from __future__ import annotations
@@ -280,6 +280,10 @@ def _contrast(layer, background: Image.Image) -> float:
     plain = min(_ratio(fill, dark), _ratio(fill, bright))
     if (run.stroke_width or 0) >= 4:  # portable stroke is drawn 2x the outline px
         return max(plain, _ratio(fill, _ink_lum(run.stroke)))
+    if len(run.blur_layers) >= 3:
+        # Treatment F: separation comes from the glyph-hugging shadow, not a stroke.
+        shadow = max(_ink_lum(layer.color) for layer in run.blur_layers)
+        return max(plain, _ratio(fill, shadow))
     return plain
 
 
@@ -291,16 +295,19 @@ def _overlaps(a, b) -> bool:
 
 
 def test_white_small_captions_on_a_cream_sweater_gain_an_outline_and_keep_white(media):
-    """1, 2: yorum3's ask on her sweater: still white, now outlined in black, >= 4.5:1."""
+    """1, 2: yorum3's ask on her sweater: still white, Treatment F, no outline, >= 4.5:1."""
     recipe, fields = _compile()
     assert fields["caption_text_color"] == "#FFFFFF"
     assert fields["caption_size_px"] == 42
-    assert fields["caption_stroke_width"] == 3
-    assert fields["caption_editor_style"]["stroke_color"] == "#000000"
-    assert fields["caption_legibility"]["treatment"] == "outline"
-    assert fields["caption_legibility"]["contrast_before"] < 4.5
+    assert fields["caption_stroke_width"] == 0
+    assert "stroke_color" not in fields["caption_editor_style"]
+    assert fields["caption_legibility"]["treatment"] == "shadow_hybrid_f"
+    assert fields["caption_legibility"]["version"] == 2
+    assert fields["caption_editor_style"]["shadow_style"].startswith("caption_hybrid_f_")
     background = _background_at(media, (), 0.0)
     for layer in _captions(recipe):
+        assert layer.runs[0].stroke_width == 0
+        assert len(layer.runs[0].blur_layers) == 3
         assert _contrast(layer, background) >= 4.5, layer.id
 
 
@@ -357,13 +364,14 @@ def test_an_explicit_no_outline_ask_is_kept_and_a_shadow_helps_instead(media):
 
 
 def test_switch_off_is_byte_identical(media, monkeypatch):
-    """9: off, the recipe and the persisted fields are exactly today's."""
+    """9: off, placement/hide stay off; Treatment F remains the default caption look."""
     cards = (_card(POST, 5.0, 9.0),)
     monkeypatch.setattr(settings, "caption_legibility_enabled", False)
     off_recipe, off_fields = _compile(cards)
     assert "caption_legibility" not in off_fields
     assert off_fields["caption_stroke_width"] == 0
     assert "line_overrides" not in off_fields["caption_editor_style"]
+    assert off_fields["caption_editor_style"]["shadow_style"] == "caption_hybrid_f_mid"
     monkeypatch.setattr(settings, "caption_legibility_enabled", True)
     on_recipe, _ = _compile(cards)
     assert off_recipe.model_dump() != on_recipe.model_dump()
@@ -456,3 +464,64 @@ def test_a_hidden_line_stays_hidden_through_editor_save_reopen_and_export(
     assert burned and burned[0] == visible_cues(variant["caption_cues"])
     for cue in burned[0]:
         assert float(cue["end_s"]) <= 5.0 + 1e-6 or float(cue["start_s"]) >= 9.0 - 1e-6, cue
+
+
+def test_luma_tiers_hysteresis_and_bright_scrim_geometry():
+    from app.pipeline.caption_legibility import (
+        caption_hybrid_f_scrim,
+        choose_treatment,
+        classify_luma_tier,
+    )
+
+    assert classify_luma_tier(0.10, 0.12) == "dark"
+    assert classify_luma_tier(0.20, 0.22) == "mid"
+    assert classify_luma_tier(0.50, 0.52) == "bright"
+    assert classify_luma_tier(0.40, 0.56) == "bright"  # p75 safety
+    assert classify_luma_tier(0.42, 0.43, previous_tier="bright") == "bright"
+    assert classify_luma_tier(0.40, 0.40, previous_tier="bright") == "mid"
+    assert classify_luma_tier(0.13, 0.14, previous_tier="mid") == "mid"
+    assert classify_luma_tier(0.11, 0.12, previous_tier="mid") == "dark"
+    treatment = choose_treatment(
+        fill="#FFFFFF",
+        size_px=54,
+        outline_px=0,
+        shadow_enabled=True,
+        has_box=False,
+        contrast=2.0,
+        outline_asked=False,
+        shadow_asked=False,
+        mean_luma=0.70,
+        p75_luma=0.77,
+    )
+    assert treatment.kind == "shadow_hybrid_f"
+    assert treatment.outline_px == 0
+    assert treatment.shadow_tier == "bright"
+    assert treatment.scrim_enabled is True
+    boxed = choose_treatment(
+        fill="#FFFFFF",
+        size_px=54,
+        outline_px=0,
+        shadow_enabled=False,
+        has_box=True,
+        contrast=2.0,
+        outline_asked=False,
+        shadow_asked=False,
+    )
+    assert boxed.kind != "shadow_hybrid_f"
+    dark = choose_treatment(
+        fill="#000000",
+        size_px=54,
+        outline_px=0,
+        shadow_enabled=False,
+        has_box=False,
+        contrast=2.0,
+        outline_asked=False,
+        shadow_asked=False,
+    )
+    assert dark.kind != "shadow_hybrid_f"
+    top = caption_hybrid_f_scrim(0.22)
+    assert top["top_frac"] == 0.0 and top["bottom_frac"] == 0.40
+    assert top["stops"][0] == (0.0, 0.18)
+    bottom = caption_hybrid_f_scrim(0.78)
+    assert bottom["top_frac"] == 0.60 and bottom["bottom_frac"] == 1.00
+    assert bottom["stops"][-1] == (1.0, 0.18)

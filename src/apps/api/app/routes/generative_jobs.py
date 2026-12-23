@@ -3853,6 +3853,10 @@ class CaptionCue(BaseModel):
     # anything not listed here would be stripped on the first text edit). Read by
     # `caption_legibility.visible_cues` (phone compile + cloud burn) and the iPhone editor.
     hidden_spans: list[list[float]] | None = None
+    # Treatment F: per-cue luma-tier shadow and optional bright-sky scrim, locked at generation
+    # and round-tripped like `hidden_spans` (the PATCH replaces the whole cue list).
+    shadow_style: str | None = Field(default=None, max_length=40)
+    scrim: dict | None = None
     # KRI-1501: this line's translated subtitle (two-language captions), drawn for exactly the
     # cue's time under the spoken line. Written by generation or the editor's translation
     # switch and round-tripped like `hidden_spans` (the PATCH replaces the whole cue list).

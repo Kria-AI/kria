@@ -322,7 +322,8 @@ def test_alignment_right_sets_anchor_x_from_the_far_margin():
 def test_shadow_enabled_false_with_no_other_override_disables_the_shadow():
     cues = [{"text": "hi", "start_s": 0.0, "end_s": 1.0}]
     default_layers = compile_caption_layers(cues, canvas_width=1080, canvas_height=1920)
-    assert len(default_layers[0].runs[0].blur_layers) > 0  # today's implicit standard shadow
+    assert len(default_layers[0].runs[0].blur_layers) == 3  # Treatment F mid stack
+    assert default_layers[0].runs[0].stroke_width == 0
 
     look = PhoneCaptionLook(shadow_enabled=False)
     layers = compile_caption_layers(cues, canvas_width=1080, canvas_height=1920, look=look)
@@ -994,6 +995,24 @@ def test_unusually_long_word_stays_on_one_row():
     assert all(len({round(run.baseline_y, 2) for run in layer.runs}) == 1 for layer in layers)
     assert "".join(run.text for layer in layers for run in layer.runs) == word
     assert all(0 <= run.x <= 1080 for layer in layers for run in layer.runs)
+
+
+def test_default_captions_use_treatment_f_and_keep_an_explicit_stroke():
+    cues = [{"text": "Hello there", "start_s": 0.0, "end_s": 1.5}]
+    layers = compile_caption_layers(cues, canvas_width=1080, canvas_height=1920)
+    run = layers[0].runs[0]
+    assert run.stroke_width == 0
+    assert len(run.blur_layers) == 3
+    assert run.blur_layers[0].sigma == pytest.approx(28.0)
+    assert run.blur_layers[1].sigma == pytest.approx(10.0)
+    assert run.blur_layers[2].sigma == pytest.approx(2.2)
+    stroked = compile_caption_layers(
+        cues,
+        canvas_width=1080,
+        canvas_height=1920,
+        look=PhoneCaptionLook(outline_px=4, shadow_style=None, shadow_enabled=False),
+    )
+    assert stroked[0].runs[0].stroke_width == pytest.approx(8)
 
 
 def test_continuations_of_a_split_caption_do_not_fade_out_or_restart_the_entrance():

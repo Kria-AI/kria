@@ -832,7 +832,8 @@ enum CaptionGuides {
                 motion: explicitPhases ? nil : try Self.normalizedMotion(effect: legacy, raw: raw["motion"]))
             layout.behindSubject = behindSubject
             let scrim = try textScrim(raw["scrim"], canvas: canvas)
-            let srgbBlend: Bool? = scrim != nil || raw["shadow_blur"]?.numberValue != nil ? true : nil
+            let hybridCaption = (raw["shadow_style"]?.stringValue ?? "").hasPrefix("caption_hybrid_f_")
+            let srgbBlend: Bool? = scrim != nil || raw["shadow_blur"]?.numberValue != nil || hybridCaption || raw["srgb_blend"] == .bool(true) ? true : nil
             layout.scrim = PortableTextLayer.scrimSupported(effect: layout.effect) ? scrim : nil
             layout.srgbBlend = srgbBlend
             if explicitPhases || ["typewriter", "stream-in", "smooth-type", "ink-reveal"].contains(legacy) {
@@ -1100,22 +1101,36 @@ enum CaptionGuides {
             // burn (ASS MarginV) does hang the block from its bottom edge, so outside the talking frame the
             // lane y and the default keep doing so.
             let centredCaptionY = appearance["position_y_frac"] != nil || talkingCaptionFrame
-            var defaultCaptionStyle = AuthoredTextLayout.Style(fontAssetID: fontID, size: meta["size_px"]?.numberValue ?? 78,
-                widthFraction: CaptionGuides.widthFraction(stored: appearance["max_width_frac"]?.numberValue, alignment: captionAlignment.rawValue), xFraction: captionX, yFraction: appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? (talkingCaptionFrame ? 1 - 384.0 / 1920 : 1740.0 / 1920),
-                alignment: captionAlignment,
-                color: try ink(meta["color"], fallback: "#FFFFFF"), stroke: try ink(appearance["stroke_color"], fallback: "#000000"), strokeWidth: meta["stroke_width"]?.numberValue ?? 4,
-                shadows: meta["shadow_enabled"] == .bool(false) ? [] : [TextBlurLayer(color: try ink(appearance["shadow_color"], fallback: "#000000", alpha: appearance["shadow_opacity"]?.numberValue ?? 0.5), sigma: 0, dx: 1, dy: 1)],
-                bottomAligned: !centredCaptionY, fontVariations: fontInstances[defaultFace] ?? [:])
-            defaultCaptionStyle.usesFontKerning = document.usesShapedCaptionLayout
-            // KRI-1007: a cue's own phases win over the all-captions default (`phone_captions.compile_caption_layers`).
-            let defaultCaptionPhases = Self.captionPhases(meta["animation_phases"])
-            var previousWordEnd = 0.0
             let shape = meta["shape"]?.objectValue ?? [:]
             let shapeBox: String? = {
                 guard let hex = shape["box"]?.stringValue, hex.count == 7, hex.first == "#",
                       UInt32(hex.dropFirst(), radix: 16) != nil else { return nil }
                 return hex
             }()
+            let customCaptionShadow = appearance["shadow_color"] != nil || appearance["shadow_opacity"] != nil
+            let captionFill = try ink(meta["color"], fallback: "#FFFFFF")
+            let lightCaptionInk = Self.captionInkIsLight(captionFill)
+            let captionShadows: [TextBlurLayer]
+            if meta["shadow_enabled"] == .bool(false) || shapeBox != nil {
+                captionShadows = []
+            } else if customCaptionShadow {
+                captionShadows = [TextBlurLayer(color: try ink(appearance["shadow_color"], fallback: "#000000", alpha: appearance["shadow_opacity"]?.numberValue ?? 0.5), sigma: 0, dx: 1, dy: 1)]
+            } else if !lightCaptionInk {
+                // Dark ink keeps the previous editor fallback: Treatment F's charcoal stack is calibrated for light fills.
+                captionShadows = [TextBlurLayer(color: try ink(appearance["shadow_color"], fallback: "#000000", alpha: appearance["shadow_opacity"]?.numberValue ?? 0.5), sigma: 0, dx: 1, dy: 1)]
+            } else {
+                captionShadows = Self.captionHybridFShadows(tier: Self.captionHybridFTier(appearance["shadow_style"]?.stringValue))
+            }
+            var defaultCaptionStyle = AuthoredTextLayout.Style(fontAssetID: fontID, size: meta["size_px"]?.numberValue ?? 78,
+                widthFraction: CaptionGuides.widthFraction(stored: appearance["max_width_frac"]?.numberValue, alignment: captionAlignment.rawValue), xFraction: captionX, yFraction: appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? (talkingCaptionFrame ? 1 - 384.0 / 1920 : 1740.0 / 1920),
+                alignment: captionAlignment,
+                color: captionFill, stroke: try ink(appearance["stroke_color"], fallback: lightCaptionInk ? "#000000" : "#FFFFFF"), strokeWidth: meta["stroke_width"]?.numberValue ?? ((lightCaptionInk && shapeBox == nil) ? 0 : 4),
+                shadows: captionShadows,
+                bottomAligned: !centredCaptionY, fontVariations: fontInstances[defaultFace] ?? [:])
+            defaultCaptionStyle.usesFontKerning = document.usesShapedCaptionLayout
+            // KRI-1007: a cue's own phases win over the all-captions default (`phone_captions.compile_caption_layers`).
+            let defaultCaptionPhases = Self.captionPhases(meta["animation_phases"])
+            var previousWordEnd = 0.0
             let shapeDim = shapeBox == nil && shape["dim"]?.boolValue == true
             // KRI-202: two caption_cues rows can reach the client already
             // overlapping in time (the cloud's own de-overlap guard,
@@ -1172,7 +1187,15 @@ enum CaptionGuides {
                 if let color = cue.raw["text_color"] { captionStyle.color = try ink(color, fallback: "#FFFFFF") }
                 if let width = cue.raw["stroke_width"]?.numberValue { captionStyle.strokeWidth = width }
                 if let enabled = cue.raw["shadow_enabled"]?.boolValue {
-                    captionStyle.shadows = enabled ? [TextBlurLayer(color: try ink(appearance["shadow_color"], fallback: "#000000", alpha: appearance["shadow_opacity"]?.numberValue ?? 0.5), sigma: 0, dx: 1, dy: 1)] : []
+                    if !enabled {
+                        captionStyle.shadows = []
+                    } else if customCaptionShadow {
+                        captionStyle.shadows = [TextBlurLayer(color: try ink(appearance["shadow_color"], fallback: "#000000", alpha: appearance["shadow_opacity"]?.numberValue ?? 0.5), sigma: 0, dx: 1, dy: 1)]
+                    } else {
+                        captionStyle.shadows = Self.captionHybridFShadows(tier: Self.captionHybridFTier(cue.raw["shadow_style"]?.stringValue ?? appearance["shadow_style"]?.stringValue))
+                    }
+                } else if let style = cue.raw["shadow_style"]?.stringValue, style.hasPrefix("caption_hybrid_f_") {
+                    captionStyle.shadows = Self.captionHybridFShadows(tier: Self.captionHybridFTier(style))
                 }
                 if let size = own["size_px"]?.numberValue { captionStyle.size = size }
                 if let x = own["position_x_frac"]?.numberValue { captionStyle.xFraction = x }
@@ -1235,6 +1258,7 @@ enum CaptionGuides {
                             dimmedStyle.color = TextInk(red: base.red * Self.captionDimFactor, green: base.green * Self.captionDimFactor,
                                                         blue: base.blue * Self.captionDimFactor, alpha: base.alpha)
                         }
+                        let captionStartIndex = text.count
                         if shapeBox == nil && (wordStyle || explicitHighlight == true) {
                             let tokens = cue.text.split(whereSeparator: \.isWhitespace).map(String.init)
                             let wordValues: [JSONValue]
@@ -1274,6 +1298,20 @@ enum CaptionGuides {
                                     style: captionStyle, fontURL: font, canvas: canvas)
                                 // A word-highlight line keeps its sweep; the phases move the whole line.
                                 text.append(contentsOf: singles.map { Self.layer($0, phases: phases) })
+                                if shapeBox == nil && meta["shadow_enabled"] != .bool(false) && !customCaptionShadow && Self.captionInkIsLight(captionStyle.color) {
+                                    let yFrac = captionStyle.yFraction
+                                    let cueScrim = cue.raw["scrim"] ?? appearance["scrim"]
+                                    let tier = Self.captionHybridFTier(cue.raw["shadow_style"]?.stringValue ?? appearance["shadow_style"]?.stringValue)
+                                    for index in captionStartIndex..<text.count where text[index].id.hasPrefix("caption-") {
+                                        text[index].srgbBlend = true
+                                        if let compiled = try textScrim(cueScrim, canvas: canvas) {
+                                            text[index].scrim = PortableTextLayer.scrimSupported(effect: text[index].effect) ? compiled : nil
+                                        } else if tier == "bright" {
+                                            text[index].scrim = PortableTextLayer.scrimSupported(effect: text[index].effect)
+                                                ? Self.captionHybridFScrim(yFrac: yFrac, canvas: canvas) : nil
+                                        }
+                                    }
+                                }
                                 continue
                             }
                             text.append(Self.layer(try AuthoredTextLayout.compileHighlightedWords(id: layerID, text: cue.text,
@@ -1289,10 +1327,26 @@ enum CaptionGuides {
                             })
                             let layout = try AuthoredTextLayout.compile(id: layerID, text: cue.text,
                                 start: spanStart, end: cueEnd, style: captionStyle, fontURL: font, canvas: canvas, phases: captionPhases)
-                            if captionPhases != nil { text.append(layout); continue }
-                            text.append(PortableTextLayer(id: layout.id, start: layout.start, end: layout.end,
-                                anchorX: layout.anchorX, anchorY: layout.anchorY, rotationDegrees: 0, runs: layout.runs,
-                                effect: partIndex == 0 && (appearance["position_y_frac"] != nil || talkingCaptionFrame) ? .fadeIn : .none, background: layout.background))
+                            if captionPhases != nil { text.append(layout) }
+                            else {
+                                text.append(PortableTextLayer(id: layout.id, start: layout.start, end: layout.end,
+                                    anchorX: layout.anchorX, anchorY: layout.anchorY, rotationDegrees: 0, runs: layout.runs,
+                                    effect: partIndex == 0 && (appearance["position_y_frac"] != nil || talkingCaptionFrame) ? .fadeIn : .none, background: layout.background))
+                            }
+                        }
+                        if shapeBox == nil && meta["shadow_enabled"] != .bool(false) && !customCaptionShadow && Self.captionInkIsLight(captionStyle.color) {
+                            let yFrac = captionStyle.yFraction
+                            let cueScrim = cue.raw["scrim"] ?? appearance["scrim"]
+                            let tier = Self.captionHybridFTier(cue.raw["shadow_style"]?.stringValue ?? appearance["shadow_style"]?.stringValue)
+                            for index in captionStartIndex..<text.count where text[index].id.hasPrefix("caption-") {
+                                text[index].srgbBlend = true
+                                if let compiled = try textScrim(cueScrim, canvas: canvas) {
+                                    text[index].scrim = PortableTextLayer.scrimSupported(effect: text[index].effect) ? compiled : nil
+                                } else if tier == "bright" {
+                                    text[index].scrim = PortableTextLayer.scrimSupported(effect: text[index].effect)
+                                                ? Self.captionHybridFScrim(yFrac: yFrac, canvas: canvas) : nil
+                                }
+                            }
                         }
                     }
                 }
@@ -1810,6 +1864,8 @@ enum CaptionGuides {
         if let value = appearance["stroke_color"] { patched.raw["stroke_color"] = value }
         if let value = appearance["shadow_color"] { patched.raw["shadow_color"] = value }
         if let value = appearance["shadow_opacity"] { patched.raw["shadow_opacity"] = value }
+        if let value = appearance["shadow_style"] { patched.raw["shadow_style"] = value }
+        if let value = appearance["scrim"] { patched.raw["scrim"] = value }
         if let value = meta["y_frac"], value.numberValue != nil {
             patched.raw["position"] = .string("custom")
             patched.raw["y_frac"] = value
@@ -1847,7 +1903,10 @@ enum CaptionGuides {
         let raw = element.raw
         var shadows: [TextBlurLayer] = []
         if raw["shadow_enabled"] != .bool(false) {
-            if raw["shadow_style"]?.stringValue == "high_visibility" && ["stroke_color", "shadow_color", "shadow_opacity", "shadow_blur", "shadow_offset_y"].allSatisfy({ raw[$0] == nil || raw[$0] == .null }) {
+            if let style = raw["shadow_style"]?.stringValue, style.hasPrefix("caption_hybrid_f_"),
+               ["stroke_color", "shadow_color", "shadow_opacity", "shadow_blur", "shadow_offset_y"].allSatisfy({ raw[$0] == nil || raw[$0] == .null }) {
+                shadows = Self.captionHybridFShadows(tier: Self.captionHybridFTier(style))
+            } else if raw["shadow_style"]?.stringValue == "high_visibility" && ["stroke_color", "shadow_color", "shadow_opacity", "shadow_blur", "shadow_offset_y"].allSatisfy({ raw[$0] == nil || raw[$0] == .null }) {
                 shadows = [TextBlurLayer(color: try ink(nil, fallback: "#000000", alpha: 115.0 / 255), sigma: 14, dx: 0, dy: 8),
                            TextBlurLayer(color: try ink(nil, fallback: "#000000", alpha: 200.0 / 255), sigma: 3, dx: 0, dy: 2)]
             } else {
@@ -2128,19 +2187,81 @@ enum CaptionGuides {
     /// KRI-1581: a row's `scrim` (`top_frac`, `opacity`, `color`) as the layer's gradient. Mirrors the cloud
     /// `portable_text_layout._stamp_design_paint` and `text_overlay.scrim_stops`: transparent at the top, the peak
     /// opacity at `scrimRampFraction` of the span, flat to the canvas bottom.
-    static let scrimRampFraction = 0.6
-    private func textScrim(_ value: JSONValue?, canvas: KriaMediaEngine.Canvas) throws -> TextScrim? {
+    nonisolated static let scrimRampFraction = 0.6
+    nonisolated private func textScrim(_ value: JSONValue?, canvas: KriaMediaEngine.Canvas) throws -> TextScrim? {
         guard let spec = value?.objectValue, let topFrac = spec["top_frac"]?.numberValue,
-              let opacity = spec["opacity"]?.numberValue, topFrac.isFinite, opacity.isFinite,
-              (0...0.95).contains(topFrac), opacity > 0, opacity <= 1 else { return nil }
+              topFrac.isFinite, (0...0.95).contains(topFrac) else { return nil }
+        let bottomFrac = spec["bottom_frac"]?.numberValue ?? 1.0
+        guard bottomFrac.isFinite, bottomFrac > topFrac, bottomFrac <= 1 else { return nil }
         let top = topFrac * Double(canvas.height)
+        let height = (bottomFrac - topFrac) * Double(canvas.height)
+        if case .array(let rawStops)? = spec["stops"], rawStops.count >= 2 {
+            let color = spec["color"]
+            let stops = try rawStops.map { stop -> TextGradientStop in
+                if let pair = stop.arrayValue, pair.count >= 2,
+                   let position = pair[0].numberValue, let alpha = pair[1].numberValue {
+                    return TextGradientStop(position: position, color: try ink(color, fallback: "#0B0E12", alpha: alpha))
+                }
+                let object = stop.objectValue ?? [:]
+                let position = object["position"]?.numberValue ?? 0
+                let alpha = object["opacity"]?.numberValue ?? object["alpha"]?.numberValue ?? 0
+                return TextGradientStop(position: position, color: try ink(object["color"] ?? color, fallback: "#0B0E12", alpha: alpha))
+            }
+            return TextScrim(top: top, height: height, stops: stops)
+        }
+        guard let opacity = spec["opacity"]?.numberValue, opacity.isFinite, opacity > 0, opacity <= 1 else { return nil }
         let clear = try ink(spec["color"], fallback: "#000000", alpha: 0)
         let peak = try ink(spec["color"], fallback: "#000000", alpha: opacity)
-        return TextScrim(top: top, height: Double(canvas.height) - top, stops: [
+        return TextScrim(top: top, height: height, stops: [
             TextGradientStop(position: 0, color: clear),
             TextGradientStop(position: Self.scrimRampFraction, color: peak),
             TextGradientStop(position: 1, color: peak),
         ])
+    }
+
+    nonisolated static func captionInkIsLight(_ fill: TextInk) -> Bool {
+        func linear(_ value: Double) -> Double { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(fill.red) + 0.7152 * linear(fill.green) + 0.0722 * linear(fill.blue) >= 0.35
+    }
+
+    nonisolated static func captionHybridFTier(_ style: String?) -> String {
+        switch style {
+        case "caption_hybrid_f_dark": return "dark"
+        case "caption_hybrid_f_bright": return "bright"
+        default: return "mid"
+        }
+    }
+
+    nonisolated static func captionHybridFShadows(tier: String) -> [TextBlurLayer] {
+        let charcoal = TextInk(red: 11.0 / 255, green: 14.0 / 255, blue: 18.0 / 255, alpha: 1)
+        let black = TextInk(red: 0, green: 0, blue: 0, alpha: 1)
+        func layer(_ base: TextInk, alpha: Double, sigma: Double, dy: Double) -> TextBlurLayer {
+            TextBlurLayer(color: TextInk(red: base.red, green: base.green, blue: base.blue, alpha: alpha), sigma: sigma, dx: 0, dy: dy)
+        }
+        switch tier {
+        case "dark":
+            return [layer(charcoal, alpha: 31.0 / 255, sigma: 24.0, dy: 3.0),
+                    layer(charcoal, alpha: 56.0 / 255, sigma: 9.0, dy: 2.0),
+                    layer(black, alpha: 51.0 / 255, sigma: 2.0, dy: 1.0)]
+        case "bright":
+            return [layer(charcoal, alpha: 77.0 / 255, sigma: 28.0, dy: 4.0),
+                    layer(charcoal, alpha: 122.0 / 255, sigma: 10.0, dy: 2.0),
+                    layer(black, alpha: 107.0 / 255, sigma: 2.2, dy: 1.0)]
+        default:
+            return [layer(charcoal, alpha: 61.0 / 255, sigma: 28.0, dy: 4.0),
+                    layer(charcoal, alpha: 97.0 / 255, sigma: 10.0, dy: 2.0),
+                    layer(black, alpha: 82.0 / 255, sigma: 2.2, dy: 1.0)]
+        }
+    }
+
+    nonisolated static func captionHybridFScrim(yFrac: Double, canvas: KriaMediaEngine.Canvas) -> TextScrim {
+        func stop(_ position: Double, _ alpha: Double) -> TextGradientStop {
+            TextGradientStop(position: position, color: TextInk(red: 11.0 / 255, green: 14.0 / 255, blue: 18.0 / 255, alpha: alpha))
+        }
+        if yFrac < 0.50 {
+            return TextScrim(top: 0, height: 0.40 * Double(canvas.height), stops: [stop(0, 0.18), stop(0.5, 0.12), stop(1, 0)])
+        }
+        return TextScrim(top: 0.60 * Double(canvas.height), height: 0.40 * Double(canvas.height), stops: [stop(0, 0), stop(0.5, 0.12), stop(1, 0.18)])
     }
 
     nonisolated private func ink(_ value: JSONValue?, fallback: String, alpha: Double = 1) throws -> TextInk {
