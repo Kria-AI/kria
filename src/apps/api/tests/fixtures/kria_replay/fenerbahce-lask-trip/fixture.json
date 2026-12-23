@@ -809,7 +809,7 @@
   }
  },
  "part_searches": {
-  "note": "KRI-1839. Hand-written stand-ins for what a story part's own search returns, one claim per line from the public page each cites (read 2026-12-18). Not a recorded provider answer: no live search was run for this fixture. The Linz answer also carries the match result, which a part's search can find and must never place.",
+  "note": "KRI-1839. Hand-written stand-ins for what a story part's own search returns, one claim per line from the public page each cites (read 2026-12-18). Not a recorded provider answer: no live search was run for this fixture. The Linz answer also carries the match result, which a part's search can find and must never place. KRI-1901: a part's fact may sit only over clips that show what it is about; the Linz videos show a street (fireworks), a crowd under red smoke and a walk at night, so the Hauptplatz claims fit none of them. fact-5 (read 2026-12-22 from the page it cites) is about a street.",
   "retrieved_at": "2026-12-18T09:00:00Z",
   "answers": {
    "Salzburg": [
@@ -902,6 +902,16 @@
       {
        "url": "https://www.uefa.com/newsfiles/UCL/2027/2049659_TS.pdf#page=1",
        "title": "# Team Statistics Full Time"
+      }
+     ]
+    },
+    {
+     "id": "fact-5",
+     "text": "Linz's Landstraße is a shopping street that runs about 1.3 km south from Taubenmarkt to the Musiktheater.",
+     "sources": [
+      {
+       "title": "Landstraße (Linz) – Wikipedia",
+       "url": "https://de.wikipedia.org/wiki/Landstra%C3%9Fe_(Linz)"
       }
      ]
     }
