@@ -420,4 +420,40 @@ final class CutawayUITests: XCTestCase {
         first.tap()
         wait(for: first, "selected == true")
     }
+
+    /// KRI-1890: an edit opened from the Gallery reads its clips itself (no chat underneath). The offline server answers
+    /// the Gallery's own open path (`GalleryClipUITestFixture`); the clip shows its first version.
+    func testAClipIsChangedInAnEditOpenedFromTheGallery() {
+        let app = launch(["KRIA_GALLERY_CLIP": "1"], language: "en")
+        let openProjects = app.buttons["Open projects"]
+        XCTAssertTrue(openProjects.waitForExistence(timeout: 20))
+        openProjects.tap()
+        let gallery = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gallery'")).firstMatch
+        XCTAssertTrue(gallery.waitForExistence(timeout: 10))
+        gallery.tap()
+        let video = app.buttons["Play Match day"]
+        XCTAssertTrue(video.waitForExistence(timeout: 20), "the Gallery lists the finished video")
+        video.tap()
+        let edit = app.buttons["Edit video"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 10))
+        edit.tap()
+        let card = element(app, "native-editor-timeline-media_overlay-card-1")
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "the edit holds the clip's card")
+        card.tap()
+        let first = app.buttons["cutaway-version-0"], second = app.buttons["cutaway-version-1"]
+        XCTAssertTrue(second.waitForExistence(timeout: 15), "the clip's versions are read in an edit opened from the Gallery")
+        XCTAssertTrue(first.isSelected)
+        shot(app, "cutaway-gallery-versions")
+        // The versions are greyed until the edit has finished opening (its preview built); a tap before then does nothing
+        // (KRI-1890 probe: CI tapped at 22 s while both were still disabled).
+        wait(for: second, "enabled == true", timeout: 30, "the versions can be picked once the edit has opened")
+        second.tap()
+        wait(for: second, "selected == true", timeout: 15, "the card shows the version picked")
+        let undo = app.buttons["cutaway-undo"]
+        reveal(undo, in: app)
+        wait(for: undo, "enabled == true", timeout: 15, "Undo can be tapped once the version is in")
+        undo.tap()
+        wait(for: first, "selected == true", timeout: 15, "Undo brings the first version back")
+        shot(app, "cutaway-gallery-undone")
+    }
 }
