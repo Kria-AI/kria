@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from app.services.creator_render_contract import (
     CONTRACT_FIELD,
+    CompositionCommitments,
     CreatorRenderContract,
     CreatorRenderContractError,
     HiddenPartRequirement,
@@ -1696,3 +1698,25 @@ def test_build_log_only_keeps_a_story_the_footage_cannot_follow():
             brief=brief,
             creative_check_mode="log_only",
         )
+
+
+def test_non_recap_min_shot_floor_stays_at_four_tenths() -> None:
+    assert CompositionCommitments(voice_picture="hidden", min_shot_s=0.4).min_shot_s == 0.4
+    with pytest.raises(ValidationError):
+        CompositionCommitments(voice_picture="hidden", min_shot_s=0.2)
+
+
+def test_recap_e5_fonts_are_allowed_text_faces() -> None:
+    from app.agents._schemas.text_element import TextElement
+
+    for font in ("DM Serif Display", "Host Grotesk", "Geist Mono"):
+        element = TextElement(
+            id="recap-face",
+            text="ŞUBAT",
+            start_s=0.0,
+            end_s=1.0,
+            font_family=font,
+            letter_spacing=0.08,
+        )
+        assert element.font_family == font
+        assert element.letter_spacing == 0.08

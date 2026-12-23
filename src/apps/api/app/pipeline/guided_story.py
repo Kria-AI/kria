@@ -400,6 +400,7 @@ class GuidedStoryExecutionPlan(BaseModel):
     # KRI-374: the creator's own song (background bed or lip-sync master clock).
     # Omitted when None so every earlier plan replays byte-identically.
     user_song: UserSongPlan | None = Field(default=None, exclude_if=lambda value: value is None)
+    recap_fade_out_s: float | None = Field(default=None, exclude_if=lambda value: value is None)
     # Optional post-approval runtime projection. Caption presentation can also
     # be seeded by approved narration; v2 revisions override it without changing
     # the canonical per-word cue identities.
@@ -1643,6 +1644,136 @@ TITLE_PX_FAST = 92
 TITLE_PX_STORY = 104
 
 
+def _recap_text_elements(
+    snapshot: EditProposalSnapshot,
+    beat_windows: list[dict],
+    title_end: float,
+) -> list[dict]:
+    """Static recap type: DM Serif Display title, Geist Mono month ticker, Host Grotesk callouts."""
+    elements: list[dict] = []
+    title_font = "DM Serif Display"
+    month_font = "Geist Mono"
+    callout_font = "Host Grotesk"
+    color = "#FFFFFF"
+    if snapshot.opening_title:
+        elements.append(
+            TextElement(
+                id="guided-title",
+                text=snapshot.opening_title,
+                start_s=0.0,
+                end_s=title_end,
+                role="generative_intro",
+                position="custom",
+                x_frac=0.5,
+                y_frac=0.16,
+                font_family=title_font,
+                size_px=132,
+                color=color,
+                highlight_color="#FFFFFF",
+                stroke_width=0,
+                shadow_enabled=False,
+                effect="static",
+                alignment="center",
+                max_width_frac=0.8,
+            ).model_dump(mode="json", exclude_none=True)
+        )
+        if snapshot.recap_subtitle:
+            elements.append(
+                TextElement(
+                    id="guided-title-subtitle",
+                    text=snapshot.recap_subtitle,
+                    start_s=0.0,
+                    end_s=title_end,
+                    role="generative_intro",
+                    position="custom",
+                    x_frac=0.5,
+                    y_frac=0.16 + (132 + 16) / 1920,
+                    font_family=title_font,
+                    size_px=56,
+                    color=color,
+                    highlight_color="#FFFFFF",
+                    stroke_width=0,
+                    shadow_enabled=False,
+                    effect="static",
+                    alignment="center",
+                    max_width_frac=0.8,
+                ).model_dump(mode="json", exclude_none=True)
+            )
+    cuts_and_windows = list(zip(snapshot.fast_cuts or [], beat_windows, strict=False))
+    label_by_source = {label.media_id: label for label in snapshot.clip_labels or []}
+    stretch_keys = [
+        (label.group_id, label.text)
+        if (label := label_by_source.get(cut.media_id)) and label.group_id and label.text
+        else None
+        for cut, _window in cuts_and_windows
+    ]
+    drawn: set[int] = set()
+    month_span = 0
+    for (group_id, text), first, last in _title_stretches(stretch_keys):
+        if first == 0:
+            # Month names start on the first body cut, never during the title.
+            if last == 0:
+                continue
+            first = 1
+        month_span += 1
+        start_s = float(cuts_and_windows[first][1]["start_s"])
+        end_s = float(cuts_and_windows[last][1]["end_s"])
+        elements.append(
+            TextElement(
+                id=f"{group_title_prefix(group_id)}{month_span}",
+                text=text,
+                start_s=round(start_s, 3),
+                end_s=round(end_s, 3),
+                role="generative_intro",
+                position="custom",
+                x_frac=0.08,
+                y_frac=0.12,
+                font_family=month_font,
+                size_px=44,
+                color=color,
+                highlight_color="#FFFFFF",
+                stroke_width=0,
+                shadow_enabled=False,
+                effect="static",
+                alignment="left",
+                letter_spacing=0.08,
+                max_width_frac=0.82,
+            ).model_dump(mode="json", exclude_none=True)
+        )
+        drawn.update(range(first, last + 1))
+    callouts = {
+        str(row.get("media_id")): str(row.get("text") or "")
+        for row in snapshot.recap_callouts or []
+        if isinstance(row, dict)
+    }
+    for index, (cut, window) in enumerate(cuts_and_windows):
+        text = callouts.get(cut.media_id)
+        if not text:
+            continue
+        elements.append(
+            TextElement(
+                id=f"recap-callout-{cut.cut_id}",
+                text=text,
+                start_s=round(float(window["start_s"]), 3),
+                end_s=round(float(window["end_s"]), 3),
+                role="generative_intro",
+                position="custom",
+                x_frac=0.5,
+                y_frac=0.72,
+                font_family=callout_font,
+                size_px=64,
+                color=color,
+                highlight_color="#FFFFFF",
+                stroke_width=0,
+                shadow_enabled=False,
+                effect="static",
+                alignment="center",
+                max_width_frac=0.82,
+            ).model_dump(mode="json", exclude_none=True)
+        )
+    return elements
+
+
 def opening_title_end_s(total_s: float, direction: str, hold_s: float | None) -> float:
     return min(
         total_s,
@@ -1682,6 +1813,8 @@ def _base_text_elements(
     total_s = _snapshot_total_s(snapshot)
     pin_windows = pin_windows or []
     title_end = opening_title_end_s(total_s, snapshot.direction, snapshot.opening_title_duration_s)
+    if snapshot.montage_mode == "recap_2026":
+        return _recap_text_elements(snapshot, beat_windows, title_end)
     # Confirmed creator copy beyond the title (shot labels, closing title, a
     # typed title hold). Snapshots without it keep the legacy projection.
     typed_copy = bool(
@@ -2925,6 +3058,7 @@ def _compile_base_execution_plan_version(
                 ),
                 narration=snapshot.narration,
                 user_song=snapshot.user_song,
+                recap_fade_out_s=snapshot.recap_fade_out_s,
                 editor_caption_meta=_narration_caption_meta(snapshot),
             )
         except Exception as exc:  # noqa: BLE001
@@ -3101,6 +3235,7 @@ def _compile_base_execution_plan_version(
             ),
             narration=snapshot.narration,
             user_song=snapshot.user_song,
+            recap_fade_out_s=snapshot.recap_fade_out_s,
             editor_caption_meta=_narration_caption_meta(snapshot),
         )
     except Exception as exc:  # noqa: BLE001

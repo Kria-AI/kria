@@ -1627,6 +1627,18 @@ def _pin_glossary_asks(
         pinned["transition_creator_asked"] = True
     elif asked is False:
         pinned.pop("transition_creator_asked", None)
+    from app.pipeline.recap_2026 import (  # noqa: PLC0415
+        MODE,
+        highlights_only_ask,
+        recap_ask_in_turn,
+    )
+
+    recap_turns = [text for text in turns if recap_ask_in_turn(text)]
+    if recap_turns and (strategy.get("edit_format") or "montage") == "montage":
+        pinned["montage_mode"] = MODE
+        pinned["recap_ask"] = recap_turns[-1]
+        if any(highlights_only_ask(text) for text in recap_turns):
+            pinned["recap_highlights_only"] = True
     return pinned
 
 
@@ -9178,7 +9190,7 @@ async def _gate_unresolved_choices(
         if settings.informative_text_designs_enabled
         else None
     ) or _creator_messages(events)
-    from app.kria import story_context_ask  # noqa: PLC0415
+    from app.kria import recap_highlights_ask, story_context_ask  # noqa: PLC0415
 
     capability = ChoiceCapability(
         max_duration_s=_edit_cap_s(strategy),
@@ -9191,6 +9203,13 @@ async def _gate_unresolved_choices(
         # KRI-1816: the story question is asked once per chat, before its first draft.
         **story_context_ask.capability_fields(
             events, enriched_snapshot, facts_on=settings.clip_facts_for(creator_id)
+        ),
+        **recap_highlights_ask.capability_fields(
+            events,
+            enriched_snapshot,
+            facts_on=settings.clip_facts_for(creator_id),
+            strategy=strategy,
+            creator_text=creator_text,
         ),
     )
     resolution = resolve_choices(
@@ -9320,7 +9339,16 @@ async def _gate_unresolved_choices(
     # KRI-1816: her answer to the story question, read from the chat's events on every turn.
     story_answer = story_context_ask.story_context_answer(events)
     story_answers = (story_answer,) if story_answer is not None else ()
-    if not resolution.answers and not none_answers.answers and not story_answers:
+    from app.kria.recap_highlights_ask import recap_highlights_answer  # noqa: PLC0415
+
+    recap_answer = recap_highlights_answer(events)
+    recap_answers = (recap_answer,) if recap_answer is not None else ()
+    if (
+        not resolution.answers
+        and not none_answers.answers
+        and not story_answers
+        and not recap_answers
+    ):
         return _with_narration_note(
             planned,
             strategy,
@@ -9336,11 +9364,22 @@ async def _gate_unresolved_choices(
             answered_brief(typed_brief, resolution.strategy), strategy, events
         )
     chosen = resolution.strategy
-    if none_answers.answers or story_answers:
+    if none_answers.answers or story_answers or recap_answers:
         chosen = {
             **chosen,
-            "choice_answers": [*resolution.answers, *none_answers.answers, *story_answers],
+            "choice_answers": [
+                *resolution.answers,
+                *none_answers.answers,
+                *story_answers,
+                *recap_answers,
+            ],
         }
+        if recap_answer is not None:
+            detail = (
+                recap_answer.get("detail") if isinstance(recap_answer.get("detail"), dict) else {}
+            )
+            if detail.get("highlights"):
+                chosen["recap_highlights"] = list(detail["highlights"])
     summary = _summary_with_notices(
         model_summary, [*plan_notices, *resolution.notices, *none_answers.notices]
     )

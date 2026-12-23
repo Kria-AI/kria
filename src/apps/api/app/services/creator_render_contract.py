@@ -444,6 +444,19 @@ FIELD_MATRIX: dict[str, FieldRule] = {
     ),
     **_rules(
         "upstream_resolved",
+        "recap_2026:planner_pin",
+        "montage_mode",
+        "recap_submode",
+        "recap_highlights[]",
+        "recap_ask",
+        "recap_highlights_only",
+        note=(
+            "server-owned: the planner pins the opt-in 2026 recap mode, sub-mode and "
+            "confirmed highlights before approval; the montage worker reads the pins"
+        ),
+    ),
+    **_rules(
+        "upstream_resolved",
         "transitions:planner_pin",
         "transition_creator_asked",
         note=(

@@ -5005,6 +5005,26 @@
    "app/routes/_copilot.py",
    "I can't undo my last change from chat right now, so I left everything as it was and didn't make the new change either. Tell me exactly what to change and I'll do just that.",
    "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden her şeyi olduğu gibi bıraktım ve yeni değişikliği de yapmadım. Neyi değiştireyim, tam olarak söyle; yalnızca onu yapayım."
+  ],
+  [
+   "app/kria/route_capabilities/unified_montage.py",
+   "2026 recap: a quick opening title, fast photo and video cuts month by month, pauses on your highlights, and a calm ending",
+   "2026 özeti: kısa bir açılış başlığı, ay ay hızlı fotoğraf ve video geçişleri, öne çıkan anlarında duraklamalar ve sakin bir final"
+  ],
+  [
+   "app/kria/route_capabilities/unified_montage.py",
+   "2026 recap: a quick opening title, fast photo and video cuts, pauses on your highlights, and a calm ending",
+   "2026 özeti: kısa bir açılış başlığı, hızlı fotoğraf ve video geçişleri, öne çıkan anlarında duraklamalar ve sakin bir final"
+  ],
+  [
+   "app/kria/recap_highlights_ask.py",
+   "Here are the moments that stood out: {names}.{extra}",
+   "Öne çıkan anlar: {names}.{extra}"
+  ],
+  [
+   "app/kria/recap_highlights_ask.py",
+   "Which were the highlights of your 2026? Tap any, or tell me in your words, like 'going to that match was a highlight'.",
+   "2026'nın öne çıkanları hangileriydi? Seç ya da kendi cümlenle yaz."
   ]
  ],
  "retired": [

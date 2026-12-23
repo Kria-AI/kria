@@ -972,6 +972,32 @@ EXPECTED: dict[str, dict[str, Any]] = {
                 ],
                 [[], []],
             ],
+            "recap_highlights": [
+                [
+                    "Here are the moments that stood out: Fenerbahçe maçı · Bodrum'da yaz.",
+                    "Which were the highlights of your 2026? Tap any, or tell me in your words, like 'going to that match was a highlight'.",
+                    "Here are the moments that stood out: Fenerbahçe maçı · Bodrum'da yaz. Unfortunately which were the highlights of your 2026? Tap any, or tell me in your words, like 'going to that match was a highlight'. Which do you prefer?\n1. Fenerbahçe maçı\n2. Bodrum'da yaz\n3. You decide (recommended)\nTap an option, or tell me in your own words.",
+                    "Fenerbahçe maçı",
+                    "",
+                    "Bodrum'da yaz",
+                    "",
+                    "You decide",
+                    "",
+                    "Here are the moments that stood out: Fenerbahçe maçı · Bodrum'da yaz. Unfortunately which were the highlights of your 2026? Tap any, or tell me in your words, like 'going to that match was a highlight'. The most I can do is: Fenerbahçe maçı. Reply \"Fenerbahçe maçı\" to go with that, or change your request.",
+                ],
+                [
+                    [],
+                    [],
+                    [
+                        "skip",
+                        "just make it",
+                        "you choose",
+                        "geç",
+                        "atla",
+                        "sen yap",
+                    ],
+                ],
+            ],
             "intro_look": [
                 [
                     "Your video opens with your title.",
@@ -2567,6 +2593,33 @@ EXPECTED: dict[str, dict[str, Any]] = {
                     "İlk iki saniye nasıl başlasın? İlk klipleri alt alta veya sırayla göster.\n1. Tek tek (önerilen)",
                 ],
                 [["One at a time"], ["Two panels"]],
+            ],
+            "recap_highlights": [
+                [
+                    "Öne çıkan anlar: Fenerbahçe maçı · Bodrum'da yaz.",
+                    "2026'nın öne çıkanları hangileriydi? Seç ya da kendi cümlenle yaz.",
+                    "Öne çıkan anlar: Fenerbahçe maçı · Bodrum'da yaz. Maalesef 2026'nın öne çıkanları hangileriydi? Seç ya da kendi cümlenle yaz. Hangisini tercih edersin?\n1. Fenerbahçe maçı\n2. Bodrum'da yaz\n3. Sen karar ver (önerilen)\nBir seçeneğe dokun ya da kendi sözlerinle anlat.",
+                    "Fenerbahçe maçı",
+                    "",
+                    "Bodrum'da yaz",
+                    "",
+                    "Sen karar ver",
+                    "",
+                    "Öne çıkan anlar: Fenerbahçe maçı · Bodrum'da yaz. Maalesef 2026'nın öne çıkanları hangileriydi? Seç ya da kendi cümlenle yaz. Yapabileceğim en fazla şu: Fenerbahçe maçı. Bunu istiyorsan \"Fenerbahçe maçı\" yaz ya da isteğini değiştir.",
+                ],
+                [
+                    [],
+                    [],
+                    [
+                        "skip",
+                        "just make it",
+                        "you choose",
+                        "geç",
+                        "atla",
+                        "sen yap",
+                        "You decide",
+                    ],
+                ],
             ],
             "intro_look": [
                 [

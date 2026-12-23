@@ -1726,9 +1726,17 @@ def _glossary_pins_for_parse(turns: list[str]) -> dict[str, Any]:
     from app.pipeline.transitions import glossary_pins_from_turns  # noqa: PLC0415
 
     asked, burst = glossary_pins_from_turns(turns)
+    from app.pipeline.recap_2026 import MODE, highlights_only_ask, recap_ask_in_turn
+
+    recap_turns = [text for text in turns if recap_ask_in_turn(text)]
     return {
         "pacing_curve": "clustered_burst" if burst is True else None,
         "transition_creator_asked": True if asked is True else None,
+        "montage_mode": MODE if recap_turns else None,
+        "recap_ask": recap_turns[-1] if recap_turns else None,
+        "recap_highlights_only": True
+        if any(highlights_only_ask(text) for text in recap_turns)
+        else None,
     }
 
 

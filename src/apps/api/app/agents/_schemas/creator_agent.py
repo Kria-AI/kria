@@ -757,6 +757,11 @@ class CreativeStrategy(_CreatorModel):
             "pinned_texts",
             "pacing_curve",
             "transition_creator_asked",
+            "montage_mode",
+            "recap_submode",
+            "recap_highlights",
+            "recap_ask",
+            "recap_highlights_only",
         ):
             if data.get(key) is None:
                 data.pop(key, None)
@@ -848,6 +853,21 @@ class CreativeStrategy(_CreatorModel):
         default=None, exclude_if=lambda value: value is None
     )
     transition_creator_asked: SkipJsonSchema[bool | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    montage_mode: SkipJsonSchema[Literal["recap_2026"] | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    recap_submode: SkipJsonSchema[Literal["chronological", "event_highlight"] | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    recap_highlights: SkipJsonSchema[list[dict[str, str]] | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    recap_ask: SkipJsonSchema[str | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    recap_highlights_only: SkipJsonSchema[bool | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
     # KRI-1097 wave 2: what the parse boundary could not keep, named on the card

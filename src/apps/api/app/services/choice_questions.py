@@ -1115,6 +1115,9 @@ CONFLICT_INTRO_LOOK = "intro_look"
 # KRI-1816: what happened in each part of the day (`app/kria/story_context_ask.py`). Optional
 # like the looks: asked once, before the first draft, never at approval.
 CONFLICT_STORY_CONTEXT = "story_context"
+# 2026 recap: one highlight question before the first draft. Asked ahead of
+# story_context, and a recap thread never asks both.
+CONFLICT_RECAP_HIGHLIGHTS = "recap_highlights"
 EDITORIAL_CHOICES = ("caption_look", "label_look", "picture_layout")
 # Fixed priority: an answer can change a later detector's inputs, so exactly one question
 # is asked per turn, in this order. The take lines come before any length question: the part
@@ -1134,6 +1137,7 @@ CONFLICT_PRIORITY = (
     CONFLICT_VOICE_VS_DURATION,
     CONFLICT_LENGTH_VS_NATURAL,
     CONFLICT_UNCLEAR_WORD,
+    CONFLICT_RECAP_HIGHLIGHTS,
     CONFLICT_STORY_CONTEXT,
     CONFLICT_TEXT_DESIGN,
     CONFLICT_INTRO_LOOK,
@@ -1141,7 +1145,13 @@ CONFLICT_PRIORITY = (
 )
 # Asked once, never at approval: unanswered, the look Kria would draw anyway stands.
 _OPTIONAL_LOOK_KINDS = frozenset(
-    {CONFLICT_STORY_CONTEXT, CONFLICT_TEXT_DESIGN, CONFLICT_INTRO_LOOK, *EDITORIAL_CHOICES}
+    {
+        CONFLICT_RECAP_HIGHLIGHTS,
+        CONFLICT_STORY_CONTEXT,
+        CONFLICT_TEXT_DESIGN,
+        CONFLICT_INTRO_LOOK,
+        *EDITORIAL_CHOICES,
+    }
 )
 
 OPT_EXTEND = "extend"
@@ -1199,6 +1209,8 @@ class ChoiceCapability:
     # KRI-1816: the parts of the footage (`story_context_ask.StoryFootage`), set by the planner
     # only while the chat may still be asked about them; ``None`` asks nothing.
     story_footage: object = None
+    # Recap highlight candidates, set only while a recap chat may still be asked.
+    recap_footage: object = None
     # What the build that sent the message names in `X-Kria-Client-Features`.
     client_features: frozenset[str] = frozenset()
 
@@ -2249,10 +2261,25 @@ def text_design_answer(strategy: Mapping[str, Any] | None) -> str | None:
     return None
 
 
+def _recap_highlights(
+    strategy: Mapping[str, Any], brief: Any, rows: list[Any], cap: ChoiceCapability
+) -> UnresolvedChoice | None:
+    del rows
+    if cap.recap_footage is None:
+        return None
+    from app.kria.recap_highlights_ask import recap_highlights_choice  # noqa: PLC0415
+
+    return recap_highlights_choice(strategy, brief, cap)
+
+
 def _story_context(
     strategy: Mapping[str, Any], brief: Any, rows: list[Any], cap: ChoiceCapability
 ) -> UnresolvedChoice | None:
     if cap.story_footage is None:
+        return None
+    from app.kria.recap_highlights_ask import recap_thread  # noqa: PLC0415
+
+    if recap_thread(strategy, cap.creator_request):
         return None
     from app.kria.story_context_ask import story_context_choice  # noqa: PLC0415
 
@@ -5111,6 +5138,7 @@ def collect_conflicts(
         _voice_vs_duration,
         functools.partial(_length_vs_natural, snapshot=media_snapshot),
         functools.partial(_unclear_word, snapshot=media_snapshot, clip_paths=clip_paths),
+        _recap_highlights,
         _story_context,
         functools.partial(_text_design, clip_paths=clip_paths),
         functools.partial(_intro_look, snapshot=media_snapshot),
@@ -6685,7 +6713,12 @@ def answers_intro_look_card(events: Events) -> bool:
             isinstance(selection, Mapping)
             and question is not None
             and question.get("kind")
-            in (CONFLICT_INTRO_LOOK, CONFLICT_STORY_CONTEXT, *EDITORIAL_CHOICES)
+            in (
+                CONFLICT_INTRO_LOOK,
+                CONFLICT_STORY_CONTEXT,
+                CONFLICT_RECAP_HIGHLIGHTS,
+                *EDITORIAL_CHOICES,
+            )
             and question.get("question_id") == selection.get("question_id")
             and any(
                 option.get("key") == selection.get("option_key")
@@ -6795,6 +6828,7 @@ __all__ = [
     "CONFLICT_ORDER_BASIS",
     "CONFLICT_PRIORITY",
     "CONFLICT_STORY_CONTEXT",
+    "CONFLICT_RECAP_HIGHLIGHTS",
     "CONFLICT_TAKE_LINE_END",
     "CONFLICT_TAKE_LINE_START",
     "CONFLICT_TEXT_PLACEMENT",

@@ -227,6 +227,8 @@
         "src/apps/api/app/kria/drafts.py",
         "src/apps/api/app/pipeline/best_parts.py",
         "src/apps/api/app/pipeline/unified_montage.py",
+        "src/apps/api/app/pipeline/recap_2026.py",
+        "src/apps/api/app/kria/recap_highlights_ask.py",
         "src/apps/api/app/pipeline/glossary.py",
         "src/apps/api/app/pipeline/glossary_pacing.py",
         "src/apps/api/app/pipeline/music_recipe.py",
