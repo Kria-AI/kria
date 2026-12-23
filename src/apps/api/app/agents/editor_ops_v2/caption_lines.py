@@ -15,6 +15,11 @@ shows, ``chat_caption_size_max_px`` (KRI-1779); x 0.05-0.95, y 0.10-0.90; the Sa
 (``NativeEditorRenderCompiler``), so a line is addressed by a cue id the snapshot lists;
 captions kept as text rows (no cue list) are not offered.
 
+KRI-1844: ``position_y_delta`` is a step up (negative) or down from where the line sits now, for
+"a little up" asks; the server adds it, so the model never guesses an absolute height. A move
+that goes away from the caption spot this turn's brief typed is refused before anything is
+written (`guard_caption_direction`).
+
 Offered only while the snapshot carries the ``caption_lines`` family (a phone edit whose editor
 offers ``caption_style_scope``), so every other snapshot and prompt is byte-identical.
 
@@ -48,6 +53,11 @@ BOUNDS: dict[str, tuple[float, float] | None] = {
     "position_x_frac": (0.05, 0.95),
     "position_y_frac": (0.10, 0.90),
 }
+
+
+# KRI-1844: a step in frame heights, never both with an absolute height (U1: "a little" = 0.05).
+STEP_KEY = "position_y_delta"
+STEP_CAP = 0.30
 
 
 def _bounds(key: str) -> tuple[float, float]:
@@ -110,14 +120,18 @@ def _kept_faces(variant: dict[str, Any]) -> list[tuple[float, float, float, floa
     return faces
 
 
-def _guard_face(state: Any, *, current: float, asked: float, x: float, size_px: float) -> float:
+def _guard_face(
+    state: Any, *, current: float, asked: float, x: float, size_px: float, stepped: bool = False
+) -> float:
     """``asked``, or the last spot on the way from ``current`` whose block clears every kept
-    face (KRI-1844). Adds the reply line when it stops; raises when there is no room at all."""
+    face (KRI-1844). Adds the reply line when it stops; raises when there is no room at all.
+    A spot the brief named wins (KRI-1177), but a step (``position_y_delta``) names no spot."""
     from app.pipeline.phone_captions import caption_look_from_variant  # noqa: PLC0415
     from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
 
     faces = _kept_faces(state.variant)
-    if not faces or state.caption_spot_named or math.isclose(current, asked):
+    named = state.caption_spot_named and not stepped
+    if not faces or named or math.isclose(current, asked):
         return asked
     look = caption_look_from_variant(state.variant)
     width = look.max_width_frac or 0.68
@@ -150,8 +164,8 @@ def _guard_face(state: Any, *, current: float, asked: float, x: float, size_px: 
 
 
 def guard_caption_move(state: Any, *, asked: float) -> float:
-    """`_guard_face` for a move of every caption's height (`set_caption_meta.y_frac`), from the
-    spot the captions are drawn at now."""
+    """`guard_caption_direction`, then `_guard_face`, for a move of every caption's height
+    (`set_caption_meta.y_frac`), from the spot the captions are drawn at now."""
     from app.pipeline.phone_captions import caption_look_from_variant  # noqa: PLC0415
 
     look = caption_look_from_variant(state.variant)
@@ -160,13 +174,15 @@ def guard_caption_move(state: Any, *, asked: float) -> float:
         **current_appearance(state.variant),
         **(working if isinstance(working, dict) else {}),
     }
+    current = _first_number(
+        state.caption_patch.get("y_frac"),
+        effective.get("position_y_frac"),
+        look.position_y_frac,
+    )
+    guard_caption_direction(state, current, asked)
     return _guard_face(
         state,
-        current=_first_number(
-            state.caption_patch.get("y_frac"),
-            effective.get("position_y_frac"),
-            look.position_y_frac,
-        ),
+        current=current,
         asked=asked,
         x=_first_number(effective.get("position_x_frac"), look.position_x_frac),
         size_px=_first_number(state.caption_patch.get("size_px"), look.text_size_px),
@@ -180,6 +196,56 @@ def _first_number(*values: object) -> float:
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             return float(value)
     raise ValueError("no caption number to read")
+
+
+def _step(value: object) -> float | None:
+    """The asked step, capped at STEP_CAP either way; None when it is not a number."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return round(min(max(number, -STEP_CAP), STEP_CAP), 4)
+
+
+def drawn_caption_y(variant: dict[str, Any]) -> float:
+    """The shared height every caption line is drawn at now (the block centre, KRI-1844)."""
+    from app.pipeline.phone_captions import caption_look_from_variant  # noqa: PLC0415
+
+    stored = current_appearance(variant).get("position_y_frac")
+    if isinstance(stored, (int, float)) and not isinstance(stored, bool):
+        return float(stored)
+    return float(caption_look_from_variant(variant).position_y_frac)
+
+
+def guard_caption_direction(state: Any, before: float, after: float) -> None:
+    """KRI-1844 (D4): refuse a caption move away from the spot this turn's brief typed.
+
+    The way asked comes from the typed ``caption_position`` only (KRI-667): a spot above the
+    captions asks for up, one below for down, and captions already in the spot ask for neither.
+    """
+    from app.kria.caption_look_ask import caption_spot_direction  # noqa: PLC0415
+    from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
+
+    asked = caption_spot_direction(getattr(state, "caption_spot", None), before)
+    if asked == 0 or (after - before) * asked >= 0:
+        return
+    if asked < 0:
+        raise KriaEditorOpError(
+            say(
+                en="that would move the captions lower, and you asked for them higher",
+                tr="bu altyazıları aşağı taşırdı, sen yukarı istedin",
+            )
+        )
+    raise KriaEditorOpError(
+        say(
+            en="that would move the captions higher, and you asked for them lower",
+            tr="bu altyazıları yukarı taşırdı, sen aşağı istedin",
+        )
+    )
 
 
 def addressable_cue_ids(variant: dict[str, Any]) -> list[str]:
@@ -258,8 +324,14 @@ def _coerce(name: str, payload: dict, snapshot: dict, state: Any) -> dict | None
                 state.invalid_value(f"{key} must be a number.")
                 return None
             out[key] = value
-    if not set(BOUNDS) & out.keys():
-        state.invalid_value("Set size_px, position_x_frac or position_y_frac.")
+    if STEP_KEY in payload:
+        step = _step(payload[STEP_KEY])
+        if step is None or "position_y_frac" in payload:
+            state.invalid_value("Send position_y_delta as a number, never with position_y_frac.")
+            return None
+        out[STEP_KEY] = step
+    if not {*BOUNDS, STEP_KEY} & out.keys():
+        state.invalid_value("Set size_px, position_x_frac, position_y_frac or position_y_delta.")
         return None
     return out
 
@@ -268,7 +340,7 @@ def _op_patch_caption_line(state: Any, op: dict[str, Any]) -> None:
     from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
 
     values = {key: op[key] for key in BOUNDS if key in op}
-    if not values:
+    if STEP_KEY not in op and not values:
         raise KriaEditorOpError("Set a caption size or place")
     # The Save merges `appearance` key by key over the stored style, so only touched keys go.
     working = state.caption_patch.get("appearance")
@@ -279,19 +351,29 @@ def _op_patch_caption_line(state: Any, op: dict[str, Any]) -> None:
         for cue_id, own in (effective.get("line_overrides") or {}).items()
         if isinstance(own, dict)
     }
+    own_y = overrides.get(str(op.get("cue_id")), {}).get("position_y_frac")
+    shared_y = effective.get("position_y_frac")
+    before_y = float(
+        own_y
+        if _is_number(own_y) and not op.get("all")
+        else shared_y
+        if _is_number(shared_y)
+        else drawn_caption_y(state.variant)
+    )
+    if STEP_KEY in op:
+        values["position_y_frac"] = _stepped_y(op, before_y)
+        state.caption_nudge = 1 if values["position_y_frac"] > before_y else -1
     if "position_y_frac" in values:
         from app.pipeline.phone_captions import caption_look_from_variant  # noqa: PLC0415
 
+        guard_caption_direction(state, before_y, float(values["position_y_frac"]))
         look = caption_look_from_variant(state.variant)
         own = {} if op.get("all") else overrides.get(str(op.get("cue_id")), {})
         values["position_y_frac"] = _guard_face(
             state,
-            current=_first_number(
-                own.get("position_y_frac"),
-                effective.get("position_y_frac"),
-                look.position_y_frac,
-            ),
+            current=before_y,
             asked=float(values["position_y_frac"]),
+            stepped=STEP_KEY in op,
             x=_first_number(
                 values.get("position_x_frac"),
                 own.get("position_x_frac"),
@@ -338,11 +420,44 @@ def _op_patch_caption_line(state: Any, op: dict[str, Any]) -> None:
     state.summary = "Changed every caption line" if op.get("all") else "Changed one caption line"
 
 
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _stepped_y(op: dict[str, Any], before_y: float) -> float:
+    """The height a step lands on, kept inside the phone's range; refused when it cannot move."""
+    from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
+
+    step = _step(op.get(STEP_KEY))
+    if step is None or "position_y_frac" in op:
+        raise KriaEditorOpError("Send one caption height: position_y_delta or position_y_frac")
+    if step == 0:
+        raise KriaEditorOpError("The captions already sit that way")
+    after = _clamp("position_y_frac", before_y + step)
+    if after is None or abs(float(after) - before_y) < 1e-4:
+        if step < 0:
+            raise KriaEditorOpError(
+                say(
+                    en="the captions are already as high as they go",
+                    tr="altyazılar zaten olabildiğince yukarıda",
+                )
+            )
+        raise KriaEditorOpError(
+            say(
+                en="the captions are already as low as they go",
+                tr="altyazılar zaten olabildiğince aşağıda",
+            )
+        )
+    return float(after)
+
+
 SPECS = [
     OpSpec(
         name="patch_caption_line",
         required=frozenset(),
-        fields=frozenset({"cue_id", "all", "size_px", "position_x_frac", "position_y_frac"}),
+        fields=frozenset(
+            {"cue_id", "all", "size_px", "position_x_frac", "position_y_frac", STEP_KEY}
+        ),
         family=frozenset({FAMILY}),
         coerce=_coerce,
         closed_note=CLOSED_NOTE,

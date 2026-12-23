@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.85.0] - 2026-12-23
+
+### Changed
+- feat(api): flag replies that contradict their own draft (KRI-1809 PR 2) (#2811) <!-- release-pr: 2811 -->
+
+## [0.92.84.0] - 2026-12-23
+
+### Changed
+- fix(captions): move captions a little and keep to the asked way (KRI-1844 PR A) (#2862) <!-- release-pr: 2862 -->
+
+## [0.92.83.0] - 2026-12-23
+
+### Changed
+- fix(api): a coming English or Turkish weekday gives no past search window (KRI-1907) (#2889) <!-- release-pr: 2889 -->
+
 ## [0.92.82.0] - 2026-12-23
 
 ### Changed
