@@ -49,6 +49,10 @@ q. A coming weekday in English and Turkish (KRI-1907). It could fail by:
      Saturday next week we ...";
    - taking "geçen haftaya" (last week) for "haftaya" (next week);
    - reaching over a full stop: "next week. Saturday I went";
+   - reading only the first day of "next Friday and Saturday" or "gelecek cuma ve cumartesi" as
+     coming, or taking a new clause for a pair ("next Friday, Saturday I was ...", "next Friday
+     and last Saturday ...");
+   - missing "bir sonraki cumartesi";
    - changing "last Saturday", "geçen cumartesi", "this Saturday" or a bare weekday.
 """
 
@@ -261,6 +265,23 @@ def test_last_saturday_said_on_a_saturday_is_a_week_ago() -> None:
         "önümüzdeki hafta çarşamba günü",
         "gelecek haftaki cumartesi",
         "gelecek haftanın cumartesi günü",
+        "bir sonraki cumartesi",
+        "bir sonraki çarşamba günü maç var",
+        "bir sonraki hafta cumartesi",
+        # A pair or list of coming days: every day in it is still to come.
+        "next Friday and Saturday",
+        "next Friday or Saturday",
+        "next Friday night and Saturday morning",
+        "next Friday, Saturday, and Sunday",
+        "next week Friday and Saturday",
+        "Friday and Saturday next week",
+        "gelecek cuma ve cumartesi",
+        "önümüzdeki cuma günü veya cumartesi günü",
+        "haftaya cuma, cumartesi ve pazar günü",
+        "gelecek hafta cuma ya da cumartesi",
+        "bir sonraki cuma ve cumartesi",
+        # Without a full stop this has two readings: no date is better than a wrong one.
+        "we play next week Saturday I was at the match",
         "heutzutage filmt jeder",
         "meine Monatskarte",
         "Endstand 2:1",
@@ -359,6 +380,17 @@ def test_a_coming_german_weekday_leaves_the_past_event(
         ("Dün stattaydım, haftaya pazartesi yine", 16, 18),
         ("Geçen hafta kazandık, gelecek hafta cumartesi yine oynuyoruz", 6, 18),
         ("Haftaya uçuyoruz. Cumartesi maçtaydım", 12, 19),
+        ("Last Saturday I was at the match, next Friday and Saturday we play again", 12, 12),
+        ("Yesterday I was at the stadium, next Friday and Saturday again", 16, 18),
+        ("Geçen cumartesi maçtaydım, gelecek cuma ve cumartesi yine oynuyoruz", 12, 12),
+        ("Dün stattaydım, haftaya cuma ve cumartesi yine", 16, 18),
+        ("Geçen cumartesi maça gittim, bir sonraki cumartesi rövanş", 12, 12),
+        ("Dün stattaydım, bir sonraki cumartesi yine", 16, 18),
+        # A new clause is not the second day of a pair.
+        ("We play next Friday and last Saturday we won", 12, 12),
+        ("We play next Friday, Saturday I was at the match", 12, 19),
+        ("We went last Friday and Saturday next week we go again", 11, 18),
+        ("Gelecek cuma oynuyoruz, cumartesi maçtaydım", 12, 19),
         # Unchanged: past and bare weekdays, whatever word stands before them.
         ("Saturday", 12, 19),
         ("this Saturday", 12, 19),
