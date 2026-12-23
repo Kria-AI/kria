@@ -425,3 +425,31 @@ def test_dotted_numbers_and_german_cues(utterance: str, start: date, end: date, 
 @pytest.mark.parametrize("utterance", ["I am 12.5 kg", "I am 5.11", "version 1.2.", "sürüm 2.3."])
 def test_a_dotted_number_alone_gives_no_window(utterance: str) -> None:
     assert resolve_relative_window(utterance, FRI) is None
+
+
+# A number with a measurement unit is an amount, whatever stands before it (#2858 review).
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "Last week I filmed a gym video. I now am 12.5 kg lighter",
+        "Last week I ran. I really am 10.5 km further",
+        "Last week I trained and am 12.5 % faster",
+        "Letzte Woche lief ich den 10.5 km Lauf",
+        "Letzte Woche: Sprung vom 7.5 m Turm",
+    ],
+)
+def test_a_measurement_never_replaces_the_relative_date(utterance: str) -> None:
+    window = resolve_relative_window(utterance, FRI)
+    assert window is not None, utterance
+    assert (window.start, window.end, window.basis) == (d(12, 6), d(12, 18), "relative_phrase")
+
+
+# The words after a real date are not units: "in", "mit", "gegen".
+@pytest.mark.parametrize(
+    "utterance",
+    ["am 9.12 in Istanbul", "am 9.12 mit Kemal", "am 9.12 gegen LASK", "den 9.12. Kilometer 5"],
+)
+def test_a_german_date_before_another_word_is_still_a_date(utterance: str) -> None:
+    window = resolve_relative_window(utterance, FRI)
+    assert window is not None, utterance
+    assert (window.start, window.end, window.basis) == (MATCH_DAY, MATCH_DAY, "explicit")
