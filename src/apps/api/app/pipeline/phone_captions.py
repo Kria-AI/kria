@@ -66,6 +66,7 @@ from app.text_fold import same_word
 CAPTION_FONT_FAMILY = "TikTok Sans"
 _CAPTION_TEXT_SIZE_PX = 78
 _CAPTION_OUTLINE_PX = 0
+_CAPTION_LEGACY_OUTLINE_PX = 4
 _CAPTION_TEXT_COLOR = "#FFFFFF"
 _CAPTION_HYBRID_F_MID = "caption_hybrid_f_mid"
 # `captions.py::_ACTIVE_WORD_ASS_COLOR` is ``"&H0016CC84"`` -- ASS BGR order,
@@ -380,18 +381,49 @@ def _shadow_opacity_or_none(value: object) -> float | None:
     return max(0.0, min(1.0, float(value)))
 
 
-def _caption_shadow_style(editor_style: dict, shadow_enabled: bool | None) -> str | None:
-    """Treatment F unless the creator turned shadows off or authored a custom shadow."""
-    if shadow_enabled is False:
+def _caption_hybrid_f_eligible(
+    *,
+    text_color: str,
+    box_color: str | None,
+    shadow_enabled: bool | None,
+    outline_px: int,
+    shadow_color: str | None = None,
+    shadow_opacity: float | None = None,
+) -> bool:
+    """Treatment F is only for default light-ink, unboxed, unstroked captions."""
+    from app.pipeline.caption_legibility import LIGHT_INK_MIN_LUMINANCE, relative_luminance
+
+    return (
+        shadow_enabled is not False
+        and box_color is None
+        and shadow_color is None
+        and shadow_opacity is None
+        and outline_px <= 0
+        and relative_luminance(text_color) >= LIGHT_INK_MIN_LUMINANCE
+    )
+
+
+def _caption_shadow_style(
+    editor_style: dict,
+    shadow_enabled: bool | None,
+    *,
+    text_color: str,
+    box_color: str | None,
+    outline_px: int,
+) -> str | None:
+    """Treatment F unless the look is boxed, dark-ink, stroked, or shadows are off."""
+    if not _caption_hybrid_f_eligible(
+        text_color=text_color,
+        box_color=box_color,
+        shadow_enabled=shadow_enabled,
+        outline_px=outline_px,
+        shadow_color=_clean_hex_or_none(editor_style.get("shadow_color")),
+        shadow_opacity=_shadow_opacity_or_none(editor_style.get("shadow_opacity")),
+    ):
         return None
     raw = editor_style.get("shadow_style")
     if isinstance(raw, str) and raw.startswith("caption_hybrid_f_"):
         return raw
-    if (
-        editor_style.get("shadow_color") is not None
-        or editor_style.get("shadow_opacity") is not None
-    ):
-        return None
     return _CAPTION_HYBRID_F_MID
 
 
@@ -520,6 +552,28 @@ def caption_look_from_variant(variant: dict) -> PhoneCaptionLook:
     if editor_shadow_enabled is not None:
         shadow_enabled = editor_shadow_enabled
 
+    text_color = _clean_hex_or(variant.get("caption_text_color"), _CAPTION_TEXT_COLOR)
+    shape_fields = _caption_shape_fields(variant)
+    box_color = shape_fields.get("box_color")
+    from app.pipeline.caption_legibility import LIGHT_INK_MIN_LUMINANCE, relative_luminance
+
+    light_ink = relative_luminance(text_color) >= LIGHT_INK_MIN_LUMINANCE
+    outline_default = (
+        _CAPTION_OUTLINE_PX if light_ink and box_color is None else _CAPTION_LEGACY_OUTLINE_PX
+    )
+    outline_px = _clamp_int(variant.get("caption_stroke_width"), 0, 12, outline_default)
+    shadow_style = _caption_shadow_style(
+        editor_style,
+        shadow_enabled,
+        text_color=text_color,
+        box_color=box_color,
+        outline_px=outline_px,
+    )
+    scrim = editor_style.get("scrim") if isinstance(editor_style.get("scrim"), dict) else None
+    if shadow_style != "caption_hybrid_f_bright":
+        # Track-level scrim is only valid for a uniformly bright Treatment F look.
+        scrim = None
+
     return PhoneCaptionLook(
         animation_phases=TextAnimationPhases.model_validate(editor_style["animation_phases"])
         if editor_style.get("animation_phases")
@@ -532,9 +586,9 @@ def caption_look_from_variant(variant: dict) -> PhoneCaptionLook:
             CAPTION_SIZE_MAX_PX,
             _CAPTION_TEXT_SIZE_PX,
         ),
-        text_color=_clean_hex_or(variant.get("caption_text_color"), _CAPTION_TEXT_COLOR),
+        text_color=text_color,
         highlight_color=_clean_hex_or(variant.get("caption_highlight_color"), default_highlight),
-        outline_px=_clamp_int(variant.get("caption_stroke_width"), 0, 12, _CAPTION_OUTLINE_PX),
+        outline_px=outline_px,
         position_y_frac=position_y_frac,
         highlight_spoken_word=highlight_spoken_word,
         text_anchor=text_anchor,
@@ -547,14 +601,14 @@ def caption_look_from_variant(variant: dict) -> PhoneCaptionLook:
         shadow_color=_clean_hex_or_none(editor_style.get("shadow_color")),
         shadow_opacity=_shadow_opacity_or_none(editor_style.get("shadow_opacity")),
         shadow_enabled=shadow_enabled,
-        shadow_style=_caption_shadow_style(editor_style, shadow_enabled),
-        scrim=editor_style.get("scrim") if isinstance(editor_style.get("scrim"), dict) else None,
+        shadow_style=shadow_style,
+        scrim=scrim,
         single_word=_single_word_enabled(variant),
         default_animation_phases=_phases_or_none(variant.get("caption_animation_phases")),
         line_overrides=editor_style.get("line_overrides"),
         mixed_rhythm=editor_style.get("rhythm") in ("alternating", "steady", "frequent"),
         frame_budget_frac=_frame_budget_or_none(variant.get("caption_frame_budget_frac")),
-        **_caption_shape_fields(variant),
+        **shape_fields,
         **_caption_translation_fields(variant),
     )
 
@@ -2599,19 +2653,33 @@ def _base_overlay(cue: dict, look: PhoneCaptionLook) -> dict[str, Any]:
     if look.shadow_enabled is not None:
         overlay["shadow_enabled"] = look.shadow_enabled
     hybrid = (
-        look.shadow_enabled is not False
-        and look.box_color is None
-        and look.shadow_color is None
-        and look.shadow_opacity is None
+        _caption_hybrid_f_eligible(
+            text_color=look.text_color,
+            box_color=look.box_color,
+            shadow_enabled=look.shadow_enabled,
+            outline_px=look.outline_px,
+            shadow_color=look.shadow_color,
+            shadow_opacity=look.shadow_opacity,
+        )
         and isinstance(look.shadow_style, str)
         and look.shadow_style.startswith("caption_hybrid_f_")
     )
     if hybrid:
         overlay["shadow_style"] = look.shadow_style
         overlay["srgb_blend"] = True
-        if look.scrim is not None:
-            overlay["scrim"] = look.scrim
-    elif look.shadow_style is not None:
+        # Scrim is locked to the cue's own bright tier. A track-level bright
+        # scrim must not paint onto a dark or mid cue that omitted `scrim`.
+        if look.shadow_style == "caption_hybrid_f_bright":
+            from app.pipeline.caption_legibility import caption_hybrid_f_scrim
+
+            overlay["scrim"] = (
+                look.scrim
+                if look.scrim is not None
+                else caption_hybrid_f_scrim(look.position_y_frac)
+            )
+    elif look.shadow_style is not None and not str(look.shadow_style).startswith(
+        "caption_hybrid_f_"
+    ):
         overlay["shadow_style"] = look.shadow_style
         if look.scrim is not None:
             overlay["scrim"] = look.scrim

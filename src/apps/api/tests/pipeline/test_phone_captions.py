@@ -1015,6 +1015,112 @@ def test_default_captions_use_treatment_f_and_keep_an_explicit_stroke():
     assert stroked[0].runs[0].stroke_width == pytest.approx(8)
 
 
+def _open_treatment_f_gate(monkeypatch):
+    monkeypatch.setattr(settings, "informative_text_designs_enabled", True)
+    monkeypatch.setattr(settings, "phone_render_verified_features", ["textDesigns"])
+
+
+def test_mixed_cue_tiers_keep_the_bright_scrim_off_dark_and_mid_cues(monkeypatch):
+    from app.pipeline.caption_legibility import caption_hybrid_f_scrim
+
+    _open_treatment_f_gate(monkeypatch)
+    bright_scrim = caption_hybrid_f_scrim(0.78)
+    look = PhoneCaptionLook(
+        shadow_style="caption_hybrid_f_bright",
+        scrim=bright_scrim,
+        position_y_frac=0.78,
+    )
+    cues = [
+        {
+            "text": "Night street",
+            "start_s": 0.0,
+            "end_s": 1.2,
+            "shadow_style": "caption_hybrid_f_dark",
+        },
+        {
+            "text": "Busy crowd",
+            "start_s": 1.2,
+            "end_s": 2.4,
+            "shadow_style": "caption_hybrid_f_mid",
+        },
+        {
+            "text": "Bright sky",
+            "start_s": 2.4,
+            "end_s": 3.6,
+            "shadow_style": "caption_hybrid_f_bright",
+            "scrim": bright_scrim,
+        },
+    ]
+    layers = compile_caption_layers(cues, canvas_width=1080, canvas_height=1920, look=look)
+    assert [layer.scrim is None for layer in layers] == [True, True, False]
+    assert layers[2].scrim is not None
+    assert layers[2].scrim.stops[-1].color.alpha == pytest.approx(0.18)
+    assert all(layer.srgb_blend is True for layer in layers)
+    assert layers[0].runs[0].blur_layers[0].sigma == pytest.approx(24.0)
+    assert layers[1].runs[0].blur_layers[0].sigma == pytest.approx(28.0)
+
+
+def test_boxed_shadow_off_and_dark_ink_captions_skip_treatment_f(monkeypatch):
+    from app.pipeline.caption_legibility import caption_hybrid_f_scrim
+
+    _open_treatment_f_gate(monkeypatch)
+    leaked = {
+        "shadow_style": "caption_hybrid_f_bright",
+        "scrim": caption_hybrid_f_scrim(0.78),
+    }
+    boxed = caption_look_from_variant(
+        {
+            "caption_shape": {"version": 1, "box": "#111111"},
+            "caption_editor_style": leaked,
+        }
+    )
+    assert boxed.shadow_style is None
+    assert boxed.outline_px == 4
+    assert boxed.scrim is None
+    boxed_layers = compile_caption_layers(
+        [{"text": "Boxed line", "start_s": 0.0, "end_s": 1.5}],
+        canvas_width=1080,
+        canvas_height=1920,
+        look=boxed,
+    )
+    assert boxed_layers[0].scrim is None
+    assert boxed_layers[0].srgb_blend is not True
+    assert boxed_layers[0].runs[0].stroke_width == pytest.approx(8)
+    assert len(boxed_layers[0].runs[0].blur_layers) != 3
+
+    shadow_off = caption_look_from_variant(
+        {"caption_shadow_enabled": False, "caption_editor_style": leaked}
+    )
+    assert shadow_off.shadow_style is None
+    assert shadow_off.scrim is None
+    off_layers = compile_caption_layers(
+        [{"text": "No shadow", "start_s": 0.0, "end_s": 1.5}],
+        canvas_width=1080,
+        canvas_height=1920,
+        look=shadow_off,
+    )
+    assert off_layers[0].runs[0].blur_layers == []
+    assert off_layers[0].scrim is None
+    assert off_layers[0].srgb_blend is not True
+
+    dark = caption_look_from_variant(
+        {"caption_text_color": "#000000", "caption_editor_style": leaked}
+    )
+    assert dark.shadow_style is None
+    assert dark.outline_px == 4
+    assert dark.scrim is None
+    dark_layers = compile_caption_layers(
+        [{"text": "Dark ink", "start_s": 0.0, "end_s": 1.5}],
+        canvas_width=1080,
+        canvas_height=1920,
+        look=dark,
+    )
+    assert dark_layers[0].runs[0].stroke_width == pytest.approx(8)
+    assert dark_layers[0].scrim is None
+    assert dark_layers[0].srgb_blend is not True
+    assert len(dark_layers[0].runs[0].blur_layers) != 3
+
+
 def test_continuations_of_a_split_caption_do_not_fade_out_or_restart_the_entrance():
     text = (
         "The extraordinarily complicated football transfer discussion "

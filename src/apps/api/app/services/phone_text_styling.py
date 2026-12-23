@@ -824,10 +824,13 @@ def generation_caption_look(cues: list[dict], look=None, *, canvas=None):
         and not shadow_asked
         and not (ask is not None and ask.box is not None)
     )
+    legacy_outline = relative_luminance(fill) < LIGHT_INK_MIN_LUMINANCE or (
+        ask is not None and ask.box is not None
+    )
     resolved = replace(
         PhoneCaptionLook(),
         font_family=font,
-        outline_px=rule.get("stroke_width", DEFAULT_STROKE_WIDTH),
+        outline_px=rule.get("stroke_width", 4 if legacy_outline else DEFAULT_STROKE_WIDTH),
         shadow_enabled=(
             True if hybrid_default else rule.get("shadow_enabled", DEFAULT_SHADOW_ENABLED)
         ),
@@ -1356,7 +1359,7 @@ def caption_legibility_pass(cues: list[dict], look, *, canvas) -> tuple[object, 
     cue_luma: list[
         tuple[int, dict, tuple[float, float, float, float], float | None, float | None]
     ] = []
-    track_mean: float | None = None
+    track_means: list[float] = []
     track_p75: float | None = None
     luma_samples = 0
     for index, cue in enumerate(legibility.visible_cues(out_cues)):
@@ -1384,9 +1387,10 @@ def caption_legibility_pass(cues: list[dict], look, *, canvas) -> tuple[object, 
         if luma is not None:
             mean_luma, p75_luma = luma
             luma_samples += 1
-            track_mean = mean_luma if track_mean is None else (track_mean + mean_luma) / 2
+            track_means.append(mean_luma)
             track_p75 = p75_luma if track_p75 is None else max(track_p75, p75_luma)
         cue_luma.append((index, cue, box, mean_luma, p75_luma))
+    track_mean = (sum(track_means) / len(track_means)) if track_means else None
     # 3. The treatment the worst line needs.
     explicit = policy.get("_caption_explicit") or {}
     treatment = legibility.choose_treatment(
@@ -1455,17 +1459,21 @@ def caption_legibility_pass(cues: list[dict], look, *, canvas) -> tuple[object, 
                 stamped.append(stamped_cue)
         del by_id, stamped
         track_tier = treatment.shadow_tier or "mid"
+        cue_tier_names = {row["shadow_tier"] for row in cue_tiers}
+        # Persist a track scrim only when every measured cue is bright. Mixed
+        # tracks keep scrim on the bright cues alone so dark/mid lines stay clear.
+        track_scrim = (
+            legibility.caption_hybrid_f_scrim(base.position_y_frac)
+            if cue_tier_names == {"bright"}
+            else None
+        )
         treated = replace(
             base,
             outline_px=0,
             stroke_color=None,
             shadow_enabled=True,
             shadow_style=f"caption_hybrid_f_{track_tier}",
-            scrim=(
-                legibility.caption_hybrid_f_scrim(base.position_y_frac)
-                if track_tier == "bright"
-                else None
-            ),
+            scrim=track_scrim,
         )
     elif treatment.kind == "outline":
         treated = replace(
