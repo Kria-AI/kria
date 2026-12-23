@@ -226,6 +226,7 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 - `FREEHAND_DRAWING_ENABLED` (min protocol `6`) / `SLIDE_POST_DRAWING_ENABLED` (`7`) — default `true`, KRI-589 kill switches. Video needs `freehandDrawing` in `PHONE_RENDER_VERIFIED_FEATURES`, old builds 426 (slides never). `false` ⇒ no new drawings; never roll code back. `docs/pipelines/drawing.md`.
 - `SLIDE_POST_RICH_TEXT_ENABLED` / `SLIDE_POST_CHAT_EDIT_ENABLED` — default `false`. Styled slide text (off = drawtext) / slide chat-edit route (404 off; needs rich text); caps `slide_post_*`.
 - `KRIA_SUGGESTION_CHIPS_ENABLED` / `_USER_IDS` — default `false` / `[]` (KRI-756, iOS): footage-aware chat chips; `KRIA_SUGGESTER_MAX_RUNS_PER_THREAD=0` ⇒ template labels. `docs/pipelines/suggestion-chips.md`.
+- `CREATOR_INCIDENTS_REFRESH_ENABLED` — off (KRI-1809): failure groups; `docs/runbooks/creator-attempts-report.md`.
 - `REVIEWER_LOGIN_ENABLED` — `false`; gates `POST /auth/mobile/reviewer-login` (404 off). Secrets: `docs/runbooks/testflight.md`.
 
 ## Agent evals
@@ -252,7 +253,6 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 ### Vercel — Frontend (`src/apps/web/`)
 - Project: `emirerbens-projects/nova`
 - Production URL: https://nova-video.vercel.app
-- Framework: Next.js (auto-detected)
 - Root directory: `src/apps/web/`
 - Deploy: auto-deploys on push to `main` via GitHub integration. **Do NOT run `vercel --prod` from a feature branch** — it ships your local tree to production. Emergency manual deploy: `git checkout main && git pull`, then `cd src/apps/web && vercel --prod`.
 - Env vars: set via `vercel env` CLI (NEXT_PUBLIC_API_URL, NEXT_PUBLIC_WS_URL, NEXT_PUBLIC_DEFAULT_TEMPLATE_ID, NEXTAUTH_SECRET, ADMIN_BASIC_AUTH_USER, ADMIN_BASIC_AUTH_PASSWORD).
@@ -271,7 +271,6 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 - VM sizing: fly.toml `[[vm]]` is the source of truth per process group
 - **Celery time-limit invariant:** every long-running task's `time_limit` MUST stay strictly under the worker's broker `visibility_timeout` (`app/worker.py`, currently 1900s). Render orchestrators use `soft_time_limit=1740, time_limit=1800`. Locked by `tests/tasks/test_task_time_limits.py`. See agents/DECISIONS.md "Celery time-limit invariant" for the prod incident.
 - Dockerfile: repo-root `Dockerfile` (cached dependency layer from pyproject.toml)
-- Docker image includes: `app/`, `assets/`, `prompts/`, `alembic.ini`
 - CORS: `ALLOWED_ORIGINS` env var — JSON array format
 
 ### Custom deploy hooks
