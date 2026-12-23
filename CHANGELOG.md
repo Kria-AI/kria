@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.81.0] - 2026-12-23
+
+### Changed
+- fix(kria): a message sent while Kria works builds on the draft the earlier turn wrote (KRI-1883) (#2872) <!-- release-pr: 2872 -->
+
 ## [0.92.80.0] - 2026-12-23
 
 ### Changed
