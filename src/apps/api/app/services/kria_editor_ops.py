@@ -4573,7 +4573,7 @@ def compile_editor_ops(
     from app.services.kria_editor_undo import compile_undo, is_undo_bundle  # noqa: PLC0415
 
     if is_undo_bundle(ops):
-        return compile_undo(job, variant, ops)
+        return compile_undo(job, variant, ops, preserve_text=preserve_text, pool_assets=pool_assets)
     preserve_text = preserve_text or any(op.get("preserve_text") is True for op in ops)
     if preserve_text:
         from app.agents.editor_ops_v2 import lane_specs

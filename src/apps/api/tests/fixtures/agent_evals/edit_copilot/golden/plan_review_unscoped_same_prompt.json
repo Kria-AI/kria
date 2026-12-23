@@ -1,6 +1,6 @@
 {
   "agent": "nova.edit.copilot",
-  "prompt_version": "2026-12-21-v150",
+  "prompt_version": "2026-12-23-v151",
   "input": {
     "utterance": "make the captions shorter",
     "prior_turns": [],
@@ -97,5 +97,5 @@
       "notes": "Hand-authored golden originating in f7b1e7427. Input, raw_text, output and scope assertions unchanged. v117 adds gated split-screen and clip-audio controls; v118 adds gated speaker framing; v119 adds timeline duplicate/source replacement and atomic split clip/section moves. These snapshots enable no split-screen or speaker-framing controls. The unchanged answers use none of the new operation names and replay caption/text/mix/clip-duration scope isolation against the expanded current contract. prompt_version identifies the revalidated replay contract, not a model generation version."
     }
   },
-  "prompt_sha": "d422d35c5fcf3289"
+  "prompt_sha": "0f4617cf94458499"
 }

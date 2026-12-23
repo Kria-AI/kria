@@ -28,6 +28,8 @@ from app.agents._runtime import (
     TerminalError,
 )
 from app.agents.edit_copilot import (
+    CORRECTION_INCOMPLETE,
+    CORRECTION_NO_UNDO,
     UNSUPPORTED_REJECTIONS,
     ChatEditCopilotAgent,
     CopilotOutcome,
@@ -264,6 +266,9 @@ def _honest_outcome(
         # ``staged`` after its atomic validator/applier succeeds, and Save
         # later links that receipt to the committed revision as ``applied``.
         outcome = "proposed" if supports_proposed else "applied"
+    elif any(item.get("reason") in {CORRECTION_INCOMPLETE, CORRECTION_NO_UNDO} for item in reasons):
+        # KRI-1848: an undo+change the parse refused whole; its own line says what stayed.
+        outcome = "failed"
     elif any(item.get("reason") == "stale_target" for item in reasons):
         outcome = "stale"
     elif output.intent == "reject" or any(
@@ -318,6 +323,31 @@ def _honest_outcome(
         return outcome, say(
             en="That kind of edit isn't available for this draft yet.",
             tr="Bu tür bir düzenleme bu taslakta henüz yapılamıyor.",
+        )
+    if outcome == "failed" and any(item.get("reason") == CORRECTION_NO_UNDO for item in reasons):
+        return outcome, say(
+            en=(
+                "I can't undo my last change from chat right now, so I left everything as it "
+                "was and didn't make the new change either. Tell me exactly what to change and "
+                "I'll do just that."
+            ),
+            tr=(
+                "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden her şeyi olduğu gibi "
+                "bıraktım ve yeni değişikliği de yapmadım. Neyi değiştireyim, tam olarak söyle; "
+                "yalnızca onu yapayım."
+            ),
+        )
+    if outcome == "failed" and any(item.get("reason") == CORRECTION_INCOMPLETE for item in reasons):
+        return outcome, say(
+            en=(
+                "I couldn't make that change, so I left everything as it was, my last change "
+                'included. Tell me what to change, or say "undo" to only undo my last change.'
+            ),
+            tr=(
+                "Bu değişikliği yapamadım, o yüzden son değişikliğim dahil her şeyi olduğu gibi "
+                "bıraktım. Neyi değiştireyim söyle ya da yalnızca son değişikliğimi geri almam "
+                'için "geri al" de.'
+            ),
         )
     if outcome == "failed":
         if output.reply_notes:
