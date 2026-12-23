@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.75.0] - 2026-12-22
+
+### Changed
+- test(api): count only this database's worker-loop connections (KRI-1900 follow-up) (#2882) <!-- release-pr: 2882 -->
+
+## [0.92.74.0] - 2026-12-22
+
+### Changed
+- fix(editor-chat): "no, not that, do X" undoes the last change and does X in one turn (KRI-1848 PR C) (#2863) <!-- release-pr: 2863 -->
+
+## [0.92.73.0] - 2026-12-22
+
+### Changed
+- fix(api): the guided-voiceover test fake no longer outlives its test (KRI-1892) (#2861) <!-- release-pr: 2861 -->
+
+## [0.92.72.0] - 2026-12-22
+
+### Changed
+- docs(agents): fix stale and conflicting skill instructions (KRI-1906) (#2880) <!-- release-pr: 2880 -->
+
 ## [0.92.71.0] - 2026-12-22
 
 ### Changed
