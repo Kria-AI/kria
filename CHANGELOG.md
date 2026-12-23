@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.77.0] - 2026-12-23
+
+### Changed
+- Fix asking for a clip in chat before generated clips are switched on (KRI-1891) (#2879) <!-- release-pr: 2879 -->
+
 ## [0.92.76.0] - 2026-12-23
 
 ### Changed
