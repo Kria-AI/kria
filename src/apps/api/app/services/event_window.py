@@ -391,6 +391,12 @@ _ORDINAL = r"(?:st|nd|rd|th)?"
 # "9." is German for "9th".
 _DAY_ORDINAL = r"(?:st|nd|rd|th|\.)?"
 _YEAR = r"(?:,?\s+(\d{4}))?"
+# "I now am 12.5 kg lighter", "den 10.5 km Lauf": an amount, not a day and month. "in" (inches)
+# and "mi" (miles) are left out: "am 9.12 in Istanbul" is a date, and "Mi" is Wednesday.
+_UNIT = (
+    r"(?:%|(?:kg|kilos?|kilograms?|kilogramm|lbs?|pounds?|pfund|km|kilomet(?:er|re)s?|cm|mm|m"
+    r"|met(?:er|re)s?|miles?|meilen|ft|feet|foot|inch(?:es)?|percent|prozent)\b)"
+)
 # (pattern, group order of year/month/day); month groups are names, the rest digits. Turkish
 # writes the day first ("9 Aralık"), and "Ekim 2 gol" is "my team, 2 goals", so a month name
 # comes first only in English.
@@ -399,10 +405,13 @@ _DATES: tuple[tuple[re.Pattern[str], tuple[int, int, int]], ...] = (
     (re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b"), (3, 2, 1)),
     # German day and month without a year ("am 9.12.", "vom 9.12", "den 9.12."), only after a
     # German date word: a bare "1.2." ends "version 1.2." as often as it is a date, and an
-    # explicit date overrides the creator's own time words. "I am 5.11" is English, and a German
-    # decimal takes a comma. The empty group is the year.
+    # explicit date overrides the creator's own time words. "I am 5.11" is English, and a number
+    # with a unit is an amount. The empty group is the year.
     (
-        re.compile(r"(?<!\bi\s)\b(?:am|vom|den)\s+(\d{1,2})\.(\d{1,2})()\b(?!\.\d)"),
+        re.compile(
+            r"(?<!\bi\s)\b(?:am|vom|den)\s+(\d{1,2})\.(\d{1,2})()\b(?!\.\d)"
+            rf"(?!\s*{_UNIT})"
+        ),
         (3, 2, 1),
     ),
     (
