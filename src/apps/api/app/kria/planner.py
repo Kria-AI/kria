@@ -2383,13 +2383,6 @@ async def _copilot_clip_context(
     savepoint so a database error cannot poison the outer read transaction.
     """
     context: dict = {}
-    if (
-        variant.get("render_destination") == "device"
-        and variant.get("resolved_archetype") in {"guided_story", "speech_montage"}
-        and job.user_id == thread.creator_id
-        and job.content_plan_item_id == item.id
-    ):
-        context["montage_assignments"] = list(item.clip_assignments or [])
     turn_order = clip_order_ledger.turn_clip_order.get()
     if turn_order is not None and clip_order_ledger.clip_order_ledger_on():
         # KRIA_CLIP_ORDER_LEDGER_ENABLED: the creator's order before their last reorder (undo),
@@ -2401,6 +2394,16 @@ async def _copilot_clip_context(
                 turn_order.state.order, turn_order.labels
             )
     try:
+        if (
+            variant.get("render_destination") == "device"
+            and variant.get("resolved_archetype") in {"guided_story", "speech_montage"}
+            and job.user_id is not None
+            and job.user_id == thread.creator_id
+            and getattr(job, "content_plan_item_id", None) is not None
+            and job.content_plan_item_id == getattr(item, "id", None)
+            and item.clip_assignments
+        ):
+            context["montage_assignments"] = list(item.clip_assignments)
         if settings.clip_facts_for(job.user_id):
             facts = clip_facts_by_media_id(job, variant, list(item.clip_assignments or []))
             if facts:
