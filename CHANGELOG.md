@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.84.0] - 2026-12-23
+
+### Changed
+- fix(captions): move captions a little and keep to the asked way (KRI-1844 PR A) (#2862) <!-- release-pr: 2862 -->
+
 ## [0.92.83.0] - 2026-12-23
 
 ### Changed
