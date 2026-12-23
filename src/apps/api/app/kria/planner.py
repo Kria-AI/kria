@@ -6309,7 +6309,7 @@ async def _plan_creator_action(
             log.info("kria_draft_sound_kept", thread_id=str(thread_id))
         if (
             settings.kria_plan_authority_enabled
-            and (camera := manifest.capabilities.get("phone_source_audio"))
+            and (camera := getattr(manifest, "capabilities", {}).get("phone_source_audio"))
             and camera.available
             and not getattr(manifest, "has_voiceover", False)
         ):

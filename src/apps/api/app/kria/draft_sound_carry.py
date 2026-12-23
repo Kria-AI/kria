@@ -16,7 +16,6 @@ the server compares the brief's live ``audio`` requirements before and after the
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -70,14 +69,21 @@ def montage_caption_audio(
     """A subtitle request alone never detaches the sound from its picture."""
     from app.kria.route_capabilities._lines import asks_captions_on
 
+    live = brief.live() if brief else []
+    asks = [req for req in live if asks_captions_on(req)]
+    # Only an explicit captions fact can identify a duplicate sound requirement.
+    # Preserve unclassified audio requests in any language.
+    independent_audio = any(
+        req.kind == "audio"
+        and (req not in asks or req.literal or set(req.facts) - {"captions", "caption_language"})
+        for req in live
+    )
     if strategy.on_camera_captions:
         from app.schemas.edit_proposal import MontageAudioPlan
         from app.services.montage_captions import sentence_evidence
 
         picks = strategy.on_camera_captions
         strategy = strategy.model_copy(update={"on_camera_captions": []})
-        live = brief.live() if brief else []
-        asks = [req for req in live if asks_captions_on(req)]
         scoped = {r.scope[5:] for r in asks if r.scope.startswith("clip:")}
         if (
             asks
@@ -85,7 +91,7 @@ def montage_caption_audio(
             and strategy.audio_strategy == "original_audio"
             and strategy.voice_mode == "per_clip"
             and not strategy.execution_contract
-            and not any(r.kind == "audio" and not asks_captions_on(r) for r in live)
+            and not independent_audio
         ):
             selected = {}
             for row in sentence_evidence(media_context or []):
@@ -115,7 +121,8 @@ def montage_caption_audio(
                 )
     audio = strategy.montage_audio
     if (
-        brief is None
+        not asks
+        or independent_audio
         or strategy.edit_format != "montage"
         or strategy.audio_strategy in {"user_song", "voiceover"}
         or strategy.execution_contract is not None
@@ -125,27 +132,6 @@ def montage_caption_audio(
         or not audio.source_media_ids
     ):
         return strategy
-    requirements = brief.live()
-    if not any(asks_captions_on(r) for r in requirements):
-        return strategy
-    for req in requirements:
-        if req.kind != "audio":
-            continue
-        if asks_captions_on(req) and set(req.facts) <= {"captions", "caption_language"}:
-            continue
-        # Older briefs sometimes duplicate a caption as a sentence-selection task.
-        # Preserve independent sound instructions, including unrecognized ones.
-        if (
-            req.facts
-            or req.literal
-            or not re.fullmatch(
-                r"(?:select|pick|choose|find) [^.!?]+ for (?:the |the requested )?"
-                r"(?:transcription|captions|subtitles)(?:,? if possible)?[.]?",
-                (req.description or "").strip(),
-                re.IGNORECASE,
-            )
-        ):
-            return strategy
     return strategy.model_copy(update={"voice_mode": "per_clip"})
 
 

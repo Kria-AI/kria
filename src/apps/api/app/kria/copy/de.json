@@ -2502,6 +2502,11 @@
     "I undid my last change ({what}). Then: {then}. Save when you're happy with it.": "Ich habe meine letzte Änderung rückgängig gemacht ({what}). Danach: {then}. Speichere, wenn du zufrieden bist.",
     "That change can't follow an undo in the same message. Nothing was changed.": "Diese Änderung kann in derselben Nachricht nicht auf ein Rückgängigmachen folgen. Es wurde nichts geändert.",
     "I couldn't make that change, so I left everything as it was, my last change included. Tell me what to change, or say \"undo\" to only undo my last change.": "Ich konnte diese Änderung nicht umsetzen, also habe ich alles so gelassen, wie es war, auch meine letzte Änderung. Sag mir, was ich ändern soll, oder sag „rückgängig“, um nur meine letzte Änderung rückgängig zu machen.",
-    "I can't undo my last change from chat right now, so I left everything as it was and didn't make the new change either. Tell me exactly what to change and I'll do just that.": "Ich kann meine letzte Änderung gerade nicht im Chat rückgängig machen, also habe ich alles so gelassen, wie es war, und die neue Änderung auch nicht gemacht. Sag mir genau, was ich ändern soll, dann mache ich nur das."
+    "I can't undo my last change from chat right now, so I left everything as it was and didn't make the new change either. Tell me exactly what to change and I'll do just that.": "Ich kann meine letzte Änderung gerade nicht im Chat rückgängig machen, also habe ich alles so gelassen, wie es war, und die neue Änderung auch nicht gemacht. Sag mir genau, was ich ändern soll, dann mache ich nur das.",
+    "Added captions to selected clips": "Untertitel zu den ausgewählten Clips hinzugefügt",
+    "I can only show these spoken lines with their own clips in a regular montage.": "Nur in einer normalen Montage kann ich diese Sätze zusammen mit den zugehörigen Clips zeigen.",
+    "I couldn't find a complete transcribed line in every requested cut. I left the edit unchanged. Which other clip should I check?": "Ich konnte nicht in jedem gewünschten Ausschnitt einen vollständigen transkribierten Satz finden. Ich habe den Schnitt unverändert gelassen. Welchen anderen Clip soll ich prüfen?",
+    "I couldn't isolate those captions. Which clip should I caption first?": "Ich konnte diese Untertitel nicht einzeln zuordnen. Welchen Clip soll ich zuerst untertiteln?",
+    "I kept your edit unchanged. Which clip should I caption first?": "Ich habe deinen Schnitt unverändert gelassen. Welchen Clip soll ich zuerst untertiteln?"
   }
 }

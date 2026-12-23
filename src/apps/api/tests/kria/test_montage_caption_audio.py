@@ -32,6 +32,7 @@ def test_transcription_does_not_authorize_a_voice_track(mode, sound, prod_profil
         id="r2",
         kind="audio",
         scope="global",
+        facts={"captions": "on"},
         description=(
             "Select meaningful spoken sentences for the requested transcription, if possible."
         ),
@@ -47,7 +48,9 @@ def test_transcription_does_not_authorize_a_voice_track(mode, sound, prod_profil
             montage_caption_audio(strategy, CreativeBrief(requirements=[captions, voice]))
             == strategy
         )
-    assert montage_caption_audio(strategy, CreativeBrief(requirements=[redundant])) == strategy
+    unclassified = redundant.model_copy(update={"facts": {}})
+    for requests in ([unclassified], [captions, unclassified]):
+        assert montage_caption_audio(strategy, CreativeBrief(requirements=requests)) == strategy
     for explicit in (
         strategy.model_copy(update={"voice_mode": "continuous"}),
         strategy.model_copy(update={"audio_strategy": "user_song"}),
