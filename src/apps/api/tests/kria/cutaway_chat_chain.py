@@ -87,6 +87,26 @@ def offers(world: cutaway_chain.Cutaways) -> dict[str, Any]:
         )
 
 
+def redrive() -> int:
+    import contextvars
+
+    return contextvars.Context().run(scene_set_tasks.redrive_chat_cutaway_actions.run)
+
+
+def age_turn(turn_id: str, *, seconds: int) -> None:
+    from sqlalchemy import text
+
+    with sync_session() as db:
+        db.execute(
+            text(
+                "update creator_agent_turns set created_at = now() - make_interval(secs => :s), "
+                "updated_at = now() - make_interval(secs => :s) where id = :id"
+            ),
+            {"s": seconds, "id": turn_id},
+        )
+        db.commit()
+
+
 def events(world: cutaway_chain.Cutaways) -> list[CreationThreadEvent]:
     with sync_session() as db:
         rows = db.scalars(

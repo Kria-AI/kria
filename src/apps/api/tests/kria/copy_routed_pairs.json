@@ -4634,7 +4634,7 @@
   [
    "app/kria/cutaway_chat.py",
    "I can make a clip for those words. Tap Make clip when you want it.",
-   "Bu sözler için bir klip yapabilirim. İstediğinde Klip yap'a dokun."
+   "Bu sözler için bir klip yapabilirim. İstediğinde Klip oluştur'a dokun."
   ],
   [
    "app/kria/cutaway_chat.py",
@@ -4643,8 +4643,13 @@
   ],
   [
    "app/kria/cutaway_chat.py",
-   "You already have a clip that fits those words: {name}. I won't make a new one.",
-   "Bu sözlere uyan bir klibin zaten var: {name}. Yenisini yapmayacağım."
+   "You already have a clip that may fit those words: {name}. I can still make a new one.",
+   "Bu sözlere uyabilecek bir klibin var: {name}. Yine de yenisini yapabilirim."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "Those words are too long for one clip. Pick a shorter passage.",
+   "Bu sözler tek bir klip için çok uzun. Daha kısa bir bölüm seç."
   ],
   [
    "app/kria/cutaway_chat.py",
@@ -6277,6 +6282,16 @@
    "app/services/kria_editor_ops_diff.py",
    "Made {who} smaller ({old:g}→{new:g}px)",
    "{who} küçülttüm ({old:g}→{new:g}px)"
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "I can make a clip for those words. Tap Make clip when you want it.",
+   "Bu sözler için bir klip yapabilirim. İstediğinde Klip yap'a dokun."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "You already have a clip that fits those words: {name}. I won't make a new one.",
+   "Bu sözlere uyan bir klibin zaten var: {name}. Yenisini yapmayacağım."
   ],
   [
    "app/services/kria_editor_undo.py",
