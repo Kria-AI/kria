@@ -132,6 +132,8 @@ import UserNotifications
     private var pendingActivityID: String?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // KRI-1849: how the last run ended (on screen means iOS ended it), and iOS's own crash and hang reports.
+        AppExitDiagnostics.start()
         UNUserNotificationCenter.current().delegate = self
         // Exports that finished uploading while Kria was not running report here.
         DeviceExportBackgroundUploads.shared.reconnect()

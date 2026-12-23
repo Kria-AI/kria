@@ -1349,13 +1349,19 @@ struct NativeVideoPreview: View {
             if session.sourcePreviewState == .ready, session.previewSkippedMediaCount > 0 {
                 // Non-blocking: the preview works; these cards stay in the edit but aren't drawn here.
                 let count = session.previewSkippedMediaCount
-                HStack(spacing: 10) {
-                    Text(String(localized: "\(count) photos or videos couldn’t load for this preview. They’re still in your edit."))
-                        .font(KriaFont.body(11))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Retry") { Task { await session.retryPreview() } }
-                        .font(KriaFont.body(11).weight(.semibold))
-                        .accessibilityIdentifier("native-editor-retry-skipped-media")
+                let message = Text(String(localized: "\(count) photos or videos couldn’t load for this preview. They’re still in your edit."))
+                    .font(KriaFont.body(11))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                let retry = Button("Retry") { Task { await session.retryPreview() } }
+                    .font(KriaFont.body(11).weight(.semibold))
+                    .multilineTextAlignment(.leading)
+                    .accessibilityIdentifier("native-editor-retry-skipped-media")
+                // KRI-1889: Retry beside the sentence while it fits on its line, under it otherwise, never a squeezed column.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { message; retry }
+                    VStack(alignment: .leading, spacing: 6) { message; retry }
                 }
                 .foregroundStyle(.white)
                 .padding(10)

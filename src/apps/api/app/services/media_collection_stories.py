@@ -1019,7 +1019,13 @@ async def select_story(db, owner, identifier, story_id, body, gate_open_question
                 raise HTTPException(
                     409, "This project changed; review its current draft before continuing"
                 )
-            await prepare_story_snapshot(db, owner, row, item)
+            from app.services.creative_contract_check import (  # noqa: PLC0415
+                read_creative_check_mode,
+            )
+
+            await prepare_story_snapshot(
+                db, owner, row, item, creative_check_mode=read_creative_check_mode(None)
+            )
             return await submit_turn(
                 db,
                 thread_id=thread.id,
@@ -1065,7 +1071,11 @@ async def select_story(db, owner, identifier, story_id, body, gate_open_question
     item = await db.get(PlanItem, thread.active_plan_item_id)
     if item is None or item.current_job_id is not None:
         raise HTTPException(409, "Choose a new chat for this story")
-    await prepare_story_snapshot(db, owner, row, item)
+    from app.services.creative_contract_check import read_creative_check_mode  # noqa: PLC0415
+
+    await prepare_story_snapshot(
+        db, owner, row, item, creative_check_mode=read_creative_check_mode(None)
+    )
     # A chosen idea becomes a named ordinary project, retaining its creative
     # reason after the collection screen is dismissed. This grants no render consent.
     thread.title = row.story_json["title"]

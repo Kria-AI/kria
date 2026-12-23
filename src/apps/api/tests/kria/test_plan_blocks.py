@@ -107,7 +107,8 @@ def test_mapping_reports_the_creators_own_song_and_look_not_not_used() -> None:
     by_id = {b["section_id"]: b for b in plan_blocks.blocks_from_guided_plan(_prod_like_plan())}
     assert by_id["music"]["summary"] == "Your song" and by_id["music"]["skipped"] is False
     assert by_id["music"]["detail"] == "Background"
-    assert by_id["look"]["summary"] == "Guided story v2" and by_id["look"]["skipped"] is False
+    # KRI-1845: the look reads as the creator sees it, never its style id ("Guided story v2").
+    assert by_id["look"]["summary"] == "Story style" and by_id["look"]["skipped"] is False
     assert by_id["clips"]["summary"] == "6 clips \u00b7 25s"
     # Truly absent lanes stay "Not used".
     for section in ("title", "captions", "sfx", "overlays"):
@@ -922,7 +923,7 @@ def test_guided_payloads_for_every_section(flag_on) -> None:
     assert by_id["sfx"]["payload"]["items"][0]["at_s"] == 2.0
     assert by_id["overlays"]["payload"]["items"][0]["kind"] == "image"
     chips = by_id["look"]["payload"]["chips"]
-    assert "Guided story v2" in chips and "Fraunces titles" in chips and "Golden hour" in chips
+    assert "Story style" in chips and "Fraunces titles" in chips and "Golden hour" in chips
     # post_caption: no copy on the plan yet -> waits for emit_post_caption.
     assert by_id["post_caption"]["state"] == "deciding"
     with_copy = {**_guided_plan(), "post_caption": {"text": "Athens!", "hashtags": ["#a", "b"]}}

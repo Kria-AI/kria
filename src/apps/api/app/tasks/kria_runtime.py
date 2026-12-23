@@ -130,7 +130,12 @@ from app.kria.reply_language import (
     say,
     thread_reply_language,
 )
-from app.kria.request_budget import creator_request_text_sync, request_over_budget
+from app.kria.request_budget import (
+    DatedMessage,
+    creator_messages_sync,
+    request_over_budget,
+    request_text,
+)
 from app.kria.route_disclosure import (
     UNIFIED_MONTAGE,
     Disclosure,
@@ -278,6 +283,8 @@ from app.services.turn_checkpoint import (
     turn_run_id,
     turn_run_recorder,
 )
+from app.tasks.worker_loop import run as worker_run
+from app.tasks.worker_loop import session as worker_session
 from app.text_fold import loose_words
 from app.worker import celery_app
 
@@ -391,8 +398,25 @@ def _text_timing_conflict_plan(exc: TextTimingConflict) -> KriaTurnPlan:
 
 def _full_creator_request_sync(db, *, thread_id: uuid.UUID, through_sequence: int) -> str | None:  # noqa: ANN001
     """Pin every creator instruction visible to the approved source turn."""
-    request = creator_request_text_sync(db, thread_id=thread_id, through_sequence=through_sequence)
-    return None if request_over_budget(request, tap_message="", brief=None) else request
+    request, _messages = _dated_creator_request_sync(
+        db, thread_id=thread_id, through_sequence=through_sequence
+    )
+    return request
+
+
+def _dated_creator_request_sync(
+    db,  # noqa: ANN001
+    *,
+    thread_id: uuid.UUID,
+    through_sequence: int,
+) -> tuple[str | None, tuple[DatedMessage, ...]]:
+    """``_full_creator_request_sync`` and the messages it joins, each with the day it was sent
+    (KRI-1860: research reads "last week" on that day). Over budget, neither."""
+    messages = creator_messages_sync(db, thread_id=thread_id, through_sequence=through_sequence)
+    request = request_text(messages)
+    if request_over_budget(request, tap_message="", brief=None):
+        return None, ()
+    return request, tuple(messages)
 
 
 def _ask_messages_sync(db, requirements: Iterable[Any]) -> dict[str, str]:  # noqa: ANN001
@@ -1540,6 +1564,9 @@ def _unresolved_choice_plan(
                 if settings.kria_plan_authority_enabled
                 else None
             ),
+            # Same stamp the job will freeze. A creative order the footage cannot
+            # keep is recorded at build time; this dry run must not stop the turn.
+            creative_check_mode=settings.creator_creative_contract_check_mode,
         )
     except CreatorRenderContractError as exc:
         # KRI-667: the contract writes English; a Turkish chat gets the Turkish twin or a
@@ -3794,7 +3821,10 @@ def _complete_draft_turn(
                         reply_text = " ".join([reply_text, *notices]).strip()
         if undo_turn:
             # KRI-1384: the receipt names what the undo put back, never the model's guess.
-            reply_text = kria_editor_undo.undo_reply(compiled)
+            # KRI-1848: and what the ops after it changed, and any part that was not done.
+            reply_text = kria_editor_undo.undo_reply(
+                compiled, [item.model_dump() for item in arguments.unmet_requests]
+            )
             reply_lead, also_changed, receipt_reply = None, [], None
         if speed_notice:
             reply_text = f"{reply_text}\n{speed_notice}"
@@ -5394,14 +5424,16 @@ async def _plan_pinned_turn(
 ) -> PlannedKriaTurn:
     """A tapped suggestion card, planned from its stored action. No model, no planner.
 
-    Same unpooled engine and sending-build binding as `_plan_with_live_agent` (the editor
-    snapshot's families depend on the sender's protocol); the caller renews the lease.
+    The sending-build binding matches `_plan_with_live_agent` (the editor snapshot's families
+    depend on the sender's protocol); the caller renews the lease. The session comes from the
+    worker loop's pooled engine: a tap is a short read, and a creation taps many cards. Live
+    planning stays on a fresh ``asyncio.run`` loop and a ``NullPool`` engine, because a pooled
+    asyncpg connection cannot cross those loops.
     """
     protocol = stamped_client_protocol(snapshot.get("client_protocol"))
-    engine = create_async_engine(settings.asyncpg_database_url, poolclass=NullPool)
     sender = bind_sending_build(protocol)
     try:
-        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+        async with worker_session() as db:
             planned = await plan_pinned_suggestion_turn(
                 db,
                 thread_id=uuid.UUID(str(snapshot["thread_id"])),
@@ -5422,7 +5454,6 @@ async def _plan_pinned_turn(
             )
     finally:
         unbind_sending_build(sender)
-        await engine.dispose()
 
 
 def _names_caption_spot(updates) -> bool:
@@ -6567,7 +6598,7 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                 with _lease_heartbeat_thread(
                     identifier, lease_owner=lease_owner, lease_epoch=lease_epoch
                 ):
-                    planned = asyncio.run(
+                    planned = worker_run(
                         _plan_pinned_turn(
                             snapshot,
                             user_message,
@@ -8219,6 +8250,9 @@ _WORKER_TEXT_TR: dict[str, str] = {
     "Want me to use music instead?": "Onun yerine müzik kullanayım mı?",
     "I can rebuild the edit so it shows this, or you can relax the requirement.": (
         "Düzenlemeyi bunu gösterecek şekilde yeniden kurabilirim ya da bu isteği esnetebilirsin."
+    ),
+    "Tell me which confirmed clip should keep its sound, or say I can leave one of them out.": (
+        "Hangi onaylı klibin sesini tutmamı istediğini söyle, ya da birini bırakabileceğimi söyle."
     ),
     (
         "Ask for it to be rendered on your iPhone, where I can check it, or tell me to drop "
