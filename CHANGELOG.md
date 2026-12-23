@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.86.0] - 2026-12-23
+
+### Changed
+- feat(fal): one switch per generated effect, a named reason when one is off, and a daily take count (KRI-1834) (#2869) <!-- release-pr: 2869 -->
+
 ## [0.92.85.0] - 2026-12-23
 
 ### Changed
