@@ -477,6 +477,10 @@
       "source": "default",
       "value": []
     },
+    "generated_effects_enabled_ids": {
+      "source": "default",
+      "value": []
+    },
     "generated_images_enabled": {
       "source": "fly-digest:2026-12-19",
       "value": true

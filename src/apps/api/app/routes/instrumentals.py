@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from app.agents._runtime import RunContext
 from app.auth import CurrentUser, KriaClientProtocol, NativeClient
 from app.database import sync_session
+from app.kria.reply_language import say
 from app.routes.generated_media import _native
 from app.services import instrumentals
 from app.services.instrumentals import InstrumentalRefused
@@ -65,7 +66,25 @@ class QuoteOut(BaseModel):
     payload: dict[str, Any]
 
 
-def _message(code: str) -> str:
+_REASONED = {
+    ("unavailable", "not_invited"): lambda: say(
+        en="Instrumentals are not open for your account yet.",
+        tr="Enstrümantal müzik hesabın için henüz açık değil.",
+    ),
+    ("unavailable", "effect_off"): lambda: say(
+        en="Kria cannot make an instrumental right now.",
+        tr="Kria şu anda enstrümantal müzik hazırlayamıyor.",
+    ),
+    ("budget_unavailable", "daily_limit"): lambda: say(
+        en="You made all the music you can today. Try again tomorrow.",
+        tr="Bugün yapabileceğin tüm müzikleri yaptın. Yarın yeniden dene.",
+    ),
+}
+
+
+def _message(code: str, reason: str | None = None) -> str:
+    if told := _REASONED.get((code, reason)):
+        return told()
     return {
         "unavailable": "Kria cannot make an instrumental right now.",
         "not_found": "This instrumental is gone.",
@@ -84,22 +103,32 @@ def _message(code: str) -> str:
     }.get(code, "The instrumental could not be updated.")
 
 
-async def _run(user: CurrentUser, native_client: bool, protocol: int | None, action: Callable):
+async def _run(
+    user: CurrentUser,
+    native_client: bool,
+    protocol: int | None,
+    action: Callable,
+    *,
+    buys: bool = False,
+):
+    """``buys``: the route asks fal for a price or a take, so the effect list gates it too."""
     _native(native_client, protocol)
+    gate = instrumentals.unavailable_reason if buys else instrumentals.closed_reason
 
     def run():
         with sync_session() as db:
             try:
-                if not instrumentals.available(user.id):
-                    raise InstrumentalRefused("unavailable")
+                if missing := gate(user.id):
+                    raise InstrumentalRefused("unavailable", missing)
                 return action(db)
             except InstrumentalRefused as exc:
                 status = 404 if exc.code in {"not_found", "unavailable"} else 409
                 if exc.code == "unpriced":
                     status = 422
-                raise HTTPException(
-                    status, {"code": exc.code, "message": _message(exc.code)}
-                ) from None
+                told = {"code": exc.code, "message": _message(exc.code, exc.reason)}
+                if exc.reason:  # KRI-1834: only when a gate or limit said why
+                    told["reason"] = exc.reason
+                raise HTTPException(status, told) from None
             except ValueError as exc:
                 if "not found" not in str(exc).lower():
                     raise
@@ -130,6 +159,7 @@ async def quote_instrumental(
             locked_cuts_s=body.locked_cuts_s,
             prompt=body.prompt,
         ),
+        buys=True,
     )
     if not offer.price_known or not offer.estimate_usd or float(offer.estimate_usd) <= 0:
         raise HTTPException(422, {"code": "unpriced", "message": _message("unpriced")})
@@ -168,6 +198,7 @@ async def make_instrumental(
             prompt=body.prompt,
             ctx=ctx,
         ),
+        buys=True,
     )
 
 
@@ -232,6 +263,7 @@ async def change_composition(
             locked_cuts_s=body.locked_cuts_s,
             ctx=ctx,
         ),
+        buys=True,
     )
 
 
