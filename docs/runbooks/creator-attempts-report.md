@@ -251,8 +251,48 @@ person, go through the support code in the app.
 The first run starts 30 days back. Each run reads up to 500 turns and 500 Jobs, oldest change
 first, and the next run picks up where it stopped, so a backlog takes several runs (`caught_up`
 turns true when a run reads less than a full batch). Before turning it on in
-production: a dry run on a copy, then check the first groups against the KRI-1800 report's
-codes (owed, needs Yasin's go-ahead).
+production: the dry run below, then check the first groups against the KRI-1800 report's
+codes. Turning the switch on is a separate go-ahead.
+
+### Dry run before the switch (T6)
+
+`scripts/kria/creator-incidents-dry-run.py` is a rollback-only simulation, not a read-only
+operation: it runs the real refresh, batch after batch until caught up, inside one transaction,
+reads the groups the list would show, prints them as JSON and rolls everything back, on success
+and on any error. No incident row and no cursor is saved. It opens one database connection
+(`application_name` `kria-creator-incidents-dry-run`) and talks to nothing else: no Celery task,
+no Redis, no storage, no HTTP. The switch is forced on inside the script's own process for the
+run only and put back afterwards. `tests/integration/test_creator_incidents_dry_run_cli.py`
+proves each of these on a local Postgres (D1–D13), with a deliberately broken script for each.
+
+It refuses (exit 2, nothing written) when the real refresh could run or already has: the switch
+on in its own environment, the refresh's advisory lock held elsewhere, a cursor row (the real
+task has run once), or any incident row. It holds that same lock for the whole run, so a real
+task switched on meanwhile skips its turn. In its transaction, the statement and idle timeouts
+are 1 minute and the lock timeout is 5 seconds: a slow statement or a lock wait ends the run
+(rolled back) instead of holding the database. It stops starting new batches after
+`--max-seconds` (600) or `--max-runs` (100); `stopped` says which, and `caught_up: false` means
+the groups cover only part of the window.
+
+The output is aggregate only: kinds, stages, codes, counts, UTC days, per-batch runtimes and the
+weak-pair share. Never a creator id or support code, chat text, a file name, a failure message
+or a payload; a stored reason that is not a code shows as `other`.
+
+**Production needs its own clearance after review** (Tadic, 2026-12-23): running it against
+production, wiring it to CI or a schedule, exporting live data and changing the switch are each
+separate approvals. Once cleared:
+
+1. Check no deploy is running (`fly status --app nova-video`): the run is one transaction and
+   holds read locks on turns and Jobs until it ends, which would make a migration wait.
+2. `fly proxy 15432:5432 -a nova-db` in its own terminal.
+3. From the repo root, with `DATABASE_URL` pointing at `localhost:15432`:
+   `src/apps/api/.venv/bin/python scripts/kria/creator-incidents-dry-run.py --allow-prod`.
+   Without `--allow-prod` it refuses a non-local database or the proxy port.
+
+Read: `runs[].seconds` and `slowest_run_seconds` against the task's 240 s soft limit (one batch
+is one real run); `pairs.weak_share`, the share of chat-turn and render failures matched only
+by project and code (high means softer counts); `groups` and `seen_once` against the KRI-1800
+report's codes; `unmapped_groups` for codes with no ticket yet.
 
 ### What it cannot see
 
