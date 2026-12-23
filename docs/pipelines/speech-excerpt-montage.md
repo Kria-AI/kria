@@ -69,6 +69,16 @@ A request for subtitles alone keeps camera sound with its picture. The planner c
 brief before approval. A separate request to hear a speaker across cuts can still select
 spoken excerpts.
 
+For a new montage with a few meaningful spoken captions, Main Creator picks at most one
+sentence ID per video. The server checks the picks against the requested clips and their
+timed transcripts. Each verified line sets the source window for its own picture and sound.
+The ordinary montage compiler places editable text inside that window. Explicit speech
+across other shots, song and voiceover requests keep their separate audio rules.
+
+Very fast photos default to ten frames at 30 fps. Unordered sets of four or more pool photos
+can play in short runs. The phone fits the full photo and fills unused space with a blurred
+background on supported builds. A stated photo duration takes precedence.
+
 The editor reads picture cuts from the saved device recipe. With client protocol 79 or later
 and `phone_voiceover_timeline_edits_enabled`, a mapped `speech-montage` track supports picture
 cuts and timed text. **Save** keeps the separate audio and photo tracks on the output clock.
