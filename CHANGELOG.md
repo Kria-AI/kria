@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.79.0] - 2026-12-23
+
+### Fixed
+- fix(ios): the text-look tiles carry design-preview-strip again (KRI-1902) (#2888) <!-- release-pr: 2888 -->
+
 ## [0.92.78.0] - 2026-12-23
 
 ### Changed
