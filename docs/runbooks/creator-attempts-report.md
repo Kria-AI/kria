@@ -303,13 +303,16 @@ or a payload; a stored reason that is not a code shows as `other`.
 production, wiring it to CI or a schedule, exporting live data and changing the switch are each
 separate approvals. Once cleared:
 
-1. Check the deployed switch is off: `fly secrets list -a nova-video` shows whether
-   `CREATOR_INCIDENTS_REFRESH_ENABLED` is set at all (not set means off). If it is set, read it
-   on a `light` machine:
-   `fly ssh console -a nova-video -g light -C 'printenv CREATOR_INCIDENTS_REFRESH_ENABLED'`.
-   On, or unclear: stop here.
+1. Check the deployed switch is off on every machine that could run the refresh:
+   `fly secrets list -a nova-video` shows whether `CREATOR_INCIDENTS_REFRESH_ENABLED` is set at
+   all (not set means off). If it is set, list the `light` machines (they run the `maintenance`
+   queue and Beat) with `fly machines list -a nova-video`, and read it on each one, not just
+   one:
+   `fly ssh console -a nova-video --machine <light-machine-id> -C 'printenv CREATOR_INCIDENTS_REFRESH_ENABLED'`.
+   On anywhere, or unclear: stop here.
 2. Check no deploy is running (`fly status --app nova-video`): the run is one transaction and
-   holds read locks on turns and Jobs until it ends, which would make a migration wait.
+   holds read locks on turns and Jobs until it ends, which would make a migration wait. Until
+   the run ends, start no deploy and change no secret or switch.
 3. `fly proxy 15432:5432 -a nova-db` in its own terminal.
 4. From the repo root, with `DATABASE_URL` pointing at `localhost:15432`:
    `src/apps/api/.venv/bin/python scripts/kria/creator-incidents-dry-run.py --allow-prod`.
