@@ -16,6 +16,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.pipeline.glossary_pacing import CutNominal
+from app.text_fold import upper as text_upper
 
 MODE = "recap_2026"
 FPS = 30
@@ -160,6 +161,12 @@ def month_name(month: int, language: str) -> str:
     if 1 <= month <= 12:
         return names[month - 1]
     return names[0]
+
+
+def month_ticker(month: int, language: str) -> str:
+    """Month ticker copy: uppercase, with Turkish i/ı rules when the recap is Turkish."""
+    lang = language_of(language)
+    return text_upper(month_name(month, lang), lang)
 
 
 def title_lines(language: str, creator_title: str | None = None) -> tuple[str, str]:

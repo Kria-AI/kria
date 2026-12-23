@@ -2314,7 +2314,7 @@ def plan_unified_montage(
         early_window_start,
         half_beat_grid,
         is_recap,
-        month_name,
+        month_ticker,
         pick_highlight_items,
         space_breathers,
         thin_items,
@@ -2771,7 +2771,7 @@ def plan_unified_montage(
                     continue
                 labels[clip.media_id] = ClipLabel(
                     media_id=clip.media_id,
-                    text=month_name(month, recap_language),
+                    text=month_ticker(month, recap_language),
                     provenance="brief",
                     min_display_s=0.2,
                     group_id=f"recap-month-{month}",
@@ -3531,7 +3531,7 @@ def plan_unified_montage(
         style["text_color"] = strategy["text_color"]
     if recap:
         if not strategy.get("font_family"):
-            style["font_family"] = "Inter"
+            style["font_family"] = "DM Serif Display"
         if not strategy.get("text_color"):
             style["text_color"] = "#FFFFFF"
         snapshot_kwargs["montage_mode"] = "recap_2026"

@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
+from app.agents._schemas.text_element import coerce_text_elements
 from app.config import settings
 from app.kria.recap_highlights_ask import (
     RecapCandidate,
@@ -15,6 +16,7 @@ from app.kria.recap_highlights_ask import (
     recap_highlights_choice,
 )
 from app.kria.reply_language import reply_language_for
+from app.pipeline.generative_overlays import build_overlays_from_text_elements
 from app.pipeline.glossary_pacing import select_pacing_curve
 from app.pipeline.guided_story import compile_execution_plan
 from app.pipeline.recap_2026 import (
@@ -23,6 +25,7 @@ from app.pipeline.recap_2026 import (
     half_beat_grid,
     highlights_only_ask,
     month_name,
+    month_ticker,
     recap_ask_in_turn,
     trim_callout,
 )
@@ -137,15 +140,22 @@ def test_silent_recap_roles_stay_inside_the_v2_bands(monkeypatch: pytest.MonkeyP
     compiled = compile_execution_plan(plan.guided_edit(), track=None)
     assert all(moment.get("image_motion") in (None,) for moment in compiled["story_timeline"])
     texts = compiled["text_elements"]
-    assert any(row["text"] == "2026" and row["size_px"] == 132 for row in texts)
-    assert any(row["text"] == "recap" and row["size_px"] == 56 for row in texts)
+    title = next(row for row in texts if row["text"] == "2026" and row["size_px"] == 132)
+    subtitle = next(row for row in texts if row["text"] == "recap" and row["size_px"] == 56)
+    assert title["font_family"] == "DM Serif Display"
+    assert subtitle["font_family"] == "DM Serif Display"
     assert all(row.get("shadow_enabled") is False for row in texts)
+    assert all(row.get("stroke_width") == 0 for row in texts)
     assert all(row.get("color") == "#FFFFFF" for row in texts)
+    assert all(row.get("background_color") in (None, "") for row in texts)
     assert all("Fraunces" not in str(row.get("font_family")) for row in texts)
+    assert all("Inter" not in str(row.get("font_family")) for row in texts)
     assert all(row.get("effect") == "static" for row in texts)
-    months = [row for row in texts if row["text"] in {"January", "April", "August"}]
+    months = [row for row in texts if row["text"] in {"JANUARY", "APRIL", "AUGUST"}]
     assert months
     assert all(row["size_px"] == 44 and row["x_frac"] == 0.08 for row in months)
+    assert all(row["font_family"] == "Geist Mono" for row in months)
+    assert all(row.get("letter_spacing") == 0.08 for row in months)
     callouts = [
         row
         for row in texts
@@ -153,6 +163,25 @@ def test_silent_recap_roles_stay_inside_the_v2_bands(monkeypatch: pytest.MonkeyP
     ]
     assert callouts
     assert all(row["size_px"] == 64 and row["y_frac"] == 0.72 for row in callouts)
+    assert all(row["font_family"] == "Host Grotesk" for row in callouts)
+
+    burned = build_overlays_from_text_elements(
+        coerce_text_elements(texts) or [],
+        video_duration_s=float(compiled.get("resolved_duration_s") or 10.0),
+        independent_box_alignment=True,
+    )
+    burned_title = next(row for row in burned if row.get("text") == "2026")
+    burned_month = next(row for row in burned if row.get("text") == "JANUARY")
+    burned_callout = next(row for row in burned if row.get("text") == "Fenerbahçe match")
+    assert burned_title["font_family"] == "DM Serif Display"
+    assert burned_title["position_y_frac"] == pytest.approx(0.16)
+    assert burned_month["font_family"] == "Geist Mono"
+    assert burned_month["text_anchor"] == "left"
+    assert burned_month["position_x_frac"] == pytest.approx(0.08)
+    assert burned_month["position_y_frac"] == pytest.approx(0.12)
+    assert burned_month.get("letter_spacing") == 0.08
+    assert burned_callout["font_family"] == "Host Grotesk"
+    assert burned_callout["position_y_frac"] == pytest.approx(0.72)
 
 
 def test_song_recap_uses_half_beats_and_the_recap_curve(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -210,7 +239,7 @@ def test_chronological_and_event_highlight_submodes() -> None:
     assert chrono.recap_receipt["submode"] == "chronological"
     assert chrono.ordering_basis == "capture_time"
     months = [label.text for label in chrono.snapshot.clip_labels or []]
-    assert "January" in months
+    assert "JANUARY" in months
     undated_videos = [_item(i, month=None) for i in range(8)]
     event = _plan(undated_videos)
     assert event.recap_receipt["submode"] == "event_highlight"
@@ -222,6 +251,14 @@ def test_chronological_and_event_highlight_submodes() -> None:
 def test_month_names_and_callout_trim() -> None:
     assert month_name(2, "tr") == "Şubat"
     assert month_name(3, "de") == "März"
+    assert month_ticker(2, "tr") == "ŞUBAT"
+    assert month_ticker(4, "tr") == "NİSAN"
+    assert month_ticker(4, "tr") != "Nisan".upper()
+    assert month_ticker(6, "tr") == "HAZİRAN"
+    assert month_ticker(8, "tr") == "AĞUSTOS"
+    assert month_ticker(10, "tr") == "EKİM"
+    assert month_ticker(1, "en") == "JANUARY"
+    assert month_ticker(3, "de") == "MÄRZ"
     assert trim_callout("Going to the Fenerbahçe match") == "Fenerbahçe match"
     assert len(trim_callout("Going to the Fenerbahçe match")) <= 28
 
@@ -313,7 +350,35 @@ def test_disclosures_en_tr_de() -> None:
         plan = _plan(videos, stills)
         assert plan.snapshot.recap_subtitle == "özetim"
         texts = [label.text for label in plan.snapshot.clip_labels or []]
-        assert any(name in texts for name in ("Ocak", "Şubat", "Mart"))
+        assert any(name in texts for name in ("OCAK", "ŞUBAT", "MART"))
+        compiled = compile_execution_plan(plan.guided_edit(), track=None)
+        ticker = [
+            row for row in compiled["text_elements"] if row.get("font_family") == "Geist Mono"
+        ]
+        assert ticker
+        assert all(
+            row["text"] in {month_ticker(month, "tr") for month in range(1, 13)} for row in ticker
+        )
+        assert "NİSAN" in {row["text"] for row in ticker} or "ŞUBAT" in {
+            row["text"] for row in ticker
+        }
+        assert "NISAN" not in {row["text"] for row in ticker}
+        assert {month_ticker(month, "tr") for month in range(1, 13)} == {
+            "OCAK",
+            "ŞUBAT",
+            "MART",
+            "NİSAN",
+            "MAYIS",
+            "HAZİRAN",
+            "TEMMUZ",
+            "AĞUSTOS",
+            "EYLÜL",
+            "EKİM",
+            "KASIM",
+            "ARALIK",
+        }
+        assert month_name(4, "tr").upper() == "NISAN"
+        assert month_ticker(4, "tr") != month_name(4, "tr").upper()
 
 
 def test_receipt_stamps_mode_and_highlights() -> None:
@@ -440,3 +505,20 @@ def test_recap_floor_stays_off_the_shared_shot_commitment() -> None:
     CompositionCommitments(voice_picture="hidden", min_shot_s=0.4)
     with pytest.raises(ValidationError):
         CompositionCommitments(voice_picture="hidden", min_shot_s=0.2)
+
+
+def test_e5_fonts_cover_turkish_recap_glyphs() -> None:
+    from pathlib import Path
+
+    from fontTools.ttLib import TTFont
+
+    fonts = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+    needed = "ŞĞÜÖÇİışğüöçŞUBATNİSANAĞUSTOSEKİM"
+    for name in (
+        "DMSerifDisplay-Regular.ttf",
+        "HostGrotesk-SemiBold.ttf",
+        "GeistMono-Medium.ttf",
+    ):
+        cmap = TTFont(fonts / name).getBestCmap()
+        missing = [char for char in needed if ord(char) not in cmap]
+        assert missing == [], f"{name} missing {missing}"

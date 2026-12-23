@@ -1649,12 +1649,12 @@ def _recap_text_elements(
     beat_windows: list[dict],
     title_end: float,
 ) -> list[dict]:
-    """Static Inter recap type: two-line title, month ticker, highlight callouts."""
+    """Static recap type: DM Serif Display title, Geist Mono month ticker, Host Grotesk callouts."""
     elements: list[dict] = []
-    requested = snapshot.font_family
-    bold = requested or "Inter-Bold"
-    medium = requested or "Inter Medium"
-    color = snapshot.text_color or "#FFFFFF"
+    title_font = "DM Serif Display"
+    month_font = "Geist Mono"
+    callout_font = "Host Grotesk"
+    color = "#FFFFFF"
     if snapshot.opening_title:
         elements.append(
             TextElement(
@@ -1666,7 +1666,7 @@ def _recap_text_elements(
                 position="custom",
                 x_frac=0.5,
                 y_frac=0.16,
-                font_family=bold,
+                font_family=title_font,
                 size_px=132,
                 color=color,
                 highlight_color="#FFFFFF",
@@ -1688,7 +1688,7 @@ def _recap_text_elements(
                     position="custom",
                     x_frac=0.5,
                     y_frac=0.16 + (132 + 16) / 1920,
-                    font_family=medium,
+                    font_family=title_font,
                     size_px=56,
                     color=color,
                     highlight_color="#FFFFFF",
@@ -1728,7 +1728,7 @@ def _recap_text_elements(
                 position="custom",
                 x_frac=0.08,
                 y_frac=0.12,
-                font_family=medium,
+                font_family=month_font,
                 size_px=44,
                 color=color,
                 highlight_color="#FFFFFF",
@@ -1736,6 +1736,7 @@ def _recap_text_elements(
                 shadow_enabled=False,
                 effect="static",
                 alignment="left",
+                letter_spacing=0.08,
                 max_width_frac=0.82,
             ).model_dump(mode="json", exclude_none=True)
         )
@@ -1759,7 +1760,7 @@ def _recap_text_elements(
                 position="custom",
                 x_frac=0.5,
                 y_frac=0.72,
-                font_family=bold,
+                font_family=callout_font,
                 size_px=64,
                 color=color,
                 highlight_color="#FFFFFF",
