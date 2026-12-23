@@ -3821,7 +3821,10 @@ def _complete_draft_turn(
                         reply_text = " ".join([reply_text, *notices]).strip()
         if undo_turn:
             # KRI-1384: the receipt names what the undo put back, never the model's guess.
-            reply_text = kria_editor_undo.undo_reply(compiled)
+            # KRI-1848: and what the ops after it changed, and any part that was not done.
+            reply_text = kria_editor_undo.undo_reply(
+                compiled, [item.model_dump() for item in arguments.unmet_requests]
+            )
             reply_lead, also_changed, receipt_reply = None, [], None
         if speed_notice:
             reply_text = f"{reply_text}\n{speed_notice}"

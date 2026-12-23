@@ -1572,7 +1572,6 @@
     "Two of your clips show \"{label}\". Which one should I use for it? Keep that one ticked and untick the other.": "Zwei deiner Clips zeigen \"{label}\". Welchen soll ich dafür nehmen? Lass ihn angehakt und nimm den Haken beim anderen weg.",
     "Two people on camera are too far apart for one vertical crop to hold both": "Zwei Personen vor der Kamera sind zu weit auseinander für einen einzigen Hochformat-Ausschnitt",
     "Undid: {what}": "Rückgängig gemacht: {what}",
-    "Undo has to be its own request. Nothing was changed.": "Rückgängig machen muss eine eigene Anfrage sein. Es wurde nichts geändert.",
     "Updated split-screen layout and panels": "Split-Screen-Layout und Felder aktualisiert",
     "Updated the captions": "Untertitel aktualisiert",
     "Updated the edit.": "Edit aktualisiert.",
@@ -2503,6 +2502,12 @@
     "{text} is in your video, but I couldn't make one change to it fit": "{text} ist in deinem Video, aber eine Änderung daran konnte ich nicht unterbringen",
     "I stopped the captions just under your face so they don't cover it.": "Ich habe die Untertitel nur bis knapp unter dein Gesicht verschoben, damit sie es nicht verdecken.",
     "I stopped the captions just above your face so they don't cover it.": "Ich habe die Untertitel nur bis knapp über dein Gesicht verschoben, damit sie es nicht verdecken.",
-    "The captions would cover your face if they moved that way": "Die Untertitel würden dein Gesicht verdecken, wenn sie in diese Richtung gingen"
+    "The captions would cover your face if they moved that way": "Die Untertitel würden dein Gesicht verdecken, wenn sie in diese Richtung gingen",
+    "An undo has to come first, and only once. Nothing was changed.": "Ein Rückgängigmachen muss zuerst kommen, und nur einmal. Es wurde nichts geändert.",
+    "I didn't do this part: {request}.": "Diesen Teil habe ich nicht gemacht: {request}.",
+    "I undid my last change ({what}). Then: {then}. Save when you're happy with it.": "Ich habe meine letzte Änderung rückgängig gemacht ({what}). Danach: {then}. Speichere, wenn du zufrieden bist.",
+    "That change can't follow an undo in the same message. Nothing was changed.": "Diese Änderung kann in derselben Nachricht nicht auf ein Rückgängigmachen folgen. Es wurde nichts geändert.",
+    "I couldn't make that change, so I left everything as it was, my last change included. Tell me what to change, or say \"undo\" to only undo my last change.": "Ich konnte diese Änderung nicht umsetzen, also habe ich alles so gelassen, wie es war, auch meine letzte Änderung. Sag mir, was ich ändern soll, oder sag „rückgängig“, um nur meine letzte Änderung rückgängig zu machen.",
+    "I can't undo my last change from chat right now, so I left everything as it was and didn't make the new change either. Tell me exactly what to change and I'll do just that.": "Ich kann meine letzte Änderung gerade nicht im Chat rückgängig machen, also habe ich alles so gelassen, wie es war, und die neue Änderung auch nicht gemacht. Sag mir genau, was ich ändern soll, dann mache ich nur das."
   }
 }
