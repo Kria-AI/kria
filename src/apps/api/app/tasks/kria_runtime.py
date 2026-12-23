@@ -240,6 +240,7 @@ from app.services.kria_editor_ops import (
     editor_payload_dump,
     editor_state_has_lanes,
     failed_editor_draft_basis,
+    load_seen_draft,
     merge_editor_draft,
     parse_editor_state,
     resolve_editor_base,
@@ -2943,12 +2944,16 @@ def _complete_draft_turn(
             # The SAME resolver the planner used for the snapshot the model saw, re-run
             # here under the row locks so a state that went stale during the model
             # call is refused instead of silently rebased.
-            client_state = parse_editor_state(turn.editor_state)
+            client_state = parse_editor_state(
+                turn.editor_state, queued=turn.queued_replaces_turn_id is not None
+            )
+            base_head = head if head is not None and head.base_job_id == job.id else None
             editor_base = resolve_editor_base(
                 job,
                 variant,
-                head if head is not None and head.base_job_id == job.id else None,
+                base_head,
                 client_state,
+                load_seen_draft(db, base_head, client_state),
             )
             undo_turn = kria_editor_undo.is_undo_bundle(arguments.operations)
             if undo_turn and head is not None and head.source_execution_id is not None:
@@ -5236,7 +5241,9 @@ async def _plan_with_live_agent(
     sender = bind_sending_build(stamped_client_protocol(snapshot.get("client_protocol")))
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-            parsed_state = parse_editor_state(editor_state)
+            parsed_state = parse_editor_state(
+                editor_state, queued=bool(snapshot.get("queued_turn"))
+            )
             live_scope = snapshot.get("live_scope")
             scoped: dict[str, Any] = {}
             if isinstance(live_scope, dict):
@@ -5441,7 +5448,9 @@ async def _plan_pinned_turn(
                 creator_id=uuid.UUID(str(snapshot["creator_id"])),
                 user_message=user_message,
                 pin=snapshot["pinned_suggestion"],
-                editor_state=parse_editor_state(editor_state),
+                editor_state=parse_editor_state(
+                    editor_state, queued=bool(snapshot.get("queued_turn"))
+                ),
                 client_protocol=protocol,
             )
             # A restate asks for the render approval, so it is judged like any other draft that
@@ -5995,6 +6004,10 @@ def _claim(
         if _previous_turn_hit_provider_deadline(db, turn, _model_message(source)):
             # KRI-1037: only when true, so every other snapshot is unchanged.
             claimed_snapshot["start_degraded"] = True
+        if getattr(turn, "queued_replaces_turn_id", None) is not None:
+            # KRI-1883: the turn waited behind another, so its editor state may predate the head
+            # that turn wrote. Only when true, so every other snapshot is unchanged.
+            claimed_snapshot["queued_turn"] = True
         return (
             claimed_snapshot,
             # KRI-694: the task binds the chat's language only after this claim.
@@ -6755,8 +6768,9 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                         pinned_refusal=_pin_refusal_for_error(planned, exc),
                     )
                 except EditorStateReplyError as exc:
-                    # The creator's unsaved state is stale (video changed) or the op
-                    # cannot honour it (speech cut): an honest reply, nothing changed.
+                    # The creator's unsaved state is stale (video changed), cannot be lined
+                    # up with the head (KRI-1883) or the op cannot honour it (speech cut): an
+                    # honest reply, nothing changed.
                     log.info("kria_editor_state_refused", turn_id=turn_id, reply=exc.reply)
                     planned = replace(
                         planned,
@@ -6764,7 +6778,7 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                             KriaTurnPlan(
                                 mode="respond",
                                 turn_value="recovery",
-                                # KRI-520: the two constants are English; the planner maps them.
+                                # KRI-520: the constants are English; the planner maps them.
                                 response=localized_editor_state_reply(exc.reply),
                             ),
                             "refused",

@@ -36,7 +36,7 @@ Rules:
 - When done, `git worktree remove ../nova-<topic>` after the PR merges. List active worktrees with `git worktree list`.
 - `.claude/worktrees/agent-*` are auto-managed by the Agent tool (`isolation: "worktree"`) — leave those alone.
 - Skip the worktree only for read-only investigation or one-file config tweaks.
-- At most three concurrent sessions, each on a separate area; never two on one branch.
+- Give each concurrent session its own area; never two on one branch.
 - Client protocol numbers: run `scripts/bump-protocol.py <feature> [--config-field <name>]` when rebasing, never hand-pick ([runbook](docs/runbooks/ios-development.md)).
 
 ## Stack
@@ -96,7 +96,7 @@ Use `make local-render` for byte-equivalent output before merging a render-affec
 - Reliability (KRI-577): `python3 scripts/reliability-gates.py select|run|red-control`; evidence and scratch-DB steps: `docs/runbooks/pr-acceptance-checklist.md`.
 
 ## Testing rules
-- **Never write unit tests after you write code** (they restate the implementation and pass by construction).
+- **Never write unit tests after you write code** (they restate the implementation and pass by construction). Exception: a test that reproduces a real bug and fails without the fix.
 - 2 fix PRs on a ticket ⇒ failure-mode list before the 3rd (`docs/runbooks/linear-workflow.md`).
 - **Highly prefer E2E tests as the sole testing mechanism.** Use them to verify complex features work, and end with a verifiable, repeatable artifact (`make verify-overlays` `report.json` + `montage.png`, Playwright report/trace, XCUITest result bundle, `make local-render` MP4 + its command).
 - **If you must test a system in isolation, first write down all the ways it could fail, then write the code.**
@@ -227,6 +227,7 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 - `SLIDE_POST_RICH_TEXT_ENABLED` / `SLIDE_POST_CHAT_EDIT_ENABLED` — default `false`. Styled slide text (off = drawtext) / slide chat-edit route (404 off; needs rich text); caps `slide_post_*`.
 - `KRIA_SUGGESTION_CHIPS_ENABLED` / `_USER_IDS` — default `false` / `[]` (KRI-756, iOS): footage-aware chat chips; `KRIA_SUGGESTER_MAX_RUNS_PER_THREAD=0` ⇒ template labels. `docs/pipelines/suggestion-chips.md`.
 - `GENERATED_EFFECTS_ENABLED_IDS` / `AI_FAL_DAILY_TAKES_PER_USER` — `[]` = all / unset = no cap (KRI-1834).
+- `CREATOR_INCIDENTS_REFRESH_ENABLED` — off (KRI-1809): failure groups; `docs/runbooks/creator-attempts-report.md`.
 - `REVIEWER_LOGIN_ENABLED` — `false`; gates `POST /auth/mobile/reviewer-login` (404 off). Secrets: `docs/runbooks/testflight.md`.
 
 ## Agent evals
@@ -253,7 +254,6 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 ### Vercel — Frontend (`src/apps/web/`)
 - Project: `emirerbens-projects/nova`
 - Production URL: https://nova-video.vercel.app
-- Framework: Next.js (auto-detected)
 - Root directory: `src/apps/web/`
 - Deploy: auto-deploys on push to `main` via GitHub integration. **Do NOT run `vercel --prod` from a feature branch** — it ships your local tree to production. Emergency manual deploy: `git checkout main && git pull`, then `cd src/apps/web && vercel --prod`.
 - Env vars: set via `vercel env` CLI (NEXT_PUBLIC_API_URL, NEXT_PUBLIC_WS_URL, NEXT_PUBLIC_DEFAULT_TEMPLATE_ID, NEXTAUTH_SECRET, ADMIN_BASIC_AUTH_USER, ADMIN_BASIC_AUTH_PASSWORD).
@@ -272,7 +272,6 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 - VM sizing: fly.toml `[[vm]]` is the source of truth per process group
 - **Celery time-limit invariant:** every long-running task's `time_limit` MUST stay strictly under the worker's broker `visibility_timeout` (`app/worker.py`, currently 1900s). Render orchestrators use `soft_time_limit=1740, time_limit=1800`. Locked by `tests/tasks/test_task_time_limits.py`. See agents/DECISIONS.md "Celery time-limit invariant" for the prod incident.
 - Dockerfile: repo-root `Dockerfile` (cached dependency layer from pyproject.toml)
-- Docker image includes: `app/`, `assets/`, `prompts/`, `alembic.ini`
 - CORS: `ALLOWED_ORIGINS` env var — JSON array format
 
 ### Custom deploy hooks
@@ -299,9 +298,9 @@ Check every new `COPY` in the prod `Dockerfile` against `.dockerignore` (a misma
 
 ## GBrain Search Guidance
 
-GBrain is set up and synced on this machine. The agent should prefer gbrain
-over Grep when the question is semantic or when you don't know the exact
-identifier yet.
+This section applies only if gbrain is installed (`command -v gbrain`); otherwise
+use Grep. With gbrain, prefer it over Grep when the question is semantic or when
+you don't know the exact identifier yet.
 
 **This worktree is pinned to a worktree-scoped code source** via the
 `.gbrain-source` file in the repo root (kubectl-style context).
