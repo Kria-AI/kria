@@ -210,25 +210,39 @@ _DE_THIS = r"dies(?:e|en|er|es|em)"
 # nächster Woche": still to come, so blanked before the bare-weekday rule reads the day as past.
 _DE_NEXT = r"(?:nachst|naechst|kommend)(?:e|en|er|es|em)"
 _DE_ANY_DAY = rf"(?:{'|'.join(_DE_DAYS)}){_DE_DAYTIME}"
+
+
+def _more_days(day: str, daytime: str, conjunction: str) -> str:
+    """The rest of a pair or list of days after its first: "next Friday (and Saturday)", "next
+    Friday(, Saturday and Sunday)". A comma alone may start a new clause ("next Friday, Saturday
+    I was at the match"), so the last day needs a conjunction."""
+    return rf"(?:(?:(?:{daytime},\s+{day})+{daytime},?|{daytime})\s+(?:{conjunction})\s+{day})?"
+
+
 # "next Saturday", "next week on Saturday", "Saturday night next week"; in "last Saturday next
 # week we ..." the Saturday is past. "this" goes too: "this coming Saturday evening" must not
 # leave "this evening" behind.
 _EN_NEXT = r"(?:this\s+)?(?:next|coming|upcoming)"
 _EN_ANY_DAY = rf"(?:{'|'.join(_EN_DAYS)})(?:'s)?"
 _EN_DAYTIME = r"(?:\s+(?:morning|afternoon|evening|night))?"
-# "gelecek cumartesi", "önümüzdeki hafta cumartesi", "haftaya cumartesi" ("geçen haftaya" is last
-# week). "bu" goes with it, as "this" does: "bu önümüzdeki cumartesi akşamı" is not "bu akşam".
+_EN_COMING_DAYS = _EN_ANY_DAY + _more_days(_EN_ANY_DAY, _EN_DAYTIME, "and|or|&")
+# "gelecek cumartesi", "bir sonraki cumartesi", "önümüzdeki hafta cumartesi", "haftaya cumartesi"
+# ("geçen haftaya" is last week). "bu" goes with it, as "this" does: "bu önümüzdeki cumartesi
+# akşamı" is not "bu akşam".
 _TR_NEXT = (
-    r"(?:(?:bu\s+)?(?:gelecek|onumuzdeki)(?:\s+hafta(?:ki|nin|ya)?)?"
+    r"(?:(?:bu\s+)?(?:gelecek|onumuzdeki|bir\s+sonraki)(?:\s+hafta(?:ki|nin|ya)?)?"
     r"|(?<!gecen )(?<!gectigimiz )(?<!bu )haftaya)"
 )
 _TR_ANY_DAY = rf"(?:{'|'.join(_TR_DAYS)}){_TR_SUFFIX}"
+_TR_DAYTIME = r"(?:\s+(?:gunu|sabahi|aksami|gecesi))?"
+_TR_COMING_DAYS = _TR_ANY_DAY + _more_days(_TR_ANY_DAY, _TR_DAYTIME, r"ve|veya|ya\s+da|ile")
 _COMING_WEEKDAY = re.compile(
     rf"\b{_DE_NEXT}\s+(?:woche\s+(?:am\s+)?)?{_DE_ANY_DAY}\b"
     rf"|\b{_DE_ANY_DAY}\s+(?:nachster|naechster|kommender)\s+woche\b"
-    rf"|\b{_EN_NEXT}\s+(?:week(?:'s)?\s+(?:on\s+)?)?{_EN_ANY_DAY}\b"
-    rf"|(?<!last )(?<!past )(?<!previous )\b{_EN_ANY_DAY}{_EN_DAYTIME}\s+(?:of\s+)?next\s+week\b"
-    rf"|\b{_TR_NEXT}\s+{_TR_ANY_DAY}\b"
+    rf"|\b{_EN_NEXT}\s+(?:week(?:'s)?\s+(?:on\s+)?)?{_EN_COMING_DAYS}\b"
+    rf"|(?<!last )(?<!past )(?<!previous )\b{_EN_COMING_DAYS}{_EN_DAYTIME}"
+    r"\s+(?:of\s+)?next\s+week\b"
+    rf"|\b{_TR_NEXT}\s+{_TR_COMING_DAYS}\b"
 )
 _LAST = rf"(?:last|this past|past|previous|gecen|gectigimiz|{_DE_LAST})"
 
