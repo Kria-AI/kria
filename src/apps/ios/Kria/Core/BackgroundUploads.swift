@@ -1248,6 +1248,21 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         records[index].uploadCompleted = true
         await attach(records[index])
     }
+
+    /// UI-test fixture (KRI-1916): every file picked for this chat, one line each: attached, preparing, uploading, or
+    /// failed and why. A test that reads the strip's count can then tell a wrong count from a file still on its way.
+    func uploadStatesForTesting(projectID: UUID) -> String {
+        let attached = CreationAttachedMedia.parse(attachedThreads[projectID]?.state ?? [:]).map { "\($0.id) attached" }
+        let chosen = photoSelections[projectID.uuidString]?.entries.values.filter { $0.mediaID == nil }.map(\.recordID) ?? []
+        let waiting = Set(records.filter { $0.projectID == projectID }.map(\.id))
+            .union(inFlight.filter { $0.value.projectID == projectID }.keys).union(chosen)
+        let lines = waiting.map { id -> String in
+            guard let record = records.first(where: { $0.id == id }) else { return "\(id.uuidString) preparing" }
+            guard record.uploadFailed == true else { return "\(id.uuidString) uploading" }
+            return "\(id.uuidString) failed \(failures.first { $0.id == id }.map { "\($0.cause)" } ?? "without a cause")"
+        }
+        return (attached + lines).sorted().joined(separator: "\n")
+    }
     #endif
 
     private func clearUploadFailed(_ id: UUID) {

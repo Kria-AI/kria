@@ -43,6 +43,13 @@ Add media reads the same mark (`UploadViews.pendingUploadRow`) and was right all
 Rows 7 and 8, and the test for row 5, were added in review (#2891). In that test the clip that cannot be resumed is made
 by the fixture: its upload record loses its server ID, and the app's own attach step then turns it down.
 
+Before it checks the count, that test reads the state of all six files from the app: three attached, two failed on the
+way, one that cannot be resumed, none still preparing or uploading. Its first version did not, and failed in hosted run
+51409594701 with "4 clips · 4 videos". The app was right: two clips had failed and the sixth was still uploading, which
+counts. The test had read the failed tiles in two queries, one before and one after a clip failed, and it took a tile
+with Retry for one without, because the button still holds the tile named after its upload. Now the files, the tiles and
+the count come from one snapshot of the screen.
+
 ## Unchanged
 
 - A clip that is still uploading counts, as the strip's unit tests already say.

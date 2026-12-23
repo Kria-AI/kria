@@ -2925,6 +2925,19 @@ private struct CreationWorkspaceView: View {
                 break
             }
         }
+        .overlay(alignment: .topLeading) {
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] == "unresumable" {
+                Text(verbatim: "Upload states")
+                    .font(.system(size: 1))
+                    .frame(width: 1, height: 1)
+                    .clipped()
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+                    .accessibilityLabel(Text(verbatim: "Upload states"))
+                    .accessibilityValue(Text(verbatim: model.uploads.uploadStatesForTesting(projectID: project.id)))
+                    .accessibilityIdentifier("chat-upload-states-fixture")
+            }
+        }
         #endif
         .onReceive(model.uploads.$previewVersion) { previewVersion = $0 }
         .onReceive(model.uploads.$progress) { uploadProgress.values = $0 }
