@@ -1010,28 +1010,17 @@ final class CreationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'couldn\u{2019}t be read'")).firstMatch.exists,
                        "the picks were read and uploaded")
 
-        // All fifteen landed, not just some: a failed upload never blocks Send, so fewer receipts would quietly
-        // shrink this below the case that blanked. The rows are lazy, so read them while scrolling up to the
-        // footage card, which states the server's count.
+        // All fifteen landed, not just some: a failed upload never blocks Send, so fewer clips would quietly shrink
+        // this below the case that blanked. They are one strip with its count above it (#2798), drawn at the end of the
+        // chat, so both are read where the reader is: nothing is scrolled, and the chat still follows its end at Send.
         let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat-media-' AND identifier != 'media-strip' AND identifier != 'media-strip-add'"))
         let readyCount = app.descendants(matching: .any)["footage-ready-count"]
-        var receipts = Set<String>()
-        func collectReceipts() { receipts.formUnion(clips.allElementsBoundByIndex.map(\.identifier)) }
-        collectReceipts()
-        for _ in 0..<14 where !readyCount.exists || !readyCount.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
-            collectReceipts()
-        }
-        XCTAssertTrue(readyCount.exists, "the footage card is reachable above the clips\n\(app.debugDescription)")
+        XCTAssertTrue(eventually(timeout: 10) { readyCount.exists && readyCount.isHittable }, "the strip's count is on screen\n\(app.debugDescription)")
         XCTAssertEqual(readyCount.label, "\(picks) clips · \(picks) videos")
-        XCTAssertEqual(receipts.count, picks, "one receipt per uploaded file: \(receipts.sorted())")
-        // Back to the end, where the reader was: the newest clips sit above the composer again.
-        let latest = app.buttons["chat-jump-to-latest"]
-        XCTAssertTrue(latest.waitForExistence(timeout: 5), "scrolled away from the end, the Latest pill is offered")
-        latest.tap()
-        XCTAssertTrue(eventually(timeout: 5) { clips.allElementsBoundByIndex.contains { $0.isHittable } && !latest.exists },
-                      "the newest clips are on screen again\n\(app.debugDescription)")
+        let receipts = Set(clips.allElementsBoundByIndex.map(\.identifier))
+        XCTAssertEqual(receipts.count, picks, "one tile per uploaded file: \(receipts.sorted())")
+        XCTAssertTrue(eventually(timeout: 5) { clips.allElementsBoundByIndex.contains { $0.isHittable } && !app.buttons["chat-jump-to-latest"].exists },
+                      "the clips are on screen and the chat is at its end\n\(app.debugDescription)")
 
         // The prompt is typed and sent with the keyboard up, as on the phone.
         let prompt = "I want a text that explains the importance of 10 November in Turkey. It should not sound formal but should be respectful. I want one large text in the middle, word by word of the text block. In the bottom of the screen, I want the same but for the english translation"
@@ -2398,8 +2387,9 @@ final class CreationUITests: XCTestCase {
         attachScreenshot(app, "render-review-deduplicated")
     }
 
-    /// A collapsed reply (`reply_lead` + `reply_details`): the lead and the Couldn't row are visible, the
-    /// Have-a-look asks, the Done row and the sourced lines sit behind "Details · N", collapsed until tapped.
+    /// A collapsed reply (`reply_lead` + `reply_details`): the lead and the Couldn't row are visible, the Done row,
+    /// the sourced line and the note sit behind "Details · N", collapsed until tapped. The asks Kria could not check
+    /// ("Have a look at these") are nowhere in the chat, folded or not (#2798).
     func testCollapsedReplyShowsTheLeadAndKeepsTheRestBehindDetails() {
         let app = launchReplyFixture("review-details")
         XCTAssertTrue(app.staticTexts["Kria: I did 1 of your 4 asks."].waitForExistence(timeout: 20))
@@ -2408,8 +2398,8 @@ final class CreationUITests: XCTestCase {
         let toggle = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-details-toggle-")).firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         scrollIntoView(toggle, in: app)
-        // 1 Done row + 2 look lines + 1 sourced line + 1 note line.
-        XCTAssertEqual(toggle.label, "Details · 5")
+        // 1 Done row + 1 sourced line + 1 note line. The server's 2 "look" lines are not counted.
+        XCTAssertEqual(toggle.label, "Details · 3")
         XCTAssertEqual(toggle.value as? String, "Collapsed")
 
         func row(_ id: String) -> XCUIElement { app.descendants(matching: .any)["requirement-chip-\(id)"].firstMatch }
@@ -2417,13 +2407,19 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["reply-detail-heads_up"].firstMatch.exists, "a heads-up is never behind a tap")
         XCTAssertFalse(row("req-skyline").exists, "a Done row is behind Details")
         XCTAssertFalse(row("req-hook").exists)
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Must visit night out spot in London")).count, 0)
+        func assertUncheckedAsksAreNotListed(_ moment: String) {
+            XCTAssertFalse(app.descendants(matching: .any)["reply-detail-look"].exists, "no Have a look block, \(moment)")
+            for ask in ["Must visit night out spot in London", "Keep the crowd noise low"] {
+                XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", ask)).count, 0, "\(ask) is not listed, \(moment)")
+            }
+        }
+        assertUncheckedAsksAreNotListed("collapsed")
         XCTAssertFalse(app.descendants(matching: .any)["reply-detail-sourced"].exists)
 
         toggle.tap()
         XCTAssertEqual(toggle.value as? String, "Expanded")
         XCTAssertTrue(row("req-skyline").waitForExistence(timeout: 5))
-        for kind in ["look", "sourced", "note"] {
+        for kind in ["sourced", "note"] {
             let section = app.descendants(matching: .any)["reply-detail-\(kind)"].firstMatch
             // The transcript is lazy: a block below the fold is not built until it is scrolled near.
             for _ in 0..<6 where !section.exists {
@@ -2431,9 +2427,11 @@ final class CreationUITests: XCTestCase {
             }
             XCTAssertTrue(section.waitForExistence(timeout: 5), "\(kind) block is inside Details")
         }
-        // The unchecked receipt rows are the "look" block, never listed a second time, and a receipt the
-        // server folded into another row has no row of its own.
+        // An ask Kria could not check has no row either, and a receipt the server folded into another row has no
+        // row of its own.
+        assertUncheckedAsksAreNotListed("expanded")
         XCTAssertFalse(row("req-hook").exists)
+        XCTAssertFalse(row("req-crowd").exists)
         XCTAssertFalse(row("req-hook-part").exists)
         attachScreenshot(app, "collapsed-reply-expanded")
 
@@ -2451,7 +2449,7 @@ final class CreationUITests: XCTestCase {
         for _ in 0..<6 where !toggle.exists { app.descendants(matching: .any)["Conversation history"].firstMatch.swipeUp(velocity: .slow) }
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         scrollIntoView(toggle, in: app)
-        XCTAssertEqual(toggle.label, "Details · 5")
+        XCTAssertEqual(toggle.label, "Details · 3")
         XCTAssertGreaterThanOrEqual(toggle.frame.height, 44)
         XCTAssertLessThanOrEqual(toggle.frame.maxX, app.frame.maxX)
         attachScreenshot(app, "collapsed-reply-accessibility-xxxl")
@@ -3066,8 +3064,11 @@ final class CreationUITests: XCTestCase {
     /// composer and cover the page; now scrolling the transcript up carries them off screen.
     func testFirstPromptChipsScrollAwayWithTheTranscriptWhileTheKeyboardIsOpen() {
         let app = XCUIApplication()
-        // A large text size makes the transcript taller than the space the keyboard leaves, so it can scroll.
-        app.launchArguments = ["-ui-testing-chat", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        // The chips leave the page only if what is above them is taller than the space the keyboard leaves. One clip is
+        // a single short strip since #2798, so the largest text size alone no longer does it: a failed pick's notice
+        // stands above the chips too, as in a chat whose phone was full.
+        app.launchArguments = ["-ui-testing-chat", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "full"
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
         app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA"] = "1"
         app.launchEnvironment["KRIA_SUGGESTION_CHIPS"] = "1"
@@ -3078,6 +3079,8 @@ final class CreationUITests: XCTestCase {
 
         let chip = app.buttons["Let Kria decide"]
         XCTAssertTrue(chip.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "low on storage")).firstMatch.waitForExistence(timeout: 10),
+                      "the notice above the chips, which makes this chat tall enough to scroll them off")
         let composer = app.textFields["Message Kria"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         composer.tap()
