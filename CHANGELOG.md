@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.80.0] - 2026-12-23
+
+### Changed
+- fix(api): German time words date the match search (KRI-1896) (#2858) <!-- release-pr: 2858 -->
+
 ## [0.92.79.0] - 2026-12-23
 
 ### Fixed
