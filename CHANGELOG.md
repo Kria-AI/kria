@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.82.0] - 2026-12-23
+
+### Changed
+- feat(api): flag repeat creator failures, grouped by stage and code (KRI-1809) (#2807) <!-- release-pr: 2807 -->
+
 ## [0.92.81.0] - 2026-12-23
 
 ### Changed
