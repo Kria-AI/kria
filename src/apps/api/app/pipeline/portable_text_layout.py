@@ -311,11 +311,17 @@ def _stamp_design_paint(layer, overlay: dict, *, layer_id: str, canvas):
     from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
 
     if not text_designs_phone_supported():
-        record_pipeline_event(
-            "overlay",
-            "text_design_phone_fallback",
-            {"layer_id": layer_id, "reason": "phone_gate_closed"},
-        )
+        # Treatment F captions keep their glyph shadows when the text-designs
+        # gate is closed. sRGB blend and the bright scrim still need that gate,
+        # but a closed gate is the default caption path, not a designed-row
+        # fallback, so it must not emit text_design_phone_fallback.
+        hybrid = str(overlay.get("shadow_style") or "").startswith("caption_hybrid_f_")
+        if not hybrid:
+            record_pipeline_event(
+                "overlay",
+                "text_design_phone_fallback",
+                {"layer_id": layer_id, "reason": "phone_gate_closed"},
+            )
         return layer
     layer = layer.model_copy(update={"srgb_blend": True})
     scrim = overlay.get("scrim")

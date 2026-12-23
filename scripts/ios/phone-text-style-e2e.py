@@ -103,7 +103,7 @@ def main():
 
     def add(case_id, recipe, rows, *, title_preview=False):
         assert recipe.text_layers and all(
-            run.stroke_width == 0 and not run.blur_layers
+            run.stroke_width == 0
             for layer in recipe.text_layers
             for run in layer.runs
         ), case_id
