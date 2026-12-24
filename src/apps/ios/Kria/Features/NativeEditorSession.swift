@@ -732,6 +732,7 @@ enum EditorOpenIntent { case warm, open }
     private var diskOpenDeviceRender: DeviceRenderStatusResponse?
     /// The device-render status this session's preview last read, kept with the open snapshot.
     private var previewDeviceRenderStatus: DeviceRenderStatusResponse?
+    private var speechProgram: NativeEditorRenderProgram?
 
     /// Every device-render read a preview build makes. An open from the phone answers from its snapshot.
     private func previewDeviceRender(api: any KriaAPIClient, jobID: UUID, variantID: String) async throws -> DeviceRenderStatusResponse {
@@ -4444,6 +4445,7 @@ enum EditorOpenIntent { case warm, open }
         player?.pause()
         player = nil
         finishedRender = nil; finishedRenderPlayer = nil
+        speechProgram = nil
         sourcePreview = nil; sourceCompiler = nil; sourcePool = nil; resolvedSources = nil; previewTalkingCutaways = []; talkingHydration = nil
         narratedHydration = nil
         liveSongVolumeActive = false; previewBuiltDocument = nil
@@ -5158,6 +5160,13 @@ enum EditorOpenIntent { case warm, open }
         await render
     }
 
+    private static func previewCompiler() throws -> NativeEditorRenderCompiler {
+        guard let fonts = Bundle.main.url(forResource: "fonts", withExtension: nil) else {
+            throw NativeEditorRenderError.missingFont("fonts")
+        }
+        return try NativeEditorRenderCompiler(fontDirectory: fonts)
+    }
+
     func prepareSourcePreview() async {
         guard let api, let jobID, let variantKey else { return }
         let branding = exportBranding
@@ -5201,6 +5210,7 @@ enum EditorOpenIntent { case warm, open }
         cardMediaByPath = [:]; cardMediaUnreadable = []
         previewSkippedMediaCount = 0
         previewDeviceRenderStatus = nil
+        speechProgram = nil
         do {
             #if DEBUG
             NativePreviewDiagnostics.record("source-pool-request", fields: ["job": jobID.uuidString, "variant": variantKey])
@@ -5232,7 +5242,7 @@ enum EditorOpenIntent { case warm, open }
             previewSourceCount = pool.clips.count
             previewPreparationStage = "sources"
             if rendersOnDevice, previewVariant["resolved_archetype"] == .string("speech_montage"),
-               document == rawBaseline, !hasUnsavedChanges, chatStagedDocument == nil {
+               previewVariant["editor_timeline_mode"] != .string("authored") {
                 // The published recipe owns the picture cuts and speech mix. Rebuilding from
                 // editor slots would lose the audio that plays under other footage.
                 let status = try await previewDeviceRender(api: api, jobID: jobID, variantID: variantKey)
@@ -5248,6 +5258,25 @@ enum EditorOpenIntent { case warm, open }
                 let urls = try await assets.resolve(for: request.recipe)
                 guard branding == exportBranding, owner == api.mediaLibraryOwner,
                       workTicket == currentPreviewWork, !Task.isCancelled else { return }
+                if canEditTimeline, !document.clips.isEmpty,
+                   request.recipe.tracks.contains(where: { $0.id == "speech-montage" }) {
+                    var sources: [Int: ResolvedEditorSource] = [:]
+                    for clip in pool.clips {
+                        guard let id = clip.nativeSource?.mediaID, let url = urls[id],
+                              let asset = request.recipe.assets.first(where: { $0.id == id }) else { continue }
+                        sources[clip.clipIndex] = ResolvedEditorSource(clipIndex: clip.clipIndex, mediaID: id, asset: asset, url: url)
+                    }
+                    sourceCompiler = try Self.previewCompiler()
+                    installSourcePool(pool, cards: poolCards)
+                    resolvedSources = sources
+                    speechProgram = NativeEditorRenderProgram(recipe: request.recipe, assetURLs: urls)
+                    if document != rawBaseline || hasUnsavedChanges || chatStagedDocument != nil {
+                        await rebuildSourcePreview(sequence: sequence)
+                        return
+                    }
+                } else if document != rawBaseline || hasUnsavedChanges || chatStagedDocument != nil {
+                    throw APIError.baselineConflict
+                }
                 let preview = try await LivePreviewComposition(recipe: request.recipe, assetURLs: urls, branding: branding)
                 guard branding == exportBranding, owner == api.mediaLibraryOwner,
                       workTicket == currentPreviewWork, !Task.isCancelled, document == rawBaseline,
@@ -5413,12 +5442,9 @@ enum EditorOpenIntent { case warm, open }
                 let seeded = narratedSeeds.isEmpty ? value : NativePhoneNarratedSource.hydrate(value, seeds: narratedSeeds, sources: sources)
                 return narratedTiming ? try NativeNarratedSourceTiming.hydrate(seeded, sources: sources) : seeded
             }
-            guard let fonts = Bundle.main.url(forResource: "fonts", withExtension: nil) else {
-                throw NativeEditorRenderError.missingFont("bundled fonts")
-            }
             // The compiler is stateless apart from its font fingerprints, so with the identity cache a Save's reload
             // keeps it rather than hashing the bundled fonts again.
-            if !resolver.identityKeyed || sourceCompiler == nil { sourceCompiler = try NativeEditorRenderCompiler(fontDirectory: fonts) }
+            if !resolver.identityKeyed || sourceCompiler == nil { sourceCompiler = try Self.previewCompiler() }
             installSourcePool(pool, cards: poolCards)
             resolvedSources = sources
             previewTalkingCutaways = phoneTalkingIndices == nil ? [] : phoneTalkingCutaways
@@ -6102,6 +6128,9 @@ enum EditorOpenIntent { case warm, open }
                     NativeEditorSongBed(assetID: $0.assetID, sourceStart: $0.sourceStart, sourceDuration: $0.sourceDuration,
                                         volume: 1, fadeIn: $0.fadeIn, fadeOut: $0.fadeOut, endS: $0.endS)
                 })
+            }
+            if let speechProgram {
+                program = try program.keepingSpeechTracks(from: speechProgram)
             }
             let liveVolume = hasSong && Self.songIsOnlyAudibleTrack(program.recipe)
             if hasSong, !liveVolume { program = try Perf.measure("editor.edit.compile") { try compileProgram(songBed: realBed) } }
@@ -7815,6 +7844,47 @@ enum EditorOpenIntent { case warm, open }
         } catch let error as URLError where [.networkConnectionLost, .cancelled, .notConnectedToInternet, .timedOut].contains(error.code) {
             addClipError = String(localized: "The upload was interrupted. Your edit is unchanged. Keep Kria open while it uploads and try again.")
         } catch { addClipError = String(localized: "This file couldn’t be added. Your edit is unchanged. \(error.localizedDescription)") }
+    }
+
+    func availableClipCaptions(_ selection: EditorSelection) -> [NativeEditorSourcePool.Sentence] {
+        guard canEditSection(.text), let (slot, clip) = sourceWindowSlot(for: selection),
+              let pool = sourcePool, pool.baseGeneration == document.revision.baseGeneration,
+              let source = pool.clips.first(where: { $0.clipIndex == clip.sourceClipIndex }),
+              source.nativeSource != nil, source.kind != "image", slot.splitSectionID == nil,
+              slot.raw["freeze_frame_s"]?.numberValue == nil else { return [] }
+        let rate = effectiveSourceRate(slot: slot, clip: clip)
+        let projection = timelineProjection
+        let start = projection.unprojectOutputTime(clip.start)
+        let end = min(projection.unprojectOutputTime(clip.end), start + sourceWindowLength(slot: slot, clip: clip))
+        var lines: [NativeEditorSourcePool.Sentence] = []
+        for sentence in source.sentences {
+            let from = start + (sentence.startS - slot.inS) / rate
+            let to = start + (sentence.endS - slot.inS) / rate
+            // Only complete sentences belong to the selected cut.
+            guard from >= start, to <= end, to - from >= 0.1, !sentence.text.isEmpty,
+                  from >= (lines.last?.endS ?? 0),
+                  !document.textElements.contains(where: { $0.text == sentence.text && abs($0.startS - from) < 0.001 && abs($0.endS - to) < 0.001 })
+            else { continue }
+            lines.append(.init(startS: from, endS: to, text: sentence.text))
+        }
+        return lines
+    }
+
+    func captionClip(_ selection: EditorSelection) {
+        let sentences = availableClipCaptions(selection)
+        guard !sentences.isEmpty else { return }
+        let lines = sentences.map { sentence in
+            var line = newTextElement(content: sentence.text)
+            line.startS = sentence.startS
+            line.endS = sentence.endS
+            line.raw["y_frac"] = .number(0.76)
+            line.raw["size_px"] = .number(52)
+            line.raw["wrap_lines"] = .bool(true)
+            return line
+        }
+        player?.pause()
+        isPlaying = false
+        transactDocument(section: .text) { $0.textElements.append(contentsOf: lines) }
     }
 
     func addText(content: String? = nil) {

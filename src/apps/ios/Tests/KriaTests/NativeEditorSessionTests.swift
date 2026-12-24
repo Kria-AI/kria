@@ -2019,6 +2019,76 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(session.sourcePreviewState, .ready)
     }
 
+    func testCaptionSelectedCutOnly() throws {
+        let json = """
+        {"base_generation":"generation","clips":[
+          {"clip_index":0,"kind":"video","native_source":{"media_id":"toast","local_required":true},
+           "speech_segments":[{"start_s":3,"end_s":4.5,"text":"Crosses in point"},
+                              {"start_s":5,"end_s":7,"text":"To you both"},
+                              {"start_s":7.1,"end_s":9,"text":"After cut"}]},
+          {"clip_index":1,"kind":"video","native_source":{"media_id":"cake","local_required":true},
+           "speech_segments":[{"start_s":5,"end_s":7,"text":"Wrong clip"}]}]}
+        """
+        let pool = try JSONDecoder().decode(NativeEditorSourcePool.self, from: Data(json.utf8))
+        let project = ProjectDirectory(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        var document = EditorDocument(clips: [
+            .init(id: "first", clipIndex: 0, inS: 4, durationS: 4),
+            .init(id: "second", clipIndex: 0, inS: 4, durationS: 2, raw: ["playback_rate": .number(2)])
+        ], capabilities: ["timeline": .init(editable: true), "text_elements": .init(editable: true)])
+        document.revision.baseGeneration = "generation"
+        let session = NativeEditorSession()
+        session.replaceDocumentForTesting(document)
+        session.configureReplacementSourcesForTesting(pool: pool, resolver: .init(project: project, cacheDirectory: project.root))
+        let selected = EditorSelection(kind: .clip, id: try XCTUnwrap(session.timelineClips.last).id.uuidString)
+        session.captionClip(selected)
+        session.captionClip(selected)
+        XCTAssertEqual(session.document.textElements.map(\.text), ["To you both"])
+        let line = try XCTUnwrap(session.document.textElements.first)
+        XCTAssertEqual(line.startS, 4.5, accuracy: 0.001)
+        XCTAssertEqual(line.endS, 5.5, accuracy: 0.001)
+        XCTAssertEqual(session.document.clips, document.clips)
+        session.undo()
+        XCTAssertTrue(session.document.textElements.isEmpty)
+    }
+
+    func testSpeechMontageEditingKeepsTheSeparateVoice() async throws {
+        let (session, fake, threadID, recipe, _) = try await speechMontagePreviewFixture()
+        defer { session.setObserversVisible(false) }
+        fake.authoritativeVariant?["editor_capabilities"] = .object(["timeline": .bool(true), "text_elements": .bool(true)])
+        fake.authoritativeVariant?["ai_timeline"] = .object(["slots": .array([.object([
+            "slot_id": .string("picture"), "clip_index": .number(0), "in_s": .number(0.5),
+            "duration_s": .number(1), "source_duration_s": .number(4), "source_audio_volume": .number(0),
+            "muted": .bool(true)
+        ])])])
+        let json = """
+        {"base_generation":"generation-1","clips":[
+          {"clip_index":0,"kind":"video","native_source":{"media_id":"source","local_required":true},
+           "speech_segments":[{"start_s":0.6,"end_s":1.4,"text":"To you both"}]}]}
+        """
+        fake.sourcePoolResult = try JSONDecoder().decode(NativeEditorSourcePool.self, from: Data(json.utf8))
+        await session.load(api: fake, threadID: threadID)
+        let clip = try XCTUnwrap(session.timelineClips.first)
+        XCTAssertTrue(session.canEditTimeline)
+        let selected = EditorSelection(kind: .clip, id: clip.id.uuidString)
+        session.captionClip(selected)
+        let visible = await waitUntil(timeout: .seconds(8)) { session.displayedSourcePreviewRecipe?.textLayers.isEmpty == false }
+        XCTAssertTrue(visible)
+        let result = try XCTUnwrap(session.displayedSourcePreviewRecipe)
+        XCTAssertEqual(result.tracks.filter { $0.kind == .audio }, recipe.tracks.filter { $0.kind == .audio })
+        XCTAssertEqual(result.tracks.first?.clips.first?.volume, 0)
+        let exported = try await session.exportDisplayedSourcePreview()
+        defer { try? FileManager.default.removeItem(at: exported.cleanupURL) }
+        let movie = AVURLAsset(url: exported.fileURL)
+        let video = try await movie.loadTracks(withMediaType: .video)
+        let audio = try await movie.loadTracks(withMediaType: .audio)
+        XCTAssertFalse(video.isEmpty)
+        XCTAssertFalse(audio.isEmpty)
+        XCTAssertTrue(session.setSourceWindow(for: selected, .init(start: 1.25, length: 1), rate: 1, sourceDuration: 4))
+        let moved = await waitUntil(timeout: .seconds(8)) { session.displayedSourcePreviewRecipe?.tracks.first?.clips.first?.sourceStart == 1.25 }
+        XCTAssertTrue(moved)
+        XCTAssertEqual(session.displayedSourcePreviewRecipe?.tracks.last, recipe.tracks.last)
+    }
+
     func testPublishedSpeechMontagePreviewsItsPinnedPictureAndSpeechTracks() async throws {
         let (session, fake, threadID, recipe, _) = try await speechMontagePreviewFixture()
         await session.load(api: fake, threadID: threadID)

@@ -41,6 +41,8 @@ def _pace_applied(value: Any, strategy: Mapping[str, Any]) -> bool:
 
 
 def _caption_style(value: Any, strategy: Mapping[str, Any]) -> str | None:
+    if strategy.get("on_camera_captions") and value == "clean":
+        return None
     if strategy.get("audio_strategy") == "user_song":
         return lines.song_caption_style(value, strategy)
     return lines.caption_style(value, strategy)
@@ -87,6 +89,7 @@ FIELD_HANDLING: dict[str, Handling] = {
     "title_animation": Applied(),
     "label_position": Applied(),
     "image_layout": Applied(),
+    "on_camera_captions": Applied(),
     "mixed_media_timing": Applied(),
     "montage_cadence": Applied(),
     # Read outside the route's files (the dispatch, the contract) or through a helper the
@@ -245,11 +248,13 @@ TEXT_ANIMATION = AskDecline(
     ),
     lines.animation_decline,
 )
-# The route's only captions are a creator song's lyrics (KRI-569).
+# Captions require either timed on-camera sentences or a creator song's lyrics.
 CAPTIONS_ON = AskDecline(
     "captions",
     lambda req, strategy: (
-        lines.asks_captions_on(req) and strategy.get("audio_strategy") != "user_song"
+        lines.asks_captions_on(req)
+        and strategy.get("audio_strategy") != "user_song"
+        and not strategy.get("on_camera_captions")
     ),
     lines.captions_decline,
 )

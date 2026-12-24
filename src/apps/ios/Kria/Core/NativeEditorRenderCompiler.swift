@@ -4,6 +4,44 @@ import KriaMediaEngine
 struct NativeEditorRenderProgram: Sendable {
     let recipe: KriaMediaEngine.EditRecipe
     let assetURLs: [String: URL]
+
+    /// Spoken montages keep photos and detached voice on output time when picture cuts move.
+    func keepingSpeechTracks(from published: NativeEditorRenderProgram) throws -> NativeEditorRenderProgram {
+        var edited = recipe
+        let end = TimelineMath.totalDuration(of: recipe)
+        var urls = assetURLs
+        var references = recipe.assetManifest?.assets ?? []
+        var used = Set<String>()
+        let fixed = published.recipe.tracks.filter { $0.id != "speech-montage" }
+        for var track in fixed {
+            track.clips = track.clips.compactMap { original -> TimelineClip? in
+                var clip = original
+                let room = end - clip.timelineStart
+                guard room > 0.001 else { return nil }
+                if clip.duration > room {
+                    clip.sourceDuration = room * clip.rate
+                    clip.audioFadeIn = clip.audioFadeIn.map { min($0, room / 2) }
+                    clip.audioFadeOut = clip.audioFadeOut.map { min($0, room / 2) }
+                }
+                return clip
+            }
+            used.formUnion(track.clips.map(\.sourceAssetID))
+            if !track.clips.isEmpty { edited.tracks.append(track) }
+        }
+        for asset in published.recipe.assets where used.contains(asset.id) {
+            guard urls[asset.id] == nil, let url = published.assetURLs[asset.id],
+                  let reference = published.recipe.assetManifest?.assets.first(where: { $0.id == asset.id })
+            else { throw RecipeError.missingAssetReference }
+            edited.assets.append(asset)
+            references.append(reference)
+            urls[asset.id] = url
+        }
+        edited.assetManifest = RenderAssetManifest(assets: references)
+        edited.requiredCapabilities.formUnion(published.recipe.requiredCapabilities)
+        edited.audio = published.recipe.audio
+        try edited.validate()
+        return NativeEditorRenderProgram(recipe: edited, assetURLs: urls)
+    }
 }
 
 enum NativeEditorRenderError: Error, Equatable {
