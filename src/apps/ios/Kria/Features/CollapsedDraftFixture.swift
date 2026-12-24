@@ -7,7 +7,7 @@ import Foundation
 enum CollapsedDraftFixture {
     static let isEnabled = ProcessInfo.processInfo.environment["KRIA_CHAT_DRAFT_DETAILS"] == "1"
 
-    /// The plan stays on its first step ("Title: writing"), so nothing moves while a test measures the line above it.
+    /// The plan stays on its first step, every section still waiting, so nothing moves while a test measures the line above it.
     static func holdsPlan(at stage: Int) -> Bool { isEnabled && stage >= 1 }
 
     static let text = "Videoda yapılacak:\n- Altyazılar Türkçe olsun."
