@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.88.0] - 2026-12-24
+
+### Changed
+- Keep spoken captions on their own shots and make montage cuts editable on iPhone (#2886) <!-- release-pr: 2886 -->
+
+## [0.92.87.0] - 2026-12-24
+
+### Changed
+- ci: run portable journey API tests beside journey-offline (#2885) <!-- release-pr: 2885 -->
+
+## [0.92.86.0] - 2026-12-23
+
+### Changed
+- feat(fal): one switch per generated effect, a named reason when one is off, and a daily take count (KRI-1834) (#2869) <!-- release-pr: 2869 -->
+
 ## [0.92.85.0] - 2026-12-23
 
 ### Changed

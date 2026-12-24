@@ -4309,10 +4309,15 @@
     {
       "id": "kri-1394-chat-editor-ops",
       "needs_native": false,
-      "api_tests": "tests/kria/test_kri1394_chat_ops.py tests/kria/test_editor_capability_parity.py tests/agents/test_editor_ops_v2.py tests/evals/test_edit_copilot_evals.py",
+      "api_tests": "tests/kria/test_kri1394_chat_ops.py tests/services/test_montage_chat_captions.py tests/kria/test_montage_caption_audio.py tests/kria/test_editor_capability_parity.py tests/agents/test_editor_ops_v2.py tests/evals/test_edit_copilot_evals.py",
       "paths": [
         "src/apps/api/app/agents/editor_ops_v2/user_song.py",
         "src/apps/api/app/agents/editor_ops_v2/caption_lines.py",
+        "src/apps/api/app/agents/editor_ops_v2/montage_captions.py",
+        "src/apps/api/app/services/montage_captions.py",
+        "src/apps/api/prompts/edit_copilot_ops/montage_captions.txt",
+        "src/apps/api/tests/kria/test_montage_caption_audio.py",
+        "src/apps/api/tests/services/test_montage_chat_captions.py",
         "src/apps/api/app/agents/editor_ops_v2/layer_order.py",
         "src/apps/api/app/agents/editor_ops_v2/video_shape.py",
         "src/apps/api/prompts/edit_copilot_ops/user_song.txt",

@@ -567,6 +567,15 @@ FIELD_MATRIX: dict[str, FieldRule] = {
             "verifier checks; absent/`excerpts` = the spoken-excerpt lane unchanged"
         ),
     ),
+    **_rules(
+        "upstream_resolved",
+        "montage_captions:on_camera_windows",
+        "on_camera_captions[]",
+        note=(
+            "Validated sentence IDs resolve to source windows before length planning. "
+            "The phone compiler uses those windows for picture, camera audio and text."
+        ),
+    ),
     # Taste: no renderer is held to it.
     **_rules(
         "preference_only",
