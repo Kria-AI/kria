@@ -67,6 +67,8 @@ r. A coming Turkish weekend, a coming date without a year, German day pairs (KRI
    - letting the dropped date hide the past words elsewhere in the message;
    - reading the second day of "nächsten Freitag und Samstag" as past, or hiding the past Friday
      of "letzten Freitag und Samstag nächster Woche";
+   - dropping a date the creator puts in a past year ("last year on 26 December, next Saturday
+     again"), or taking "last year" from another clause, sentence or message for that date's;
    - changing "geçen / bu hafta sonu" or a bare "hafta sonu".
 """
 
@@ -531,6 +533,67 @@ def test_an_explicit_date_is_dropped_only_when_it_is_the_coming_one(
 def test_a_coming_date_over_new_year_gives_no_window(utterance: str) -> None:
     # Said on 2026-12-28: 2 January 2026 is this year's, and long past.
     assert resolve_relative_window(utterance, d(12, 28)) is None
+
+
+LAST_YEAR_MESSAGES = [
+    ["Last year on 26 December, next Saturday again"],
+    ["Last year we won on 26 December, next Saturday we play again"],
+    ["Last year, on 26 December, next Saturday again"],
+    ["Last year's final was on 26 December, next Saturday again"],
+    ["26 December last year, next Saturday again"],
+    ["26 December of last year, next Saturday again"],
+    ["A year ago on 26 December, next Saturday again"],
+    ["Geçen yıl 26 Aralık, gelecek cumartesi yine"],
+    ["Geçen sene 26 Aralık'ta, haftaya cumartesi yine"],
+    ["Geçen yılki maç 26 Aralık, gelecek hafta sonu yine"],
+    ["Bir yıl önce 26 Aralık, gelecek cumartesi yine"],
+    ["Letztes Jahr am 26. Dezember, nächsten Samstag wieder"],
+    ["Im letzten Jahr am 26.12., nächsten Samstag wieder"],
+    ["Am 26. Dezember letzten Jahres, nächsten Samstag wieder"],
+    ["Im Vorjahr am 26. Dezember, nächsten Samstag wieder"],
+    # The same words sent as two messages on one day.
+    ["Last year on 26 December", "next Saturday again"],
+    ["Geçen yıl 26 Aralık", "gelecek cumartesi yine"],
+    ["Letztes Jahr am 26. Dezember", "nächsten Samstag wieder"],
+]
+
+
+@pytest.mark.parametrize("texts", LAST_YEAR_MESSAGES)
+def test_a_date_in_an_explicit_past_year_is_kept(texts: list[str]) -> None:
+    messages = [(text, FRI) for text in texts]
+    for window in (
+        resolve_relative_window("\n".join(texts), FRI),
+        resolve_relative_window("\n".join(texts), FRI, dated_messages=messages),
+    ):
+        assert window is not None
+        assert (window.start, window.end) == (d(12, 26, 2025), d(12, 26, 2025))
+        assert window.basis == "explicit"
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        # "Last year" belongs to another clause, sentence or message: the date is still coming.
+        ["Next Saturday, 26 December, last year we lost"],
+        ["Last year we lost, next Saturday, 26 December, we play again"],
+        ["Last year we lost and next Saturday, 26 December, we play again"],
+        ["Last year we lost. 26 December, next Saturday, we play again"],
+        ["Geçen yıl kaybettik, 26 Aralık gelecek cumartesi rövanş"],
+        ["Gelecek cumartesi 26 Aralık, geçen yıl kaybettik"],
+        ["Letztes Jahr verloren wir, am 26. Dezember, nächsten Samstag, spielen wir wieder"],
+        ["Last year we lost", "26 December, next Saturday, we play again"],
+        ["Geçen yıl kaybettik", "26 Aralık gelecek cumartesi rövanş"],
+        ["Letztes Jahr verloren wir", "Am 26. Dezember, nächsten Samstag, wieder"],
+        # The future-only date, in one message and in two.
+        ["26 December", "next Saturday"],
+        ["Gelecek cumartesi", "26 Aralık"],
+        ["Nächsten Samstag", "am 26. Dezember"],
+    ],
+)
+def test_last_year_elsewhere_does_not_make_a_coming_date_past(texts: list[str]) -> None:
+    messages = [(text, FRI) for text in texts]
+    assert resolve_relative_window("\n".join(texts), FRI) is None
+    assert resolve_relative_window("\n".join(texts), FRI, dated_messages=messages) is None
 
 
 @pytest.mark.parametrize(
