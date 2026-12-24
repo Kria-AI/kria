@@ -32,6 +32,21 @@ screen, with the composer at about 485 pt, so no drag can take it off. In the fa
 moved nothing and the Latest pill never came; in the last passing run (2026-12-19) two were enough. That is a short
 chat, not a fault: KRI-1260 was about chips that stay put when there is something to scroll.
 
+## The mixed footage test on the pull request's own checks
+
+Run 51443586903 (attempt 4) failed this test three of three times while the other four passed. It stopped at the Photos
+gallery, long before anything #2798 changed, so this is not the strip and not KRI-1916.
+
+- A pull request runs its UI tests on the simulator that just ran the 4,068 unit tests. When the app opened, iOS's
+  "Kria would like full access to your Photo Library" question was already on screen. The app asks only after a tap on
+  Photos, so the question came from before this test. Which unit test raises it is not known.
+- XCTest answered it with "Don't Allow". Without access the app opens Apple's picker instead of its own gallery, so the
+  gallery's Done button never came. iOS remembers the answer, so both retries failed the same way.
+- The nightly shards run no unit tests first. There the question comes after the tap, and the test answers it itself.
+
+Every other UI test that seeds Photos resets the permission before it launches the app. This one did not. Now it does,
+and it allows access if the question is already open. What the test checks is unchanged.
+
 ## Red controls
 
 Hosted run 51409594701 (2026-12-23, attempt 7; the first six never got a Mac), branch `probe/kri-1916-1917-chat-2`, never
