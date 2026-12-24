@@ -4289,6 +4289,7 @@ final class CreationUITests: XCTestCase {
             + (corrections.isEmpty ? "no overshoot corrections" : corrections)
         XCTContext.runActivity(named: "open editor tap: \(outcome)") { _ in }
         XCTAssertTrue(opened, "the tap aimed as soon as Open editor showed opened the editor (\(outcome))")
+        XCTAssertEqual(actions, 1, "one tap runs the button's action once (\(outcome))")
         app.terminate()
     }
 

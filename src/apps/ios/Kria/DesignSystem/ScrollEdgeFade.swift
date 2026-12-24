@@ -47,10 +47,7 @@ struct ScrollEdgeFadeMetrics: Equatable {
     /// the inset regions (`containerSize` excludes them, so it can't be used
     /// here). At rest its top edge is `-inset.top`, and the last position is
     /// where its bottom edge reaches `content + inset.bottom`.
-    /// `ownMargins`: the scroll view's own content margins. They are in `contentInsets`, but no floating bar sits there,
-    /// so the bands are placed by the insets without them.
-    init(visibleRect: CGRect, contentSize: CGSize, contentInsets: EdgeInsets, length: CGFloat,
-         ownMargins: EdgeInsets = EdgeInsets()) {
+    init(visibleRect: CGRect, contentSize: CGSize, contentInsets: EdgeInsets, length: CGFloat) {
         self.init(
             top: Self.strength(hidden: visibleRect.minY + contentInsets.top, length: length),
             bottom: Self.strength(
@@ -58,8 +55,8 @@ struct ScrollEdgeFadeMetrics: Equatable {
                 length: length
             )
         )
-        insetTop = max(0, contentInsets.top - ownMargins.top)
-        insetBottom = max(0, contentInsets.bottom - ownMargins.bottom)
+        insetTop = max(0, contentInsets.top)
+        insetBottom = max(0, contentInsets.bottom)
     }
 
     static func strength(hidden: CGFloat, length: CGFloat) -> CGFloat {
@@ -90,11 +87,8 @@ extension View {
     /// A blurred edge appears only once content has scrolled past it; at rest,
     /// with nothing past an edge, nothing is drawn. Under Reduce Transparency the
     /// blur becomes a plain fade. Frames and hit testing are never changed.
-    /// `ownMargins`: the scroll view's own `.contentMargins` for its content, left out of the floating-bar insets.
-    func kriaScrollEdgeFade(length: CGFloat = 6, aboveBottomInset: Bool = false, paperBottomScrim: Bool = false,
-                            ownMargins: EdgeInsets = EdgeInsets()) -> some View {
-        modifier(KriaScrollEdgeFade(length: length, aboveBottomInset: aboveBottomInset, paperBottomScrim: paperBottomScrim,
-                                    ownMargins: ownMargins))
+    func kriaScrollEdgeFade(length: CGFloat = 6, aboveBottomInset: Bool = false, paperBottomScrim: Bool = false) -> some View {
+        modifier(KriaScrollEdgeFade(length: length, aboveBottomInset: aboveBottomInset, paperBottomScrim: paperBottomScrim))
     }
 }
 
@@ -123,8 +117,6 @@ private struct KriaScrollEdgeFade: ViewModifier {
     var aboveBottomInset = false
     /// Chat transcript only: paper-white bottom scrim instead of `.regularMaterial`.
     var paperBottomScrim = false
-    /// The scroll view's own content margins (`kriaScrollEdgeFade(ownMargins:)`).
-    var ownMargins = EdgeInsets()
     @State private var metrics = ScrollEdgeFadeMetrics()
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -148,8 +140,7 @@ private struct KriaScrollEdgeFade: ViewModifier {
                     visibleRect: geometry.visibleRect,
                     contentSize: geometry.contentSize,
                     contentInsets: geometry.contentInsets,
-                    length: Self.rampLength,
-                    ownMargins: ownMargins
+                    length: Self.rampLength
                 )
             } action: { _, newValue in
                 metrics = newValue
