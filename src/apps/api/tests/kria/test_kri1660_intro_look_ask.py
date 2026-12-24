@@ -607,3 +607,42 @@ async def test_intro_look_tap_does_not_create_a_second_title_requirement(monkeyp
         superseding = {**question, "question_id": "new-question"}
         stale = (_asked(question), _asked(superseding), _tapped(question, option["key"]))
         assert not answers_intro_look_card(stale)
+
+
+@pytest.mark.parametrize(
+    ("edit_format", "spoken", "chat", "expected"),
+    [
+        ("subtitled", "tr", "en", "tr"),
+        ("subtitled", "en", "tr", None),
+        ("subtitled", None, "tr", "tr"),
+        # The montage's render reads no language (`_guided_creator_look`), so nor does its tile.
+        ("montage", "tr", "tr", None),
+    ],
+)
+async def test_kri1911_the_tile_capitalises_in_the_videos_language(
+    monkeypatch, looks_on, edit_format, spoken, chat, expected
+):
+    """A caps face sets a dotted İ by the title's language. The tile read the chat's; the render
+    reads the speech, so the two could spell the same title differently."""
+    from app.services.choice_questions import ChoiceCapability, intro_look_offer
+
+    monkeypatch.setattr(type(settings), "phone_rendering_for", lambda _s, _i: True)
+    speech = {"has_speech": True, "transcript": "…", "language": spoken}
+    take = {
+        "media_id": "take-1",
+        "kind": "video",
+        "analysis": {"understanding": {"speech": speech if spoken else {"has_speech": False}}},
+    }
+    snapshot = {"clip_paths": ["users/u/analysis-proxy-take-1.mp4"], "clip_assignments": [take]}
+    draft = _planned(
+        INTRO_STYLES_PROTOCOL, opening_title="Yeni trendi dene", edit_format=edit_format
+    )
+    capability = ChoiceCapability(
+        creator_id=CREATOR,
+        client_protocol=INTRO_STYLES_PROTOCOL,
+        creator_request=_REQUEST,
+        thread_id="fixture-thread",
+    )
+    with reply_language_for(chat):
+        offer = intro_look_offer(draft.plan.intents[0].arguments["strategy"], snapshot, capability)
+    assert offer is not None and offer.language == expected

@@ -1285,6 +1285,7 @@
       "api_tests": "tests/routes/test_scene_set_backend.py tests/kria/test_scene_set_render_ready_postgres.py",
       "paths": [
         "src/apps/api/app/services/scene_set_backend.py",
+        "src/apps/api/app/services/video_language.py",
         "src/apps/api/tests/routes/test_scene_set_backend.py",
         "scripts/kria/score_kri1723_scene_set.py",
         "src/apps/api/tests/fixtures/kria_replay/kri1723_scene_set/",
@@ -4624,6 +4625,7 @@
       "paths": [
         "src/apps/api/app/agents/opening_title.py",
         "src/apps/api/app/services/opening_titles.py",
+        "src/apps/api/app/services/video_language.py",
         "src/apps/api/tests/kria/test_kri1560_opening_titles_postgres.py",
         "src/apps/api/tests/fixtures/kria_replay/kri1560_opening_titles/",
         "src/apps/ios/Tests/KriaTests/ChatDraftStagingTests.swift",

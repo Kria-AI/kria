@@ -27,6 +27,8 @@ Failure list:
   H20 asking again keeps the newest prompt after a Postgres JSONB reload.
   H21 more than 20 offers keeps the 20 newest after a JSONB reload.
   H22 a cut-video second near another recording second still names the later word.
+  H23 (KRI-1911) an English chat about a Turkish video: the writer is told the video's language;
+      the reply stays in the chat's.
 """
 
 from __future__ import annotations
@@ -806,3 +808,18 @@ def test_h21_jsonb_reload_keeps_the_twenty_newest_offers(world):
     assert "offer-00" not in kept
     assert "offer-04" not in kept
     assert "a" in kept
+
+
+async def test_h23_the_writer_gets_the_videos_language_and_the_reply_the_chats(
+    world, rig, monkeypatch
+):
+    cutaway_chain.make_it_a_voiceover(world, monkeypatch, sentences=cutaway_chain.TURKISH)
+    _ready_voiceover_chat(world)
+    asked: list[str] = []
+    monkeypatch.setattr(
+        cutaway_chat, "write_prompt", lambda **kw: asked.append(kw["language"]) or cc.WRITTEN
+    )
+    turn = await cc.chat(world, rig, {**TR, "language": "en", "message": EN["message"]})
+    assert "Make clip" in (turn["reply"] or "")
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    assert asked == ["tr"]

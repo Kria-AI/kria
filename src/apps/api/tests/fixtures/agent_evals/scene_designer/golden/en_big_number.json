@@ -1,7 +1,7 @@
 {
   "agent": "nova.compose.scene_designer",
   "prompt_version": "",
-  "prompt_sha": "0901d9d586912eb2",
+  "prompt_sha": "d42bff289c39ba64",
   "input": {
     "language": "en",
     "prompt": "Show the 52% as one big number",
