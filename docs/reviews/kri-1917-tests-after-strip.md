@@ -39,13 +39,18 @@ gallery, long before anything #2798 changed, so this is not the strip and not KR
 
 - A pull request runs its UI tests on the simulator that just ran the 4,068 unit tests. When the app opened, iOS's
   "Kria would like full access to your Photo Library" question was already on screen. The app asks only after a tap on
-  Photos, so the question came from before this test. Which unit test raises it is not known.
+  Photos, so the question came from before this test. It was open in all three jobs checked whose UI tests followed the
+  unit tests. Which unit test raises it is not known.
 - XCTest answered it with "Don't Allow". Without access the app opens Apple's picker instead of its own gallery, so the
   gallery's Done button never came. iOS remembers the answer, so both retries failed the same way.
 - The nightly shards run no unit tests first. There the question comes after the tap, and the test answers it itself.
 
 Every other UI test that seeds Photos resets the permission before it launches the app. This one did not. Now it does,
 and it allows access if the question is already open. What the test checks is unchanged.
+
+The setup sits in the test itself, not in the helper it shares. A change to a helper makes CI run the whole creation
+group on machines that run no unit tests, which cannot show this fault. A change inside the test keeps the selection to
+the changed tests, on the simulator that has just run the unit tests.
 
 ## Red controls
 

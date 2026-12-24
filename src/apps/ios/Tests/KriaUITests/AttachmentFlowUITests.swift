@@ -73,6 +73,15 @@ final class AttachmentFlowUITests: XCTestCase {
     }
 
     func testMixedMontageFootageConfirmsOnceAndKeepsSuccessfulPicksInOrder() {
+        // The unit tests can leave iOS's Photos question open on the simulator this test gets. XCTest answers an open
+        // question with "Don't Allow", and every retry then gets Apple's picker instead of Kria's gallery. So ask
+        // afresh, and allow it.
+        XCUIApplication().resetAuthorizationStatus(for: .photos)
+        addUIInterruptionMonitor(withDescription: "Photos access") { alert in
+            guard alert.buttons.count == 3 else { return false }
+            alert.buttons.element(boundBy: 1).tap()
+            return true
+        }
         let app = openMontageMediaSheets(mixedImport: true)
         app.buttons["attachment-back"].tap()
         let upload = app.buttons["montage-footage-upload"]
@@ -172,17 +181,6 @@ final class AttachmentFlowUITests: XCTestCase {
 
     private func openMontageMediaSheets(mixedImport: Bool = false, attachedSong: Bool = true, brokenSavedPhoto: Bool = false, unreadableFile: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        if mixedImport {
-            // The unit tests can leave iOS's Photos question open on the simulator this test gets. XCTest answers an open
-            // question with "Don't Allow", and every retry then gets Apple's picker instead of Kria's gallery. So ask
-            // afresh, and allow it.
-            app.resetAuthorizationStatus(for: .photos)
-            addUIInterruptionMonitor(withDescription: "Photos access") { alert in
-                guard alert.buttons.count == 3 else { return false }
-                alert.buttons.element(boundBy: 1).tap()
-                return true
-            }
-        }
         app.launchArguments = ["-ui-testing-chat"] + (mixedImport ? ["-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos", "-ui-testing-mixed-montage-photos"] : [])
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v2"
         app.launchEnvironment["KRIA_CHAT_DEVICE_RENDER"] = "ready"
