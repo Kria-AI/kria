@@ -312,22 +312,25 @@ ASKED = [
 SEEDS = ("seed-0", "seed-1", "seed-3")
 
 
-def test_the_seeds_offer_every_font_pair_a_format_can_offer():
-    def offered(family, canvas, seeds):
+@pytest.mark.parametrize(
+    ("family", "canvas"),
+    [
+        ("talking", PORTRAIT),
+        ("narrated", PORTRAIT),
+        ("montage", PORTRAIT),
+        ("montage", LANDSCAPE),
+    ],
+    ids=["talking", "narrated", "montage", "montage-landscape"],
+)
+def test_the_seeds_offer_every_font_pair_a_format_can_offer(family, canvas):
+    def offered(seeds):
         return {
             look.key
             for seed in seeds
             for look in fit.fitted_intro_looks(EN, seed, None, family=family, canvas=canvas)
         }
 
-    many = [f"seed-{i}" for i in range(16)]
-    for family, canvas in (
-        ("talking", PORTRAIT),
-        ("narrated", PORTRAIT),
-        ("montage", PORTRAIT),
-        ("montage", LANDSCAPE),
-    ):
-        assert offered(family, canvas, SEEDS) == offered(family, canvas, many), (family, canvas)
+    assert offered(SEEDS) == offered([f"seed-{i}" for i in range(16)])
 
 
 @pytest.mark.parametrize("seed", SEEDS)
