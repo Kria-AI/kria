@@ -1227,7 +1227,7 @@ def _voiceover(db, item, language, generation="9"):  # noqa: ANN001, ANN202
 
 
 async def _main_creator_turn(  # noqa: ANN202
-    monkeypatch, case, *, target, wording
+    monkeypatch, case, *, target, wording, message="Make a video and write me a title for it"
 ):  # noqa: ANN001
     from app.agents.main_creator import MainCreatorAgent
 
@@ -1249,7 +1249,7 @@ async def _main_creator_turn(  # noqa: ANN202
             )
 
     monkeypatch.setattr(planner, "MainCreatorAgent", Creator)
-    _accepted, result = await _run(case, "Make a video and write me a title for it")
+    _accepted, result = await _run(case, message)
     assert result["status"] == "completed", result
     [request] = told
     return request, _question(case.thread_id)[1], agents
@@ -1288,6 +1288,29 @@ async def test_the_main_creator_is_told_the_videos_language(monkeypatch, project
     )
     assert request.model_dump().get("video_language") == told
     assert (question["creative_target"], question["candidate"]) == ("closing_title", wording)
+
+
+@pytest.mark.parametrize(
+    ("clips", "message", "told"),
+    [
+        ("en", "Make a video and write me a title for it", None),
+        ("en", "make it pop", None),
+        ("tr", "Make a video and write me a title for it", "tr"),
+        ("tr", "Bu videoya bir başlık yaz ve kapanış da ekle", None),
+        ("en", "Bu videoya bir başlık yaz ve kapanış da ekle", "en"),
+    ],
+)
+async def test_a_first_message_is_read_as_the_chats_language(monkeypatch, clips, message, told):
+    """A new chat has no language kept yet; one that matches the video adds nothing."""
+    case = _planning(clips=clips, chat=None)
+    request, _question_, _agents_ = await _main_creator_turn(
+        monkeypatch,
+        case,
+        target="closing_title",
+        wording="Bu siyah kimseye yakışmaz",
+        message=message,
+    )
+    assert request.model_dump().get("video_language") == told
 
 
 async def test_an_opening_title_on_a_voiceover_edit_is_in_the_voiceovers_language(monkeypatch):

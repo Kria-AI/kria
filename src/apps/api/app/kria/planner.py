@@ -4215,10 +4215,13 @@ async def _load_creator_inputs(
     # KRI-1560: read before the rollback below expires ``item``.
     talk = tuple(item_talk_sentences(item))
     spoken = tuple(await _spoken_on_video(db, item, talk))
+    from app.pipeline.caption_language import infer_language_from_text  # noqa: PLC0415
     from app.services.video_language import language_name, video_language  # noqa: PLC0415
 
     on_video = video_language(spoken=spoken)
-    if language_name(on_video) and on_video != current_reply_language():
+    # A new chat has none kept yet; the message's own then, English when it does not say.
+    in_chat = current_reply_language() or infer_language_from_text(user_message) or "en"
+    if language_name(on_video) and on_video != in_chat:
         extra["video_language"] = on_video
     agent_input = MainCreatorInput(
         user_message=user_message,
