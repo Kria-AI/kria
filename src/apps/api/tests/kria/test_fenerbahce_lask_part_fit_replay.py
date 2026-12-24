@@ -31,6 +31,15 @@ CHECKS = (
     "a_clip_with_no_record_stays_bare",
     "a_rejected_part_line_costs_only_that_part",
     "switch_off_unchanged",
+    "a_late_bad_hook_costs_only_the_hook",
+    "late_defects_cost_only_themselves",
+    "a_review_past_the_floor_keeps_the_topic",
+    "a_late_score_hook_leaves_the_opening_bare",
+    "a_repeated_bad_hook_costs_only_the_hook",
+    "a_late_match_line_defect_still_fails",
+    "nothing_usable_still_fails",
+    "time_for_a_correction_still_corrects",
+    "switch_off_late_hook_fails_as_before",
 )
 # Not met, and why: the Konditorei photo plays too briefly for a line of its own. It stays bare
 # rather than share the market's line; a fix flips this to VERIFIED.

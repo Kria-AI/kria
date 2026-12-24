@@ -48,14 +48,45 @@ Failure modes (written before the fix; each is a check below):
 11. A search reveals more than city, country, month and fixed public settings.
 12. With the switch off anything changes.
 
+Late refusals. The capped live run ``kri-1901-part-fit-2026-12-23`` ($0.3843, the fixture's
+``late_reject``) failed whole: the writer answered with 38.3 s of its 130 s deadline left
+(searches 29.6 s, writer 60.8 s, 9,150 thinking tokens), its hook joined a label and a claim with
+a colon, a correction needs 70 s, and the result was ``failed`` with no text, the match's too.
+Each late run below answers with a stated time left (the live 38.3 s, or 58.3 s under prod's
+150 s background budget) and each review takes the slowest recorded prod review (8.6 s). Failure
+modes (written before the fix):
+
+13. One refused hook and no time to correct it: every line is lost (the live run), or the hook
+    stays.
+14. Prod's 150 s budget leaves 58.3 s: still no correction, so the same loss.
+15. A colon hook, a part line in her voice and a heading repeating the one before it at once:
+    more than those three go, or one of them stays.
+16. Turkish copy: a Turkish colon hook and "Biz Domplatz'ta başladık." cost more than themselves.
+17. A match line is refused with no time left: it must still fail, with that line's own reason,
+    never render without it.
+18. Every line refused, or no match line and the rest refused: it fails with a refusal's own
+    reason, never ``ready`` and empty.
+19. Exactly 70 s left, or 100 s: the writer is still asked again and its corrected hook renders.
+20. The review runs the turn past the floor and rejects a part line: the match's lines are lost.
+21. A dropped line leaves no trace: the receipt must name it, where it played and why.
+22. Switch off: a late colon hook must still fail exactly as before, at once and after a
+    correction (topic-only stays as it was).
+23. A late hook gives the 2-2 away over Salzburg with no time to ask again: it renders over
+    footage it is not about, or it costs the other lines.
+24. The corrected answer repeats the colon hook: every line is lost, or the hook stays.
+
 ``--red-control`` runs the same checks and exits 0 only when the recorded answer reproduces the
 live placements and the checks that encode the live run's wrong placements fail: run it on
 origin/main (KRI-1901's red control) with this file and its fixture copied in.
+``--red-control late`` exits 0 only when the live run's failed result is reproduced exactly
+(``failed``, no text, ``check_failed``, its reason) and the late checks fail while the guards
+(17, 18, 19, 22) hold: run it on origin/main before the late-refusal fix.
 
 ``--live`` (PAID, needs approval) is ``score_fenerbahce_lask_part_research.py --live``: the same
 plan with the real search, writer and reviewer. ``--judge REPORT`` (free) judges its report
 against the same hand labels; a fact the labels do not know is listed to be labelled by hand
-(exit 3: not judged for fit until it is), a wrong placement exits 1.
+(exit 3: not judged for fit until it is), a wrong placement exits 1, and a report with no placed
+row or no part receipt exits 2 (nothing to judge, as a failed run's).
 """
 
 from __future__ import annotations
@@ -123,6 +154,40 @@ STUB_LINES = {
     "fact-8": ("LASK", "Play-off hopes alive."),
 }
 _TOPIC_ORDER = ("fact-0", "fact-3", "fact-5", "fact-6", "fact-4", "fact-8")
+# The same stub lines in Turkish (failure mode 16); a number is one its fact states.
+TR_LINES = {
+    **STUB_LINES,
+    "p1-fact-0": ("Christkindlmarkt", "19 Kasım'dan 1 Ocak'a kadar açık."),
+    "p1-fact-1": ("Domplatz", "Pazar Domplatz ve Residenzplatz'ı dolduruyor."),
+    "p1-fact-4": ("Getreidegasse", "Ferforje tabelalarıyla bilinir."),
+    "p1-fact-5": ("Linzer Gasse", "Eski şehrin alışveriş caddesi."),
+    "p1-fact-6": ("Konditorei Fürst", "Paul Fürst 1884'te açtı."),
+    "p1-fact-7": ("Mozartkugel", "1890 civarında burada icat edildi."),
+    "p1-fact-8": ("Café Tomaselli", "Pastalar, tartlar ve strudel."),
+    "p1-fact-9": ("Café Tomaselli", "Carl Tomaselli 1852'de satın aldı."),
+    "fact-0": ("Fenerbahçe deplasmanda", "LASK, Fenerbahçe'yi ağırladı."),
+    "fact-3": ("Guendouzi", "İlk golü attı."),
+    "fact-5": ("Greenwood", "Yeniden öne geçirdi."),
+    "fact-6": ("Lang", "Beraberliği getirdi."),
+    "fact-4": ("Adeniran", "Eşitliği sağladı."),
+    "fact-8": ("LASK", "Play-off umudu sürüyor."),
+}
+# Late refusals (failure modes 13-22): the checks that fail on main before the fix, and the
+# guards that hold on both sides of it.
+LATE_RED = (
+    "a_late_bad_hook_costs_only_the_hook",
+    "late_defects_cost_only_themselves",
+    "a_review_past_the_floor_keeps_the_topic",
+    "a_late_score_hook_leaves_the_opening_bare",
+    "a_repeated_bad_hook_costs_only_the_hook",
+)
+LATE_GUARDS = (
+    "a_late_match_line_defect_still_fails",
+    "nothing_usable_still_fails",
+    "time_for_a_correction_still_corrects",
+    "switch_off_late_hook_fails_as_before",
+)
+_COLON = "joins a label and a claim with a colon"
 _OCCASION = {"text": "Fenerbahçe away at LASK", "evidence_ids": ["fact-0"]}
 # The scorer's own reading of a line in her voice (EN, TR): a test's list, not the app's.
 _HER_VOICE = re.compile(
@@ -199,19 +264,27 @@ def _quote(window: dict) -> str:
     )
 
 
-def _line(fact_id: str, guide: bool, room: int) -> tuple[str, str] | None:
+def _line(
+    fact_id: str, guide: bool, room: int, lines: dict = STUB_LINES
+) -> tuple[str, str] | None:
     """The stub's heading and detail for ``fact_id``; a guide line (B1) is one spoken line,
     the detail alone when heading and detail do not fit together."""
-    heading, text = STUB_LINES[fact_id]
+    heading, text = lines[fact_id]
     shapes = [("", f"{heading}, {text}"), ("", text)] if guide else [(heading, text)]
     return next(
         (shape for shape in shapes if len(shape[0]) + len(shape[1]) <= room), None
     )
 
 
-def _follow(copy_input: Any, guide: bool, *, voice: str | None = None) -> dict:
+def _follow(
+    copy_input: Any,
+    guide: bool,
+    *,
+    voice: str | None = None,
+    lines: dict = STUB_LINES,
+) -> dict:
     """One line per window offered, from the facts it is offered; ``voice`` replaces the first
-    part line's detail (a line in her voice)."""
+    part line's detail (a line in her voice); ``lines`` are the stub's words (EN or TR)."""
     facts = {fact.id: fact for fact in copy_input.evidence.facts}
     snapshot = copy_input.snapshot
     windows = sorted(
@@ -232,8 +305,10 @@ def _follow(copy_input: Any, guide: bool, *, voice: str | None = None) -> dict:
         else:
             offered = [key for key in _TOPIC_ORDER if key in facts]
         for fact_id in offered:
-            line = _line(fact_id, guide, window["max_characters"])
-            if fact_id in used or fact_id not in STUB_LINES or line is None:
+            if fact_id in used or fact_id not in lines:
+                continue
+            line = _line(fact_id, guide, window["max_characters"], lines)
+            if line is None:
                 continue
             heading, text = line
             if voice is not None and facts[fact_id].part_id:
@@ -259,13 +334,13 @@ def _follow(copy_input: Any, guide: bool, *, voice: str | None = None) -> dict:
     if fits is not None:
         # The code says which of the opening part's facts fit (KRI-1901): only those.
         hook = (
-            {"text": STUB_LINES[fits[0]][0], "evidence_ids": [fits[0]]}
+            {"text": lines[fits[0]][0], "evidence_ids": [fits[0]]}
             if fits
             else _OCCASION
         )
     elif own:
         # On main: "the hook is that part's own opening line, written only from those facts".
-        hook = {"text": STUB_LINES[own[0]][0], "evidence_ids": [own[0]]}
+        hook = {"text": lines[own[0]][0], "evidence_ids": [own[0]]}
     else:
         hook = _OCCASION
     return {"hook": hook, "captions": captions}
@@ -362,6 +437,100 @@ def _reject_part_lines(_self: Any, review_input: Any, ctx: Any = None) -> Any:
             approved=False, reason="a part line does not fit its clips"
         )
     return ResearchReviewOutput(approved=True, reason="ok")
+
+
+def _late_writer(
+    late: dict,
+    left_s: float,
+    *,
+    hook: str | None = None,
+    voice: str | None = None,
+    lines: dict = STUB_LINES,
+    edit: Any = None,
+    repeat: bool = False,
+) -> Any:
+    """``_follow``'s lines answered when ``left_s`` of the research deadline is left (the live
+    writer answered with 38.3 s), ``hook`` in place of its hook and ``edit`` applied to its
+    captions. A correction answers the live writer's 60.8 s later, with the plain hook unless
+    ``repeat`` (then the same answer again)."""
+
+    def factory(calls: list, design: str | None) -> Any:
+        def write(_self: Any, copy_input: Any, ctx: Any = None) -> Any:
+            from app.services import researched_text
+            from app.services.researched_text import DesignedCopyOutput
+
+            calls.append(copy_input)
+            clock = researched_text.time  # the run's virtual clock (`prepare`)
+            if len(calls) == 1:
+                clock.now = ctx.deadline_monotonic - left_s
+            else:
+                clock.sleep(late["writer"]["latency_s"])
+            out = _follow(copy_input, design == "B1", voice=voice, lines=lines)
+            if hook is not None and (len(calls) == 1 or repeat):
+                out["hook"] = {**out["hook"], "text": hook}
+            if edit is not None and (len(calls) == 1 or repeat):
+                out = edit(out)
+            return DesignedCopyOutput.model_validate(out)
+
+        return write
+
+    return factory
+
+
+def _timed_review(review: Any, seconds: float) -> Any:
+    """``review``, taking ``seconds`` of the run's virtual clock."""
+
+    def run(_self: Any, review_input: Any, ctx: Any = None) -> Any:
+        from app.services import researched_text
+
+        researched_text.time.sleep(seconds)
+        return review(_self, review_input, ctx)
+
+    return run
+
+
+def _topic_captions(out: dict) -> list[dict]:
+    return [c for c in out["captions"] if not c["evidence_ids"][0].startswith("p")]
+
+
+def _repeat_heading(out: dict) -> dict:
+    """The third match caption's heading in the words of the one before it."""
+    topic = _topic_captions(out)
+    topic[2]["heading"] = topic[1]["heading"]
+    return out
+
+
+def _colon_line(out: dict, *, every: bool = False) -> dict:
+    """The first match caption (or every one) as "Label: claim"."""
+    for caption in _topic_captions(out)[: None if every else 1]:
+        caption["text"] = f"{caption['heading']}: {caption['text']}"
+    return out
+
+
+def _no_match_lines(out: dict) -> dict:
+    out["captions"] = [
+        c for c in out["captions"] if c["evidence_ids"][0].startswith("p")
+    ]
+    return out
+
+
+def _dropped(run: Any) -> list[dict]:
+    """The receipt of the lines a run dropped (none before the late-refusal fix)."""
+    return [
+        line.model_dump(mode="json")
+        for line in getattr(run.prepared, "dropped_lines", None) or []
+    ]
+
+
+def _outcome(run: Any) -> dict:
+    prepared = run.prepared
+    return {
+        "error": run.error,
+        "status": getattr(prepared, "status", None),
+        "texts": [text.text for text in getattr(prepared, "texts", None) or []],
+        "failure": getattr(getattr(prepared, "failure", None), "value", None),
+        "reason": getattr(prepared, "reason", None),
+    }
 
 
 # -- reading a result -------------------------------------------------------------------------
@@ -811,7 +980,430 @@ def run_checks(
         return sc._check("switch_off_unchanged", why, {"rows": rows(off, run)})
 
     checks.append(sc._guarded("switch_off_unchanged", switch_off))
+    late_state: dict = {}
+    checks += _late_checks(monkeypatch, sc, fit, trip, off, views, approve, late_state)
+    recorded["late_live"] = late_state.get("live")
+    recorded["switch_off_digests"] = late_state.get("digests")
     return checks, recorded
+
+
+def _late_checks(
+    monkeypatch: Any,
+    sc: Any,
+    fit: dict,
+    trip: Any,
+    off: Any,
+    views: dict,
+    approve: Any,
+    state: dict,
+) -> list[dict]:
+    """Failure modes 13-22: a writer answer refused with no time left to correct it."""
+    import hashlib
+
+    from app.config import settings
+    from app.kria import research_preview
+    from app.services import researched_text
+
+    late = fit["late_reject"]
+    hooks = late["stub_hooks"]
+    live_left = late["deadline_s"] - late["elapsed_s"]
+    prod_left = research_preview._TASK_BUDGET_S - late["elapsed_s"]
+    evidence = _topic_evidence(fit)(None)[0]
+    search_s = max(late["search_latency_s"])
+    on_time = views["follow/A2"]
+    # The match captions on time, in order: (heading, detail, facts).
+    match = [
+        (row["text"], detail["text"], row["facts"])
+        for row in on_time
+        if row["level"] == "heading" and not _part_facts(row)
+        for detail in on_time
+        if detail["level"] == "detail" and detail["facts"] == row["facts"]
+    ]
+
+    def run_late(
+        writer: Any,
+        *,
+        deadline_s: float | None = None,
+        reviewer: Any = None,
+        variant: Any = None,
+    ) -> Any:
+        monkeypatch.setattr(sc, "_writer", writer)
+        monkeypatch.setattr(
+            sc, "_approve", _timed_review(reviewer or approve, late["review_latency_s"])
+        )
+        monkeypatch.setattr(sc, "_topic_evidence", lambda _fx: (evidence, search_s))
+        try:
+            return sc.prepare(
+                monkeypatch,
+                variant or trip,
+                "A2",
+                deadline_s=deadline_s or late["deadline_s"],
+            )
+        finally:
+            monkeypatch.setattr(sc, "_topic_evidence", _topic_evidence(fit))
+            monkeypatch.setattr(sc, "_approve", approve)
+
+    def kept(view: list[dict], *, drop: Any) -> list[dict]:
+        return [row for row in view if row["level"] != "hook" and not drop(row)]
+
+    def receipt_problem(run: Any, wanted: list[tuple]) -> str | None:
+        """``wanted``: (level, part_id, words in its text, words in its reason, failure)."""
+        got = _dropped(run)
+        found = [
+            (d["level"], d.get("part_id"), d["text"], d["reason"], d["failure"])
+            for d in got
+        ]
+        if len(found) != len(wanted):
+            return f"the receipt names {len(found)} dropped lines, not {len(wanted)}: {got}"
+        for level, part_id, words, why, failure in wanted:
+            if not any(
+                f[0] == level
+                and f[1] == part_id
+                and words in f[2]
+                and why in f[3]
+                and f[4] == failure
+                for f in found
+            ):
+                return f"the receipt does not name the {level} “{words}” ({why}): {got}"
+        return None
+
+    checks: list[dict] = []
+
+    def bad_hook() -> dict:
+        found = {}
+        problems = []
+        for label, deadline_s, left_s in (
+            ("live_130s", late["deadline_s"], live_left),
+            ("prod_150s", research_preview._TASK_BUDGET_S, prod_left),
+        ):
+            run = run_late(
+                _late_writer(late, left_s, hook=hooks["en"]), deadline_s=deadline_s
+            )
+            view = rows(trip, run)
+            found[label] = {
+                "left_s": round(left_s, 1),
+                **_outcome(run),
+                "rows": view,
+                "dropped": _dropped(run),
+            }
+            if label == "live_130s":
+                state["live"] = _outcome(run)
+            want = kept(on_time, drop=lambda _row: False)
+            if run.error or getattr(run.prepared, "status", None) != "ready":
+                problems.append(f"{label}: research {_outcome(run)}")
+            elif any(row["level"] == "hook" for row in view):
+                problems.append(f"{label}: a hook was placed: {view}")
+            elif view != want:
+                problems.append(f"{label}: more than the hook went: {view} != {want}")
+            elif why := receipt_problem(
+                run,
+                [
+                    (
+                        "hook",
+                        "p1",
+                        hooks["en"],
+                        late["prepared"]["reason"],
+                        "check_failed",
+                    )
+                ],
+            ):
+                problems.append(f"{label}: {why}")
+        return sc._check(LATE_RED[0], "; ".join(problems) or None, found)
+
+    checks.append(sc._guarded(LATE_RED[0], bad_hook))
+
+    def three_at_once() -> dict:
+        found = {}
+        problems = []
+        # On time, so the Turkish lines' own placements are known.
+        sc_writer = sc._writer
+        monkeypatch.setattr(
+            sc, "_writer", _writer_factory(fit, "follow", lines=TR_LINES)
+        )
+        try:
+            tr_on_time = rows(trip, sc.prepare(monkeypatch, trip, "A2"))
+        finally:
+            monkeypatch.setattr(sc, "_writer", sc_writer)
+        _heading, repeated_text, repeated = match[2]
+        cases = {
+            "en": (
+                _late_writer(
+                    late,
+                    live_left,
+                    hook=hooks["en"],
+                    voice="We started at Domplatz.",
+                    edit=_repeat_heading,
+                ),
+                kept(
+                    on_time,
+                    drop=lambda row: _part_facts(row) or row["facts"] == repeated,
+                ),
+                [
+                    ("hook", "p1", hooks["en"], _COLON, "check_failed"),
+                    (
+                        "line",
+                        "p1",
+                        "We started at Domplatz.",
+                        "says what the creator did",
+                        "check_failed",
+                    ),
+                    (
+                        "line",
+                        None,
+                        repeated_text,
+                        "repeats the hook or the heading",
+                        "check_failed",
+                    ),
+                ],
+            ),
+            "tr": (
+                _late_writer(
+                    late,
+                    live_left,
+                    hook=hooks["tr"],
+                    voice="Biz Domplatz'ta başladık.",
+                    lines=TR_LINES,
+                ),
+                kept(tr_on_time, drop=_part_facts),
+                [
+                    ("hook", "p1", hooks["tr"], _COLON, "check_failed"),
+                    (
+                        "line",
+                        "p1",
+                        "Biz Domplatz'ta başladık.",
+                        "says what the creator did",
+                        "check_failed",
+                    ),
+                ],
+            ),
+        }
+        for label, (writer, want, receipt) in cases.items():
+            run = run_late(writer)
+            view = rows(trip, run)
+            found[label] = {**_outcome(run), "rows": view, "dropped": _dropped(run)}
+            if run.error or getattr(run.prepared, "status", None) != "ready":
+                problems.append(f"{label}: research {_outcome(run)}")
+            elif view != want:
+                problems.append(
+                    f"{label}: not exactly the refused lines went: {view} != {want}"
+                )
+            elif why := receipt_problem(run, receipt):
+                problems.append(f"{label}: {why}")
+        return sc._check(LATE_RED[1], "; ".join(problems) or None, found)
+
+    checks.append(sc._guarded(LATE_RED[1], three_at_once))
+
+    def review_past_the_floor() -> dict:
+        # Placement passes with 75 s left; the review's 8.6 s leave 66.4 s, under the floor.
+        run = run_late(_late_writer(late, 75.0), reviewer=_reject_part_lines)
+        view = rows(trip, run)
+        want = [row for row in on_time if not _part_facts(row)]
+        why = None
+        if run.error or getattr(run.prepared, "status", None) != "ready":
+            why = f"research {_outcome(run)}"
+        elif view != want:
+            why = f"not exactly the part lines went: {view} != {want}"
+        else:
+            market = next(
+                row for row in on_time if _part_facts(row) and row["level"] == "detail"
+            )
+            why = receipt_problem(
+                run,
+                [
+                    (
+                        "line",
+                        "p1",
+                        market["text"],
+                        "a part line does not fit",
+                        "review_rejected",
+                    )
+                ],
+            )
+        return sc._check(
+            LATE_RED[2], why, {**_outcome(run), "rows": view, "dropped": _dropped(run)}
+        )
+
+    checks.append(sc._guarded(LATE_RED[2], review_past_the_floor))
+
+    def only_the_hook_went(run: Any, hook: str, why: str) -> str | None:
+        view = rows(trip, run)
+        if run.error or getattr(run.prepared, "status", None) != "ready":
+            return f"research {_outcome(run)}"
+        if any(row["level"] == "hook" for row in view):
+            return f"a hook was placed: {view}"
+        if view != kept(on_time, drop=lambda _row: False):
+            return f"more than the hook went: {view}"
+        return receipt_problem(run, [("hook", "p1", hook, why, "check_failed")])
+
+    def score_hook() -> dict:
+        # The occasion hook with the score fact-0 states, over the arrival in Salzburg.
+        hook = "Fenerbahçe drew 2–2 at LASK"
+        run = run_late(_late_writer(late, live_left, hook=hook))
+        why = only_the_hook_went(run, hook, "footage from before the topic")
+        return sc._check(
+            LATE_RED[3],
+            why,
+            {**_outcome(run), "rows": rows(trip, run), "dropped": _dropped(run)},
+        )
+
+    checks.append(sc._guarded(LATE_RED[3], score_hook))
+
+    def repeated_hook() -> dict:
+        # Time to ask again (100 s left), and the corrected answer keeps the colon hook.
+        run = run_late(_late_writer(late, 100.0, hook=hooks["en"], repeat=True))
+        why = (
+            "the writer was not asked again"
+            if len(run.calls) != 2
+            else only_the_hook_went(run, hooks["en"], _COLON)
+        )
+        return sc._check(
+            LATE_RED[4],
+            why,
+            {
+                **_outcome(run),
+                "writer_calls": len(run.calls),
+                "rows": rows(trip, run),
+                "dropped": _dropped(run),
+            },
+        )
+
+    checks.append(sc._guarded(LATE_RED[4], repeated_hook))
+
+    def match_line_defect() -> dict:
+        run = run_late(_late_writer(late, live_left, edit=_colon_line))
+        got = _outcome(run)
+        heading, text, _facts = match[0]
+        line = f"{heading}: {text}"
+        want = {
+            "error": None,
+            "status": "failed",
+            "texts": [],
+            "failure": "check_failed",
+            "reason": f"“{line}” {_COLON}; write one spoken line instead",
+        }
+        why = None if got == want else f"{got} != {want}"
+        return sc._check(LATE_GUARDS[0], why, got)
+
+    checks.append(sc._guarded(LATE_GUARDS[0], match_line_defect))
+
+    def nothing_usable() -> dict:
+        found = {}
+        problems = []
+        cases = {
+            "every_line": _late_writer(
+                late,
+                live_left,
+                hook=hooks["en"],
+                voice="We started at Domplatz.",
+                edit=lambda out: _colon_line(out, every=True),
+            ),
+            "no_match_line": _late_writer(
+                late,
+                live_left,
+                hook=hooks["en"],
+                voice="We started at Domplatz.",
+                edit=_no_match_lines,
+            ),
+        }
+        for label, writer in cases.items():
+            got = _outcome(run_late(writer))
+            found[label] = got
+            if (got["status"], got["texts"], got["failure"]) != (
+                "failed",
+                [],
+                "check_failed",
+            ):
+                problems.append(f"{label}: {got}")
+            elif _COLON not in (got["reason"] or ""):
+                problems.append(f"{label}: not a refusal's own reason: {got['reason']}")
+        return sc._check(LATE_GUARDS[1], "; ".join(problems) or None, found)
+
+    checks.append(sc._guarded(LATE_GUARDS[1], nothing_usable))
+
+    def corrects() -> dict:
+        found = {}
+        problems = []
+        for left_s in (researched_text._CORRECTION_MIN_S, 100.0):
+            run = run_late(_late_writer(late, left_s, hook=hooks["en"]))
+            view = rows(trip, run)
+            hook = [row for row in view if row["level"] == "hook"]
+            found[f"{left_s:g}s"] = {
+                **_outcome(run),
+                "writer_calls": len(run.calls),
+                "correction": run.calls[-1].correction if run.calls else None,
+                "dropped": _dropped(run),
+            }
+            if run.error or getattr(run.prepared, "status", None) != "ready":
+                problems.append(f"{left_s:g} s: research {_outcome(run)}")
+            elif len(run.calls) != 2 or _COLON not in run.calls[1].correction:
+                problems.append(
+                    f"{left_s:g} s: the writer was not asked again about the colon"
+                )
+            elif [row["text"] for row in hook] != [_OCCASION["text"]]:
+                problems.append(
+                    f"{left_s:g} s: the corrected hook is not placed: {hook}"
+                )
+            elif view != on_time or _dropped(run):
+                problems.append(
+                    f"{left_s:g} s: the corrected answer lost a line: {view}"
+                )
+        return sc._check(LATE_GUARDS[2], "; ".join(problems) or None, found)
+
+    checks.append(sc._guarded(LATE_GUARDS[2], corrects))
+
+    def switch_off_late() -> dict:
+        found = {}
+        digests = {}
+        problems = []
+        failed = {"error": None, **late["prepared"]}
+        monkeypatch.setattr(settings, "story_part_research_enabled", False)
+        try:
+            for label, left_s, hook in (
+                ("at_once", live_left, hooks["en"]),
+                ("after_a_correction", 100.0, hooks["en"]),
+                ("ready", live_left, None),
+            ):
+                run = run_late(
+                    _late_writer(late, left_s, hook=hook, repeat=True), variant=off
+                )
+                got = _outcome(run)
+                want = failed if hook else {**got, "status": "ready", "error": None}
+                found[label] = {**got, "writer_calls": len(run.calls)}
+                digests[label] = {
+                    "prompts": [
+                        hashlib.sha256(
+                            researched_text.ResearchCopyAgent.render_prompt(
+                                None, call
+                            ).encode()
+                        ).hexdigest()[:16]
+                        for call in run.calls
+                    ],
+                    "prepared": hashlib.sha256(
+                        json.dumps(
+                            run.prepared.model_dump(mode="json")
+                            if run.prepared
+                            else None,
+                            sort_keys=True,
+                        ).encode()
+                    ).hexdigest()[:16],
+                }
+                if got != want or not (hook or got["texts"]):
+                    problems.append(f"{label}: {got} != {want}")
+                elif any(
+                    "fits" in w
+                    for c in run.calls
+                    for w in c.snapshot["research_windows"]
+                ):
+                    problems.append(f"{label}: switch off still offers fits")
+        finally:
+            monkeypatch.setattr(settings, "story_part_research_enabled", True)
+        state["digests"] = digests
+        return sc._check(
+            LATE_GUARDS[3], "; ".join(problems) or None, {**found, "digests": digests}
+        )
+
+    checks.append(sc._guarded(LATE_GUARDS[3], switch_off_late))
+    return checks
 
 
 def run() -> dict:
@@ -874,12 +1466,22 @@ def judge_report(path: Path) -> dict:
         key=lambda r: (r["start_s"], r["level"] != "hook", r["level"] == "detail")
     )
     found = judge(view, fit["labels"], frozenset(unlabelled))
+    prepared = live.get("prepared") or {}
+    receipts = prepared.get("part_searches") or live.get("part_searches")
     return {
         "report": str(path),
         "rows": view,
-        "receipts": (live.get("prepared") or {}).get("part_searches"),
+        "receipts": receipts,
         "wrong": {name: why for name, why in found.items() if why},
         "to_label": unlabelled,
+        # Nothing placed, or no part searched: nothing to judge, never a pass.
+        "nothing_to_judge": None
+        if view and receipts
+        else (
+            f"{len(view)} rows and {len(receipts or [])} part receipts "
+            f"(status {prepared.get('status')}, error {live.get('error')}, "
+            f"reason {prepared.get('reason')!r})"
+        ),
     }
 
 
@@ -897,6 +1499,30 @@ def red_control(report: dict) -> tuple[bool, str]:
     ) + " fail"
 
 
+def red_control_late(report: dict) -> tuple[bool, str]:
+    """Whether this code reproduces the late live run's failure exactly (``failed``, no text,
+    ``check_failed``, its reason), every late check fails on its own finding (not a crash), and
+    every guard holds: run it on main before the late-refusal fix."""
+    want = {"error": None, **json.loads(FIXTURE.read_text())["late_reject"]["prepared"]}
+    live = report["recorded_answer"].get("late_live")
+    checks = {check["name"]: check for check in report["checks"]}
+    if live != want:
+        return False, f"the live run's failure is not reproduced: {live} != {want}"
+    still = [n for n in LATE_RED if checks.get(n, {}).get("verdict") != "FAILED"]
+    crashed = [
+        n
+        for n in LATE_RED
+        if str(checks.get(n, {}).get("why")).startswith("could not run")
+    ]
+    broken = [n for n in LATE_GUARDS if checks.get(n, {}).get("verdict") != "VERIFIED"]
+    if still or crashed or broken:
+        return False, f"pass: {still}; crashed: {crashed}; guards failing: {broken}"
+    return True, (
+        "the live run's failed result is reproduced (failed, no text, check_failed, "
+        f"{want['reason']!r}); {', '.join(LATE_RED)} fail; {', '.join(LATE_GUARDS)} hold"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -904,8 +1530,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--red-control",
-        action="store_true",
-        help="exit 0 only if the live run's errors recur",
+        nargs="?",
+        const="kri-1901",
+        choices=("kri-1901", "late"),
+        help="exit 0 only if a live run's errors recur (kri-1901: the placements; late: the "
+        "late refusal)",
     )
     parser.add_argument(
         "--judge",
@@ -921,6 +1550,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.judge:
         verdict = judge_report(args.judge)
         print(json.dumps(verdict, indent=2, ensure_ascii=False))
+        if verdict["nothing_to_judge"]:
+            return 2
         # 3: nothing wrong among the labelled facts, but some were never judged for fit.
         return 1 if verdict["wrong"] else 3 if verdict["to_label"] else 0
     report = run()
@@ -933,7 +1564,9 @@ def main(argv: list[str] | None = None) -> int:
         matches = report["recorded_answer"]["matches_live"]
         print(f"recorded answer reproduces the live run: {matches}")
     if args.red_control:
-        ok, why = red_control(report)
+        ok, why = (red_control_late if args.red_control == "late" else red_control)(
+            report
+        )
         print(("RED CONTROL HOLDS: " if ok else "RED CONTROL BROKEN: ") + why)
         return 0 if ok else 1
     unmet = [c["name"] for c in report["checks"] if c["verdict"] == "FAILED"]
