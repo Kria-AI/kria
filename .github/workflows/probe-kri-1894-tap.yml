@@ -5,9 +5,6 @@ name: Probe the Open editor tap of KRI-1894
 on:
   push:
     branches: [probe/kri-1894-tap]
-concurrency:
-  group: probe-kri-1894-tap
-  cancel-in-progress: true
 permissions:
   contents: read
 env:
