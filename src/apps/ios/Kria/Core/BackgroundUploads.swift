@@ -1259,7 +1259,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         let lines = waiting.map { id -> String in
             guard let record = records.first(where: { $0.id == id }) else { return "\(id.uuidString) preparing" }
             guard record.uploadFailed == true else { return "\(id.uuidString) uploading" }
-            return "\(id.uuidString) failed \(failures.first { $0.id == id }.map { "\($0.cause)" } ?? "without a cause")"
+            return "\(id.uuidString) failed \(failures.first { $0.id == id }.map { "\($0.cause)" } ?? "missing_cause")"
         }
         return (attached + lines).sorted().joined(separator: "\n")
     }
