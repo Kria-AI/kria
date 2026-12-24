@@ -269,6 +269,16 @@ _BESIDE = re.compile(
 )
 # The furthest "next week Saturday" is from the day it is said, and a day for the time zone.
 _COMING_REACH_DAYS = 15
+# "Last year on 26 December, next Saturday again": the creator names the past year, so the date is
+# not the coming one. The cue counts only in the date's own clause and line (each message is a
+# line): "last year we lost, 26 December, next Saturday, we play again" is still to come.
+_PAST_YEAR = (
+    r"\b(?:(?:last|past|previous)\s+year(?:'s)?|(?:a|one)\s+year\s+ago"
+    r"|(?:gecen|gectigimiz)\s+(?:yil|sene)\w*|(?:bir|1)\s+(?:yil|sene)\s+once"
+    r"|(?:letzt|vergangen|vorig)(?:e|en|er|es|em)\s+jahr(?:e?s)?|vorjahr\w*|vor\s+einem\s+jahr)\b"
+)
+_PAST_YEAR_BEFORE = re.compile(rf"{_PAST_YEAR},?(?P<between>[^.,;:!?\n]*)\Z")
+_PAST_YEAR_AFTER = re.compile(rf"[^\S\n]+(?:of\s+|im\s+)?{_PAST_YEAR}")
 _LAST = rf"(?:last|this past|past|previous|gecen|gectigimiz|{_DE_LAST})"
 
 
@@ -486,11 +496,21 @@ _DATES: tuple[tuple[re.Pattern[str], tuple[int, int, int]], ...] = (
 )
 
 
+def _folded_lines(said: str) -> str:
+    """``loose_text`` of each line, so a clause can be told to end with its message."""
+    return "\n".join(loose_text(line) for line in said.splitlines())
+
+
 def _is_coming(text: str, match: re.Match[str], month: int, day: int, today: date) -> bool:
     """Whether a date without a year is the coming day named beside it ("next Saturday, 26
     December"). A date that is not about to come ("next Saturday, 9 December was ...") is past."""
     ahead = (today + timedelta(days=n) for n in range(1, _COMING_REACH_DAYS + 1))
     if (month, day) not in {(soon.month, soon.day) for soon in ahead}:
+        return False
+    if _PAST_YEAR_AFTER.match(text, match.end()):
+        return False
+    cue = _PAST_YEAR_BEFORE.search(text[: match.start()])
+    if cue and not _COMING.search(cue["between"]):
         return False
     return any(
         _BESIDE.fullmatch(text, coming.end(), match.start())
@@ -502,8 +522,8 @@ def _is_coming(text: str, match: re.Match[str], month: int, day: int, today: dat
 
 
 def _explicit_dates(text: str, today: date) -> tuple[list[date], str]:
-    """The dates in ``text``, and ``text`` with them blanked. A coming date is blanked only:
-    like every future word it gives no window."""
+    """The dates in ``text`` (lines kept), and ``text`` with them blanked. A coming date is
+    blanked only: like every future word it gives no window."""
     found: list[date] = []
     said = text  # Blanking keeps every position, so matches index into this too.
     for pattern, (y, m, d) in _DATES:
@@ -586,9 +606,9 @@ def resolve_relative_window(
     readings: list[tuple[str, date]] = []
     explicit: list[date] = []
     for said, day in _texts_by_day(dated_messages) if dated_messages else [(utterance, today)]:
-        found, rest = _explicit_dates(loose_text(said or ""), day)
+        found, rest = _explicit_dates(_folded_lines(said or ""), day)
         explicit.extend(found)
-        readings.append((rest, day))
+        readings.append((rest.replace("\n", " "), day))
     if explicit:
         return EventWindow(
             start=min(explicit),
