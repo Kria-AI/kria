@@ -279,6 +279,8 @@ import XCTest
     /// 7. The first video of a canvas, whose layer never showed another one, starts to wait for more than its layer.
     ///    (`testReadyCompositionStillWaitsForTheOwnedSurfaceAdmissionCallback` keeps that one.)
     /// 8. While playing, a frame the compositor drew counts before it is on the layer.
+    /// 9. The old video's ready report is never taken back: a frame of the new video and some time make it count.
+    ///    (`NativeEditorPlayerLayerTests` keeps the canvas from sending such a report at all.)
     func testTheOldVideosReadyReportAfterASwapNeverRetiresTheOldPicture() async throws {
         let file = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
         let stills = HeldStills()
@@ -372,9 +374,9 @@ import XCTest
         session.pausePlayback()
     }
 
-    /// 8: the layer's ready report from right after the swap is the old video's; the layer takes it back before the new
-    /// video's first frame. A frame that was drawn but is not on the layer yet must not count together with it.
-    func testAFrameDrawnWhileTheLayerHasNoneIsNotOnScreenYet() async throws {
+    /// 8 and 9: old ready report, a frame the new video's compositor drew, time passes, the layer never says "not ready".
+    /// The kept picture goes at its bound and the edit is not called shown. The layer's own report then is enough.
+    func testAnOldReadyReportThatIsNeverTakenBackCountsForNothing() async throws {
         let file = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
         let stills = HeldStills()
         let session = try await session(retainingAdmittedPreviewOf: file, previewFrameRenderer: stills.render)
@@ -385,16 +387,22 @@ import XCTest
         XCTAssertTrue(session.isPlaying, "the swap happened while playing")
         let player = try XCTUnwrap(session.player), ticket = session.admissiblePreviewDisplayTicket
         let start = player.currentTime().seconds
-        XCTAssertFalse(session.previewFrameWasShown(player: player, ticket: ticket), "the old video's report")
-        XCTAssertFalse(session.previewLayerHasNoFrame(player: player, ticket: ticket), "taken back")
+        let drawing = makeThePlayerDraw(session)
+        var claimed = false
+        let gaveUp = await until {
+            claimed = claimed || session.previewFrameWasShown(player: player, ticket: ticket) || session.previewShowsCurrentEdit
+            return claimed || (player.currentTime().seconds > start + 0.3 && !session.isPreparingCurrentPreview)
+        }
+        XCTAssertFalse(claimed, "drawn and waited for, but the layer only ever repeated the old video's report")
+        XCTAssertTrue(gaveUp, "the bounded fallback still ends the wait")
+        XCTAssertNil(session.previousPreviewPresentation, "and uncovers the new video")
 
-        makeThePlayerDraw(session)
-        let played = await until { player.currentTime().seconds > start + 0.3 }
-        XCTAssertTrue(played, "the new video draws and plays")
-        XCTAssertFalse(session.previewShowsCurrentEdit, "drawn, but not on the layer")
-
-        try await reportUntilShown(session)
-        XCTAssertTrue(session.previewShowsCurrentEdit)
+        // Nothing draws any more, so what is accepted now is the frame from before.
+        if let drawing { player.currentItem?.remove(drawing) }
+        XCTAssertFalse(session.previewFrameWasShown(player: player, ticket: ticket, layerStartedEmpty: true),
+                       "a frame is on the layer a moment after it is ready")
+        let shown = await until { session.previewShowsCurrentEdit }
+        XCTAssertTrue(shown, "the new video's own layer is ready")
         session.pausePlayback()
     }
 
@@ -464,17 +472,21 @@ import XCTest
     private func reportUntilShown(_ session: NativeEditorSession, file: StaticString = #filePath, line: UInt = #line) async throws {
         let player = try XCTUnwrap(session.player, file: file, line: line)
         let shown = await until {
-            session.previewFrameWasShown(player: player, ticket: session.admissiblePreviewDisplayTicket) || session.previewShowsCurrentEdit
+            session.previewFrameWasShown(player: player, ticket: session.admissiblePreviewDisplayTicket, layerStartedEmpty: true)
+                || session.previewShowsCurrentEdit
         }
         XCTAssertTrue(shown, "the new video never showed a frame of its own", file: file, line: line)
         XCTAssertTrue(session.previewShowsCurrentEdit, file: file, line: line)
     }
 
     /// There is no layer in a unit test; an output makes the player compose its frames the way a layer does.
-    private func makeThePlayerDraw(_ session: NativeEditorSession) {
-        session.player?.isMuted = true
-        session.player?.currentItem?.add(AVPlayerItemVideoOutput(pixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]))
+    @discardableResult private func makeThePlayerDraw(_ session: NativeEditorSession) -> AVPlayerItemVideoOutput? {
+        guard let player = session.player, let item = player.currentItem else { return nil }
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        player.isMuted = true
+        item.add(output)
+        return output
     }
 
     private func until(_ condition: @escaping @MainActor () -> Bool) async -> Bool {

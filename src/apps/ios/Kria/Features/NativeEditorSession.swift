@@ -1880,9 +1880,9 @@ enum EditorOpenIntent { case warm, open }
         var stillFrame: UIImage?
         var stillTime: TimeInterval?
     }
-    /// A frame the edit on `ticket` still has to show. The layer's ready report is only half of it: the canvas keeps one
-    /// `AVPlayerLayer`, whose `isReadyForDisplay` can still be true for the picture before the edit, the same item drawn
-    /// the old way or, after a swap, another video (KRI-1910). The other half is a frame drawn from `composition`.
+    /// A frame the edit on `ticket` still has to show. The layer's ready report is only half of it: `isReadyForDisplay`
+    /// can still be true for the picture before the edit, the same item drawn the old way or, on a layer that showed
+    /// another video before a swap, that one (KRI-1910). The other half is a frame drawn from `composition`.
     private struct AwaitedPreviewFrame {
         let ticket: NativeEditorPreviewWork
         let player: AVPlayer
@@ -1892,6 +1892,7 @@ enum EditorOpenIntent { case warm, open }
         var isSwap = false
         var layerReady = false
         var frameProduced = false
+        var settled = false
     }
     @Published private var previewWork = NativeEditorPreviewWorkTracker()
     @Published private var previousPreviewStatus: NativeEditorPreviousPreviewStatus?
@@ -2054,10 +2055,12 @@ enum EditorOpenIntent { case warm, open }
         guard loadState == .loaded, sourcePreviewState == .ready, sourcePreviewSettled else { return nil }
         return previewDisplayTicket
     }
+    /// `layerStartedEmpty`: the layer had nothing to show when it got `shownPlayer`, so ready is about this video. Without
+    /// that the flag can be the old video's, and a swapped-in one does not take it, whatever its compositor drew.
     @discardableResult
-    func previewFrameWasShown(player shownPlayer: AVPlayer, ticket: NativeEditorPreviewWork?) -> Bool {
+    func previewFrameWasShown(player shownPlayer: AVPlayer, ticket: NativeEditorPreviewWork?, layerStartedEmpty: Bool = false) -> Bool {
         if var pending = awaitedPreviewFrame, pending.ticket == ticket {
-            guard pending.player === shownPlayer else { return false }
+            guard pending.player === shownPlayer, layerStartedEmpty || !pending.isSwap else { return false }
             pending.layerReady = true
             awaitedPreviewFrame = pending
             admitAwaitedFrameIfShown()
@@ -2065,15 +2068,6 @@ enum EditorOpenIntent { case warm, open }
             return !pending.isSwap || awaitedPreviewFrame == nil
         }
         return admitPreviewFrame(player: shownPlayer, ticket: ticket)
-    }
-    /// The layer has no frame to show. Right after a swap its ready flag can still be the old video's; it drops before the
-    /// new video's first frame, which takes that report back. Always false: nothing was shown, so the next report counts.
-    func previewLayerHasNoFrame(player shownPlayer: AVPlayer, ticket: NativeEditorPreviewWork?) -> Bool {
-        if var pending = awaitedPreviewFrame, pending.isSwap, !pending.frameProduced, pending.ticket == ticket, pending.player === shownPlayer {
-            pending.layerReady = false
-            awaitedPreviewFrame = pending
-        }
-        return false
     }
     @discardableResult private func admitPreviewFrame(player shownPlayer: AVPlayer, ticket: NativeEditorPreviewWork?) -> Bool {
         guard previewPresentationActive, let ticket, ticket == currentPreviewWork,
@@ -2098,14 +2092,26 @@ enum EditorOpenIntent { case warm, open }
               pending.player.currentItem === item, composition === pending.composition,
               item.videoComposition === composition else { return }
         pending.frameProduced = true
-        if isStill { pending.layerReady = true } // The published image is itself the ready presentation.
+        if isStill { pending.layerReady = true; pending.settled = true } // The published image is itself the ready presentation.
         awaitedPreviewFrame = pending
         admitAwaitedFrameIfShown()
     }
     private func admitAwaitedFrameIfShown() {
         guard let pending = awaitedPreviewFrame, pending.frameProduced, pending.layerReady,
               pending.ticket == currentPreviewWork, pending.item.videoComposition === pending.composition else { return }
+        guard pending.settled || !pending.isSwap else { return settleAwaitedFrame(pending.ticket) }
         if admitPreviewFrame(player: pending.player, ticket: pending.ticket) { awaitedPreviewFrame = nil }
+    }
+    /// Drawn, and the new video's layer is ready: often it is still a refresh away from the screen. 17 ms later it always
+    /// was there (measured, docs/reviews/kri-1910-scene-tests.md); this is three 60 Hz refreshes.
+    nonisolated private static let playedFrameSettle: Duration = .milliseconds(50)
+    private func settleAwaitedFrame(_ ticket: NativeEditorPreviewWork) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.playedFrameSettle)
+            guard let self, self.awaitedPreviewFrame?.ticket == ticket else { return }
+            self.awaitedPreviewFrame?.settled = true
+            self.admitAwaitedFrameIfShown()
+        }
     }
     /// Call right after `item` replaced the video on screen. A canvas that showed no video before has a layer that never
     /// showed another one, so there its ready report is enough. Paused, `positionPreview` draws the still that is
@@ -2130,21 +2136,10 @@ enum EditorOpenIntent { case warm, open }
         retirePreviousPreview()
         NativePreviewDiagnostics.record("swap-frame-unavailable")
     }
-    /// A frame is on the layer a moment after its compositor drew it: when the receipt came it often was not yet, 17 ms
-    /// later it always was (measured, docs/reviews/kri-1910-scene-tests.md). Three 60 Hz refreshes.
-    nonisolated private static let composedFrameSettle: Duration = .milliseconds(50)
-
-    private func playbackFrameWasComposed(_ ticket: NativeEditorPreviewWork, settled: Bool = false) {
+    private func playbackFrameWasComposed(_ ticket: NativeEditorPreviewWork) {
         guard let pending = awaitedPreviewFrame, pending.ticket == ticket, ticket == currentPreviewWork else { return }
         // `rate` is the intent: a swapped-in video that is only starting to play has not set `isPlaying` yet.
         if isPlaying || pending.player.rate != 0 {
-            if pending.isSwap, !settled {
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: Self.composedFrameSettle)
-                    self?.playbackFrameWasComposed(ticket, settled: true)
-                }
-                return
-            }
             acceptAwaitedFrame(ticket, item: pending.item, composition: pending.composition)
         } else if scrubFrameTask == nil, !interactiveScrub {
             // A pause won the race with the playback receipt. Publish the current paused image first.

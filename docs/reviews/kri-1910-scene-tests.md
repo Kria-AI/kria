@@ -105,8 +105,14 @@ own as well as the layer's report. A swapped-in video now does the same:
 - Dragging: the first frame a drag draws from the new video.
 - Playing: a frame the new video's own compositor drew
   (`LivePreviewComposition.observeNextPlaybackFrame`, which now also works before the
-  first in-place update), then 50 ms, then the layer's report. The report from right
-  after the swap does not count: the layer takes it back when its flag drops.
+  first in-place update) and a ready report from a layer that had nothing to show when it
+  got this video, then 50 ms.
+
+Every video now gets an `AVPlayerLayer` of its own (`NativeEditorPlayerLayerView`), so a
+ready report can only be about that video. The video before stays under it until the new
+one has drawn, 1.5 s at most, so the canvas does not flash black. The session does not
+take that on trust: a swap refuses a report from a layer that was already ready when it
+got the video, whatever the compositor drew and however long it waits.
 
 The layer's report alone is refused and stays on offer. The first video of a canvas is
 unchanged: its layer never showed another one.
@@ -120,26 +126,31 @@ Two limits, on purpose:
   `AVPlayerLayer.displayedPixelBuffer` only answers for a paused player. The 50 ms is a
   measured margin, not a proof (next section).
 
-**While playing: a frame that was drawn is not on the screen yet**
+**While playing: what was measured**
 
-Review asked whether the compositor's receipt is enough. It is not. The same macOS
-program froze the new player at a chosen moment and asked the layer what it displayed:
+Review asked two things: whether the compositor's receipt is enough (it is not), and what
+happens when the old layer never says "not ready" (the first answer to that, taking the
+stale report back when the flag drops, depended on seeing the drop, so it is gone).
+The macOS program swapped the two videos in six setups: a compositor that needs 0, 30 or
+60 ms per frame, with the new player preloaded or not. It then froze the new player at a
+chosen moment and asked the layer what it displayed.
 
-| Compositor draws a frame in | Player preloaded | At the receipt, ready flag true | 17, 34 and 50 ms later |
-|---|---|---|---|
-| 0 ms | yes | new picture 1 of 8 | 30 of 30 |
-| 30 ms | no | 2 of 8 | 30 of 30 |
-| 30 ms | yes | 0 of 8 | 30 of 30 |
-| 60 ms | no | not measured | 30 of 30 |
-| 60 ms | yes | not measured | 30 of 30 |
+| | One layer for both videos | A new layer per video |
+|---|---|---|
+| Ready flag already true when the layer gets the new video | 36 of 36 | 0 of 114 |
+| New picture displayed as soon as the flag is true for the new video | 3 of 36 | 9 of 48 |
+| New picture displayed 50 ms after the receipt, flag true | | 48 of 48 |
+| Control: new picture displayed after a second of playback | | 18 of 18 |
 
-The other answers were "nothing displayed", never the old picture. A sixth setup (0 ms,
-not preloaded) is left out: there the layer answered "nothing" even a second into steady
-playback, so its answers mean nothing. In the five above the same control answered with
-the new picture 19 of 20 times. Waiting for the player's clock to pass the frame was tried
-too and was not reliable with a slow compositor.
+The other answers were "nothing displayed", never the old picture. The flag came 1 to 2 ms
+after the receipt either way, so a layer of its own costs no time. An earlier round on one
+shared layer found the new picture 17, 34 and 50 ms after the receipt in 150 of 150 tries;
+it left out one setup whose control failed. With a new layer all six controls work.
 
-This was measured on macOS, not on an iPhone.
+The layer view itself and its test were also run on macOS (Mac Catalyst): 3 of 3 runs pass,
+and with one shared layer put back 3 of 3 fail on the flag that is already true.
+
+None of this was measured on an iPhone.
 `NativeSceneSegmentUITests.testScenesStagedWhilePlayingAreOnTheScreenOnceThePreviewSaysSo`
 checks the real screen on the simulator: the scenes are staged while the take plays, and
 three screenshots taken after the preview says it shows the edit must be the scene. It
@@ -161,8 +172,12 @@ is gone within a few refreshes, because a screenshot takes longer than that.
 6. A pause comes before the first played frame: nothing is left to vouch for the new
    video.
 7. The first video of a canvas starts to wait for more than its layer.
-8. While playing, a frame the compositor drew counts before it is on the layer (added
-   after review, before its fix).
+8. While playing, a frame the compositor drew counts before it is on the layer.
+9. The old video's ready report is never taken back, and a frame of the new video and
+   some time make it count.
+10. The new layer comes in black, or the old one stays for good.
+
+8 to 10 were added after review, each before its fix.
 
 All in `NativeEditorPreviewWorkSessionTests`:
 
@@ -175,7 +190,8 @@ All in `NativeEditorPreviewWorkSessionTests`:
 | 4 | `testAStillThatCannotBeDrawnEndsTheWaitWithoutFailingTheNewPreview` |
 | 5 | `testADragBeforeTheStillLandsShowsTheNewVideoAtOnce` |
 | 7 | `testReadyCompositionStillWaitsForTheOwnedSurfaceAdmissionCallback` (unchanged) |
-| 8 | `testAFrameDrawnWhileTheLayerHasNoneIsNotOnScreenYet`, and the UI test above |
+| 8, 9 (negative control) | `testAnOldReadyReportThatIsNeverTakenBackCountsForNothing`, and the UI test above |
+| 9, 10 on real layers | `NativeEditorPlayerLayerTests.testEveryVideoReportsFromALayerThatNeverShowedAnotherOne` |
 
 `NativeEditorPlaybackFrameReceiptTests.testAFreshCompositionsFramesCountOnlyUntilItsFirstUpdate`
 covers the engine half.
