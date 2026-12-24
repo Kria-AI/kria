@@ -16,7 +16,7 @@ Two models live in `formal/ios_edit_flow/`:
 Steps and what a failure means:
 - **drift (exit 3):** a covered function in `coverage.json` changed. Re-read that code, update `PhoneRender.tla` if the behavior changed, then `python3 formal/ios_edit_flow/verify.py --resync`.
 - **model FAIL:** a rule broke on the code model. The trace is in `.dev/formal-ios-edit-flow/model-<run>.log`. Either the change is wrong, or the model no longer matches the code. The model must match the code: never weaken a rule or remove behavior to make it pass.
-- **residual:** `RESIDUAL` lists real findings today's code still breaks, each in the scenario scoped out of `MODEL_RUNS`; `verify.py` checks they still break. It is empty now. When a fix makes one hold, move it to the passing runs (widen them to the scenario), add teeth, rerun.
+- **residual:** `RESIDUAL` lists real findings today's code still breaks, each in the scenario scoped out of `MODEL_RUNS`; `verify.py` checks they still break. It holds one: `SavedRenders`, when the capability read of a Save fails and the editor closes at once (KRI-1913). When a fix makes one hold, move it to the passing runs (widen them to the scenario), add teeth, rerun.
 - **before:** the old module stopped breaking a rule. Usually a shared rule text changed in a way that hides the old bug; fix the rule, not the old model.
 - **teeth:** every passing rule has at least one mutation (`TEETH`) that puts one piece of the old behavior back; TLC must catch it. Every new fix needs its own tooth: one mutation per fix, never bundled (bundles hid fixes with no tooth in round 2). If a fix's mutation is caught nowhere, either it is unnecessary (say why in findings.md) or the runs lack the scenario that needs it: add the scenario.
 
