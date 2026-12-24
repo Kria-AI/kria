@@ -31,6 +31,7 @@ from pydantic.json_schema import SkipJsonSchema
 from app.agents._schemas.sfx_intent import LicensedSfxIntent
 from app.pipeline.text_designs import TextDesignId
 from app.schemas.clip_intents import MAX_CLIP_INTENTS, ResolvedClipIntent
+from app.schemas.clip_understanding import SpeechSegment
 from app.schemas.edit_frame_schedule import EditFrameSchedule
 from app.schemas.editorial_plan import EditorialPlan
 from app.schemas.text_composition import TextCompositionProgram
@@ -1258,7 +1259,7 @@ class MixedMediaTimingProfile(BaseModel):
     image_hold: Literal["very_fast", "standard"] = "standard"
     # Optional exact length the creator stated for the photos as a group, read only from
     # their own words (``recognize_mixed_media_timing``). Omitted keeps the AI's very_fast
-    # 0.5-0.8 s cadence; a stated number is the creator's (KRI-825: any 0.1-10 s, never
+    # ten-frame cadence; a stated number is the creator's (KRI-825: any 0.1-10 s, never
     # bounded by that cadence) and never affects video minimums.
     image_hold_s: float | None = Field(
         default=None,
@@ -1311,6 +1312,9 @@ def mixed_media_hold_bounds(
         return MixedMediaHoldBounds(
             profile.image_hold_s, profile.image_hold_s, profile.image_hold_s
         )
+    if kind == "image" and profile is not None and profile.image_hold == "very_fast":
+        # Ten frames at 30 fps. Keep previously approved holds valid on replay.
+        return MixedMediaHoldBounds(0.30, 1 / 3, MIXED_MEDIA_IMAGE_HOLD.maximum_s)
     return MIXED_MEDIA_IMAGE_HOLD if kind == "image" else MIXED_MEDIA_VIDEO_HOLD
 
 
@@ -1880,6 +1884,9 @@ class FastMontageCut(BaseModel):
     role: Literal["hook", "build", "payoff"]
     transition: Literal["none"] = "none"
     beat_align: bool = False
+    on_camera_caption: SpeechSegment | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # KRI-828: the creator asked to freeze this cut's last frame (``source_end_s``) for
     # these seconds. The output is the source window plus the hold. Omitted when unset so
     # every stored snapshot keeps its exact dump.
@@ -1902,6 +1909,14 @@ class FastMontageCut(BaseModel):
 
     @model_validator(mode="after")
     def validate_source_window(self) -> FastMontageCut:
+        line = self.on_camera_caption
+        if line is not None and (
+            self.playback_rate not in (None, 1)
+            or self.freeze_hold_s
+            or not line.text.strip()
+            or not self.source_start_s <= line.start_s < line.end_s <= self.source_end_s
+        ):
+            raise ValueError("A caption requires its complete spoken sentence at normal speed")
         if self.source_end_s <= self.source_start_s:
             raise ValueError("fast montage cut source_end_s must exceed source_start_s")
         if self.playback_rate is not None and self.freeze_hold_s:
@@ -2259,7 +2274,9 @@ class EditProposalSnapshot(BaseModel):
                 and self.montage_cadence is None
                 and not quick_mixed_timing
                 and any(
-                    cut.output_duration_s > 1.2 + 0.001 and cut.media_id not in still_holds
+                    cut.output_duration_s > 1.2 + 0.001
+                    and cut.media_id not in still_holds
+                    and cut.on_camera_caption is None
                     for cut in self.fast_cuts
                 )
             ):
@@ -2283,9 +2300,16 @@ class EditProposalSnapshot(BaseModel):
             if quick_mixed_timing and len(available_kinds) > 1 and cut_kinds != available_kinds:
                 raise ValueError("mixed-media timing must use both photos and videos")
             image_ids: set[str] = set()
+            spoken_windows = {
+                (cut.media_id, cut.source_start_s, cut.source_end_s)
+                for cut in self.fast_cuts
+                if cut.on_camera_caption
+            }
             video_windows: dict[str, list[tuple[float, float, float]]] = {}
             for cut in self.fast_cuts:
                 ref = by_id[cut.media_id]
+                if cut.on_camera_caption and ref.kind != "video":
+                    raise ValueError("Speech captions need their source video")
                 if ref.kind == "image" and ref.media_id in still_holds:
                     # The creator's own length for this photo, never the AI cadence's.
                     if (
@@ -2352,6 +2376,10 @@ class EditProposalSnapshot(BaseModel):
                     bounds = mixed_media_hold_bounds("video", self.mixed_media_timing)
                     total_used_s = sum(window[2] for window in windows)
                     for _start_s, _end_s, output_duration_s in windows:
+                        if (media_id, _start_s, _end_s) in spoken_windows:
+                            # Hold the whole sentence, even when the next one starts before
+                            # the normal shot minimum or this one runs over the ceiling.
+                            continue
                         remaining_for_cut_s = source_duration_s - (total_used_s - output_duration_s)
                         if (
                             remaining_for_cut_s >= bounds.minimum_s - 0.001

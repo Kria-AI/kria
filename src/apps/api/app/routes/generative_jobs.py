@@ -94,6 +94,7 @@ from app.pipeline.look_presets import (
 from app.routes.admin_music import _validate_clip_path_prefixes, _validate_voiceover_path
 from app.routes.music_jobs import classify_slot_kind
 from app.routes.waitlist import get_real_ip
+from app.schemas.clip_understanding import SpeechSegment
 from app.schemas.edit_proposal import MAX_PROPOSAL_DURATION_S
 from app.schemas.guided_edit_revision import (
     GUIDED_EDITOR_LANES,
@@ -1243,6 +1244,7 @@ class TimelineClipOut(BaseModel):
     kind: Literal["image", "video"] | None = None
     layout: Literal["fullscreen", "supporting_card"] | None = None
     context: dict[str, str] | None = None
+    speech_segments: list[SpeechSegment] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class NativeEditorAssetOut(BaseModel):
@@ -2692,7 +2694,9 @@ def _augment_variant_with_phone_voiceover_timeline(job: Job, v: dict) -> dict:
     no backfill. Never overwrites a key already present and never mutates
     `job.assembly_plan`; `v` is already a shallow copy.
     """
-    if not is_phone_voiceover_lane_variant(v):
+    from app.services.phone_voiceover_timeline import is_phone_speech_montage
+
+    if not (is_phone_voiceover_lane_variant(v) or is_phone_speech_montage(v)):
         return v
     narrated = v.get("resolved_archetype") == "narrated"
     if narrated:
@@ -2934,7 +2938,8 @@ def _variants_for_response(job: Job) -> list[dict]:
         # signs/normalizes it — a variant that never Saved through the editor
         # yet has neither key persisted.
         v = _augment_variant_with_phone_subtitled_editor_sections(job, v)
-        v = _augment_variant_with_phone_voiceover_timeline(job, v)
+        if not masked_last_good and variant_id not in projection.media_unavailable_variant_ids:
+            v = _augment_variant_with_phone_voiceover_timeline(job, v)
         # Media-overlay cards: sign each card's src_gcs_path into a preview_url so
         # the browser can show existing applied cards as a live CSS overlay without
         # re-uploading them. Signing failure skips the key on that card (graceful).
@@ -7037,6 +7042,10 @@ def _timeline_ineligibility(job: Job, variant: dict) -> str | None:
         # clip re-cuts don't move the song, so they stay in sync and the
         # timeline is editable like any other variant.
         return "lyrics_sync"
+    from app.services.phone_voiceover_timeline import speech_cut_supported
+
+    if speech_cut_supported(job, variant):
+        return None
     if is_phone_voiceover_lane_variant(variant):
         # KRI-290: the creator owns a phone Voiceover cut; a Save swaps the
         # pinned recipe's video track (`phone_voiceover_cut_editor`).
@@ -8159,6 +8168,7 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
     if (
         variant.get("render_destination") == "device"
         and capabilities.get("timeline") is True
+        and variant.get("resolved_archetype") != "speech_montage"
         and split_screen_supported()
     ):
         capabilities["split_screen"] = True
@@ -8541,6 +8551,11 @@ def _device_clamped_editor_capabilities(job: Job, variant: dict) -> dict:
             ),
             all_candidates=getattr(job, "all_candidates", None),
         )
+        if (
+            variant.get("resolved_archetype") == "speech_montage"
+            and capabilities.get("timeline") is not True
+        ):
+            capabilities["text_elements"] = False
         return _clamp_phone_editor_capabilities(
             capabilities,
             media_enabled=(
@@ -9910,7 +9925,14 @@ def _dispatch_rendered_timeline(
     else:
         clip_paths = list((job.all_candidates or {}).get("clip_paths") or [])
     phone_total_duration_s: float | None = None
-    if not ai_slots and not user_slots and is_phone_voiceover_lane_variant(variant):
+    from app.services.phone_voiceover_timeline import is_phone_speech_montage
+
+    if (
+        not ai_slots
+        and not user_slots
+        and variant_id not in projection.masked_last_good_variant_ids
+        and (is_phone_voiceover_lane_variant(variant) or is_phone_speech_montage(variant))
+    ):
         # KRI-281: a phone Voiceover edit has no cloud slot layout; its cut lives
         # in the pinned device recipe. Project it (read-only) so the editor lists
         # the real clips, and index them against the pool it returns.
@@ -10714,13 +10736,21 @@ def _guided_v2_timeline_projection(
     }
 
 
+async def _owned_timeline_item(db: AsyncSession, job: Job) -> PlanItem | None:
+    return await db.scalar(
+        select(PlanItem)
+        .join(ContentPlan, ContentPlan.id == PlanItem.content_plan_id)
+        .where(PlanItem.id == job.content_plan_item_id, ContentPlan.user_id == job.user_id)
+    )
+
+
 async def _require_current_guided_story_sources(db: AsyncSession, job: Job) -> None:
     """Fail a story-native write before mutation when approval media drifted."""
 
     if db is None or job.content_plan_item_id is None:
         raise _timeline_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "guided_story_source_stale")
-    item = await db.get(PlanItem, job.content_plan_item_id)
-    if item is None or item.user_id != job.user_id:
+    item = await _owned_timeline_item(db, job)
+    if item is None:
         raise _timeline_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "guided_story_source_stale")
     from app.pipeline.guided_story import (  # noqa: PLC0415
         GuidedStoryError,
@@ -10786,7 +10816,9 @@ def resolve_timeline_slots_for_edit(
     reason = _timeline_ineligibility(job, variant)
     if reason is not None:
         raise _timeline_error(status.HTTP_422_UNPROCESSABLE_ENTITY, reason)
-    if is_phone_voiceover_lane_variant(variant):
+    from app.services.phone_voiceover_timeline import is_phone_speech_montage
+
+    if is_phone_voiceover_lane_variant(variant) or is_phone_speech_montage(variant):
         # Eligible (above) means creator-owned: exact seconds against the
         # phone source pool, no beat grid or half-second snapping (KRI-290).
         from app.services.phone_voiceover_cut_editor import (  # noqa: PLC0415
@@ -16188,6 +16220,18 @@ def _montage_layout_suggestion(
     return recommendation.model_dump(mode="json") if recommendation is not None else None
 
 
+def _attach_montage_sentences(job: Job, timeline: dict, assignments: list[dict]) -> None:
+    """Match the owned original to its analysis, independent of source and cut order."""
+    from app.services.montage_captions import source_sentences
+
+    sources = source_sentences(job, assignments)
+    for clip in timeline["clips"]:
+        native = clip.get("native_source") or {}
+        if native.get("local_required") and clip.get("kind") != "image":
+            if lines := sources.get(native.get("media_id")):
+                clip["speech_segments"] = [line.model_dump() for line in lines]
+
+
 @router.get("/{job_id}/variants/{variant_id}/timeline", response_model=TimelineResponse)
 async def get_variant_timeline(
     job_id: str,
@@ -16245,19 +16289,24 @@ async def get_variant_timeline(
             elif existing.get("media_id") != asset["media_id"]:
                 # One source key cannot represent both the saved and staged media.
                 timeline["native_assets"].remove(existing)
-    if (
+    layout = variant is not None and _montage_layout_variant_is_eligible(job, variant)
+    sentences = (
         variant is not None
-        and job.content_plan_item_id is not None
-        and _montage_layout_variant_is_eligible(job, variant)
-    ):
-        item = await db.get(PlanItem, job.content_plan_item_id)
-        if item is not None and item.user_id == job.user_id:
-            timeline["montage_layout_suggestion"] = _montage_layout_suggestion(
-                job,
-                variant,
-                timeline,
-                clip_assignments=list(item.clip_assignments or []),
-            )
+        and variant.get("render_destination") == "device"
+        and variant.get("resolved_archetype") in {"guided_story", "speech_montage"}
+        and variant_id not in projection.media_unavailable_variant_ids
+        and variant_id not in projection.masked_last_good_variant_ids
+    )
+    if job.content_plan_item_id is not None and (layout or sentences):
+        item = await _owned_timeline_item(db, job)
+        if item is not None:
+            assignments = list(item.clip_assignments or [])
+            if sentences:
+                _attach_montage_sentences(job, timeline, assignments)
+            if layout:
+                timeline["montage_layout_suggestion"] = _montage_layout_suggestion(
+                    job, variant, timeline, clip_assignments=assignments
+                )
     return TimelineResponse(**timeline)
 
 

@@ -5080,6 +5080,31 @@
    "app/kria/brief_checks.py",
    "The title lands on a face; that is where the look you picked puts it",
    "Başlık bir yüzün üstüne denk geliyor; seçtiğin görünümde yeri orası"
+   ],
+   [
+   "app/agents/editor_ops_v2/montage_captions.py",
+   "Added captions to selected clips",
+   "Seçilen kliplere altyazı eklendi"
+  ],
+  [
+   "app/kria/route_capabilities/_lines.py",
+   "I can only show these spoken lines with their own clips in a regular montage.",
+   "Bu sözleri kendi klipleriyle yalnızca normal bir montajda gösterebilirim."
+  ],
+  [
+   "app/kria/planner.py",
+   "I couldn't find a complete transcribed line in every requested cut. I left the edit unchanged. Which other clip should I check?",
+   "İstediğin her kesitte tam bir cümle bulamadım. Düzenlemeyi değiştirmedim. Başka hangi klibe bakayım?"
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "I couldn't isolate those captions. Which clip should I caption first?",
+   "Bu altyazıları ayıramadım. Önce hangi klibe altyazı ekleyeyim?"
+  ],
+  [
+   "app/kria/planner.py",
+   "I kept your edit unchanged. Which clip should I caption first?",
+   "Düzenlemeni değiştirmedim. Önce hangi klibe altyazı ekleyeyim?"
   ]
  ],
  "retired": [

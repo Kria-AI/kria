@@ -806,7 +806,9 @@ def test_mixed_media_fallback_prefers_quick_photos_and_longer_videos() -> None:
         video_reuse_policy="distinct_windows",
     )
     assert sum(cut.output_duration_s for cut in cuts) == pytest.approx(4)
-    assert any(cut.media_id == "photo" and 0.5 <= cut.output_duration_s <= 0.8 for cut in cuts)
+    assert any(
+        cut.media_id == "photo" and 0.3 <= cut.output_duration_s <= 1 / 3 + 0.001 for cut in cuts
+    )
     assert any(cut.media_id == "video" and cut.output_duration_s >= 1.5 for cut in cuts)
     assert all(cut.transition == "none" for cut in cuts)
 
@@ -918,7 +920,7 @@ def test_mixed_media_fallback_caps_source_floor_to_low_target_capacity() -> None
             generation="1",
             kind="image",
         )
-        for index in range(7)
+        for index in range(11)
     ]
     profile = MixedMediaTimingProfile(
         image_hold="very_fast", video_hold="longer", boundary_style="cut"
@@ -926,9 +928,9 @@ def test_mixed_media_fallback_caps_source_floor_to_low_target_capacity() -> None
 
     cuts = edit_direction_planner.deterministic_fast_cuts(media, 3, profile)
 
-    assert len({cut.media_id for cut in cuts}) == 6
+    assert len({cut.media_id for cut in cuts}) == 10
     assert sum(cut.output_duration_s for cut in cuts) == pytest.approx(3)
-    assert all(0.5 <= cut.output_duration_s <= 0.8 for cut in cuts)
+    assert all(cut.output_duration_s == pytest.approx(0.3) for cut in cuts)
 
 
 def test_mixed_media_fallback_source_floor_accounts_for_video_hold() -> None:
@@ -957,7 +959,7 @@ def test_mixed_media_fallback_source_floor_accounts_for_video_hold() -> None:
 
     cuts = edit_direction_planner.deterministic_fast_cuts(media, 3, profile)
 
-    assert len({cut.media_id for cut in cuts}) == 4
+    assert len({cut.media_id for cut in cuts}) == 6
     assert sum(cut.output_duration_s for cut in cuts) == pytest.approx(3)
     assert any(
         cut.media_id == "video" and cut.output_duration_s == pytest.approx(1.5) for cut in cuts
@@ -1170,7 +1172,7 @@ def test_real_large_mixed_media_shape_selects_a_timed_subset_without_overlap() -
         ref = by_id[cut.media_id]
         assert cut.transition == "none"
         if ref.kind == "image":
-            assert 0.5 <= cut.output_duration_s <= 0.8
+            assert 0.3 <= cut.output_duration_s <= 1 / 3 + 0.001
         else:
             assert 1.5 <= cut.output_duration_s <= 3.0
             assert cut.source_end_s <= float(ref.duration_s)
