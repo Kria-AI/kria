@@ -4456,7 +4456,11 @@ final class NativeEditorSessionTests: XCTestCase {
     private func showFirstFrame(_ session: NativeEditorSession) async throws {
         for _ in 0..<250 where session.player?.currentItem?.status != .readyToPlay { try await Task.sleep(for: .milliseconds(20)) }
         let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket, "the preview is ready to show a frame")
-        XCTAssertTrue(session.previewFrameWasShown(player: try XCTUnwrap(session.player), ticket: ticket))
+        let player = try XCTUnwrap(session.player)
+        // The canvas offers its report until it is accepted: a preview that replaced another video also needs a frame of
+        // its own (KRI-1910).
+        let shown = await waitUntil(timeout: .seconds(10)) { session.previewFrameWasShown(player: player, ticket: ticket) }
+        XCTAssertTrue(shown)
     }
 
     func testDiskFirstReopenSendsNoRequestBeforeItsFirstFrame() async throws {
@@ -6210,7 +6214,11 @@ final class NativeEditorSessionTests: XCTestCase {
             let player = try XCTUnwrap(session.player)
             XCTAssertEqual(player.currentItem?.status, .readyToPlay)
             let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket)
-            session.previewFrameWasShown(player: player, ticket: ticket)
+            // Offered until accepted, as the canvas does: this preview replaced another one (KRI-1910).
+            let shown = await waitUntil(timeout: .seconds(10)) {
+                session.previewFrameWasShown(player: player, ticket: ticket) && !session.isPreparingCurrentPreview
+            }
+            XCTAssertTrue(shown)
             XCTAssertFalse(session.isPreparingCurrentPreview)
             XCTAssertNil(session.previousPreviewPresentation)
             pinPreviewSources("g3")

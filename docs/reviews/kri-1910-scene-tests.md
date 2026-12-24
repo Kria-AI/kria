@@ -1,7 +1,7 @@
 # Two generated-scene UI tests that failed on the nightly (KRI-1910)
 
-The two tests had different causes: one was a bug in the app, the other was the
-test looking too early.
+Both failures were bugs in the app. The second one was first read as the test
+looking too early; the CI run of that first fix showed there was more to it.
 
 ## 1. The held left-edge trim: an app bug
 
@@ -62,30 +62,100 @@ the edit it began on, and dropped if that is no longer the edit on screen.
 
 The UI test is unchanged; the Dec 24 nightly is its red run.
 
-## 2. The opening scene that looked like the take: the test looked too early
+## 2. The opening scene that looked like the take: the preview said "done" too early
 
 `NativeSceneSegmentUITests.testScenesPreviewAsTheirOwnPartsCannotBeDraggedAndUndoClosesTheirGaps`,
-line 98, "the opening scene is not her take".
+"the opening scene is not her take" (line 98 on main, 109 on this branch).
 
-**Cause.** Both scenes are on the timeline as soon as they are staged, while the
-preview is still being rebuilt. Until the new frame is on screen the editor keeps
-the picture from before the edit, labelled "Updating preview". The test took its
-picture of the opening scene as soon as the rows existed, so it sometimes compared
-her take with her take. All five failed tries (two on Dec 22, one on Dec 23, two
-on Dec 24) measured the same distance, 1.7135416666666667.
+**What was seen**
 
-This is read from the code and the logs. The failed tries' recordings were not
-opened.
+| Run | Measured | Limit |
+|---|---|---|
+| Nightlies: two tries on Dec 22, one on Dec 23, two on Dec 24 | 1.7135416666666667 every time | more than 15 |
+| This branch at `4e7308181` (run 51549972734, attempt 2), first try | 1.557, with the preview's value saying `previewUpToDate:true` | more than 15 |
+| Same run, second try | passed | |
 
-**Fix** (test only). The preview's UI-test value gains `previewUpToDate`, true only
-while the frame on screen is one of the preview built for the current edit
-(`previewShowsCurrentEdit` compares the shown frame's ticket with the current one).
-"Nothing is pending" is not enough: that also becomes true when the wait for a frame
-is given up. The test waits for it before its first and last pictures. It says which
-edit the picture belongs to, not what is in it, and the colour limits are unchanged,
-so a preview that settles without the scene still fails on them, as the five failed
-tries did.
+**First reading, incomplete.** Both scenes are on the timeline as soon as they are
+staged, while the preview is still being rebuilt, and the test took its picture
+without waiting for the preview. That is true, and the test now waits. But on this
+branch it waited, the app said the preview showed the edit, and the picture was
+still her take.
 
-`NativeEditorPreviewWorkSessionTests.testThePreviewShowsTheCurrentEditOnlyAfterThatEditsOwnFrame`
-and one more line in `testRetainedPreviewRetiresWithinTheBoundWhenNoFrameReportArrives`
-cover the ways it could say yes too early.
+**Cause.** An edit the preview cannot take in place builds a new video and hands its
+player to the `AVPlayerLayer` that was showing the old one. The app took the layer's
+`isReadyForDisplay` as "a frame of the new video is on screen". Right after the swap
+that flag can still be true for the old video, so the edit was called shown, and a
+kept picture labelled "Updating preview" was removed, before the new video had drawn
+anything. `docs/reviews/editor-ai-halo-integration.md` had listed this as an open
+proof concern.
+
+The code path and the measurements fit this; no recording of the failed try was
+opened, so the layer's stale flag itself has not been observed directly.
+
+**What a creator saw.** For a moment after such an edit, the picture from before it
+with nothing saying so.
+
+**Fix** (`NativeEditorSession`). In-place edits already waited for a frame of their
+own as well as the layer's report. A swapped-in video now does the same:
+
+- Paused: the still the editor draws from the new video. It is laid over the player,
+  so that image is what the creator sees.
+- Dragging: the first frame a drag draws from the new video.
+- Playing: a frame the new video's own compositor drew
+  (`LivePreviewComposition.observeNextPlaybackFrame`, which now also works before the
+  first in-place update), together with the layer's report.
+
+The layer's report alone is refused and stays on offer. The first video of a canvas is
+unchanged: its layer never showed another one.
+
+Two limits, on purpose:
+
+- A kept picture is still dropped 1.5 s after the new video is ready to play even if
+  no frame was reported (KRI-1230). Then, and when its frame cannot be drawn or
+  observed, the edit is not called shown: `previewShowsCurrentEdit` stays false until a frame comes.
+- While playing, "drawn by the compositor" comes a moment before "on the glass".
+
+**Failure modes, written before the fix**
+
+1. The old video's ready report arrives after the swap: the kept picture is retired,
+   or the edit is called shown, before the new video drew anything. With a kept
+   picture, without one, and playing.
+2. A picture of the old video still being drawn at the swap vouches for the new one.
+3. The new video's frame is there and nobody notices: the layer reported before it,
+   never reports, or the item is ready to play only after its still.
+4. The still cannot be drawn: a working preview turns into a failed one, or the wait
+   never ends.
+5. A drag starts before the still lands and cancels it: the kept picture covers the
+   whole drag.
+6. A pause comes before the first played frame: nothing is left to vouch for the new
+   video.
+7. The first video of a canvas starts to wait for more than its layer.
+
+All in `NativeEditorPreviewWorkSessionTests`:
+
+| Mode | Test |
+|---|---|
+| 1, 2 (negative control) | `testTheOldVideosReadyReportAfterASwapNeverRetiresTheOldPicture` |
+| 1, no kept picture (how the UI test gets there) | `testTheOldVideosReadyReportAfterASwapIsNotTheEditsPictureWithoutAKeptOneEither` |
+| 1, 3 playing | `testAPlayingSwapWaitsForAFrameTheNewVideoPlayed` |
+| 3, 6 | `testTheNewVideosStillIsEnoughHoweverLateItsItemOrItsLayerIs` |
+| 4 | `testAStillThatCannotBeDrawnEndsTheWaitWithoutFailingTheNewPreview` |
+| 5 | `testADragBeforeTheStillLandsShowsTheNewVideoAtOnce` |
+| 7 | `testReadyCompositionStillWaitsForTheOwnedSurfaceAdmissionCallback` (unchanged) |
+
+`NativeEditorPlaybackFrameReceiptTests.testAFreshCompositionsFramesCountOnlyUntilItsFirstUpdate`
+covers the engine half.
+
+**In the UI test**, the preview's value has `previewUpToDate`, true only while the
+frame on screen was accepted for the current edit, and the test waits for it before its
+first and last pictures. The colour limits are unchanged.
+
+**Tests that had to change.** Existing tests reported "ready" once for a preview
+that had replaced another video and expected it to be accepted on the spot, which was
+the bug. They now offer the report until it is accepted, as the canvas does
+(`testRetainedHandoffThatMissesItsPrerollFallsBackToThePlainSwapAndStaysPlayable`,
+`testRejectedFrameReportIsNotConsumedAndTheMatchingReportStillAdmits`, the disk-first
+open helper and the retained-converge test in `NativeEditorSessionTests`, and the
+staged-edit hand-off in `ChatDraftStagingTests`).
+`testRetainedPreviewRetiresWithinTheBoundWhenNoFrameReportArrives` now also withholds
+the still, because the still is a frame report.

@@ -792,7 +792,10 @@ final class ChatDraftStagingTests: XCTestCase {
         XCTAssertEqual(session.loadState, .loaded)
         for _ in 0..<250 where session.player?.currentItem?.status != .readyToPlay { try await Task.sleep(for: .milliseconds(20)) }
         let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket)
-        XCTAssertTrue(session.previewFrameWasShown(player: try XCTUnwrap(session.player), ticket: ticket))
+        let live = try XCTUnwrap(session.player)
+        // The live preview replaced the finished video, so it also needs a frame of its own (KRI-1910).
+        for _ in 0..<500 where !session.previewFrameWasShown(player: live, ticket: ticket) { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(session.previewShowsCurrentEdit)
 
         fake.draftSnapshot = Self.chatSnapshot(textOnly: true, effect: "none")
         await session.synchronizePromptRevision()
