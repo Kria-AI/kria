@@ -35,6 +35,10 @@ case "$mode" in
       "$c/testOpenEditorInsideTheEditorsKriaSheetWithKeyboardOpenReturnsToTheEditor" \
       "$c/testEditorChatDraftPersistsWhenReturningToTheMainChat" \
       "$c/testEditorAIActivityCompletingReducedMotionCapture" \
+      "$c/testEditorAIActivityStopsOnRejectedPromptAndKeepsTheDraft" \
+      "$c/testEditorAIActivityUsesTheLiveRequestAcrossRepeatedPromptsAndBackgrounding" \
+      "$c/testChangedEditorPreviewRetainsOldPictureAndBlocksExportThenSupportsManualUndo" \
+      "$c/testChatUsesTheRequestedUploadAndReturnsToItsTimelinePlacement" \
       "$c/testDiscardingChangesInAChatOpenedEditorKeepsThemOutOfTheNextEditorStateTurn" \
       "$s/testComingBackFromTheEditorAfterASendKeepsTheMainChatDrawn" \
       "$b/testViewQuestionBringsAnOldQuestionOnScreenAndKeepsItThere" \
