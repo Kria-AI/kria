@@ -691,6 +691,7 @@
     "I couldn't turn that request into a change to your draft. Try again.": "Bu isteği taslağında bir değişikliğe dönüştüremedim. Tekrar dene.",
     "I couldn't verify this. Which name, place or date should I check?": "Bunu doğrulayamadım. Hangi adı, yeri veya tarihi araştırayım?",
     "I couldn't write a script from your clips right now. Ask me again, or record or import your own voiceover and I'll plan the edit around it.": "Şu anda kliplerinden bir metin yazamadım. Tekrar sor ya da kendi seslendirmeni kaydet veya içe aktar, düzenlemeyi ona göre planlayayım.",
+    "I couldn't write a title in your video's language just now. Type your own, or ask me to try again.": "Şu an videonun dilinde bir başlık yazamadım. Kendin yazabilir ya da tekrar denememi isteyebilirsin.",
     "I couldn't zoom into all of your recordings, so small text may stay small.": "Kayıtların hepsine yakınlaşamadım, küçük yazılar küçük kalabilir.",
     "I couldn't {action}: {why}.": "{action} mümkün olmadı: {why}.",
     "I couldn’t remove those Visuals. Nothing was changed. I can remove photos and videos you uploaded to Visuals. Tell me which ones.": "Görselleri kaldırma isteğini uygulayamadım. Hiçbir şey değişmedi. Yüklediğin fotoğraf ve videoları kaldırabilirim; hangilerini kaldırmamı istediğini söyle.",

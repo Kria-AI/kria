@@ -488,6 +488,24 @@ def _trim_started(ids: list[str]) -> list[str]:
     return ids[-MAX_STARTED_IDS:]
 
 
+def _video_language(owner_id: uuid.UUID, item_id: uuid.UUID | None) -> str:
+    """The language the clip's writer is told: the video's (`SceneTake.language`); the chat's
+    when it cannot be read, which never costs her the offer."""
+    from app.database import sync_session  # noqa: PLC0415
+    from app.kria.reply_language import current_reply_language  # noqa: PLC0415
+    from app.services.scene_set_backend import load_take  # noqa: PLC0415
+
+    chat = current_reply_language() or ""
+    if item_id is None:
+        return chat
+    try:
+        with sync_session() as db:
+            return load_take(db, owner_id, item_id).language or chat
+    except Exception as exc:  # noqa: BLE001 - a hint for the writer, never a gate
+        log.warning("cutaway_chat.video_language_unread", error_type=type(exc).__name__)
+        return chat
+
+
 async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
     from app.kria.reply_language import reply_language_for, thread_reply_language  # noqa: PLC0415
     from app.kria.runtime import _append_event  # noqa: PLC0415
@@ -502,6 +520,7 @@ async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
     await db.rollback()
     outcomes = []
     with reply_language_for(language or None):
+        written_in = await asyncio.to_thread(_video_language, owner_id, item_id)
         for action in _ACTIONS.validate_python(payload):
             thread = await db.get(CreationThread, thread_id, populate_existing=True)
             if thread is None or item_id is None:
@@ -521,7 +540,7 @@ async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
                 write_prompt,
                 quote=action.quote,
                 idea=action.idea,
-                language=language,
+                language=written_in,
                 creator_id=str(owner_id),
             )
             prompt = prompt_for(action.quote, written)

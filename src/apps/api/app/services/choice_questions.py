@@ -1203,6 +1203,9 @@ class ChoiceCapability:
     client_features: frozenset[str] = frozenset()
     # The intro look she already picked (`ScopedAnswer`), set by `resolve_choices`.
     intro_look_pick: Any = None
+    # KRI-1911: the language of her recorded voiceover (`video_language.voiceover_language`), ""
+    # when there is none or nothing has listened to it yet.
+    voiceover_language: str = ""
 
 
 @dataclass(frozen=True)
@@ -2499,6 +2502,7 @@ def intro_look_offer(
 
     from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
     from app.pipeline import intro_scene_pick as pick  # noqa: PLC0415
+    from app.services.video_language import spoken_in_clips, video_language  # noqa: PLC0415
 
     try:
         asked = _look_ask_target(strategy, media_snapshot, cap, brief)
@@ -2507,7 +2511,14 @@ def intro_look_offer(
         target, policy = asked
         title = target.title
         seed = fit.look_seed(cap.thread_id, cap.creator_id, title)
-        language = pick.language_of(title, current_reply_language())
+        # As each route's render reads it, so the tile spells her title as the video will: the
+        # talk on Talking, nothing on a montage (`_guided_creator_look`), the voiceover on a
+        # Voiceover edit.
+        spoken: list[str] = [cap.voiceover_language] if target.family == "narrated" else []
+        if target.family == "talking":
+            spoken = spoken_in_clips((media_snapshot or {}).get("clip_assignments"))
+        chat = None if target.family == "montage" else current_reply_language()
+        language = pick.language_of(title, video_language(spoken=spoken, chat=chat))
         looks = fit.fitted_intro_looks(
             title, seed, language, pick.excluded_font_families(policy), target.family, target.canvas
         )
