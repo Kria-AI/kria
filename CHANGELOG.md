@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.87.0] - 2026-12-24
+
+### Changed
+- ci: run portable journey API tests beside journey-offline (#2885) <!-- release-pr: 2885 -->
+
 ## [0.92.86.0] - 2026-12-23
 
 ### Changed
