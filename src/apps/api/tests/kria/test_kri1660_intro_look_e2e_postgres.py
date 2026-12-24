@@ -366,7 +366,10 @@ def test_her_tapped_look_is_the_first_render_s_intro(monkeypatch, title, orienta
     look = next(
         look for look in fit.fitted_intro_looks(title, seed, LANGUAGE[title]) if look.key == picked
     )
+    pinned = {"canvas": "portrait", "language": LANGUAGE[title]}
+    assert stamp.pop(fit.TREATMENT_PINNED) == pinned
     assert stamp == fit.creator_stamp(title, seed, picked, look.detail())
+    stamp[fit.TREATMENT_PINNED] = pinned
 
     job = _rendered(monkeypatch, plan, candidates)
     from tests.tasks.test_intro_scene_worker import _title_rows
@@ -388,6 +391,17 @@ def test_her_tapped_look_is_the_first_render_s_intro(monkeypatch, title, orienta
 # -- 5. every other answer renders today's title -----------------------------------------------
 
 
+def without_tile(strategy: dict) -> dict:
+    """The answer as recorded before KRI-1912, or off a card that showed no tile."""
+    strategy = copy.deepcopy(strategy)
+    for row in strategy["choice_answers"]:
+        if row["kind"] == CONFLICT_INTRO_LOOK and "detail" in row:
+            row["detail"].pop(fit.TREATMENT_PINNED, None)
+            if not row["detail"]:
+                del row["detail"]
+    return strategy
+
+
 def _control(monkeypatch, title: str) -> tuple[dict, dict]:
     """Today's dispatch: the kill switch closes the ask, so nothing is asked or stamped."""
     monkeypatch.setattr(settings, "intro_look_ask_min_client_protocol", 999)
@@ -400,12 +414,13 @@ def _control(monkeypatch, title: str) -> tuple[dict, dict]:
     return dispatched
 
 
-@pytest.mark.parametrize("arm", ["just_the_title", "unanswered", "older_title"])
+@pytest.mark.parametrize("arm", ["just_the_title_without_a_tile", "unanswered", "older_title"])
 def test_every_other_answer_renders_today_s_title(monkeypatch, arm):
     title = EN
     user_id, thread_id, item_id, item = _seed(title)
-    if arm == "just_the_title":
+    if arm == "just_the_title_without_a_tile":
         chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=fit.PLAIN))
+        chat["strategy"] = without_tile(chat["strategy"])
         assert chat["asked"]["options"][-1]["key"] == fit.PLAIN
     elif arm == "unanswered":
         chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=None))
@@ -484,6 +499,9 @@ def test_the_finished_render_says_when_her_look_fit_nowhere(monkeypatch, arm):
     user_id, thread_id, item_id, item = _seed(title)
     tap = fit.PLAIN if arm == "just_the_title" else 0
     chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=tap))
+    if arm == "face_fills_the_take":
+        # A look with a tile is drawn there whatever is behind it (KRI-1912's own tests).
+        chat["strategy"] = without_tile(chat["strategy"])
     plan, candidates = _dispatch(item_id, thread_id, chat["strategy"])
     faces = (
         (ProtectedRegion(0.0, 1e6, NormalizedBox(0.01, 0.01, 0.99, 0.99), kind="face"),)

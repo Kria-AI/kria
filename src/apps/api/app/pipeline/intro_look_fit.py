@@ -16,14 +16,23 @@ dispatch turns it back into the job's `intro_scene_ask` with `creator_stamp`, so
 there. The seed (`look_seed`) is the thread, the creator and her title, so every turn offers the
 same looks and her tap stays valid until the title changes.
 
+KRI-1912: what she saw is what is made. A question that showed tiles records on each option how
+its tile was drawn (`treatment_pin`: the canvas, the language, and for "Just the title" the row's
+own style). Her answer carries it as ``treatment_pinned`` and dispatch puts it on the stamp. The
+render then draws a pinned look with `tile_rows`, the function that drew the tile, and no later
+pass recolours, outlines, shrinks or moves it. A stamp without the key (an answer from before the
+key, a text-only card, "you choose", an automatic pick) is drawn as it always was.
+
 Skia is imported lazily (no Skia at import).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import hashlib
-from collections.abc import Collection, Mapping
+import json
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import islice
 from typing import Any
@@ -38,6 +47,16 @@ log = structlog.get_logger(__name__)
 
 MAX_LOOKS = 3
 PLAIN = "plain"
+# KRI-1912: on an answer's ``detail`` (a JSON string), the job's stamp (a dict) and each title row's
+# ``title_look`` (``True``): she picked this from a tile, so it is drawn as the tile.
+TREATMENT_PINNED = "treatment_pinned"
+# What "Just the title"'s tile row says about whose title it is and when it shows, not its style.
+_ROW_IDENTITY = frozenset(
+    {"id", "text", "start_s", "end_s", "role", "source_params", "removed", "behind_subject"}
+)
+_ROW_SPOT = frozenset({"size_px", "x_frac", "y_frac", "max_width_frac", "alignment", "position"})
+# A later ask for one of these is written onto the pinned plain title.
+_ROW_ASKS = ("font_family", "color", "stroke_width", "shadow_enabled")
 # Long enough that only the title's own hold bounds it, as on a take of usual length.
 _TIMELINE_S = 60.0
 
@@ -204,6 +223,213 @@ def ask_evidence(family: str) -> Any:
     )
 
 
+def _canvas_name(canvas: Any) -> str:
+    return "landscape" if canvas.width > canvas.height else "portrait"
+
+
+def _asked_title_rule(policy: Mapping[str, Any] | None) -> dict[str, Any]:
+    from app.schemas.phone_text_style import effective_text_rule  # noqa: PLC0415
+
+    return effective_text_rule({}, dict((policy or {}).get("requested") or {}), "title")
+
+
+def treatment_pin(
+    canvas: Any,
+    language: str | None,
+    *,
+    plain_row: Mapping[str, Any] | None = None,
+    policy: Mapping[str, Any] | None = None,
+) -> str:
+    """How a tile was drawn, as one string (an answer's ``detail`` holds scalars). ``plain_row``
+    is "Just the title"'s own row, styled under ``policy``: unlike a look, nothing else on the
+    answer can draw it again."""
+    pin: dict[str, Any] = {"canvas": _canvas_name(canvas), "language": language}
+    if plain_row is not None:
+        pin["row"] = {k: v for k, v in plain_row.items() if k not in _ROW_IDENTITY}
+        # The style pass's own marks live here: `phone_text_style_version` is what kerns the text.
+        pin["params"] = dict(plain_row.get("source_params") or {})
+        asked = _asked_title_rule(policy)
+        pin["asked"] = {k: asked[k] for k in (*_ROW_ASKS, "position") if k in asked}
+    return json.dumps(pin, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def read_pin(detail: Mapping[str, Any]) -> dict[str, Any] | None:
+    """`treatment_pin` back from an answer's ``detail``; ``None`` without one this build reads."""
+    try:
+        pin = json.loads(detail[TREATMENT_PINNED])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not isinstance(pin, dict) or pin.get("canvas") not in ("portrait", "landscape"):
+        return None
+    return pin
+
+
+def drawn_for(pin: Mapping[str, Any], canvas: Any) -> bool:
+    return pin.get("canvas") == _canvas_name(canvas)
+
+
+def mark_pinned(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """``rows`` marked as picked from a tile, for every later pass (`is_pinned_row`)."""
+    from app.pipeline.phone_title_look import TITLE_LOOK_PARAM  # noqa: PLC0415
+
+    out = []
+    for row in rows:
+        params = dict(row.get("source_params") or {})
+        params[TITLE_LOOK_PARAM] = {**(params.get(TITLE_LOOK_PARAM) or {}), TREATMENT_PINNED: True}
+        out.append({**row, "source_params": params})
+    return out
+
+
+def is_pinned_row(row: Mapping[str, Any]) -> bool:
+    from app.pipeline.phone_title_look import TITLE_LOOK_PARAM  # noqa: PLC0415
+
+    look = (row.get("source_params") or {}).get(TITLE_LOOK_PARAM) or {}
+    return bool(look.get(TREATMENT_PINNED))
+
+
+def tile_rows(
+    stamp: Mapping[str, Any],
+    title: str,
+    *,
+    family: str,
+    canvas: Any,
+    language: str | None,
+    start_s: float = 0.0,
+    end_s: float | None = None,
+) -> list[dict[str, Any]] | None:
+    """The one drawing of a picked look, for its tile and for the render of a pinned stamp:
+    ``stamp``'s first candidate, zone and ink on what the ask assumes of her footage
+    (`ask_evidence`), shown over ``[start_s, end_s]``. ``None`` when it does not fit there."""
+    from app.pipeline import intro_styles as styles  # noqa: PLC0415
+    from app.pipeline.phone_title_look import _HOLD_S  # noqa: PLC0415
+    from app.pipeline.title_family import retime_title_rows  # noqa: PLC0415
+
+    [candidate, *_] = stamp["candidates"]
+    rows, _receipt, _info = pick.fit_intro_scene(
+        {**stamp, "candidates": [{**candidate, "zones": candidate["zones"][:1]}]},
+        title,
+        canvas=canvas,
+        timeline_duration_s=_TIMELINE_S,
+        duration_s=float(_HOLD_S),
+        language=language,
+        place=styles.place_with(ask_evidence(family), canvas),
+    )
+    if rows is None:
+        return None
+    end = start_s + float(_HOLD_S) if end_s is None else end_s
+    return retime_title_rows(styles.remap_to_route(rows, family), start_s, end)
+
+
+def pinned_look(
+    stamp: Mapping[str, Any],
+    title: str,
+    *,
+    family: str,
+    canvas: Any,
+    window: tuple[float, float],
+    refit: pick.Place | None = None,
+    strict: bool = False,
+) -> tuple[list[dict[str, Any]] | None, dict[str, Any]]:
+    """A look picked from a tile (``stamp`` carries its pin) as the render's title rows, with the
+    trace info `intro_scene_pick.fit_intro_scene` gives. Without ``refit`` it is the tile.
+    ``refit`` is the render's real placement, for a title that cannot sit where the tile showed
+    it: the size and spot are fitted there, and where nothing fits it takes the spot a tile on
+    this canvas would (never with ``strict``: she asked for something to be kept clear)."""
+    language = stamp[TREATMENT_PINNED].get("language")
+    start, end = window
+    rows, info = None, {}
+    if refit is not None:
+        rows, _receipt, info = pick.fit_intro_scene(
+            stamp,
+            title,
+            canvas=canvas,
+            timeline_duration_s=max(_TIMELINE_S, end),
+            duration_s=end - start,
+            language=language,
+            place=refit,
+        )
+    if rows is None and not strict:
+        rows = tile_rows(
+            stamp,
+            title,
+            family=family,
+            canvas=canvas,
+            language=language,
+            start_s=start,
+            end_s=end,
+        )
+        [candidate, *_] = stamp["candidates"]
+        info = {
+            **info,
+            "version": pick.INTRO_SCENE_VERSION,
+            "seed": stamp.get("seed"),
+            "reason": "ok" if rows else "no_candidate_fits",
+        }
+        if rows:
+            info["chosen"] = {
+                "candidate": 0,
+                "font_pair": candidate["font_pair"],
+                "zone": candidate["zones"][0],
+                "ink": stamp["inks"][0],
+                "source": "creator",
+            }
+    info = {**info, TREATMENT_PINNED: True}
+    return (mark_pinned(rows) if rows else None), info
+
+
+def pinned_plain_title(plan: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The job's pinned "Just the title" (`plain_stamp`), else ``None``."""
+    raw = (plan or {}).get(pick.INTRO_SCENE_ASK_FIELD)
+    pin = raw.get(TREATMENT_PINNED) if isinstance(raw, Mapping) else None
+    if not isinstance(pin, Mapping) or not isinstance(pin.get("row"), Mapping):
+        return None
+    return dict(raw)
+
+
+def pinned_plain_row(
+    row: Mapping[str, Any],
+    pin: Mapping[str, Any],
+    *,
+    keep_spot: bool,
+    policy: Mapping[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """``row``, the route's own plain title, in the style "Just the title"'s tile showed. A style
+    she asked for after the tile is drawn over it. Without ``keep_spot`` the size and spot stay
+    ``row``'s. ``None`` when she asked for another place, or a font that cannot draw her words:
+    the route's own style pass answers those."""
+    from app.pipeline.phone_text_style import drawable_family  # noqa: PLC0415
+    from app.pipeline.phone_title_look import TITLE_LOOK_PARAM  # noqa: PLC0415
+
+    now, then = _asked_title_rule(policy), pin.get("asked") or {}
+    if now.get("position") != then.get("position"):
+        return None
+    style = {"color": "#FFFFFF", **pin["row"]}
+    if not keep_spot:
+        style = {k: v for k, v in style.items() if k not in _ROW_SPOT}
+        style.update({k: row[k] for k in _ROW_SPOT if k in row})
+    later = {k: now[k] for k in _ROW_ASKS if k in now and now[k] != then.get(k)}
+    if "font_family" in later:
+        family = drawable_family(later["font_family"], [str(row.get("text") or "")])
+        if family is None:
+            return None
+        later["font_family"] = family
+    if "stroke_width" in later:
+        style.pop("stroke_color", None)
+    params = {
+        **(pin.get("params") or {}),
+        **(row.get("source_params") or {}),
+        TITLE_LOOK_PARAM: {
+            "line": 1,
+            "lines": 1,
+            "style": PLAIN,
+            TREATMENT_PINNED: True,
+            **({pick.COLOUR_ASKED_PARAM: True} if "color" in later else {}),
+        },
+    }
+    identity = {k: v for k, v in row.items() if k in _ROW_IDENTITY}
+    return {**identity, **style, **later, "source_params": params}
+
+
 @functools.lru_cache(maxsize=64)
 def _fitted(
     title: str,
@@ -246,7 +472,7 @@ def _fitted(
     except Exception as exc:  # noqa: BLE001 - no looks only means no question
         log.warning("intro_look.fit_failed", error=str(exc)[:200])
         return ()
-    candidates = (
+    fitted = (
         IntroLook(
             key=look.key,
             zone=look.zone,
@@ -263,6 +489,11 @@ def _fitted(
         for look in looks
         if not pick.pair_uses_font(look.key, excluded)
     )
+    candidates = (
+        dataclasses.replace(look, rows=tuple(rows))
+        for look in fitted
+        if (rows := _tile_of(look, title, seed, language, family, canvas)) is not None
+    )
     if family == "talking":
         # Approval can still choose landscape. Check the exact previewed stamp, not another style.
         return tuple(
@@ -272,6 +503,15 @@ def _fitted(
             )
         )
     return tuple(islice(candidates, MAX_LOOKS))
+
+
+def _tile_of(
+    look: IntroLook, title: str, seed: str, language: str | None, family: str, canvas: Canvas
+) -> list[dict[str, Any]] | None:
+    stamp = creator_stamp(title, seed, look.key, look.detail())
+    if stamp is None:
+        return None
+    return tile_rows(stamp, title, family=family, canvas=canvas, language=language)
 
 
 def _fits_landscape(title: str, seed: str, language: str | None, look: IntroLook) -> bool:
@@ -318,6 +558,7 @@ def creator_stamp(
     if scene_mod.check_scene(scene, title, scene_mod.issue_menu(title)) is not None:
         return None
     assert scene.zone and scene.ink
+    pin = read_pin(detail)
     order = pick.ink_order(f"{seed}|{font_pair}")  # `intro_styles.first_light_ink`'s order
     return {
         "version": pick.INTRO_SCENE_VERSION,
@@ -335,4 +576,20 @@ def creator_stamp(
         ],
         "excluded": [],
         "source": "creator",
+        **({TREATMENT_PINNED: pin} if pin is not None else {}),
+    }
+
+
+def plain_stamp(seed: str, detail: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The stamp for "Just the title" picked from its tile. It names no candidate, so
+    `intro_scene_pick.pinned_intro_scene` (and a worker from before KRI-1912) reads no look in
+    it. ``None`` without a tile: the plain title is today's."""
+    pin = read_pin(detail)
+    if pin is None or not isinstance(pin.get("row"), dict):
+        return None
+    return {
+        "version": pick.INTRO_SCENE_VERSION,
+        "seed": seed,
+        "source": "creator",
+        TREATMENT_PINNED: pin,
     }
