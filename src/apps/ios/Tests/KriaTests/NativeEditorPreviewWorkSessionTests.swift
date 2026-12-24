@@ -37,6 +37,27 @@ import XCTest
         XCTAssertNil(session.previousPreviewPresentation)
     }
 
+    /// KRI-1910: what the scene UI test waits for before it compares pictures. Ways it could say yes too early, written
+    /// before the code: the preview is built but its frame was not shown; an edit was made and the picture is still the
+    /// one before it; the wait for the frame was given up (`testRetainedPreviewRetiresWithinTheBoundWhenNoFrameReportArrives`).
+    func testThePreviewShowsTheCurrentEditOnlyAfterThatEditsOwnFrame() async throws {
+        let file = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
+        let session = NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
+                                          operations: LocalEditorOperations())
+        session.beginPreviewPresentation()
+        defer { session.endPreviewPresentation() }
+        XCTAssertFalse(session.previewShowsCurrentEdit)
+        await session.prepareFixtureSourcePreview(url: file)
+        try await waitForReadyItem(of: session)
+        XCTAssertFalse(session.previewShowsCurrentEdit, "built, not shown")
+        let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket)
+        XCTAssertTrue(session.previewFrameWasShown(player: try XCTUnwrap(session.player), ticket: ticket))
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+
+        session.stageSceneSegmentFixtureDrafts()
+        XCTAssertFalse(session.previewShowsCurrentEdit, "from the moment the scenes are in the edit the picture is the one before them")
+    }
+
     func testSameTargetReloadInvalidatesDelayedWorkAndItsStaleCleanup() async throws {
         let file = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
         let session = NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
@@ -187,6 +208,7 @@ import XCTest
         }
         XCTAssertTrue(retired, "The live preview must become visible within the bound")
         XCTAssertFalse(session.isPreparingCurrentPreview)
+        XCTAssertFalse(session.previewShowsCurrentEdit, "nothing is pending any more, yet no frame of this preview was reported")
         XCTAssertTrue(session.canDisplayCurrentPlayer)
         session.togglePlayback()
         XCTAssertTrue(session.isPlaying)

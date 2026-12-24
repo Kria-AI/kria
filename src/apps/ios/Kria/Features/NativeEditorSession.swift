@@ -1705,7 +1705,7 @@ enum EditorOpenIntent { case warm, open }
     private var settledCardFiles: (item: String, files: Set<String>)?
     /// KRI-1790: an edge drag on a video card that ended while her Visuals had not said whether it shows a scene, and the
     /// edit as it was then. It lands when they answer (`resolveSceneKindWait`).
-    private var heldSceneEdgeDrag: (edit: ActiveTimedEdit, document: EditorDocument)?
+    private var heldSceneEdgeDrag: ActiveTimedEdit?
     /// Clears a scene's limit hint a moment after the drag that hit it ends (KRI-1790).
     private var sceneLimitHintClear: Task<Void, Never>?
     /// `GET /sound-effects` catalog for the Effects tab's browse list.
@@ -1937,6 +1937,11 @@ enum EditorOpenIntent { case warm, open }
                 retainedPreview.stillTime, previousPreviewStatus)
     }
     var isShowingPreviousPreview: Bool { previousPreviewPresentation != nil }
+    /// Whether the picture on screen was made for the edit as it is now: a frame of the current preview was shown.
+    /// `isPreparingCurrentPreview` also turns false when the wait for that frame is given up (KRI-1910).
+    var previewShowsCurrentEdit: Bool {
+        previewPresentationActive && admittedPreview?.ticket == currentPreviewWork && player?.currentItem === admittedPreview?.item
+    }
 
     func beginPreviewPresentation() {
         previewPresentationActive = true
@@ -10162,7 +10167,13 @@ enum EditorOpenIntent { case warm, open }
     /// (`readFollows`) a drag this answer did not settle goes on waiting for that one.
     private func resolveSceneKindWait(readFailed: Bool, readFollows: Bool = false) {
         if var active = activeTimedEdit, active.waitingForSceneKind {
-            if !sceneKindUnknown(active.selection, in: document) {
+            if document != active.baseline {
+                // KRI-1910: another edit (Undo or a move with a second finger) or another item replaced what this drag began
+                // on. It has moved nothing yet, and landing it would write that older edit back.
+                activeTimedEdit = nil
+                if splitTrimHint == Self.checkingVisualHint { splitTrimHint = nil }
+                flushDeferredSourcePreviewUpdate()
+            } else if !sceneKindUnknown(active.selection, in: document) {
                 active.waitingForSceneKind = false
                 activeTimedEdit = active
                 if splitTrimHint == Self.checkingVisualHint { splitTrimHint = nil }
@@ -10172,17 +10183,17 @@ enum EditorOpenIntent { case warm, open }
             }
         }
         guard let held = heldSceneEdgeDrag else { return }
-        if readFollows, sceneKindUnknown(held.edit.selection, in: document) { return }
+        if readFollows, sceneKindUnknown(held.selection, in: document) { return }
         heldSceneEdgeDrag = nil
         if activeTimedEdit == nil, splitTrimHint == Self.checkingVisualHint { splitTrimHint = nil }
-        // Something else changed the edit first: the drag no longer applies to what she sees.
-        guard activeTimedEdit == nil, document == held.document else { return }
-        guard !sceneKindUnknown(held.edit.selection, in: document) else {
+        // Something else changed the edit first, while the finger was down or since: the drag no longer applies to what she sees.
+        guard activeTimedEdit == nil, document == held.baseline else { return }
+        guard !sceneKindUnknown(held.selection, in: document) else {
             splitTrimHint = Self.uncheckedVisualHint
             clearSceneHintSoon()
             return
         }
-        var edit = held.edit
+        var edit = held
         edit.waitingForSceneKind = false
         activeTimedEdit = edit
         updateTimedEdit(by: edit.lastTranslation, gestureID: edit.gestureID)
@@ -13013,7 +13024,7 @@ enum EditorOpenIntent { case warm, open }
         // KRI-1790: an edge that ended while her Visuals had not answered lands when they do.
         if let ended, ended.waitingForSceneKind {
             if abs(ended.lastTranslation - ended.translationOrigin) > 1e-9 {
-                heldSceneEdgeDrag = (ended, document)
+                heldSceneEdgeDrag = ended
                 splitTrimHint = Self.checkingVisualHint
                 learnPlacedScenes(in: document)
                 flushDeferredSourcePreviewUpdate()

@@ -41,8 +41,25 @@ the drag waiting for the read that follows.
 4. The first answer does not settle the card, and the drag is dropped instead of
    waiting for the next one.
 
+5. Something else changes the edit while the drag waits, and the answer writes the
+   edit as it was when the drag began, trimmed, over that change.
+6. Another item is opened while the drag waits, and the answer writes the first
+   item's edit into it.
+
 1 to 3: `NativeEditorSessionTests.testAWaitingEdgeLandsOnTheFirstAnswerThoughAnotherReadFollows`.
 4: `testAWaitingEdgeTheFirstAnswerDoesNotSettleLandsOnTheNextOne`.
+5: `testAWaitingEdgeIsDroppedWhenAnotherEditFollowsIt`,
+`testAWaitingEdgeStillUnderTheFingerIsDroppedWhenAnotherEditLands`,
+`testAWaitingEdgeLiftedAfterAnotherEditIsDropped`.
+6: `testAWaitingEdgeNeverReachesAnotherItem`,
+`testAWaitingEdgeStillUnderTheFingerNeverReachesAnotherItem`.
+
+**5 and 6 came from Tadic's review.** A drag that had ended was already compared with
+the edit on screen, but only from the moment the finger lifted. One still under the
+finger was not compared at all, and Undo is not blocked while a finger holds an edge.
+That gap is older than this change (KRI-1790). A waiting drag is now compared with
+the edit it began on, and dropped if that is no longer the edit on screen.
+
 The UI test is unchanged; the Dec 24 nightly is its red run.
 
 ## 2. The opening scene that looked like the take: the test looked too early
@@ -60,7 +77,15 @@ on Dec 24) measured the same distance, 1.7135416666666667.
 This is read from the code and the logs. The failed tries' recordings were not
 opened.
 
-**Fix** (test only). The preview's UI-test value gains `previewUpToDate`, true once
-the frame for the current edit has been admitted (`isPreparingCurrentPreview` is
-false). The test waits for it before its first and last pictures. The colour limits
-are unchanged, so a preview that settles without the scene still fails.
+**Fix** (test only). The preview's UI-test value gains `previewUpToDate`, true only
+while the frame on screen is one of the preview built for the current edit
+(`previewShowsCurrentEdit` compares the shown frame's ticket with the current one).
+"Nothing is pending" is not enough: that also becomes true when the wait for a frame
+is given up. The test waits for it before its first and last pictures. It says which
+edit the picture belongs to, not what is in it, and the colour limits are unchanged,
+so a preview that settles without the scene still fails on them, as the five failed
+tries did.
+
+`NativeEditorPreviewWorkSessionTests.testThePreviewShowsTheCurrentEditOnlyAfterThatEditsOwnFrame`
+and one more line in `testRetainedPreviewRetiresWithinTheBoundWhenNoFrameReportArrives`
+cover the ways it could say yes too early.
