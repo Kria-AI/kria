@@ -877,6 +877,7 @@ def gate_journey(needs, event):
         "changes",
         "journey-mapping",
         "journey-offline",
+        "journey-offline-batch",
         "journey-library",
         "journey-native",
     }
@@ -937,6 +938,7 @@ def gate_journey(needs, event):
     for job, selected in (
         ("journey-mapping", journey),
         ("journey-offline", journey),
+        ("journey-offline-batch", journey),
         ("journey-library", "kri-384-library-ingest" in selected),
         ("journey-native", native),
     ):
