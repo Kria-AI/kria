@@ -209,5 +209,18 @@ the bug. They now offer the report until it is accepted, as the canvas does
 `testRejectedFrameReportIsNotConsumedAndTheMatchingReportStillAdmits`, the disk-first
 open helper and the retained-converge test in `NativeEditorSessionTests`, and the
 staged-edit hand-off in `ChatDraftStagingTests`).
+
+`testDiskFirstReopenSendsNoRequestBeforeItsFirstFrame` failed once more in run 51588565308
+(the only failure in 4,116 unit tests), because its helper kept reporting one player and one
+ticket. The preview's still had been accepted without a report. That started the open's
+re-read of the server, as it should: the test's next check, that the re-read was sent,
+passed although its fallback timer was 20 s away. The re-read replaced the preview, so the
+kept player and ticket could never count again. The canvas always reports the current
+ones, and now the helper does too. The test also holds the still back now: a ready layer
+without the picture must not count and must send nothing, and only then is the still drawn.
+
+**Not changed here, older than this PR (KRI-1680):** that re-read replaces the preview even
+when the server has nothing newer. The loaded document carries revision number 0 and the
+re-read one none, so they compare as different and the preview is built again.
 `testRetainedPreviewRetiresWithinTheBoundWhenNoFrameReportArrives` now also withholds
 the still, because the still is a frame report.

@@ -4403,8 +4403,9 @@ final class NativeEditorSessionTests: XCTestCase {
                 outputVariantID: "variant", runtimeVersion: 2, serverRevision: 5, activeJobID: jobID, activePlanItemID: "item")
         }
         /// A session as a new launch makes it: nothing in memory, the account's folder on disk.
-        func newSession(bound: Duration = .seconds(30)) -> NativeEditorSession {
-            let session = NativeEditorSession(project: project)
+        func newSession(bound: Duration = .seconds(30),
+                        previewFrameRenderer: @escaping NativePreviewFrameRenderer = NativePreviewImageRequest.render) -> NativeEditorSession {
+            let session = NativeEditorSession(project: project, previewFrameRenderer: previewFrameRenderer)
             session.openSnapshots = EditorOpenSnapshots(root: root)
             session.diskOpenRevalidationBound = bound
             return session
@@ -4453,14 +4454,29 @@ final class NativeEditorSessionTests: XCTestCase {
         return DiskCandidate(fake: fake, uploads: uploads, threadID: threadID, jobID: jobID, root: root)
     }
 
+    /// Reports the way the canvas does: the player and ticket of this moment, offered until a frame counts as shown. A
+    /// preview that replaced another video needs a frame of its own for that (KRI-1910), and once it is shown the open's
+    /// re-read can put another preview in its place, so a player and ticket kept from before may never count again.
     private func showFirstFrame(_ session: NativeEditorSession) async throws {
         for _ in 0..<250 where session.player?.currentItem?.status != .readyToPlay { try await Task.sleep(for: .milliseconds(20)) }
-        let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket, "the preview is ready to show a frame")
-        let player = try XCTUnwrap(session.player)
-        // The canvas offers its report until it is accepted: a preview that replaced another video also needs a frame of
-        // its own (KRI-1910).
-        let shown = await waitUntil(timeout: .seconds(10)) { session.previewFrameWasShown(player: player, ticket: ticket) }
+        XCTAssertNotNil(session.admissiblePreviewDisplayTicket, "the preview is ready to show a frame")
+        let shown = await waitUntil(timeout: .seconds(10)) {
+            guard let player = session.player, let ticket = session.admissiblePreviewDisplayTicket else { return false }
+            return session.previewFrameWasShown(player: player, ticket: ticket, layerStartedEmpty: true) || session.previewShowsCurrentEdit
+        }
         XCTAssertTrue(shown)
+    }
+
+    /// Holds a preview's paused pictures back until the test lets them be drawn.
+    @MainActor private final class StillGate {
+        var isOpen = false
+        private(set) var asked = 0
+
+        func render(_ generator: AVAssetImageGenerator, at time: CMTime) async throws -> NativePreviewFrame {
+            asked += 1
+            while !isOpen { try await Task.sleep(for: .milliseconds(10)) }
+            return try await NativePreviewImageRequest.render(generator: generator, time: time)
+        }
     }
 
     func testDiskFirstReopenSendsNoRequestBeforeItsFirstFrame() async throws {
@@ -4471,14 +4487,23 @@ final class NativeEditorSessionTests: XCTestCase {
         // A new launch: capabilities have not answered yet, so the account's saved copy decides.
         c.fake.savedCreationCapabilities = c.fake.cachedCreationCapabilities
         c.fake.cachedCreationCapabilities = nil
-        let reopened = c.newSession()
+        // The paused preview's still is its first frame, and it can land while the open is still finishing.
+        let stills = StillGate()
+        let reopened = c.newSession(previewFrameRenderer: stills.render)
         reopened.beginPreviewPresentation()
         defer { reopened.endPreviewPresentation() }
         let before = c.requests, draftsBefore = c.fake.draftCallCount, routesBefore = c.requestsByRoute
         await c.open(reopened)
         XCTAssertEqual(reopened.loadState, .loaded)
         XCTAssertEqual(reopened.sourcePreviewState, .ready, "the preview is built from what is on the phone")
+        let asked = await waitUntil(timeout: .seconds(10)) { stills.asked > 0 && reopened.player?.currentItem?.status == .readyToPlay }
+        XCTAssertTrue(asked, "only its picture is missing")
+        // The canvas's layer is ready, the picture is not there: that is not a frame, and sends nothing.
+        XCTAssertFalse(reopened.previewFrameWasShown(player: try XCTUnwrap(reopened.player),
+                                                     ticket: try XCTUnwrap(reopened.admissiblePreviewDisplayTicket), layerStartedEmpty: true))
+        try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(c.requests, before, "no request between the open and its first frame: \(routesBefore) -> \(c.requestsByRoute)")
+        stills.isOpen = true
         try await showFirstFrame(reopened)
         let revalidated = await waitUntil(timeout: .seconds(5)) { c.fake.draftCallCount > draftsBefore }
         XCTAssertTrue(revalidated, "once its frame is on screen the open asks the server for anything newer")

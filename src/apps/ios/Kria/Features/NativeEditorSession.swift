@@ -2922,7 +2922,8 @@ enum EditorOpenIntent { case warm, open }
     convenience init(
         project: ProjectSummary,
         operations: any EditorOperations = LocalEditorOperations(),
-        initialPlaybackURL: URL? = nil
+        initialPlaybackURL: URL? = nil,
+        previewFrameRenderer: @escaping NativePreviewFrameRenderer = NativePreviewImageRequest.render
     ) {
         self.init(
             draft: EditorDraft(projectID: project.id, clips: [], text: [], captions: CaptionStyle(enabled: false, style: "sentence"), music: nil, revision: 0),
@@ -2934,7 +2935,8 @@ enum EditorOpenIntent { case warm, open }
             // whatever a cached ProjectSummary happened to hold — the shared
             // chat-editor session's path, and the source of KRI-91's stale
             // "old video, then the correct one ~10s later" report.
-            trustsInitialPlaybackURL: initialPlaybackURL != nil
+            trustsInitialPlaybackURL: initialPlaybackURL != nil,
+            previewFrameRenderer: previewFrameRenderer
         )
         // A production editor starts fail-closed until the authoritative
         // variant advertises its renderer capabilities. The draft initializer
