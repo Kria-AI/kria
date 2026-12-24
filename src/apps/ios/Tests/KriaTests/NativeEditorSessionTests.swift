@@ -2766,6 +2766,76 @@ final class NativeEditorSessionTests: XCTestCase {
         await assertPlays(session, "photo-1", "the new picture plays on")
     }
 
+    // MARK: KRI-1910 an edge drag waiting for her Visuals takes the first answer that settles its card
+    //
+    // Failure modes, written before the fix:
+    // 1. The first answer names the card a scene, another read follows it (the Visuals panel opened meanwhile), and the
+    //    drag goes on waiting: "Checking this visual…" for a second round trip, for ever if that one never comes.
+    // 2. The follow-up fails, and the drag the first answer settled is dropped with "Couldn't check this visual".
+    // 3. The drag lands twice: on the first answer and again when the last one arrives.
+    // 4. The first answer does not settle the card (it was placed after that read left), and the drag is dropped then
+    //    instead of waiting for the read that can.
+
+    /// Version 2 is on the card, a read of her Visuals is held on the wire, the Visuals panel has asked for another one,
+    /// and the card's leading edge was dragged 0.15 s meanwhile. `firstListsIt`: whether the held read left late enough
+    /// to list the version's file.
+    private func dragWhileVisualsAreOut(firstListsIt: Bool) async throws -> (NativeEditorSession, EditorCommitSpy, reads: [Task<Bool, Never>]) {
+        let (session, fake) = try await Self.versionSession()
+        let listed = try XCTUnwrap(fake.visualPool)
+        fake.visualPool = [listed[0]]
+        await session.refreshVisualLibrary()
+        let quiet = await waitUntil(timeout: .seconds(20)) { !session.visualLibraryLoading && session.sourcePreviewState == .ready }
+        XCTAssertTrue(quiet, "setup: the editor knows version 1 only, and no read is out")
+
+        if firstListsIt { fake.visualPool = listed }
+        fake.suspendNextVisuals = true
+        let first = Task { await session.refreshVisualLibrary(quiet: true) }
+        let held = await waitUntil(timeout: .seconds(10)) { fake.visualsIsSuspended }
+        XCTAssertTrue(held, "setup: a read is on the wire")
+        fake.visualPool = listed
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        let panel = Task { await session.refreshVisualLibrary() }
+        for _ in 0..<20 { await Task.yield() }
+        Self.trim(session, .leading, by: 0.15)
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.2, 0.8, from: 0), "nothing moves while the card's kind is unknown")
+        XCTAssertNotNil(session.splitTrimHint, "the timeline says the edge is waiting")
+        return (session, fake, [first, panel])
+    }
+
+    func testAWaitingEdgeLandsOnTheFirstAnswerThoughAnotherReadFollows() async throws {
+        let (session, fake, reads) = try await dragWhileVisualsAreOut(firstListsIt: true)
+        let calls = fake.visualsCallCount
+        fake.visualPool = nil   // the follow-up will fail
+        fake.suspendNextVisuals = true
+        fake.resumeVisuals()
+        let following = await waitUntil(timeout: .seconds(10)) { fake.visualsCallCount > calls && fake.visualsIsSuspended }
+        XCTAssertTrue(following, "setup: the panel's read is out")
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.35, 0.8, from: 0.15), "the drag landed as a trim on the first answer")
+        XCTAssertNil(session.splitTrimHint, "and the timeline stopped saying it is checking")
+
+        fake.resumeVisuals()
+        for read in reads { _ = await read.value }
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.35, 0.8, from: 0.15), "the read after it changes nothing")
+        XCTAssertNil(session.splitTrimHint, "a failed read after the answer does not say the visual couldn't be checked")
+        session.undo()
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.2, 0.8, from: 0), "one Undo takes the whole drag back")
+    }
+
+    func testAWaitingEdgeTheFirstAnswerDoesNotSettleLandsOnTheNextOne() async throws {
+        let (session, fake, reads) = try await dragWhileVisualsAreOut(firstListsIt: false)
+        let calls = fake.visualsCallCount
+        fake.suspendNextVisuals = true
+        fake.resumeVisuals()
+        let following = await waitUntil(timeout: .seconds(10)) { fake.visualsCallCount > calls && fake.visualsIsSuspended }
+        XCTAssertTrue(following, "setup: the panel's read is out")
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.2, 0.8, from: 0), "the older list says nothing about this card")
+        XCTAssertNotNil(session.splitTrimHint, "the edge is still waiting")
+
+        fake.resumeVisuals()
+        for read in reads { _ = await read.value }
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.35, 0.8, from: 0.15), "the drag was kept for the read that lists the card")
+    }
+
     func testB2AnUnsavedTrimComesBackWithItsVersion() async throws {
         let (session, fake) = try await Self.versionSession()
         await session.refreshVisualLibrary()

@@ -307,7 +307,7 @@ struct NativeVideoPreview: View {
         let captionStillReady = session.selection.map { selection in
             selection.kind == .captionCue && textFrame?.caption == session.captionStill(id: selection.id) && timeMatches
         } ?? false
-        return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewClockTime:\(clock.currentTime);\(uiTestingPictureLayouts)dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
+        return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewUpToDate:\(session.hasSourcePreview && !session.isPreparingCurrentPreview);previewClockTime:\(clock.currentTime);\(uiTestingPictureLayouts)dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
     }
 
     /// `id=x,y,scale` per picture, `*` after one the creator placed by hand; only for the picture-placement fixture.

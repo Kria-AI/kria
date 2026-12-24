@@ -47,6 +47,16 @@ final class NativeSceneSegmentUITests: XCTestCase {
                     withVelocity: 20, thenHoldForDuration: 0.3)
     }
 
+    /// Waits until the preview has drawn the edit on the timeline. While it rebuilds, the editor keeps showing the picture
+    /// from before the edit ("Updating preview"), so a screenshot taken as soon as a scene is on the timeline can still
+    /// show her take (KRI-1910).
+    private func waitForUpToDatePreview(_ app: XCUIApplication, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        let preview = element(app, "native-editor-preview")
+        let drawn = NSPredicate { _, _ in (preview.value as? String ?? "").contains("previewUpToDate:true") }
+        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: drawn, object: preview)], timeout: 30)
+        XCTAssertEqual(result, .completed, "\(message): \(preview.value as? String ?? "no value")", file: file, line: line)
+    }
+
     /// What the preview shows, reduced to 8x8 colour cells of the screenshot.
     private func previewColor(_ app: XCUIApplication) -> [Double] {
         let image = app.screenshot().image
@@ -82,6 +92,7 @@ final class NativeSceneSegmentUITests: XCTestCase {
         XCTAssertTrue(between.waitForExistence(timeout: 10), "the scene between her sentences is on the timeline")
         XCTAssertFalse(element(app, "native-editor-preview-fallback").exists, "the live preview, not the finished MP4")
         let full = seconds(duration)
+        waitForUpToDatePreview(app, "the preview draws both scenes")
         attach(app, "Both scenes staged: the preview opens on the opening scene")
         let openingColor = previewColor(app)
 
@@ -132,6 +143,7 @@ final class NativeSceneSegmentUITests: XCTestCase {
         waitForLength(duration, full - 2 * Self.sceneS, "the take alone, as before any scene")
         scrub(by: -10, pixelsPerSecond: pixelsPerSecond, in: app)
         XCTAssertEqual(currentTime(app), 0, accuracy: 0.1)
+        waitForUpToDatePreview(app, "the preview draws the take without the scenes")
         attach(app, "After two Undos: the take as it was, from its first second")
         XCTAssertGreaterThan(distance(previewColor(app), openingColor), 15, "second 0 is her take again, not the scene")
     }

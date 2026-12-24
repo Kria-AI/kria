@@ -8141,14 +8141,16 @@ enum EditorOpenIntent { case warm, open }
         let item = itemID
         let asked = Set(document.mediaOverlays.compactMap(placedVideoFile))
         let stored = await readVisualLibrary(quiet: quiet)
-        if stored, let item, item == itemID {
-            // KRI-1790: every video card the read was asked about is settled now, whether her Visuals list it or not.
-            let known = settledCardFiles?.item == item ? settledCardFiles?.files ?? [] : []
-            settledCardFiles = (item, known.union(asked))
-        }
+        if stored, let item, item == itemID { settleCardFiles(asked, of: item) }
         // Another read still out answers for the waiting edges when it lands.
         if !visualLibraryLoading { resolveSceneKindWait(readFailed: !stored) }
         return stored
+    }
+
+    /// KRI-1790: every video card a finished read was asked about is settled, whether her Visuals list it or not.
+    private func settleCardFiles(_ asked: Set<String>, of item: String) {
+        let known = settledCardFiles?.item == item ? settledCardFiles?.files ?? [] : []
+        settledCardFiles = (item, known.union(asked))
     }
 
     private func readVisualLibrary(quiet: Bool) async -> Bool {
@@ -8192,6 +8194,9 @@ enum EditorOpenIntent { case warm, open }
         let chain = Task { () async -> Bool in
             var stored = await self.readVisualLibraryOnce(quiet: quiet)
             while self.visualLibraryWantedAgain {
+                // KRI-1910: this answer may already say what a waiting edge's card is. It lands now, not after a read
+                // someone else asked for (the Visuals panel opening), which can be as slow, or fail.
+                if stored { self.resolveSceneKindWait(readFailed: false, readFollows: true) }
                 self.visualLibraryWantedAgain = false
                 let followUpQuiet = self.visualLibraryFollowUpQuiet
                 self.visualLibraryFollowUpQuiet = true
@@ -8209,6 +8214,7 @@ enum EditorOpenIntent { case warm, open }
         guard let api, let itemID else { return false }
         visualLibrarySequence &+= 1
         let sequence = visualLibrarySequence
+        let asked = Set(document.mediaOverlays.compactMap(placedVideoFile))
         do {
             let library = try await api.visuals(itemID: itemID)
             guard self.itemID == itemID, !Task.isCancelled else { return false }
@@ -8225,6 +8231,7 @@ enum EditorOpenIntent { case warm, open }
             ])
             #endif
             storeVisualLibrary(library.versionedAssets)
+            settleCardFiles(asked, of: itemID)
             visualLibraryLimit = library.maxAssets
             var clock = visualPreparation
             clock.observe(library.assets, now: visualAutoRetryClock())
@@ -10151,8 +10158,9 @@ enum EditorOpenIntent { case warm, open }
 
     /// KRI-1790: her Visuals answered, or failed to. A waiting edge still under the finger re-runs at its offset, now as
     /// what the card is; a drag that ended while waiting lands as one Undo step if nothing changed the edit since, and
-    /// is dropped, with a word on the timeline, if the card is still unknown.
-    private func resolveSceneKindWait(readFailed: Bool) {
+    /// is dropped, with a word on the timeline, if the card is still unknown. With another read on its way
+    /// (`readFollows`) a drag this answer did not settle goes on waiting for that one.
+    private func resolveSceneKindWait(readFailed: Bool, readFollows: Bool = false) {
         if var active = activeTimedEdit, active.waitingForSceneKind {
             if !sceneKindUnknown(active.selection, in: document) {
                 active.waitingForSceneKind = false
@@ -10164,6 +10172,7 @@ enum EditorOpenIntent { case warm, open }
             }
         }
         guard let held = heldSceneEdgeDrag else { return }
+        if readFollows, sceneKindUnknown(held.edit.selection, in: document) { return }
         heldSceneEdgeDrag = nil
         if activeTimedEdit == nil, splitTrimHint == Self.checkingVisualHint { splitTrimHint = nil }
         // Something else changed the edit first: the drag no longer applies to what she sees.
