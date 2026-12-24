@@ -68,7 +68,8 @@ r. A coming Turkish weekend, a coming date without a year, German day pairs (KRI
    - reading the second day of "nächsten Freitag und Samstag" as past, or hiding the past Friday
      of "letzten Freitag und Samstag nächster Woche";
    - dropping a date the creator puts in a past year ("last year on 26 December, next Saturday
-     again"), or taking "last year" from another clause, sentence or message for that date's;
+     again"), or taking "last year" from another clause, sentence or message for that date's, or reading it as tomorrow, today or earlier
+     this year (a date may be a day ahead for the time zone) instead of in that past year;
    - changing "geçen / bu hafta sonu" or a bare "hafta sonu".
 """
 
@@ -568,6 +569,37 @@ def test_a_date_in_an_explicit_past_year_is_kept(texts: list[str]) -> None:
         assert window is not None
         assert (window.start, window.end) == (d(12, 26, 2025), d(12, 26, 2025))
         assert window.basis == "explicit"
+
+
+@pytest.mark.parametrize(
+    ("texts", "today", "expected"),
+    [
+        # The day before, on the day and after it: "last year" is last year, never this one.
+        *[(texts, d(12, 25), d(12, 26, 2025)) for texts in LAST_YEAR_MESSAGES],
+        (["Last year on 26 December, next Saturday again"], d(12, 26), d(12, 26, 2025)),
+        (["Last year on 9 December we won"], FRI, d(12, 9, 2025)),
+        (["Geçen yıl 9 Aralık'ta kazandık"], FRI, d(12, 9, 2025)),
+        (["Am 9. Dezember letzten Jahres"], FRI, d(12, 9, 2025)),
+        (["Last year on 26 December"], d(1, 5, 2027), d(12, 26)),
+        # Without a past year a date may still be a day ahead for the time zone.
+        (["26 December"], d(12, 25), d(12, 26)),
+        (["26 Aralık"], d(12, 25), d(12, 26)),
+        (["26. Dezember"], d(12, 25), d(12, 26)),
+        (["Last year we lost. 26 December was better"], d(12, 25), d(12, 26)),
+        # A year she types wins over the cue.
+        (["Last year, 26 December 2024"], d(12, 25), d(12, 26, 2024)),
+    ],
+)
+def test_an_explicit_past_year_picks_that_year(
+    texts: list[str], today: date, expected: date
+) -> None:
+    messages = [(text, today) for text in texts]
+    for window in (
+        resolve_relative_window("\n".join(texts), today),
+        resolve_relative_window("\n".join(texts), today, dated_messages=messages),
+    ):
+        assert window is not None
+        assert (window.start, window.end, window.basis) == (expected, expected, "explicit")
 
 
 @pytest.mark.parametrize(
