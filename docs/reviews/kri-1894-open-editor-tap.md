@@ -26,7 +26,7 @@ Local iPhone 17 simulator, iOS 26.5, `testOpenEditorTappedAsSoonAsItShowsOpensTh
 | main without the bottom-edge scrolls | 3 of 3 | 0 | 7 | 0 to 1 |
 | main without the initial bottom anchor | 3 of 3 | 0 | 28 | 12 to 14 |
 | main without the scroll-target layout | 3 of 3 | 0 | 4 | 0 |
-| this PR | 20 of 20 | 0 | 4 | 0 |
+| this PR | 20 of 20, then 20 of 20 without the touch log | 0 | 4 | 0 |
 
 - `.contentMargins` did not help, so the first version of this PR was wrong.
 - Three runs are too few to show that a tap never misses. The moves and corrections are what separate the rows: only
@@ -54,6 +54,19 @@ Local iPhone 17 simulator, iOS 26.5, `testOpenEditorTappedAsSoonAsItShowsOpensTh
 
 The fourth one happened while this was built: when the editor's chat sheet closed, its rows signed off after the sheet
 did, and the closed sheet reported itself blank. The watch now stops listening when its transcript goes.
+
+## Local run on the final code
+
+iPhone 17 and iPhone 17 Pro simulators, iOS 26.5, no retry flags, on the app code of `f34bbe242` (it differs from the
+build under test in one comment).
+
+- **Tap:** 10 of 10, one action each, no corrections. The 10 before that ran on a build that differs only in the
+  blank-chat watch.
+- **Coming back from the editor:** 3 of 3.
+- **Chat:** 41 of 42 passed, unit tests included. The one failure is
+  `testSendingALongPromptWithTheKeyboardUpAfterFifteenUploadsKeepsTheChatOnScreen`, which fails on main too; #2892
+  repairs it (KRI-1917).
+- **Editor:** 17 of 17: the chat sheet, the halo, returning to the editor, discarding, drafts, Save.
 
 ## Remaining gaps
 
