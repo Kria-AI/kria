@@ -69,7 +69,12 @@ struct PlanBlockFeed: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(alignment: .top) { KriaButterWash().padding(.horizontal, -24).padding(.vertical, -40) }
+        // The wash may reach up through the gap to the row above, never into that row: the chat draws later rows over
+        // earlier ones and the wash is opaque, so it painted over the lower half of the reply's last line (KRI-1845).
+        .background(alignment: .top) {
+            KriaButterWash().padding(.horizontal, -24)
+                .padding(.top, -ChatConversationSpacing.row).padding(.bottom, -40)
+        }
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.88), value: expansionOverride)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.88), value: reviewingAll)
         // The identified "plan-feed" element is a plain marker leaf behind the content, not a container around
