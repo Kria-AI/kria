@@ -12,8 +12,8 @@ creator time zone is stored: a phrase is read for every local date one day eithe
 ``today`` and the readings are joined, and a capture date is widened by a day each side. Weeks
 start on Monday or Sunday, so both are read. The footage is filmed in the past, so a bare weekday
 or "this weekend" is the most recent one, and future words ("tomorrow", "yarın", "morgen", "next
-Saturday") give nothing. English, Turkish and German (KRI-1896) words are read, all against the
-same rules.
+Saturday", "next Saturday, 26 December") give nothing. English, Turkish and German (KRI-1896)
+words are read, all against the same rules.
 
 A thread spans days: "last week" sent on 18 December still means that week when she sends one
 more edit on 30 December (KRI-1860). Given the messages with the day each was sent, each day's
@@ -226,6 +226,15 @@ _EN_NEXT = r"(?:this\s+)?(?:next|coming|upcoming)"
 _EN_ANY_DAY = rf"(?:{'|'.join(_EN_DAYS)})(?:'s)?"
 _EN_DAYTIME = r"(?:\s+(?:morning|afternoon|evening|night))?"
 _EN_COMING_DAYS = _EN_ANY_DAY + _more_days(_EN_ANY_DAY, _EN_DAYTIME, "and|or|&")
+# "nächsten Freitag und Samstag", "Freitag Abend und Samstag nächster Woche"; after "letzten" the
+# first day is past, as after "last".
+_DE_SPACED_DAYTIME = r"(?:\s+(?:abend|nacht|nachmittag|vormittag|morgen|mittag))?"
+_DE_COMING_DAYS = _DE_ANY_DAY + _more_days(_DE_ANY_DAY, _DE_SPACED_DAYTIME, "und|oder")
+_DE_NOT_LAST = "".join(
+    rf"(?<!{stem}{ending} )"
+    for stem in ("letzt", "vergangen")
+    for ending in ("e", "en", "er", "es", "em")
+)
 # "gelecek cumartesi", "bir sonraki cumartesi", "önümüzdeki hafta cumartesi", "haftaya cumartesi"
 # ("geçen haftaya" is last week). "bu" goes with it, as "this" does: "bu önümüzdeki cumartesi
 # akşamı" is not "bu akşam".
@@ -233,17 +242,33 @@ _TR_NEXT = (
     r"(?:(?:bu\s+)?(?:gelecek|onumuzdeki|bir\s+sonraki)(?:\s+hafta(?:ki|nin|ya)?)?"
     r"|(?<!gecen )(?<!gectigimiz )(?<!bu )haftaya)"
 )
-_TR_ANY_DAY = rf"(?:{'|'.join(_TR_DAYS)}){_TR_SUFFIX}"
+# The weekend counts as a day here: "gelecek hafta sonu", "gelecek cuma ve hafta sonu".
+_TR_ANY_DAY = rf"(?:(?:{'|'.join(_TR_DAYS)}){_TR_SUFFIX}|hafta\s?sonu\w*)"
 _TR_DAYTIME = r"(?:\s+(?:gunu|sabahi|aksami|gecesi))?"
 _TR_COMING_DAYS = _TR_ANY_DAY + _more_days(_TR_ANY_DAY, _TR_DAYTIME, r"ve|veya|ya\s+da|ile")
 _COMING_WEEKDAY = re.compile(
-    rf"\b{_DE_NEXT}\s+(?:woche\s+(?:am\s+)?)?{_DE_ANY_DAY}\b"
-    rf"|\b{_DE_ANY_DAY}\s+(?:nachster|naechster|kommender)\s+woche\b"
+    rf"\b{_DE_NEXT}\s+(?:woche\s+(?:am\s+)?)?{_DE_COMING_DAYS}\b"
+    rf"|{_DE_NOT_LAST}\b{_DE_COMING_DAYS}{_DE_SPACED_DAYTIME}\s+(?:nachster|naechster|kommender)\s+woche\b"
     rf"|\b{_EN_NEXT}\s+(?:week(?:'s)?\s+(?:on\s+)?)?{_EN_COMING_DAYS}\b"
     rf"|(?<!last )(?<!past )(?<!previous )\b{_EN_COMING_DAYS}{_EN_DAYTIME}"
     r"\s+(?:of\s+)?next\s+week\b"
     rf"|\b{_TR_NEXT}\s+{_TR_COMING_DAYS}\b"
 )
+# What can stand beside a date and make it a coming one: those days, or a coming week or weekend.
+_COMING = re.compile(
+    rf"{_COMING_WEEKDAY.pattern}|\b{_EN_NEXT}\s+week(?:end)?\b"
+    rf"|\b{_DE_NEXT}\s+woche(?:nende)?\b|\b{_TR_NEXT}\b"
+)
+# All that may stand between the two: "next Saturday night, the 26th of December", "next Saturday
+# (26 December)", "nächsten Samstag, den 26. Dezember", "next weekend, 26-27 December". Never a
+# full stop, unless it ends a dotted date ("am 26.12., nächsten Samstag").
+_BESIDE = re.compile(
+    rf"(?:{_EN_DAYTIME}|{_DE_SPACED_DAYTIME}|{_TR_DAYTIME})(?:\.(?=,))?[\s,()–-]*"
+    r"(?:(?:on\s+)?the\s+|on\s+|am\s+|den\s+)?"
+    r"(?:\d{1,2}(?:st|nd|rd|th|\.)?\s*(?:-|–|and|und|ve|to|bis)\s*)?"
+)
+# The furthest "next week Saturday" is from the day it is said, and a day for the time zone.
+_COMING_REACH_DAYS = 15
 _LAST = rf"(?:last|this past|past|previous|gecen|gectigimiz|{_DE_LAST})"
 
 
@@ -461,8 +486,26 @@ _DATES: tuple[tuple[re.Pattern[str], tuple[int, int, int]], ...] = (
 )
 
 
+def _is_coming(text: str, match: re.Match[str], month: int, day: int, today: date) -> bool:
+    """Whether a date without a year is the coming day named beside it ("next Saturday, 26
+    December"). A date that is not about to come ("next Saturday, 9 December was ...") is past."""
+    ahead = (today + timedelta(days=n) for n in range(1, _COMING_REACH_DAYS + 1))
+    if (month, day) not in {(soon.month, soon.day) for soon in ahead}:
+        return False
+    return any(
+        _BESIDE.fullmatch(text, coming.end(), match.start())
+        if coming.end() <= match.start()
+        else _BESIDE.fullmatch(text, match.end(), coming.start())
+        for coming in _COMING.finditer(text)
+        if coming.end() <= match.start() or match.end() <= coming.start()
+    )
+
+
 def _explicit_dates(text: str, today: date) -> tuple[list[date], str]:
+    """The dates in ``text``, and ``text`` with them blanked. A coming date is blanked only:
+    like every future word it gives no window."""
     found: list[date] = []
+    said = text  # Blanking keeps every position, so matches index into this too.
     for pattern, (y, m, d) in _DATES:
         for match in pattern.finditer(text):
             month_raw = match.group(m)
@@ -470,6 +513,8 @@ def _explicit_dates(text: str, today: date) -> tuple[list[date], str]:
             year_raw = match.group(y)
             try:
                 day = date(int(year_raw) if year_raw else today.year, month, int(match.group(d)))
+                if not year_raw and _is_coming(said, match, month, day.day, today):
+                    continue
                 if not year_raw and day > today + _DAY:
                     # No year: the most recent one (footage is filmed in the past).
                     day = day.replace(year=today.year - 1)
