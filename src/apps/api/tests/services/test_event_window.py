@@ -54,6 +54,20 @@ q. A coming weekday in English and Turkish (KRI-1907). It could fail by:
      and last Saturday ...");
    - missing "bir sonraki cumartesi";
    - changing "last Saturday", "geçen cumartesi", "this Saturday" or a bare weekday.
+
+r. A coming Turkish weekend, a coming date without a year, German day pairs (KRI-1915). It could
+   fail by:
+   - reading "gelecek / önümüzdeki / bir sonraki hafta sonu" as the recent weekend, in one word
+     ("haftasonu"), with a suffix, or as one day of a pair;
+   - reading the date in "next Saturday, 26 December" as last year's: date first or last, in
+     brackets, after "the" or "den", as a range ("26-27 December"), beside a coming week or
+     weekend, or over new year ("next Saturday, 2 January");
+   - dropping a past date only because a coming day stands beside it ("next Saturday, 9 December
+     was ..."), or any date with a year, a full stop between, or no future word;
+   - letting the dropped date hide the past words elsewhere in the message;
+   - reading the second day of "nächsten Freitag und Samstag" as past, or hiding the past Friday
+     of "letzten Freitag und Samstag nächster Woche";
+   - changing "geçen / bu hafta sonu" or a bare "hafta sonu".
 """
 
 from __future__ import annotations
@@ -280,6 +294,46 @@ def test_last_saturday_said_on_a_saturday_is_a_week_ago() -> None:
         "haftaya cuma, cumartesi ve pazar günü",
         "gelecek hafta cuma ya da cumartesi",
         "bir sonraki cuma ve cumartesi",
+        # Coming Turkish weekends (KRI-1915).
+        "gelecek hafta sonu",
+        "GELECEK HAFTA SONU",
+        "gelecek haftasonu maç var",
+        "gelecek hafta sonuna kadar",
+        "önümüzdeki hafta sonu",
+        "onumuzdeki hafta sonu",
+        "bu önümüzdeki hafta sonu",
+        "bir sonraki hafta sonu",
+        "gelecek cuma ve hafta sonu",
+        # A date beside a coming day, weekend or week is that coming date (KRI-1915).
+        "next Saturday, 26 December",
+        "next Saturday 26 December",
+        "next Saturday, December 26th",
+        "next Saturday, the 26th of December",
+        "next Saturday (26 December)",
+        "next Saturday night, 26 December",
+        "on 26 December, next Saturday",
+        "Saturday 26 December next week",
+        "next weekend, 26-27 December",
+        "next Saturday and Sunday, 26 and 27 December",
+        "next week on 23 December",
+        "gelecek cumartesi, 26 Aralık",
+        "önümüzdeki cumartesi günü 26 Aralık'ta",
+        "26 Aralık gelecek cumartesi",
+        "gelecek hafta sonu, 26 Aralık",
+        "haftaya 26 Aralık'ta",
+        "nächsten Samstag, 26. Dezember",
+        "nächsten Samstag, den 26. Dezember",
+        "nächsten Samstag, den 26.12.",
+        "am 26.12., nächsten Samstag",
+        "kommendes Wochenende, 26. Dezember",
+        # German pairs and lists (KRI-1915).
+        "nächsten Freitag und Samstag",
+        "kommenden Freitag oder Samstag",
+        "nächsten Freitagabend und Samstagabend",
+        "nächsten Freitag Abend und Samstag",
+        "nächsten Freitag, Samstag und Sonntag",
+        "nächste Woche Freitag und Samstag",
+        "Freitag und Samstag nächster Woche",
         # Without a full stop this has two readings: no date is better than a wrong one.
         "we play next week Saturday I was at the match",
         "heutzutage filmt jeder",
@@ -408,6 +462,75 @@ def test_a_coming_english_or_turkish_weekday_leaves_the_past_event(
     window = resolve_relative_window(utterance, FRI)
     assert window is not None
     assert (window.start, window.end) == (d(12, start), d(12, end))
+
+
+@pytest.mark.parametrize(
+    ("utterance", "start", "end"),
+    [
+        # KRI-1915: the past event beside each of the three new coming phrases is still found.
+        ("Geçen hafta sonu maçtaydım, gelecek hafta sonu yine", 12, 13),
+        ("Önümüzdeki hafta sonu yine maç var. Çarşamba günü maçtaydım", 16, 16),
+        ("Dün stattaydım, önümüzdeki hafta sonu yine", 16, 18),
+        ("Last Saturday I was at the match, next Saturday, 26 December, we play again", 12, 12),
+        ("Next Saturday, 26 December, we play again. On Wednesday I was at the match", 16, 16),
+        ("Geçen cumartesi maçtaydım, gelecek cumartesi 26 Aralık'ta rövanş", 12, 12),
+        ("Gestern war ich im Stadion, nächsten Samstag, den 26. Dezember, wieder", 16, 18),
+        ("Letzten Samstag war ich beim Spiel, nächsten Freitag und Samstag wieder", 12, 12),
+        ("Nächsten Freitag und Samstag geht es weiter. Am Mittwoch war das Spiel", 16, 16),
+        # A new clause, or the past day of the other week, is not part of the pair.
+        ("Wir spielen nächsten Freitag und letzten Samstag haben wir gewonnen", 12, 12),
+        ("Wir spielen nächsten Freitag, Samstag war ich beim Spiel", 12, 19),
+        ("Wir waren letzten Freitag und Samstag nächster Woche wieder", 11, 18),
+        # Unchanged weekends.
+        ("geçen haftasonu", 12, 13),
+        ("bu hafta sonu", 12, 19),
+        ("hafta sonu maça gittik", 12, 19),
+    ],
+)
+def test_a_coming_weekend_date_or_german_pair_leaves_the_past_event(
+    utterance: str, start: int, end: int
+) -> None:
+    window = resolve_relative_window(utterance, FRI)
+    assert window is not None
+    assert (window.start, window.end, window.basis) == (
+        d(12, start),
+        d(12, end),
+        "relative_phrase",
+    )
+
+
+@pytest.mark.parametrize(
+    ("utterance", "expected"),
+    [
+        # A past date beside a coming day keeps its own reading.
+        ("9 December I was at the match, next Saturday we play again", MATCH_DAY),
+        ("Next Saturday, 9 December was the first leg", MATCH_DAY),
+        ("9 Aralık'ta maçtaydım, gelecek cumartesi 26 Aralık'ta rövanş", MATCH_DAY),
+        ("Am 9.12. war das Spiel, nächsten Samstag, den 26.12., das Rückspiel", MATCH_DAY),
+        # A full stop between them, no future word, or a year: as before.
+        ("We play next Saturday. 26 December was the best match", d(12, 26, 2025)),
+        ("26 December", d(12, 26, 2025)),
+        ("Saturday, 26 December", d(12, 26, 2025)),
+        ("26 Aralık", d(12, 26, 2025)),
+        ("26. Dezember", d(12, 26, 2025)),
+        ("next Saturday, 26 December 2026", d(12, 26)),
+    ],
+)
+def test_an_explicit_date_is_dropped_only_when_it_is_the_coming_one(
+    utterance: str, expected: date
+) -> None:
+    window = resolve_relative_window(utterance, FRI)
+    assert window is not None
+    assert (window.start, window.end, window.basis) == (expected, expected, "explicit")
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    ["next Saturday, 2 January", "gelecek cumartesi 2 Ocak", "nächsten Samstag, den 2. Januar"],
+)
+def test_a_coming_date_over_new_year_gives_no_window(utterance: str) -> None:
+    # Said on 2026-12-28: 2 January 2026 is this year's, and long past.
+    assert resolve_relative_window(utterance, d(12, 28)) is None
 
 
 def test_a_german_window_label_is_the_rule_never_her_words() -> None:
