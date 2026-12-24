@@ -64,7 +64,12 @@ from app.config import settings
 from app.kria.brief import BriefRequirement, CreativeBrief
 from app.kria.reply_language import say
 from app.kria.request_budget import request_text
-from app.schemas.research import PreparedResearch, ResearchFailure
+from app.schemas.research import (
+    MAX_DROPPED_LINES,
+    DroppedLine,
+    PreparedResearch,
+    ResearchFailure,
+)
 from app.services.researched_text import ResearchRequest, approval_text_designs
 
 log = structlog.get_logger()
@@ -676,6 +681,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
             evidence_facts=evidence.facts if text_design is not None else [],
         )
     part_searches: list = []
+    dropped: list = []
     try:
         output = run_researched_revision(
             request,
@@ -688,6 +694,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
             filmed=filmed,
             part_searches=part_searches,
             dated_messages=inputs.message_days,
+            dropped=dropped,
         )
     except ResearchUnavailable as exc:
         return _failed(request, requirement.id, basis, str(exc), _unavailable_failure(exc))
@@ -729,6 +736,17 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         limitations=limitations.strip()[:1000],
         evidence_facts=prepared_evidence_facts(output.ops),
         part_searches=part_searches,
+        dropped_lines=[
+            DroppedLine(
+                level=line.level,
+                part_id=line.part_id,
+                heading=line.heading[:40],
+                text=line.text[:180],
+                failure=_unavailable_failure(line.error),
+                reason=str(line.error)[:500],
+            )
+            for line in dropped[:MAX_DROPPED_LINES]
+        ],
     )
 
 

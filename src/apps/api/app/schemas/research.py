@@ -163,6 +163,8 @@ class PreparedResearchLayer(BaseModel):
 # The most sourced texts one approval holds: legacy's 12 explanations, and the rows a design
 # writes (its hook, then one row per guide line or two per heading and detail).
 MAX_PREPARED_TEXTS = 12
+# The most dropped lines one result records: one per line an answer may hold.
+MAX_DROPPED_LINES = 12
 
 
 class ResearchFailure(StrEnum):
@@ -216,6 +218,21 @@ class PartSearch(BaseModel):
     facts: int = Field(default=0, ge=0, le=MAX_PART_FACTS, exclude_if=lambda value: not value)
 
 
+class DroppedLine(BaseModel):
+    """A line the writer wrote that a server check refused when no round was left to correct it:
+    dropped alone, never placed, and never costing the other lines. ``failure`` names the check's
+    kind, for the creator in her language; ``reason`` is its English text, for logs and support."""
+
+    model_config = ConfigDict(extra="forbid")
+    level: Literal["hook", "line"]
+    # The part off the topic it would have played over; omitted over the topic.
+    part_id: str | None = Field(default=None, max_length=24, exclude_if=lambda value: value is None)
+    heading: str = Field(default="", max_length=40, exclude_if=lambda value: not value)
+    text: str = Field(min_length=1, max_length=180)
+    failure: ResearchFailure
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class PreparedResearch(BaseModel):
     """Research done before approval and pinned to it (KRI-881).
 
@@ -257,4 +274,9 @@ class PreparedResearch(BaseModel):
     # when empty (switch off, or no such part), so every earlier result keeps its digest.
     part_searches: list[PartSearch] = Field(
         default_factory=list, max_length=12, exclude_if=lambda value: not value
+    )
+    # The lines dropped because no round was left to correct them. Omitted when empty, so every
+    # earlier result keeps its digest.
+    dropped_lines: list[DroppedLine] = Field(
+        default_factory=list, max_length=MAX_DROPPED_LINES, exclude_if=lambda value: not value
     )

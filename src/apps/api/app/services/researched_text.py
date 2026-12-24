@@ -11,10 +11,11 @@ import json
 import math
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from contextvars import copy_context
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 
@@ -69,6 +70,32 @@ log = structlog.get_logger()
 
 class ResearchUnavailable(ValueError):
     """No safe researched revision can be offered; retain the current draft."""
+
+    # The writer's row a placement check refused (its hook or one caption), so the last round
+    # can drop that row alone; None when the answer as a whole is refused.
+    refused: Any = None
+
+
+@contextmanager
+def _refusing(row: Any) -> Iterator[None]:
+    """Names ``row`` on any placement refusal raised inside."""
+    try:
+        yield
+    except ResearchUnavailable as exc:
+        exc.refused = row
+        raise
+
+
+@dataclass(frozen=True)
+class RefusedLine:
+    """A row dropped because no round was left to correct it, and the check that refused it
+    (`research_preview` files it as a `DroppedLine` by the refusal's class)."""
+
+    level: Literal["hook", "line"]
+    part_id: str | None
+    heading: str
+    text: str
+    error: ResearchUnavailable
 
 
 _CLIP_TIMING_MISSING = (
@@ -2904,13 +2931,21 @@ def _misbound(caption: Any, windows: dict[str, dict], facts: dict[str, ResearchF
     return any(facts[key].part_id != owner for key in caption.evidence_ids if key in facts)
 
 
+def _part_facts_problem(
+    caption: Any, windows: dict[str, dict], facts: dict[str, ResearchFact]
+) -> str | None:
+    if not _misbound(caption, windows, facts):
+        return None
+    return (
+        f"“{caption.text}” on {caption.window_id} cites facts found for another part of the "
+        "day: a window whose part is not topic_relevant takes only facts with its part_id, "
+        "every other window only facts without a part_id"
+    )
+
+
 def _check_part_facts(caption: Any, windows: dict[str, dict], facts: dict[str, ResearchFact]):
-    if _misbound(caption, windows, facts):
-        raise ResearchUnavailable(
-            f"“{caption.text}” on {caption.window_id} cites facts found for another part of the "
-            "day: a window whose part is not topic_relevant takes only facts with its part_id, "
-            "every other window only facts without a part_id"
-        )
+    if problem := _part_facts_problem(caption, windows, facts):
+        raise ResearchUnavailable(problem)
 
 
 # KRI-1901: the creator as the subject of a line. A part's facts are about a place, never her day,
@@ -3135,15 +3170,16 @@ def designed_operations(
     if hook_window is not None and not (bare_opening and written.hook is None):
         if written.hook is None:
             raise ResearchUnavailable("The informative edit needs a hook title over its opening")
-        hook_facts = cited(written.hook.evidence_ids, "The hook title")
-        _check_designed_copy("The hook title", written.hook.text, hook_facts)
-        if problem := _hook_problem(written.hook, hook_facts, hook_window, language):
-            raise ResearchUnavailable(problem)
-        if len(written.hook.text) > hook_window["max_characters"]:
-            raise ResearchUnavailable(
-                f"The hook title is longer than {hook_window['max_characters']} characters"
-            )
-        additions.append(place(written.hook.text, hook_window, hook_facts, "hook"))
+        with _refusing(written.hook):
+            hook_facts = cited(written.hook.evidence_ids, "The hook title")
+            _check_designed_copy("The hook title", written.hook.text, hook_facts)
+            if problem := _hook_problem(written.hook, hook_facts, hook_window, language):
+                raise ResearchUnavailable(problem)
+            if len(written.hook.text) > hook_window["max_characters"]:
+                raise ResearchUnavailable(
+                    f"The hook title is longer than {hook_window['max_characters']} characters"
+                )
+            additions.append(place(written.hook.text, hook_window, hook_facts, "hook"))
         previous = written.hook.text
         shown |= {fact.id for fact in hook_facts if fact.part_id}
     hook_rows = len(additions)
@@ -3161,63 +3197,66 @@ def designed_operations(
         key=lambda row: available[row.window_id]["start_s"] if row.window_id in available else 0,
     )
     for pair, caption in enumerate(ordered):
-        window = available.get(caption.window_id)
-        if window is None or caption.window_id in covered:
-            raise ResearchUnavailable("An explanation has no valid output window")
-        covered.add(caption.window_id)
-        _check_part_facts(caption, available, facts)
-        seen = "\n".join(str(row.get("text", "")) for row in window["seen"])
-        if caption.visual_quote not in seen:
-            raise NoClipMatch("The pictured subject could not be confirmed")
-        _check_identity(caption, request, window["visible_text"])
-        rows = cited(caption.evidence_ids, f"“{caption.text}”")
-        if guide and caption.heading:
-            raise ResearchUnavailable(
-                f"Design {design.id} lines have no heading; fold “{caption.heading}” into the line"
-            )
-        _check_designed_copy(f"“{caption.text}”", caption.text, rows)
-        if not guide and not caption.heading:
-            raise ResearchUnavailable(
-                f"Design {design.id} shows each fact as a heading over its detail; "
-                f"“{caption.text}” has no heading"
-            )
-        label = caption.heading or caption.text
-        if parted and (problem := _repeated(label, previous, rows, shown)):
-            raise ResearchUnavailable(f"{problem} (on {caption.window_id})")
-        previous = label
-        shown |= {fact.id for fact in rows if fact.part_id}
-        if "fits" in window:
-            window, problem = _part_line(
-                snapshot,
-                caption,
-                window,
-                rows,
-                language=language,
-                characters=len(caption.heading) + len(caption.text),
-                edge_tolerance_s=edge_tolerance_s,
-                titled=not guide,
-            )
-            if problem:
-                raise ResearchUnavailable(problem)
-        elif caption.heading:
-            window = _quoted_clips(
-                snapshot,
-                window,
-                caption.visual_quote,
-                characters=len(caption.heading) + len(caption.text),
-                edge_tolerance_s=edge_tolerance_s,
-            )
-        if caption.heading:
-            _check_designed_copy(f"The heading “{caption.heading}”", caption.heading, rows)
-            if len(caption.heading) + len(caption.text) > window["max_characters"]:
+        with _refusing(caption):
+            window = available.get(caption.window_id)
+            if window is None or caption.window_id in covered:
+                raise ResearchUnavailable("An explanation has no valid output window")
+            covered.add(caption.window_id)
+            _check_part_facts(caption, available, facts)
+            seen = "\n".join(str(row.get("text", "")) for row in window["seen"])
+            if caption.visual_quote not in seen:
+                raise NoClipMatch("The pictured subject could not be confirmed")
+            _check_identity(caption, request, window["visible_text"])
+            rows = cited(caption.evidence_ids, f"“{caption.text}”")
+            if guide and caption.heading:
                 raise ResearchUnavailable(
-                    f"The heading “{caption.heading}” and its detail are read together: at "
-                    f"most {window['max_characters']} characters for both on {caption.window_id}"
+                    f"Design {design.id} lines have no heading; fold “{caption.heading}” into "
+                    "the line"
                 )
-            additions.append(place(caption.heading, window, rows, "heading", pair))
-            additions.append(place(caption.text, window, rows, "detail", pair, shared=True))
-        else:
-            additions.append(place(caption.text, window, rows, "line" if guide else "detail"))
+            _check_designed_copy(f"“{caption.text}”", caption.text, rows)
+            if not guide and not caption.heading:
+                raise ResearchUnavailable(
+                    f"Design {design.id} shows each fact as a heading over its detail; "
+                    f"“{caption.text}” has no heading"
+                )
+            label = caption.heading or caption.text
+            if parted and (problem := _repeated(label, previous, rows, shown)):
+                raise ResearchUnavailable(f"{problem} (on {caption.window_id})")
+            previous = label
+            shown |= {fact.id for fact in rows if fact.part_id}
+            if "fits" in window:
+                window, problem = _part_line(
+                    snapshot,
+                    caption,
+                    window,
+                    rows,
+                    language=language,
+                    characters=len(caption.heading) + len(caption.text),
+                    edge_tolerance_s=edge_tolerance_s,
+                    titled=not guide,
+                )
+                if problem:
+                    raise ResearchUnavailable(problem)
+            elif caption.heading:
+                window = _quoted_clips(
+                    snapshot,
+                    window,
+                    caption.visual_quote,
+                    characters=len(caption.heading) + len(caption.text),
+                    edge_tolerance_s=edge_tolerance_s,
+                )
+            if caption.heading:
+                _check_designed_copy(f"The heading “{caption.heading}”", caption.heading, rows)
+                if len(caption.heading) + len(caption.text) > window["max_characters"]:
+                    raise ResearchUnavailable(
+                        f"The heading “{caption.heading}” and its detail are read together: at "
+                        f"most {window['max_characters']} characters for both on "
+                        f"{caption.window_id}"
+                    )
+                additions.append(place(caption.heading, window, rows, "heading", pair))
+                additions.append(place(caption.text, window, rows, "detail", pair, shared=True))
+            else:
+                additions.append(place(caption.text, window, rows, "line" if guide else "detail"))
     if len(additions) == hook_rows:
         raise ResearchUnavailable("No researched explanation could be matched to the footage")
     missing = [key for key in available if key not in covered] if guide else []
@@ -3349,95 +3388,98 @@ def research_operations(
     additions = []
     remove_indexes: set[int] = set()
     for raw in captions:
-        try:
-            caption = ResearchedCaption.model_validate(raw)
-        except ValueError as exc:
-            raise ResearchUnavailable("An explanation could not be validated") from exc
-        indexes = [
-            i for i, slot in enumerate(slots) if str(slot.get("media_id")) in caption.media_ids
-        ]
-        if (
-            not indexes
-            or indexes != list(range(indexes[0], indexes[-1] + 1))
-            or [str(slots[i].get("media_id")) for i in indexes] != caption.media_ids
-        ):
-            raise ResearchUnavailable("An explanation does not match consecutive footage")
-        chosen = available_windows.get(caption.window_id)
-        seen_rows = chosen["seen"] if chosen else [slots[i].get("seen") or {} for i in indexes]
-        seen = "\n".join(str(row.get("text", "")) for row in seen_rows)
-        if caption.visual_quote not in seen:
-            raise NoClipMatch("The pictured subject could not be confirmed")
-        if caption.scope == "object":
-            # Only explicit creator identity or OCR/label evidence can name an artifact.
-            identity_context = (
-                request + "\n" + "\n".join(str(slots[i].get("visible_text") or "") for i in indexes)
-            )
+        with _refusing(raw):
+            try:
+                caption = ResearchedCaption.model_validate(raw)
+            except ValueError as exc:
+                raise ResearchUnavailable("An explanation could not be validated") from exc
+            indexes = [
+                i for i, slot in enumerate(slots) if str(slot.get("media_id")) in caption.media_ids
+            ]
             if (
-                not caption.subject_name
-                or not caption.identity_quote
-                or caption.identity_quote not in identity_context
-                or caption.subject_name.casefold() not in caption.identity_quote.casefold()
+                not indexes
+                or indexes != list(range(indexes[0], indexes[-1] + 1))
+                or [str(slots[i].get("media_id")) for i in indexes] != caption.media_ids
             ):
-                raise ResearchUnavailable(
-                    "A label or creator identification is needed for this artifact"
+                raise ResearchUnavailable("An explanation does not match consecutive footage")
+            chosen = available_windows.get(caption.window_id)
+            seen_rows = chosen["seen"] if chosen else [slots[i].get("seen") or {} for i in indexes]
+            seen = "\n".join(str(row.get("text", "")) for row in seen_rows)
+            if caption.visual_quote not in seen:
+                raise NoClipMatch("The pictured subject could not be confirmed")
+            if caption.scope == "object":
+                # Only explicit creator identity or OCR/label evidence can name an artifact.
+                identity_context = (
+                    request
+                    + "\n"
+                    + "\n".join(str(slots[i].get("visible_text") or "") for i in indexes)
                 )
-        if any(key not in facts for key in caption.evidence_ids):
-            raise ResearchUnavailable("An explanation cites unavailable evidence")
-        _check_part_facts(caption, available_windows, facts)
-        if chosen is not None and "fits" in chosen:
-            # KRI-1901: a legacy line's facts fit every clip of its (narrowed) window.
-            _span, problem = _part_line(
-                snapshot,
-                caption,
-                chosen,
-                [facts[key] for key in caption.evidence_ids],
-                language=copy_language([caption.text], request),
-                characters=len(caption.text),
-                edge_tolerance_s=0.0,
-                titled=False,
-            )
-            if problem:
-                raise ResearchUnavailable(problem)
-        if caption.scope == "context":
-            # Grounding segments often continue with "it" after naming a collection
-            # in the preceding segment. The reviewer checks the cited claim; the
-            # context label may be named elsewhere in the same primary evidence.
-            cited_text = "\n".join(fact.text for fact in evidence.facts).casefold()
-            if (
-                not caption.context_label
-                or caption.context_label.casefold() not in cited_text
-                or not caption.text.startswith(caption.context_label + ": ")
-            ):
-                raise ResearchUnavailable(
-                    "The context explanation needs a supported site or collection name"
+                if (
+                    not caption.subject_name
+                    or not caption.identity_quote
+                    or caption.identity_quote not in identity_context
+                    or caption.subject_name.casefold() not in caption.identity_quote.casefold()
+                ):
+                    raise ResearchUnavailable(
+                        "A label or creator identification is needed for this artifact"
+                    )
+            if any(key not in facts for key in caption.evidence_ids):
+                raise ResearchUnavailable("An explanation cites unavailable evidence")
+            _check_part_facts(caption, available_windows, facts)
+            if chosen is not None and "fits" in chosen:
+                # KRI-1901: a legacy line's facts fit every clip of its (narrowed) window.
+                _span, problem = _part_line(
+                    snapshot,
+                    caption,
+                    chosen,
+                    [facts[key] for key in caption.evidence_ids],
+                    language=copy_language([caption.text], request),
+                    characters=len(caption.text),
+                    edge_tolerance_s=0.0,
+                    titled=False,
                 )
-        start, end = _window(slots[indexes[0]])[0], _window(slots[indexes[-1]])[1]
-        if caption.window_id:
-            window = available_windows.get(caption.window_id)
-            if window is None or window["media_ids"] != caption.media_ids:
-                raise ResearchUnavailable("An explanation has no valid output window")
-            start, end = window["start_s"], window["end_s"]
-        sources = {
-            s.url: s.model_dump() for key in caption.evidence_ids for s in facts[key].sources
-        }
-        additions.append(
-            _place_research_text(
-                snapshot,
-                text=caption.text,
-                media_ids=caption.media_ids,
-                start=start,
-                end=end,
-                windows=windows,
-                remove_indexes=remove_indexes,
-                metadata={
-                    "sources": list(sources.values()),
-                    "facts": [facts[key].model_dump() for key in caption.evidence_ids],
-                    "retrieved_at": evidence.retrieved_at,
-                    "search_entry_html": evidence.search_entry_html,
-                },
-                look=look,
+                if problem:
+                    raise ResearchUnavailable(problem)
+            if caption.scope == "context":
+                # Grounding segments often continue with "it" after naming a collection
+                # in the preceding segment. The reviewer checks the cited claim; the
+                # context label may be named elsewhere in the same primary evidence.
+                cited_text = "\n".join(fact.text for fact in evidence.facts).casefold()
+                if (
+                    not caption.context_label
+                    or caption.context_label.casefold() not in cited_text
+                    or not caption.text.startswith(caption.context_label + ": ")
+                ):
+                    raise ResearchUnavailable(
+                        "The context explanation needs a supported site or collection name"
+                    )
+            start, end = _window(slots[indexes[0]])[0], _window(slots[indexes[-1]])[1]
+            if caption.window_id:
+                window = available_windows.get(caption.window_id)
+                if window is None or window["media_ids"] != caption.media_ids:
+                    raise ResearchUnavailable("An explanation has no valid output window")
+                start, end = window["start_s"], window["end_s"]
+            sources = {
+                s.url: s.model_dump() for key in caption.evidence_ids for s in facts[key].sources
+            }
+            additions.append(
+                _place_research_text(
+                    snapshot,
+                    text=caption.text,
+                    media_ids=caption.media_ids,
+                    start=start,
+                    end=end,
+                    windows=windows,
+                    remove_indexes=remove_indexes,
+                    metadata={
+                        "sources": list(sources.values()),
+                        "facts": [facts[key].model_dump() for key in caption.evidence_ids],
+                        "retrieved_at": evidence.retrieved_at,
+                        "search_entry_html": evidence.search_entry_html,
+                    },
+                    look=look,
+                )
             )
-        )
     if not additions:
         raise ResearchUnavailable("No researched explanation could be matched to the footage")
     return _with_removals(additions, remove_indexes)
@@ -3462,6 +3504,7 @@ def run_researched_revision(
     filmed: Sequence[datetime] = (),
     part_searches: list[PartSearch] | None = None,
     dated_messages: Sequence[tuple[str, date]] | None = None,
+    dropped: list[RefusedLine] | None = None,
 ):
     """Called by both creation composition and follow-up chat, under the turn deadline.
 
@@ -3472,7 +3515,9 @@ def run_researched_revision(
     None keeps the legacy explanations. ``asked_on``, ``filmed`` and ``dated_messages`` date the
     search (`dated`).
     ``part_searches``, when given, receives what became of each story part's own search
-    (KRI-1859) as soon as the searches end, so a later failure still reports them."""
+    (KRI-1859) as soon as the searches end, so a later failure still reports them.
+    ``dropped``, when given, receives the lines the answer that renders lost because no round
+    was left to correct them, each with the check that refused it."""
     from app.agents.edit_copilot import EditCopilotOutput
     from app.kria.reply_language import say  # noqa: PLC0415
 
@@ -3537,6 +3582,9 @@ def run_researched_revision(
     by_window = {row["id"]: row for row in windows}
     by_fact = {fact.id: fact for fact in evidence.facts}
     part_windows = {key for key in by_window if not _over_the_topic([by_window[key]])}
+    # A part's own facts make the writer slower (live run kri-1901-part-fit-2026-12-23: it
+    # answered with 38.3 s of 130 s left, and a correction needs `_CORRECTION_MIN_S`).
+    parted = any(fact.part_id for fact in evidence.facts)
     correction = ""
     uncovered: list[str] = []
     for attempt in range(_CORRECTION_ROUNDS + 1):
@@ -3550,8 +3598,20 @@ def run_researched_revision(
             text_design=text_design,
         )
         result = ResearchCopyAgent(default_client()).run(copy_input, ctx=research_ctx)
-
+        # No round left to correct a refusal: the last one, or, with a part's own facts, too
+        # little of the deadline for one. A refused hook or line over a part is then dropped
+        # alone, as on the last round; a refused match line still fails the answer.
+        last = final or (parted and not _time_for_correction(research_ctx))
         bare_opening = False
+        refused: list[RefusedLine] = []
+
+        def refuse(written: Any, rows: list[tuple[Any, ResearchUnavailable]]) -> Any:
+            """``written`` without ``rows``, each recorded with the refusal that dropped it."""
+            nonlocal bare_opening
+            for row, error in rows:
+                refused.append(_refused_line(row, error, by_window, bound.get("hook_window")))
+                bare_opening = bare_opening or row is getattr(written, "hook", None)
+            return _without(written, [row for row, _error in rows])
 
         def placed(written: Any) -> tuple[list[dict], list[str], ResearchReviewInput]:
             if text_design is None:
@@ -3570,48 +3630,76 @@ def run_researched_revision(
             )
             return ops, bare, ResearchReviewInput(context=copy_input, designed=written)
 
+        def placed_dropping(written: Any) -> tuple[Any, list[dict], list[str], Any]:
+            """``written`` placed. On the last round with a part's own facts, a refused hook or
+            line over such a part is dropped alone and the rest placed again; a refused match
+            line, or a drop that would leave no caption, still refuses the answer with its own
+            reason."""
+            while True:
+                try:
+                    return (written, *placed(written))
+                except ResearchUnavailable as exc:
+                    row = exc.refused
+                    alone = row is not None and (
+                        row is getattr(written, "hook", None) or row.window_id in part_windows
+                    )
+                    kept = _without(written, [row]) if alone else written
+                    if not (last and parted and kept is not written and kept.captions):
+                        raise
+                    written = refuse(written, [(row, exc)])
+
         try:
-            if final:
+            if last:
                 # KRI-1857: a line on another part's facts is dropped, never placed, and never
-                # costs her the other lines.
-                result = _captions_kept(result, lambda c: not _misbound(c, by_window, by_fact))
-                if text_design is not None:
-                    # KRI-1901: so is one off its footage or in her voice, and such a hook.
-                    result, bare_opening = _fitting_part_lines(
-                        result, evidence, snapshot, utterance, text_design
-                    )
-                else:
-                    result = _captions_kept(
-                        result, _fitting_legacy_line(evidence, snapshot, utterance)
-                    )
-            ops, uncovered, review_input = placed(result)
-            if uncovered and not final:
+                # costs her the other lines; KRI-1901: so is one off its footage or in her
+                # voice, and such a hook.
+                result = refuse(
+                    result,
+                    [
+                        (row, ResearchUnavailable(why))
+                        for row, why in _last_round_refusals(
+                            result, evidence, snapshot, utterance, text_design, by_window
+                        )
+                    ],
+                )
+            result, ops, uncovered, review_input = placed_dropping(result)
+            if uncovered and not last:
                 raise ResearchUnavailable(
                     f"Design {text_design} needs one line on every clip; no line for "
                     + ", ".join(uncovered)
                 )
             if text_design is not None and not final and _hook_gives_score_early(result, snapshot):
                 # Asked once; a second such hook still renders, as it did before the parts.
-                raise ResearchUnavailable(
+                early = ResearchUnavailable(
                     "The hook plays over footage from before the topic: name the occasion "
                     "and keep the score for the lines"
                 )
-            if text_design is not None and not final and _time_for_correction(research_ctx):
+                if not last:
+                    raise early
+                # Never asked, and no time to: the opening stays bare rather than give it away.
+                result = refuse(result, [(result.hook, early)])
+                result, ops, uncovered, review_input = placed_dropping(result)
+            if text_design is not None and not last:
                 # KRI-1859: asked once, when there is time; otherwise the answer renders as
                 # written and only the part stays bare.
                 if missing := _part_lines_missing(result, snapshot, by_window, by_fact):
                     raise ResearchUnavailable(missing)
             review = ResearchReviewAgent(default_client()).run(review_input, ctx=research_ctx)
+            # The review may take the deadline under the floor: then no round is left either.
+            last = last or (parted and not _time_for_correction(research_ctx))
             topic_only = _captions_kept(result, lambda c: c.window_id not in part_windows)
             part_hook = text_design is not None and _part_hook(result, by_fact)
             if part_hook:
                 # KRI-1901: nor does a hook from a part's facts; the opening then stays bare.
                 topic_only = topic_only.model_copy(update={"hook": None})
-            if not review.approved and final and topic_only is not result:
+            if not review.approved and last and topic_only is not result:
                 # KRI-1857: a rejected line over a part searched on its own never costs her the
                 # topic's lines. They are reviewed again alone and the parts stay bare, as before.
-                result = topic_only
-                bare_opening = bare_opening or part_hook
+                gone = [c for c in result.captions if c.window_id in part_windows]
+                if part_hook:
+                    gone.append(result.hook)
+                rejected = ReviewRejected(review.reason)
+                result = refuse(result, [(row, rejected) for row in gone])
                 ops, uncovered, review_input = placed(result)
                 uncovered = [key for key in uncovered if key not in part_windows]
                 review = ResearchReviewAgent(default_client()).run(review_input, ctx=research_ctx)
@@ -3621,11 +3709,13 @@ def run_researched_revision(
             # The writer answered, but its answer was rejected (overlap, timing, evidence, the
             # reviewer): tell it why and ask once more before giving up (live Assos runs,
             # 2026-11-01, ended on the first miss).
-            if final or not _time_for_correction(research_ctx):
+            if last or not _time_for_correction(research_ctx):
                 raise
             correction = str(exc)[:500]
             continue
         break
+    if dropped is not None:
+        dropped.extend(refused)
     limitations = result.limitations
     if uncovered:
         # The second answer still left clips bare: the lines it did write render, and the note
@@ -3674,23 +3764,75 @@ def _captions_kept(written: Any, keep: Any) -> Any:
     return written.model_copy(update={"captions": kept})
 
 
+def _without(written: Any, rows: Sequence[Any]) -> Any:
+    """``written`` without ``rows`` (its hook or captions, by identity)."""
+    gone = {id(row) for row in rows}
+    kept = _captions_kept(written, lambda caption: id(caption) not in gone)
+    hook = getattr(written, "hook", None)
+    if hook is not None and id(hook) in gone:
+        kept = kept.model_copy(update={"hook": None})
+    return kept
+
+
+def _refused_line(
+    row: Any, error: ResearchUnavailable, windows: dict[str, dict], hook_window: dict | None
+) -> RefusedLine:
+    """``row`` (a hook or a caption) as dropped, with the part off the topic it played over."""
+    hook = isinstance(row, ResearchedHook)
+    under = hook_window if hook else windows.get(row.window_id)
+    part = (under or {}).get("part")
+    return RefusedLine(
+        level="hook" if hook else "line",
+        part_id=part["part_id"] if part and not part["topic_relevant"] else None,
+        heading=getattr(row, "heading", ""),
+        text=row.text,
+        error=error,
+    )
+
+
+def _last_round_refusals(
+    written: Any,
+    evidence: ResearchEvidence,
+    snapshot: dict,
+    request: str,
+    text_design: str | None,
+    windows: dict[str, dict],
+) -> list[tuple[Any, str]]:
+    """The rows the last round drops before placing (KRI-1857, KRI-1901), each with why: a line
+    on another part's facts, then what `_fitting_part_lines` (a design) or `_unfit_legacy_line`
+    (legacy) refuses among the rest."""
+    facts = {fact.id: fact for fact in evidence.facts}
+    refused = [
+        (caption, problem)
+        for caption in written.captions
+        if (problem := _part_facts_problem(caption, windows, facts))
+    ]
+    kept = _without(written, [row for row, _why in refused])
+    if text_design is not None:
+        return refused + _fitting_part_lines(kept, evidence, snapshot, request, text_design)
+    unfit = _unfit_legacy_line(evidence, snapshot, request)
+    return refused + [
+        (caption, problem) for caption in kept.captions if (problem := unfit(caption))
+    ]
+
+
 def _fitting_part_lines(
     written: DesignedCopyOutput,
     evidence: ResearchEvidence,
     snapshot: dict,
     request: str,
     text_design: str,
-) -> tuple[DesignedCopyOutput, bool]:
-    """``written`` without what `designed_operations` refuses over the parts searched on their own
-    (KRI-1901), for the last round, and whether its hook went (the opening then stays bare):
-    a line off its clips' subject or in the creator's voice, a heading repeating the one before
-    it, a hook from a part's facts the opening does not show. Bare beats wrong, and one such
-    line never costs her the others."""
+) -> list[tuple[Any, str]]:
+    """The rows of ``written`` that `designed_operations` refuses over the parts searched on their
+    own (KRI-1901), each with why, for the last round to drop (a dropped hook leaves the opening
+    bare): a line off its clips' subject or in the creator's voice, a heading repeating the one
+    before it, a hook from a part's facts the opening does not show. Bare beats wrong, and one
+    such line never costs her the others."""
     from app.pipeline.text_designs import TEXT_DESIGNS  # noqa: PLC0415
 
     facts = {fact.id: fact for fact in evidence.facts}
     if not any(fact.part_id for fact in facts.values()):
-        return written, False
+        return []
     titled = TEXT_DESIGNS[text_design].mode != "running_guide"
     available = {row["id"]: row for row in design_windows(snapshot, text_design)}
     hook_window = _hook_part(snapshot, design_opening(snapshot)[0])
@@ -3701,58 +3843,53 @@ def _fitting_part_lines(
         ],
         request,
     )
+    refused: list[tuple[Any, str]] = []
     hook = written.hook
     if hook is not None and hook_window is not None:
         cited = [facts[key] for key in hook.evidence_ids if key in facts]
-        if _hook_problem(hook, cited, hook_window, language):
+        if problem := _hook_problem(hook, cited, hook_window, language):
+            refused.append((hook, problem))
             hook = None
-    dropped: set[int] = set()
     previous = hook.text if hook is not None else None
     shown = {key for key in (hook.evidence_ids if hook else []) if key in facts}
     in_order = sorted(
-        enumerate(written.captions),
-        key=lambda pair: (available.get(pair[1].window_id) or {}).get("start_s", 0),
+        written.captions,
+        key=lambda caption: (available.get(caption.window_id) or {}).get("start_s", 0),
     )
-    for index, caption in in_order:
+    for caption in in_order:
         window = available.get(caption.window_id)
         label = caption.heading or caption.text
         cited = [facts[key] for key in caption.evidence_ids if key in facts]
-        problem = bool(_repeated(label, previous, cited, shown))
+        problem = _repeated(label, previous, cited, shown)
         if not problem and window is not None and "fits" in window:
-            problem = bool(
-                _part_line(
-                    snapshot,
-                    caption,
-                    window,
-                    cited,
-                    language=language,
-                    characters=len(caption.heading) + len(caption.text),
-                    edge_tolerance_s=_design_edge_tolerance(snapshot),
-                    titled=titled,
-                )[1]
-            )
+            problem = _part_line(
+                snapshot,
+                caption,
+                window,
+                cited,
+                language=language,
+                characters=len(caption.heading) + len(caption.text),
+                edge_tolerance_s=_design_edge_tolerance(snapshot),
+                titled=titled,
+            )[1]
         if problem:
-            dropped.add(index)
+            refused.append((caption, problem))
         else:
             previous = label
             shown |= {fact.id for fact in cited if fact.part_id}
-    if hook is written.hook and not dropped:
-        return written, False
-    kept = [caption for index, caption in enumerate(written.captions) if index not in dropped]
-    refused = written.hook is not None and hook is None
-    return written.model_copy(update={"hook": hook, "captions": kept}), refused
+    return refused
 
 
-def _fitting_legacy_line(evidence: ResearchEvidence, snapshot: dict, request: str) -> Any:
-    """Whether a legacy caption may stay on the last round (KRI-1901): one over a part searched
-    on its own whose facts are not about its clips, or in the creator's voice, is dropped."""
+def _unfit_legacy_line(evidence: ResearchEvidence, snapshot: dict, request: str) -> Any:
+    """Why a legacy caption may not stay on the last round (KRI-1901), else None: one over a part
+    searched on its own whose facts are not about its clips, or in the creator's voice."""
     facts = {fact.id: fact for fact in evidence.facts}
     windows = {row["id"]: row for row in _offered_research_windows(snapshot)}
 
-    def keep(caption: Any) -> bool:
+    def unfit(caption: Any) -> str | None:
         window = windows.get(caption.window_id)
         if window is None or "fits" not in window:
-            return True
+            return None
         cited = [facts[key] for key in caption.evidence_ids if key in facts]
         _span, problem = _part_line(
             snapshot,
@@ -3764,9 +3901,9 @@ def _fitting_legacy_line(evidence: ResearchEvidence, snapshot: dict, request: st
             edge_tolerance_s=0.0,
             titled=False,
         )
-        return problem is None
+        return problem
 
-    return keep
+    return unfit
 
 
 def _part_lines_missing(
