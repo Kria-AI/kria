@@ -312,3 +312,91 @@ async def test_undo_is_not_offered_when_the_phone_or_the_video_moved(copilot, ca
         )
     finally:
         await async_engine.dispose()
+
+
+async def test_montage_chat_caption_undo_restores_original_words(copilot, monkeypatch) -> None:
+    from app.database import AsyncSessionLocal
+    from app.models import CreatorAgentSession, PlanItem, User
+    from app.routes import generative_jobs as gj
+    from app.services.client_protocol import SPEECH_MONTAGE_EDITOR_PROTOCOL
+    from tests.routes._editor_save_matrix import guided_phone_job
+
+    user_id, thread_id, session_id = _seed_runtime_project()
+    job_id = _seed_job(user_id, session_id)
+    phone, saved, revision = guided_phone_job(monkeypatch)
+    saved["render_status"] = "ready"
+    saved["video_path"] = "generative-jobs/test/output.mp4"
+    with sync_session() as db:
+        job = db.get(Job, job_id)
+        session = db.get(CreatorAgentSession, session_id)
+        item = db.get(PlanItem, session.plan_item_id)
+        job.mode = "content_plan"
+        job.assembly_plan = phone.assembly_plan
+        job.all_candidates = phone.all_candidates
+        session.target_variant_id = "guided_story"
+        session.target_generation_id = "first"
+        item.clip_assignments = [
+            {
+                "gcs_path": revision["sources"][1]["gcs_path"],
+                "kind": "video",
+                "media_id": "m1",
+                "storage_generation": "123",
+                "analysis": {
+                    "understanding": {
+                        "speech": {
+                            "has_speech": True,
+                            "segments": [
+                                {"start_s": 2, "end_s": 4, "text": "Welcome to the family."}
+                            ],
+                        }
+                    }
+                },
+            }
+        ]
+        db.commit()
+
+    original_run = copilot.run
+    ask = "Caption a meaningful line from the second clip. Keep everything else."
+
+    def select(agent, message):
+        if message.utterance == ask:
+            choices = message.variant_snapshot["montage_captions"]
+            assert len(choices) == 1
+            copilot.answers[ask] = [{"op": "caption_clips", "target_ids": list(choices)}]
+        return original_run(agent, message)
+
+    monkeypatch.setattr(copilot, "run", select)
+    copilot.answers["Undo that"] = [UNDO]
+    try:
+        monkeypatch.setattr(gj, "_timeline_url_signer", lambda: lambda *_: None)
+        async with AsyncSessionLocal() as reader:
+            owner = await reader.get(User, user_id)
+            timeline = await gj.get_variant_timeline(str(job_id), "guided_story", owner, reader)
+            assert timeline.clips[1].speech_segments[0].text == "Welcome to the family."
+            assert not timeline.clips[0].speech_segments
+
+        await _say(
+            user_id,
+            thread_id,
+            ask,
+            {"base_generation": "first", "client_state_id": "s0", "lanes": {}},
+            protocol=SPEECH_MONTAGE_EDITOR_PROTOCOL,
+        )
+        first = _head(thread_id)
+        draft = first["snap"]["editor_payload"]
+        assert draft["text_elements"][-1]["text"] == "Welcome to the family."
+        assert "timeline_slots" not in draft and "mix" not in draft
+        assert _record(first["id"])["chat_undo"]["changes"]
+        await _say(
+            user_id,
+            thread_id,
+            "Undo that",
+            {**_staged(first, sid="s1"), "base_generation": "first"},
+            protocol=SPEECH_MONTAGE_EDITOR_PROTOCOL,
+        )
+        restored = _head(thread_id)["snap"]["editor_payload"]["text_elements"]
+        assert [(row["id"], row["text"]) for row in restored] == [
+            (row["id"], row["text"]) for row in saved["text_elements"]
+        ]
+    finally:
+        await async_engine.dispose()
