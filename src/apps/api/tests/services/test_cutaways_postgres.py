@@ -7,6 +7,7 @@ test names its rows. The number of paid submits is asserted in every test that a
 from __future__ import annotations
 
 import contextlib
+import json
 import threading
 import uuid
 
@@ -482,6 +483,146 @@ def test_c22_a_saved_clip_plays_with_cutaways_off(world, monkeypatch):
     world.make()
     monkeypatch.setattr(settings, "generated_cutaways_enabled", False)
     assert list(WINDOW) in chain.save_plays(world.edit)["windows"]
+
+
+# Per-effect access and reasons (KRI-1834): docs/pipelines/generated-media-fal.md, rows FM1-FM5.
+
+
+def _capability(world) -> tuple[bool, str | None]:
+    told = world.http("GET", "/creation-threads/capabilities").json()
+    return told["cutaways"], told.get("cutaways_unavailable")
+
+
+def test_fm1_an_invited_account_is_told_nothing_is_missing(world):
+    assert _capability(world) == (True, None)
+
+
+@pytest.mark.parametrize(
+    "switch, value, reason",
+    [
+        ("generated_cutaways_enabled", False, "feature_off"),
+        ("generated_cutaways_user_ids", [], "not_invited"),
+        ("generated_scenes_enabled", False, "needs_scenes"),
+    ],
+)
+def test_fm4_fm5_each_gate_gives_its_own_reason(world, monkeypatch, switch, value, reason):
+    card = world.make()
+    monkeypatch.setattr(settings, switch, value)
+    for path, body, method in (
+        ("", None, "GET"),
+        ("/quote", {"quote": QUOTE}, "POST"),
+        (f"/{card['cutaway_id']}/poll", None, "POST"),
+    ):
+        answer = world.call(path, body, method)
+        assert answer.status_code == 404, path  # the status and code an older app reads
+        detail = answer.json()["detail"]
+        assert (detail["code"], detail["reason"]) == ("unavailable", reason), path
+        with reply_language_for("tr"):
+            turkish = _message("unavailable", reason)
+        assert detail["message"] == _message("unavailable", reason) != turkish
+    assert _capability(world) == (False, reason)
+    assert len(world.fake.submits) == 1
+
+
+def _never(*_args, **_kwargs):
+    raise AssertionError("a switched-off effect reached the paid path")
+
+
+# The effect list stops new spend only (#2869 review): rows FM11-FM13.
+
+
+def _spend_paths(world, card) -> list[tuple[str, dict]]:
+    """Every route that asks fal for a price or a take, with a digest got while it was open."""
+    cutaway_id = card["cutaway_id"]
+    again = world.ok("/quote", {"cutaway_id": cutaway_id})["digest"]
+    fresh = world.quote()
+    return [
+        ("/quote", {"quote": QUOTE}),
+        ("/quote", {"cutaway_id": cutaway_id}),
+        ("", {"quote": fresh["quote"], "digest": fresh["digest"]}),
+        (f"/{cutaway_id}/takes", {"digest": again}),
+    ]
+
+
+def test_fm11_fm13_a_closed_effect_list_keeps_saved_and_unfinished_clips(world, monkeypatch):
+    card = world.make()
+    world.start_another(card)  # bought before the list closed: still being made
+    monkeypatch.setattr(settings, "generated_effects_enabled_ids", ["01", "11"])
+    assert _capability(world) == (True, None)  # the app keeps the creator's clip controls
+    world.work()
+    card = world.poll(card)
+    assert [take["state"] for take in card["takes"]] == ["ready", "ready"]
+    assert [c["cutaway_id"] for c in world.every_cutaway()] == [card["cutaway_id"]]
+    chosen = world.choose(card, 0)
+    assert chosen["active_take_id"] == card["takes"][0]["take_id"]
+    assert world.undo(chosen)["active_take_id"] == card["takes"][1]["take_id"]
+    assert list(WINDOW) in chain.save_plays(world.edit)["windows"]  # Save, reopen, export
+    assert len(world.fake.submits) == 2  # the take bought before, and nothing new
+
+
+def test_fm12_a_closed_effect_list_prices_and_buys_nothing_new(world, monkeypatch):
+    card = world.make()
+    paths = _spend_paths(world, card)
+    ledger = world.ledger()
+    monkeypatch.setattr(settings, "generated_effects_enabled_ids", ["01", "11"])
+    monkeypatch.setattr(cutaways, "quote_video_job", _never)
+    monkeypatch.setattr(cutaways, "submit_video_job", _never)
+    for path, body in paths:
+        answer = world.call(path, body)
+        detail = answer.json()["detail"]
+        assert (answer.status_code, detail["code"], detail["reason"]) == (
+            404,
+            "unavailable",
+            "effect_off",
+        ), path
+        assert detail["message"] == _message("unavailable", "effect_off")
+    assert not cutaways.available(world.edit.user_id)  # chat offers no new clip either
+    assert (len(world.fake.submits), world.ledger()) == (1, ledger)
+
+
+@pytest.mark.parametrize("listed", [["09"], ["10"], ["*"]])
+def test_fm3_either_text_to_video_effect_opens_the_clip_routes(world, monkeypatch, listed):
+    monkeypatch.setattr(settings, "generated_effects_enabled_ids", listed)
+    assert world.make()["takes"][0]["state"] == "ready"
+    assert _capability(world) == (True, None)
+
+
+@pytest.mark.parametrize("older", ["protocol", "feature"])
+def test_fm4_an_old_app_is_told_to_update_only_when_that_opens_clips(world, monkeypatch, older):
+    if older == "protocol":
+        world.protocol = GENERATED_CUTAWAYS_PROTOCOL - 1
+    else:
+        world.features = "sceneSets,storyContext"
+    assert _capability(world) == (False, "update_app")
+    monkeypatch.setattr(settings, "generated_cutaways_user_ids", [])
+    assert _capability(world) == (False, "not_invited")
+
+
+@pytest.mark.parametrize(
+    "switch, value, reason",
+    [
+        ("ai_fal_daily_takes_per_user", 0, "daily_limit"),
+        ("ai_fal_video_budget_usd", 0.01, "budget_out"),
+    ],
+)
+def test_fm4_a_take_the_ledger_refused_says_why(world, monkeypatch, switch, value, reason):
+    offer = world.quote()
+    monkeypatch.setattr(settings, switch, value)
+    (take,) = world.tap(offer)["takes"]
+    assert (take["state"], take["code"], take["reason"]) == ("failed", "budget_unavailable", reason)
+    assert take["message"] == _message("budget_unavailable", reason)
+    assert world.fake.submits == []
+
+
+def test_fm4_a_quote_over_the_request_ceiling_says_budget(world, monkeypatch):
+    monkeypatch.setattr(settings, "ai_fal_max_request_usd", 0.01)
+    answer = world.call("/quote", {"quote": QUOTE})
+    detail = answer.json()["detail"]
+    assert (answer.status_code, detail["code"], detail["reason"]) == (
+        409,
+        "budget_unavailable",
+        "budget_out",
+    )
 
 
 async def test_c23_a_scene_route_does_not_change_a_clip(world):
@@ -1398,3 +1539,144 @@ def test_c1_a_used_approval_buys_nothing_at_another_clip(world):
     used = {"digest": offer["digest"]}
     assert world.refused(f"/{other['cutaway_id']}/takes", used) == "quote_changed"
     assert len(world.fake.submits) == 2
+
+
+def _left(take: dict, trim_s: float) -> dict:
+    """What the phone sends with a move (KRI-1888): the version it shows and where it starts."""
+    return {"left_take_id": take["take_id"], "left_trim_s": trim_s}
+
+
+def _choose_path(card: dict, number: int) -> str:
+    return f"/{card['cutaway_id']}/takes/{card['takes'][number]['take_id']}/choose"
+
+
+@pytest.mark.parametrize("move", ["choose", "undo"])
+def test_c58_a_trim_made_on_the_phone_comes_back_with_its_version(world, move):
+    """KRI-1888 case 1: the phone trimmed the version it shows and moved away without saving. The
+    move carries that trim, so the version starts there when she comes back to it, also once the
+    phone has forgotten it (the app was closed)."""
+    card = world.make()
+    second = world.another(card["cutaway_id"])
+    undo = f"/{second['cutaway_id']}/changes/{second['undo_change_id']}/undo"
+    world.ok(undo if move == "undo" else _choose_path(second, 0), _left(second["takes"][1], 0.4))
+    assert world.cards()[0]["clip_trim_start_s"] == 0.0
+    world.ok(_choose_path(second, 1), {})  # what an older app, or a phone that was closed, sends
+    shown = world.cards()[0]
+    assert shown["clip_trim_start_s"] == pytest.approx(0.4)
+    longest = float(world.operations()[1].duration_s)
+    assert shown["clip_trim_start_s"] + shown["end_s"] - shown["start_s"] <= longest + 1e-6
+
+
+@pytest.mark.parametrize("move", ["choose", "another"])
+def test_c58_undo_brings_a_version_back_where_the_phone_left_it(world, move):
+    """KRI-1888 case 2: she trimmed a version on the phone, a move replaced it before she saved,
+    the app was closed, and she taps Undo. The version comes back where the phone showed it, not
+    where the draft had it."""
+    card = world.make()
+    first = card["takes"][0]
+    if move == "another":
+        world.start_another(card)
+        world.work()
+        world.ok(f"/{card['cutaway_id']}/poll", _left(first, 0.4))
+    else:
+        second = world.another(card["cutaway_id"])
+        world.ok(_choose_path(second, 0), {})
+        world.ok(_choose_path(second, 1), _left(first, 0.4))
+    world.undo(world.every_cutaway()[0])
+    assert world.cards()[0]["clip_trim_start_s"] == pytest.approx(0.4)
+
+
+def test_c58_undo_keeps_an_edit_waiting_in_the_draft(world):
+    """KRI-1888 case 2, the edit in the draft: Kria moved and resized the clip's card and placed
+    her own copy of it, nothing saved, the app was closed. Undo of the clip keeps all of it."""
+    card = world.make()
+    second = world.another(card["cutaway_id"])
+    _change_card(world, card["card_id"], x_frac=0.25, scale=0.5)
+    _second_card(world, card["card_id"])
+    world.undo(second)
+    shown, copy = world.cards()
+    assert shown["src_gcs_path"] != copy["src_gcs_path"], "the clip itself went back"
+    assert (shown["x_frac"], shown["scale"]) == pytest.approx((0.25, 0.5))
+    assert copy["start_s"] == 5.0
+
+
+def test_c59_undo_keeps_the_earlier_version_inside_its_file(world):
+    """The phone shows the earlier version starting so late that the card's window would run past
+    its last frame: Undo shortens the window rather than show a clip past its end."""
+    card = world.make()
+    first = card["takes"][0]
+    second = world.another(card["cutaway_id"])
+    late = float(world.operations()[0].duration_s) - 0.5
+    world.ok(_choose_path(second, 0), {})
+    world.ok(_choose_path(second, 1), _left(first, late))
+    world.undo(world.every_cutaway()[0])
+    shown = world.cards()[0]
+    assert shown["clip_trim_start_s"] == pytest.approx(late)
+    assert shown["end_s"] - shown["start_s"] == pytest.approx(0.5, abs=0.01)
+
+
+def test_c58_another_version_placed_by_itself_keeps_the_phones_trim_of_the_one_it_replaces(world):
+    card = world.make()
+    world.start_another(card)
+    world.work()
+    world.ok(f"/{card['cutaway_id']}/poll", _left(card["takes"][0], 0.4))
+    assert world.cards()[0]["clip_trim_start_s"] == 0.0, "a new version starts at its beginning"
+    world.choose(world.every_cutaway()[0], 0)
+    assert world.cards()[0]["clip_trim_start_s"] == pytest.approx(0.4)
+
+
+def test_c58_where_the_phone_shows_a_version_wins_over_the_draft(world):
+    card = world.make()
+    start, end = _window(card)
+    _change_card(world, card["card_id"], start_s=start + 0.3, end_s=end, clip_trim_start_s=0.3)
+    world.start_another(card)
+    world.work()
+    world.ok(f"/{card['cutaway_id']}/poll", _left(card["takes"][0], 0.0))
+    world.choose(world.every_cutaway()[0], 0)
+    assert world.cards()[0]["clip_trim_start_s"] == 0.0, "the trim she took off stays off"
+
+
+@pytest.mark.parametrize("sent", ["a version it does not show", "past its last frame"])
+def test_c59_a_trim_the_server_cannot_keep_leaves_the_drafts_own(world, sent):
+    card = world.make()
+    start, end = _window(card)
+    _change_card(world, card["card_id"], start_s=start + 0.3, end_s=end, clip_trim_start_s=0.3)
+    second = world.another(card["cutaway_id"])
+    longest = float(world.operations()[1].duration_s)
+    left = (
+        _left(second["takes"][0], 0.1)
+        if sent == "a version it does not show"
+        else _left(second["takes"][1], longest)
+    )
+    world.ok(_choose_path(second, 0), left)
+    assert world.cards()[0]["clip_trim_start_s"] == pytest.approx(0.3)
+    world.choose(second, 1)
+    assert world.cards()[0]["clip_trim_start_s"] == 0.0
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        {"left_trim_s": 0.2},
+        {"left_take_id": "shown"},
+        {"left_take_id": "shown", "left_trim_s": -0.1},
+        {"left_take_id": "shown", "left_trim_s": float("nan")},
+        {"left_take_id": "shown", "left_trim_s": 0.2, "trim_s": 0.2},
+    ],
+)
+@pytest.mark.parametrize("route", ["choose", "undo", "poll"])
+def test_c59_a_malformed_trim_is_refused_and_nothing_moves(world, sent, route):
+    card = world.make()
+    second = world.another(card["cutaway_id"])
+    before = world.cards()
+    body = {k: second["takes"][1]["take_id"] if v == "shown" else v for k, v in sent.items()}
+    path = {
+        "choose": _choose_path(second, 0),
+        "undo": f"/{second['cutaway_id']}/changes/{second['undo_change_id']}/undo",
+        "poll": f"/{second['cutaway_id']}/poll",
+    }[route]
+    # As sent, NaN included: the client's own encoder refuses it.
+    sent_raw = json.dumps(body)
+    answer = world.call(path, content=sent_raw, headers={"content-type": "application/json"})
+    assert answer.status_code == 422, answer.text
+    assert world.cards() == before

@@ -208,7 +208,16 @@ log = structlog.get_logger()
 # where the snapshot offers the `cutaway` family, so every other prompt is byte-identical.
 # v149 (KRI-1848): CLIP SLOTS lists the clips on screen as `position=k/N slot_index=i
 # [last=true]` and names removed rows once, so every prompt with clips changes.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-20-v149"
+# v150 (KRI-1848 PR C): CORRECTIONS — undo_last_edit may lead an ops list ("no, not that, do X"),
+# only when the creator clearly rejects the change just made and can_undo_last_turn is true.
+# v151 (KRI-1891): SPOKEN WORDS lists recording seconds for chat clips, so a repeated
+# passage after a pause cut is timed on the recording, not the cut-video caption clock.
+# v151 combines KRI-1848 PR C and KRI-1891.
+# v152 (KRI-1844): CAPTION LINE SIZE AND PLACE teaches patch_caption_line "position_y_delta" (a
+# step from where the captions sit, -0.30..0.30, up negative; "a little" = 0.05), so "a little
+# up" is never guessed as an absolute height. Printed only where the snapshot shows
+# `caption_line_placement: available`, so every other prompt is byte-identical.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-23-v152"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -336,6 +345,57 @@ _BULK_OPS = {"add_unused_sources", "set_media_duration", "stack_images"}
 # set_intro_layout, but that restriction lives client-side (apply-ops.ts);
 # there is nothing to enforce here since there is no server draft state.
 _HISTORY_OPS = frozenset({"undo_last_edit", "repeat_last_edit"})
+# KRI-1848: rejection reasons of a correction ("no, not that, do X" = undo_last_edit then X) that
+# this parse could not keep whole: part of X was lost, or the undo itself was not on offer.
+CORRECTION_INCOMPLETE = "correction_incomplete"
+CORRECTION_NO_UNDO = "correction_no_undo"
+_CORRECTION_ATOMIC = {
+    CORRECTION_INCOMPLETE: (
+        "a correction undoes the last change only together with the change asked for; "
+        "part of that change could not be made, so neither was applied"
+    ),
+    CORRECTION_NO_UNDO: (
+        "a correction makes the change asked for only together with undoing the last change; "
+        "that undo is not available, so neither was applied"
+    ),
+}
+
+
+def _asked_names(raw_ops: list[Any]) -> list[str]:
+    return [
+        str(raw.get("op") or raw.get("type") or "").strip()
+        for raw in raw_ops
+        if isinstance(raw, dict)
+    ]
+
+
+def _is_correction(raw_ops: list[Any], ops: list[dict]) -> bool:
+    """KRI-1848: the model bundled undo_last_edit with a change and the undo survived parsing."""
+    names = _asked_names(raw_ops)
+    return (
+        len(names) >= 2
+        and "undo_last_edit" in names
+        and any(op.get("op") == "undo_last_edit" for op in ops)
+    )
+
+
+def _correction_refusal(raw_ops: list[Any], ops: list[dict], state: _ParseState) -> str | None:
+    """KRI-1848: why a correction must change nothing, or None. The model bundled
+    undo_last_edit with a change and this parse kept one half without the other: the undo with
+    any part of the change lost (dropped as already done on the pre-undo editor, refused by the
+    compile check, rejected), or the change with the undo dropped (not on offer). Either half
+    alone would change the edit halfway."""
+    names = _asked_names(raw_ops)
+    if len(names) < 2 or "undo_last_edit" not in names:
+        return None
+    changes = [op for op in ops if op.get("op") != "undo_last_edit"]
+    if not any(op.get("op") == "undo_last_edit" for op in ops):
+        return CORRECTION_NO_UNDO if changes else None
+    asked = [name for name in names if name != "undo_last_edit"]
+    lost = [r for r in state.rejection_reasons if r.get("op") != "undo_last_edit"]
+    return CORRECTION_INCOMPLETE if len(changes) < len(asked) or lost else None
+
+
 # KRI-301: the ONLY ops a slide post accepts (`snapshot["surface"] == "slide_post"`).
 # Slide-only ops are refused on every other surface.
 _SLIDE_POST_ONLY_OPS = frozenset(
@@ -2465,6 +2525,21 @@ def _format_snapshot(snapshot: dict) -> str:
                 f"start_s={_fmt_round3(_first_number(row, ('start_s',)))}"
             )
         if not rows:
+            lines.append("(none)")
+        spoken = snapshot["cutaways"].get("spoken")
+        lines.append(
+            "\nSPOKEN WORDS (said_at_s is the recording second; start_s is the cut-video second):"
+        )
+        spoken_rows = (
+            [row for row in spoken if isinstance(row, dict)] if isinstance(spoken, list) else []
+        )
+        for row in spoken_rows[:80]:
+            lines.append(
+                f"- text={_field(row.get('text'), max_chars=40)!r} "
+                f"said_at_s={_fmt_round3(_first_number(row, ('said_at_s',)))} "
+                f"start_s={_fmt_round3(_first_number(row, ('start_s',)))}"
+            )
+        if not spoken_rows:
             lines.append("(none)")
 
     shape = snapshot.get("video_shape")
@@ -4973,7 +5048,13 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
             )
             ops = []
 
-        ops, no_effect_reply = _drop_normalized_no_effect_ops(ops, input.variant_snapshot)
+        if _is_correction(raw_ops, ops):
+            # KRI-1848: "no, not that, do X" judges X on the editor as the undo leaves it, which
+            # the compile check below does. The snapshot is the editor before the undo, so a
+            # follow-up it calls already done (the 5 s trim, a text look) may not be after it.
+            no_effect_reply = None
+        else:
+            ops, no_effect_reply = _drop_normalized_no_effect_ops(ops, input.variant_snapshot)
         ops = _ground_descriptive_captions(ops, input.variant_snapshot, input.utterance, state)
         ops = _effect_removal_pass(ops, input.variant_snapshot, input.utterance, state)
         if kept_ops:
@@ -5057,6 +5138,13 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 for item in leftover
                 if item.reason != "held_back"
             )
+
+        correction = _correction_refusal(raw_ops, ops, state)
+        if correction is not None:
+            # KRI-1848: "no, not that, do X" is undo_last_edit then X, all or nothing. An undo or
+            # a change asked for on its own is unaffected.
+            state.reject(op="bundle", reason=correction, detail=_CORRECTION_ATOMIC[correction])
+            ops = []
 
         reply = str(data.get("reply") or "").strip()
         # KRI-667: the model's claim describes the model's reply. Every branch below that

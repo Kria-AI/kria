@@ -1973,6 +1973,11 @@
   ],
   [
    "app/tasks/kria_runtime.py",
+   "Tell me which confirmed clip should keep its sound, or say I can leave one of them out.",
+   "Hangi onaylı klibin sesini tutmamı istediğini söyle, ya da birini bırakabileceğimi söyle."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
    "Balanced pacing",
    "Tempo: Dengeli"
   ],
@@ -4629,7 +4634,7 @@
   [
    "app/kria/cutaway_chat.py",
    "I can make a clip for those words. Tap Make clip when you want it.",
-   "Bu sözler için bir klip yapabilirim. İstediğinde Klip yap'a dokun."
+   "Bu sözler için bir klip yapabilirim. İstediğinde Klip oluştur'a dokun."
   ],
   [
    "app/kria/cutaway_chat.py",
@@ -4638,8 +4643,13 @@
   ],
   [
    "app/kria/cutaway_chat.py",
-   "You already have a clip that fits those words: {name}. I won't make a new one.",
-   "Bu sözlere uyan bir klibin zaten var: {name}. Yenisini yapmayacağım."
+   "You already have a clip that may fit those words: {name}. I can still make a new one.",
+   "Bu sözlere uyabilecek bir klibin var: {name}. Yine de yenisini yapabilirim."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "Those words are too long for one clip. Pick a shorter passage.",
+   "Bu sözler tek bir klip için çok uzun. Daha kısa bir bölüm seç."
   ],
   [
    "app/kria/cutaway_chat.py",
@@ -4865,6 +4875,206 @@
    "app/agents/editor_ops_v2/caption_lines.py",
    "The captions would cover your face if they moved that way",
    "Altyazılar o yöne giderse yüzünü kapatır"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "One choice is still open, so this video is the version I could finish",
+   "Bir seçim hâlâ açık, o yüzden videoyu bitirebildiğim haliyle hazırladım"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "Your recorded voice isn't in this video",
+   "Kayıtlı sesin bu videoda yok"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "This video still plays camera sound you asked me to turn off",
+   "Bu videoda kapatmamı istediğin kamera sesi hâlâ var"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "This video doesn't play the camera sound you asked for",
+   "Bu videoda istediğin kamera sesi yok"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "None of your clips has sound, so this video has no camera audio",
+   "Kliplerinin hiçbirinde ses yok, o yüzden bu videoda kamera sesi yok"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "This video doesn't play the exact camera-audio clips you confirmed",
+   "Bu video, onayladığın kamera sesi kliplerini aynen çalmıyor"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "This video shows a clip that was only meant to be heard",
+   "Bu video, yalnızca duyulması gereken bir klibi gösteriyor"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "Confirmed text stays on screen after the picture ends",
+   "Onaylanan yazı, görüntü bittikten sonra da ekranda kalıyor"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "The voice or text runs past the end of the picture",
+   "Ses veya yazı, görüntünün bitişinden sonra da sürüyor"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "This video has a soundtrack you didn't ask for",
+   "Bu videoda istemediğin bir müzik var"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "The voice has a gap or starts late instead of playing straight through",
+   "Ses, baştan sona kesintisiz çalmak yerine geç başlıyor ya da arada kesiliyor"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "The voice stops before the end of the picture",
+   "Ses, görüntü bitmeden kesiliyor"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "One shot is shorter than it needs to be to read",
+   "Bir sahne, okunacak kadar uzun değil"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "Some confirmed on-screen text is missing from this video",
+   "Onaylanan ekran yazısının bir kısmı bu videoda yok"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "Confirmed text doesn't stay on screen as long as you asked",
+   "Onaylanan yazı, istediğin süre boyunca ekranda kalmıyor"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "Confirmed text isn't in the place you asked for",
+   "Onaylanan yazı, istediğin yerde değil"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "The clips aren't in the order you confirmed",
+   "Klipler, onayladığın sırada değil"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "This video isn't the length you confirmed",
+   "Bu video, onayladığın uzunlukta değil"
+  ],
+  [
+   "app/services/creator_render_contract.py",
+   "This video leaves out one detail I couldn't match exactly",
+   "Bu videoda tam tutturamadığım bir ayrıntı eksik"
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "An undo has to come first, and only once. Nothing was changed.",
+   "Geri alma en başta ve yalnızca bir kez olmalı. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "I didn't do this part: {request}.",
+   "Bu kısmı yapmadım: {request}."
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "I undid my last change ({what}). Then: {then}. Save when you're happy with it.",
+   "Son değişikliğimi geri aldım ({what}). Ardından: {then}. Memnun kaldığında kaydet."
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "That change can't follow an undo in the same message. Nothing was changed.",
+   "Bu değişiklik aynı mesajda bir geri almanın ardından yapılamıyor. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/routes/_copilot.py",
+   "I couldn't make that change, so I left everything as it was, my last change included. Tell me what to change, or say \"undo\" to only undo my last change.",
+   "Bu değişikliği yapamadım, o yüzden son değişikliğim dahil her şeyi olduğu gibi bıraktım. Neyi değiştireyim söyle ya da yalnızca son değişikliğimi geri almam için \"geri al\" de."
+  ],
+  [
+   "app/routes/_copilot.py",
+   "I can't undo my last change from chat right now, so I left everything as it was and didn't make the new change either. Tell me exactly what to change and I'll do just that.",
+   "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden her şeyi olduğu gibi bıraktım ve yeni değişikliği de yapmadım. Neyi değiştireyim, tam olarak söyle; yalnızca onu yapayım."
+  ],
+  [
+   "app/kria/planner.py",
+   "I couldn't match your unsaved edits to my last change, so I didn't change anything. Save your edits first, then send that again.",
+   "Kaydedilmemiş düzenlemelerini son değişikliğimle eşleştiremedim, bu yüzden hiçbir şeyi değiştirmedim. Önce düzenlemelerini kaydet, sonra tekrar gönder."
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "that would move the captions lower, and you asked for them higher",
+   "bu altyazıları aşağı taşırdı, sen yukarı istedin"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "that would move the captions higher, and you asked for them lower",
+   "bu altyazıları yukarı taşırdı, sen aşağı istedin"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "the captions are already as high as they go",
+   "altyazılar zaten olabildiğince yukarıda"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "the captions are already as low as they go",
+   "altyazılar zaten olabildiğince aşağıda"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions up a little",
+   "Altyazılar biraz yukarı taşındı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions down a little",
+   "Altyazılar biraz aşağı taşındı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions higher",
+   "Altyazılar daha yukarı taşındı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions lower",
+   "Altyazılar daha aşağı taşındı"
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Clips are not open for your account yet.",
+   "Klipler hesabın için henüz açık değil."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria cannot make this kind of clip right now.",
+   "Kria şu anda bu tür bir klip hazırlayamıyor."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "You made all the clips you can today. Try again tomorrow.",
+   "Bugün yapabileceğin tüm klipleri yaptın. Yarın yeniden dene."
+  ],
+  [
+   "app/routes/instrumentals.py",
+   "Instrumentals are not open for your account yet.",
+   "Enstrümantal müzik hesabın için henüz açık değil."
+  ],
+  [
+   "app/routes/instrumentals.py",
+   "Kria cannot make an instrumental right now.",
+   "Kria şu anda enstrümantal müzik hazırlayamıyor."
+  ],
+  [
+   "app/routes/instrumentals.py",
+   "You made all the music you can today. Try again tomorrow.",
+   "Bugün yapabileceğin tüm müzikleri yaptın. Yarın yeniden dene."
   ]
  ],
  "retired": [
@@ -6147,6 +6357,21 @@
    "app/services/kria_editor_ops_diff.py",
    "Made {who} smaller ({old:g}→{new:g}px)",
    "{who} küçülttüm ({old:g}→{new:g}px)"
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "I can make a clip for those words. Tap Make clip when you want it.",
+   "Bu sözler için bir klip yapabilirim. İstediğinde Klip yap'a dokun."
+  ],
+  [
+   "app/kria/cutaway_chat.py",
+   "You already have a clip that fits those words: {name}. I won't make a new one.",
+   "Bu sözlere uyan bir klibin zaten var: {name}. Yenisini yapmayacağım."
+  ],
+  [
+   "app/services/kria_editor_undo.py",
+   "Undo has to be its own request. Nothing was changed.",
+   "Geri alma ayrı bir istek olmalı. Hiçbir şey değişmedi."
   ]
  ]
 }

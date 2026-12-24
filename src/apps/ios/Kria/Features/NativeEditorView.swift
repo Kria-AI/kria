@@ -380,6 +380,8 @@ struct NativeEditorView: View {
             }
             #endif
             .task { session.setObserversVisible(scenePhase == .active); await loadEditor(); await session.resumeEditorImports(); await (cutaways ?? ownCutaways).watch() }
+            // KRI-1888: each move of a clip says which version its card shows and where in its file it starts.
+            .onAppear { (cutaways ?? ownCutaways).shownVersion = { [weak session] in session?.shownVersion(of: $0) } }
             // KRI-1787: the looks (and their stills) are fetched before she taps "Try intro styles", once the editor has
             // finished opening; sooner when the Text tool shows the entry.
             .task(id: introStylesPrefetch) {
@@ -1224,7 +1226,10 @@ struct NativeEditorView: View {
     }
 
     private func loadEditor() async {
-        session.isClipCard = { [weak clips = cutaways ?? ownCutaways] in clips?.cutaway(card: $0) != nil }
+        session.isClipCard = { [weak clips = cutaways ?? ownCutaways] card in
+            guard let clips else { return false }
+            return clips.isClip(card: card)
+        }
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-ui-testing-editor-overlays") {

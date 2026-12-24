@@ -29,7 +29,7 @@ import XCTest
 
     private static let making = cutaway(pending: true, [take(first, "making")])
     private static let placed = cutaway(active: first, undo: "change-1", [take(first, "ready")])
-    private static let offer = CutawayOffer(itemID: "item", cutawayID: id, quote: "I scored 12 goals", saidAt: 9.8, sequence: 4)
+    private static let offer = CutawayOffer(itemID: "item", offerID: "", cutawayID: id, quote: "I scored 12 goals", saidAt: 9.8, sequence: 4)
 
     private func rig(_ client: FakeCutawayClient, consent: GeneratedMediaConsentAnswer = .granted) -> CutawayCoordinator {
         let coordinator = CutawayCoordinator(retryDelay: .milliseconds(1))
@@ -60,6 +60,14 @@ import XCTest
         let offers = CutawayOffer.offers(in: [try event(4), try event(9)], itemID: "item")
         XCTAssertEqual(offers.map(\.sequence), [4], "a repeated offer keeps its first place")
         XCTAssertEqual(offers.first?.saidAt, 9.8)
+        let again = CutawayOffer.offers(
+            in: [
+                try event(4) { $0["offer_id"] = "offer-1" },
+                try event(9) { $0["offer_id"] = "offer-2" },
+            ],
+            itemID: "item"
+        )
+        XCTAssertEqual(again.map(\.sequence), [4, 9], "asking again draws a new card")
         for broken: (inout [String: Any]) -> Void in [
             { $0["v"] = 2 }, { $0["quote"] = " " }, { $0["cutaway_id"] = nil }, { $0["said_at_s"] = nil }, { $0["item_id"] = "another" },
         ] {
@@ -321,6 +329,57 @@ import XCTest
         XCTAssertEqual(clips.cutaway(Self.id)?.undoChangeID, "change-9")
     }
 
+    /// KRI-1888 (failure list C58): where the editor shows the version a move takes off the card rides on the move, read
+    /// after the edit was settled, so the server keeps a trim the phone never saved. Without an editor, nothing rides.
+    func testD25AMoveSaysWhereTheEditorShowsTheVersionItLeaves() async {
+        let second = Self.cutaway(active: Self.second, undo: "change-2", [Self.take(Self.first, "ready"), Self.take(Self.second, "ready")])
+        let client = FakeCutawayClient(lists: [[Self.placed]], moves: [.success(second)])
+        let clips = rig(client)
+        await clips.load()
+        var trim = 0.2
+        clips.shownVersion = { CutawayLeaving(takeID: $0.activeTakeID ?? "none", trimS: trim) }
+        clips.choose(Self.id, take: Self.second) { trim = 0.4; return true }
+        await clips.waitForIdle()
+        clips.undo(Self.id)
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["list", "choose \(Self.second) left \(Self.first)@0.4", "draft", "undo change-2 left \(Self.second)@0.4", "draft"])
+    }
+
+    func testD25AVersionPlacedByItselfSaysWhereTheEditorShowsTheOneItReplaces() async {
+        let making = Self.cutaway(pending: true, active: Self.first, undo: "change-1", [Self.take(Self.first, "ready"), Self.take(Self.second, "making")])
+        let replaced = Self.cutaway(active: Self.second, undo: "change-2", [Self.take(Self.first, "ready"), Self.take(Self.second, "ready")])
+        let client = FakeCutawayClient(lists: [[making]], polls: [replaced])
+        let clips = rig(client)
+        clips.shownVersion = { CutawayLeaving(takeID: $0.activeTakeID ?? "none", trimS: 0.3) }
+        await clips.load()
+        await clips.waitForIdle()
+        XCTAssertEqual(client.calls, ["list", "poll left \(Self.first)@0.3", "draft"])
+    }
+
+    /// What leaves the phone: the two fields the server reads (`MoveBody`), or an empty body as before.
+    func testD25TheMovesSendTheVersionTheyLeaveAsTheServerReadsIt() async throws {
+        let bodies = CutawaySentBodies()
+        let answer = try JSONSerialization.data(withJSONObject: ["cutaway": true, "cutaway_id": Self.id, "quote": "I scored 12 goals",
+            "pending": false, "needs_review": false, "active_take_id": Self.first, "card_id": "card-1", "start_s": 8.8, "end_s": 10.8,
+            "undo_change_id": "change-1", "takes": [Self.take(Self.first, "ready")]] as [String: Any])
+        NativeEditorURLProtocol.handler = { request in Self.answer(request, with: answer, recordingInto: bodies) }
+        defer { NativeEditorURLProtocol.handler = nil }
+        let api = NativeEditorTestSupport.api()
+        let leaving = CutawayLeaving(takeID: Self.first, trimS: 0.4)
+        _ = try await api.chooseCutawayTake(itemID: "item", cutawayID: Self.id, takeID: Self.second, leaving: leaving)
+        _ = try await api.undoCutawayChange(itemID: "item", cutawayID: Self.id, changeID: "change-1", leaving: leaving)
+        _ = try await api.pollCutaway(itemID: "item", cutawayID: Self.id, leaving: leaving)
+        _ = try await api.chooseCutawayTake(itemID: "item", cutawayID: Self.id, takeID: Self.second, leaving: nil)
+        let left = "left_take_id=\(Self.first) left_trim_s=0.4"
+        XCTAssertEqual(bodies.all, [left, left, left, ""])
+    }
+
+    nonisolated private static func answer(_ request: URLRequest, with answer: Data, recordingInto bodies: CutawaySentBodies) -> (Int, Data) {
+        let sent = (try? JSONSerialization.jsonObject(with: NativeEditorTestSupport.bodyData(request))) as? [String: Any]
+        bodies.append(sent.map { fields in fields.keys.sorted().map { "\($0)=\(fields[$0] ?? "")" }.joined(separator: " ") } ?? "unreadable")
+        return (200, answer)
+    }
+
     func testAnotherEditForgetsThisOne() async {
         let client = FakeCutawayClient(lists: [[Self.placed], []])
         let clips = rig(client)
@@ -329,9 +388,52 @@ import XCTest
         XCTAssertNil(clips.cutaway(Self.id))
         XCTAssertFalse(clips.isLoaded)
     }
+
+    // MARK: KRI-1889 what the editor says about a clip
+
+    /// A clip whose list could not be read was called a scene at its last frame ("End of the scene"). While the list is
+    /// unread the editor names neither; once read, a card it does not name is a scene.
+    func testAnUnreadListNamesNeitherAClipNorASceneAtAnEdge() async {
+        let end = NativeSceneTrim(start: 1, end: 2, sourceStart: 0, limit: .sceneEnd)
+        XCTAssertEqual(end.hint(clip: true), "End of the clip")
+        XCTAssertEqual(end.hint(clip: false), "End of the scene")
+        XCTAssertNil(end.hint(clip: nil), "unknown: no end-of-item words")
+        XCTAssertNil(NativeSceneTrim(start: 1, end: 2, sourceStart: 0, limit: .sceneStart).hint(clip: nil))
+        XCTAssertEqual(NativeSceneTrim(start: 1, end: 2, sourceStart: 0, limit: .card).hint(clip: nil), "Another visual is here",
+                       "another visual is no guess about this one")
+
+        let unread = rig(FakeCutawayClient(lists: []))
+        await unread.load()
+        XCTAssertTrue(unread.isSettled)
+        XCTAssertNil(unread.isClip(card: "card-1"), "the list could not be read")
+        let read = rig(FakeCutawayClient(lists: [[Self.placed]]))
+        XCTAssertNil(read.isClip(card: "card-1"), "the list is on its way")
+        await read.load()
+        XCTAssertEqual(read.isClip(card: "card-1"), true)
+        XCTAssertEqual(read.isClip(card: "card-2"), false, "a card the list does not name is no clip")
+        XCTAssertEqual(CutawayCoordinator().isClip(card: "card-1"), false, "an edit without clips")
+    }
+
+    /// VoiceOver said "Clip added" for a clip that was already there: at a change of version, and when a read of the list
+    /// first named it. Only a clip that showed no version and now shows one was added.
+    func testClipAddedIsSaidOnlyWhenAClipFirstShowsAVersion() {
+        XCTAssertTrue(CutawayRow.announcesAdded(from: false, to: true), "made, or taken out and used again")
+        XCTAssertFalse(CutawayRow.announcesAdded(from: true, to: true), "another version")
+        XCTAssertFalse(CutawayRow.announcesAdded(from: nil, to: true), "a read of the list named a clip that was there")
+        XCTAssertFalse(CutawayRow.announcesAdded(from: true, to: false), "taken out")
+        XCTAssertFalse(CutawayRow.announcesAdded(from: nil, to: false))
+    }
 }
 
-private final class FakeCutawayClient: CutawayClient, @unchecked Sendable {
+private final class CutawaySentBodies: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bodies: [String] = []
+    var all: [String] { lock.withLock { bodies } }
+    func append(_ body: String) { lock.withLock { bodies.append(body) } }
+}
+
+/// Also drives the editor's clip card in `NativeEditorSessionTests` (KRI-1888).
+final class FakeCutawayClient: CutawayClient, @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [String] = []
     private var lists: [[Cutaway]], quoteFailures: [Error], quotes: [CutawayQuote]
@@ -372,19 +474,22 @@ private final class FakeCutawayClient: CutawayClient, @unchecked Sendable {
         record("another \(quote.digest)")
         return try lock.withLock { try next(&makes).get() }
     }
-    func pollCutaway(itemID: String, cutawayID: String) async throws -> Cutaway {
-        record("poll")
+    private static func left(_ leaving: CutawayLeaving?) -> String {
+        leaving.map { " left \($0.takeID)@\(($0.trimS * 1_000).rounded() / 1_000)" } ?? ""
+    }
+    func pollCutaway(itemID: String, cutawayID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+        record("poll" + Self.left(leaving))
         return try lock.withLock {
             if pollFailures > 0 { pollFailures -= 1; throw pollError }
             return try next(&polls)
         }
     }
-    func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String) async throws -> Cutaway {
-        record("choose \(takeID)")
+    func chooseCutawayTake(itemID: String, cutawayID: String, takeID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+        record("choose \(takeID)" + Self.left(leaving))
         return try lock.withLock { try next(&moves).get() }
     }
-    func undoCutawayChange(itemID: String, cutawayID: String, changeID: String) async throws -> Cutaway {
-        record("undo \(changeID)")
+    func undoCutawayChange(itemID: String, cutawayID: String, changeID: String, leaving: CutawayLeaving?) async throws -> Cutaway {
+        record("undo \(changeID)" + Self.left(leaving))
         return try lock.withLock { try next(&moves).get() }
     }
 }

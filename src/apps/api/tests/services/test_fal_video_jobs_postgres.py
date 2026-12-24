@@ -1428,6 +1428,118 @@ def test_an_exhausted_budget_refuses_before_fal(world, monkeypatch, budget):
     assert world.fake.requests == []
 
 
+# Per-account daily count (KRI-1834): docs/pipelines/generated-media-fal.md, "Per-effect access and
+# reasons", rows FM6, FM7, FM9 and FM10.
+
+
+def _other_angle(n: int) -> dict:
+    return {**BOOT, "prompt": f"Another angle, number {n}."}
+
+
+def test_fm10_the_daily_count_refuses_the_next_take_before_fal(world, monkeypatch):
+    monkeypatch.setattr(settings, "ai_fal_daily_takes_per_user", 1)
+    assert world.submit("take-1").state == "queued"
+    op = world.submit("take-2", payload=_other_angle(2))
+    assert (op.state, op.failure_code) == ("failed", "budget_unavailable")
+    assert op.request_metadata["ledger_refusal"]["scope"] == "fal:user_day"
+    assert len(world.fake.submits) == 1
+
+
+def test_fm10_no_daily_count_until_one_is_set(world):
+    assert Settings.model_fields["ai_fal_daily_takes_per_user"].default is None
+    assert [world.submit(f"take-{n}", payload=_other_angle(n)).state for n in range(3)] == [
+        "queued"
+    ] * 3
+
+
+def test_fm6_a_take_fal_refused_does_not_count(world, monkeypatch):
+    monkeypatch.setattr(settings, "ai_fal_daily_takes_per_user", 1)
+    world.fake.submit_behaviour = "http_422"
+    refused = world.submit("take-1")
+    assert world.reservation(refused)["status"] == "released"
+    world.fake.submit_behaviour = "accept"
+    assert world.submit("take-2", payload=_other_angle(2)).state == "queued"
+
+
+def test_fm7_two_taps_at_once_pass_the_daily_count_once(world, monkeypatch):
+    import app.services.ai_cost_control as cost
+
+    monkeypatch.setattr(settings, "ai_fal_daily_takes_per_user", 1)
+    counted, both = cost._fal_takes_today, threading.Barrier(2)
+
+    def counted_then_waited(*args, **kwargs):
+        used = counted(*args, **kwargs)
+        try:  # if reservations were not serialized, both taps would count 0 here and both insert
+            both.wait(timeout=1.5)
+        except threading.BrokenBarrierError:
+            pass
+        return used
+
+    monkeypatch.setattr(cost, "_fal_takes_today", counted_then_waited)
+    ended, errors = [], []
+
+    def tap(n):
+        try:
+            with Session(sync_engine, expire_on_commit=False) as db:
+                op = world.submit(f"take-{n}", payload=_other_angle(n), db=db)
+                ended.append((op.state, op.failure_code))
+        except Exception as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+
+    taps = [threading.Thread(target=tap, args=(n,)) for n in range(2)]
+    for thread in taps:
+        thread.start()
+    for thread in taps:
+        thread.join()
+    assert errors == []
+    assert sorted(ended) == [("failed", "budget_unavailable"), ("queued", None)]
+    assert len(world.fake.submits) == 1
+
+
+def test_fm9_the_daily_count_is_per_account_and_for_fal_alone(world, monkeypatch):
+    monkeypatch.setattr(settings, "ai_fal_daily_takes_per_user", 1)
+    monkeypatch.setattr(settings, "ai_cost_control_enabled", True)
+
+    def reserve(creator_id, provider="fal", capability="music"):
+        ctx = RunContext(
+            creator_id=str(creator_id),
+            usage_purpose="live_eval",
+            test_run_id=world.ctx.test_run_id,
+            estimated_max_cost_usd=10,
+            reservation_approved=True,
+        )
+        return reserve_paid_call(
+            PaidCallRequest(
+                idempotency_key=f"kri1834:{uuid.uuid4()}",
+                feature="generated_music" if provider == "fal" else "kri1834_probe",
+                model=jobs.HAPPY_WAN_PRIME_T2V if provider == "fal" else "gemini-2.5-flash",
+                estimated_cost_usd=0.36,
+                ctx=ctx,
+                provider=provider,
+                capability=capability if provider == "fal" else None,
+                price_version="kri1834-test",
+            )
+        )
+
+    other = User(email=f"fal-other-{uuid.uuid4()}@example.test")
+    world.db.add(other)
+    world.db.commit()
+    try:
+        assert reserve(world.user_id) is not None  # a music take uses today's one
+        assert reserve(world.user_id, provider="google") is not None  # not fal: not counted
+        assert reserve(other.id) is not None  # another account has its own
+        op = world.submit()  # so the video take is refused
+        assert op.request_metadata["ledger_refusal"]["scope"] == "fal:user_day"
+        assert world.fake.submits == []
+    finally:
+        world.db.rollback()
+        world.db.execute(
+            text("DELETE FROM ai_cost_reservations WHERE creator_id = :id"), {"id": other.id}
+        )
+        world.db.execute(text("DELETE FROM users WHERE id = :id"), {"id": other.id})
+        world.db.commit()
+
+
 # Row 9
 
 

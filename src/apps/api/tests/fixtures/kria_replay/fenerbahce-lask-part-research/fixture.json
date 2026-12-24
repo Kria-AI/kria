@@ -2,7 +2,7 @@
   "source": {
     "thread": "b165db1a",
     "date": "2026-12-19",
-    "note": "Per-part research over prod thread b165db1a (KRI-1859). The footage, the plan and the strategy come from fenerbahce-lask-mixed-capture; the topic search's recorded answer and latency from fenerbahce-lask-research (execution 3f215137#1, design A2). Nothing here is a recorded part search: no part search ran in prod (the switch is off). The answers below are hand-written stand-ins reused from fenerbahce-lask-trip/part_searches, keyed by the exact query the replay must send, so a query worded any other way finds nothing. Latencies are assumed, in the range of the recorded topic searches (15.7 to 18.1 s)."
+    "note": "Per-part research over prod thread b165db1a (KRI-1859). The footage, the plan and the strategy come from fenerbahce-lask-mixed-capture; the topic search's recorded answer and latency from fenerbahce-lask-research (execution 3f215137#1, design A2). Nothing here is a recorded part search: no part search ran in prod (the switch is off). The answers below are hand-written stand-ins reused from fenerbahce-lask-trip/part_searches, keyed by the exact query the replay must send, so a query worded any other way finds nothing. Latencies are assumed, in the range of the recorded topic searches (15.7 to 18.1 s). KRI-1901: the Linz streets are a night street of red flares and fireworks, so its search names flares, and a fact may sit only over clips that show what it is about. The Linz answer is now keyed by that query and adds one hand-written claim about flares (fact-5, from the page it cites, read 2026-12-22); its Hauptplatz claims stay and must never land on the flare street."
   },
   "asked_on": "2026-12-19",
   "research": {
@@ -57,7 +57,7 @@
           }
         ]
       },
-      "city streets in Linz, Áustria, December 2026": {
+      "flares in Linz, Áustria, December 2026": {
         "latency_s": 16.5,
         "facts": [
           {
@@ -109,6 +109,16 @@
                 "title": "# Team Statistics Full Time"
               }
             ]
+          },
+          {
+            "id": "fact-5",
+            "text": "Bengal flares give off a bright glare and dense smoke; football fans have lit them in stadiums since about the 1980s.",
+            "sources": [
+              {
+                "title": "Bengalisches Feuer – Wikipedia",
+                "url": "https://de.wikipedia.org/wiki/Bengalisches_Feuer"
+              }
+            ]
           }
         ]
       }
@@ -144,7 +154,7 @@
     },
     "queries": {
       "p1": "Christmas market, shopping streets and pastry shop in Salzburgo, Áustria, December 2026",
-      "p2": "city streets in Linz, Áustria, December 2026"
+      "p2": "flares in Linz, Áustria, December 2026"
     },
     "never_searched": [
       "Altstadt",

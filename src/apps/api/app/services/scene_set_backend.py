@@ -1079,7 +1079,7 @@ class SceneSetBackend:
             if isinstance(placed, str):
                 try:
                     with sync_session() as db:
-                        start, end, _shown = scene_placement.card_window(
+                        start, end, _shown, _trim = scene_placement.card_window(
                             db, owner_id, item_id, card_id=placed
                         )
                     made.update(start_s=start, length_s=end - start)
@@ -1148,7 +1148,7 @@ class SceneSetBackend:
                     return SceneMade("failed", failure_code="scene_limit_reached")
                 if not has_room_sync(db, item_id):  # the new version is a Visual too (KRI-1727)
                     return SceneMade("failed", failure_code=VISUALS_FULL)
-                start_s, end_s, shown = scene_placement.card_window(
+                start_s, end_s, shown, _trim = scene_placement.card_window(
                     db, owner_id, item_id, card_id=change.card_id
                 )
                 # The creator may have undone or swapped the card in the editor since the row
@@ -1236,7 +1236,7 @@ class SceneSetBackend:
 
         def still_wanted() -> str | None:
             with sync_session() as db:
-                _, _, shown = scene_placement.card_window(
+                _, _, shown, _trim = scene_placement.card_window(
                     db, owner_id, item_id, card_id=change.card_id
                 )
             return None if shown == from_path else "scene_gone"
@@ -1251,12 +1251,15 @@ class SceneSetBackend:
             return SceneMade("making", operation.id)
         with sync_session() as db:
             try:
-                previous_length_s = None
-                if requested_s is not None:
-                    before_start, before_end, shown = scene_placement.card_window(
-                        db, owner_id, item_id, card_id=change.card_id
-                    )
-                    if shown == from_path:
+                # What Undo puts back (KRI-1870): the trim on every change, the length only when
+                # this change asks for one (else the card keeps its window).
+                before_start, before_end, shown, before_trim = scene_placement.card_window(
+                    db, owner_id, item_id, card_id=change.card_id
+                )
+                previous_length_s = previous_trim_start_s = None
+                if shown == from_path:
+                    previous_trim_start_s = before_trim
+                    if requested_s is not None:
                         previous_length_s = before_end - before_start
                 placed = scene_placement.replace(
                     db,
@@ -1278,6 +1281,7 @@ class SceneSetBackend:
             placement_id=placed,
             length_s=requested_s,
             previous_length_s=previous_length_s,
+            previous_trim_start_s=previous_trim_start_s,
             **frames_outcome(renders),
         )
 
@@ -1290,6 +1294,7 @@ class SceneSetBackend:
         from_operation_id: uuid.UUID,
         to_operation_id: uuid.UUID,
         restore_length_s: float | None = None,
+        restore_trim_start_s: float | None = None,
     ) -> None:
         with sync_session() as db:
             assets = {
@@ -1312,6 +1317,7 @@ class SceneSetBackend:
                     from_asset_id=assets[from_operation_id],
                     to_asset_id=assets[to_operation_id],
                     length_s=restore_length_s,
+                    trim_start_s=restore_trim_start_s,
                     undo=True,
                 )
             except PlacementRefused as exc:
