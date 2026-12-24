@@ -2066,6 +2066,15 @@ enum EditorOpenIntent { case warm, open }
         }
         return admitPreviewFrame(player: shownPlayer, ticket: ticket)
     }
+    /// The layer has no frame to show. Right after a swap its ready flag can still be the old video's; it drops before the
+    /// new video's first frame, which takes that report back. Always false: nothing was shown, so the next report counts.
+    func previewLayerHasNoFrame(player shownPlayer: AVPlayer, ticket: NativeEditorPreviewWork?) -> Bool {
+        if var pending = awaitedPreviewFrame, pending.isSwap, !pending.frameProduced, pending.ticket == ticket, pending.player === shownPlayer {
+            pending.layerReady = false
+            awaitedPreviewFrame = pending
+        }
+        return false
+    }
     @discardableResult private func admitPreviewFrame(player shownPlayer: AVPlayer, ticket: NativeEditorPreviewWork?) -> Bool {
         guard previewPresentationActive, let ticket, ticket == currentPreviewWork,
               previewDisplayTicket == ticket, player === shownPlayer, canDisplayCurrentPlayer,
@@ -2121,10 +2130,21 @@ enum EditorOpenIntent { case warm, open }
         retirePreviousPreview()
         NativePreviewDiagnostics.record("swap-frame-unavailable")
     }
-    private func playbackFrameWasComposed(_ ticket: NativeEditorPreviewWork) {
+    /// A frame is on the layer a moment after its compositor drew it: when the receipt came it often was not yet, 17 ms
+    /// later it always was (measured, docs/reviews/kri-1910-scene-tests.md). Three 60 Hz refreshes.
+    nonisolated private static let composedFrameSettle: Duration = .milliseconds(50)
+
+    private func playbackFrameWasComposed(_ ticket: NativeEditorPreviewWork, settled: Bool = false) {
         guard let pending = awaitedPreviewFrame, pending.ticket == ticket, ticket == currentPreviewWork else { return }
         // `rate` is the intent: a swapped-in video that is only starting to play has not set `isPlaying` yet.
         if isPlaying || pending.player.rate != 0 {
+            if pending.isSwap, !settled {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: Self.composedFrameSettle)
+                    self?.playbackFrameWasComposed(ticket, settled: true)
+                }
+                return
+            }
             acceptAwaitedFrame(ticket, item: pending.item, composition: pending.composition)
         } else if scrubFrameTask == nil, !interactiveScrub {
             // A pause won the race with the playback receipt. Publish the current paused image first.

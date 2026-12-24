@@ -208,6 +208,9 @@ enum NativeEditorUITestFixtures {
 
     static let sceneSegmentTakeS = 4.666667
     static let sceneSegmentLengthS = 1.5
+    /// Staged while the take plays (KRI-1910), the opening scene is long enough to be photographed while it plays too.
+    static let sceneSegmentsStagedWhilePlaying = ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-segments-playing")
+    static let sceneSegmentOpeningS = sceneSegmentsStagedWhilePlaying ? 18 : sceneSegmentLengthS
     /// Her first sentence ends here on the take; the second scene pauses the take at this second.
     static let sceneSegmentBetweenTakeS = 1.5
 
@@ -237,9 +240,8 @@ enum NativeEditorUITestFixtures {
     /// The two chat drafts, as `add_scene_segment` writes them (`phone_scene_segments.ripple`): the row on the video
     /// clock, and every caption at or after the pause later by the scene. Each builds on the one before.
     static func sceneSegmentChatDrafts(over clean: EditorDocument) -> [EditorDocument] {
-        func adding(_ asset: String, at point: Double, to base: EditorDocument) -> EditorDocument {
+        func adding(_ asset: String, at point: Double, length: Double, to base: EditorDocument) -> EditorDocument {
             var next = base
-            let length = sceneSegmentLengthS
             for index in next.captionCues.indices where next.captionCues[index].startS >= point - 1e-6 {
                 next.captionCues[index].startS += length
                 next.captionCues[index].endS += length
@@ -253,8 +255,8 @@ enum NativeEditorUITestFixtures {
             ]))
             return next
         }
-        let opening = adding("opening", at: 0, to: clean)
-        let between = adding("between", at: sceneSegmentLengthS + sceneSegmentBetweenTakeS, to: opening)
+        let opening = adding("opening", at: 0, length: sceneSegmentOpeningS, to: clean)
+        let between = adding("between", at: sceneSegmentOpeningS + sceneSegmentBetweenTakeS, length: sceneSegmentLengthS, to: opening)
         return [opening, between]
     }
 

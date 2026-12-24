@@ -89,8 +89,10 @@ kept picture labelled "Updating preview" was removed, before the new video had d
 anything. `docs/reviews/editor-ai-halo-integration.md` had listed this as an open
 proof concern.
 
-The code path and the measurements fit this; no recording of the failed try was
-opened, so the layer's stale flag itself has not been observed directly.
+The code path and the measurements fit this. No recording of the failed try was opened.
+The stale flag itself was seen in a small macOS program that swaps a red video for a
+blue one on one `AVPlayerLayer`: right after the swap `isReadyForDisplay` was still true
+in all 348 tries. It then went false, and true again for the new video.
 
 **What a creator saw.** For a moment after such an edit, the picture from before it
 with nothing saying so.
@@ -103,7 +105,8 @@ own as well as the layer's report. A swapped-in video now does the same:
 - Dragging: the first frame a drag draws from the new video.
 - Playing: a frame the new video's own compositor drew
   (`LivePreviewComposition.observeNextPlaybackFrame`, which now also works before the
-  first in-place update), together with the layer's report.
+  first in-place update), then 50 ms, then the layer's report. The report from right
+  after the swap does not count: the layer takes it back when its flag drops.
 
 The layer's report alone is refused and stays on offer. The first video of a canvas is
 unchanged: its layer never showed another one.
@@ -113,7 +116,35 @@ Two limits, on purpose:
 - A kept picture is still dropped 1.5 s after the new video is ready to play even if
   no frame was reported (KRI-1230). Then, and when its frame cannot be drawn or
   observed, the edit is not called shown: `previewShowsCurrentEdit` stays false until a frame comes.
-- While playing, "drawn by the compositor" comes a moment before "on the glass".
+- While playing, nothing can prove which frame is on the glass: Apple's
+  `AVPlayerLayer.displayedPixelBuffer` only answers for a paused player. The 50 ms is a
+  measured margin, not a proof (next section).
+
+**While playing: a frame that was drawn is not on the screen yet**
+
+Review asked whether the compositor's receipt is enough. It is not. The same macOS
+program froze the new player at a chosen moment and asked the layer what it displayed:
+
+| Compositor draws a frame in | Player preloaded | At the receipt, ready flag true | 17, 34 and 50 ms later |
+|---|---|---|---|
+| 0 ms | yes | new picture 1 of 8 | 30 of 30 |
+| 30 ms | no | 2 of 8 | 30 of 30 |
+| 30 ms | yes | 0 of 8 | 30 of 30 |
+| 60 ms | no | not measured | 30 of 30 |
+| 60 ms | yes | not measured | 30 of 30 |
+
+The other answers were "nothing displayed", never the old picture. A sixth setup (0 ms,
+not preloaded) is left out: there the layer answered "nothing" even a second into steady
+playback, so its answers mean nothing. In the five above the same control answered with
+the new picture 19 of 20 times. Waiting for the player's clock to pass the frame was tried
+too and was not reliable with a slow compositor.
+
+This was measured on macOS, not on an iPhone.
+`NativeSceneSegmentUITests.testScenesStagedWhilePlayingAreOnTheScreenOnceThePreviewSaysSo`
+checks the real screen on the simulator: the scenes are staged while the take plays, and
+three screenshots taken after the preview says it shows the edit must be the scene. It
+would catch an old picture that stays, as in the failed CI try. It cannot catch one that
+is gone within a few refreshes, because a screenshot takes longer than that.
 
 **Failure modes, written before the fix**
 
@@ -130,6 +161,8 @@ Two limits, on purpose:
 6. A pause comes before the first played frame: nothing is left to vouch for the new
    video.
 7. The first video of a canvas starts to wait for more than its layer.
+8. While playing, a frame the compositor drew counts before it is on the layer (added
+   after review, before its fix).
 
 All in `NativeEditorPreviewWorkSessionTests`:
 
@@ -142,6 +175,7 @@ All in `NativeEditorPreviewWorkSessionTests`:
 | 4 | `testAStillThatCannotBeDrawnEndsTheWaitWithoutFailingTheNewPreview` |
 | 5 | `testADragBeforeTheStillLandsShowsTheNewVideoAtOnce` |
 | 7 | `testReadyCompositionStillWaitsForTheOwnedSurfaceAdmissionCallback` (unchanged) |
+| 8 | `testAFrameDrawnWhileTheLayerHasNoneIsNotOnScreenYet`, and the UI test above |
 
 `NativeEditorPlaybackFrameReceiptTests.testAFreshCompositionsFramesCountOnlyUntilItsFirstUpdate`
 covers the engine half.

@@ -278,6 +278,7 @@ import XCTest
     /// 6. A pause comes before the first played frame: nothing is left to vouch for the new video.
     /// 7. The first video of a canvas, whose layer never showed another one, starts to wait for more than its layer.
     ///    (`testReadyCompositionStillWaitsForTheOwnedSurfaceAdmissionCallback` keeps that one.)
+    /// 8. While playing, a frame the compositor drew counts before it is on the layer.
     func testTheOldVideosReadyReportAfterASwapNeverRetiresTheOldPicture() async throws {
         let file = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
         let stills = HeldStills()
@@ -368,6 +369,32 @@ import XCTest
         try await reportUntilShown(session)
         XCTAssertNil(session.previousPreviewPresentation)
         XCTAssertTrue(session.isPlaying, "the hand-off keeps playing")
+        session.pausePlayback()
+    }
+
+    /// 8: the layer's ready report from right after the swap is the old video's; the layer takes it back before the new
+    /// video's first frame. A frame that was drawn but is not on the layer yet must not count together with it.
+    func testAFrameDrawnWhileTheLayerHasNoneIsNotOnScreenYet() async throws {
+        let file = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
+        let stills = HeldStills()
+        let session = try await session(retainingAdmittedPreviewOf: file, previewFrameRenderer: stills.render)
+        defer { session.endPreviewPresentation(); stills.failAll() }
+        session.prerolledPlayerProvider = { item, _ in .init(player: AVPlayer(playerItem: item), isPrerolled: false) }
+        session.togglePlayback()
+        await session.prepareFixtureSourcePreview(url: file)
+        XCTAssertTrue(session.isPlaying, "the swap happened while playing")
+        let player = try XCTUnwrap(session.player), ticket = session.admissiblePreviewDisplayTicket
+        let start = player.currentTime().seconds
+        XCTAssertFalse(session.previewFrameWasShown(player: player, ticket: ticket), "the old video's report")
+        XCTAssertFalse(session.previewLayerHasNoFrame(player: player, ticket: ticket), "taken back")
+
+        makeThePlayerDraw(session)
+        let played = await until { player.currentTime().seconds > start + 0.3 }
+        XCTAssertTrue(played, "the new video draws and plays")
+        XCTAssertFalse(session.previewShowsCurrentEdit, "drawn, but not on the layer")
+
+        try await reportUntilShown(session)
+        XCTAssertTrue(session.previewShowsCurrentEdit)
         session.pausePlayback()
     }
 

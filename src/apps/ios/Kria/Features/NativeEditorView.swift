@@ -1259,6 +1259,10 @@ struct NativeEditorView: View {
                 mediaSources: scenes ? Self.sceneSegmentFixtureMedia() : sceneTrim ? Self.sceneTrimFixtureMedia() : [:],
                 forceFailure: forcedFailure != nil, failure: forcedFailure ?? NativeEditorRenderError.missingVideoTrack
             )
+            if scenes, NativeEditorUITestFixtures.sceneSegmentsStagedWhilePlaying {
+                session.togglePlayback()
+                for _ in 0..<200 where !session.isPlaying { try? await Task.sleep(for: .milliseconds(50)) }
+            }
             if scenes { session.stageSceneSegmentFixtureDrafts() }
             return
         }
@@ -1272,11 +1276,15 @@ struct NativeEditorView: View {
     /// KRI-1737: the fixture scenes are two bundled portrait clips that look nothing like the landscape take.
     private static func sceneSegmentFixtureMedia() -> [String: ResolvedEditorSource] {
         var media: [String: ResolvedEditorSource] = [:]
-        for (scene, file) in [("opening", "featured-bosphorus"), ("between", "featured-talking")] {
+        // While playing, the opening scene is the clip that stays the same shot throughout and never looks like the take.
+        let files = NativeEditorUITestFixtures.sceneSegmentsStagedWhilePlaying
+            ? ["featured-talking", "featured-bosphorus"] : ["featured-bosphorus", "featured-talking"]
+        for (scene, file) in zip(["opening", "between"], files) {
             guard let url = Bundle.main.url(forResource: file, withExtension: "mp4"),
                   let fingerprint = try? SHA256Fingerprinter().fingerprint(file: url) else { continue }
             media["overlay:scene-segment-" + scene] = ResolvedEditorSource(clipIndex: -1, mediaID: file, asset: MediaAsset(id: file,
-                relativePath: url.lastPathComponent, fingerprint: fingerprint, duration: 10, naturalSize: MediaSize(width: 640, height: 1138)), url: url)
+                relativePath: url.lastPathComponent, fingerprint: fingerprint,
+                duration: max(10, NativeEditorUITestFixtures.sceneSegmentOpeningS), naturalSize: MediaSize(width: 640, height: 1138)), url: url)
         }
         return media
     }

@@ -9,9 +9,9 @@ final class NativeSceneSegmentUITests: XCTestCase {
 
     override func setUp() { continueAfterFailure = false }
 
-    private func launch() -> XCUIApplication {
+    private func launch(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-scene-segments", "-ui-testing-editor-live-preview"]
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-scene-segments", "-ui-testing-editor-live-preview"] + extra
         app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
         app.launch()
         return app
@@ -146,5 +146,50 @@ final class NativeSceneSegmentUITests: XCTestCase {
         waitForUpToDatePreview(app, "the preview draws the take without the scenes")
         attach(app, "After two Undos: the take as it was, from its first second")
         XCTAssertGreaterThan(distance(previewColor(app), openingColor), 15, "second 0 is her take again, not the scene")
+    }
+
+    /// KRI-1910: the scenes land while the take is playing, so the new video takes over mid-play. From the moment the
+    /// editor says the preview shows the edit, what is on the screen is the opening scene, never the take's last picture.
+    /// The take changes a lot from second to second, so "not like one picture of the take" would prove nothing: each
+    /// picture has to be closer to the scene than to the take. (Measured on the files: the scene stays within 20 of
+    /// itself and at least 51 from any picture of the take.)
+    func testScenesStagedWhilePlayingAreOnTheScreenOnceThePreviewSaysSo() {
+        let app = launch(["-ui-testing-editor-scene-segments-playing"])
+        let opening = element(app, "native-editor-timeline-media_overlay-scene-segment-opening")
+        let between = element(app, "native-editor-timeline-media_overlay-scene-segment-between")
+        let preview = element(app, "native-editor-preview")
+        XCTAssertTrue(opening.waitForExistence(timeout: 30), "the opening scene is on the timeline")
+        var playing: [[Double]] = []
+        let deadline = Date().addingTimeInterval(20)
+        while playing.count < 3, Date() < deadline {
+            // The value is read first: a picture taken after it said so has to show the edit.
+            guard (preview.value as? String ?? "").contains("previewUpToDate:true") else { continue }
+            playing.append(previewColor(app))
+        }
+        attach(app, "Scenes staged while playing: the opening scene plays")
+        XCTAssertEqual(playing.count, 3, "the preview shows the edit while it plays: \(preview.value as? String ?? "no value")")
+        let transport = app.buttons["native-editor-play-pause"]
+        XCTAssertEqual(transport.label, "Pause preview", "the new video took over mid-play and plays on")
+        transport.tap()
+        XCTAssertLessThan(currentTime(app), 17, "every picture was taken inside the opening scene")
+        waitForUpToDatePreview(app, "the paused preview draws the opening scene")
+        attach(app, "Paused inside the opening scene")
+        let sceneColor = previewColor(app)
+
+        let undo = app.buttons["native-editor-undo"]
+        undo.tap()
+        XCTAssertTrue(between.waitForNonExistence(timeout: 10))
+        undo.tap()
+        XCTAssertTrue(opening.waitForNonExistence(timeout: 10), "two Undos leave the take alone")
+        scrub(by: -10, pixelsPerSecond: 60, in: app)
+        XCTAssertEqual(currentTime(app), 0, accuracy: 0.1)
+        waitForUpToDatePreview(app, "the preview draws the take")
+        attach(app, "The take alone")
+        let takeColor = previewColor(app)
+        XCTAssertGreaterThan(distance(sceneColor, takeColor), 15, "the opening scene is not her take")
+        for (index, picture) in playing.enumerated() {
+            XCTAssertLessThan(distance(picture, sceneColor) + 15, distance(picture, takeColor),
+                              "picture \(index) while playing shows the scene, not the take")
+        }
     }
 }

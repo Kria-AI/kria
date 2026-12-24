@@ -1109,7 +1109,10 @@ struct NativeVideoPreview: View {
                       session.canDisplayCurrentPlayer || session.isShowingPreviousPreview || session.isShowingVersionBeforeStagedEdit {
                 ZStack {
                     NativeEditorPlayerSurface(player: player, readinessID: displayTicket,
-                        onReadyForDisplay: { session.previewFrameWasShown(player: player, ticket: displayTicket) })
+                        onReadiness: { ready in
+                            ready ? session.previewFrameWasShown(player: player, ticket: displayTicket)
+                                : session.previewLayerHasNoFrame(player: player, ticket: displayTicket)
+                        })
                         .aspectRatio(session.previewAspectRatio, contentMode: .fit)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityLabel("Video preview")
@@ -1511,7 +1514,7 @@ struct NativeEditorFullscreenPreview: View {
         ZStack {
             Color.black
             if let player = previous?.player ?? session.player {
-                NativeEditorPlayerSurface(player: player, onReadyForDisplay: { ready = true; return true })
+                NativeEditorPlayerSurface(player: player, onReadiness: { shown in if shown { ready = true }; return shown })
                     .aspectRatio(previous?.aspectRatio ?? Double(session.previewAspectRatio), contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if let frame = previous?.frame ?? (previous == nil ? session.scrubPreviewFrame : nil) {
@@ -1558,19 +1561,19 @@ struct NativeEditorFullscreenPreview: View {
 /// action once the keyboard animated in (KRI-168).
 private struct NativeEditorPlayerSurface: UIViewRepresentable {
     let player: AVPlayer
-    /// Fires once the layer has a frame to show (immediately if it already does). Returning false means the
-    /// owner rejected the report, so it is offered again on the next update instead of being consumed.
+    /// Fires with whether the layer has a frame to show, now and whenever that changes. Returning false means the
+    /// owner did not accept a frame, so it is offered again on the next update instead of being consumed.
     var readinessID: NativeEditorPreviewWork? = nil
-    var onReadyForDisplay: (@MainActor () -> Bool)? = nil
+    var onReadiness: (@MainActor (Bool) -> Bool)? = nil
 
     func makeUIView(context: Context) -> Surface {
         let view = Surface()
-        view.configure(player: player, ticket: readinessID, onReady: onReadyForDisplay)
+        view.configure(player: player, ticket: readinessID, onReadiness: onReadiness)
         return view
     }
 
     func updateUIView(_ view: Surface, context: Context) {
-        view.configure(player: player, ticket: readinessID, onReady: onReadyForDisplay)
+        view.configure(player: player, ticket: readinessID, onReadiness: onReadiness)
     }
 
     final class Surface: UIView {
@@ -1582,33 +1585,32 @@ private struct NativeEditorPlayerSurface: UIViewRepresentable {
         private weak var observedItem: AVPlayerItem?
         private var observedTicket: NativeEditorPreviewWork?
         private var reportedReady = false
-        private var onReady: (@MainActor () -> Bool)?
+        private var onReadiness: (@MainActor (Bool) -> Bool)?
 
-        func configure(player: AVPlayer, ticket: NativeEditorPreviewWork?, onReady: (@MainActor () -> Bool)?) {
+        func configure(player: AVPlayer, ticket: NativeEditorPreviewWork?, onReadiness: (@MainActor (Bool) -> Bool)?) {
             let item = player.currentItem
-            self.onReady = onReady
+            self.onReadiness = onReadiness
             guard observedPlayer !== player || observedItem !== item || observedTicket != ticket else {
-                if !reportedReady, onReady != nil, playerLayer.isReadyForDisplay { reportSoon() }
+                if !reportedReady, onReadiness != nil, playerLayer.isReadyForDisplay { reportSoon() }
                 return
             }
             readiness?.invalidate()
             observedPlayer = player; observedItem = item; observedTicket = ticket; reportedReady = false
             if playerLayer.player !== player { playerLayer.player = player }
-            guard onReady != nil else { return }
-            readiness = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
-                guard layer.isReadyForDisplay else { return }
+            guard onReadiness != nil else { return }
+            readiness = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] _, _ in
                 self?.reportSoon()
             }
         }
 
         nonisolated private func reportSoon() {
-            DispatchQueue.main.async { [weak self] in self?.reportIfReady() }
+            DispatchQueue.main.async { [weak self] in self?.report() }
         }
 
-        private func reportIfReady() {
-            guard !reportedReady, let onReady, let player = observedPlayer, let item = observedItem,
-                  playerLayer.player === player, playerLayer.isReadyForDisplay, player.currentItem === item else { return }
-            if onReady() { reportedReady = true }
+        private func report() {
+            guard !reportedReady, let onReadiness, let player = observedPlayer, let item = observedItem,
+                  playerLayer.player === player, player.currentItem === item else { return }
+            if onReadiness(playerLayer.isReadyForDisplay) { reportedReady = true }
         }
 
         override init(frame: CGRect) {
