@@ -120,6 +120,13 @@ found (``MATCH_DAY``, its first fact), not the resolver's output.
     parts' capture dates date the search instead.
 22. a_later_turn_keeps_the_footage_date: the same thread planned again on 2026-12-30, when "last
     week" alone points at 20-30 December: the footage's capture dates still date the search.
+22b. a_later_turn_reads_last_week_on_its_day (KRI-1860): the same, with media that lost its capture
+    time (KRI-1853) and one more edit sent on 2026-12-30: "last week" is read on 2026-12-18, the day
+    its message was sent, so the window holds the match day; the search is still told 2026-12-30.
+    Control: the joined request read on the later day misses the match.
+22c. one_day_threads_search_and_key_as_before (KRI-1860): messages all sent on the day asked give
+    the same search and the basis computed before message days (``TRIP_BASIS``); a payload queued
+    before them loads as it did; days that spell another request are refused.
 23. basis_reads_the_day_asked: research done for one day is never served for another, and the draft
     commit (from the persisted terms) and the background task (from the payload) recompute the
     same basis.
@@ -148,18 +155,21 @@ w. An approved market row replays after its photos moved.
 x. The hook over the market, off the topic, still gives the score away (check 9, unchanged).
 y. Conflicting facts between parts: not exercised (each window takes one part's facts only, so
    a part's fact never sits beside the topic's in one line).
-z. Over the rows a design holds, a part's window costs a window over the match.
+z. Over the rows a design holds, a part searched on its own gets no window, or the match none
+   (KRI-1859: a part is searched only where its line can go, so it keeps one window).
 aa. An A design or the legacy writer places a part's fact off its part.
-bb. Two parts in one place and month are searched twice (one ledger key, paid twice).
+bb. Two parts asking the same words are searched twice (one ledger key, paid twice).
 
 25. trip_parts_get_their_own_facts (n, o, q): the market and the city walk are searched for
-    their place and month beside the topic; the Salzburg window's line cites only
+    what they show, their city and month beside the topic (KRI-1859); the Salzburg window's
+    line cites only
     the Salzburg facts (salzburg.info), the city's only Linz's, the match lines sit exactly over
     ``MATCH_ITEMS``; no window mixes parts, no part fact carries a score, the writer is told
     which facts a part's window takes, and the preview lists each row's own sources.
-26. her_words_lead_the_search (r, s): with her story answer the searches lead with her words; a
-    Turkish label is searched as she wrote it, a label with an @ falls back to the place, and a
-    part with no label and no place is never searched.
+26. her_words_lead_the_search (r, s): her words for a part lead its search only when she typed
+    them in this request (KRI-1859: an earlier turn's story answer alone does not); a Turkish
+    label is searched as she wrote it, a label with an @ falls back to the place, and a part
+    with no label and no city is never searched.
 27. a_part_search_finding_nothing_stays_bare (p): Salzburg's search finds nothing; the market is
     neither offered nor written, Linz and the match keep their lines, the research is ready.
 28. wrong_part_facts_never_placed (n): match lines written over the market and the city are sent
@@ -169,20 +179,25 @@ bb. Two parts in one place and month are searched twice (one ledger key, paid tw
     twice; the match lines alone are reviewed again and render, with no "No sourced line" note.
     The reviewer is told a part's facts over its part are context.
 30. part_research_inert_without_facts (p, s): every part search empty, the cost guard refusing
-    them, and parts with no words and no place each give the switch-off output and prompts,
-    byte for byte (``STORY_PART_RESEARCH_ENABLED=false`` searches the topic only).
+    them, and parts with no words and no city each give the switch-off output and prompts,
+    byte for byte but for the receipt of each part's search (``STORY_PART_RESEARCH_ENABLED=
+    false`` searches the topic only).
 31. part_topics_in_the_basis (u): the analysis basis names each part's search topic; her
-    answer changes the digest; with the switch off the basis is the one before KRI-1857.
-32. kept_sources_follow_the_part (v, w): the market line is one fact on the card; dropping it
-    keeps the others, keeping it alone keeps its salzburg.info source, the approved rows replay
-    at render, and a moved market photo refuses its row.
-33. parts_yield_the_rows_first (z): with 2 to 5 rows held, the windows over the match are the
-    ones the switch-off run offers, and the parts get only the rows left.
+    words typed for a part change the digest; with the switch off the basis is the one before
+    KRI-1857.
+32. kept_sources_follow_the_part (v, w): the hook over Salzburg and the market line are the
+    market's facts on the card; dropping them keeps the others, keeping them alone keeps their
+    salzburg.info source, the approved rows replay at render, and a moved market photo refuses
+    its row.
+33. parts_keep_a_window_beside_the_match (z): with 2 to 5 rows held the match always keeps a
+    window, each part searched on its own keeps one while there is room for it, and with room
+    the match's windows are the switch-off run's.
 34. every_design_keeps_part_facts_on_their_part (aa): A2 and the legacy writer, with the part
     answers, place each part's fact only over its part and the match facts only over the match.
     Legacy offers no Linz window (its clips are too short alone, and longer windows join the
     stadium), so only the market gets a part row there.
-35. one_search_per_topic (bb): two parts with one place and month: only the bigger is searched.
+35. one_search_per_topic (bb): two parts asking the same words: only the bigger is searched,
+    and the other's receipt says why.
 
 Exits 1 unless every check is VERIFIED.
 """
@@ -419,11 +434,18 @@ def _first_seen(window: dict) -> str:
     )
 
 
-# What the stub writer puts over a part searched on its own, from that part's first fact.
+# What the stub writer puts over a part searched on its own, from that part's first fact its
+# window shows (``fits``, KRI-1901): the Linz videos show a street, so Landstraße's.
 _PART_LINES = {
     "p1": "Christkindlmarkt since 1974",
-    "p2": "Linz's market of craftspeople",
+    "p2": "Landstraße, a shopping street",
 }
+
+
+def _own_fact(window: dict, first: dict, part_id: str) -> str:
+    """The fact a writer following the prompt puts over ``window`` of a part searched on its
+    own: the first its clips show (KRI-1901), else the part's first."""
+    return (window.get("fits") or [first[part_id]])[0]
 
 
 def _guide_writer(  # noqa: ANN202
@@ -453,13 +475,15 @@ def _guide_writer(  # noqa: ANN202
         part_facts = {}
         for known in copy_input.evidence.facts:
             part_facts.setdefault(known.part_id, known.id)
+        if not hooks:
+            text, fact = _hook(copy_input, part_facts, (text, fact))
         for index, window_id in enumerate(ids):
             line, fact_id = _GOAL_LINES[index % len(_GOAL_LINES)]
             part = (by_id.get(window_id) or {}).get("part") or {}
             if part_lines and part and not part["topic_relevant"]:
                 line, fact_id = (
                     _PART_LINES[part["part_id"]],
-                    part_facts[part["part_id"]],
+                    _own_fact(by_id[window_id], part_facts, part["part_id"]),
                 )
             quote = _first_seen(by_id[window_id]) if window_id in by_id else "stadium"
             captions.append(
@@ -482,6 +506,15 @@ def _guide_writer(  # noqa: ANN202
         )
 
     return write
+
+
+def _hook(copy_input: Any, own: dict, occasion: tuple[str, str]) -> tuple[str, str]:
+    """The hook a writer following the prompt writes: over a part searched on its own, that
+    part's own opening line from a fact every opening clip shows (``fits``, KRI-1901); else
+    the occasion."""
+    if fits := (copy_input.snapshot.get("hook_window") or {}).get("fits"):
+        return "Salzburg before kick-off.", fits[0]
+    return occasion
 
 
 def _topic(fixture: dict) -> str:
@@ -529,6 +562,7 @@ def _prepare(
     brief: Any = None,
     creator_request: str | None = None,
     asked_on: str | None = None,
+    dated_messages: tuple[tuple[str, str], ...] | None = None,
     parts: Any = _no_part_facts,
     searched: list | None = None,
     reviewer: Any = _approve,
@@ -569,6 +603,7 @@ def _prepare(
             media_snapshot={},
             creator_request=creator_request or fixture["creator_request"],
             asked_on=asked_on,
+            dated_messages=dated_messages,
         ),
         visuals=[],
     )
@@ -1517,6 +1552,9 @@ LAST_WEEK_REQUEST = (
     "match and create a vlog."
 )
 ASKED_ON = "2026-12-18"
+# The basis of the research for her request on that day, computed on main 75155bd69 before message
+# days (KRI-1860). A moved basis turns prepared research stale: a second wait and a paid search.
+TRIP_BASIS = "5493a5b0d5d50ed2fe447e14a595211761c071b0077eeb128948675911db6395"
 # The answer key: the day of the match, from the recorded search's own first fact.
 MATCH_DAY = "2026-12-09"
 LAST_WEEK_TOPIC = "Fenerbahçe away at LASK, UEFA Champions League, last week"
@@ -1546,6 +1584,7 @@ def _searched_window(
     brief: Any,
     *,
     asked_on: str = ASKED_ON,
+    dated_messages: tuple[tuple[str, str], ...] | None = None,
 ) -> tuple[Any, Any, str]:
     """The pre-approval research for ``request``: its result, the search's request and prompt."""
     from app.services.researched_text import GroundedResearchAgent
@@ -1559,6 +1598,7 @@ def _searched_window(
         brief=brief,
         creator_request=request,
         asked_on=asked_on,
+        dated_messages=dated_messages,
         searched=searched,
     )
     sent = searched[0] if searched else None
@@ -1652,7 +1692,11 @@ def _window_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
         _check("a_later_turn_keeps_the_footage_date", why, _window_detail(sent))
     )
 
-    def inputs(asked_on: str) -> Any:
+    def inputs(
+        asked_on: str,
+        dated_messages: tuple[tuple[str, str], ...] | None = None,
+        request: str = LAST_WEEK_REQUEST,
+    ) -> Any:
         return research_preview.ResearchInputs(
             creator_id="creator-1",
             thread_id="thread-1",
@@ -1661,9 +1705,81 @@ def _window_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
             brief=brief,
             strategy=fixture["creator_strategy"],
             media_snapshot={},
-            creator_request=LAST_WEEK_REQUEST,
+            creator_request=request,
             asked_on=asked_on,
+            dated_messages=dated_messages,
         )
+
+    # KRI-1860: the same thread with media that lost its capture time (KRI-1853). "Last week"
+    # was sent on 2026-12-18 and one more edit on 2026-12-30: her words keep their own day.
+    edit = "Make the title bigger"
+    resumed = f"{LAST_WEEK_REQUEST}\n{edit}"
+    sent_days = ((LAST_WEEK_REQUEST, ASKED_ON), (edit, later))
+    _prepared, joined, _prompt = _searched_window(
+        monkeypatch, fixture, undated, resumed, brief, asked_on=later
+    )
+    prepared, sent, prompt = _searched_window(
+        monkeypatch,
+        fixture,
+        undated,
+        resumed,
+        brief,
+        asked_on=later,
+        dated_messages=sent_days,
+    )
+    why = None
+    if joined is None or _holds_the_match(joined):
+        why = "the joined request read on the later day still holds the match: this tests nothing"
+    elif sent is None:
+        why = f"the search never ran: {prepared.status} {prepared.reason}"
+    elif not _holds_the_match(sent):
+        why = "a later turn without capture dates searched the later week"
+    elif sent.window.basis != "relative_phrase" or '"last week"' not in prompt:
+        why = f"the window came from {sent.window.basis}, not her words"
+    elif f"Today is {later}" not in prompt:
+        why = "the later turn's search was not told its own day"
+    elif inputs(later, sent_days, resumed).basis != inputs(later, None, resumed).basis:
+        why = "the message days moved the basis: they follow from the request and its thread"
+    checks.append(
+        _check("a_later_turn_reads_last_week_on_its_day", why, _window_detail(sent))
+    )
+
+    # A thread whose messages were all sent on the day asked searches and keys as before, and a
+    # task queued before message days existed (its payload has none) runs as it did then.
+    one_day = ((LAST_WEEK_REQUEST, ASKED_ON),)
+    _prepared, plain, plain_prompt = _searched_window(
+        monkeypatch, fixture, undated, LAST_WEEK_REQUEST, brief
+    )
+    _prepared, sent, prompt = _searched_window(
+        monkeypatch, fixture, undated, LAST_WEEK_REQUEST, brief, dated_messages=one_day
+    )
+    dated, legacy = inputs(ASKED_ON, one_day), inputs(ASKED_ON)
+    queued_before = {k: v for k, v in dated.payload().items() if k != "dated_messages"}
+    try:
+        inputs(later, sent_days)  # her days, but for a request without the later edit
+        foreign_days_refused = False
+    except ValueError:
+        foreign_days_refused = True
+    why = None
+    if not foreign_days_refused:
+        why = "message days of another request were accepted"
+    elif plain is None or sent != plain or prompt != plain_prompt:
+        why = "a one-day thread's search moved"
+    elif {dated.basis, legacy.basis} != {TRIP_BASIS}:
+        why = f"a one-day thread's basis moved ({dated.basis}): its research would be redone"
+    elif research_preview.ResearchInputs.from_payload(queued_before) != legacy:
+        why = "a payload queued before message days loads differently"
+    elif research_preview.ResearchInputs.from_payload(dated.payload()) != dated:
+        why = "the background task loses the message days"
+    elif "dated_messages" in legacy.payload():
+        why = "inputs without message days queue a payload that differs from before"
+    checks.append(
+        _check(
+            "one_day_threads_search_and_key_as_before",
+            why,
+            {"basis": dated.basis, **_window_detail(sent)},
+        )
+    )
 
     today, tomorrow = inputs(ASKED_ON), inputs("2026-12-19")
     terms = today.terms
@@ -1705,17 +1821,19 @@ def _window_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
 
 
 SALZBURG_ITEMS, LINZ_CITY_ITEMS = ANSWER_PARTS[0][1], ANSWER_PARTS[1][1]
+# What each part is searched for (KRI-1859): what its footage shows, its city and month.
 PLACE_TOPICS = {
-    "p1": "Altstadt, Salzburgo, Áustria, December 2026",
-    "p2": "Innere Stadt, Linz, Áustria, December 2026",
+    "p1": "Christmas market and shopping streets in Salzburgo, Áustria, December 2026",
+    "p2": "city streets in Linz, Áustria, December 2026",
 }
 LABEL_TOPICS = {
-    "p1": "Christmas market in Salzburg with Deniz, Altstadt, Salzburgo, Áustria, December 2026",
-    "p2": "Walking to the stadium with the fans, Innere Stadt, Linz, Áustria, December 2026",
+    "p1": f"Christmas market in Salzburg with Deniz, {PLACE_TOPICS['p1']}",
+    "p2": f"Walking to the stadium with the fans, {PLACE_TOPICS['p2']}",
 }
 _PART_DOMAINS = {
     "p1": {"salzburg.info"},
-    "p2": {"oberoesterreich.at", "upperaustria.com"},
+    # KRI-1901: Landstraße, the one Linz fact about what its videos show (a street).
+    "p2": {"oberoesterreich.at", "upperaustria.com", "de.wikipedia.org"},
 }
 
 
@@ -1770,7 +1888,8 @@ def _print(prepared: Any, calls: list, reviews: list) -> tuple:
     from app.services.researched_text import ResearchCopyAgent, ResearchReviewAgent
 
     return (
-        prepared.model_dump_json(),
+        # The receipt of what became of each part's search (KRI-1859) is the one addition.
+        prepared.model_dump_json(exclude={"part_searches"}),
         [ResearchCopyAgent.render_prompt(None, c) for c in calls],
         [ResearchReviewAgent.render_prompt(None, r) for r in reviews],
     )
@@ -1795,10 +1914,11 @@ def _a_writer(calls: list) -> Any:
             heading = "Goal"
             part = window.get("part") or {}
             if part and not part["topic_relevant"]:
+                # Its own heading per part: one repeating the heading before it is refused.
                 line, fact_id, heading = (
                     _PART_LINES[part["part_id"]],
-                    first[part["part_id"]],
-                    "Before",
+                    _own_fact(window, first, part["part_id"]),
+                    {"p1": "Before", "p2": "Linz"}[part["part_id"]],
                 )
             # A heading and its detail are read together: the design holds 30 characters here.
             while len(heading) + len(line) > 26:
@@ -1813,14 +1933,9 @@ def _a_writer(calls: list) -> Any:
                     "scope": "context",
                 }
             )
+        text, fact = _hook(copy_input, first, ("Fenerbahçe away at LASK.", "fact-0"))
         return DesignedCopyOutput.model_validate(
-            {
-                "hook": {
-                    "text": "Fenerbahçe away at LASK.",
-                    "evidence_ids": ["fact-0"],
-                },
-                "captions": captions,
-            }
+            {"hook": {"text": text, "evidence_ids": [fact]}, "captions": captions}
         )
 
     return write
@@ -1853,7 +1968,10 @@ def _legacy_writer(calls: list) -> Any:
             line, fact_id = _GOAL_LINES[index % len(_GOAL_LINES)]
             part = window.get("part") or {}
             if part and not part["topic_relevant"]:
-                line, fact_id = _PART_LINES[part["part_id"]], first[part["part_id"]]
+                line, fact_id = (
+                    _PART_LINES[part["part_id"]],
+                    _own_fact(window, first, part["part_id"]),
+                )
             label = min(re.findall(r"[A-ZÇ][\w’'-]{3,}", facts[fact_id].text), key=len)
             while len(f"{label}: {line}") > window["max_characters"] and " " in line:
                 line = line.split(" ", 1)[1]
@@ -1874,7 +1992,8 @@ def _legacy_writer(calls: list) -> Any:
 
 
 def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[dict]:
-    """Checks 25 to 35: the parts before the match get sourced text of their own (KRI-1857)."""
+    """Checks 25 to 35: the parts before the match get sourced text of their own (KRI-1857,
+    KRI-1859)."""
     import dataclasses
 
     from app.agents._runtime import AiBudgetExceededError
@@ -1892,7 +2011,12 @@ def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[di
     checks: list[dict] = []
 
     def run(
-        plan_: Any = plan, *, parts: Any = found, writer: Any = None, reject: Any = None
+        plan_: Any = plan,
+        *,
+        parts: Any = found,
+        writer: Any = None,
+        reject: Any = None,
+        creator_request: str | None = None,
     ):
         calls: list = []
         requests: list = []
@@ -1906,6 +2030,7 @@ def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[di
             parts=parts,
             searched=requests,
             reviewer=_reviews(reviews, reject),
+            creator_request=creator_request,
         )
         run.requests = requests
         return prepared, calls, [request.topic for request in requests], reviews
@@ -1992,35 +2117,55 @@ def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[di
         for media_id in part.media_ids
     }
     told = dataclasses.replace(plan, story_parts=label_parts(plan.story_parts, labels))
-    told_prepared, _calls, told_searched, _ = run(told)
+    # KRI-1859: her words for a part lead its search only when she typed them in this request;
+    # the story answer from an earlier turn alone is not this ask.
+    _told, _calls, told_searched, _ = run(told)
+    typed = f"{fixture['creator_request']} {' '.join(ANSWERS.values())}"
+    typed_prepared, _calls, typed_searched, _ = run(told, creator_request=typed)
     salzburg = next(part for part in plan.story_parts if part.part_id == "p1")
-    turkish = researched_text.part_search_topic(
+    slots = researched_text._part_members(_model_snapshot(fixture, plan), [salzburg])[
+        "p1"
+    ]
+    turkish_label = "Maçtan önce Salzburg'da Noel pazarı"
+    turkish = researched_text.part_search_query(
+        salzburg.model_copy(update={"creator_label": turkish_label}),
+        slots,
+        f"{turkish_label} gezdik",
+    )
+    addressed = researched_text.part_search_query(
+        salzburg.model_copy(update={"creator_label": "market with @deniz"}),
+        slots,
+        "market with @deniz",
+    )
+    nameless = researched_text.part_search_query(
         salzburg.model_copy(
-            update={"creator_label": "Maçtan önce Salzburg'da Noel pazarı"}
-        )
-    )
-    addressed = researched_text.part_search_topic(
-        salzburg.model_copy(update={"creator_label": "market with @deniz"})
-    )
-    nameless = researched_text.part_search_topic(
-        salzburg.model_copy(update={"creator_label": None, "place": None})
+            update={"creator_label": None, "place": None, "city": None}
+        ),
+        slots,
     )
     why = None
-    if sorted(told_searched) != sorted([topic, *LABEL_TOPICS.values()]):
-        why = f"her words did not lead the search: {told_searched}"
-    elif told_prepared.status != "ready" or not _by_source(told_prepared).get("p1"):
+    if sorted(told_searched) != sorted([topic, *PLACE_TOPICS.values()]):
+        why = f"an earlier turn's words led the search: {told_searched}"
+    elif sorted(typed_searched) != sorted([topic, *LABEL_TOPICS.values()]):
+        why = f"her words typed now did not lead the search: {typed_searched}"
+    elif typed_prepared.status != "ready" or not _by_source(typed_prepared).get("p1"):
         why = "the Salzburg line is missing when she named the part"
-    elif turkish != f"Maçtan önce Salzburg'da Noel pazarı, {PLACE_TOPICS['p1']}":
+    elif turkish != f"{turkish_label}, {PLACE_TOPICS['p1']}":
         why = f"a Turkish label is not searched as she wrote it: {turkish}"
     elif addressed != PLACE_TOPICS["p1"]:
         why = f"a label with an address is searched instead of the place: {addressed}"
     elif nameless is not None:
-        why = f"a part with no words and no place is searched: {nameless}"
+        why = f"a part with no words and no city is searched: {nameless}"
     checks.append(
         _check(
             "her_words_lead_the_search",
             why,
-            {"searched": told_searched, "turkish": turkish, "addressed": addressed},
+            {
+                "earlier_turn": told_searched,
+                "typed": typed_searched,
+                "turkish": turkish,
+                "addressed": addressed,
+            },
         )
     )
 
@@ -2123,7 +2268,7 @@ def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[di
     stripped = dataclasses.replace(
         plan,
         story_parts=[
-            part.model_copy(update={"place": None, "creator_label": None})
+            part.model_copy(update={"place": None, "creator_label": None, "city": None})
             if part.part_id in PLACE_TOPICS
             else part
             for part in plan.story_parts
@@ -2181,10 +2326,13 @@ def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[di
 
     brief = CreativeBrief.model_validate(fixture["brief"])
 
-    def basis(plan_: Any, asked_on: str = ASKED_ON) -> tuple[dict, str]:
+    def basis(
+        plan_: Any, asked_on: str = ASKED_ON, request_text: str | None = None
+    ) -> tuple[dict, str]:
         monkeypatch.setattr(
             phone_montage_preflight, "preflight_montage_plan", lambda **_: (plan_, {})
         )
+        request_text = request_text or fixture["creator_request"]
         analysis = analysis_basis(
             creator_id="creator-1",
             edit_format="montage",
@@ -2192,6 +2340,7 @@ def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[di
             strategy=fixture["creator_strategy"],
             media_snapshot={},
             visuals=[],
+            creator_request=request_text,
         )
         request = research_preview.research_requirement(brief)[1]
         return analysis, basis_digest(
@@ -2206,7 +2355,7 @@ def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[di
         )
 
     plain_analysis, plain_digest = basis(plan)
-    _told_analysis, told_digest = basis(told)
+    _told_analysis, told_digest = basis(told, request_text=typed)
     monkeypatch.setattr("app.config.settings.story_part_research_enabled", False)
     off_analysis, _d = basis(plan)
     monkeypatch.setattr("app.config.settings.story_part_research_enabled", True)
@@ -2214,9 +2363,7 @@ def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[di
     if plain_analysis.get("part_topics", [])[:2] != list(PLACE_TOPICS.values()):
         why = f"the basis does not name the parts' searches: {plain_analysis.get('part_topics')}"
     elif told_digest == plain_digest:
-        why = (
-            "her words for a part leave a cached result researched without them current"
-        )
+        why = "her words typed for a part leave a cached result researched without them current"
     elif "part_topics" in off_analysis:
         why = "switch off still moves the basis"
     elif plain_digest == basis(plan, asked_on="2026-12-19")[1]:
@@ -2253,7 +2400,9 @@ def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[di
         refused_move = str(exc)
     why = None
     if len(market) != 1:
-        why = f"the market line is not one fact on the card: {market}"
+        # KRI-1901: the opening (a shopping street, then the market) is not all the market, so
+        # the hook names the occasion and the market's fact is its line alone.
+        why = f"the market line is not the market's one fact on the card: {market}"
     elif "p1" in _by_source(without) or set(_by_source(without)) != {"topic", "p2"}:
         why = "dropping the market fact did not keep exactly the other facts"
     elif set(_by_source(only)) != {"p1"} or _domains(only.texts[0].sources) != {
@@ -2295,17 +2444,21 @@ def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[di
             "before": len(before[1][0].snapshot["research_windows"]),
         }
     monkeypatch.setattr(researched_text, "MAX_PREPARED_TEXTS", 12)
+    # KRI-1859: a part searched on its own keeps one window before the match gives one up (it
+    # was searched because it would get one); the match always keeps at least one, and with room
+    # its windows are as before.
     why = None
-    if any(v["status"] != "ready" or not v["topic_same"] for v in squeezed.values()):
-        why = f"a part's window changed or cost a window over the match: {squeezed}"
+    if any(v["status"] != "ready" for v in squeezed.values()):
+        why = f"a squeezed design failed the research: {squeezed}"
     elif any(len(v["offered"]) > held - 1 for held, v in squeezed.items()):
         why = f"more windows than the rows a design holds: {squeezed}"
-    elif squeezed[3]["offered"] != ["p3", "p3"] or squeezed[6]["offered"][:2] != [
-        "p1",
-        "p2",
-    ]:
-        why = f"parts did not yield the rows first, or got none with room: {squeezed}"
-    checks.append(_check("parts_yield_the_rows_first", why, squeezed))
+    elif any("p3" not in v["offered"] for v in squeezed.values()):
+        why = f"the match lost every window to the parts: {squeezed}"
+    elif any(not {"p1", "p2"} <= set(squeezed[held]["offered"]) for held in (4, 5, 6)):
+        why = f"a part searched on its own got no window with room for it: {squeezed}"
+    elif not squeezed[6]["topic_same"]:
+        why = f"with room the match's windows changed: {squeezed}"
+    checks.append(_check("parts_keep_a_window_beside_the_match", why, squeezed))
 
     a_calls: list = []
     legacy_calls: list = []
@@ -2356,19 +2509,23 @@ def _part_research_checks(monkeypatch: Any, fixture: dict, plan: Any) -> list[di
         )
     )
 
-    twins = [
-        part.model_copy(update={"place": salzburg.place, "start_at": salzburg.start_at})
-        if part.part_id == "p2"
-        else part
-        for part in plan.story_parts
-    ]
-    tagged = researched_text.with_story_parts(snapshot, twins, topic)
-    searches = {
-        row["part_id"]: row.get("search") for row in tagged.get("story_parts") or []
+    # Two parts asking the same words (KRI-1859: their city, month and what they show).
+    tagged = researched_text.with_story_parts(snapshot, plan.story_parts, topic)
+    asked = {row["part_id"]: row.get("query") for row in tagged["story_parts"]}
+    twins = {
+        **tagged,
+        "story_parts": [
+            {**row, "query": asked["p1"]} if row["part_id"] == "p2" else row
+            for row in tagged["story_parts"]
+        ],
     }
+    chosen, skipped = researched_text._chosen_part_searches(twins, "B1")
+    searches = {row["part_id"]: row.get("search") for row in chosen["story_parts"]}
     why = None
     if [topic_ for topic_ in searches.values() if topic_] != [PLACE_TOPICS["p1"]]:
-        why = f"two parts with one place and month are searched twice: {searches}"
+        why = f"two parts asking the same words are searched twice: {searches}"
+    elif [(r.part_id, r.outcome.value) for r in skipped] != [("p2", "same_query")]:
+        why = f"the part not searched does not say why: {skipped}"
     checks.append(_check("one_search_per_topic", why, {"searches": searches}))
     return checks
 

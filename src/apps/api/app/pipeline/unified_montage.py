@@ -246,6 +246,9 @@ class UnifiedClip:
     kind: str = "video"
     # Where it was filmed (``ClipPlace.label``), for story parts. None without a geocoded place.
     place: str | None = None
+    # Its city and country without the neighbourhood (``story_parts.city_of``), for a story
+    # part's own search (KRI-1859). None without a geocoded city.
+    city: str | None = None
     # The creator manifest's id (``asset-<uuid>`` for a Visual), which brief
     # scopes and resolved clip intents use. None means ``media_id``.
     manifest_id: str | None = None
@@ -703,6 +706,10 @@ class UnifiedMontagePlan:
     visual_ids: list[str] = field(default_factory=list)
     # The parts the order followed (``ordering_basis == "story_parts"``), else empty.
     story_parts: list[StoryPart] = field(default_factory=list)
+    # KRI-1859: the parts the footage was filmed in when another order plays (hers, a carried
+    # ledger order): what a part's own search writes over (``STORY_PART_RESEARCH_ENABLED``),
+    # never the order. Empty with story parts, or with the switch off.
+    footage_parts: list[StoryPart] = field(default_factory=list)
     # Explicit photo placement is recorded separately from ``visual_ids`` because overlay
     # images never become primary-track cuts. Pins are private worker inputs that bind the
     # exact bytes after the real recipe clock exists.
@@ -809,6 +816,11 @@ class UnifiedMontagePlan:
     # wording they asked for, so the video was made as planned: {"question", "unmet"}. None (every
     # plan the composer did not ask about) is not recorded.
     text_question: dict[str, Any] | None = None
+
+    @property
+    def text_parts(self) -> list[StoryPart]:
+        """The parts researched text is written over: the order's, else the footage's."""
+        return self.story_parts or self.footage_parts
 
     @property
     def cuts(self) -> list[FastMontageCut]:
@@ -951,7 +963,11 @@ class UnifiedMontagePlan:
                     "story_parts": [
                         part.model_dump(
                             mode="json",
-                            exclude={"creator_label", *(() if part.placed else ("placed",))},
+                            exclude={
+                                "creator_label",
+                                "city",
+                                *(() if part.placed else ("placed",)),
+                            },
                         )
                         for part in self.story_parts
                     ]
@@ -2005,6 +2021,7 @@ def _story_record(clip: UnifiedClip) -> MediaRecord:
         place=clip.place,
         theme=theme_of(clip.analysis),
         camera_number=clip.camera_number,
+        city=clip.city,
     )
 
 
@@ -2322,6 +2339,16 @@ def plan_unified_montage(
             by_ref = {item.ref_id: item for item in (*clips, *visuals)}
             ordered = [by_ref[media_id] for media_id in listed]
             basis, timed_visuals = "planner_order", list(visuals)
+    footage_parts: list[StoryPart] = []
+    if not story_parts and settings.story_part_research_enabled:
+        # KRI-1859 (prod thread b165db1a): her own order plays, so there are no story parts, but
+        # the footage was still filmed in parts. Each keeps its members whatever order they play
+        # in, so a part's own search writes only over the part it is about.
+        records = [_story_record(clip) for clip in clips]
+        footage_parts = label_parts(
+            story_order(records, [_story_record(visual) for visual in visuals]) or [],
+            creator_labels(strategy.get("choice_answers")),
+        )
     timed_ids = {visual.media_id for visual in timed_visuals}
     spread_visuals = [visual for visual in visuals if visual.media_id not in timed_ids]
     if choice == "group_first":
@@ -3263,6 +3290,7 @@ def plan_unified_montage(
         ordering_basis=basis,
         ordering_fallback_clip_ids=fallback_ids,
         story_parts=story_parts,
+        footage_parts=footage_parts,
         duration_s=total_s,
         brief_version=view.version,
         wants_per_clip_text=labels_requested,

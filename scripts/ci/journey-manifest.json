@@ -207,7 +207,7 @@
       "id": "kri-492-length-ownership",
       "needs_native": true,
       "fixture_dir": "kri-492",
-      "api_tests": "tests/kria/test_runtime_simpler_version_loop.py tests/kria/test_brief_binding.py tests/kria/test_request_binding_journey.py tests/kria/test_render_retry_postgres.py tests/agents/test_main_creator_voice_mode.py tests/kria/test_voice_flag_gating.py tests/services/test_phone_speech_montage_job.py tests/services/test_render_route.py tests/services/test_render_route_invariance.py tests/tasks/test_route_shadow_dispatch.py tests/tasks/test_unified_montage_dispatch.py tests/tasks/test_voice_behind_footage_dispatch.py tests/integration/test_media_collections.py tests/integration/test_camera_roll_execution.py tests/services/test_strict_export_duration.py tests/routes/test_strict_export_duration.py tests/services/test_length_policy.py tests/services/test_length_owner_choices.py tests/services/test_phone_editor_render_contract.py",
+      "api_tests": "tests/kria/test_runtime_simpler_version_loop.py tests/kria/test_brief_binding.py tests/kria/test_request_binding_journey.py tests/kria/test_render_retry_postgres.py tests/agents/test_main_creator_voice_mode.py tests/kria/test_voice_flag_gating.py tests/services/test_phone_speech_montage_job.py tests/services/test_speech_montage_planning.py tests/services/test_render_route.py tests/services/test_render_route_invariance.py tests/tasks/test_route_shadow_dispatch.py tests/tasks/test_unified_montage_dispatch.py tests/tasks/test_voice_behind_footage_dispatch.py tests/integration/test_media_collections.py tests/integration/test_camera_roll_execution.py tests/services/test_strict_export_duration.py tests/routes/test_strict_export_duration.py tests/services/test_length_policy.py tests/services/test_length_owner_choices.py tests/services/test_phone_editor_render_contract.py",
       "paths": [
         "src/apps/api/app/services/length_policy.py",
         "src/apps/api/app/services/length_policy_state.py",
@@ -217,6 +217,7 @@
         "src/apps/api/app/services/generative_jobs.py",
         "src/apps/api/app/services/phone_editor.py",
         "src/apps/api/app/services/phone_speech_montage_job.py",
+        "src/apps/api/app/services/speech_montage_planning.py",
         "src/apps/api/app/services/device_render.py",
         "src/apps/api/app/tasks/content_plan_build.py",
         "src/apps/api/app/routes/creator_agent.py",
@@ -257,6 +258,7 @@
         "src/apps/api/tests/agents/test_main_creator_voice_mode.py",
         "src/apps/api/tests/kria/test_voice_flag_gating.py",
         "src/apps/api/tests/services/test_phone_speech_montage_job.py",
+        "src/apps/api/tests/services/test_speech_montage_planning.py",
         "src/apps/api/tests/tasks/test_voice_behind_footage_dispatch.py",
         "src/apps/api/app/services/actual_export_verification.py",
         "src/apps/api/app/cli/verify_device_export.py",
@@ -1906,7 +1908,7 @@
     {
       "id": "troya-footage-research",
       "needs_native": true,
-      "api_tests": "tests/evals/request_following/test_troya_context_journey.py tests/evals/request_following/test_researched_text.py tests/evals/request_following/test_kri1595_edited_draft_research.py tests/evals/request_following/test_kri816_talking_research.py tests/evals/request_following/test_kri816_historical_journey.py tests/evals/request_following/test_kri881_research_before_approval.py tests/services/test_kria_editor_clip_context.py tests/evals/request_following/test_research_feeds_text_sequences.py tests/kria/test_approved_long_sequence_copy.py tests/kria/test_legacy_overflow_literal_recovery.py tests/kria/test_legacy_overflow_retry_planner.py tests/kria/test_legacy_overflow_retry_postgres.py",
+      "api_tests": "tests/evals/request_following/test_troya_context_journey.py tests/evals/request_following/test_researched_text.py tests/evals/request_following/test_kri1595_edited_draft_research.py tests/evals/request_following/test_kri1847_place_label_clips.py tests/evals/request_following/test_kri1847_real_approval_old_reader.py tests/evals/request_following/test_kri1847_research_refusal.py tests/evals/request_following/test_kri816_talking_research.py tests/evals/request_following/test_kri816_historical_journey.py tests/evals/request_following/test_kri881_research_before_approval.py tests/services/test_kria_editor_clip_context.py tests/evals/request_following/test_research_feeds_text_sequences.py tests/kria/test_approved_long_sequence_copy.py tests/kria/test_legacy_overflow_literal_recovery.py tests/kria/test_legacy_overflow_retry_planner.py tests/kria/test_legacy_overflow_retry_postgres.py",
       "xctests": [
         "KriaTests/NativeResearchSourcesTests/testSourcesSurviveDocumentSaveAndFlagChangedCopy",
         "KriaTests/NativeResearchSourcesTests/testUnsafeSourceSchemesAndPrivateHostsCannotOpen",
@@ -1921,6 +1923,9 @@
         "src/apps/api/tests/evals/request_following/test_troya_context_journey.py",
         "src/apps/api/tests/evals/request_following/test_researched_text.py",
         "src/apps/api/tests/evals/request_following/test_kri1595_edited_draft_research.py",
+        "src/apps/api/tests/evals/request_following/test_kri1847_place_label_clips.py",
+        "src/apps/api/tests/evals/request_following/test_kri1847_real_approval_old_reader.py",
+        "src/apps/api/tests/evals/request_following/test_kri1847_research_refusal.py",
         "src/apps/api/tests/fixtures/kri1595_edited_draft/prod_timeline.json",
         "src/apps/api/tests/evals/request_following/test_research_feeds_text_sequences.py",
         "src/apps/api/tests/kria/test_approved_long_sequence_copy.py",
@@ -2278,7 +2283,8 @@
       "needs_native": false,
       "api_tests": "tests/kria/test_turkish_chat_guard.py tests/evals/test_semantic_edit_proposal_evals.py",
       "paths": [
-        "src/apps/api/tests/fixtures/agent_evals/semantic_edit_proposal/golden/"
+        "src/apps/api/tests/fixtures/agent_evals/semantic_edit_proposal/golden/",
+        "src/apps/api/tests/kria/test_turkish_chat_guard.py"
       ]
     },
     {
@@ -3810,6 +3816,19 @@
       ]
     },
     {
+      "id": "kri-1883-queued-editor-state",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_kri1883_queued_stale_editor_state_postgres.py tests/kria/test_editor_state_turns.py tests/kria/test_editor_state_turns_postgres.py tests/kria/test_steer_now_postgres.py::test_kri1883_steer_hands_over_on_the_committed_head_not_the_stopped_turn",
+      "paths": [
+        "src/apps/api/app/services/kria_editor_ops.py",
+        "src/apps/api/app/kria/editor_head.py",
+        "src/apps/api/app/kria/editor_repair.py",
+        "src/apps/api/tests/kria/test_kri1883_queued_stale_editor_state_postgres.py",
+        "src/apps/api/tests/kria/test_editor_state_turns.py",
+        "src/apps/api/tests/kria/test_editor_state_turns_postgres.py"
+      ]
+    },
+    {
       "id": "qendresa-13-tight-pauses",
       "needs_native": false,
       "api_tests": "tests/pipeline/test_tight_pause_cut.py tests/pipeline/test_tight_pause_cut_gated_take.py tests/pipeline/test_tight_pause_cut_hot_take.py tests/pipeline/test_voice_guard_cleanup_e2e.py tests/kria/test_tight_pause_ask.py tests/kria/test_tight_pause_receipts.py tests/tasks/test_phone_tight_pauses.py tests/tasks/test_phone_multi_take_tight_pauses.py tests/routes/test_creation_thread_cleanup_requested.py",
@@ -4342,6 +4361,20 @@
       ]
     },
     {
+      "id": "kri-1810-client-stage-events",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_client_stage_events_postgres.py tests/schemas/test_client_stage_event_schema.py tests/tasks/test_client_stage_event_sweep.py tests/test_content_plan_schema.py",
+      "paths": [
+        "src/apps/api/app/schemas/client_stage_events.py",
+        "src/apps/api/app/routes/client_stage_events.py",
+        "src/apps/api/app/tasks/client_stage_events.py",
+        "src/apps/api/app/migrations/versions/0149_client_stage_events.py",
+        "src/apps/api/tests/routes/test_client_stage_events_postgres.py",
+        "src/apps/api/tests/schemas/test_client_stage_event_schema.py",
+        "src/apps/api/tests/tasks/test_client_stage_event_sweep.py"
+      ]
+    },
+    {
       "id": "kri-1466-narrated-named-moment",
       "needs_native": false,
       "api_tests": "tests/pipeline/test_narrated_footage_fit.py tests/tasks/test_kri1466_narrated_named_moment.py tests/tasks/test_tahini_narrated_pace_cues.py tests/kria/test_narrated_pace_same_clip_jump.py tests/tasks/test_phone_subtitled_narrated_dispatch.py tests/pipeline/test_phone_narrated_plan.py tests/kria/test_brief_checks_narrated_alignment.py tests/kria/test_kri1517_cusco_t4_named_moments_review.py",
@@ -4470,6 +4503,68 @@
       ]
     },
     {
+      "id": "kri-1822-generated-clip-iphone",
+      "needs_native": true,
+      "api_tests": "tests/services/test_cutaways_postgres.py tests/test_client_protocol_single_source.py",
+      "xctests": [
+        "KriaTests/CutawayTests/testD7AnUnknownStateIsListedAndDoesNotSpin",
+        "KriaTests/CutawayTests/testD19OnlyAWholeFirstVersionOfferOfThisEditIsDrawnAndOnlyOnce",
+        "KriaTests/CutawayTests/testD8EveryRefusalShowsTheServersSentence",
+        "KriaTests/CutawayTests/testD1TwoTapsSendOneApproval",
+        "KriaTests/CutawayTests/testD2D9ALostAnswerSendsTheSameDigestAgain",
+        "KriaTests/CutawayTests/testD9WithNoConnectionTheButtonComesBackWithTheSameQuote",
+        "KriaTests/CutawayTests/testD3AStaleQuoteAsksAgainAndSendsNothingByItself",
+        "KriaTests/CutawayTests/testD4D5WithoutConsentNothingIsSentAndOnlyAFailureIsSaid",
+        "KriaTests/CutawayTests/testARefusedQuoteSaysWhyAndATapAsksAgain",
+        "KriaTests/CutawayTests/testD6D10ARelaunchFindsTheClipAndKeepsAskingThroughABadConnection",
+        "KriaTests/CutawayTests/testAnOfferWhoseClipExistsAsksForNoQuote",
+        "KriaTests/CutawayTests/testD15AnotherVersionIsOneTapOneQuoteAndOneApproval",
+        "KriaTests/CutawayTests/testD13TheEditIsSettledBeforeAMoveAndAFailedSaveSendsNothing",
+        "KriaTests/CutawayTests/testARefusedMoveSaysWhyAndReadsTheListAgain",
+        "KriaTests/CutawayTests/testAnotherEditForgetsThisOne",
+        "KriaTests/CutawayTests/testD21ARefusedCheckEndsTheSpinnerAndCheckingAgainBuysNothing",
+        "KriaTests/CutawayTests/testD21AnAnswerThatCannotBeReadEndsTheSpinnerToo",
+        "KriaTests/CutawayTests/testD10WithNoConnectionTheChecksEnd",
+        "KriaTests/CutawayTests/testD22TheChecksEndWithTheLastScreenAndGoOnWhenOneComesBack",
+        "KriaTests/CutawayTests/testD22AScreenThatGoesAwayLetsItsClipsGo",
+        "KriaTests/NativeEditorSessionTests/testB1ASavedVersionGoesOnPlayingItsOwnFileAndTheEarlierOneItsOwn",
+        "KriaTests/NativeEditorSessionTests/testB1AReplacedPictureGoesOnPlayingAfterSave",
+        "KriaTests/NativeEditorSessionTests/testB1TheSavedVersionPlaysOnceItsVideoIsFinished",
+        "KriaTests/NativeEditorSessionTests/testB1TheSavedVersionPlaysWhenThePreviewIsKeptThroughTheSave",
+        "KriaTests/NativeEditorSessionTests/testB2AnUnsavedTrimComesBackWithItsVersion",
+        "KriaTests/NativeEditorSessionTests/testB2ATrimComesBackToAVersionThatWasNeverSaved",
+        "KriaTests/NativeEditorSessionTests/testB2ASaveBetweenTheVersionsKeepsTheHiddenTrim",
+        "KriaTests/NativeEditorSessionTests/testB2AVersionNeverPlaysPastItsOwnLastFrame",
+        "KriaTests/NativeEditorSessionTests/testB2ATrimSheUndidDoesNotComeBack",
+        "KriaUITests/CutawayUITests/testD21ARefusedCheckOffersToCheckAgainInsteadOfSpinning",
+        "KriaUITests/CutawayUITests/testD18AClipToCheckKeepsItsActionsInWholeWords",
+        "KriaUITests/CutawayUITests/testD18AClipToCheckKeepsItsActionsInWholeWordsAtTheLargestText",
+        "KriaUITests/CutawayUITests/testD1D16MakeClipIsMadeOnceAndUndoLeavesTheVersionToUseAgain",
+        "KriaUITests/CutawayUITests/testD3AStaleQuoteShowsTheNewPlaceAndWaitsForANewTap",
+        "KriaUITests/CutawayUITests/testD6ARelaunchGoesOnWithTheClipBeingMade",
+        "KriaUITests/CutawayUITests/testD7D8AFailedVersionSaysWhyAndAnotherCanBeMade",
+        "KriaUITests/CutawayUITests/testD7AStateThisAppDoesNotKnowShowsTheServersSentenceAndDoesNotSpin",
+        "KriaUITests/CutawayUITests/testD17AnAccountWithoutClipsSeesNoCard",
+        "KriaUITests/CutawayUITests/testD18TurkishARightToLeftQuoteAndTheLargestTextKeepTheActionsOnTheCard",
+        "KriaUITests/CutawayUITests/testD11D15VersionsAreChosenMadeCheckedAndUndoneWithoutASceneAction",
+        "KriaUITests/CutawayUITests/testD24AClipWhoseListCannotBeReadOffersNoSceneAction",
+        "KriaUITests/CutawayUITests/testD11AClipsEdgeStopsAtItsLastFrameAndSaysClip",
+        "KriaUITests/CutawayUITests/testD18TheLargestTextInGermanKeepsEveryVersionAndActionNamed"
+      ],
+      "paths": [
+        "src/apps/api/app/services/cutaways.py",
+        "src/apps/api/app/routes/cutaways.py",
+        "src/apps/api/tests/kria/cutaway_chain.py",
+        "src/apps/api/tests/services/test_cutaways_postgres.py",
+        "src/apps/ios/Kria/Core/Cutaway.swift",
+        "src/apps/ios/Kria/Core/CutawayCoordinator.swift",
+        "src/apps/ios/Kria/Features/CutawayCards.swift",
+        "src/apps/ios/Kria/Features/CutawayUITestFixture.swift",
+        "src/apps/ios/Tests/KriaTests/CutawayTests.swift",
+        "src/apps/ios/Tests/KriaUITests/CutawayUITests.swift"
+      ]
+    },
+    {
       "id": "kri-1818-fal-video-jobs",
       "needs_native": false,
       "api_tests": "tests/services/test_fal_video_jobs_postgres.py tests/services/test_fal_transport.py tests/services/test_ai_cost_control.py tests/services/test_generated_scenes.py tests/routes/test_me_account.py tests/tasks/test_task_time_limits.py tests/test_encoder_policy.py tests/test_content_plan_schema.py",
@@ -4485,6 +4580,22 @@
         "src/apps/api/tests/fixtures/fake_fal.py",
         "src/apps/api/tests/services/test_fal_video_jobs_postgres.py",
         "src/apps/api/tests/services/test_fal_transport.py"
+      ]
+    },
+    {
+      "id": "kri-1825-generated-instrumental",
+      "needs_native": false,
+      "api_tests": "tests/pipeline/test_instrumental_audio.py tests/services/test_fal_music_jobs.py tests/services/test_fal_music_jobs_postgres.py tests/services/test_fal_transport.py tests/tasks/test_task_time_limits.py",
+      "paths": [
+        "src/apps/api/app/pipeline/instrumental_audio.py",
+        "src/apps/api/app/services/fal_music_jobs.py",
+        "src/apps/api/app/services/instrumentals.py",
+        "src/apps/api/app/routes/instrumentals.py",
+        "src/apps/api/app/tasks/fal_music_jobs.py",
+        "src/apps/api/app/migrations/versions/0147_generated_music_operations.py",
+        "src/apps/api/tests/pipeline/test_instrumental_audio.py",
+        "src/apps/api/tests/services/test_fal_music_jobs.py",
+        "src/apps/api/tests/services/test_fal_music_jobs_postgres.py"
       ]
     },
     {
@@ -4857,12 +4968,14 @@
     {
       "id": "kri-1816-story-parts-order",
       "needs_native": false,
-      "api_tests": "tests/kria/test_fenerbahce_lask_trip_replay.py tests/kria/test_fenerbahce_lask_research_replay.py tests/kria/test_fenerbahce_lask_mixed_capture_replay.py tests/kria/test_clip_order_shown_pin_postgres.py tests/kria/test_fenerbahce_lask_undated_replay.py tests/kria/test_leverkusen_m1_simpler_keeps_filming_order.py tests/kria/test_story_answer_not_a_request_postgres.py tests/services/test_event_window.py",
+      "api_tests": "tests/kria/test_fenerbahce_lask_trip_replay.py tests/kria/test_fenerbahce_lask_part_research_replay.py tests/kria/test_fenerbahce_lask_part_fit_replay.py tests/kria/test_fenerbahce_lask_research_replay.py tests/kria/test_fenerbahce_lask_mixed_capture_replay.py tests/kria/test_clip_order_shown_pin_postgres.py tests/kria/test_fenerbahce_lask_undated_replay.py tests/kria/test_leverkusen_m1_simpler_keeps_filming_order.py tests/kria/test_story_answer_not_a_request_postgres.py tests/services/test_event_window.py tests/kria/test_part_search_mixed_windows.py",
       "paths": [
         "scripts/kria/score_fenerbahce_lask_trip.py",
         "scripts/kria/score_fenerbahce_lask_undated.py",
         "scripts/kria/score_fenerbahce_lask_mixed_capture.py",
         "scripts/kria/score_fenerbahce_lask_research.py",
+        "scripts/kria/score_fenerbahce_lask_part_research.py",
+        "scripts/kria/score_fenerbahce_lask_part_fit.py",
         "src/apps/api/app/kria/research_preview.py",
         "src/apps/api/app/kria/research_failure.py",
         "src/apps/api/app/services/researched_text.py",
@@ -4872,14 +4985,53 @@
         "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-undated/",
         "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-mixed-capture/",
         "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-research/",
+        "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-part-research/",
+        "src/apps/api/tests/fixtures/kria_replay/fenerbahce-lask-part-fit/",
         "src/apps/api/tests/kria/test_fenerbahce_lask_trip_replay.py",
+        "src/apps/api/tests/kria/test_fenerbahce_lask_part_research_replay.py",
+        "src/apps/api/tests/kria/test_fenerbahce_lask_part_fit_replay.py",
         "src/apps/api/tests/kria/test_fenerbahce_lask_undated_replay.py",
         "src/apps/api/tests/kria/test_fenerbahce_lask_mixed_capture_replay.py",
         "src/apps/api/tests/kria/test_fenerbahce_lask_research_replay.py",
         "src/apps/api/tests/kria/test_clip_order_shown_pin_postgres.py",
         "src/apps/api/tests/kria/test_story_answer_not_a_request_postgres.py",
+        "src/apps/api/tests/kria/test_part_search_mixed_windows.py",
         "src/apps/api/app/services/event_window.py",
         "src/apps/api/tests/services/test_event_window.py"
+      ]
+    },
+    {
+      "id": "kri-1820-effect-routing",
+      "needs_native": false,
+      "api_tests": "tests/services/test_effect_routing.py",
+      "paths": [
+        "src/apps/api/app/services/effect_routing.py",
+        "src/apps/api/tests/services/test_effect_routing.py",
+        "src/apps/api/tests/fixtures/effect_routing/"
+      ]
+    },
+    {
+      "id": "kri-1822-cutaway-chat",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_cutaway_chat_postgres.py tests/agents/test_cutaway_chat_ops.py tests/agents/test_cutaway_prompt.py tests/services/test_cutaways_postgres.py",
+      "paths": [
+        "src/apps/api/app/kria/cutaway_chat.py",
+        "src/apps/api/app/agents/cutaway_prompt.py",
+        "src/apps/api/app/agents/editor_ops_v2/cutaway_chat.py",
+        "src/apps/api/app/services/cutaways.py",
+        "src/apps/api/prompts/cutaway_prompt.txt",
+        "src/apps/api/prompts/edit_copilot_ops/cutaway_chat.txt",
+        "src/apps/ios/Kria/Core/Cutaway.swift",
+        "src/apps/ios/Tests/KriaTests/CutawayTests.swift",
+        "docs/pipelines/generated-scenes.md",
+        "src/apps/api/app/migrations/versions/0146_creator_agent_turn_cutaway_actions_index.py",
+        "src/apps/api/tests/agents/test_cutaway_chat_ops.py",
+        "src/apps/api/tests/agents/test_cutaway_prompt.py",
+        "src/apps/api/tests/kria/cutaway_chat_chain.py",
+        "src/apps/api/tests/kria/test_cutaway_chat_postgres.py",
+        "src/apps/api/tests/fixtures/agent_evals/cutaway_prompt/",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_en.json",
+        "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_tr.json"
       ]
     }
   ]

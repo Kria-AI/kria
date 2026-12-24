@@ -52,8 +52,11 @@ for the creator's retry. `reconcile_video_jobs` picks up every row a dead worker
 behind, and deletes the files of takes that failed.
 
 **What is stored.** fal's file unchanged (`original_path`) and a 1080x1920, 30 fps, silent H.264 copy
-for the phone (`output_path`). Deleting their Visual, or the account, deletes both. Deleting only the
-post removes the rows and leaves the files in storage, as it does for every other Visual.
+for the phone (`output_path`). Deleting their Visual, or the account, deletes both. Deleting the post
+or resetting the taste profile deletes the take's whole folder 15 minutes later (KRI-1866, below),
+except a file another edit still uses: a kept finished video's clip, or a card or pinned visual
+any kept edit shows. That file goes within a day of the last such edit being deleted or no longer
+showing it. The post's uploads stay, as before.
 
 **Price.** `USD_PER_SECOND` holds $0.14 per second at 720p for
 `alibaba/happy-wan/prime/text-to-video`, read from fal's public model page on 2026-12-18
@@ -65,17 +68,116 @@ returned a result, the row and the admin view say that the charge is an estimate
 (`actual_is_estimate`).
 
 **Budgets.** `AI_FAL_MONTHLY_BUDGET_USD` and `AI_FAL_VIDEO_BUDGET_USD` (both 100) and
-`AI_FAL_MAX_REQUEST_USD` (1). There is no per-creator count. The environment-wide
+`AI_FAL_MAX_REQUEST_USD` (1). A per-account daily count, off by default, is
+`AI_FAL_DAILY_TAKES_PER_USER` ("Per-effect access and reasons" below). The environment-wide
 `AI_PRODUCTION_MONTHLY_BUDGET_USD` still applies to fal spend on top of these.
 
 **Erasure.** A database trigger (migration 0145) copies the fal request id of every deleted video
-operation to `fal_request_deletions`, whether a post, a persona or the account was deleted.
+operation to `fal_request_deletions`, whether a post, a persona or the account was deleted. A second
+trigger (migration 0148, KRI-1866) queues the take's storage folder in `job_storage_deletions` for
+video, scene, image and image-edit takes, with a first try 15 minutes later, longer than a storing
+task may run. `tasks.sweep_job_storage_deletions` (every 5 minutes) deletes it under the same
+reference guard as a deleted chat, so a file a kept finished video lists in its clip paths, a file
+any kept edit's plan shows (an overlay card's `src_gcs_path`, a pinned phone visual's `gcs_path`;
+not a pending suggestion), or a library source, stays. While such a file is in the folder, the
+take's deletion stays queued without an error and checks again once a day (`_TAKE_FOLDER_RECHECK`),
+so the file goes within a day of the last edit being deleted or no longer showing it. Only take
+folders wait like this: a deleted chat or video still leaves its protected files for good. The guard
+reads only the plans that name a file being deleted. Operation rows are deleted only by
+those cascades: `tests/test_generated_media_row_deletion.py` fails when code deletes them alone,
+which would also delete the files of a Visual that is kept.
 `tasks.reconcile_generated_media` (every 5 minutes) calls `delete_fal_request_payloads` until fal
 answers deleted or not found. That removes payloads and output files, not uploaded input files, which
 expire only by the lifecycle header set at upload time. Deleting the Visual deletes both stored files.
 
 Partner API models (Happy Wan, ElevenLabs Music) are hosted by the partner. fal's controls cover
 fal's copy only, so the notice must say the partner receives the prompt and any input media.
+
+Effect, model and prompt choice from the creator's footage is
+`app/services/effect_routing.py` (KRI-1820, `docs/pipelines/effect-routing.md`). Suggestions
+never quote or submit. Live exposure stays behind `GENERATED_CUTAWAYS_ENABLED`.
+
+Quality evaluation of the 11 prototype examples against native edits is
+[`effect-quality-eval`](effect-quality-eval.md) (KRI-1833). Routine CI uses cached
+synthetic fixtures and makes zero paid calls.
+
+## Music jobs (KRI-1825)
+
+Service: `app/services/fal_music_jobs.py`. Mix: `app/pipeline/instrumental_audio.py`. Creator
+routes: `app/routes/instrumentals.py`. Dark until `GENERATED_INSTRUMENTALS_ENABLED`.
+
+Generation starts only after picture timing is known. The London Away request is
+`elevenlabs/music/v2.5` with `music_length_ms`, `force_instrumental: true` and
+`output_format: mp3_44100_192`. fal's list price is $0.60 per output minute, rounded up
+(`fal-list-2026-12-20.v1`). A request with no known price is refused and is never shown as free.
+The owned MP3 is measured for duration, tempo and beat times before cues are aligned. The mix
+keeps the original voice and crowd, applies volume, mute, trim, slip, fades and speech ducking,
+and never returns instrument stems. Locked cuts stay where they were. Mute, trim, replace and
+undo reuse the retained file and recipe and do not call the model. A composition change needs a
+new approval. A failed take leaves the original audio in the mix.
+
+**Budgets.** `AI_FAL_MUSIC_BUDGET_USD` (100) sits inside `AI_FAL_MONTHLY_BUDGET_USD`. Migration
+0147 lets a `music` take use the same fal columns and erasure trigger as a video take.
+
+## Per-effect access and reasons (KRI-1834)
+
+Code: `app/services/effect_routing.py` (`UnavailableReason`, `family_unavailable`, `listed`,
+`budget_reason`), `app/services/cutaways.py` and `app/services/instrumentals.py`
+(`closed_reason`, `unavailable_reason`), the daily count in `app/services/ai_cost_control.py` (`_fal_takes_today`).
+
+**One switch per effect.** `GENERATED_EFFECTS_ENABLED_IDS` is a JSON list of registry ids
+(`"01"` to `"11"`). An empty list, the default, allows every effect its family flag allows, so the
+switch changes nothing until it is set. `["*"]` means the same. Otherwise only the listed ids may be
+suggested or made. The family flags stay the kill switches: `GENERATED_CUTAWAYS_ENABLED` and its
+account list for 01 to 10, `GENERATED_INSTRUMENTALS_ENABLED` and its list for 11. A list that names
+no real id (a typo such as `"9"`) switches every effect off.
+
+**The list stops new spend, not saved work.** A family flag closes every route of its family. The
+effect list closes only the routes that ask fal for a price or a take: a clip's quote, Make clip and
+another take; an instrumental's quote, make and new composition. Clips and instrumentals already
+bought keep their routes (list, poll, choose, Undo; read, mix, replace, Undo), a take bought before the
+list closed is still made and placed, and saved edits still save, reopen and export. With only the list
+closed, the capabilities answer keeps `cutaways: true`, so the app keeps the creator's clips and their
+controls, and a new quote is refused with `effect_off`.
+
+**09 and 10 are one shared purchase switch.** A clip request names no effect: the clip routes make one
+kind of text-to-video clip, from the chat writer's prompt or the template, never from the registry's
+09 or 10 prompt. Listing either opens new clips; only leaving both out closes them. They cannot be
+staged apart until a request carries an effect id. The instrumental routes need 11.
+
+**Reasons.** A refusal keeps its code and HTTP status (`unavailable` 404, `budget_unavailable` 409)
+and adds `reason`, one of `feature_off`, `not_invited`, `needs_scenes`, `effect_off`, `update_app`,
+`budget_out`, `daily_limit`. The message names the same reason in the creator's language. A take that
+the ledger refused carries it as `reason` (clips) or `failure_reason` (instrumentals). The
+capabilities answer adds `cutaways_unavailable`, the reason when `cutaways` is false (null when true).
+Server gates are named before `update_app`, so the app is told to update only when an update would
+open clips. The chat offers clips through the same gate (`cutaways.available`).
+
+**Daily count.** `AI_FAL_DAILY_TAKES_PER_USER` caps the paid fal takes (video and music together)
+one account may start per UTC day. Unset, the default, means no per-account count, as before. 0
+refuses every take. The count is the ledger's reservations that are reserved, started, settled or
+unknown, so a take fal refused or that was released does not count. It is checked in the
+reservation's transaction, before fal is called. It needs no lock of its own: every reservation
+holds the environment's advisory lock, and every fal reservation `credit-provider:fal`, until it
+commits. A refused take is `failed` (`budget_unavailable`) with the ledger scope `fal:user_day`.
+
+### Failure modes (written before the code)
+
+| # | Failure | Required outcome | Test |
+| --- | --- | --- | --- |
+| 1 | The new setting at its default changes who may use an effect | Unset, every effect, route and capability answers as before for invited and other accounts | `test_fm1_*` in `test_effect_routing.py`, `test_cutaways_postgres.py` |
+| 2 | An effect switched off is still suggested | `suggest_effect` refuses it: `unavailable`, reason `effect_off`. A native edit is still offered | `test_fm2_*` |
+| 3 | An effect switched off makes a provider call | Its routes refuse before any quote, reservation or fal submit | `test_fm3_*` |
+| 4 | The reason is wrong (not invited said for an old app, one reason for every gate) | One reason per gate; `update_app` only when every server gate is open | `test_fm4_*` |
+| 5 | An older app cannot read the new refusal | Code, status and message stay where they were; `reason` is one more key | `test_fm4_*`, `test_fm5_*` |
+| 6 | The daily count counts a take that cost nothing | Released reservations (fal refused, unsent) are not counted | `test_fm6_*` |
+| 7 | Two taps at once both pass the daily count | The count runs while the reservation holds the shared ledger locks: one passes | `test_fm7_*` |
+| 8 | A switched-off family breaks media already made | A ready instrumental still mixes from the kept file with its saved recipe, with no model call | `test_fm8_*` |
+| 9 | The daily count leaks across accounts or stops other providers | Per account; only `provider = fal` reservations count | `test_fm9_*` |
+| 10 | An account starts more paid takes in a day than the count allows | The next take is refused before fal: `failed` (`budget_unavailable`), scope `fal:user_day`, reason `daily_limit`. Unset, nothing is counted | `test_fm10_*` |
+| 11 | Closing the effect list locks the creator out of clips or music she already bought | Listing, polling, choosing and Undo (clips), and reading, mixing, replacing and Undo (instrumentals) still answer; the capability stays true; the saved edit still plays the clip | `test_fm11_*` |
+| 12 | A closed effect list still prices or buys | Every quote, make, another-take and new-composition route refuses `unavailable`, reason `effect_off`, before any quote, reservation or fal submit; chat offers no clip | `test_fm12_*`, `test_fm3_*` |
+| 13 | A take bought before the list closed is lost | It is still made, polled and placed; nothing new is bought | `test_fm11_fm13_*` |
 
 ### Verify
 
@@ -115,9 +217,9 @@ row 23, and the limits on an answer that never ends, are in `tests/services/test
 | 12 | Malformed or oversized media | Truncated, no video in it, size different from fal's `file_size`, larger than the cap (checked before and after download), not decodable from start to end without an error, fewer frames than its index promises, more than 0.25 s shorter than the seconds asked for (a fragmented file cut between fragments has no index to compare with), or HDR (our copy does no tone mapping): `failed` (`malformed_output`), nothing stored, the reservation settles at the charge. The phone plays only our copy, so the original may be fragmented, 10-bit or VP9. The copy has to pass the phone's own check. |
 | 13 | Consent missing, or its version bumped between submit and fetch | At submit: refused before any row, reservation or fal call. After submit: `failed` (`consent_required`). No further fal call with the creator's identity. The fal payload deletion is queued. The charge settles at the estimate. |
 | 14 | fal reports the job failed | `failed` (`provider_failed`). fal does not charge for server errors, so those error types release the reservation. Any other error may have used GPU time and may be billed, so it settles at the estimate: an unknown charge is never zero. |
-| 15 | Storage fails after the download, or Visuals are full | `provider_complete` keeps fal's bytes. A retry stores from those bytes without a fal call, three times by itself and then when the creator asks. She is offered a retry only when no try is running. A full Visuals pool is `visuals_full` and waits for the creator. The bytes are kept for 24 hours from their arrival or the last retry; then the take is `failed` (`result_expired`). A try that ends without a Visual deletes the take's folder, unless the take is `ready` or another try has taken over. A worker that dies, or storage that refuses the deletion, can leave files there. They go when the next try ends, or with the sweep once the take has `failed`. If the row is deleted first (`POST /personas/reset`, `DELETE /plan-items/{id}`), nothing cleans them up. An account deletion erases all of the creator's storage. |
+| 15 | Storage fails after the download, or Visuals are full | `provider_complete` keeps fal's bytes. A retry stores from those bytes without a fal call, three times by itself and then when the creator asks. She is offered a retry only when no try is running. A full Visuals pool is `visuals_full` and waits for the creator. The bytes are kept for 24 hours from their arrival or the last retry; then the take is `failed` (`result_expired`). A try that ends without a Visual deletes the take's folder, unless the take is `ready` or another try has taken over. A worker that dies, or storage that refuses the deletion, can leave files there. They go when the next try ends, or with the sweep once the take has `failed`. If the row is deleted first (`POST /personas/reset`, `DELETE /plan-items/{id}`), the trigger of row 17 queues the folder, and a file uploaded up to 15 minutes after the delete goes with it. An account deletion erases all of the creator's storage. |
 | 16 | A crash or database error between the charge and the row | Neither is written, and the next poll writes both. Two polls at once book one charge and keep one result. A database error after fal answered the submit is retried, because only that process knows the answer. If it keeps failing, row and reservation stay as they were and reconcile moves both to `unknown`. |
-| 17 | Account, persona or post deletion | Every stored fal request id is queued for payload deletion as its row is deleted. The sweep retries (fal answers 400 while a job runs) until fal answers deleted or not found, and one id that always fails does not stop the others. If the row is deleted while a submit is in flight, the returned request id goes straight to the same queue. An answer that arrives after the deletion still closes the reservation: free when fal refused, removed or failed the job, else the charge. With no answer to come (fal no longer knows the job), the reservation stays open and the estimate stays counted. Neither deletion waits for a running cancel. The database locks go in one order: the user before the post in a submit and in an account deletion, and the take before its cost when an answer is written. Storing a clip needs the user, the post and the creator's media lock, which other requests take in different orders, so it takes all three without waiting or tries again for up to 10 s. An account deletion locks the takes itself, because the cascade from the user would reach the cost first and one of the two would fail. The sweeps of expired results, lost images and lost scenes lock the takes by id too, and leave a locked one for their next run. Some requests still lock the post and then the user, so a submit at the same moment can deadlock with them. Postgres ends one of the two: the submit fails with nothing paid, or the other request fails. They are `POST /personas/reset`; deleting a post (`delete_idea`) or a chat (`delete_thread`) when the creator has edit learning on (`users.creator_edit_learning_enabled`); and saving an edit (`_editor_commit_item`) when she is on the edit-learning list (`finished_style_learning.learning_available`). |
+| 17 | Account, persona or post deletion | Every take's folder (`users/{owner}/plan/{post}/pool/{operation}/`) is queued in `job_storage_deletions` as its row is deleted, for video, scene and picture takes in any state, and emptied 15 minutes later through the reference guard: a file a kept finished video, any kept edit's card or pinned visual, or a library source names stays, and goes within a day once nothing names it. Narration is stored outside the post and is not queued. Every stored fal request id is queued for payload deletion as its row is deleted. The sweep retries (fal answers 400 while a job runs) until fal answers deleted or not found, and one id that always fails does not stop the others. If the row is deleted while a submit is in flight, the returned request id goes straight to the same queue. An answer that arrives after the deletion still closes the reservation: free when fal refused, removed or failed the job, else the charge. With no answer to come (fal no longer knows the job), the reservation stays open and the estimate stays counted. Neither deletion waits for a running cancel. The database locks go in one order: the user before the post in a submit and in an account deletion, and the take before its cost when an answer is written. Storing a clip needs the user, the post and the creator's media lock, which other requests take in different orders, so it takes all three without waiting or tries again for up to 10 s. An account deletion locks the takes itself, because the cascade from the user would reach the cost first and one of the two would fail. The sweeps of expired results, lost images and lost scenes lock the takes by id too, and leave a locked one for their next run. Some requests still lock the post and then the user, so a submit at the same moment can deadlock with them. Postgres ends one of the two: the submit fails with nothing paid, or the other request fails. They are `POST /personas/reset`; deleting a post (`delete_idea`) or a chat (`delete_thread`) when the creator has edit learning on (`users.creator_edit_learning_enabled`); and saving an edit (`_editor_commit_item`) when she is on the edit-learning list (`finished_style_learning.learning_available`). |
 | 18 | Poll attempts run out while fal still works | `unknown` with the request id kept. Reconcile keeps polling until the take is a day old; then row 10 ends it. She can still cancel it (row 6). fal no longer knows the request id, and has said so for `FAL_OUTPUT_EXPIRY_SECONDS` without once working on the job: `failed` (`provider_request_missing`), settled at the estimate. |
 | 19 | `FAL_FAKE_TRANSPORT` with a key that is not the fake sentinel | Settings refuse to load, so the process does not start. |
 | 20 | A test reaches fal | The suite's `conftest.py` sets a fake key over the shell's and refuses any connection to a fal host, in every test file. |

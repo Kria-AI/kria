@@ -248,8 +248,10 @@ turns, same commit:
 
 Four workers only gain a third because the tests already use every core
 (FFmpeg): summed test time doubles. The slowest test used 26% of its timeout.
-The same file runs in both steps and in an API shard; running it once per job
-would save more and is not done yet.
+The same export-verification files still run in an API shard. Inside
+`journey-offline`, the camera-roll step skips those files when the earlier
+KRI-492 step already ran them (`journey_registry.py tests … --skip-step
+kri-492-length-ownership`). A camera-roll-only selection still runs the files.
 
 The `iPhone validation` matrix has a `unit` leg (build, unit tests, selected UI
 subset, named-unit gate) plus `creation` and `screens` legs that compile from
@@ -333,8 +335,11 @@ files as `api_tests` at load time (`journey_registry.journeys()`), so a new or
 renamed test needs no registry edit. CI self-tests assert properties of a step
 (non-empty, files exist), never a fixed path. Trigger `paths`, evidence tests
 without a marker and `xctests` stay in the manifest. A journey that `ci.yml`
-runs through `journey_registry.py tests <id>` (clip speed, camera-roll
-recommendations, the plaza title, recovery) takes a marker the same way. A
+runs through `journey_registry.py tests <id>` (camera-roll recommendations,
+recovery) takes a marker the same way. `journey-offline` keeps dedicated steps
+for Postgres/alembic, junit-gated recovery, KRI-492 and camera-roll (`-n 4`);
+the remaining portable pytest files for the selected `journey_ids` run once
+through `journey_registry.py offline-batch` with `pytest -n 4`. A
 trigger path is one file or a directory ending in `/`, the rule
 `select-tests.py` applies (`journey_registry.matches_journey_path`); `check`
 fails a path that selects nothing, so a new test file is added to `paths` by

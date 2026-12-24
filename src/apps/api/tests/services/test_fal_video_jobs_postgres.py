@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -29,7 +30,7 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
-from sqlalchemy import event, func, select, text
+from sqlalchemy import Text, cast, event, func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -49,6 +50,8 @@ from app.models import (
     CreatorEditorialTasteExample,
     FalRequestDeletion,
     GeneratedMediaOperation,
+    Job,
+    JobStorageDeletion,
     Persona,
     PlanItem,
     PlanItemAsset,
@@ -69,12 +72,16 @@ from app.services.generated_media import (
     reconcile_generated_media,
     retry_generated_storage,
 )
+from app.services.generated_media_admission import admit_generated_asset, persist_generated_asset
 from app.services.generated_media_consent import GENERATED_MEDIA_CONSENT_VERSION
 from app.services.generated_scenes import scenes_started_today
 from app.services.job_storage_paths import project_media_reference_lock_key
+from app.services.phone_sources import PHONE_VISUALS_FIELD
 from app.services.visual_pool_capacity import VisualsFull
+from app.tasks.account_lifecycle import purge_job_storage
 from app.tasks.fal_video_jobs import poll_fal_video_job
 from tests.fixtures.fake_fal import FAKE_FAL_KEY, FakeFal, fake_clip, truncated_clip
+from tests.services.test_generated_media_admission import png
 
 if not (make_url(settings.database_url).database or "").endswith("_test"):
     pytest.skip("requires a *_test database", allow_module_level=True)
@@ -311,8 +318,13 @@ def world(monkeypatch, clip, own_database):
         objects.pop(path, None)
         return True
 
-    def delete_prefix(prefix, **_options):
-        kept = [path for path in list(objects) if path.startswith(prefix) and not delete(path)]
+    def delete_prefix(prefix, *, exclude_paths=None, **_options):
+        """Like GCS: protected keys stay and do not count against an empty folder."""
+        kept = [
+            path
+            for path in list(objects)
+            if path.startswith(prefix) and path not in (exclude_paths or ()) and not delete(path)
+        ]
         status = "partial" if kept else "verified_empty"
         return storage.PrefixDeletionResult(status, remaining=len(kept))
 
@@ -366,6 +378,11 @@ def world(monkeypatch, clip, own_database):
             text("DELETE FROM fal_request_deletions WHERE request_id = ANY(:ids)"),
             {"ids": world.fake.request_ids},
         )
+        # The storage deletions this creator's takes queued as their rows went.
+        db.execute(
+            text("DELETE FROM job_storage_deletions WHERE object_prefixes::text LIKE :mine"),
+            {"mine": f'%"users/{user_id}/%'},
+        )
         db.commit()
     # Checked last: what a failed run leaves behind uses up the next one's budget.
     # Every submit fal saw belongs to its own reservation, and each take has one at most.
@@ -405,6 +422,8 @@ def _over_http(world, method, path, **kwargs):
         return TestClient(app).request(method, path, **kwargs)
     finally:
         app.dependency_overrides.clear()
+        # Each call runs on its own event loop; a pooled connection is bound to the one before.
+        engine.sync_engine.dispose(close=False)
 
 
 def _account_deletion(world, monkeypatch):
@@ -1407,6 +1426,118 @@ def test_an_exhausted_budget_refuses_before_fal(world, monkeypatch, budget):
     assert (op.state, op.failure_code) == ("failed", "budget_unavailable")
     assert op.request_metadata["ledger_refusal"]["scope"].startswith("provider:fal")
     assert world.fake.requests == []
+
+
+# Per-account daily count (KRI-1834): docs/pipelines/generated-media-fal.md, "Per-effect access and
+# reasons", rows FM6, FM7, FM9 and FM10.
+
+
+def _other_angle(n: int) -> dict:
+    return {**BOOT, "prompt": f"Another angle, number {n}."}
+
+
+def test_fm10_the_daily_count_refuses_the_next_take_before_fal(world, monkeypatch):
+    monkeypatch.setattr(settings, "ai_fal_daily_takes_per_user", 1)
+    assert world.submit("take-1").state == "queued"
+    op = world.submit("take-2", payload=_other_angle(2))
+    assert (op.state, op.failure_code) == ("failed", "budget_unavailable")
+    assert op.request_metadata["ledger_refusal"]["scope"] == "fal:user_day"
+    assert len(world.fake.submits) == 1
+
+
+def test_fm10_no_daily_count_until_one_is_set(world):
+    assert Settings.model_fields["ai_fal_daily_takes_per_user"].default is None
+    assert [world.submit(f"take-{n}", payload=_other_angle(n)).state for n in range(3)] == [
+        "queued"
+    ] * 3
+
+
+def test_fm6_a_take_fal_refused_does_not_count(world, monkeypatch):
+    monkeypatch.setattr(settings, "ai_fal_daily_takes_per_user", 1)
+    world.fake.submit_behaviour = "http_422"
+    refused = world.submit("take-1")
+    assert world.reservation(refused)["status"] == "released"
+    world.fake.submit_behaviour = "accept"
+    assert world.submit("take-2", payload=_other_angle(2)).state == "queued"
+
+
+def test_fm7_two_taps_at_once_pass_the_daily_count_once(world, monkeypatch):
+    import app.services.ai_cost_control as cost
+
+    monkeypatch.setattr(settings, "ai_fal_daily_takes_per_user", 1)
+    counted, both = cost._fal_takes_today, threading.Barrier(2)
+
+    def counted_then_waited(*args, **kwargs):
+        used = counted(*args, **kwargs)
+        try:  # if reservations were not serialized, both taps would count 0 here and both insert
+            both.wait(timeout=1.5)
+        except threading.BrokenBarrierError:
+            pass
+        return used
+
+    monkeypatch.setattr(cost, "_fal_takes_today", counted_then_waited)
+    ended, errors = [], []
+
+    def tap(n):
+        try:
+            with Session(sync_engine, expire_on_commit=False) as db:
+                op = world.submit(f"take-{n}", payload=_other_angle(n), db=db)
+                ended.append((op.state, op.failure_code))
+        except Exception as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+
+    taps = [threading.Thread(target=tap, args=(n,)) for n in range(2)]
+    for thread in taps:
+        thread.start()
+    for thread in taps:
+        thread.join()
+    assert errors == []
+    assert sorted(ended) == [("failed", "budget_unavailable"), ("queued", None)]
+    assert len(world.fake.submits) == 1
+
+
+def test_fm9_the_daily_count_is_per_account_and_for_fal_alone(world, monkeypatch):
+    monkeypatch.setattr(settings, "ai_fal_daily_takes_per_user", 1)
+    monkeypatch.setattr(settings, "ai_cost_control_enabled", True)
+
+    def reserve(creator_id, provider="fal", capability="music"):
+        ctx = RunContext(
+            creator_id=str(creator_id),
+            usage_purpose="live_eval",
+            test_run_id=world.ctx.test_run_id,
+            estimated_max_cost_usd=10,
+            reservation_approved=True,
+        )
+        return reserve_paid_call(
+            PaidCallRequest(
+                idempotency_key=f"kri1834:{uuid.uuid4()}",
+                feature="generated_music" if provider == "fal" else "kri1834_probe",
+                model=jobs.HAPPY_WAN_PRIME_T2V if provider == "fal" else "gemini-2.5-flash",
+                estimated_cost_usd=0.36,
+                ctx=ctx,
+                provider=provider,
+                capability=capability if provider == "fal" else None,
+                price_version="kri1834-test",
+            )
+        )
+
+    other = User(email=f"fal-other-{uuid.uuid4()}@example.test")
+    world.db.add(other)
+    world.db.commit()
+    try:
+        assert reserve(world.user_id) is not None  # a music take uses today's one
+        assert reserve(world.user_id, provider="google") is not None  # not fal: not counted
+        assert reserve(other.id) is not None  # another account has its own
+        op = world.submit()  # so the video take is refused
+        assert op.request_metadata["ledger_refusal"]["scope"] == "fal:user_day"
+        assert world.fake.submits == []
+    finally:
+        world.db.rollback()
+        world.db.execute(
+            text("DELETE FROM ai_cost_reservations WHERE creator_id = :id"), {"id": other.id}
+        )
+        world.db.execute(text("DELETE FROM users WHERE id = :id"), {"id": other.id})
+        world.db.commit()
 
 
 # Row 9
@@ -2505,6 +2636,248 @@ def test_an_erasure_during_the_submit_still_deletes_the_payload(world):
     assert refused.value.code == "operation_removed"
     assert world.db.get(FalRequestDeletion, world.fake.request_ids[0]) is not None
     assert world.queue == []
+
+
+# Row 17: the stored files follow the row (KRI-1866). What can go wrong, written before the code:
+# the bucket is down during the sweep (the outbox retries, as for every project deletion); a late
+# upload lands after the delete commits (the folder is emptied only 15 minutes later); a kept
+# finished video still uses the clip (the reference guard keeps that file); new code deletes
+# operation rows but keeps their Visuals (tests/test_generated_media_row_deletion.py); the path
+# layout changes in Python only (each kind of take is checked against the folder it is stored in);
+# narration is stored outside the post (not covered, the docs say so).
+# Added for the review hold: another edit still shows the clip as an overlay card (`src_gcs_path`)
+# or a pinned phone picture (`gcs_path`), in the post's own kept video or in an unrelated one, and
+# the sweep deletes it; keeping that one file keeps the whole folder; a card the creator never
+# accepted (a pending suggestion) keeps the clip forever.
+# Added for the last reference (review follow-up): the folder's cleanup ends while an edit still
+# shows a file, so the file stays after that edit is deleted or stops showing it; a recheck deletes
+# the file while an edit still shows it; the recheck counts as a failure (an error on the row, a
+# warning a day) or runs every few minutes; other deletions (a chat, one video) start waiting too.
+
+
+def _take_cleanups(world) -> list[JobStorageDeletion]:
+    """The storage deletions queued for this creator's take folders, oldest first."""
+    world.db.expire_all()
+    mine = cast(JobStorageDeletion.object_prefixes, Text).like(f'%"users/{world.user_id}/plan/%')
+    return list(
+        world.db.scalars(
+            select(JobStorageDeletion).where(mine).order_by(JobStorageDeletion.created_at)
+        )
+    )
+
+
+def _sweep_after_the_wait(world, cleanups, ends: str = "completed") -> None:
+    """As the sweep does once a deletion is due: every one runs, and ends as `ends`."""
+    world.db.execute(
+        update(JobStorageDeletion)
+        .where(JobStorageDeletion.id.in_([cleanup.id for cleanup in cleanups]))
+        .values(next_attempt_at=func.now() - timedelta(seconds=1))
+    )
+    world.db.commit()
+    for cleanup in cleanups:
+        assert purge_job_storage.run(str(cleanup.id))["status"] == ends
+
+
+def _left_without_a_visual(world, take):
+    """Both files stored, then the worker dies: `provider_complete`, and no row names them."""
+    op = world.submit(take)
+    world.drain(polls_only=True)
+    with patch.object(jobs, "require_room_sync", _die), pytest.raises(WorkerCrash):
+        world.drain()
+    op = world.op(op.id)
+    assert (op.state, op.original_path, op.output_path) == ("provider_complete", None, None)
+    return op
+
+
+def _folder_of(path: str) -> str:
+    return f"{path.rpartition('/')[0]}/"
+
+
+@pytest.mark.parametrize(
+    "method, path, status", [("DELETE", "/plan-items/{}", 204), ("POST", "/personas/reset", 200)]
+)
+def test_deleting_the_post_empties_every_take_folder(world, method, path, status):
+    """The take that never became a Visual goes too: its paths were never written on the row."""
+    ready = world.submit()
+    world.drain()
+    ready = _assert_ready(world, ready)
+    left = _left_without_a_visual(world, "take-2")
+    folders = {jobs._folder(ready), jobs._folder(left)}
+    assert len(world.objects) == 4 and {_folder_of(key) for key in world.objects} == folders
+    response = _over_http(world, method, path.format(world.item.id))
+    assert response.status_code == status, response.text
+    assert world.only_operation() is None
+    cleanups = _take_cleanups(world)
+    assert sorted(prefix for cleanup in cleanups for prefix in cleanup.object_prefixes) == sorted(
+        folders
+    )
+    _sweep_after_the_wait(world, cleanups)
+    assert world.objects == {}
+
+
+def test_the_folder_is_emptied_only_after_a_late_upload_has_landed(world):
+    op = world.submit()
+    world.drain()
+    folder = jobs._folder(_assert_ready(world, op))
+    deleted_at = datetime.now(UTC)
+    assert _over_http(world, "DELETE", f"/plan-items/{world.item.id}").status_code == 204
+    (cleanup,) = _take_cleanups(world)
+    wait = cleanup.next_attempt_at - deleted_at
+    assert timedelta(minutes=14) < wait < timedelta(minutes=16), wait
+    world.objects[f"{folder}late.mp4"] = b"a worker that outlived the delete"
+    stored = dict(world.objects)
+    assert purge_job_storage.run(str(cleanup.id))["status"] == "skipped"
+    assert world.objects == stored
+    _sweep_after_the_wait(world, [cleanup])
+    assert world.objects == {}
+
+
+def _a_clip(path: str) -> dict:
+    return {"all_candidates": {"clip_paths": [path]}}
+
+
+def _a_card(path: str) -> dict:
+    overlay = {"kind": "image", "src_gcs_path": path}
+    return {"assembly_plan": {"variants": [{"id": "v1", "overlays": [overlay]}]}}
+
+
+def _a_pinned_picture(path: str) -> dict:
+    pinned = {"media_id": "m1", "gcs_path": path, "kind": "video"}
+    return {"assembly_plan": {PHONE_VISUALS_FIELD: [pinned]}}
+
+
+def _a_pending_suggestion(path: str) -> dict:
+    return {
+        "assembly_plan": {
+            "variants": [{"id": "v1", "overlay_suggestions": [{"src_gcs_path": path}]}]
+        }
+    }
+
+
+@contextmanager
+def _an_edit(world, use, path: str, *, its_post: bool) -> Iterator[Job]:
+    """A finished video of this creator that uses `path`, as the post's own or as another edit."""
+    video = Job(
+        user_id=world.user_id,
+        status="done",
+        raw_storage_path=f"users/{world.user_id}/plan/{uuid.uuid4()}/pool/{uuid.uuid4()}-a.mov",
+        content_plan_item_id=world.item.id if its_post else None,
+        **use(path),
+    )
+    world.db.add(video)
+    world.db.flush()
+    if its_post:
+        world.item.current_job_id = video.id
+    world.db.commit()
+    try:
+        yield video
+    finally:
+        world.db.rollback()
+        world.db.execute(text("DELETE FROM jobs WHERE id = :id"), {"id": video.id})
+        world.db.commit()
+
+
+@pytest.mark.parametrize("lets_go", ["the edit is deleted", "the edit stops showing it"])
+@pytest.mark.parametrize(
+    "use, its_post",
+    [(_a_clip, True), (_a_card, True), (_a_pinned_picture, True), (_a_card, False)],
+    ids=[
+        "a clip of the post's kept video",
+        "a card in the post's kept video",
+        "a pinned picture in the post's kept video",
+        "a card in another edit",
+    ],
+)
+def test_a_file_an_edit_shows_goes_once_the_last_edit_lets_go(
+    world, monkeypatch, use, its_post, lets_go
+):
+    """Only the shown file outlives the post, and only while an edit still shows it."""
+    monkeypatch.setattr(purge_job_storage, "apply_async", lambda *_args, **_options: None)
+    op = world.submit()
+    world.drain()
+    op = _assert_ready(world, op)
+    shown = op.output_path
+    assert set(world.objects) == {op.original_path, shown}
+    with _an_edit(world, use, shown, its_post=its_post) as video:
+        assert _over_http(world, "DELETE", f"/plan-items/{world.item.id}").status_code == 204
+        (cleanup,) = _take_cleanups(world)
+        for _ in range(2):
+            swept_at = datetime.now(UTC)
+            _sweep_after_the_wait(world, [cleanup], ends="pending")
+            assert set(world.objects) == {shown}
+            world.db.expire_all()
+            waiting = world.db.get(JobStorageDeletion, cleanup.id)
+            assert waiting.last_error is None
+            assert timedelta(hours=23) < waiting.next_attempt_at - swept_at < timedelta(hours=25)
+        assert world.db.get(Job, video.id).content_plan_item_id is None
+        if lets_go == "the edit is deleted":
+            assert _over_http(world, "DELETE", f"/me/jobs/{video.id}").status_code == 204
+        else:
+            world.db.execute(
+                update(Job).where(Job.id == video.id).values(assembly_plan={}, all_candidates={})
+            )
+            world.db.commit()
+        _sweep_after_the_wait(world, [cleanup])
+        assert world.objects == {}
+
+
+def test_a_card_nobody_accepted_holds_nothing(world):
+    """A pending suggestion is not shown, so the post's folder goes whole and its cleanup ends."""
+    op = world.submit()
+    world.drain()
+    op = _assert_ready(world, op)
+    with _an_edit(world, _a_pending_suggestion, op.output_path, its_post=True):
+        assert _over_http(world, "DELETE", f"/plan-items/{world.item.id}").status_code == 204
+        _sweep_after_the_wait(world, _take_cleanups(world))
+        assert world.objects == {}
+
+
+@pytest.mark.parametrize(
+    "capability, queued",
+    [("video", True), ("scene", True), ("image", True), ("image_edit", True), ("narration", False)],
+)
+def test_each_kind_of_take_queues_the_folder_it_is_stored_in(world, capability, queued):
+    """Videos and scenes are stored by `scene_video_path`, which `_folder` reads. Narration is
+    stored outside the post (`voiceover-uploads/direct/`), so its files are not covered yet."""
+    own = {"video": {"take_key": "kri-1866"}, "scene": {"scene_doc": {}}}.get(capability, {})
+    op = GeneratedMediaOperation(
+        user_id=world.user_id,
+        plan_item_id=world.item.id,
+        client_event_id=f"kri-1866-{capability}",
+        request_digest="0" * 64,
+        capability=capability,
+        **own,
+    )
+    world.db.add(op)
+    world.db.commit()
+    folder = jobs._folder(op)
+    world.delete_row("plan_items", world.item.id)
+    queued_prefixes = [
+        prefix for cleanup in _take_cleanups(world) for prefix in cleanup.object_prefixes
+    ]
+    assert queued_prefixes == ([folder] if queued else [])
+
+
+def test_a_generated_picture_goes_with_its_post(world):
+    """A picture's path is written in `admit_generated_asset`, not by `scene_video_path`."""
+    op = GeneratedMediaOperation(
+        user_id=world.user_id,
+        plan_item_id=world.item.id,
+        client_event_id="kri-1866-picture",
+        request_digest="0" * 64,
+        capability="image",
+        state="submitting",
+    )
+    world.db.add(op)
+    world.db.flush()
+    owner = {"owner_id": world.user_id, "plan_item_id": world.item.id}
+    persist_generated_asset(world.db, op, png(), **owner)
+    admit_generated_asset(world.db, op, **owner)
+    world.db.commit()
+    assert list(world.objects) == [op.output_path]
+    assert _over_http(world, "DELETE", f"/plan-items/{world.item.id}").status_code == 204
+    _sweep_after_the_wait(world, _take_cleanups(world))
+    assert world.objects == {}
 
 
 # Row 18

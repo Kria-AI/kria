@@ -261,6 +261,7 @@ def _copilot_operations(tilt: dict | None = None):
     }
     numbers = {
         "at_s",
+        "said_at_s",
         "start_s",
         "end_s",
         "duration_s",
@@ -302,6 +303,7 @@ def _copilot_operations(tilt: dict | None = None):
         "window_end_s",
         "position_x_frac",
         "position_y_frac",
+        "position_y_delta",
         "dim",
     }
     list_strings = {"target_ids", "segments", "slide_ids", "asset_ids", "media_ids"}
@@ -427,6 +429,8 @@ def _copilot_operations(tilt: dict | None = None):
             "preset_id",
             "prompt",
             "quantifier",
+            "quote",
+            "idea",
             "request",
             "scope",
             "section_id",

@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     cloud_render_execution_enabled: bool = True
     # Frozen into each newly approved generation; workers do not read this flag.
     creator_duration_check_mode: Literal["log_only", "enforce"] = "log_only"
+    # Frozen the same way (`creative_contract_check_mode` on the job). Creative
+    # phone-contract misses (order, text, audio choice, composition, legacy
+    # length drift) record a note instead of blocking when this is log_only.
+    # Integrity and privacy checks stay blocking either way. Workers read the
+    # stamp; this flag is only the fallback for a job approved before the stamp.
+    creator_creative_contract_check_mode: Literal["log_only", "enforce"] = "log_only"
 
     # Phone rendering remains off until a capability group has device evidence.
     phone_rendering_enabled: bool = False
@@ -755,6 +761,11 @@ class Settings(BaseSettings):
     ai_fal_monthly_budget_usd: float = Field(default=100, ge=0, le=1000)
     ai_fal_video_budget_usd: float = Field(default=100, ge=0, le=1000)
     ai_fal_max_request_usd: float = Field(default=1.0, ge=0, le=10)
+    ai_fal_music_budget_usd: float = Field(default=100, ge=0, le=1000)
+    # KRI-1834: paid fal takes (video and music together) one account may start per UTC day,
+    # counted in the ledger before fal is called. None (the default) = no per-account count, as
+    # before; 0 refuses every take. Apply: fly secret + restart api and worker.
+    ai_fal_daily_takes_per_user: int | None = Field(default=None, ge=0, le=500)
     creator_comparison_capture_enabled: bool = False
     creator_comparison_capture_dir: str = ""
     creator_comparison_holdout_capture_dir: str = ""
@@ -814,6 +825,17 @@ class Settings(BaseSettings):
     # and save. Apply: fly secret + restart api and worker.
     generated_cutaways_enabled: bool = False
     generated_cutaways_user_ids: list[str] = []
+    # KRI-1825: a generated instrumental mixed under original voice and crowd audio. Paid from
+    # the fal budget. Per-account JSON list of ids, ["*"] admits every account. Off = the
+    # instrumental routes are 404. Apply: fly secret + restart api and worker.
+    generated_instrumentals_enabled: bool = False
+    generated_instrumentals_user_ids: list[str] = []
+    # KRI-1834: one switch per effect of the registry (`services/effect_routing.py`, "01" to "11").
+    # A JSON list of the ids that may be suggested or made. [] (the default) or ["*"] allows every
+    # effect its family flag above allows; a list naming no real id switches every effect off. The
+    # clip routes need "09" or "10", the instrumental routes "11". Apply: fly secret + restart api
+    # and worker.
+    generated_effects_enabled_ids: list[str] = []
     # KRI-1714: generated pictures inside scenes, the paid part. Also needs every image gate above
     # (`generated_media_enabled("image")`) and the scene gate, and a creator who agreed to
     # pictures on the scene card. Each picture spends the `image` capability under the ledger
@@ -1002,6 +1024,16 @@ class Settings(BaseSettings):
             return False
         allowed = {value.strip() for value in self.generated_cutaways_user_ids}
         return "*" in allowed or str(user_id) in allowed
+
+    def generated_instrumentals_for(self, user_id: object) -> bool:
+        if not self.generated_instrumentals_enabled or user_id is None:
+            return False
+        allowed = {value.strip() for value in self.generated_instrumentals_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
+    def generated_effect_enabled(self, effect_id: str) -> bool:
+        listed = {value.strip() for value in self.generated_effects_enabled_ids}
+        return not listed or "*" in listed or effect_id in listed
 
     # Daily comparison of delayed Standard Usage Cost export with Nova's
     # settled reservation ledger. Targets and project attribution stay JSON so
@@ -1570,6 +1602,13 @@ class Settings(BaseSettings):
     # the mic. Audio is never stored. Apply: `fly secrets set VOICE_DICTATION_ENABLED=false`
     # (api) + restart.
     voice_dictation_enabled: bool = True
+    # KRI-1810: the iPhone reports what it saw when a send or a save did not reach the server
+    # (codes only, `POST /me/client-stage-events`). Default FALSE. Off: the route 404s and the
+    # `client_stage_events` capability is not advertised, so the app sends nothing and old rows
+    # stay until the sweep. Apply: `fly secrets set CLIENT_STAGE_EVENTS_ENABLED=true` (api).
+    client_stage_events_enabled: bool = False
+    # Rows received longer ago than this are deleted daily by `tasks.prune_client_stage_events`.
+    client_stage_event_retention_days: int = 30
     # One word at a time for caption `Display: Word` (`karaoke.single_word`, capability
     # `singleWordText`): the layer's runs are standalone-centred words and only the active one
     # is drawn. Emitted only when `singleWordText` is in PHONE_RENDER_VERIFIED_FEATURES (fly
@@ -2852,6 +2891,12 @@ class Settings(BaseSettings):
     # the parent keeps the prewarmed CLIP singleton via copy-on-write, so the
     # replacement is cheap). 0 disables. Measured in KB (Celery convention).
     worker_max_memory_per_child_kb: int = 3_145_728  # 3GB
+    # The same recycle for the `light` worker (KRI-1650 T6): 3GB never fires on
+    # its 2GB machine (Beat + two pool children). 700MB per child keeps both
+    # children plus the parent and Beat under 2GB; 14 days of Fly metrics show
+    # light at about 1GB used. Applied by worker.py's celeryd_init hook to a
+    # worker that consumes `maintenance`. 0 = keep worker_max_memory_per_child_kb.
+    light_worker_max_memory_per_child_kb: int = 716_800  # 700MB
 
     # Deploy dead time (KRI-294): end Celery's 240s soft-shutdown wait as soon
     # as the tasks in flight at SIGTERM finish, and skip it when idle
@@ -3160,6 +3205,17 @@ class Settings(BaseSettings):
         "prerequisite for the render worker ever restarting on a missed "
         "wake-hook call. 5x the fastest Beat interval (2 min, the render- "
         "worker lifecycle poll) so one or two missed ticks don't false-alarm.",
+    )
+
+    BEAT_WATCHDOG_ENABLED: bool = Field(
+        default=True,
+        description="KRI-1650 kill switch. On: the `light` worker (the one "
+        "consuming `maintenance` with Beat embedded via -B) exits with code 70 "
+        "when its Beat child is dead, or when Beat has written no "
+        "beat:last_publish_at stamp for 5 minutes, so Fly's on-failure "
+        "policy restarts the machine. Never exits in the first 3 minutes or "
+        "when Redis is unreadable. Off: no watchdog thread starts. Apply: "
+        "fly secret + restart light. See docs/runbooks/stalled-scheduler-recovery.md.",
     )
 
     lyrics_optional_enabled: bool = Field(
@@ -3544,6 +3600,10 @@ class Settings(BaseSettings):
     request_following_user_ids: list[str] = []
     request_following_thread_ids: list[str] = []
     request_following_holdout_thread_ids: list[str] = []
+    # KRI-1809: the repeat-failure refresh (maintenance queue, every 600 s) reads turns and Jobs
+    # and stores code-only incidents. Off = no reads, no writes; the admin list still answers
+    # with what is stored and says the refresh is off. Turn on after the production dry run.
+    creator_incidents_refresh_enabled: bool = False
 
     creator_memory_enabled: bool = False
     # KRI-648: stamped only at dispatch; legacy generations are never restyled.
@@ -3685,12 +3745,14 @@ class Settings(BaseSettings):
     # byte-identical. Needs the order switch (no parts without it). Apply: fly secret + restart
     # api and worker.
     story_parts_text_enabled: bool = True
-    # The story parts the research topic is not about get sourced text of their own (KRI-1857):
-    # at most two more searches, run beside the topic's, for her words about a part (the story
-    # question) else the place and month the phone recorded, and written only over that part.
-    # A part with neither, or whose search finds nothing, stays bare. false = those parts stay
-    # bare, byte-identical. Default false until a live run measures the writer with the parts'
-    # facts. Needs STORY_PARTS_TEXT_ENABLED. Apply: fly secret + restart api and worker.
+    # The story parts the research topic is not about get sourced text of their own (KRI-1857,
+    # KRI-1859), also under her own order (the footage's parts): at most two more searches, only
+    # for parts a line can go over, for what the part shows in its city and month (her words
+    # when typed in this request), bounded by the turn (10 s past the topic's search at most),
+    # and written only over that part. A part with no city or setting, or whose search fails,
+    # stays bare. false = no footage parts, those parts stay bare, byte-identical. Default false
+    # until a live run measures the writer with the parts' facts. Needs STORY_PARTS_TEXT_ENABLED.
+    # Apply: fly secret + restart api and worker.
     story_part_research_enabled: bool = False
     # KRI-1358 (de1): approval readiness reads the same "the phone Voiceover compiler renders
     # this" fact the draft turn reads, so one clip's own sound under the voice is judged on the

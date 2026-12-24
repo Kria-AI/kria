@@ -1,0 +1,18 @@
+{
+  "agent": "nova.plan.cutaway_prompt",
+  "prompt_version": "cutaway-writer.v1",
+  "input": {
+    "quote": "I scored 12 goals",
+    "idea": "a dribbling clip",
+    "language": "en"
+  },
+  "raw_text": "{\"prompt\": \"Close tracking shot of anonymous football boots striking a ball on wet grass at dusk. One continuous vertical shot, no faces, no text.\"}",
+  "output": {
+    "prompt": "Close tracking shot of anonymous football boots striking a ball on wet grass at dusk. One continuous vertical shot, no faces, no text."
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "EN passage-specific cutaway prompt. HAND-WRITTEN answer, not recorded model output (KRI-1822)."
+  },
+  "prompt_sha": "aebde4f61b52a8d5"
+}

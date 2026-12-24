@@ -933,6 +933,24 @@ def _planning_retry(kind: str) -> tuple[int, int] | None:
     return min(_PLANNING_RETRY_MAX_S, _PLANNING_RETRY_BASE_S * 3**retries), retries + 1
 
 
+def _audio_source_trace_ids(exc: BaseException) -> dict[str, list[str]]:
+    """Media ids from a camera-audio mismatch. The trace stores ids and nothing else."""
+    expected = getattr(exc, "expected_audio_source_ids", None)
+    actual = getattr(exc, "actual_audible_source_ids", None)
+    if expected is None and actual is None:
+        return {}
+
+    def ids(value: object) -> list[str]:
+        if isinstance(value, str) or not isinstance(value, (list, tuple)):
+            return []
+        return [item for item in value if isinstance(item, str) and item and " " not in item]
+
+    return {
+        "expected_audio_source_ids": ids(expected),
+        "actual_audible_source_ids": ids(actual),
+    }
+
+
 def _record_phone_plan_failure(
     exc: BaseException, *, failure_reason: str, kind: str, retry_in_s: int | None
 ) -> None:
@@ -942,6 +960,7 @@ def _record_phone_plan_failure(
     from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
 
     try:
+        audio_ids = _audio_source_trace_ids(exc)
         record_pipeline_event(
             "assembly",
             "phone_plan_retry_scheduled" if retry_in_s is not None else "phone_plan_failed",
@@ -957,6 +976,7 @@ def _record_phone_plan_failure(
                     if kind == "bug"
                     else {}
                 ),
+                **audio_ids,
             },
         )
     except Exception:  # noqa: BLE001 - diagnostics never mask the failure
@@ -2971,10 +2991,17 @@ def _run_generative_job_impl(
                     # A recording's mere presence cannot override the approved
                     # soundtrack. Historical jobs retain their original dispatch.
                     # Every decline here is typed (decline_reason/field_path).
+                    from app.services.creative_contract_check import (  # noqa: PLC0415
+                        read_creative_check_mode,
+                    )
+                    from app.services.creator_render_contract import (  # noqa: PLC0415
+                        CREATIVE_DEVIATIONS_FIELD,
+                    )
                     from app.services.phone_rollout import (
                         phone_voiceover_source_audio_supported,  # noqa: PLC0415
                     )
 
+                    dispatch_receipts: list[dict] = []
                     has_voiceover_candidate = check_phone_dispatch_contract(
                         contract,
                         snapshot_generation_id=phone_snapshot.get("creator_generation_id"),
@@ -2984,7 +3011,15 @@ def _run_generative_job_impl(
                             phone_voiceover_source_audio_supported(require_client=False)
                             and declared_format in NARRATED_EDIT_FORMATS
                         ),
+                        creative_check_mode=read_creative_check_mode(phone_snapshot),
+                        receipts=dispatch_receipts,
                     )
+                    if dispatch_receipts:
+                        prior = phone_snapshot.get(CREATIVE_DEVIATIONS_FIELD)
+                        phone_snapshot[CREATIVE_DEVIATIONS_FIELD] = [
+                            *(prior if isinstance(prior, list) else []),
+                            *dispatch_receipts,
+                        ]
                 if isinstance(phone_snapshot.get("guided_edit"), dict):
                     _shadow_route(
                         job_id,
@@ -3272,10 +3307,15 @@ def _run_generative_job_impl(
         try:
             # KRI-470 PR-E: the dispatched adapter's declaration decides which
             # requirements its renderer can evidence (and so skip the early decline).
+            from app.services.creative_contract_check import (  # noqa: PLC0415
+                read_creative_check_mode,
+            )
+
             preflight_cloud_contract(
                 assembly,
                 candidates=candidates,
                 adapter=cloud_adapter_for_job(assembly, candidates),
+                creative_check_mode=read_creative_check_mode(assembly),
             )
         except CloudRenderContractError as exc:
             job.status = "processing_failed"
@@ -4154,8 +4194,14 @@ def _run_generative_job_impl(
         # KRI-470 PR-E: talking-head/subtitled renders emit no receipt, so a
         # receipt-only requirement is refused before any variant renders.
         from app.services.cloud_render_contract import check_classic_archetype  # noqa: PLC0415
+        from app.services.creative_contract_check import read_creative_check_mode  # noqa: PLC0415
 
-        check_classic_archetype(immutable_job_plan, candidates=all_candidates, archetype=archetype)
+        check_classic_archetype(
+            immutable_job_plan,
+            candidates=all_candidates,
+            archetype=archetype,
+            creative_check_mode=read_creative_check_mode(immutable_job_plan),
+        )
         cloud_evidence_ctx = _cloud_evidence_context_for(immutable_job_plan, all_candidates)
         if creator_opening_title and archetype == "subtitled":
             raise ValueError(f"opening_title is not supported by the {archetype} renderer")
@@ -4917,17 +4963,48 @@ def _phone_pin_contract(snapshot: dict, variant_id: str = "guided_story") -> Any
         return None
 
 
+def _stored_creative_receipts(snapshot: dict) -> list:
+    """Creative-check rows already pinned on this job, if a device record has them."""
+    from app.services.creator_render_contract import CREATIVE_DEVIATIONS_FIELD  # noqa: PLC0415
+    from app.services.device_render import DEVICE_RENDER_FIELD  # noqa: PLC0415
+
+    rows: list = []
+    top = snapshot.get(CREATIVE_DEVIATIONS_FIELD)
+    if isinstance(top, list):
+        rows.extend(top)
+    records = snapshot.get(DEVICE_RENDER_FIELD) or {}
+    if not isinstance(records, dict):
+        return rows
+    for record in records.values():
+        if not isinstance(record, dict):
+            continue
+        stored = record.get("creative_contract_deviations")
+        if isinstance(stored, list):
+            rows.extend(stored)
+        elif isinstance(record.get("contract_receipts"), list):
+            rows.extend(record["contract_receipts"])
+    return rows
+
+
 def _phone_repair_notes(
-    snapshot: dict, contract: Any, duration_s: float, notes: list[str]
+    snapshot: dict,
+    contract: Any,
+    duration_s: float,
+    notes: list[str],
+    receipts: list | None = None,
 ) -> list[str]:
     """Every "What Kria changed" line for a phone plan; the worker traces them once pinned.
 
     ``notes`` are the compile repairs; the planner's own (``unified_montage.repair_notes``:
-    asks the approved draft could not meet, KRI-129) and a confirmed length the footage
-    could not fill join them. One channel: the variant's ``phone_repair_notes`` ->
-    ``render_notes`` on the thread, shown with the finished video.
+    asks the approved draft could not meet, KRI-129), a confirmed length the footage
+    could not fill, and a creative contract miss the render shipped anyway join them.
+    One channel: the variant's ``phone_repair_notes`` -> ``render_notes`` on the thread,
+    shown with the finished video.
     """
-    from app.services.creator_render_contract import creator_length_note  # noqa: PLC0415
+    from app.services.creator_render_contract import (  # noqa: PLC0415
+        creator_contract_deviation_notes,
+        creator_length_note,
+    )
     from app.services.length_policy_state import read_length_policy  # noqa: PLC0415
 
     planned = (snapshot.get("unified_montage") or {}).get("repair_notes") or []
@@ -4941,7 +5018,70 @@ def _phone_repair_notes(
         length_note = creator_length_note(contract, duration_s, length_policy=policy)
         if length_note is not None and length_note not in merged:
             merged.append(length_note)
+    source = receipts if receipts is not None else _stored_creative_receipts(snapshot)
+    with _worker_reply_language(snapshot):
+        for note in creator_contract_deviation_notes(source):
+            if note not in merged:
+                merged.append(note)
     return merged
+
+
+def _attach_pinned_deviation_notes(
+    job: Any, variant_id: str, *, snapshot: dict | None = None
+) -> None:
+    """Put a log_only creative miss on the variant the pin just wrote.
+
+    The pin stores the receipts on the device record. Dispatch and build also
+    leave rows on the in-memory snapshot, which the committed job row does not
+    yet have. Chat reads ``phone_repair_notes``. Guided story merges them inside
+    ``_phone_repair_notes``; the voiceover, subtitled, and narrated builds call
+    this so a shipped miss is said the same way. A record with no creative
+    deviation is left unchanged.
+    """
+    from app.services.creator_render_contract import (  # noqa: PLC0415
+        CREATIVE_DEVIATIONS_FIELD,
+        creator_contract_deviation_notes,
+    )
+    from app.services.device_render import device_record  # noqa: PLC0415
+
+    try:
+        record = device_record(job, variant_id)
+    except KeyError:
+        record = {}
+    stored = record.get("creative_contract_deviations") if isinstance(record, dict) else None
+    extra = (snapshot or {}).get(CREATIVE_DEVIATIONS_FIELD)
+    receipts = [
+        *(stored if isinstance(stored, list) else []),
+        *(extra if isinstance(extra, list) else []),
+    ]
+    if not receipts:
+        return
+    assembly = job.assembly_plan or {}
+    variants = assembly.get("variants") or []
+    index = next(
+        (
+            i
+            for i, variant in enumerate(variants)
+            if isinstance(variant, dict) and variant.get("variant_id") == variant_id
+        ),
+        None,
+    )
+    if index is None:
+        return
+    existing = [
+        note
+        for note in (variants[index].get("phone_repair_notes") or [])
+        if isinstance(note, str) and note
+    ]
+    with _worker_reply_language(assembly):
+        additions = [
+            note for note in creator_contract_deviation_notes(receipts) if note not in existing
+        ]
+    if not additions:
+        return
+    updated = copy.deepcopy(assembly)
+    updated["variants"][index]["phone_repair_notes"] = [*existing, *additions]
+    job.assembly_plan = updated
 
 
 def _phone_timed_card_lane(
@@ -5835,6 +5975,30 @@ def _run_phone_guided_job(
             base_generation=generation,
             narration_binding=narration_binding,
         )
+        from app.services.device_render import device_record  # noqa: PLC0415
+
+        try:
+            pinned_record = device_record(job, "guided_story")
+        except KeyError:
+            pinned_record = {}
+        pinned_receipts = pinned_record.get("creative_contract_deviations") or pinned_record.get(
+            "contract_receipts"
+        )
+        if isinstance(pinned_receipts, list) and pinned_receipts:
+            variants = (job.assembly_plan or {}).get("variants") or []
+            existing_notes = list(variants[0].get("phone_repair_notes") or []) if variants else []
+            merged_notes = _phone_repair_notes(
+                job.assembly_plan or {},
+                contract,
+                recipe.duration,
+                existing_notes,
+                receipts=list(pinned_receipts),
+            )
+            if variants and merged_notes != existing_notes:
+                assembly = copy.deepcopy(job.assembly_plan)
+                assembly["variants"][0]["phone_repair_notes"] = merged_notes
+                job.assembly_plan = assembly
+                repair_notes = merged_notes
         job.status = "awaiting_device"
         job.error_detail = None
         job.failure_reason = None
@@ -7316,6 +7480,7 @@ def _run_phone_voiceover_montage_job(
 
         request = compile_initial_split_screen(job, request)
         pin_device_request(job, request, base_generation=generation)
+        _attach_pinned_deviation_notes(job, variant_id, snapshot=snapshot)
         job.status = "awaiting_device"
         job.error_detail = None
         job.failure_reason = None
@@ -7721,7 +7886,7 @@ def unified_visual(row: Any) -> Any:
     """
     from app.pipeline.unified_montage import UnifiedClip  # noqa: PLC0415
     from app.services.clip_facts import visual_capture_time  # noqa: PLC0415
-    from app.services.story_parts import camera_number, visual_place  # noqa: PLC0415
+    from app.services.story_parts import camera_number, city_of, visual_place  # noqa: PLC0415
 
     kind = "image" if row.kind == "image" else "video"
     if kind == "video" and not (row.duration_s and row.duration_s > 0):
@@ -7734,6 +7899,7 @@ def unified_visual(row: Any) -> Any:
         analysis=dict(row.analysis or {}),
         capture_time=visual_capture_time(getattr(row, "capture", None)),
         place=visual_place(getattr(row, "capture", None)),
+        city=city_of(getattr(row, "capture", None)),
         lane="asset",
         kind=kind,
         manifest_id=f"asset-{row.id}",
@@ -8359,10 +8525,11 @@ def _unified_montage_clips(
     from app.pipeline.unified_montage import UnifiedClip  # noqa: PLC0415
     from app.services.clip_facts import (  # noqa: PLC0415
         assignment_facts,
+        capture_from_assignment,
         capture_time_from_facts,
         facts_for_prompt,
     )
-    from app.services.story_parts import camera_number, place_of  # noqa: PLC0415
+    from app.services.story_parts import camera_number, city_of, place_of  # noqa: PLC0415
 
     clips: list[UnifiedClip] = []
     for path, entry in zip(clip_paths, entries, strict=True):
@@ -8382,6 +8549,7 @@ def _unified_montage_clips(
                 facts=tuple(facts),
                 capture_time=capture_time_from_facts(facts),
                 place=place_of(facts),
+                city=city_of(capture_from_assignment(entry)) if facts else None,
                 camera_number=camera_number((entry or {}).get("source_filename")),
             )
         )
@@ -8816,7 +8984,7 @@ def _run_phone_unified_montage_job(
                 # KRI-881: sourced wording the creator approved, replayed without a new search.
                 prepared_research=_approved_research(snapshot),
                 drops=text_drops,
-                story_parts=getattr(candidate, "story_parts", ()),
+                story_parts=getattr(candidate, "text_parts", ()),
             )
         except CreationTextClarification as asked:
             # KRI-1456: the composer asked the creator something. When the plan already draws
@@ -15232,6 +15400,7 @@ def _run_phone_subtitled_job(
 
         request = compile_initial_split_screen(job, request)
         pin_device_request(job, request, base_generation=generation)
+        _attach_pinned_deviation_notes(job, variant_id, snapshot=snapshot)
         job.status = "awaiting_device"
         job.error_detail = None
         job.failure_reason = None
@@ -16710,7 +16879,7 @@ def _style_rows_keeping_title_look(rows: list[dict], *, job_id: str, canvas: Any
     styled = [row if is_title_look_row(row) else restyled[row["id"]] for row in rows]
     # Q1 run 4: nothing measured the pixels under the final title block; outline a line the
     # footage swallows (`TITLE_LEGIBILITY_ENABLED`). Off or unmeasured: the rows as they were.
-    from app.pipeline.intro_scene_pick import intro_ink_pass  # noqa: PLC0415
+    from app.pipeline.intro_scene_pick import asked_title_color, intro_ink_pass  # noqa: PLC0415
     from app.pipeline.phone_subtitled_plan import _STORY_CANVAS  # noqa: PLC0415
     from app.pipeline.phone_title_legibility import title_legibility_pass  # noqa: PLC0415
     from app.services.phone_text_styling import (  # noqa: PLC0415
@@ -16719,8 +16888,14 @@ def _style_rows_keeping_title_look(rows: list[dict], *, job_id: str, canvas: Any
     )
 
     title_canvas = canvas if canvas is not None else _STORY_CANVAS
-    # KRI-1611: an intro scene takes the one ink of its pinned order that reads on the take.
-    styled = intro_ink_pass(styled, generation_title_frames(), canvas=title_canvas)
+    # KRI-1611: an intro scene takes the one ink of its pinned order that reads on the take;
+    # KRI-1864: the colour she asked for the title instead, when she asked for one.
+    styled = intro_ink_pass(
+        styled,
+        generation_title_frames(),
+        canvas=title_canvas,
+        color=asked_title_color(current_phone_text_policy()),
+    )
     styled, legibility_receipt = title_legibility_pass(
         styled,
         generation_title_frames(),
@@ -17271,6 +17446,7 @@ def _intro_scene_title_rows(
     from app.pipeline.intro_scene_pick import (  # noqa: PLC0415
         ask_for_fit,
         fit_intro_scene,
+        has_look_ask,
         has_text_ask,
         language_of,
         pinned_intro_scene,
@@ -17279,7 +17455,10 @@ def _intro_scene_title_rows(
     ask = pinned_intro_scene(title_look_plan)
     if ask is None or reserve_logo or not settings.title_look_enabled:
         return None
-    if has_text_ask(current_phone_text_policy() or {}):
+    # KRI-1864: her look keeps going past her colour ask (dispatch stamps that only for a look
+    # she picked); `_style_rows_keeping_title_look` draws it in her colour.
+    asked = has_look_ask if ask.get("source") == "creator" else has_text_ask
+    if asked(current_phone_text_policy() or {}):
         return None
     # KRI-1612: the seeded stamp as it is, or the model arm's one pinned scene (a decline, a
     # failed or missing answer: today's rows).
@@ -21206,6 +21385,7 @@ def _run_phone_narrated_job(
             base_generation=generation,
             narration_binding=narration_binding,
         )
+        _attach_pinned_deviation_notes(job, variant_id, snapshot=snapshot)
         job.status = "awaiting_device"
         job.error_detail = None
         job.failure_reason = None
@@ -31839,9 +32019,22 @@ def _reject_unverified_cloud_variant(
         CloudRenderContractError,
         verify_cloud_variant,
     )
+    from app.services.creative_contract_check import read_creative_check_mode  # noqa: PLC0415
+    from app.services.creator_render_contract import (  # noqa: PLC0415
+        CREATIVE_DEVIATIONS_FIELD,
+        creative_deviation_receipts,
+        creator_contract_deviation_notes,
+    )
 
+    deviation_receipts: list[dict] = []
     try:
-        verify_cloud_variant(assembly, result, candidates=candidates)
+        verify_cloud_variant(
+            assembly,
+            result,
+            candidates=candidates,
+            creative_check_mode=read_creative_check_mode(assembly),
+            receipts=deviation_receipts,
+        )
     except CloudRenderContractError as exc:
         blocked = {
             key: value
@@ -31856,7 +32049,34 @@ def _reject_unverified_cloud_variant(
             "error_class": "creator_render_contract_unverified",
             **_creator_decline_payload(exc),
         }
+    if deviation_receipts:
+        with _worker_reply_language(assembly):
+            notes = creator_contract_deviation_notes(deviation_receipts)
+        prior = result.get("phone_repair_notes")
+        merged: list[str] = []
+        for note in [*(prior if isinstance(prior, list) else []), *notes]:
+            if isinstance(note, str) and note not in merged:
+                merged.append(note)
+        return {
+            **result,
+            "phone_repair_notes": merged,
+            CREATIVE_DEVIATIONS_FIELD: creative_deviation_receipts(deviation_receipts),
+        }
     return result
+
+
+def _keep_shipped_creative_notes(updated: dict[str, Any], verified: dict[str, Any]) -> None:
+    """Keep a log_only miss on the variant that publication actually stores.
+
+    ``_reject_unverified_cloud_variant`` returns a new dict when it adds notes.
+    Replacement merges only copy that dict across on a hard refusal, so a
+    shipped miss has to be copied onto the variant the caller already built.
+    """
+    from app.services.creator_render_contract import CREATIVE_DEVIATIONS_FIELD  # noqa: PLC0415
+
+    for key in ("phone_repair_notes", CREATIVE_DEVIATIONS_FIELD):
+        if key in verified:
+            updated[key] = verified[key]
 
 
 def _cloud_contract_is_bound(plan: dict[str, Any], candidates: dict[str, Any]) -> bool:
@@ -31913,7 +32133,14 @@ def _guided_plan_contract_gate(job_id: str, plan: dict[str, Any]) -> bool:
     except Exception as exc:  # noqa: BLE001 - the verifier remains the last line of defence
         log.warning("guided_plan_gate_unreadable", job_id=job_id, error=str(exc)[:200])
         return False
-    check_guided_plan(assembly, candidates=candidates, plan=plan)
+    from app.services.creative_contract_check import read_creative_check_mode  # noqa: PLC0415
+
+    check_guided_plan(
+        assembly,
+        candidates=candidates,
+        plan=plan,
+        creative_check_mode=read_creative_check_mode(assembly),
+    )
     return True
 
 
@@ -32319,14 +32546,16 @@ def _update_variant_entry(
                                 rejected.setdefault(field, v[field])
                         updated_variant = rejected
                         rejection = True
-                    elif updated_variant.get("render_status") == "ready" or (
-                        v.get("error_class") == "creator_render_contract_unverified"
-                        and "ok" not in patch
-                    ):
-                        # A verified retry may still be composing. Remove the
-                        # prior failure's success flag along with its error so
-                        # the later ready-only transition can finish normally.
-                        updated_variant["ok"] = True
+                    else:
+                        _keep_shipped_creative_notes(updated_variant, rejected)
+                        if updated_variant.get("render_status") == "ready" or (
+                            v.get("error_class") == "creator_render_contract_unverified"
+                            and "ok" not in patch
+                        ):
+                            # A verified retry may still be composing. Remove the
+                            # prior failure's success flag along with its error so
+                            # the later ready-only transition can finish normally.
+                            updated_variant["ok"] = True
                 elif (
                     contract_bound
                     and has_objective_contract
@@ -32349,6 +32578,8 @@ def _update_variant_entry(
                                 rejected.setdefault(field, v[field])
                         updated_variant = rejected
                         rejection = True
+                    else:
+                        _keep_shipped_creative_notes(updated_variant, rejected)
                 variants[i] = updated_variant
                 accepted_variant = updated_variant
                 # Editor saves replace one already-published variant in place.

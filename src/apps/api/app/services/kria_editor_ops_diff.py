@@ -69,6 +69,14 @@ _DEFAULT_SIZE_PX = 72.0  # what ``size_scale`` multiplies when a row has no size
 _TOLERANCE = 0.005
 
 
+class CaptionMove(NamedTuple):
+    """KRI-1844: where a caption height move started, and whether it was a step ("a little up",
+    ``position_y_delta``: -1 up, 1 down, 0 an absolute height). Rides on the target's ``extra``."""
+
+    before_y: float | None
+    nudge: int = 0
+
+
 class DiffTarget(NamedTuple):
     id: str
     kind: str  # title | label | text | clip | track | ...
@@ -78,6 +86,8 @@ class DiffTarget(NamedTuple):
     after: Any
     # A clip target carries how many clips the timeline holds ("the last clip" needs it).
     extra: Any = None
+    # KRI-1848: words that name a clip in a reply (the text her label shows on it).
+    name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -226,6 +236,36 @@ def color_family(value: object) -> str | None:
         if degrees < limit:
             return name
     return "red"
+
+
+def colour_word(family: str) -> str:
+    """KRI-1845: a colour family as the chat's word for it ("sarı"), never its code."""
+    words = {
+        "white": lambda: say(en="white", tr="beyaz"),
+        "black": lambda: say(en="black", tr="siyah"),
+        "grey": lambda: say(en="grey", tr="gri"),
+        "red": lambda: say(en="red", tr="kırmızı"),
+        "orange": lambda: say(en="orange", tr="turuncu"),
+        "yellow": lambda: say(en="yellow", tr="sarı"),
+        "green": lambda: say(en="green", tr="yeşil"),
+        "cyan": lambda: say(en="turquoise", tr="turkuaz"),
+        "blue": lambda: say(en="blue", tr="mavi"),
+        "purple": lambda: say(en="purple", tr="mor"),
+        "pink": lambda: say(en="pink", tr="pembe"),
+    }
+    return words[family]()
+
+
+def transition_name(kind: str) -> str:
+    """KRI-1845: a transition as the iPhone editor names it (`nativeEditorWireLabel`)."""
+    names = {
+        "cut": lambda: say(en="Cut", tr="Kesme"),
+        "crossfade": lambda: say(en="Crossfade", tr="Çapraz geçiş"),
+        "dip_to_black": lambda: say(en="Dip to Black", tr="Siyaha geçiş"),
+        "flash": lambda: say(en="Flash", tr="Flaş"),
+    }
+    name = names.get(kind)
+    return name() if name is not None else kind.replace("_", " ").capitalize()
 
 
 # ------------------------------------------------------------------------ snapshots
@@ -459,7 +499,29 @@ def _timeline_total(rows: list[dict], sections: Iterable[dict]) -> float | None:
     return max((segment["output_end_s"] for segment in _segments(rows)), default=0.0)
 
 
+def _clip_names(state: Any) -> dict[str, str]:
+    """media_id -> the words of the label bar on that clip, as the creator sees them."""
+    job, variant = getattr(state, "job", None), getattr(state, "variant", None)
+    if not isinstance(variant, dict):
+        return {}
+    from app.services.kria_editor_ops import _clip_label_links  # noqa: PLC0415
+
+    try:
+        links = _clip_label_links(job, variant)
+    except Exception:  # noqa: BLE001 - a name is a courtesy; the receipt never fails on it
+        return {}
+    names: dict[str, str] = {}
+    for row in getattr(state, "text", None) or variant.get("text_elements") or []:
+        link = links.get(str(row.get("id"))) if isinstance(row, dict) else None
+        text = " ".join(str(row.get("text") or "").split()) if link else ""
+        if text and not row.get("removed"):
+            names.setdefault(str(link["clip_id"]), text)
+    return names
+
+
 def _slot_entries(before: BeforeState, state: Any) -> list[DiffEntry]:
+    from app.services.editor_clip_order import canonical_clip_order  # noqa: PLC0415
+
     after_rows = [(_slot_key(row), row) for row in state.slots if isinstance(row, dict)]
     after = dict(after_rows)
     before_map = dict(before.slots)
@@ -467,12 +529,22 @@ def _slot_entries(before: BeforeState, state: Any) -> list[DiffEntry]:
     live_after = [(k, r) for k, r in after_rows if not r.get("removed")]
     live_before_keys = [k for k, _ in live_before]
     live_after_keys = [k for k, _ in live_after]
-    ordinal_before = {k: i + 1 for i, k in enumerate(live_before_keys)}
+    # KRI-1848: a clip's number is its place on screen (`canonical_clip_order`), the same count
+    # the chat's clip list shows the model.
+    ordinal_before = {
+        before.slots[i][0]: n
+        for n, i in enumerate(canonical_clip_order([row for _, row in before.slots]), start=1)
+    }
     ordinal_after = {k: i + 1 for i, k in enumerate(live_after_keys)}
+    names = _clip_names(state)
     entries: list[DiffEntry] = []
 
     def slot_target(key: str, old: Any, new: Any, ordinal: dict[str, int]) -> DiffTarget:
-        return DiffTarget(key, "clip", None, f"clip {ordinal.get(key, 0)}", old, new, len(ordinal))
+        row = after.get(key) or before_map.get(key) or {}
+        name = names.get(str(row.get("media_id") or ""))
+        return DiffTarget(
+            key, "clip", None, f"clip {ordinal.get(key, 0)}", old, new, len(ordinal), name
+        )
 
     gone = [k for k in live_before_keys if k not in {a for a in live_after_keys}]
     if gone:
@@ -908,11 +980,16 @@ def diff_compiled_state(
             if key == "appearance"
             else f"caption_{key}"
         )
+        move = (
+            CaptionMove(_drawn_caption_y(variant), getattr(state, "caption_nudge", 0))
+            if key in ("appearance", "y_frac")
+            else None
+        )
         entries.append(
             DiffEntry(
                 "caption_meta",
                 str(key),
-                (DiffTarget(str(key), "captions", None, "captions", stored, value),),
+                (DiffTarget(str(key), "captions", None, "captions", stored, value, move),),
             )
         )
     song = getattr(state, "user_song", None)
@@ -1024,6 +1101,13 @@ def describe_targets(entry: DiffEntry, live_text_count: int) -> str:
         if kinds == {"clip"}:
             if count == 1:
                 number = re.sub(r"\D", "", targets[0].text)
+                if targets[0].name:
+                    return say(
+                        en="clip {number} ({name})",
+                        tr="{number}. klip ({name})",
+                        number=number,
+                        name=_quote(targets[0].name),
+                    )
                 return say(en="clip {number}", tr="{number}. klip", number=number)
             return _plural(count, "clip", "klip")
         names = {
@@ -1035,14 +1119,16 @@ def describe_targets(entry: DiffEntry, live_text_count: int) -> str:
         }
         en, tr = names.get(targets[0].kind, (targets[0].text, targets[0].text))
         return say(en=en, tr=tr) if count == 1 else _plural(count, targets[0].kind, tr)
+    if {t.kind for t in targets} == {"title"}:
+        # KRI-1845: the lines of a stacked title are one title ("iki yazı" read as if a second
+        # text changed too); the kind is read before any count.
+        return say(en="the title", tr="başlık")
     if count == 2 and count == live_text_count:
         return say(en="both texts", tr="iki yazı")
     if count > 2 and count == live_text_count:
         return say(en="all {count} texts", tr="{count} yazının hepsi", count=count)
     if count == 1:
         only = targets[0]
-        if only.kind == "title":
-            return say(en="the title", tr="başlık")
         return _quote(only.text) if only.text else say(en="1 text", tr="1 yazı")
     kinds = {t.kind for t in targets}
     if kinds == {"label"}:
@@ -1078,6 +1164,15 @@ _CAPTIONS_MOVED_TO = {
     "middle": ("Moved the captions to the middle", "Altyazılar orta konuma taşındı"),
     "bottom": ("Moved the captions to the bottom", "Altyazılar alt konuma taşındı"),
 }
+# KRI-1844: a move that stays in the band it started in, or a step, says which way it went.
+_CAPTIONS_STEPPED = {
+    ("up", True): ("Moved the captions up a little", "Altyazılar biraz yukarı taşındı"),
+    ("down", True): ("Moved the captions down a little", "Altyazılar biraz aşağı taşındı"),
+    ("up", False): ("Moved the captions higher", "Altyazılar daha yukarı taşındı"),
+    ("down", False): ("Moved the captions lower", "Altyazılar daha aşağı taşındı"),
+}
+# A step of up to this much of the frame reads as "a little" (U1: one step is 0.05, "more" 0.10).
+_SMALL_CAPTION_STEP = 0.10
 _CASE_SET = {
     "upper": ("Set {who} to UPPERCASE", "{who} → BÜYÜK HARF"),
     "lower": ("Set {who} to lowercase", "{who} → küçük harf"),
@@ -1184,32 +1279,27 @@ def _describe_text(entry: DiffEntry, who: str) -> str:
             who=who,
         )
     if name == "color":
-        hexa = str(common) if isinstance(common, str) else None
-        family = color_family(hexa)
-        shown = f"{family} ({hexa})" if family in ("white", "black") and hexa else (hexa or "")
-        if not shown:
+        # KRI-1845: a creator does not speak hex; the colour is a word in the chat's language.
+        family = color_family(common)
+        if family is None:
             return say(en="Changed the colour of {who}", tr="{who} rengi değişti", who=who)
         return say(
-            en="Colour → {shown} on {who}", tr="{who} için renk → {shown}", shown=shown, who=who
+            en="Colour → {shown} on {who}",
+            tr="{who} için renk → {shown}",
+            shown=colour_word(family),
+            who=who,
         )
     if name == "size":
-        old, new = _num(first.before), _num(first.after)
-        if len(entry.targets) == 1 and old is not None and new is not None:
-            bigger = new > old
+        # KRI-1845 (U2, chosen 2026-12-19): bigger or smaller, never pixel numbers.
+        olds, news = [_num(t.before) for t in entry.targets], [_num(t.after) for t in entry.targets]
+        if all(v is not None for v in (*olds, *news)) and all(
+            (n > o) == (news[0] > olds[0]) and n != o for o, n in zip(olds, news, strict=True)
+        ):
+            bigger = news[0] > olds[0]
             return say(
-                en=(
-                    "Made {who} bigger ({old:g}→{new:g}px)"
-                    if bigger
-                    else "Made {who} smaller ({old:g}→{new:g}px)"
-                ),
-                tr=(
-                    "{who} büyüttüm ({old:g}→{new:g}px)"
-                    if bigger
-                    else "{who} küçülttüm ({old:g}→{new:g}px)"
-                ),
+                en="Made {who} bigger" if bigger else "Made {who} smaller",
+                tr="{who} büyüttüm" if bigger else "{who} küçülttüm",
                 who=who,
-                old=old,
-                new=new,
             )
         return say(en="Resized {who}", tr="{who} yeniden boyutlandı", who=who)
     if name == "position":
@@ -1306,18 +1396,49 @@ _CAPTION_META_WORDS = {
 }
 
 
+def _drawn_caption_y(variant: dict[str, Any]) -> float | None:
+    from app.agents.editor_ops_v2.caption_lines import drawn_caption_y  # noqa: PLC0415
+
+    try:
+        return drawn_caption_y(variant)
+    except Exception:  # noqa: BLE001 - the diff never raises; the reply then names the band
+        return None
+
+
+def _captions_moved(target: DiffTarget, after_y: float) -> str:
+    """Where the captions went, in words (KRI-1563), or which way when the band names no move.
+
+    KRI-1844: thread 2ca58f36 moved them up from 0.86 to 0.76 and the reply said "to the
+    bottom", which read as down. A step, a move inside the middle band, and a move up that ends
+    in the bottom band (or down in the top band) say "up/down a little", or "higher/lower"."""
+    _horizontal, vertical = _where(None, after_y)
+    move = target.extra if isinstance(target.extra, CaptionMove) else None
+    before = move.before_y if move is not None else None
+    if before is not None and abs(after_y - before) > 1e-6:
+        up = after_y < before
+        stepped = (
+            move.nudge != 0
+            or (vertical == "bottom" and up)
+            or (vertical == "top" and not up)
+            or (vertical == "middle" and _where(None, before)[1] == "middle")
+        )
+        if stepped:
+            small = abs(after_y - before) <= _SMALL_CAPTION_STEP + 1e-6
+            en, tr = _CAPTIONS_STEPPED[("up" if up else "down", small)]
+            return say(en=en, tr=tr)
+    return say(en=_CAPTIONS_MOVED_TO[vertical][0], tr=_CAPTIONS_MOVED_TO[vertical][1])
+
+
 def _describe_caption_meta(entry: DiffEntry) -> str:
     """Caption settings are announced in creator words, never by their field name (KRI-1008)."""
     name, after = entry.field, entry.targets[0].after
     is_number = isinstance(after, (int, float)) and not isinstance(after, bool)
     if name == "y_frac" and is_number:
-        _horizontal, vertical = _where(None, float(after))
-        return say(en=_CAPTIONS_MOVED_TO[vertical][0], tr=_CAPTIONS_MOVED_TO[vertical][1])
+        return _captions_moved(entry.targets[0], float(after))
     placed = _num(after.get("position_y_frac")) if isinstance(after, Mapping) else None
     if name == "appearance" and placed is not None:
         # KRI-1563: every line moved to one place reads as where, not "changed where".
-        _horizontal, vertical = _where(None, placed)
-        return say(en=_CAPTIONS_MOVED_TO[vertical][0], tr=_CAPTIONS_MOVED_TO[vertical][1])
+        return _captions_moved(entry.targets[0], placed)
     if name == "enabled" and isinstance(after, bool):
         if after:
             return say(en="Turned the captions on", tr="Altyazılar açıldı")
@@ -1676,9 +1797,15 @@ def describe_entry(entry: DiffEntry, *, live_text_count: int = 0) -> str:
     if lane == "transition":
         value = _common(entry)
         kind = value[0] if isinstance(value, tuple) and value else None
+        if not isinstance(kind, str):
+            return say(
+                en="Set the transition after {who}", tr="{who} sonrası geçiş değişti", who=who
+            )
         return say(
-            en=f"Set the transition after {who}" + (f" to {kind}" if isinstance(kind, str) else ""),
-            tr=f"{who} sonrası geçiş değişti" + (f" → {kind}" if isinstance(kind, str) else ""),
+            en="Set the transition after {who} to {kind}",
+            tr="{who} sonrası geçiş değişti → {kind}",
+            who=who,
+            kind=transition_name(kind),
         )
     if lane == "audio":
         if name == "remove_music":

@@ -1922,61 +1922,116 @@ from the render's `compose(candidate)` (unapproved research only; approved rows 
 `pinned_research_operations`, untouched). Follow-up chat research has no parts.
 
 **Known gaps.** Parts exist only where the plan ordered by them: a dragged order, a contract pin
-or an editorial plan leaves none, so text there is spread as before. The parts off the topic get
+or an editorial plan leaves none, so text there is spread as before (with
+`STORY_PART_RESEARCH_ENABLED`, research still writes over the footage's own parts, below). The parts off the topic get
 sourced text only through their own search (below); without one they stay bare. No live writer
 run has been measured on a tagged snapshot.
 
-### Sourced text for the other parts (`STORY_PART_RESEARCH_ENABLED`, KRI-1857)
+### Sourced text for the other parts (`STORY_PART_RESEARCH_ENABLED`, KRI-1857, KRI-1859)
 
 With the parts, the morning market and the city walk of b44103a6 stayed bare ("there's still
-nothing about how I went to the Christmas market before the game"). Off by default until a live
-run. On a split snapshot, `with_story_parts` gives the biggest parts off the topic (at most
-`MAX_PART_SEARCHES` = 2, by clips played, one per distinct topic) a `search`: `part_search_topic(part)`, her story answer for the part
-(`creator_label`) else the phone's place, with the month it was filmed ("Altstadt, Salzburgo,
-Áustria, December 2026"). Never the theme or what a model saw: on-screen text comes only from
-cited pages and her own words. Her words for the part therefore reach the web search provider
-as she wrote them. A label that is not a valid research topic (an @, an address) falls back to
-the place; a part with neither stays bare. Two parts with one topic are searched once (the
-same prompt is one ledger key).
+nothing about how I went to the Christmas market before the game"); on b165db1a, "not giving any
+details about the pregame visits doesn't follow my instructions". Off by default until a live run.
 
-`run_researched_revision` runs those searches beside the topic's (`_grounded`, a thread each,
-context copied, so the wait is one search). Each is the same `GroundedResearchAgent` (prompt
-unchanged, own ledger reservation, `max_tool_cost_usd` per call). A part's facts keep their first
-`MAX_PART_FACTS` = 8, lose any line with a score (a part's search can find the result), are
-re-numbered `p1-fact-0` and carry `ResearchFact.part_id`; they follow the topic's facts in one
-`ResearchEvidence`. A part search that fails, finds nothing or is refused by the cost guard
-returns nothing and its part stays bare; it never fails the topic's search.
+**Which parts.** Research reads `UnifiedMontagePlan.text_parts`: the story parts the order
+followed, else (switch on) `footage_parts`, the parts the footage was filmed in when another order
+plays (hers, a carried ledger order: b165db1a played her order, so it had no story parts and no
+part was ever searched). Footage parts never reorder anything and stay out of the plan's record.
 
-A part with facts is marked `researched` and its windows are offered too. A window never joins
-clips written from different facts (`_slot_source`: the topic's, a part's, or none). Over the
-captions a design holds (B1's rows, an A design's `max_captions`) a part's runs are joined, then
-dropped, before any run over the topic changes, so the windows over the topic are exactly those
-of the switch-off run. When no window over a searched part is left, or none over the topic, the
-part facts are not used and the run is the switch-off run (`_with_part_facts`).
-The writer is told that a window whose `part.topic_relevant` is false takes only facts with its
-`part_id`, every other window only facts without one (`_PART_RESEARCH_GUIDANCE`); placement
-enforces it (`_misbound`): sent back once with the reason, dropped on the last round. The hook may
-cite any fact. The reviewer is told a part's facts over its part are context, and a last-round
-rejection with part lines present re-reviews the topic's lines alone, so a part line never costs
-her today's text. `uncovered_design_windows` reads the searched parts from the ops' facts.
+**What is searched.** On a split snapshot, `with_story_parts` gives each part off the topic a
+`query` (`part_search_query`): what its footage shows, in its city and month. What it shows is the
+public settings its slots show (`_PART_SETTINGS`, a closed word table read from the clip records),
+the three on screen longest. Where is `StoryPart.city`, the geocoded locality and country
+(`story_parts.city_of`), never the neighbourhood the place label leads with. Her words for the
+part (`creator_label`) lead only when every content word of them is in this request. b165db1a:
+"Christmas market, shopping streets and pastry shop in Salzburgo, Áustria, December 2026" and
+"flares in Linz, Áustria, December 2026" (KRI-1901: the night street before the match is red
+flares and fireworks; "city streets" found Linz's Christmas lights). No city or no setting: no
+query, the part stays bare. A label that is not a valid research topic (an @, an address) is left out.
 
-`research_preview.analysis_basis` adds `part_topics` when a part can be searched, so naming a
-part makes a cached result stale; turning the switch on makes every cached result for a draft
-with two parts and a place stale once. Each prepared row keeps its own sources, so the card and
-the iPhone's sources sheet need no change (the mobile contract gains an optional
-`ResearchFact.part_id` and 46 facts). Cost: up to two more searches per research draft with
-parts (prod measured $0.070 for one search, thread 88edb12f), paid by Kria. Switch off, or no part
-with facts: the topic's search only, byte-identical prompts and output.
+**Privacy boundary.** A part's search prompt is the search agent's fixed instructions, today's
+date and the query: the city and country, the month, at most three setting phrases from the fixed
+list, and her own words only when typed in this request (the replay asserts the whole prompt).
+Never the neighbourhood, a shop's name, a person, a sign read in a photo, a model's description,
+her request's quote or an event window: those only choose which setting phrase is sent and where
+the line goes. On-screen text still comes only from cited facts.
 
-**Worst case with facts found** (why it is off by default): the writer gets up to two more
-windows and 16 more facts, unmeasured live (prod measured the writer at 48.1s of its 60s on
-thread 88edb12f), and the fence can spend the correction round. A writer that fails then takes
-the topic's text with it, as any writer failure does today.
+**When it is searched.** Only once the windows are known (`_chosen_part_searches`, in
+`run_researched_revision`): the layout is worked out as if every part with a query were found,
+with the function the final layout uses (`design_windows` / `research_windows`), and only a part
+that would get a window is searched (the hook alone carries no part's facts). At most
+`MAX_PART_SEARCHES` = 2, the most footage first; two parts asking the same words are one search.
+Each part off the topic gets a receipt (`PreparedResearch.part_searches`, `PartSearch`):
+`found`, `no_fit` (facts found, none about what its footage shows long enough to read),
+`no_sources`, `search_failed`, `timed_out`, `refused` (cost guard), `service_error`, or why it was
+not searched (`no_query`, `no_window`, `same_query`, `over_cap`). Omitted when empty.
 
-**Replay.** `fenerbahce-lask-trip` checks 25 to 35 answer the part searches with hand-written
-stand-ins from public pages (`part_searches`). The stub writer's Salzburg line cites the
-salzburg.info fact and the match lines stay on the stadium, in B1, A2 and legacy. A stub writer
-proves the fence and plumbing, not what a model writes; no live search has been run for a part.
+**How long it may wait.** `_grounded` runs the part searches beside the topic's, each with its
+own time limit (`_part_search_limit`: the search agent's 55 s, within the turn's deadline less
+`_CORRECTION_MIN_S` for the writer, passed as `timeout_override_s`). Once the topic's answer is
+in, the parts get at most `_PART_GRACE_S` = 10 s more; one still running is never waited for (the
+pool is shut down without waiting; the call ends on its own limit) and only its part stays bare,
+`timed_out`. A failed topic search never waits for the parts. With less than `_PART_MIN_S` left,
+no part search starts. So the searches take at most the topic's search plus 10 s.
+
+**Where the facts go.** A part's facts keep their first `MAX_PART_FACTS` = 8, lose any line
+with a score, are re-numbered `p1-fact-0` and carry `ResearchFact.part_id`. A part with facts is
+`researched` and its windows are offered. A window never joins clips written from different facts
+(`_slot_source`). Over the captions a design holds, a part's runs are joined first; then a part
+keeps one window before the topic gives one up (the topic's neighbouring runs join); the topic
+always keeps one. b165db1a under A2 with KRI-1859's stand-in facts: Salzburg 4.0 to 9.6 s (market
+and Konditorei), the Linz streets 9.6 to 12.0 s, and three match captions instead of four (with
+the live run's facts and the fit below: the market 4.0 to 8.4 s, Linz bare, four match captions). The last clip of a searched part,
+too short to read alone, joins the window before it (the Konditorei photo); switch off, nothing
+moves. The writer is told a part's window takes only its `part_id`'s facts and every part with
+facts takes a caption; placement enforces the first (`_misbound`: sent back once, dropped on the
+last round) and asks once for the second when there is time (`_part_lines_missing`).
+
+**Fit (KRI-1901).** The live run of b165db1a put 3 of 6 lines on the wrong footage: the market's
+name over her arrival, "We started in the Old Town at Domplatz.", and "Lit by 400,000 LEDs." over
+the flare street. A part's fact now goes only over clips that show what it is about, read with the
+same table as the query: a clip shows the first setting its record names (the Konditorei photo is
+a pastry shop, not a shopping street), a fact is about every setting its text names, and it fits a
+clip whose setting is among them. A clip its part's facts are not about stays bare
+(`_parts_by_slot`); each part window lists in `fits` the facts that fit a readable run of its clips
+(a titled line narrows to that run; a guide line needs every clip; a legacy window is narrowed to
+the longest such run, since its line spans it whole). A part with
+no such window gets no window, its facts never reach the writer, and its receipt says `no_fit`.
+The hook takes a part's fact only when every opening clip shows what it is about
+(`hook_window.fits`), else it names the occasion. Placement refuses a part line citing a fact
+outside its `fits`, a part line or hook in the creator's voice (I, we, our; Turkish ben in Turkish
+copy, biz, bizim and their forms; a Turkish verb ending is left to the prompt and the reviewer), a
+heading in the words of the hook or the heading before it, and a part fact placed twice: sent back
+once, dropped on the last round, legacy explanations too (a dropped hook leaves the opening bare). A rejected part line or
+part hook costs only itself. b165db1a now: the occasion over her arrival, the market's fact over
+the four market photos (4.0 to 8.4 s), Linz bare (`no_fit`), the match on the stadium. The
+Konditorei photo (1.2 s) is too short for a line of its own, so its facts stay unused. Limits: the
+fit is by setting, not by name (a fact about Getreidegasse fits any shopping street), and a fact
+naming no setting in the table (Linz's LEDs) fits nothing.
+
+**The hook.** When the hook plays over clips a part's facts fit (above), it is that part's
+opening line, written only from those facts (sent back once when there is time; a second answer
+renders as written). Otherwise the hook over a part before the topic names the occasion, without the score
+(#2774). With #2801 (`CREATOR_WORDS_TEXT_ENABLED`) an off-topic opening has no hook, so the first
+part's window carries its sourced line instead.
+
+**Cache.** `research_preview.analysis_basis` adds `part_topics`, every part's query (not only the
+searched ones: which are searched follows from the topic and the design), so a new reading of the
+footage or her words typed for a part makes a cached result stale. Switch on makes cached results
+for drafts with parts stale once.
+
+**Cost and worst case.** Up to two more searches per research draft with parts (prod measured
+$0.070 per search, thread 88edb12f), paid by Kria; a search abandoned at the grace may still be
+billed. The writer gets up to two more windows and 16 more facts, unmeasured live (prod measured
+the writer at 48.1 s of its 60 s), and a writer failure still takes the topic's text with it.
+
+**Replay.** `fenerbahce-lask-part-research` (b165db1a, 11 checks) runs the real worker plan and
+`prepare` with the recorded topic search and hand-written part answers keyed by the exact query;
+`fenerbahce-lask-trip` checks 25 to 35 cover b44103a6. `fenerbahce-lask-part-fit` (KRI-1901, 14
+checks) replays the live run's recorded facts and writer answer, judged against hand labels of
+what each clip shows; its `--red-control` reproduces the live placements on the code before the
+fit. Stub writers prove what is searched, when, how long it waits and where the facts may go, not
+what a model writes.
 
 ### What happened in each part (`story_context` question, KRI-1816)
 
@@ -2006,7 +2061,7 @@ p1_media: "id id"}`), so a re-plan keeps it and the binding carries it to the wo
 never a brief request (`answers_intro_look_card`). Her words reach the Main Creator as `creator`
 facts on each part's media, and the montage plan as `StoryPart.creator_label`
 (`story_parts.label_parts`, matched by media id because the played selection is re-segmented).
-With `STORY_PART_RESEARCH_ENABLED` a part's label is also its web search topic (below).
+With `STORY_PART_RESEARCH_ENABLED` a part's label leads its web search when she typed it in this request (above).
 They are never put on the clips' facts, so a place label stays the place. Her answer message is
 never read as a request either. Every model-facing reader of her lines (`model_text`: the Main
 Creator's message and history, the clip-intent planner's raw request, the gate's request, the

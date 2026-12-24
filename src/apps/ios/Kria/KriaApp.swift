@@ -85,7 +85,8 @@ import UserNotifications
             PerfFixture.installHashObserver()
             let api = ChatUITestTransport.api()
             // With an expired fixture session the account is "signed in", so its profile read must hit the fixture too.
-            let auth = AuthStore(tokenStore: ChatUITestTokenStore(), api: PerfFixture.expiredToken ? api : nil)
+            let auth = AuthStore(tokenStore: ChatUITestTokenStore(), api: PerfFixture.expiredToken ? api : nil,
+                                 consentClient: CutawayUITestFixture.isEnabled ? CutawayUITestFixture.Consented() : nil)
             _auth = StateObject(wrappedValue: auth)
             let model = AppModel(api: api, cache: CacheRepository(context: container.mainContext), renderOwner: { [weak auth] in auth?.localStorageIdentity }, uploadSessionConfiguration: ChatUITestTransport.uploadSessionConfiguration())
             if PerfFixture.uploadTicks { model.uploads.startProgressTicksForTesting() }
@@ -131,6 +132,8 @@ import UserNotifications
     private var pendingActivityID: String?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // KRI-1849: how the last run ended (on screen means iOS ended it), and iOS's own crash and hang reports.
+        AppExitDiagnostics.start()
         UNUserNotificationCenter.current().delegate = self
         // Exports that finished uploading while Kria was not running report here.
         DeviceExportBackgroundUploads.shared.reconnect()
@@ -396,6 +399,7 @@ private struct NativeEditorUITestHost: View {
     @State private var showsProjects = false
     /// KRI-1713: `KRIA_EDITOR_SCENE_CARD` makes one fixture card a made scene, changed through a stub-backed coordinator.
     @State private var sceneSets = SceneSetUITestFixture.editorCoordinator()
+    @State private var cutaways = CutawayUITestFixture.editorCoordinator()
 
     private var fixture: NativeEditorUITestFixtures.Fixture {
         NativeEditorUITestFixtures.current
@@ -444,6 +448,7 @@ private struct NativeEditorUITestHost: View {
                         initialDraft: fixture.draft,
                         initialPlaybackURL: fixture.shape == .sourceText ? nil : Bundle.main.url(forResource: "montage", withExtension: "mp4"),
                         sceneSets: sceneSets,
+                        cutaways: cutaways,
                         onBack: {
                             showsEditor = false
                             showsProjects = true

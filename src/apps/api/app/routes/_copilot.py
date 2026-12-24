@@ -14,6 +14,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable
+from types import SimpleNamespace
 
 import structlog
 from fastapi import HTTPException, status
@@ -27,6 +28,8 @@ from app.agents._runtime import (
     TerminalError,
 )
 from app.agents.edit_copilot import (
+    CORRECTION_INCOMPLETE,
+    CORRECTION_NO_UNDO,
     UNSUPPORTED_REJECTIONS,
     ChatEditCopilotAgent,
     CopilotOutcome,
@@ -34,6 +37,7 @@ from app.agents.edit_copilot import (
     EditCopilotInput,
     EditCopilotOutput,
 )
+from app.agents.editor_ops_v2.cutaway_chat import SERVER_ACTIONS as CUTAWAY_ACTIONS
 from app.agents.editor_ops_v2.scene_chat import SERVER_ACTIONS as SCENE_ACTIONS
 from app.kria.brief_route import loose_text
 from app.kria.photo_placement import PhotoPlacement
@@ -95,6 +99,8 @@ class CopilotTurnResponse(BaseModel):
     # Read by the chat planner only; kept out of the HTTP body.
     visual_reviews: list[dict] = Field(default_factory=list, exclude=True)
     scene_actions: list[dict] = Field(default_factory=list, exclude=True)
+    # KRI-1822: the clip offers of this turn (`request_cutaway`), never draft ops.
+    cutaway_actions: list[dict] = Field(default_factory=list, exclude=True)
 
 
 # Edit verbs a reply uses to claim the draft changed. Stem-based so past and
@@ -260,6 +266,9 @@ def _honest_outcome(
         # ``staged`` after its atomic validator/applier succeeds, and Save
         # later links that receipt to the committed revision as ``applied``.
         outcome = "proposed" if supports_proposed else "applied"
+    elif any(item.get("reason") in {CORRECTION_INCOMPLETE, CORRECTION_NO_UNDO} for item in reasons):
+        # KRI-1848: an undo+change the parse refused whole; its own line says what stayed.
+        outcome = "failed"
     elif any(item.get("reason") == "stale_target" for item in reasons):
         outcome = "stale"
     elif output.intent == "reject" or any(
@@ -314,6 +323,31 @@ def _honest_outcome(
         return outcome, say(
             en="That kind of edit isn't available for this draft yet.",
             tr="Bu tür bir düzenleme bu taslakta henüz yapılamıyor.",
+        )
+    if outcome == "failed" and any(item.get("reason") == CORRECTION_NO_UNDO for item in reasons):
+        return outcome, say(
+            en=(
+                "I can't undo my last change from chat right now, so I left everything as it "
+                "was and didn't make the new change either. Tell me exactly what to change and "
+                "I'll do just that."
+            ),
+            tr=(
+                "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden her şeyi olduğu gibi "
+                "bıraktım ve yeni değişikliği de yapmadım. Neyi değiştireyim, tam olarak söyle; "
+                "yalnızca onu yapayım."
+            ),
+        )
+    if outcome == "failed" and any(item.get("reason") == CORRECTION_INCOMPLETE for item in reasons):
+        return outcome, say(
+            en=(
+                "I couldn't make that change, so I left everything as it was, my last change "
+                'included. Tell me what to change, or say "undo" to only undo my last change.'
+            ),
+            tr=(
+                "Bu değişikliği yapamadım, o yüzden son değişikliğim dahil her şeyi olduğu gibi "
+                "bıraktım. Neyi değiştireyim söyle ya da yalnızca son değişikliğimi geri almam "
+                'için "geri al" de.'
+            ),
         )
     if outcome == "failed":
         if output.reply_notes:
@@ -401,9 +435,17 @@ async def _repaired(
 
         if repair.rejected:
             count = len(repair.rejected)
-            publish_step(f"Fixing {count} {'edit' if count == 1 else 'edits'} the editor refused")
+            publish_step(
+                say(
+                    en="Fixing 1 edit the editor refused"
+                    if count == 1
+                    else "Fixing {count} edits the editor refused",
+                    tr="Editörün kabul etmediği {count} değişikliği düzeltiyorum",
+                    count=count,
+                )
+            )
         else:
-            publish_step("Writing the reply")
+            publish_step(say(en="Writing the reply", tr="Yanıtı yazıyorum"))
         try:
             repaired = await asyncio.to_thread(
                 agent.run,
@@ -487,7 +529,7 @@ async def run_copilot_turn(
             thought_summary_callback=current_thought_publisher(),
         )
 
-    publish_step("Reading your request and the editor")
+    publish_step(say(en="Reading your request and the editor", tr="İsteğini ve editörü okuyorum"))
     try:
         output: EditCopilotOutput = await asyncio.to_thread(
             agent.run, agent_input, ctx=run_context()
@@ -534,9 +576,13 @@ async def run_copilot_turn(
         )
 
     if output.research_request is not None:
+        from app.kria.research_failure import chat_refusal, failure_sentence  # noqa: PLC0415
+        from app.kria.research_preview import failure_of  # noqa: PLC0415
         from app.services.researched_text import ResearchUnavailable, run_researched_revision
 
-        publish_step("Looking up facts for your text")
+        publish_step(
+            say(en="Looking up facts for your text", tr="Yazın için bilgileri araştırıyorum")
+        )
 
         try:
             output = await asyncio.to_thread(
@@ -557,25 +603,24 @@ async def run_copilot_turn(
         except (ResearchUnavailable, TerminalError) as exc:
             if isinstance(exc, (AiBudgetExceededError, ProviderOutcomeUnknownError)):
                 raise
+            # KRI-1847: the reply is written for her from why it failed (prod 205cf2de read
+            # "…overlaps protected text; the edit is unchanged. The edit is unchanged." in a
+            # Turkish chat); `str(exc)` is an English check text for logs only.
+            failure = failure_of(exc, SimpleNamespace(deadline_monotonic=deadline_monotonic))
+            log.info(
+                "edit_copilot.research_refused",
+                job_id=str(job_id),
+                failure=failure.value,
+                error=str(exc)[:300],
+            )
             output = EditCopilotOutput(
                 intent="clarify",
                 ops=[],
                 confidence=1,
                 needs_clarification=True,
-                reply=(
-                    # KRI-1595: a refusal that carries its own answer is in the turn's language.
-                    getattr(exc, "reply", None)
-                    or str(exc)
-                    + ". The edit is unchanged. I can still add titles without researched facts."
-                    if isinstance(exc, ResearchUnavailable)
-                    else "Search did not return usable explanations. The edit is unchanged."
-                ),
-                unmet_requests=[
-                    {
-                        "request": "research",
-                        "reason": "Sources or footage binding could not be verified",
-                    }
-                ],
+                # KRI-1595: a refusal that carries its own answer is in the turn's language.
+                reply=getattr(exc, "reply", None) or chat_refusal(failure),
+                unmet_requests=[{"request": "research", "reason": failure_sentence(failure)}],
             )
 
     # Ops ride only genuine edit turns: a disobedient model returning
@@ -584,16 +629,24 @@ async def run_copilot_turn(
     # no longer makes the turn a question (KRI-1386), so the surviving ops of an edit
     # apply; only a question the model itself asks (the prompt's contract: a question
     # carries no ops) keeps them back.
-    ops = [] if (output.needs_clarification or output.intent != "edit") else output.ops
+    asked = output.ops
+    ops = [] if (output.needs_clarification or output.intent != "edit") else asked
     # KRI-1730: a scene action is no draft edit; the chat planner starts it on its own.
     scene_actions = [op for op in ops if op.get("op") in SCENE_ACTIONS]
+    # KRI-1891: a question back must not drop a clip request the model already named.
+    cutaway_source = asked if output.needs_clarification else ops
+    cutaway_actions = [op for op in cutaway_source if op.get("op") in CUTAWAY_ACTIONS]
     visual_reviews = [
         op
         for op in ops
         if op.get("op")
         in {"request_visual_variation", "review_library_visuals", "request_new_picture"}
     ]
-    ops = [op for op in ops if op not in scene_actions and op not in visual_reviews]
+    ops = [
+        op
+        for op in ops
+        if op not in scene_actions and op not in cutaway_actions and op not in visual_reviews
+    ]
     outcome, reply = _honest_outcome(
         output,
         ops,
@@ -617,6 +670,7 @@ async def run_copilot_turn(
         reply_notes=output.reply_notes,
         visual_reviews=visual_reviews,
         scene_actions=scene_actions,
+        cutaway_actions=cutaway_actions,
         length_options=output.length_options if outcome == "clarification" else [],
         advice=(
             output.intent == "describe"

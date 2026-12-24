@@ -314,11 +314,14 @@ from app.services.creator_song_rule import planner_catalog_song_blocked, withhel
 from app.services.kept_sound_lines import kept_line_records
 from app.services.kria_editor_ops import (
     EDITOR_STATE_STALE_REPLY,
+    EDITOR_STATE_UNSAVED_REPLY,
     MAX_BACKGROUND_POOL_ROWS,
     MAX_EDITOR_OPS,
     SPEECH_CUT_NEEDS_SAVE_REPLY,
     EditorDraftBasis,
     EditorStateStaleError,
+    EditorStateUnsavedEditsError,
+    aload_seen_draft,
     background_state,
     build_editor_snapshot,
     client_state_payload,
@@ -2536,6 +2539,21 @@ async def _copilot_clip_context(
                 context["chat_scenes"] = scenes
     except Exception:  # noqa: BLE001 - fail closed: no section => no scene ops
         log.warning("kria_copilot_chat_scenes_unavailable", thread_id=str(thread_id), exc_info=True)
+    try:
+        # KRI-1822: offer a generated clip over speech. Nothing is read unless clips are
+        # available to the account, so every other turn reads exactly what it read.
+        from app.services.cutaways import available as cutaways_available  # noqa: PLC0415
+
+        if cutaways_available(thread.creator_id) and job.id == item.current_job_id:
+            from app.kria import cutaway_chat  # noqa: PLC0415
+
+            clips = await cutaway_chat.view(db, thread=thread, item_id=item.id, variant=variant)
+            if clips is not None:
+                context["chat_cutaways"] = clips
+    except Exception:  # noqa: BLE001 - fail closed: no section => no clip ops
+        log.warning(
+            "kria_copilot_chat_cutaways_unavailable", thread_id=str(thread_id), exc_info=True
+        )
     return context
 
 
@@ -2685,6 +2703,7 @@ _GUARDED_MISSES = frozenset(
         "no_ready_variant",
         "no_allowed_families",
         "editor_state_stale",
+        "editor_state_unsaved",
         "failed_draft_unavailable",
         "render_outcome_unknown",
     }
@@ -3209,13 +3228,24 @@ async def _load_editor_target(
     # ONE resolver (client state > fresh head > saved variant) shared with the draft
     # compile in tasks/kria_runtime so the snapshot and the compile base cannot diverge.
     try:
-        resolved = resolve_editor_base(job, variant, head, editor_state)
+        resolved = resolve_editor_base(
+            job, variant, head, editor_state, await aload_seen_draft(db, head, editor_state)
+        )
     except EditorStateStaleError:
         _miss(
             "editor_state_stale",
             session_id=str(session.id),
             state_base_generation=getattr(editor_state, "base_generation", None),
             variant_baseline=variant_render_baseline(variant),
+        )
+        return None
+    except EditorStateUnsavedEditsError:
+        # KRI-1883: a queued turn's unsaved edits cannot be told from the head's change.
+        _miss(
+            "editor_state_unsaved",
+            session_id=str(session.id),
+            state_draft_revision=getattr(editor_state, "draft_revision", None),
+            head_draft_revision=getattr(head, "draft_revision", None),
         )
         return None
     saved_variant, variant = variant, resolved.projected
@@ -3339,6 +3369,30 @@ _REDO_OFFER_BEFORE_KRI_1601 = (
 
 def _redo_offer() -> str:
     return say(en=_REDO_OFFER, tr=_REDO_OFFER_TR)
+
+
+def _remake_can_help(
+    requirements: Sequence[BriefRequirement],
+    rejections: Sequence[Mapping[str, str]],
+    snapshot: dict,
+) -> bool:
+    """KRI-1845: whether a refused in-place edit is worth a fresh version.
+
+    With no brief for the turn the copilot alone read the message, which may ask for a new
+    version it cannot make (KRI-1392), so its refusal keeps the way to one. With a brief, the
+    extractor already read it as an edit of this video: a remake plans that same edit, and helps
+    only where this draft lacks the lane for it (`remake_could_open`). A 3D logo or a song
+    suggestion is refused on every version, and offering "redo" for it sent her nowhere.
+    """
+    from app.agents.edit_copilot import remake_could_open  # noqa: PLC0415
+
+    if not requirements:
+        return True
+    return any(
+        item.get("reason") == "capability_unavailable"
+        and remake_could_open(str(item.get("op") or ""), snapshot)
+        for item in rejections
+    )
 
 
 def _redo_offer_words() -> dict[str, str]:
@@ -3571,7 +3625,11 @@ async def _plan_editor_revision(
                     tr="Önce hangi görseli değiştirmek istersin?",
                 ),
             )
-        if not ops and not getattr(response, "scene_actions", None):
+        if (
+            not ops
+            and not getattr(response, "scene_actions", None)
+            and not getattr(response, "cutaway_actions", None)
+        ):
             return KriaTurnPlan(
                 mode="respond",
                 turn_value="question",
@@ -3599,16 +3657,53 @@ async def _plan_editor_revision(
             creator_message=user_message if not ops and len(scene_asks) == 1 else "",
             snapshot=target.snapshot,
         )
-        if not ops and title_answer is None and scenes.sentences and _answers_only_scenes(response):
+        cutaway_asks_early = getattr(response, "cutaway_actions", None)
+        if (
+            not ops
+            and title_answer is None
+            and scenes.sentences
+            and _answers_only_scenes(response)
+            and not (isinstance(cutaway_asks_early, list) and cutaway_asks_early)
+        ):
             return (
                 scenes.plan().model_copy(update={"visual_request": visual_request})
                 if visual_request
                 else scenes.plan()
             )
+    cutaways = None
+    cutaway_asks = getattr(response, "cutaway_actions", None)
+    if not preview_only and isinstance(cutaway_asks, list) and cutaway_asks:
+        from app.kria import cutaway_chat  # noqa: PLC0415
+
+        cutaways = await cutaway_chat.check(
+            db,
+            thread_id=thread_id,
+            item_id=item_id,
+            asks=cutaway_asks,
+            snapshot=target.snapshot,
+        )
+        if (
+            not ops
+            and title_answer is None
+            and cutaways.sentences
+            and _answers_only_scenes(response)
+            and not (scenes is not None and scenes.sentences)
+        ):
+            planned = cutaways.plan()
+            return (
+                planned.model_copy(update={"visual_request": visual_request})
+                if visual_request
+                else planned
+            )
     carries_scenes = scenes is not None and bool(scenes.sentences)
+    carries_cutaways = cutaways is not None and bool(cutaways.sentences)
 
     def finish(plan: KriaTurnPlan) -> KriaTurnPlan:
-        return scenes.carry(plan) if carries_scenes else plan
+        if carries_scenes:
+            plan = scenes.carry(plan)
+        if carries_cutaways:
+            plan = cutaways.carry(plan)
+        return plan
 
     if title_answer is not None:
         ops = _with_settled_title(ops, title_answer.state, target.snapshot)
@@ -3730,6 +3825,7 @@ async def _plan_editor_revision(
         and is_overlay_display_ask(user_message)
         and not placement_asks
         and not carries_scenes
+        and not carries_cutaways
     ):
         # KRI-297: a display-mode change (full-screen overlays) is not an in-place
         # editor op. Decline the copilot refusal so the planner re-plans it as a
@@ -3759,6 +3855,9 @@ async def _plan_editor_revision(
             and not placement_asks
             and _REDO_OFFER not in reply
             and _REDO_OFFER_TR not in reply
+            and _remake_can_help(
+                requirements, getattr(response, "rejection_reasons", None) or (), target.snapshot
+            )
         ):
             offer = _redo_offer()
             reply = f"{trim_at_word(reply, MAX_PLAN_RESPONSE_CHARS - len(offer))}{offer}"
@@ -4177,10 +4276,17 @@ async def _call_main_creator(
         )
 
     async def _call() -> MainCreatorOutput:
-        publish_step("Planning your edit from your clips")
+        publish_step(
+            say(en="Planning your edit from your clips", tr="Kliplerinden düzenlemeni planlıyorum")
+        )
         try:
             plan = await asyncio.to_thread(_run_agent)
-            publish_step("Checking the plan against your request")
+            publish_step(
+                say(
+                    en="Checking the plan against your request",
+                    tr="Planı isteğinle karşılaştırıyorum",
+                )
+            )
             return plan
         except (ProviderOutcomeUnknownError, ProviderQuotaExceededError, AiBudgetExceededError):
             # Provider work may still be billable, or a spend cap answers the same on every
@@ -7742,22 +7848,36 @@ def _title_kw(title_answer: _TitleAnswer | None) -> dict[str, Any]:
 
 _EDITOR_STATE_STALE_REPLY_TR = "Videon değişti. Editörü yeniden açıp tekrar dene."
 _SPEECH_CUT_NEEDS_SAVE_REPLY_TR = "Önce düzenlemelerini kaydet, sonra sessiz kısımları kesebilirim."
+_EDITOR_STATE_UNSAVED_REPLY_TR = (
+    "Kaydedilmemiş düzenlemelerini son değişikliğimle eşleştiremedim, bu yüzden hiçbir şeyi "
+    "değiştirmedim. Önce düzenlemelerini kaydet, sonra tekrar gönder."
+)
+# Misses on the creator's unsaved editor state, each answered by `_editor_state_miss_reply`.
+_EDITOR_STATE_MISSES = frozenset({"editor_state_stale", "editor_state_unsaved"})
 
 
 def _editor_state_stale_reply() -> str:
     return say(en=EDITOR_STATE_STALE_REPLY, tr=_EDITOR_STATE_STALE_REPLY_TR)
 
 
+def _editor_state_miss_reply(miss: str | None) -> str:
+    if miss == "editor_state_unsaved":
+        return localized_editor_state_reply(EDITOR_STATE_UNSAVED_REPLY)
+    return _editor_state_stale_reply()
+
+
 def localized_editor_state_reply(reply: str) -> str:
     """The chat-language wording of an ``EditorStateReplyError.reply`` (KRI-520).
 
-    The two replies are module constants in ``kria_editor_ops`` (English, shared with the
+    The replies are module constants in ``kria_editor_ops`` (English, shared with the
     compile-time refusal in ``tasks/kria_runtime``); any other text passes through.
     """
     if reply == EDITOR_STATE_STALE_REPLY:
         return _editor_state_stale_reply()
     if reply == SPEECH_CUT_NEEDS_SAVE_REPLY:
         return say(en=SPEECH_CUT_NEEDS_SAVE_REPLY, tr=_SPEECH_CUT_NEEDS_SAVE_REPLY_TR)
+    if reply == EDITOR_STATE_UNSAVED_REPLY:
+        return say(en=EDITOR_STATE_UNSAVED_REPLY, tr=_EDITOR_STATE_UNSAVED_REPLY_TR)
     return reply
 
 
@@ -7830,8 +7950,8 @@ def _editor_target_recovery(manifest: object) -> PlannedKriaTurn:
             response=(
                 say(en=_EDITOR_TARGET_IN_FLIGHT_REPLY, tr=_EDITOR_TARGET_IN_FLIGHT_REPLY_TR)
                 if miss == "render_in_flight"
-                else _editor_state_stale_reply()
-                if miss == "editor_state_stale"
+                else _editor_state_miss_reply(miss)
+                if miss in _EDITOR_STATE_MISSES
                 else say(en=_EDITOR_TARGET_RECOVERY_REPLY, tr=_EDITOR_TARGET_RECOVERY_REPLY_TR)
                 + _redo_offer()
             ),
@@ -8151,6 +8271,23 @@ def _with_clip_order_entries(
     return replace(planned, clip_order_entries=tuple(payloads))
 
 
+def _without_draft_order_rows(planned: PlannedKriaTurn) -> PlannedKriaTurn:
+    """KRI-1873: a turn that ends without a draft (the choice gate asked, or the clips changed
+    while it planned) keeps only the ledger rows that stand without one: the creator's hand edit
+    it found and the take-back rows. The order rows its draft seated (``creator_text``) go with
+    that draft; the turn that drafts seats them again from the creator's words."""
+    if planned.plan.mode == "act":
+        return planned
+    kept = tuple(
+        row
+        for row in planned.clip_order_entries
+        if row.get("actor") != clip_order_ledger.CREATOR_TEXT
+    )
+    if len(kept) == len(planned.clip_order_entries):
+        return planned
+    return replace(planned, clip_order_entries=kept)
+
+
 # What the story sequencer leaves a turn after it answers: the draft commit.
 _STORY_ORDER_RESERVE_S = 30.0
 
@@ -8425,24 +8562,22 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
     else:
         after = snapshot_media(current)
     if media_identity(before) != media_identity(after):
-        return replace(
-            planned,
-            plan=KriaTurnPlan(
-                mode="respond",
-                turn_value="recovery",
-                diagnostics=outcome_diagnostics("recovery", MEDIA_CHANGED_DURING_PLANNING),
-                response=say(
-                    en=(
-                        "Your clips changed while I was planning. Your draft hasn't changed. "
-                        "Ask again and I'll use the clips you have now."
-                    ),
-                    tr=(
-                        "Ben planlarken kliplerin değişti. Taslağın değişmedi. Tekrar iste, "
-                        "şimdiki kliplerini kullanayım."
-                    ),
+        recovery = KriaTurnPlan(
+            mode="respond",
+            turn_value="recovery",
+            diagnostics=outcome_diagnostics("recovery", MEDIA_CHANGED_DURING_PLANNING),
+            response=say(
+                en=(
+                    "Your clips changed while I was planning. Your draft hasn't changed. "
+                    "Ask again and I'll use the clips you have now."
+                ),
+                tr=(
+                    "Ben planlarken kliplerin değişti. Taslağın değişmedi. Tekrar iste, "
+                    "şimdiki kliplerini kullanayım."
                 ),
             ),
         )
+        return _without_draft_order_rows(replace(planned, plan=recovery))
     if turn_order is not None:
         after = clip_order_ledger.with_clip_order_ids(
             after, clip_order_ledger.planning_state(turn_order)
@@ -8457,6 +8592,7 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
         creator_text=kwargs.get("user_message"),
         answers_moment_questions=answers_moment_questions,
     )
+    planned = _without_draft_order_rows(planned)
     if turn_order is not None:
         # After the gate: the story order is decided on the draft approval will bind (the gate's
         # answers and its final snapshot), and a turn that ends in a question writes nothing.
@@ -9476,8 +9612,8 @@ async def _plan_scoped_turn(
             return _reply(
                 say(en=_EDITOR_TARGET_IN_FLIGHT_REPLY, tr=_EDITOR_TARGET_IN_FLIGHT_REPLY_TR)
             )
-        if miss == "editor_state_stale":
-            return _reply(_editor_state_stale_reply())
+        if miss in _EDITOR_STATE_MISSES:
+            return _reply(_editor_state_miss_reply(miss))
         if miss == "source_replaced":
             return _reply(
                 say(
@@ -9781,8 +9917,8 @@ async def plan_pinned_suggestion_turn(
                 say(en=_EDITOR_TARGET_IN_FLIGHT_REPLY, tr=_EDITOR_TARGET_IN_FLIGHT_REPLY_TR),
                 pinned.TARGET_UNAVAILABLE,
             )
-        if miss == "editor_state_stale":
-            return _reply(_editor_state_stale_reply(), pinned.TARGET_UNAVAILABLE)
+        if miss in _EDITOR_STATE_MISSES:
+            return _reply(_editor_state_miss_reply(miss), pinned.TARGET_UNAVAILABLE)
         return _no_longer_fits(pinned.TARGET_UNAVAILABLE)
     if target.recovery_basis is not None:
         # A failed render's correction carries a pinned recovery basis only the copilot path mints.

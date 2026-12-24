@@ -12,7 +12,8 @@ evidence tests that carry no marker) is validated in both directions by
 `check`; `sync` follows git renames into it.
 
     journey_registry.py step NAME [--repo-relative]
-    journey_registry.py tests IDS
+    journey_registry.py tests IDS [--skip-step NAME]
+    journey_registry.py offline-batch IDS
     journey_registry.py check
     journey_registry.py sync [--base REV]
 """
@@ -31,6 +32,40 @@ API = "src/apps/api"
 MANIFEST = Path(__file__).with_name("journey-manifest.json")
 FIX = "make sync-test-registries"
 STEP_CALL = re.compile(r"journey_registry\.py\s+step\s+([\w.-]+)")
+OFFLINE_BATCH_CALL = re.compile(r"journey_registry\.py\s+offline-batch\b")
+# Dedicated journey-offline pytest steps: already parallel, need Postgres/alembic,
+# a junit gate, or a case-count assertion. Everything else marked for a
+# journey-offline step is collected once by `offline-batch`.
+OFFLINE_KEEP_STEPS = frozenset(
+    {
+        "kri-492-length-ownership",
+        "kri-798-render-worker-restart",
+        "kri-551-original-named-cut",
+        "kri-1560-opening-titles",
+    }
+)
+OFFLINE_KEEP_TEST_JOURNEYS = frozenset(
+    {
+        "saved-song-render-recovery",
+        "slide-post-generation-receipt-recovery",
+        "kri-729-camera-roll-recommendations",
+    }
+)
+# These journeys are selected through `api_tests` (manifest + markers), not a
+# `step` call, and have no dedicated Postgres/junit gate.
+OFFLINE_BATCH_TEST_JOURNEYS = frozenset(
+    {
+        "kri-1029-1030-plaza-title",
+        "kri-689-clip-speed",
+        "kri-1585-informative-text",
+    }
+)
+OFFLINE_KEEP_STEP_JOURNEYS = {
+    "kri-492-length-ownership": "kri-492-length-ownership",
+    "kri-798-render-worker-restart": "kri-798-render-worker-restart",
+    "kri-551-original-named-cut": "kri-551-consented-retakes",
+    "kri-1560-opening-titles": "kri-1560-opening-titles",
+}
 LITERAL_TEST_PATH = re.compile(
     r"(?<![\w/.-])(?:src/apps/api/)?tests/(?:[\w.-]+/)*test_\w+\.py"
 )
@@ -210,8 +245,94 @@ def api_tests(journey_id: str, root: Path = ROOT) -> list[str]:
     return split_tests(rows[journey_id].get("api_tests"))
 
 
+def tests_for_ids(
+    ids: list[str], root: Path = ROOT, skip_step: str | None = None
+) -> list[str]:
+    """Journey test files, optionally dropping files a prior CI step already ran.
+
+    `journey-offline` runs the KRI-492 export-verification files and then the
+    camera-roll journey, which lists those same files. When both journeys are
+    selected, the later step can skip the overlap: the earlier step already
+    failed the job if any of those tests failed.
+    """
+    tests = list(
+        dict.fromkeys(
+            test for journey_id in ids for test in api_tests(journey_id, root)
+        )
+    )
+    if skip_step:
+        already = set(step_files(skip_step, root))
+        tests = [test for test in tests if test not in already]
+        if not tests:
+            raise ValueError(
+                f"skipping step {skip_step!r} left no tests for {','.join(ids)}"
+            )
+    return tests
+
+
 def workflow_steps(root: Path = ROOT) -> set[str]:
     return set(STEP_CALL.findall((root / ".github/workflows/ci.yml").read_text()))
+
+
+def workflow_runs_offline_batch(root: Path = ROOT) -> bool:
+    return bool(
+        OFFLINE_BATCH_CALL.search((root / ".github/workflows/ci.yml").read_text())
+    )
+
+
+def offline_keep_files(ids: list[str], root: Path = ROOT) -> set[str]:
+    """Files a remaining dedicated journey-offline step still runs."""
+    selected = set(ids)
+    files: set[str] = set()
+    for step, journey_id in OFFLINE_KEEP_STEP_JOURNEYS.items():
+        if journey_id in selected:
+            files.update(step_files(step, root))
+    keep_tests = [
+        journey_id
+        for journey_id in ids
+        if journey_id in OFFLINE_KEEP_TEST_JOURNEYS
+    ]
+    if keep_tests:
+        skip = (
+            "kri-492-length-ownership"
+            if "kri-729-camera-roll-recommendations" in keep_tests
+            and "kri-492-length-ownership" in selected
+            else None
+        )
+        files.update(tests_for_ids(keep_tests, root, skip_step=skip))
+    return files
+
+
+def offline_batch_files(ids: list[str], root: Path = ROOT) -> list[str]:
+    """Deduplicated files for the consolidated journey-offline pytest batch.
+
+    Step-backed journeys contribute the same files `step NAME` used to print.
+    Plaza, clip-speed and informative-text still contribute `api_tests`, matching
+    the previous `tests <id>` calls. Files a selected dedicated step already
+    runs are dropped so the batch does not repeat them.
+    """
+    if not ids:
+        raise ValueError("offline-batch needs one journey id list")
+    known = {row["id"] for row in journeys(root)}
+    unknown = [journey_id for journey_id in ids if journey_id not in known]
+    if unknown:
+        raise ValueError(f"unknown journey {unknown[0]!r}")
+    selected = set(ids)
+    files: list[str] = []
+    seen: set[str] = set()
+    for file, journey_id, step in marked_files(root):
+        if journey_id in selected and step not in OFFLINE_KEEP_STEPS and file not in seen:
+            files.append(file)
+            seen.add(file)
+    for journey_id in ids:
+        if journey_id not in OFFLINE_BATCH_TEST_JOURNEYS:
+            continue
+        for test in api_tests(journey_id, root):
+            if test not in seen:
+                files.append(test)
+                seen.add(test)
+    already = offline_keep_files(ids, root)
+    return [file for file in files if file not in already]
 
 
 def workflow_tests_ids(root: Path, known: set[str]) -> set[str]:
@@ -408,18 +529,38 @@ def check(
     declared_steps = {step for _, _, step in marks}
     run_steps = workflow_steps(root)
     tests_ids = workflow_tests_ids(root, ids)
+    batch_covers = workflow_runs_offline_batch(root)
     for step in sorted(run_steps - declared_steps):
         problems.append(
             f"ci.yml runs journey step {step!r} but no test declares it; add "
             f'pytestmark = pytest.mark.journey("<id>", step="{step}") to its tests'
         )
+    for step in sorted((OFFLINE_KEEP_STEPS & declared_steps) - run_steps):
+        problems.append(
+            f"ci.yml must keep `journey_registry.py step {step}`: that step needs "
+            "Postgres, a junit gate, or its own parallel pytest invocation"
+        )
     for step in sorted(declared_steps - run_steps - tests_ids):
+        if batch_covers and step not in OFFLINE_KEEP_STEPS:
+            continue
         problems.append(
             f"journey step {step!r} is declared by "
             f"{sorted(f for f, _, s in marks if s == step)} but ci.yml never runs it; "
-            f"add `journey_registry.py step {step}` or `journey_registry.py tests <id>` "
-            "to a ci.yml step"
+            f"add `journey_registry.py step {step}`, `journey_registry.py tests <id>`, "
+            "or `journey_registry.py offline-batch` to a ci.yml step"
         )
+    for journey_id in sorted(OFFLINE_KEEP_TEST_JOURNEYS & ids):
+        if journey_id not in tests_ids:
+            problems.append(
+                f"ci.yml must keep `journey_registry.py tests {journey_id}`: "
+                "that journey has a dedicated journey-offline pytest step"
+            )
+    for journey_id in sorted(OFFLINE_BATCH_TEST_JOURNEYS & ids):
+        if journey_id not in tests_ids and not batch_covers:
+            problems.append(
+                f"ci.yml never runs journey {journey_id!r} through "
+                "`journey_registry.py tests` or `offline-batch`"
+            )
     literal = LITERAL_TEST_PATH.findall((root / ".github/workflows/ci.yml").read_text())
     if literal:
         problems.append(
@@ -523,9 +664,22 @@ def main(argv: list[str]) -> int:
             files = step_files(rest[0])
             prefix = f"{API}/" if "--repo-relative" in rest else ""
             print(" ".join(prefix + f for f in files))
-        elif command == "tests" and len(rest) == 1:
-            ids = rest[0].split(",")
-            print(" ".join(dict.fromkeys(t for i in ids for t in api_tests(i))))
+        elif command == "tests" and rest:
+            skip_step = None
+            args = list(rest)
+            if "--skip-step" in args:
+                index = args.index("--skip-step")
+                if index + 1 >= len(args):
+                    raise ValueError("--skip-step needs a step name")
+                skip_step = args[index + 1]
+                del args[index : index + 2]
+            if len(args) != 1:
+                raise ValueError("tests needs one journey id list")
+            print(" ".join(tests_for_ids(args[0].split(","), skip_step=skip_step)))
+        elif command == "offline-batch" and rest:
+            if len(rest) != 1:
+                raise ValueError("offline-batch needs one journey id list")
+            print(" ".join(offline_batch_files(rest[0].split(","))))
         elif command == "check":
             problems = check()
             for problem in problems:

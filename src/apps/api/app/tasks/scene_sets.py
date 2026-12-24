@@ -194,3 +194,86 @@ def redrive_chat_scene_actions() -> int:
     )
     log.info("scene_chat_redriven", scanned=len(turns), republished=republished)
     return republished
+
+
+@celery_app.task(
+    name="tasks.run_chat_cutaway_actions",
+    soft_time_limit=90,
+    time_limit=120,
+    **_RETRY,
+)
+def run_chat_cutaway_actions(turn_id: str) -> list[str]:
+    return asyncio.run(_run_chat_cutaway_actions(turn_id))
+
+
+async def _run_chat_cutaway_actions(turn_id: str) -> list[str]:
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # noqa: PLC0415
+    from sqlalchemy.pool import NullPool  # noqa: PLC0415
+
+    from app.config import settings  # noqa: PLC0415
+    from app.kria import cutaway_chat  # noqa: PLC0415
+
+    engine = create_async_engine(settings.asyncpg_database_url, poolclass=NullPool)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            return await cutaway_chat.run(db, turn_id=uuid.UUID(turn_id))
+    finally:
+        await engine.dispose()
+
+
+def enqueue_chat_cutaway_actions(turn_id: object, *, creator_id: object) -> bool:
+    """Only the turn's id travels: the task reads the offers from the plan the turn committed."""
+    from app.services.cutaways import available  # noqa: PLC0415
+
+    try:
+        if not available(creator_id):
+            return False
+        run_chat_cutaway_actions.apply_async(
+            kwargs={"turn_id": str(turn_id)}, queue="agent-control", expires=ENQUEUE_EXPIRES_S
+        )
+        return True
+    except Exception:  # noqa: BLE001 - clips are an enhancement, never a turn failure
+        log.warning("cutaway_chat_enqueue_failed", turn_id=str(turn_id), exc_info=True)
+        return False
+
+
+@celery_app.task(
+    name="tasks.redrive_chat_cutaway_actions", soft_time_limit=50, time_limit=60, max_retries=0
+)
+def redrive_chat_cutaway_actions() -> int:
+    """Republish chat turns whose clip offers never left a mark."""
+    from app.kria import cutaway_chat  # noqa: PLC0415
+
+    age = CreatorAgentTurn.created_at
+    with sync_session() as db:
+        turns = db.execute(
+            select(
+                CreatorAgentTurn.id,
+                CreatorAgentTurn.thread_id,
+                CreatorAgentTurn.plan_json["cutaway_actions"],
+            )
+            .where(
+                text("jsonb_typeof(plan_json -> 'cutaway_actions') = 'array'"),
+                age > func.now() - timedelta(seconds=CHAT_REDRIVE_WINDOW_S),
+                age < func.now() - timedelta(seconds=CHAT_REDRIVE_GRACE_S),
+                CreatorAgentTurn.updated_at < func.now() - timedelta(seconds=CHAT_REDRIVE_GRACE_S),
+            )
+            .order_by(age)
+            .limit(_CHAT_REDRIVE_SCAN)
+        ).all()
+        pending = []
+        for turn_id, thread_id, payload in turns:
+            thread = db.get(CreationThread, thread_id)
+            state = (thread.state or {}) if thread is not None else {}
+            if thread is not None and cutaway_chat.unstarted(
+                payload,
+                state.get(cutaway_chat.STATE_KEY) or {},
+                state.get(cutaway_chat.STARTED_KEY) or [],
+            ):
+                pending.append((turn_id, thread.creator_id))
+    republished = sum(
+        enqueue_chat_cutaway_actions(turn_id, creator_id=creator_id)
+        for turn_id, creator_id in pending
+    )
+    log.info("cutaway_chat_redriven", scanned=len(turns), republished=republished)
+    return republished

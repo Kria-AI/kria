@@ -47,7 +47,7 @@ from app.db_locks import (
     lock_creator,
     transient_sqlstate,
 )
-from app.kria import overlay_set, scene_set
+from app.kria import cutaway_chat, overlay_set, scene_set
 from app.kria.api_schemas import (
     EDITOR_STATE_MAX_BYTES,
     KriaProblemOut,
@@ -411,6 +411,8 @@ class CreationCapabilitiesOut(BaseModel):
     wrong_fact_feedback: bool = False
     # POST /me/editorial-taste/feedback/{id}/example exists; older servers 404 it.
     idea_example_feedback: bool = False
+    # KRI-1810: POST /me/client-stage-events is open; the app queues and sends stage codes.
+    client_stage_events: bool = False
     formats: list[CreationFormatCapabilityOut]
     media: CreationMediaCapabilitiesOut
     runtime_versions: list[Literal[1, 2]] = Field(default_factory=lambda: [1])
@@ -511,6 +513,8 @@ class CreationCapabilitiesOut(BaseModel):
     scene_previews: bool = False
     # KRI-1817: the app may offer generated clips over her words (`/plan-items/{id}/cutaways`).
     cutaways: bool = False
+    # KRI-1834: why not, when `cutaways` is false (`effect_routing.UnavailableReason`); else null.
+    cutaways_unavailable: str | None = None
     # KRI-443: plan_block events follow Create and cancel-render is available.
     live_plan_review_enabled: bool = False
     # KRI-439: 2 = structured payloads, GET /plan, scoped turns and undo; 1 = the feed only.
@@ -3881,6 +3885,7 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
     public_state.pop("suggestion_suppressed", None)
     public_state.pop(overlay_set.STATE_KEY, None)
     public_state.pop(scene_set.STATE_KEY, None)
+    public_state.pop(cutaway_chat.STATE_KEY, None)
     private_direction = (
         thread.creator_direction_snapshot
         if isinstance(getattr(thread, "creator_direction_snapshot", None), dict)
@@ -4072,7 +4077,9 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
                 ),
                 created_at=event.created_at,
             )
-            for event in scene_set.visible_events(overlay_set.visible_events(event_rows))
+            for event in cutaway_chat.visible_events(
+                scene_set.visible_events(overlay_set.visible_events(event_rows))
+            )
         ],
         created_at=thread.created_at,
         updated_at=thread.updated_at,
@@ -4484,6 +4491,7 @@ async def capabilities(
 ) -> dict[str, Any]:
     native_device_only = bool(native_client and settings.ios_native_device_only_enabled)
     phone_enabled = settings.phone_rendering_for(user.id) or native_device_only
+    clips_missing = cutaways.unavailable_to(user.id, native_client, client_protocol)
     song_available = _user_song_available(
         user.id, client_protocol, native_device_only=native_device_only
     )
@@ -4497,10 +4505,12 @@ async def capabilities(
     # The Lip-sync card needs the same song affordance `media.song` is gated on: a web client in
     # device-only mode reports `strict`, and an old protocol cannot decode the song asset.
     formats = _available_formats(native_mode=native_mode, song_lane=song_available)
+    from app.routes.client_stage_events import client_stage_events_capabilities
     from app.routes.generated_media import generated_capabilities
 
     return {
         **generated_capabilities(user.id, native_client, client_protocol),
+        **client_stage_events_capabilities(native_client),
         # A pilot account is offered v2 only once `KRIA_RUNTIME_V2_PHONE_ENABLED`
         # covers it (KRI-187): a v2 approval then reaches a device job via
         # `dispatch_item_render_for` / `prepare_phone_editor_commit`. Off, it
@@ -4675,7 +4685,8 @@ async def capabilities(
         "scene_sets": scene_set.capability(user.id, native_client, client_protocol),
         "scene_previews": scene_set.capability(user.id, native_client, client_protocol)
         and scene_alpha_client_supported(),
-        "cutaways": cutaways.capability(user.id, native_client, client_protocol),
+        "cutaways": clips_missing is None,
+        "cutaways_unavailable": clips_missing,
         "live_plan_review_enabled": bool(settings.live_plan_review_enabled),
         "live_plan_review_version": CONTRACT_VERSION if settings.live_plan_review_enabled else 1,
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),

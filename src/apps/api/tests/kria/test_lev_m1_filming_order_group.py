@@ -303,8 +303,15 @@ def test_a_group_the_creator_ordered_keeps_its_order() -> None:
     assert _stamped(_brief(), _group(ordered_members=True)) is True
 
 
-def test_without_filming_order_the_group_is_still_asked_in_plain_words() -> None:
+def test_without_filming_order_the_group_is_still_asked_in_plain_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """F6 + F9: a pin-only "start with the train ride" never said the inner order."""
+    # The ask this pins is the switch-off path: KRIA_UNSTATED_ORDER_DEFAULT_ENABLED (on in prod
+    # since 2026-11-22, recorded by KRI-1879) plays the unsaid inner order as added and says so
+    # (`test_a_pin_only_brief_is_asked_without_the_flag_and_not_with_it` in
+    # test_unstated_order_default.py).
+    monkeypatch.setattr(settings, "kria_unstated_order_default_enabled", False)
     brief = _brief(first_clip="the train ride")
     strategy = _drafted(brief, _group())
     assert ("first", "the train ride") in {
@@ -316,8 +323,12 @@ def test_without_filming_order_the_group_is_still_asked_in_plain_words() -> None
     assert '"the train ride"' in r1["reason"] and SAVED_GROUP_EN not in r1["reason"]
 
 
-def test_random_order_leaves_a_positioned_group_as_it_was() -> None:
+def test_random_order_leaves_a_positioned_group_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
     """F7: 29 Ekim's rule (positionless groups only) is unchanged."""
+    # Switch-off path, as above: with KRIA_UNSTATED_ORDER_DEFAULT_ENABLED every multi-clip group
+    # an any-order ask leaves unsaid is marked (`test_unstated_order_default.py`,
+    # `test_with_the_flag_the_multi_clip_groups_are_marked_unordered_and_nothing_else`).
+    monkeypatch.setattr(settings, "kria_unstated_order_default_enabled", False)
     assert _stamped(_brief(key="random", seed=7), _group()) is None
 
 
