@@ -122,11 +122,13 @@ TAIL_OPEN_INSERT = "exists only as `insert_clips`"
 # PLANNER_BOUNDARY_HONEST, SPEAKER_BACKGROUND and TITLE_LOOK. Restoring exactly those six
 # snapshot entries reproduces all four previous digests (1ddad3ff… / 714fceb3… / f17afe0a… /
 # 4ec8f95f…); no lane gate changed.
+# On-camera captions: restoring just the previous per-clip and voice-mode sections
+# reproduces b031060d / c1726a45 / fabf6131 / 718c030b. Neither lane gate changed.
 MAIN_PROMPT_SHA = {
-    "neither": "b031060d0255e085c0895d5df2474375998780e35815a20662f94154836a76dc",
-    (True, True): "c1726a453d3ad40dc742a8aa3d6097b4181c6f6bccbc78adfd6fe3692a456a2b",
-    (True, False): "fabf6131c7414780afbacdb15006c04260805f71bf3a52a2586ce8bf800fae44",
-    (False, True): "718c030b1af3b250c0c26e31d86eaa9fc990a5db449d41f4af143cd2a86dbe76",
+    "neither": "0b5893510f76c9096327f0a92c94e2c4b3f99680bcdbd2c9146c6b4bbd6a2828",
+    (True, True): "e3c34289bbc985c10556b1bda78220fc00471243ef0b22c4f5d70f0ffaef4030",
+    (True, False): "7c9f2a13434c33f84526a87a1c55770b0d72f13178408adf536345e881d745dc",
+    (False, True): "4cb9d14644bc2af491138d599e72bf1380df20d56221addd1762c86f1e169c62",
 }
 MAIN_NOTE_SHA = {
     ask_refusals.CAPABILITY_MENTION: (

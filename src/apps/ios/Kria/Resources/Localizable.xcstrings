@@ -1,6 +1,40 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Caption clip" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clip untertiteln"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klibe altyazı ekle"
+          }
+        }
+      }
+    },
+    "Add the spoken lines from this cut as editable text" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gesprochene Sätze aus diesem Ausschnitt als bearbeitbaren Text einfügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu kesitte söylenenleri düzenlenebilir metin olarak ekle"
+          }
+        }
+      }
+    },
     "Details · %lld" : {
       "localizations" : {
         "de" : {

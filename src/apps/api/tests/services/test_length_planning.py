@@ -144,19 +144,19 @@ def test_mixed_media_plan_caps_allocation_without_losing_late_video_coordinates(
                 {"media_id": "still", "generation": "1", "kind": "image", "duration_s": None},
             ]
         },
-        creator_target_s=3.65,
+        creator_target_s=3.333,
     )
 
     assert plan["conflicts"] == []
     assert plan["sources"][0]["duration_s"] == 10
-    assert plan["capacity_raw_s"] == 3.65
+    assert plan["capacity_raw_s"] == 3.333
     windows = [
         (window["media_id"], window["source_start_s"], window["source_end_s"])
         for window in plan["windows"]
     ]
     assert windows == [
         ("video", 7.0, 10.0),
-        ("still", 0.0, 0.65),
+        ("still", 0.0, 0.333),
     ]
     compiled = plan_unified_montage(
         [_clip("video", duration_s=10), _clip("still", kind="image", duration_s=0)],
@@ -191,7 +191,7 @@ def test_mixed_media_plan_caps_allocation_without_losing_late_video_coordinates(
         },
         creator_target_s=8,
     )
-    assert over_budget["capacity_raw_s"] == 3.65
+    assert over_budget["capacity_raw_s"] == 3.333
     assert "insufficient_capacity" in [conflict["code"] for conflict in over_budget["conflicts"]]
 
 
