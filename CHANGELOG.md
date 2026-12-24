@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.88.0] - 2026-12-24
+
+### Changed
+- Keep spoken captions on their own shots and make montage cuts editable on iPhone (#2886) <!-- release-pr: 2886 -->
+
 ## [0.92.87.0] - 2026-12-24
 
 ### Changed

@@ -116,6 +116,7 @@ FIELD_HANDLING: dict[str, Handling] = {
             "video seslendirmeni izliyor",
         )
     ),
+    "on_camera_captions": NotApplied(lines.on_camera_only),
     "caption_style": NotApplied(lines.captions_always_on),
     # The steps tile the whole recorded voice, so the voice sets the length.
     "target_duration_s": NotApplied(

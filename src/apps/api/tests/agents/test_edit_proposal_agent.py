@@ -266,7 +266,7 @@ def test_mixed_timing_source_floor_fits_low_target_and_minimum_holds() -> None:
 
     assert (
         minimum_required_sources(
-            len(media), target_duration_s=3, media=media, mixed_media_timing=profile
+            len(media), target_duration_s=1.8, media=media, mixed_media_timing=profile
         )
         == 6
     )
@@ -281,13 +281,13 @@ def test_mixed_timing_source_floor_accounts_for_video_minimum_hold() -> None:
         image_hold="very_fast", video_hold="longer", boundary_style="cut"
     )
 
-    # One 1.5s video plus three 0.5s photos is the most distinct source set
+    # One 1.5s video plus five 0.3s photos is the most distinct source set
     # that can fit in a 3s typed mixed-media target.
     assert (
         minimum_required_sources(
             len(media), target_duration_s=3, media=media, mixed_media_timing=profile
         )
-        == 4
+        == 6
     )
 
 
@@ -542,7 +542,9 @@ def test_mixed_timing_prompt_uses_target_capacity_source_floor() -> None:
     )
     prompt = EditProposalAgent(None).render_prompt(agent_input)  # type: ignore[arg-type]
 
-    assert "aim to reference at least 4 distinct AVAILABLE MEDIA aliases" in prompt
+    assert "aim to reference at least 6 distinct AVAILABLE MEDIA aliases" in prompt
+    assert "photos should hold about 0.3-0.8s (prefer 0.333333s)" in prompt
+    assert "every boundary must be a hard cut" in prompt
     assert "capped by the target duration" in prompt
 
 

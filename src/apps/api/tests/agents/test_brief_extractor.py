@@ -86,6 +86,15 @@ def test_preview_scope_is_taught_only_for_rendered_followups(monkeypatch) -> Non
         assert "`clarify` when the latest instruction cannot distinguish those scopes" in prompt
 
 
+def test_only_montage_followups_ask_for_caption_sources() -> None:
+    agent = BriefExtractorAgent(None)
+    followup = _input().model_copy(update={"require_request_scope": True})
+    prompt = agent.render_prompt(followup.model_copy(update={"montage_captions_open": True}))
+    assert "MONTAGE CAPTIONS" not in agent.render_prompt(followup)
+    assert "Keep each clip description or number" in prompt
+    assert "Never infer a sound or recut request" in prompt
+
+
 def test_preview_scope_cannot_record_unapproved_words_or_delegation() -> None:
     agent = BriefExtractorAgent(None)  # type: ignore[arg-type]
     required = _input().model_copy(update={"require_request_scope": True})
