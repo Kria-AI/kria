@@ -68,8 +68,9 @@ r. A coming Turkish weekend, a coming date without a year, German day pairs (KRI
    - reading the second day of "nächsten Freitag und Samstag" as past, or hiding the past Friday
      of "letzten Freitag und Samstag nächster Woche";
    - dropping a date the creator puts in a past year ("last year on 26 December, next Saturday
-     again"), or taking "last year" from another clause, sentence or message for that date's, or reading it as tomorrow, today or earlier
-     this year (a date may be a day ahead for the time zone) instead of in that past year;
+     again"), or taking "last year" from another clause, sentence or message for that date's;
+   - reading that date as tomorrow, today or earlier this year instead of in the past year (a
+     date may be a day ahead for the time zone);
    - changing "geçen / bu hafta sonu" or a bare "hafta sonu".
 """
 

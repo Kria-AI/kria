@@ -501,16 +501,19 @@ def _folded_lines(said: str) -> str:
     return "\n".join(loose_text(line) for line in said.splitlines())
 
 
+def _names_past_year(text: str, match: re.Match[str]) -> bool:
+    """Whether the creator puts this date in last year: "last year on 26 December"."""
+    if _PAST_YEAR_AFTER.match(text, match.end()):
+        return True
+    cue = _PAST_YEAR_BEFORE.search(text[: match.start()])
+    return cue is not None and not _COMING.search(cue["between"])
+
+
 def _is_coming(text: str, match: re.Match[str], month: int, day: int, today: date) -> bool:
     """Whether a date without a year is the coming day named beside it ("next Saturday, 26
     December"). A date that is not about to come ("next Saturday, 9 December was ...") is past."""
     ahead = (today + timedelta(days=n) for n in range(1, _COMING_REACH_DAYS + 1))
     if (month, day) not in {(soon.month, soon.day) for soon in ahead}:
-        return False
-    if _PAST_YEAR_AFTER.match(text, match.end()):
-        return False
-    cue = _PAST_YEAR_BEFORE.search(text[: match.start()])
-    if cue and not _COMING.search(cue["between"]):
         return False
     return any(
         _BESIDE.fullmatch(text, coming.end(), match.start())
@@ -531,11 +534,15 @@ def _explicit_dates(text: str, today: date) -> tuple[list[date], str]:
             month_raw = match.group(m)
             month = int(month_raw) if month_raw.isdigit() else _MONTHS[month_raw]
             year_raw = match.group(y)
+            settled = bool(year_raw)
+            year = int(year_raw) if year_raw else today.year
+            if not settled and _names_past_year(said, match):
+                settled, year = True, today.year - 1
             try:
-                day = date(int(year_raw) if year_raw else today.year, month, int(match.group(d)))
-                if not year_raw and _is_coming(said, match, month, day.day, today):
+                day = date(year, month, int(match.group(d)))
+                if not settled and _is_coming(said, match, month, day.day, today):
                     continue
-                if not year_raw and day > today + _DAY:
+                if not settled and day > today + _DAY:
                     # No year: the most recent one (footage is filmed in the past).
                     day = day.replace(year=today.year - 1)
             except ValueError:
