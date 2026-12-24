@@ -583,7 +583,7 @@ async def test_h2_a_german_ask_names_the_apps_button(world, rig, monkeypatch):
     assert "Make clip" not in (turn["reply"] or "")
 
 
-async def test_the_writer_gets_the_chat_language_and_creator(world, rig, monkeypatch):
+async def test_a_turkish_chat_about_an_english_video_gets_an_english_clip(world, rig, monkeypatch):
     seen: dict = {}
 
     def capture(**kwargs):  # noqa: ANN003
@@ -593,7 +593,7 @@ async def test_the_writer_gets_the_chat_language_and_creator(world, rig, monkeyp
     monkeypatch.setattr(cutaway_chat, "write_prompt", capture)
     await cc.chat(world, rig, {**EN, "language": "tr"})
     await cc.run_enqueued(rig)
-    assert seen.get("language") == "tr"
+    assert seen.get("language") == "en"
     assert seen.get("creator_id") == str(world.edit.user_id)
 
 
