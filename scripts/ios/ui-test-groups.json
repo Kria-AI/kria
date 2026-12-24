@@ -303,6 +303,7 @@
     "src/apps/ios/Kria/Core/SteerNow.swift": "creation",
     "src/apps/ios/Kria/Features/WaitingMessageBar.swift": "creation",
     "src/apps/ios/Kria/Features/NativeEditorPlaybackAdmissionFixture.swift": "editor",
+    "src/apps/ios/Kria/Features/ChatStyleCarousel.swift": "creation",
     "src/apps/ios/Kria/Features/DesignPreviewStrip.swift": "creation",
     "src/apps/ios/Kria/Features/DesignPickerUITestFixture.swift": "creation",
     "src/apps/ios/Kria/Core/ChoiceQuestion.swift": "creation",
