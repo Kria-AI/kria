@@ -229,7 +229,7 @@ enum EditorOpenIntent { case warm, open }
             return sourcePreview.preview.description.duration
         }
         if player != nil, player === finishedRenderPlayer {
-            return finishedRenderDuration ?? mediaDuration ?? duration
+            return finishedRender?.duration ?? mediaDuration ?? duration
         }
         return duration
     }
@@ -685,14 +685,18 @@ enum EditorOpenIntent { case warm, open }
             }
         }
     }
-    private var finishedRenderURL: URL?
-    private var finishedRenderDuration: TimeInterval?
+    /// The finished video and the saved version it shows, one value so neither is ever replaced without the other
+    /// (KRI-1913: a newer version with the previous video's address could never be shared).
+    private struct FinishedRender {
+        var url: URL
+        /// Nil when the video is known to predate the document it was loaded with.
+        var generation: String?
+        var duration: TimeInterval?
+    }
+    private var finishedRender: FinishedRender?
     private var finishedRenderPlayer: AVPlayer?
-    /// Whether `finishedRenderPlayer`'s render is known to reflect the
-    /// document currently loaded (server `render_status == "ready"` at
-    /// install time), not a render that predates a save still catching up.
-    /// See `installPlayer(url:preferredDuration:isCurrent:)`.
-    private var finishedRenderIsCurrent = true
+    /// Whether the finished video shows the document currently loaded, not one that predates a save still catching up.
+    private var finishedRenderIsCurrent: Bool { finishedRender?.generation == document.revision.baseGeneration }
     private var sourcePreview: LivePreviewComposition? {
         didSet {
             guard sourcePreview !== oldValue else { return }
@@ -1515,9 +1519,14 @@ enum EditorOpenIntent { case warm, open }
 
     /// KRI-1678: the phone's publication of this Save's video is read when it lands, not on the poll's next tick.
     private func readPublishedPreviewWhenItLands() {
-        guard keepsPreviewOnSave, saveState == .previewPending, let generation = pendingPreviewGeneration,
+        guard keepsPreviewOnSave, let generation = pendingPreviewGeneration,
+              // KRI-1913: a poll that ran out checks only every 300 s, so the landing matters most there.
+              saveState == .previewPending || (previewSlowGeneration == generation && !previewObservationTerminal),
               let key = deviceRenderKey, let presentation = deviceRenders?.presentations[key],
-              presentation.phase == .synced, let landed = presentation.publishedGeneration,
+              presentation.phase == .synced,
+              // The phone's own publication names no generation until a status read; each request restarts a slow poll once.
+              let landed = presentation.publishedGeneration
+                ?? (previewSlowGeneration == generation ? deviceRenders?.request(for: key).map { "request-\($0.identity.recipeRevision)" } : nil),
               landed != previewReadPublishedGeneration else { return }
         previewReadPublishedGeneration = landed
         startPreviewRefresh(generation: generation, readsNow: true)
@@ -1575,7 +1584,8 @@ enum EditorOpenIntent { case warm, open }
 
     private static let deviceCapabilitiesReuse: TimeInterval = 60
 
-    func refreshDeviceRender(retry: Bool = false) async {
+    /// `idleGeneration`: only continue that version's render if nothing on this phone is working on it.
+    func refreshDeviceRender(retry: Bool = false, idleGeneration: String? = nil) async {
         guard let key = deviceRenderKey, let api, let deviceRenders else { return }
         let identity = editorOperationIdentity
         let capabilities: PhoneRenderingCapabilities
@@ -1601,7 +1611,11 @@ enum EditorOpenIntent { case warm, open }
             capabilities = last
         }
         deviceReconcilePending = false
-        await deviceRenders.reconcile(key, capabilities: capabilities, retry: retry)
+        if let idleGeneration {
+            await deviceRenders.continueIdle(key, generation: idleGeneration, capabilities: capabilities)
+        } else {
+            await deviceRenders.reconcile(key, capabilities: capabilities, retry: retry)
+        }
     }
 
     private var verifiedLocalPreviewFile: URL? {
@@ -1621,7 +1635,7 @@ enum EditorOpenIntent { case warm, open }
         let isCurrent = chatStagedDocument == nil
         if finishedRenderIsDead {
             // Replaced even while the editable preview builds: nothing else will swap out a dead player.
-            finishedRenderIsCurrent = isCurrent
+            finishedRender = FinishedRender(url: url, generation: isCurrent ? document.revision.baseGeneration : nil)
             reinstallFinishedRender(url: url, preferredDuration: authoritativeDuration)
             return
         }
@@ -2277,7 +2291,8 @@ enum EditorOpenIntent { case warm, open }
             jobID: jobID,
             variantID: variantKey,
             expectedGenerationID: generation,
-            expectedOutputPath: finishedRenderURL?.path
+            // A file on this phone has no address on the server to compare with.
+            expectedOutputPath: finishedRender.flatMap { $0.url.isFileURL ? nil : $0.url.path }
         )
     }
 
@@ -2340,6 +2355,47 @@ enum EditorOpenIntent { case warm, open }
         let previous = exportBranding
         lastPhoneRenderingCapabilities = capabilities.phoneRendering ?? .disabled
         if previous != exportBranding { scheduleSourcePreviewUpdate() }
+        if finishedRenderShowsAnotherVersion { return try await videoDownloadRouteAfterReload(deviceLocalFile: deviceLocalFile) }
+        return try videoDownloadRoute(deviceLocalFile: deviceLocalFile)
+    }
+
+    /// The document moved to another saved version than the finished video shows, with no Save of this editor waiting:
+    /// the live preview is not that version's video, so Share asks the server for it instead of exporting the preview.
+    /// A render that failed has no other video to ask for.
+    private var finishedRenderShowsAnotherVersion: Bool {
+        if case .renderRetryNeeded = saveState { return false }
+        return finishedRender?.generation != nil && !finishedRenderIsCurrent && !hasUnsavedChanges
+            && chatStagedDocument == nil && !isSaving && pendingPreviewGeneration == nil
+    }
+
+    /// The server's video is not the one this clean editor expects (KRI-1913): read the variant once, move onto its
+    /// version and video, and route again. A newer version still rendering has no video to hand over yet.
+    func videoDownloadRouteAfterReload(deviceLocalFile: URL?) async throws -> NativeEditorVideoDownloadRoute {
+        guard let api, let jobID, let variantKey, !hasUnsavedChanges, chatStagedDocument == nil, !isSaving,
+              pendingPreviewGeneration == nil, isQuietForConverge else { throw NativeEditorVideoDownloadError.rendering }
+        let identity = editorOperationIdentity
+        let owner = api.mediaLibraryOwner
+        let variant = try await api.editorVariant(jobID: jobID, variantID: variantKey)
+        guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner else { throw CancellationError() }
+        guard !hasUnsavedChanges, chatStagedDocument == nil, !isSaving, pendingPreviewGeneration == nil else {
+            throw NativeEditorVideoDownloadError.rendering
+        }
+        if variantUnchanged(variant), document.revision.baseGeneration == cleanDocument.revision.baseGeneration {
+            adoptFinishedRender(from: variant)
+        } else {
+            switch await reloadLatestKeepingLocalEdits(read: variant) {
+            case .reloaded, .replaced: break
+            case .failed(let error): throw error
+            case .alreadyTried, .superseded, .deferred: throw NativeEditorVideoDownloadError.rendering
+            }
+        }
+        if !finishedRenderIsCurrent, ["pending", "rendering", "awaiting_device", "syncing"].contains(variant["render_status"]?.stringValue ?? "") {
+            throw NativeEditorVideoDownloadError.rendering
+        }
+        // The previous picture is held while the preview moves to that version; what is shared must be what is shown.
+        let deadline = ContinuousClock.now.advanced(by: Self.convergeQuietBound)
+        while isShowingPreviousPreview, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner else { throw CancellationError() }
         return try videoDownloadRoute(deviceLocalFile: deviceLocalFile)
     }
 
@@ -2446,7 +2502,7 @@ enum EditorOpenIntent { case warm, open }
     /// sound" described a video the creator never got. A saved edit makes the render stale
     /// (`acknowledge`) until its re-render lands, and the editable preview is the copy then.
     private func finishedRenderRoute(deviceLocalFile: URL?) -> NativeEditorVideoDownloadRoute? {
-        guard let finishedRenderURL, finishedRenderIsCurrent, !hasUnsavedChanges, chatStagedDocument == nil,
+        guard let finishedRenderURL = finishedRender?.url, finishedRenderIsCurrent, !hasUnsavedChanges, chatStagedDocument == nil,
               !isSaving, pendingPreviewGeneration == nil, let target = videoDownloadTarget else { return nil }
         if let deviceLocalFile, let deviceOutputURL,
            deviceLocalFile.standardizedFileURL == deviceOutputURL.standardizedFileURL {
@@ -2793,7 +2849,7 @@ enum EditorOpenIntent { case warm, open }
                 jobID = draft.projectID
                 // The bundled opening video is only a placeholder. It never
                 // represents the layout saved and reopened by this fixture.
-                finishedRenderIsCurrent = false
+                finishedRender?.generation = nil
             }
         }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-song-reference") {
@@ -3570,6 +3626,7 @@ enum EditorOpenIntent { case warm, open }
             hasUnsavedChanges = false
             durationSourcesInvalidated = false
             setAuthoritativeDuration(Self.number(variant?["duration_s"]))
+            adoptFinishedRender(from: variant)
             if let staged { applyStagedChatDocument(staged, revision: snapshot.draftRevision) }
             refreshDuration()
             if let selected, selectionExists(selected) { select(selected, seekToStart: false) }
@@ -4386,7 +4443,7 @@ enum EditorOpenIntent { case warm, open }
         sourcePreviewSequence += 1
         player?.pause()
         player = nil
-        finishedRenderURL = nil; finishedRenderPlayer = nil; finishedRenderIsCurrent = true
+        finishedRender = nil; finishedRenderPlayer = nil
         sourcePreview = nil; sourceCompiler = nil; sourcePool = nil; resolvedSources = nil; previewTalkingCutaways = []; talkingHydration = nil
         narratedHydration = nil
         liveSongVolumeActive = false; previewBuiltDocument = nil
@@ -4562,7 +4619,7 @@ enum EditorOpenIntent { case warm, open }
                 // KRI-535: the rendered video predates this staged chat edit. Keep it
                 // hidden behind "Preparing preview" until the local composition (which
                 // has the edit) is ready, instead of showing the old version as current.
-                finishedRenderIsCurrent = false
+                finishedRender?.generation = nil
             }
             if conversationRuntimeVersion == 2, variant["render_status"] == .string("failed"),
                let data = try? JSONEncoder().encode(variant),
@@ -5228,6 +5285,7 @@ enum EditorOpenIntent { case warm, open }
                 chatStagedDocument = try chatStagedDocument.map { try base.hydrate($0, duration: duration) }
                 undoStack = try undoStack.map { try base.hydrate($0, duration: duration) }
                 redoStack = try redoStack.map { try base.hydrate($0, duration: duration) }
+                try mapOpenBaselines { try base.hydrate($0, duration: duration) }
                 let source = NativeTimelineSource(mediaID: base.mediaID, sourceURL: base.url, original: nil, localRequired: false)
                 pool = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: source)], baseGeneration: generation, nativeAssets: pool.nativeAssets)
                 sources = [0: ResolvedEditorSource(clipIndex: 0, mediaID: base.mediaID, asset: resolved.asset, url: resolved.url)]
@@ -5323,6 +5381,7 @@ enum EditorOpenIntent { case warm, open }
                 chatStagedDocument = try chatStagedDocument.map(hydrateTalking)
                 undoStack = try undoStack.map(hydrateTalking)
                 redoStack = try redoStack.map(hydrateTalking)
+                try mapOpenBaselines(hydrateTalking)
                 talkingHydration = hydrateTalking
                 refreshDuration()
             }
@@ -5336,6 +5395,7 @@ enum EditorOpenIntent { case warm, open }
                 chatStagedDocument = chatStagedDocument.map(seed)
                 undoStack = undoStack.map(seed)
                 redoStack = redoStack.map(seed)
+                mapOpenBaselines(seed)
                 refreshDuration()
             }
             if previewVariant["resolved_archetype"] == .string("narrated") {
@@ -5344,6 +5404,7 @@ enum EditorOpenIntent { case warm, open }
                 chatStagedDocument = try chatStagedDocument.map { try NativeNarratedSourceTiming.hydrate($0, sources: sources) }
                 undoStack = try undoStack.map { try NativeNarratedSourceTiming.hydrate($0, sources: sources) }
                 redoStack = try redoStack.map { try NativeNarratedSourceTiming.hydrate($0, sources: sources) }
+                try mapOpenBaselines { try NativeNarratedSourceTiming.hydrate($0, sources: sources) }
                 refreshDuration()
             }
             // KRI-1695: the same fill-in, kept so a converge can give a newer cut the form these documents now have.
@@ -5437,8 +5498,8 @@ enum EditorOpenIntent { case warm, open }
             let held = self.retainedPreview != nil
             self.refreshRebasedSourcePreview(force: true)
             // No frame could be held: show the Save's video while the rebuild runs, as without the flag.
-            if !held, self.finishedRenderIsCurrent, let url = self.finishedRenderURL {
-                self.installFinishedRenderPlayer(url: url, preferredDuration: self.finishedRenderDuration)
+            if !held, self.finishedRenderIsCurrent, let finished = self.finishedRender {
+                self.installFinishedRenderPlayer(url: finished.url, preferredDuration: finished.duration)
             }
         }
     }
@@ -6321,9 +6382,9 @@ enum EditorOpenIntent { case warm, open }
     /// preview takes over (its warm handoff follows a playing finished render). The old frozen frame goes first.
     private func showVersionBeforeStagedEdit() {
         guard chatStagedDocument != nil, !finishedRenderFailed,
-              let url = playableDeviceOutputURL ?? finishedRenderURL else { return }
+              let url = playableDeviceOutputURL ?? finishedRender?.url else { return }
         retirePreviousPreview()
-        if player !== finishedRenderPlayer { reinstallFinishedRender(url: url, preferredDuration: finishedRenderDuration) }
+        if player !== finishedRenderPlayer { reinstallFinishedRender(url: url, preferredDuration: finishedRender?.duration) }
         playsVersionBeforeStagedEdit = true
     }
 
@@ -7416,7 +7477,7 @@ enum EditorOpenIntent { case warm, open }
 
     func timelineContent(items: [NativeEditorTimelineItem]) -> NativeTimelineContent {
         let live = sourcePreview.flatMap { player?.currentItem === $0.preview.playerItem ? $0.exportSnapshot() : nil }
-        let rendered = finishedRenderIsCurrent ? (playableDeviceOutputURL ?? finishedRenderURL) : nil
+        let rendered = finishedRenderIsCurrent ? (playableDeviceOutputURL ?? finishedRender?.url) : nil
         let content = NativeTimelineContent(session: self, snapshot: live, rendered: rendered,
                                             sources: resolvedSources ?? [:], items: items)
         // A file rewritten in place must not keep showing its old tiles (KRI-1788).
@@ -12120,6 +12181,24 @@ enum EditorOpenIntent { case warm, open }
         }
     }
 
+    /// An open tool or drag puts its own copy of the document back when it is cancelled, so whatever the server or the
+    /// preview changes under it must change that copy too (KRI-1913).
+    private func mapOpenBaselines(_ change: (EditorDocument) throws -> EditorDocument) rethrows {
+        transactionBaseline = try transactionBaseline.map(change)
+        if var activeTrim {
+            activeTrim.baseline = try change(activeTrim.baseline)
+            activeTrim.undoBaseline = try activeTrim.undoBaseline.map(change)
+            activeTrim.redoBaseline = try activeTrim.redoBaseline.map(change)
+            self.activeTrim = activeTrim
+        }
+        if var activeTimedEdit {
+            activeTimedEdit.baseline = try change(activeTimedEdit.baseline)
+            activeTimedEdit.undoBaseline = try activeTimedEdit.undoBaseline.map(change)
+            activeTimedEdit.redoBaseline = try activeTimedEdit.redoBaseline.map(change)
+            self.activeTimedEdit = activeTimedEdit
+        }
+    }
+
     private func rebaseActiveGestureHistoryAfterDurableSave() {
         if transactionBaseline != nil { transactionBaseline = document }
         if var activeTrim {
@@ -12158,7 +12237,8 @@ enum EditorOpenIntent { case warm, open }
     /// Load the newest renderer-owned version and converge onto it: the creator's own edits that apply
     /// cleanly stay on top, the latest version wins any overlap. `fencingPreviewConflict` allows one reload
     /// per server generation and always rebuilds the preview, even when the generation is unchanged.
-    private func reloadLatestKeepingLocalEdits(fencingPreviewConflict: Bool = false, saveAttemptID: UUID? = nil) async -> LatestReload {
+    private func reloadLatestKeepingLocalEdits(fencingPreviewConflict: Bool = false, saveAttemptID: UUID? = nil,
+                                               read: [String: JSONValue]? = nil) async -> LatestReload {
         guard !isSaving, activeSaveAttemptID == saveAttemptID,
               let api, let jobID, let variantKey, let itemID else {
             return .failed(APIError.invalidResponse)
@@ -12167,7 +12247,8 @@ enum EditorOpenIntent { case warm, open }
         isSaving = true
         defer { if editorOperationIdentity == identity { isSaving = false } }
         do {
-            let variant = try await api.editorVariant(jobID: jobID, variantID: variantKey)
+            let variant: [String: JSONValue]
+            if let read { variant = read } else { variant = try await api.editorVariant(jobID: jobID, variantID: variantKey) }
             guard editorOperationIdentity == identity else { return .superseded }
             let latestBaseline = variantBaseline(variant)
             let generation = latestBaseline.isEmpty ? document.revision.baseGeneration : latestBaseline
@@ -12438,6 +12519,7 @@ enum EditorOpenIntent { case warm, open }
             || NativePhoneTalkingSource.scenes(in: document) != NativePhoneTalkingSource.scenes(in: cleanDocument))
         setAuthoritativeDuration(Self.number(target.variant?["duration_s"]))
         refreshDuration()
+        adoptFinishedRender(from: target.variant)
         if creatorReplayed, converged.replacedCreatorEdits || (target.isNewVersion && converged.document != before) {
             showConvergeNotice(replaced: converged.replacedCreatorEdits, canUndo: pushedUndo)
         }
@@ -13537,7 +13619,6 @@ enum EditorOpenIntent { case warm, open }
     private func acknowledge(_ sections: Set<EditorSection>, generation: String, submittedDocument: EditorDocument) {
         guard !sections.isEmpty else { return }
         if document.revision.baseGeneration != generation {
-            finishedRenderIsCurrent = false
             finishedRenderRecoveryTask?.cancel()
             finishedRenderRecoveryInFlight = false
         }
@@ -13669,8 +13750,6 @@ enum EditorOpenIntent { case warm, open }
         // when composing a source preview fails. Always retain the latest
         // authoritative URL, even if an editable source player currently owns
         // the canvas; failures can then restore the correct finished render.
-        finishedRenderURL = url
-        finishedRenderDuration = preferredDuration
         // `isCurrent` is false when the caller already knows this render
         // predates the document it just loaded (server render_status not
         // "ready" — a save queued a re-render that hasn't finished yet).
@@ -13682,7 +13761,7 @@ enum EditorOpenIntent { case warm, open }
         // to take over. Untrusted here only gates *display* during that
         // window. A failed source preview must keep this fence too: an older
         // render cannot represent the saved document or replace its error.
-        finishedRenderIsCurrent = isCurrent
+        finishedRender = FinishedRender(url: url, generation: isCurrent ? document.revision.baseGeneration : nil, duration: preferredDuration)
         guard sourcePreviewState == .idle || sourcePreviewState.isFailure || player == nil else { return }
         installPlayer(item: AVPlayerItem(url: url), preferredDuration: preferredDuration)
         finishedRenderPlayer = player
@@ -13692,11 +13771,26 @@ enum EditorOpenIntent { case warm, open }
     /// its editable source composition is rebuilding. Replacing the stale
     /// source player here keeps video visible through that preparation window.
     func installFinishedRenderPlayer(url: URL, preferredDuration: TimeInterval? = nil) {
-        finishedRenderURL = url
-        finishedRenderDuration = preferredDuration
-        finishedRenderIsCurrent = true
+        finishedRender = FinishedRender(url: url, generation: document.revision.baseGeneration, duration: preferredDuration)
         installPlayer(item: AVPlayerItem(url: url), preferredDuration: preferredDuration)
         finishedRenderPlayer = player
+    }
+
+    /// The document just moved onto `variant`'s version: take its finished video in the same step. A variant still
+    /// rendering serves the previous video, which stays recorded under its own version.
+    private func adoptFinishedRender(from variant: [String: JSONValue]?) {
+        guard variant?["render_status"]?.stringValue == "ready", let output = variant?["output_url"]?.stringValue, let url = URL(string: output) else { return }
+        let generation = variantBaseline(variant)
+        guard generation == document.revision.baseGeneration,
+              finishedRender?.generation != generation || finishedRender?.url.path != url.path else { return }
+        deviceOutputURL = nil
+        startPlaybackRecoveryEpisode()
+        if player != nil, player === finishedRenderPlayer {
+            installFinishedRenderPlayer(url: url, preferredDuration: authoritativeDuration)
+        } else {
+            finishedRender = FinishedRender(url: url, generation: generation, duration: authoritativeDuration)
+            finishedRenderPlayer = nil
+        }
     }
 
     /// Release builds otherwise learn nothing when the live preview cannot be built (only DEBUG logs it), so a
@@ -13726,11 +13820,8 @@ enum EditorOpenIntent { case warm, open }
         reportPreviewFailure(error)
         previewRecovery = NativePreviewRecovery(error)
         previewRecoveryPending = true
-        let finishedWasCurrent = finishedRenderIsCurrent
         restoreFinishedRenderFallback()
         if (reloadsLatestOnConflict && reloadLatestAfterPreviewConflict(error)) || retrySourcePreviewQuietly(after: error) {
-            // KRI-535: while the quiet rebuild runs, a render older than a staged edit stays hidden.
-            finishedRenderIsCurrent = finishedWasCurrent
             if canPlayCanvasVideo { startPendingPlaybackIfPossible() }
             return
         }
@@ -13843,8 +13934,8 @@ enum EditorOpenIntent { case warm, open }
         isPlaying = false
         failureHandledItem = nil
         if wantsPlayback || previewPresentationActive { activatePreviewAudio() }
-        if player != nil, player === finishedRenderPlayer, let url = playableDeviceOutputURL ?? finishedRenderURL {
-            reinstallFinishedRender(url: url, preferredDuration: finishedRenderDuration)
+        if player != nil, player === finishedRenderPlayer, let url = playableDeviceOutputURL ?? finishedRender?.url {
+            reinstallFinishedRender(url: url, preferredDuration: finishedRender?.duration)
         }
         pendingPlayRequest = wantsPlayback
         guard api != nil, jobID != nil, variantKey != nil, sourcePreviewState != .idle else {
@@ -13884,9 +13975,9 @@ enum EditorOpenIntent { case warm, open }
 
     /// Swaps in a new finished-render player without changing whether that render is current.
     private func reinstallFinishedRender(url: URL, preferredDuration: TimeInterval?) {
-        let isCurrent = finishedRenderIsCurrent
+        let generation = finishedRender?.generation
         installFinishedRenderPlayer(url: url, preferredDuration: preferredDuration)
-        finishedRenderIsCurrent = isCurrent
+        finishedRender?.generation = generation
     }
 
     /// The Retry and Try again buttons: every automatic recovery starts over, a dead finished render is
@@ -13901,9 +13992,9 @@ enum EditorOpenIntent { case warm, open }
         startPlaybackRecoveryEpisode()
         // A Retry after a conflict may reload the newest version once more.
         previewConflictReloadGeneration = nil
-        if finishedRenderIsDead, let url = playableDeviceOutputURL ?? finishedRenderURL {
+        if finishedRenderIsDead, let url = playableDeviceOutputURL ?? finishedRender?.url {
             finishedRenderRecoveryTask?.cancel(); finishedRenderRecoveryInFlight = false
-            reinstallFinishedRender(url: url, preferredDuration: finishedRenderDuration)
+            reinstallFinishedRender(url: url, preferredDuration: finishedRender?.duration)
         }
         await prepareSourcePreview()
     }
@@ -13968,7 +14059,7 @@ enum EditorOpenIntent { case warm, open }
             guard let failedPlayer, self.player === failedPlayer else { return }
             guard let next else { self.surfaceUnplayableFinishedRender(); return }
             NativePreviewDiagnostics.record("finished-render-retry", fields: ["attempt": String(attempt), "source": next.source])
-            self.reinstallFinishedRender(url: next.url, preferredDuration: self.finishedRenderDuration)
+            self.reinstallFinishedRender(url: next.url, preferredDuration: self.finishedRender?.duration)
             self.startPendingPlaybackIfPossible()
         }
     }
@@ -13979,7 +14070,7 @@ enum EditorOpenIntent { case warm, open }
             return !url.isFileURL || FileManager.default.fileExists(atPath: url.path) ? url : nil
         }
         if let device = untried(playableDeviceOutputURL) { return (device, "device") }
-        if let finished = untried(finishedRenderURL) { return (finished, "finished") }
+        if let finished = untried(finishedRender?.url) { return (finished, "finished") }
         if let api, let jobID, let fresh = try? await api.playbackURL(jobID: jobID) { return (fresh, "fresh") }
         // Nothing new to try: the same link again still beats giving up after a moment's failure,
         // unless it is a file that simply isn't there.
@@ -14023,17 +14114,17 @@ enum EditorOpenIntent { case warm, open }
 
     private func restoreFinishedRenderFallback() {
         // A staged AI edit keeps the finished video too, shown as the version before that edit (KRI-1230).
-        guard let finishedRenderURL,
+        guard let finishedRender,
               chatStagedDocument != nil || (finishedRenderIsCurrent && !hasUnsavedChanges) else { return }
         guard player === finishedRenderPlayer else {
-            reinstallFinishedRender(url: finishedRenderURL, preferredDuration: finishedRenderDuration)
+            reinstallFinishedRender(url: finishedRender.url, preferredDuration: finishedRender.duration)
             return
         }
         // KRI-587: a finished render that died while the editable preview was building (its message was
         // held back) would otherwise stay a black box under the fallback card. A retry on its way wins.
         guard finishedRenderIsDead, !finishedRenderRecoveryInFlight else { return }
         finishedRenderRetryCount = 0
-        reinstallFinishedRender(url: playableDeviceOutputURL ?? finishedRenderURL, preferredDuration: finishedRenderDuration)
+        reinstallFinishedRender(url: playableDeviceOutputURL ?? finishedRender.url, preferredDuration: finishedRender.duration)
     }
 
     /// How far playback may have moved on while a live item warmed before that player is still adopted.
@@ -14400,6 +14491,7 @@ enum EditorOpenIntent { case warm, open }
             var newerGeneration: String?
             var newerSightings = 0
             var recovering = wasSlow
+            var heldBecause: String?
             var waits = !readsNow
             while true {
                 guard !Task.isCancelled else { return }
@@ -14453,8 +14545,23 @@ enum EditorOpenIntent { case warm, open }
                     || variant["render_status"]?.stringValue == "needs_attention"
                     || (variant["render_status"]?.stringValue == "ready" && variantGeneration != generation)
                 )
-                if refreshDevice && !exhausted {
+                // A slow poll restarted by a landing asks the phone too: without it, telling this Save's own video from
+                // another version takes a second read 300 s later.
+                let landing = readsNow && answered == 1
+                if refreshDevice && (!exhausted || landing) {
                     await self.refreshDeviceRender()
+                    guard !Task.isCancelled, self.editorOperationIdentity == identity, self.pendingPreviewGeneration == generation else { return }
+                }
+                // KRI-1913: a render this phone missed, or parked, is otherwise restarted only by the chat's own poll or a
+                // recheck up to 300 s away. A status read every 15 answers, and only while nothing here works on it.
+                if !refreshDevice, !exhausted, answered % 15 == 5, variantGeneration == generation,
+                   variant["render_status"]?.stringValue == "awaiting_device", let key = self.deviceRenderKey,
+                   let reason = await self.deviceRenders?.idleReason(key, generation: generation) {
+                    if reason != heldBecause {
+                        heldBecause = reason
+                        NativePreviewDiagnostics.record("device-render-held", fields: ["reason": reason, "polls": String(answered)])
+                    }
+                    await self.refreshDeviceRender(idleGeneration: generation)
                     guard !Task.isCancelled, self.editorOperationIdentity == identity, self.pendingPreviewGeneration == generation else { return }
                 }
                 if self.applyPreviewVariant(variant, generation: generation) { self.previewObservationTerminal = true; return }
@@ -14545,9 +14652,7 @@ enum EditorOpenIntent { case warm, open }
             startPlaybackRecoveryEpisode()
             if keepsPreviewOnSave, retainedPreview != nil || (sourcePreview != nil && player?.currentItem === sourcePreview?.preview.playerItem) {
                 // KRI-1678: the live preview kept through the rebase stays on screen; the new video is its fallback.
-                finishedRenderURL = url
-                finishedRenderDuration = authoritativeDuration
-                finishedRenderIsCurrent = true
+                finishedRender = FinishedRender(url: url, generation: currentGeneration, duration: authoritativeDuration)
             } else {
                 installFinishedRenderPlayer(url: url, preferredDuration: authoritativeDuration)
             }
@@ -14740,6 +14845,7 @@ enum EditorOpenIntent { case warm, open }
         cleanDocument = document
         undoStack.removeAll()
         redoStack.removeAll()
+        rebaseActiveGestureHistoryAfterDurableSave()
         changedSections.removeAll()
         explicitlyDirtySections.removeAll()
         pendingRenderRetrySections.removeAll()
@@ -14757,18 +14863,16 @@ enum EditorOpenIntent { case warm, open }
     /// local follow-up edits. The clean baseline and history snapshots must
     /// move with the document or the next commit will use the old generation.
     private func rebaseGenerationPreservingLocalEdits(_ generation: String) {
-        document.revision.baseGeneration = generation
-        cleanDocument.revision.baseGeneration = generation
-        undoStack = undoStack.map { snapshot in
-            var value = snapshot
+        func moved(_ value: EditorDocument) -> EditorDocument {
+            var value = value
             value.revision.baseGeneration = generation
             return value
         }
-        redoStack = redoStack.map { snapshot in
-            var value = snapshot
-            value.revision.baseGeneration = generation
-            return value
-        }
+        document = moved(document)
+        cleanDocument = moved(cleanDocument)
+        undoStack = undoStack.map(moved)
+        redoStack = redoStack.map(moved)
+        mapOpenBaselines(moved)
         // The follow-up edit remains in `document`, but all resolved media is
         // owned by the preceding generation. Rebuild it so device narration
         // is fetched from the newly published recipe and fenced to this base.
