@@ -2060,9 +2060,11 @@ enum EditorOpenIntent { case warm, open }
     @discardableResult
     func previewFrameWasShown(player shownPlayer: AVPlayer, ticket: NativeEditorPreviewWork?, layerStartedEmpty: Bool = false) -> Bool {
         if var pending = awaitedPreviewFrame, pending.ticket == ticket {
-            guard pending.player === shownPlayer, layerStartedEmpty || !pending.isSwap else { return false }
-            pending.layerReady = true
-            awaitedPreviewFrame = pending
+            guard pending.player === shownPlayer else { return false }
+            if layerStartedEmpty || !pending.isSwap {
+                pending.layerReady = true
+                awaitedPreviewFrame = pending
+            }
             admitAwaitedFrameIfShown()
             // A swap's report stays on offer until a frame of the new video is accepted with it.
             return !pending.isSwap || awaitedPreviewFrame == nil

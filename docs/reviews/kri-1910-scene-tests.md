@@ -187,11 +187,13 @@ All in `NativeEditorPreviewWorkSessionTests`:
 | 1, no kept picture (how the UI test gets there) | `testTheOldVideosReadyReportAfterASwapIsNotTheEditsPictureWithoutAKeptOneEither` |
 | 1, 3 playing | `testAPlayingSwapWaitsForAFrameTheNewVideoPlayed` |
 | 3, 6 | `testTheNewVideosStillIsEnoughHoweverLateItsItemOrItsLayerIs` |
+| 3, still before the canvas, and after it | `testAStillThatLandsBeforeTheCanvasPresentsIsNotLost`, `testAStillThatLandsAfterTheCanvasPresentsCompletesTheHandOffItself` |
 | 4 | `testAStillThatCannotBeDrawnEndsTheWaitWithoutFailingTheNewPreview` |
 | 5 | `testADragBeforeTheStillLandsShowsTheNewVideoAtOnce` |
 | 7 | `testReadyCompositionStillWaitsForTheOwnedSurfaceAdmissionCallback` (unchanged) |
 | 8, 9 (negative control) | `testAnOldReadyReportThatIsNeverTakenBackCountsForNothing`, and the UI test above |
 | 9, 10 on real layers | `NativeEditorPlayerLayerTests.testEveryVideoReportsFromALayerThatNeverShowedAnotherOne` |
+| An in-place edit keeps its player and its layer | the same layer test (same layer on a new ticket), and `NativeEditorPlaybackAdmissionUITests` (same player and item while playing) |
 
 `NativeEditorPlaybackFrameReceiptTests.testAFreshCompositionsFramesCountOnlyUntilItsFirstUpdate`
 covers the engine half.

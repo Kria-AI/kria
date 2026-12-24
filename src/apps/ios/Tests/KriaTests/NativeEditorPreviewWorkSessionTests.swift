@@ -426,6 +426,59 @@ import XCTest
         XCTAssertNil(session.previousPreviewPresentation)
     }
 
+    /// 3: the still lands while no canvas presents the preview. It is the picture on screen, so once one does, any ready
+    /// report of its layer completes the hand-off.
+    func testAStillThatLandsBeforeTheCanvasPresentsIsNotLost() async throws {
+        let (session, stills) = try await pausedSwapWithoutACanvas()
+        defer { session.endPreviewPresentation(); stills.failAll() }
+        let drawn = await until {
+            stills.finishAll()
+            return session.scrubPreviewFrame != nil
+        }
+        XCTAssertTrue(drawn)
+        XCTAssertFalse(session.previewShowsCurrentEdit, "nobody sees it yet")
+
+        session.beginPreviewPresentation()
+        let player = try XCTUnwrap(session.player), ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket)
+        XCTAssertTrue(session.previewFrameWasShown(player: player, ticket: ticket))
+        XCTAssertTrue(session.previewShowsCurrentEdit)
+    }
+
+    /// The other order: the canvas and its layer are there first. Neither an old ready report (1) nor the new layer's own
+    /// one is the edit's picture while the still is missing; the still then needs no further report.
+    func testAStillThatLandsAfterTheCanvasPresentsCompletesTheHandOffItself() async throws {
+        let (session, stills) = try await pausedSwapWithoutACanvas()
+        defer { session.endPreviewPresentation(); stills.failAll() }
+        session.beginPreviewPresentation()
+        let player = try XCTUnwrap(session.player), ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket)
+        for startedEmpty in [false, true] {
+            XCTAssertFalse(session.previewFrameWasShown(player: player, ticket: ticket, layerStartedEmpty: startedEmpty))
+            XCTAssertFalse(session.previewShowsCurrentEdit, "ready without a frame of the edit, layer started empty: \(startedEmpty)")
+        }
+        XCTAssertNil(session.scrubPreviewFrame)
+
+        let shown = await until {
+            stills.finishAll()
+            return session.previewShowsCurrentEdit
+        }
+        XCTAssertTrue(shown)
+        XCTAssertNotNil(session.scrubPreviewFrame)
+    }
+
+    /// One paused preview replaced another, its still is held back, and no canvas presents it.
+    private func pausedSwapWithoutACanvas() async throws -> (NativeEditorSession, HeldStills) {
+        let file = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
+        let stills = HeldStills()
+        let session = NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
+                                          operations: LocalEditorOperations(), previewFrameRenderer: stills.render)
+        await session.prepareFixtureSourcePreview(url: file)
+        let first = try XCTUnwrap(session.player)
+        await session.prepareFixtureSourcePreview(url: file)
+        try await waitForReadyItem(of: session)
+        XCTAssertFalse(session.player === first, "one preview replaced another")
+        return (session, stills)
+    }
+
     /// 4: the preview itself is fine, only its still is not.
     func testAStillThatCannotBeDrawnEndsTheWaitWithoutFailingTheNewPreview() async throws {
         let file = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
@@ -523,6 +576,7 @@ import XCTest
         waiting[index].continuation = nil
         continuation.resume(throwing: Failure())
     }
+    func finishAll() { waiting.indices.forEach { finish(at: $0) } }
     func failAll() { waiting.indices.forEach { fail(at: $0) } }
 
     private static func picture(at time: CMTime) -> NativePreviewFrame {
