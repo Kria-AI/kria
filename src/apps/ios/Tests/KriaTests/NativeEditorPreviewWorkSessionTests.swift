@@ -465,17 +465,20 @@ import XCTest
         XCTAssertNotNil(session.scrubPreviewFrame)
     }
 
-    /// One paused preview replaced another, its still is held back, and no canvas presents it.
+    /// The paused live preview replaced the finished video, its still is held back, and no canvas presents it.
+    /// Building the same live preview twice is no swap: without a retained picture the second build updates the item on
+    /// screen in place and keeps its player.
     private func pausedSwapWithoutACanvas() async throws -> (NativeEditorSession, HeldStills) {
         let file = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
         let stills = HeldStills()
         let session = NativeEditorSession(draft: NativeEditorUITestFixtures.draft(for: .sourceText),
                                           operations: LocalEditorOperations(), previewFrameRenderer: stills.render)
-        await session.prepareFixtureSourcePreview(url: file)
-        let first = try XCTUnwrap(session.player)
+        session.installFinishedRenderPlayer(url: file)
+        try await waitForReadyItem(of: session)
+        let finishedPlayer = try XCTUnwrap(session.player)
         await session.prepareFixtureSourcePreview(url: file)
         try await waitForReadyItem(of: session)
-        XCTAssertFalse(session.player === first, "one preview replaced another")
+        XCTAssertFalse(session.player === finishedPlayer, "the live preview replaced the finished video")
         return (session, stills)
     }
 

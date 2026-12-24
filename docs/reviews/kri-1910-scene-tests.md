@@ -219,6 +219,15 @@ kept player and ticket could never count again. The canvas always reports the cu
 ones, and now the helper does too. The test also holds the still back now: a ready layer
 without the picture must not count and must send nothing, and only then is the still drawn.
 
+Run 51599806594, attempt 4 (head `2efdd8d6e`), was the first to run the two tests for a still
+around the canvas (`testAStillThatLandsBeforeTheCanvasPresentsIsNotLost`,
+`testAStillThatLandsAfterTheCanvasPresentsCompletesTheHandOffItself`). They were the only
+failures in 4,121 unit tests, both in the shared set-up: it built the same live preview twice
+and expected a second player. Without a retained picture that is an in-place update, which
+keeps the player, so no swap took place and neither test reached its case. The set-up now
+lets the live preview replace the finished video, which always installs a new player. The
+assertions and the app are unchanged.
+
 **Not changed here, older than this PR (KRI-1680):** that re-read replaces the preview even
 when the server has nothing newer. The loaded document carries revision number 0 and the
 re-read one none, so they compare as different and the preview is built again.
