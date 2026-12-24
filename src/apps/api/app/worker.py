@@ -88,6 +88,7 @@ celery_app = Celery(
         "app.tasks.creator_memory",
         "app.tasks.slide_post_ai_delivery",
         "app.tasks.request_following",
+        "app.tasks.creator_incidents",
         "app.tasks.speech_cleanup_analysis",
         "app.tasks.mobile_upload_cleanup",
         "app.tasks.storage_retention",
@@ -134,6 +135,7 @@ MAINTENANCE_TASK_NAMES: tuple[str, ...] = (
     "tasks.poll_fal_music_job",
     "tasks.reconcile_export_verifications",
     "app.tasks.request_following.collect",
+    "app.tasks.creator_incidents.refresh",
     "tasks.sweep_stale_jobs",
     "tasks.cleanup_agent_runs",
     "tasks.purge_expired_ai_caches",
@@ -313,6 +315,11 @@ celery_app.conf.update(
         "request-following-collection": {
             "task": "app.tasks.request_following.collect",
             "schedule": 900.0,
+        },
+        # KRI-1809: code-only repeat-failure incidents; a no-op until its flag is on.
+        "creator-incidents-refresh": {
+            "task": "app.tasks.creator_incidents.refresh",
+            "schedule": 600.0,
         },
         "reconcile-creator-preparation": {
             "task": "tasks.reconcile_creator_preparations",

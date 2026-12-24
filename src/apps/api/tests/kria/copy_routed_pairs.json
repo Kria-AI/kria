@@ -5002,6 +5002,81 @@
    "Son değişikliğimi şu an sohbetten geri alamıyorum, o yüzden her şeyi olduğu gibi bıraktım ve yeni değişikliği de yapmadım. Neyi değiştireyim, tam olarak söyle; yalnızca onu yapayım."
   ],
   [
+   "app/kria/planner.py",
+   "I couldn't match your unsaved edits to my last change, so I didn't change anything. Save your edits first, then send that again.",
+   "Kaydedilmemiş düzenlemelerini son değişikliğimle eşleştiremedim, bu yüzden hiçbir şeyi değiştirmedim. Önce düzenlemelerini kaydet, sonra tekrar gönder."
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "that would move the captions lower, and you asked for them higher",
+   "bu altyazıları aşağı taşırdı, sen yukarı istedin"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "that would move the captions higher, and you asked for them lower",
+   "bu altyazıları yukarı taşırdı, sen aşağı istedin"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "the captions are already as high as they go",
+   "altyazılar zaten olabildiğince yukarıda"
+  ],
+  [
+   "app/agents/editor_ops_v2/caption_lines.py",
+   "the captions are already as low as they go",
+   "altyazılar zaten olabildiğince aşağıda"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions up a little",
+   "Altyazılar biraz yukarı taşındı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions down a little",
+   "Altyazılar biraz aşağı taşındı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions higher",
+   "Altyazılar daha yukarı taşındı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Moved the captions lower",
+   "Altyazılar daha aşağı taşındı"
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Clips are not open for your account yet.",
+   "Klipler hesabın için henüz açık değil."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "Kria cannot make this kind of clip right now.",
+   "Kria şu anda bu tür bir klip hazırlayamıyor."
+  ],
+  [
+   "app/routes/cutaways.py",
+   "You made all the clips you can today. Try again tomorrow.",
+   "Bugün yapabileceğin tüm klipleri yaptın. Yarın yeniden dene."
+  ],
+  [
+   "app/routes/instrumentals.py",
+   "Instrumentals are not open for your account yet.",
+   "Enstrümantal müzik hesabın için henüz açık değil."
+  ],
+  [
+   "app/routes/instrumentals.py",
+   "Kria cannot make an instrumental right now.",
+   "Kria şu anda enstrümantal müzik hazırlayamıyor."
+  ],
+  [
+   "app/routes/instrumentals.py",
+   "You made all the music you can today. Try again tomorrow.",
+   "Bugün yapabileceğin tüm müzikleri yaptın. Yarın yeniden dene."
+  ],
+  [
    "app/agents/editor_ops_v2/montage_captions.py",
    "Added captions to selected clips",
    "Seçilen kliplere altyazı eklendi"

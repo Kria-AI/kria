@@ -16,6 +16,13 @@ Failure list, written before the code:
   R12 a suggestion or test reaches fal or the paid quote path
   R13 Turkish creator copy is dropped
   R14 the live gate offers a proposal while GENERATED_CUTAWAYS_ENABLED is off
+
+Per-effect access (KRI-1834); the rows are docs/pipelines/generated-media-fal.md,
+"Per-effect access and reasons":
+
+  FM1 the new setting at its default changes who may use an effect
+  FM2 an effect switched off is still suggested
+  FM4 a refusal names the wrong gate, or one gate for all
 """
 
 from __future__ import annotations
@@ -26,6 +33,7 @@ from unittest.mock import patch
 
 import pytest
 
+from app.config import Settings, settings
 from app.services.effect_routing import (
     EFFECTS,
     TEMPLATE_VERSION,
@@ -306,3 +314,108 @@ def test_illustrative_and_instrumental_defaults():
     )
     assert music.effect_id == "11"
     assert music.endpoint == "elevenlabs/music/v2.5"
+
+
+_INTENT_OF_FAMILY = {
+    "two_anchor": "transition",
+    "illustrative": "cutaway",
+    "instrumental": "instrumental",
+}
+
+
+def _ask_for(effect_id: str) -> EffectAsk:
+    return _ask(
+        intent=_INTENT_OF_FAMILY[EFFECTS[effect_id].family],
+        requested_effect_id=effect_id,
+        inputs=FIXTURES[effect_id],
+    )
+
+
+def _invite(monkeypatch, ids=("user-1",)) -> None:
+    monkeypatch.setattr(settings, "generated_cutaways_enabled", True)
+    monkeypatch.setattr(settings, "generated_cutaways_user_ids", list(ids))
+
+
+def _refusal(effect_id: str) -> tuple[str, str | None]:
+    with pytest.raises(EffectRoutingRefused) as refused:
+        suggest_effect("user-1", _ask_for(effect_id), FIXTURES)
+    return refused.value.code, getattr(refused.value, "reason", None)
+
+
+@pytest.mark.parametrize("invited", [["*"], ["user-1"]])
+@pytest.mark.parametrize("effect_id", EFFECT_IDS)
+def test_fm1_an_invited_account_keeps_every_effect_at_the_default(monkeypatch, invited, effect_id):
+    """The pin: it never names the new setting, so it holds on main and after it."""
+    _invite(monkeypatch, invited)
+    ask = _ask_for(effect_id)
+    assert suggest_effect("user-1", ask, FIXTURES) == propose_effect(ask, FIXTURES)
+
+
+@pytest.mark.parametrize("effect_id", EFFECT_IDS)
+def test_fm1_an_account_off_the_list_is_still_refused(monkeypatch, effect_id):
+    _invite(monkeypatch, ["someone-else"])
+    assert _refusal(effect_id)[0] == "unavailable"
+
+
+def test_fm1_the_switch_ships_empty_and_star_or_every_id_mean_the_same():
+    assert Settings.model_fields["generated_effects_enabled_ids"].default == []
+    for listed in ([], ["*"], list(EFFECT_IDS)):
+        assert all(
+            settings.model_copy(
+                update={"generated_effects_enabled_ids": listed}
+            ).generated_effect_enabled(effect_id)
+            for effect_id in EFFECT_IDS
+        ), listed
+
+
+def test_fm2_a_switched_off_effect_is_not_suggested(monkeypatch):
+    _invite(monkeypatch)
+    monkeypatch.setattr(settings, "generated_effects_enabled_ids", ["09"])
+    assert _refusal("01") == ("unavailable", "effect_off")
+    assert _refusal("11") == ("unavailable", "effect_off")
+    assert suggest_effect("user-1", _ask_for("09"), FIXTURES).effect_id == "09"
+    with pytest.raises(EffectRoutingRefused):  # "transition" defaults to 01
+        suggest_effect("user-1", _ask(requested_effect_id=None), FIXTURES)
+    cutaway = _ask(intent="cutaway", requested_effect_id=None, inputs={}, duration_s=3.0)
+    assert suggest_effect("user-1", cutaway, FIXTURES).effect_id == "09"
+
+
+def test_fm2_a_native_edit_is_still_offered_when_its_effect_is_off(monkeypatch):
+    _invite(monkeypatch)
+    monkeypatch.setattr(settings, "generated_effects_enabled_ids", ["11"])
+    proposal = suggest_effect("user-1", _ask(creator_footage_fits=True), FIXTURES)
+    assert (proposal.route, proposal.effect_id) == ("native", None)
+
+
+def test_fm2_a_list_that_names_no_real_id_switches_every_effect_off(monkeypatch):
+    _invite(monkeypatch)
+    monkeypatch.setattr(settings, "generated_effects_enabled_ids", ["9"])
+    assert {_refusal(effect_id) for effect_id in EFFECT_IDS} == {("unavailable", "effect_off")}
+
+
+@pytest.mark.parametrize(
+    "switch, value, reason",
+    [
+        ("generated_cutaways_enabled", False, "feature_off"),
+        ("generated_cutaways_user_ids", ["someone-else"], "not_invited"),
+        ("generated_effects_enabled_ids", ["11"], "effect_off"),
+    ],
+)
+def test_fm4_a_refused_suggestion_names_its_gate(monkeypatch, switch, value, reason):
+    _invite(monkeypatch)
+    monkeypatch.setattr(settings, switch, value)
+    assert _refusal("01") == ("unavailable", reason)
+
+
+def test_fm4_the_reasons_are_the_ones_the_app_reads():
+    from app.services.effect_routing import UnavailableReason
+
+    assert {reason.value for reason in UnavailableReason} == {
+        "feature_off",
+        "not_invited",
+        "needs_scenes",
+        "effect_off",
+        "update_app",
+        "budget_out",
+        "daily_limit",
+    }

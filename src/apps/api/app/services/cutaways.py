@@ -32,6 +32,12 @@ from app.services.client_protocol import (
     current_client_features,
     parse_client_features,
 )
+from app.services.effect_routing import (
+    UnavailableReason,
+    budget_reason,
+    family_unavailable,
+    listed,
+)
 from app.services.fal_video_jobs import (
     HAPPY_WAN_PRIME_T2V,
     MAX_ADMISSION_TRIES,
@@ -60,16 +66,40 @@ _NO_EDIT = frozenset({"not_editable", "no_video", "project_archived"})
 _EPS = 1e-3
 
 
-class CutawayRefused(Exception):
-    """``code`` is one of the contract's refusal codes."""
+# The registry's text-to-video effects (`effect_routing.EFFECTS`). A clip request names no effect:
+# these routes make one kind of clip, so the two ids are one shared purchase switch. Listing either
+# opens new clips; only leaving both out closes them.
+CUTAWAY_EFFECTS = ("09", "10")
 
-    def __init__(self, code: str) -> None:
+
+class CutawayRefused(Exception):
+    """``code`` is one of the contract's refusal codes; ``reason`` says which gate, when one did."""
+
+    def __init__(self, code: str, reason: UnavailableReason | None = None) -> None:
         self.code = code
+        self.reason = reason or (
+            UnavailableReason.BUDGET_OUT if code == "budget_unavailable" else None
+        )
         super().__init__(code)
 
 
+def closed_reason(user_id: uuid.UUID) -> UnavailableReason | None:
+    """Why this account may not use clips at all, the ones it has included, or None."""
+    if reason := family_unavailable(user_id, "illustrative"):
+        return reason
+    if not generated_scenes_available(user_id):
+        return UnavailableReason.NEEDS_SCENES
+    return None
+
+
+def unavailable_reason(user_id: uuid.UUID) -> UnavailableReason | None:
+    """Why this account may not buy a new clip now, or None when it may. The effect list closes
+    only this: listing, polling, choosing and Undo keep working for clips already bought."""
+    return closed_reason(user_id) or listed(CUTAWAY_EFFECTS)
+
+
 def available(user_id: uuid.UUID) -> bool:
-    return settings.generated_cutaways_for(user_id) and generated_scenes_available(user_id)
+    return unavailable_reason(user_id) is None
 
 
 def build_ok(protocol: int | None, features: object = None) -> bool:
@@ -86,9 +116,21 @@ def build_ok(protocol: int | None, features: object = None) -> bool:
     )
 
 
+def unavailable_to(
+    user_id: uuid.UUID, native_client: bool, protocol: int | None
+) -> UnavailableReason | None:
+    """Why the app may not show clips to this account, or None when it may: the gate of the routes
+    for clips already bought. With only the effect list closed the app keeps the creator's clips and
+    their controls, and a new quote is refused with ``effect_off``. A server gate is named first, so
+    the app is told to update only when that helps."""
+    if reason := closed_reason(user_id):
+        return reason
+    return None if native_client and build_ok(protocol) else UnavailableReason.UPDATE_APP
+
+
 def capability(user_id: uuid.UUID, native_client: bool, protocol: int | None) -> bool:
-    """May the app offer clips to this account? The same gate as every route here."""
-    return bool(native_client and build_ok(protocol) and available(user_id))
+    """May the app show clips to this account?"""
+    return unavailable_to(user_id, native_client, protocol) is None
 
 
 class Left(NamedTuple):
@@ -716,10 +758,14 @@ def _take_view(take: GeneratedMediaOperation) -> dict[str, Any]:
     else:
         state, can_choose = "failed", take.state == "provider_complete"
         code = _FAILED_AS.get(take.failure_code, "clip_failed")
+    reason = None
+    if code == "budget_unavailable":
+        reason = budget_reason(take.request_metadata.get("ledger_refusal"))
     return {
         "take_id": str(take.id),
         "state": state,
         "code": code,
+        "reason": reason,
         "can_choose": can_choose,
         "asset_id": str(take.asset_id) if take.asset_id else None,
         "created_at": take.created_at,
