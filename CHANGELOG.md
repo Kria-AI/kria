@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.96.0] - 2026-12-25
+
+### Fixed
+- fix(ios): a saved edit can always be shared (KRI-1913) (#2897) <!-- release-pr: 2897 -->
+
 ## [0.92.95.0] - 2026-12-25
 
 ### Changed
