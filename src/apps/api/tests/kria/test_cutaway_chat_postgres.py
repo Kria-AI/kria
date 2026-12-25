@@ -10,7 +10,8 @@ Failure list:
   H5 the creator's own footage already shows the words: name it, offer no clip. The same passage
      asked for again gets the clip, also after a reload, in other words, or on the cut video.
      A turn that runs twice answers the same twice. EN, TR and DE. Weaker matches still offer:
-     one shared word, two of four words, only the file name, another idea, another passage.
+     one shared word (also in two forms), two of four words, only the file name, another idea,
+     another passage. The edit's own talking take is not footage.
   H5b a generated scene whose words match is not creator footage; the turn still offers.
   H5c one shared word is not a reason to refuse the clip.
   H6 flag off, or a build without protocol 78 and generatedCutaways: no family, no offer.
@@ -39,7 +40,7 @@ import pytest
 from app.config import settings
 from app.database import AsyncSessionLocal, sync_session
 from app.kria import cutaway_chat
-from app.models import CreationThread, CreatorAgentSession, Job, PlanItemAsset
+from app.models import CreationThread, CreatorAgentSession, Job, PlanItem, PlanItemAsset
 from app.services import cutaways
 from app.services.client_protocol import (
     bind_sending_build,
@@ -258,25 +259,67 @@ async def test_h5_german_footage(world, rig, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("footage", "idea"),
+    ("footage", "quote", "idea"),
     [
-        ({"user_context": None, "source_filename": "scored-goals.mp4"}, ""),
-        ({"user_context": "goals on the board"}, ""),
-        ({}, "golden trophy rising from wet grass"),
+        ({"user_context": None, "source_filename": "scored-goals.mp4"}, QUOTE, ""),
+        ({"user_context": "goals on the board"}, QUOTE, ""),
+        ({"user_context": "Goal posts in the garage"}, "goals", ""),
+        ({"user_context": "Goal posts in the garage"}, "goals", "a goal"),
+        ({}, QUOTE, "golden trophy rising from wet grass"),
     ],
-    ids=["file name only", "one word", "another picture"],
+    ids=["file name only", "one word", "her only word", "one word twice", "another picture"],
 )
-async def test_h5_a_weak_match_still_offers_the_clip(world, rig, footage, idea):
+async def test_h5_a_weak_match_still_offers_the_clip(world, rig, footage, quote, idea):
     _own_footage(world, **footage)
-    turn = await cc.chat(world, rig, _asking(QUOTE, **({"idea": idea} if idea else {})))
+    turn = await cc.chat(world, rig, _asking(quote, **({"idea": idea} if idea else {})))
     assert turn["cutaway_actions"] and "Make clip" in turn["reply"]
     assert "I can still make a new one" in turn["reply"]
 
 
-def test_h5_the_share_of_words_that_counts_as_already_shown():
-    def row(text: str) -> cutaway_chat.FootageRow:
-        return cutaway_chat.FootageRow("video", "ready", {"description": text}, None, None)
+async def test_h5_the_edits_own_talking_take_is_not_footage(world, rig):
+    said = "A man tells the camera he scored 12 goals this season"
+    _own_footage(world, user_context=None, source_filename="goals.mp4", analysis={"subject": said})
+    (take,) = [v for v in world.visuals() if v.source_filename == "goals.mp4"]
+    with sync_session() as db:
+        item = db.get(PlanItem, world.edit.item_id)
+        source = {"asset_id": str(take.id), "gcs_path": take.gcs_path, "generation": "1"}
+        first, *rest = item.clip_assignments
+        item.clip_assignments = [{**first, "pool_source": source}, *rest]
+        db.commit()
+    turn = await cc.chat(world, rig, EN)
+    assert turn["cutaway_actions"] and "Make clip" in turn["reply"]
+    assert "already have" not in turn["reply"] and "goals.mp4" not in turn["reply"]
 
+
+def row(text: str) -> cutaway_chat.FootageRow:
+    return cutaway_chat.FootageRow("video", "ready", {"description": text}, None, None)
+
+
+@pytest.mark.parametrize(
+    ("footage", "quote", "idea", "shown"),
+    [
+        ("Takım otobüsü", "takımımız takım gibi", "", False),
+        ("Stadyum girişi", "stadyumda", "stadyum", False),
+        ("Stadyumun girişi, stadyumda gece", "stadyumda", "stadyumun", False),
+        ("Altın gol, golü atan ayak", "gol", "golü", False),
+        ("Goal posts, a goal and two goals", "goals", "a goal", False),
+        ("Goal posts in the garage", "goals from our goalkeeper", "", False),
+        ("Pokal im Regal", "die Pokale", "ein Pokal", False),
+        # Two words of three: the repeated one does not make it three of four.
+        ("A goal and a trophy", "goals, a trophy and grass", "a goal on grass", False),
+        # Three words of four: the repeated missing one does not make it three of five.
+        ("A goal, a trophy, wet grass", "goal, trophy, grass, stadiums, stadium", "", True),
+        ("Two goals at the stadium", "I scored goals", "a goal in the stadium", True),
+        ("Takım stadyumda kupa kaldırıyor", "Takımımız stadyumda", "", True),
+        ("Die Mannschaft hebt den Pokal", "Unsere Mannschaft, der Pokal", "Pokal", False),
+        ("Unsere Mannschaft hebt den Pokal", "Unsere Mannschaft, der Pokal", "", True),
+    ],
+)
+def test_h5_two_forms_of_a_word_are_one_word(footage, quote, idea, shown):
+    assert cutaway_chat.shows(row(footage), quote, idea) is shown
+
+
+def test_h5_the_share_of_words_that_counts_as_already_shown():
     said = "My sister and I were cooking fresh pasta in Naples last summer"
     assert not cutaway_chat.shows(row("A young woman cooking pasta"), said)
     assert cutaway_chat.shows(

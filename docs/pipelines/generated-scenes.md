@@ -1353,7 +1353,9 @@ the last word.
 is room, ending at the reaction. The phrase and the reaction are stored as seconds of the recording
 (`assembly_plan.punchlines`), and both are resolved again on every Save (all three Talking compile
 paths) and every read of the clip. A card outside comes back in; her own shorter trim inside stays.
-The card and its cue leave, and the speaker shows, with `punchline.reason`:
+On an open timeline the clip follows its words when she puts the parts in another order; when the
+words no longer play in one go, it uses the part that runs into the reaction. The card and its cue
+leave, and the speaker shows, with `punchline.reason`:
 
 | `reason` | When |
 | --- | --- |
@@ -1367,20 +1369,24 @@ not a change to the transcript.
 **The cue sound.** `POST /{item}/cutaways/{id}/cue` `{sound_effect_id}` puts one catalog sound at the clip's
 start as an ordinary `sound_effects` row; null takes it out. The card and the sound share
 `effect_group_id = "punchline:<cutaway_id>"`. Muting or removing the sound leaves the clip and its media
-id. Removing the clip removes the sound.
+id. Removing the clip removes the sound. The job keeps the clip's files and the cue's row ids
+(`assembly_plan.punchlines`, `paths` and `cues`), so both are still known when a phone sends them back
+without the group. A sound she added herself has another id and stays, also when it is the same one.
 
 | # | Failure | What must happen |
 | --- | --- | --- |
 | J1 | The clip is ready | 2 s ending at the reaction, never before the phrase; the group and media id survive a Save |
 | J2 | A price before approval, or after an edit | `idea_not_approved`, then `quote_changed`; nothing is bought |
+| J2b | The idea is edited after its clip was bought | Every answer names the object and action of the clip on screen, or of the one being made. The new text is in the idea |
+| J2c | A no and Make clip at the same time; more than 20 ideas | They take turns, so a refused idea is never bought; a bought idea is never dropped |
 | J3 | Another version, or an idea naming someone | The same prompt; `idea_not_allowed` |
-| J4 | The card is moved or trimmed, or a cut moves the words (rebuilt cut, Range, open timeline) | The clip stays between the words and the reaction |
+| J4 | The card is moved or trimmed, or a cut or another order of the parts moves the words (rebuilt cut, Range, open timeline) | The clip stays between the words and the reaction |
 | J5 | Revised words, short interval, rejected idea, also while the clip is still being made | The speaker shows, voice untouched, the paid take kept. Approving again allows it back |
 | J6 | Caption edited and cue muted, saved, reopened, saved again | The same media id and window |
-| J7 | The clip or the cue is removed | The clip takes its cue along; the cue leaves the clip |
+| J7 | The clip or the cue is removed, also after a phone dropped the group of both | The clip takes its cue along; the cue leaves the clip |
 | J8 | Her own reaction second | The clip ends there; out of bounds is `reaction_out_of_range` |
 | J9 | A phone saves an old card after a rejection, without the group | The joke does not come back |
-| J10 | Another account, an older app, effect 10 closed, a Voiceover | 404, 426, `unavailable`, `needs_speaker` |
+| J10 | Another account, an older app, effect 10 closed, a Voiceover, an archived project | 404, 426, `unavailable`, `needs_speaker`, `project_archived` |
 | J11 | An ordinary clip | No new field in the edit, the project or the plan |
 | J12 | The ideas, the clips, the project or the project list is read | No prompt in any answer (chat's stored offers included) |
 | J13 | A chat turn holds the draft while she says no or adds a cue | `busy`, and nothing changes |
@@ -1395,6 +1401,11 @@ others: `idea_not_found`, `idea_not_approved`, `idea_rejected`, `idea_not_allowe
 
 Not built: chat does not propose jokes yet. An open timeline with more than one source knows only the
 first take's words, so a joke on a later take goes back to the speaker at that Save.
+
+Accepted limit, rollback: code from before this feature refuses a saved lane row that has
+`effect_group_id` (`extra="forbid"` in `phone_subtitled_lanes`). Once the first joke is saved, a
+rollback past this feature breaks every later Save of that edit until the newer code is back. Edits
+without a joke are not touched.
 
 ```bash
 cd src/apps/api
@@ -1428,13 +1439,17 @@ written prompt is rejected for a capitalised name from the quote, with or withou
 
 **Her own footage first** (owner decision, 25 Dec 2026). Footage already shows a passage
 (`cutaway_chat.shows`) when it is a ready video the creator brought herself, never a generated
-one, and at least two different content words and three quarters of all the content words of the
-quote stand in what Kria saw in the footage or in what the creator wrote about it. Small words
+one, and at least two different content words and three quarters of all the different content words
+of the quote stand in what Kria saw in the footage or in what the creator wrote about it. Small words
 ("and", "bir", "und"), words under three letters and the file name do not count. Longer forms of a
-word do ("goals" for "goal"). With an `idea`, the footage must show the idea, alone or together with
+word do ("goals" for "goal"), but two forms are one word: words with the same first four letters count
+once. A talking video from Visuals that the edit already uses as a take is not footage here, for a
+weaker match either (`visual_talking_takes.without_adopted`). With an `idea`, the footage must show the idea, alone or together with
 the quote. The rule is strict on purpose: a miss only brings the footage and the offer together, as
 before, and a wrong hit costs the creator one more message. The words are compared as written, so
 a Turkish passage matches footage the creator described in Turkish, not Kria's English description.
+Accepted limit: only words are compared, not what the sentence says, so "I did not win the cup" counts
+as shown by "a man lifting a cup after a win". She gets the clip by asking again.
 
 The reply repeats the spoken words, names the footage and says that asking again brings a new clip.
 Nothing is started or stored but the passage itself, on the turn's own plan
@@ -1458,7 +1473,7 @@ Tests: `tests/kria/test_cutaway_chat_postgres.py`, `tests/agents/test_cutaway_ch
 | H3 | Pause cut before the words | `start_s` on the edited-video clock | 0 |
 | H4 | Collision (`no_room`) | Chat refusal; no event | 0 |
 | H5 | The creator's own footage already shows the words | Suggest only that footage; no offer, no claim that anything was prepared. Asking again for the passage (after a reload, in other words, after a later cut) brings the offer; a turn that runs twice answers the same | 0 |
-| H5c | Footage shares one word, only its file name matches, or it shows another picture than the idea | Name the footage and still offer the clip | 0 |
+| H5c | Footage shares one word (also in two forms), it is the edit's own talking take, only its file name matches, or it shows another picture than the idea | Name the footage, but never her own take, and still offer the clip | 0 |
 | H6 | Flag off, protocol below 78, or no `generatedCutaways` token | No family, no offer, op dropped; the event is hidden | 0 |
 | H7 | Quote after the offer | Stored prompt; digest stable | 0 |
 | H8 | Writer names a logo or a player | Rejected; the template is stored | 0 |

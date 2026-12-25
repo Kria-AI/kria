@@ -287,6 +287,8 @@ def set_cue(
             sound_effect_id=sound_effect_id,
         )
     except PlacementRefused as exc:
+        if exc.code == "not_editable":
+            raise CutawayRefused(cutaways._why_no_edit(db, owner_id, item_id)) from None
         gone = exc.code == "scene_gone"
         raise CutawayRefused("cue_needs_clip" if gone else "placement_refused") from None
     if done == BUSY:

@@ -873,7 +873,9 @@ def write_anchor(
     if job is None:
         return
     plan = copy.deepcopy(job.assembly_plan or {})
-    plan.setdefault(punchline.FIELD, {})[punchline.group_of(idea["cutaway_id"])] = {
+    anchors, group = plan.setdefault(punchline.FIELD, {}), punchline.group_of(idea["cutaway_id"])
+    anchors[group] = {
+        **anchors.get(group, {}),
         **joke_anchor(idea),
         "paths": [t.output_path for t in takes if t.output_path],
     }
@@ -928,7 +930,7 @@ def _view(takes: list[GeneratedMediaOperation], scene: _Scene | None) -> dict[st
         now = scene.standing(facts, card)
         needs_review = any(was and not now[tie] for tie, was in facts.get("standing", {}).items())
         change = scene.newest_change(active)
-    joke = _joke_view(takes, scene, card)
+    joke = _joke_view(takes, scene, card, active or _wanted(takes) or takes[-1])
     if joke is not None:  # it is moved or taken out by itself, so there is nothing to look over
         needs_review = False
     return {
@@ -950,9 +952,13 @@ def _view(takes: list[GeneratedMediaOperation], scene: _Scene | None) -> dict[st
 
 
 def _joke_view(
-    takes: list[GeneratedMediaOperation], scene: _Scene | None, card: dict[str, Any] | None
+    takes: list[GeneratedMediaOperation],
+    scene: _Scene | None,
+    card: dict[str, Any] | None,
+    told: GeneratedMediaOperation,
 ) -> dict[str, Any] | None:
-    """What a joke clip is bound to (KRI-1826), or None for any other clip."""
+    """What a joke clip is bound to (KRI-1826), or None for any other clip. ``told`` is the take the
+    answer names: an idea edited since it was bought describes another picture."""
     facts = _facts(takes[0])
     if not facts.get("idea_id"):
         return None
@@ -964,8 +970,8 @@ def _joke_view(
     allowed = where.reason is None
     return {
         "idea_id": facts["idea_id"],
-        "object": (idea or facts)["object"],
-        "action": (idea or facts)["action"],
+        "object": _facts(told)["object"],
+        "action": _facts(told)["action"],
         "shows": "clip" if card else "speaker",
         "reason": where.reason,
         "earliest_start_s": where.earliest_s if allowed else None,

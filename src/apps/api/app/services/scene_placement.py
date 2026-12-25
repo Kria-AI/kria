@@ -717,7 +717,7 @@ def remove(
     if thread_busy(db, ed.thread.id):
         db.rollback()
         return BUSY
-    payload = _compile(ed, base, [op, *_without_cue(base.projected, group)])
+    payload = _compile(ed, base, [op, *_without_cue(ed, base.projected, group)])
     label = (
         _thread_say(ed.thread, en="Took the clip out", tr="Klip çıkarıldı")
         if clip
@@ -730,13 +730,19 @@ def remove(
     return None
 
 
-def _without_cue(edit: dict[str, Any], group: str | None) -> list[dict[str, Any]]:
+def _anchors(ed: Editable) -> dict[str, Any]:
+    return (ed.job.assembly_plan or {}).get(punchline.FIELD) or {}
+
+
+def _without_cue(ed: Editable, edit: dict[str, Any], group: str | None) -> list[dict[str, Any]]:
     """The ops that take out the sounds of ``group``, last first so no index moves."""
     rows = edit.get("sound_effects") or []
+    anchors = _anchors(ed) if group else {}
     return [
         {"op": "remove_sfx", "sfx_index": i}
         for i in reversed(range(len(rows)))
-        if group and rows[i].get("effect_group_id") == group
+        if group
+        and punchline.cue_group(rows[i].get("effect_group_id"), rows[i].get("id"), anchors) == group
     ]
 
 
@@ -756,7 +762,7 @@ def set_cue(
     ed = editable(db, owner_id, item_id, lock=True)
     head = _head(db, ed, lock=True)
     base = projected(db, ed, head)
-    ops = _without_cue(base.projected, group)
+    ops = _without_cue(ed, base.projected, group)
     if sound_effect_id is not None:
         card = next(
             (
@@ -779,13 +785,24 @@ def set_cue(
         return BUSY
     payload = _compile(ed, base, ops)
     if sound_effect_id is not None:
-        payload["sound_effects"][-1]["effect_group_id"] = group
+        cue = payload["sound_effects"][-1]
+        cue["effect_group_id"] = group
+        _remember_cue(ed.job, group, cue["id"])
         label = _thread_say(ed.thread, en="Added a sound", tr="Ses eklendi")
     else:
         label = _thread_say(ed.thread, en="Took the sound out", tr="Ses çıkarıldı")
     _write(db, ed, head, payload, label)
     db.commit()
     return None
+
+
+def _remember_cue(job: Job, group: str, cue_id: str) -> None:
+    """Every cue the joke had: the draft's own Undo can bring an earlier one back."""
+    plan = copy.deepcopy(job.assembly_plan or {})
+    anchor = (plan.get(punchline.FIELD) or {}).get(group)
+    if anchor is not None:
+        anchor["cues"] = [*(anchor.get("cues") or []), cue_id]
+        job.assembly_plan = plan
 
 
 def settle_jokes(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> None | Literal["busy"]:
@@ -805,7 +822,7 @@ def settle_jokes(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> None |
     overlays, sounds, changed = punchline.settle_rows(
         edit.get("media_overlays") or [],
         edit.get("sound_effects") or [],
-        anchors=(ed.job.assembly_plan or {}).get(punchline.FIELD) or {},
+        anchors=_anchors(ed),
         words=punchline.transcript(edit.get("overlay_transcript")),
         cut=recording(ed, edit),
     )

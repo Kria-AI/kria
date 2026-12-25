@@ -2,6 +2,7 @@
 
 P1 the clip ends at the reaction and never starts before its words.
 P2 a cut moves both ends; one that takes a word out, or leaves under 1.5 s, gives the speaker back.
+   Parts in another order take the room along with the words.
 P3 a scene that pauses the video between the words and the reaction leaves only the later part.
 P4 a card moved out of the room comes back in; one inside is left exactly as it is.
 P5 the cue sound moves with its clip and goes with it; other cards and sounds are never touched.
@@ -81,6 +82,24 @@ def test_p3_a_scene_that_pauses_the_video(pause_at, want):
 
 
 @pytest.mark.parametrize(
+    ("order", "want"),
+    [
+        ([(30, 60), (0, 30)], (15.4, 17.5)),
+        ([(47, 60), (0, 47)], "too_short"),  # the reaction plays first, apart from the words
+        ([(45.7, 60), (0, 45.7)], (0.0, 1.8)),  # only the part that runs into the reaction
+        ([(0, 60), (0, 60)], (45.4, 47.5)),  # said twice: the first time, not all in between
+        ([(46.5, 60), (0, 60)], (58.9, 61.0)),  # the whole phrase, not its end alone
+    ],
+)
+def test_p2_parts_in_another_order_keep_the_room_on_the_words(order, want):
+    at, cut = 0.0, []
+    for start, end in order:
+        cut.append(punchline.Piece(start, end, at))
+        at += end - start
+    assert _room(tuple(cut)) == want
+
+
+@pytest.mark.parametrize(
     ("card", "want"),
     [
         ((45.5, 47.5), (45.5, 47.5)),
@@ -127,3 +146,14 @@ def test_p6_a_card_that_lost_its_group_is_known_by_its_file():
     assert (card["start_s"], card["end_s"]) == (45.5, 47.5)
     plain = [{**row, "src_gcs_path": "photo.jpg"}]
     assert punchline.settle_rows(plain, [], anchors=anchors, words=WORDS, cut=WHOLE)[0] == plain
+
+
+def test_p6_a_cue_that_lost_its_group_is_known_by_its_id_and_her_own_sound_stays():
+    cue = {"id": "cue", "sound_effect_id": "pop", "at_s": 46.7}
+    hers = {**cue, "id": "hers"}
+    anchors = {GROUP: {**ANCHOR, "cues": ["cue"]}}
+    card = {"id": "a", "start_s": 46.5, "end_s": 48.5, "effect_group_id": GROUP}
+    where = {"anchors": anchors, "words": WORDS, "cut": WHOLE}
+    _, sounds, _ = punchline.settle_rows([card], [cue, hers], **where)
+    assert sounds == [{**cue, "at_s": 45.7, "effect_group_id": GROUP}, hers]
+    assert punchline.settle_rows([], [cue, hers], **where) == ([], [hers], True)

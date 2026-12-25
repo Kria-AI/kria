@@ -2,14 +2,19 @@
 
 J1  idea, approval, quote, clip: two seconds that end at the reaction, group and media id kept.
 J2  nothing is quoted before approval; an edit goes back to approval and an old price is refused.
+    A no and a purchase take turns, the answer names the clip that is there, and the limit on ideas
+    keeps the bought ones.
 J3  the approved prompt is the one bought, for another version too; a named person is refused.
-J4  a move, a trim, a Range cut and a rebuilt cut keep the clip between its words and the reaction.
+J4  a move, a trim, a Range cut, a rebuilt cut and parts in another order keep the clip between its
+    words and the reaction.
 J5  revised words, a short interval and a rejected idea give the speaker back, voice untouched.
 J6  a caption edit and a muted cue leave the clip and its media id as they are, over a reopen.
-J7  removing the clip removes its cue; removing the cue leaves the clip.
+J7  removing the clip removes its cue, also after a phone dropped the group of both; removing the
+    cue leaves the clip. Her own sound stays, and a group that is no joke is not saved.
 J8  the creator's own reaction moves the clip and is held to its bounds.
 J9  a phone that posts an old card after a rejection does not bring the joke back.
-J10 other accounts, old builds and a closed effect 10 get nothing; Voiceover says why.
+J10 other accounts, old builds and a closed effect 10 get nothing; Voiceover and an archived
+    project say why.
 J11 a plain clip has no joke fields and its card has no group.
 J12 no answer returns the prompt: not the ideas, the clips, the project or the project list.
 J13 a chat turn that holds the draft refuses a no and a cue, and nothing changes.
@@ -18,7 +23,9 @@ J14 an app that knows clips but not jokes reads and polls one like any clip.
 
 from __future__ import annotations
 
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor, wait
 
 import pytest
 
@@ -26,8 +33,8 @@ from app.agents.punchline_idea import PunchlineIdeaOutput, joke_prompt
 from app.config import settings
 from app.database import engine, sync_session
 from app.kria import cutaway_chat
-from app.models import CreationThread, Job
-from app.services import phone_talking_range, punchline
+from app.models import CreationThread, Job, User
+from app.services import cutaway_ideas, cutaways, phone_talking_range, punchline
 from tests.fixtures.fake_fal import fake_clip
 from tests.kria import cutaway_chain
 from tests.kria import scene_set_chain as chain
@@ -120,6 +127,76 @@ def test_j2_the_same_words_keep_their_open_idea(world, monkeypatch):
     assert world.refused("/ideas", asked) == "idea_unavailable"
 
 
+def test_j2_the_answer_names_the_clip_that_is_there(world):
+    offer = world.approved_offer()
+    card = world.ok("", {"idea_id": world.idea_id, "digest": offer["digest"]})
+    path = f"/ideas/{world.idea_id}"
+
+    def told(answer: dict) -> tuple[str, str]:
+        return answer["punchline"]["object"], answer["punchline"]["action"]
+
+    paid = (GRASS.object, GRASS.action)
+    world.ok(path, {"object": "minik bir kale", "action": "ağları titriyor"}, "PATCH")
+    assert told(world.every_cutaway()[0]) == paid  # still being made
+    world.work()
+    card = world.poll(card)
+    assert card["card_id"] and told(card) == paid
+    world.ok(f"{path}/approve")
+    second = world.start_another(card)
+    assert second["card_id"] and told(second) == paid
+    world.work()
+    second = world.poll(card)
+    assert told(second) == ("minik bir kale", "ağları titriyor")
+    assert told(world.choose(second, 0)) == paid
+
+
+def test_j2_a_no_and_a_purchase_take_turns(world, monkeypatch):
+    """The no is on its way to the project when Make clip arrives: it waits and is refused."""
+    offer = world.approved_offer()
+    idea_id = uuid.UUID(world.idea_id)
+    owner = (world.edit.user_id, world.edit.item_id)
+    held, go = threading.Event(), threading.Event()
+    keep = cutaway_ideas._keep
+
+    def slow(*args) -> None:  # noqa: ANN002
+        held.set()
+        go.wait(10)
+        keep(*args)
+
+    def say_no() -> None:
+        with sync_session() as db:
+            cutaway_ideas.change_idea(db, *owner, idea_id, status="rejected")
+
+    def buy() -> str:
+        with sync_session() as db:
+            try:
+                cutaways.approve_take(db, *owner, digest=offer["digest"], idea_id=idea_id)
+            except cutaways.CutawayRefused as exc:
+                return exc.code
+            return "bought"
+
+    monkeypatch.setattr(cutaway_ideas, "_keep", slow)
+    with ThreadPoolExecutor(2) as pool:
+        no = pool.submit(say_no)
+        assert held.wait(10)
+        bought = pool.submit(buy)
+        wait([bought], timeout=1.5)
+        go.set()
+        no.result(15)
+        assert bought.result(15) == "idea_rejected"
+    assert world.operations() == [] and world.fake.submits == []
+
+
+def test_j2_a_bought_idea_is_never_dropped_for_a_new_one(world, monkeypatch):
+    monkeypatch.setattr(cutaway_ideas, "MAX_IDEAS", 2)
+    bought = world.make_joke()["punchline"]["idea_id"]
+    body = {"quote": TURKISH_QUOTE, "action": "ağları titriyor"}
+    for thing in ("minik bir kale", "minik bir top"):
+        newest = world.ok("/ideas", {**body, "object": thing})["idea_id"]
+    ideas = [i["idea_id"] for i in world.ok("/ideas", method="GET")["ideas"]]
+    assert ideas == [bought, newest]
+
+
 def test_j3_the_prompt_is_not_rewritten_and_names_no_one(world):
     card = world.make_joke()
     second = world.another(card["cutaway_id"])
@@ -197,9 +274,9 @@ def test_j4_her_own_cut_moves_the_joke_with_the_words(world, monkeypatch, arrang
     else:
         slots[1]["duration_s"] = 11.0 - slots[1]["in_s"]
         end = None
-    recipe, rows = world.save(
-        timeline_slots=slots, **({"editor_state_version": 2} if arranged else {})
-    )
+    # An arranged Save sends the cards the phone holds, still where they were before the cut.
+    sent = {"editor_state_version": 2, **world.posted()} if arranged else {}
+    recipe, rows = world.save(timeline_slots=slots, **sent)
     assert bool(ranges) is not arranged
     mine = [r for r in rows["media_overlays"] if r["id"] == card["card_id"]]
     if end is None:
@@ -212,6 +289,32 @@ def test_j4_her_own_cut_moves_the_joke_with_the_words(world, monkeypatch, arrang
     assert row["start_s"] - 0.04 <= cue["at_s"] <= row["end_s"]
     ((_, start, length),) = world.joke_media(recipe)
     assert (start, start + length) == pytest.approx((row["start_s"], row["end_s"]), abs=0.04)
+
+
+@pytest.mark.parametrize("quote", ["üst üste 3 maç kazandık", TURKISH_QUOTE])
+def test_j4_a_joke_follows_its_words_into_another_order(world, monkeypatch, quote):
+    monkeypatch.setattr(settings, "phone_talking_range_edits_enabled", True)
+    card = world.add_cue(world.make_joke(quote))
+    world.save()
+    slots = world.slots(arranged=True)[::-1]
+    sent = world.posted()  # without her photos, one of which would now be in the way
+    sent["media_overlays"] = [r for r in sent["media_overlays"] if r["id"] == card["card_id"]]
+    recipe, rows = world.save(timeline_slots=slots, editor_state_version=2, **sent)
+    (row,) = rows["media_overlays"]
+    (cue,) = rows["sound_effects"]
+    assert row["start_s"] - 0.04 <= cue["at_s"] <= row["end_s"]
+    (parts,) = [t.clips for t in recipe.tracks if t.id == "authored"]
+    heard = [
+        w["text"]
+        for w in chain.transcript(TURKISH)
+        for c in parts
+        if c.source_start + max(0.0, row["start_s"] - c.timeline_start) < w["end_s"] - 0.05
+        and c.source_start + min(c.source_duration, row["end_s"] - c.timeline_start)
+        > w["start_s"] + 0.05
+    ]
+    assert heard and " ".join(heard).strip(".") in quote
+    after = world.poll(card)
+    assert not after["pending"] and _window(after) == (row["start_s"], row["end_s"])
 
 
 def _voice(recipe):  # noqa: ANN001, ANN202
@@ -307,6 +410,46 @@ def test_j7_the_cue_goes_with_the_clip_and_the_clip_stays_without_it(world):
     assert not saved["sound_effects"] and not world.joke_media(recipe)
 
 
+@pytest.mark.parametrize("arranged", [False, True])
+def test_j7_the_cue_goes_with_the_clip_when_a_phone_drops_both_groups(world, monkeypatch, arranged):
+    card = world.add_cue(world.make_joke())
+    world.save()
+    rows = world.posted()
+    for row in (*rows["media_overlays"], *rows["sound_effects"]):
+        row.pop("effect_group_id", None)
+    (cue,) = rows["sound_effects"]
+    hers = {**cue, "id": "her-own-pop"}
+    rows["sound_effects"].append(hers)
+    if arranged:
+        monkeypatch.setattr(settings, "phone_talking_range_edits_enabled", True)
+        rows |= {"timeline_slots": world.slots(arranged=True), "editor_state_version": 2}
+    _, saved = world.save(**rows)
+    group = punchline.group_of(card["cutaway_id"])
+    groups = {r["id"]: r.get("effect_group_id") for r in saved["sound_effects"]}
+    assert groups == {cue["id"]: group, "her-own-pop": None}
+    world.ok(f"/ideas/{card['punchline']['idea_id']}/reject")
+    rows.pop("timeline_slots", None)
+    _, saved = world.save(**rows)
+    assert card["card_id"] not in [r["id"] for r in saved["media_overlays"]]
+    assert [(r["id"], r["at_s"]) for r in saved["sound_effects"]] == [("her-own-pop", hers["at_s"])]
+
+
+def test_j7_a_group_that_is_not_a_joke_is_not_saved(world):
+    card = world.add_cue(world.make_joke())
+    rows = world.posted()
+    for row in rows["media_overlays"]:
+        if row["id"] != card["card_id"]:
+            row["effect_group_id"] = "fx-1"
+    rows["sound_effects"].append(
+        {**rows["sound_effects"][0], "id": "other", "effect_group_id": "fx-1"}
+    )
+    _, saved = world.save(**rows)
+    lanes = [*saved["media_overlays"], *saved["sound_effects"]]
+    assert len(lanes) == len(rows["media_overlays"]) + 2
+    group = punchline.group_of(card["cutaway_id"])
+    assert [r["effect_group_id"] for r in lanes if "effect_group_id" in r] == [group, group]
+
+
 def test_j7_the_cue_route_swaps_and_takes_out_only_the_sound(world):
     card = world.make_joke()
     assert world.refused(f"/{card['cutaway_id']}/cue", {"sound_effect_id": "nope"}) == (
@@ -352,16 +495,52 @@ def test_j9_an_old_card_cannot_bring_a_rejected_joke_back(world):
 def test_j10_closed_doors(world, monkeypatch):
     idea = _open(world)
     world.ok(f"/ideas/{idea['idea_id']}/approve")
-    stranger = {"user_id": uuid.uuid4()}
-    monkeypatch.setattr(settings, "generated_cutaways_user_ids", ["*"])
-    path = f"/ideas/{idea['idea_id']}/approve"
-    assert world.call(path, **stranger).status_code == 404
-    monkeypatch.setattr(settings, "generated_cutaways_user_ids", [str(world.edit.user_id)])
     monkeypatch.setattr(settings, "generated_effects_enabled_ids", ["09"])
     assert world.refused("/quote", {"idea_id": idea["idea_id"]}) == "unavailable"
     world.features = "sceneSets,generatedCutaways"
     assert world.call("/ideas", method="GET").status_code == 426
     assert world.call("/quote", {"idea_id": idea["idea_id"]}).status_code == 426
+
+
+def test_j10_another_account_that_may_make_clips_reaches_nothing(world, monkeypatch):
+    card = world.add_cue(world.make_joke())
+    idea, clip_path = f"/ideas/{card['punchline']['idea_id']}", f"/{card['cutaway_id']}"
+    before = (world.poll(card), world.ok("/ideas", method="GET"), world.draft_payload())
+    for allowed in ("generated_cutaways_user_ids", "generated_scenes_user_ids"):
+        monkeypatch.setattr(settings, allowed, ["*"])
+    stranger = uuid.uuid4()
+    with sync_session() as db:
+        db.add(User(id=stranger, email=f"{stranger}@example.test"))
+        db.commit()
+    own = {"quote": TURKISH_QUOTE, "object": "minik bir kale", "action": "ağları titriyor"}
+    try:
+        for method, path, body in (
+            ("GET", "/ideas", None),
+            ("POST", "/ideas", own),
+            ("PATCH", idea, {"action": "zıplıyor"}),
+            ("POST", f"{idea}/approve", None),
+            ("POST", f"{idea}/reject", None),
+            ("POST", f"{clip_path}/cue", {"sound_effect_id": None}),
+            ("POST", "/quote", {"idea_id": card["punchline"]["idea_id"]}),
+        ):
+            answer = world.call(path, body, method, user_id=stranger)
+            assert answer.status_code == 404, (method, path, answer.text)
+    finally:
+        with sync_session() as db:
+            db.delete(db.get(User, stranger))
+            db.commit()
+    assert before == (world.poll(card), world.ok("/ideas", method="GET"), world.draft_payload())
+
+
+def test_j10_an_archived_project_says_so_for_the_idea_and_the_cue(world):
+    card = world.make_joke()
+    with sync_session() as db:
+        db.get(CreationThread, world.edit.thread_id).status = "archived"
+        db.commit()
+    assert world.refused(f"/ideas/{card['punchline']['idea_id']}/reject") == "project_archived"
+    for sound in (world.sound_id, None):
+        body = {"sound_effect_id": sound}
+        assert world.refused(f"/{card['cutaway_id']}/cue", body) == "project_archived"
 
 
 def test_j10_a_voiceover_has_no_speaker_to_go_back_to(world, monkeypatch):

@@ -38,7 +38,13 @@ from app.agents.editor_ops_v2.cutaway_chat import MAX_QUOTE_CHARS
 from app.kria.contracts import MAX_PLAN_RESPONSE_CHARS, KriaTurnPlan
 from app.kria.reply_language import say
 from app.kria.text_trim import trim_at_word
-from app.models import CreationThread, CreationThreadEvent, CreatorAgentTurn, PlanItemAsset
+from app.models import (
+    CreationThread,
+    CreationThreadEvent,
+    CreatorAgentTurn,
+    PlanItem,
+    PlanItemAsset,
+)
 from app.services.cutaways import (
     CutawayQuote,
     CutawayRefused,
@@ -53,6 +59,7 @@ from app.services.cutaways import (
 from app.services.generated_scenes import is_generated_scene, not_a_scene
 from app.services.named_moments import match_words, same_word
 from app.services.scene_set_backend import load_take
+from app.services.visual_talking_takes import without_adopted
 
 log = structlog.get_logger()
 
@@ -81,6 +88,7 @@ _STOP = frozenset(
 # How much of what she said her own footage must show before chat offers no clip.
 _MIN_SHOWN_WORDS = 2
 _MIN_SHOWN_SHARE = 0.75
+_STEM_LETTERS = 4
 
 
 class OfferCutaway(BaseModel):
@@ -294,13 +302,24 @@ def _content_words(text: str) -> set[str]:
     return match_words(text) - _STOP
 
 
-def _shared(wanted: set[str], shown: set[str]) -> int:
-    return sum(1 for word in wanted if any(same_word(word, other) for other in shown))
+def _shared(wanted: set[str], shown: set[str]) -> set[str]:
+    return {word for word in wanted if any(same_word(word, other) for other in shown)}
+
+
+def _different(words: set[str]) -> int:
+    """How many different words these are. Words that begin alike count once ("goal", "goals";
+    "stadyumda", "stadyumun"), so no two of them can stand on one word of the footage."""
+    kept: list[str] = []
+    for word in sorted(words, key=len):
+        if not any(word.startswith(other[:_STEM_LETTERS]) for other in kept):
+            kept.append(word)
+    return len(kept)
 
 
 def _covers(wanted: set[str], shown: set[str]) -> bool:
     shared = _shared(wanted, shown)
-    return shared >= _MIN_SHOWN_WORDS and shared >= _MIN_SHOWN_SHARE * len(wanted)
+    found, missing = _different(shared), _different(wanted - shared)
+    return found >= _MIN_SHOWN_WORDS and found >= _MIN_SHOWN_SHARE * (found + missing)
 
 
 @dataclass(frozen=True)
@@ -340,7 +359,8 @@ def matching_footage(
     wanted = _content_words(f"{quote} {idea}")
     best: tuple[int, FootageRow | PlanItemAsset] | None = None
     for asset in filter(_usable, assets):
-        score = _shared(wanted, _described(asset) | _content_words(asset.source_filename or ""))
+        shown = _described(asset) | _content_words(asset.source_filename or "")
+        score = _different(_shared(wanted, shown))
         if score and (best is None or score > best[0]):
             best = (score, asset)
     return best[1] if best else None
@@ -459,6 +479,14 @@ async def check(
         await db.rollback()
         return CutawayTurn((), ())
     owner_id = thread.creator_id
+    item = await db.get(PlanItem, item_id)
+    rows = await db.scalars(
+        select(PlanItemAsset).where(
+            PlanItemAsset.plan_item_id == item_id,
+            PlanItemAsset.user_id == owner_id,
+            not_a_scene(),  # KRI-1727: a scene is no creator footage
+        )
+    )
     assets = [
         FootageRow(
             kind=asset.kind,
@@ -467,17 +495,8 @@ async def check(
             user_context=asset.user_context,
             source_filename=asset.source_filename,
         )
-        for asset in (
-            await db.execute(
-                select(PlanItemAsset).where(
-                    PlanItemAsset.plan_item_id == item_id,
-                    PlanItemAsset.user_id == owner_id,
-                    not_a_scene(),  # KRI-1727: a scene is no creator footage
-                )
-            )
-        )
-        .scalars()
-        .all()
+        # KRI-1340: a take of this edit says the words, it does not show them.
+        for asset in without_adopted(rows, item.clip_assignments if item else None)
     ]
     answered = await _answered_with_footage(db, thread_id, uuid.UUID(str(turn_id)))
     await db.rollback()
