@@ -93,7 +93,8 @@ one, because chat's projection and the phone both do.
   `original` the provider's own file, the one a landscape edit needs.
 - `parent_revision` is the draft revision the take was ordered from. Draft revisions only go up, even
   through Undo, so a group needs no counter of its own.
-- `held` on the picture is its row, set aside when a take is taken out, so it can go back exactly.
+- `held` on the picture or a line of text is its row, set aside when it is hidden or taken out, so it
+  can go back exactly.
 - A record whose `version` this server does not know is kept as it is and never edited.
 
 ## Takes
@@ -112,7 +113,7 @@ longer than the take it gets is shortened to it.
 Not covered: a scene that plays as its own part of the video (`placement.type = "segment"`). The
 record is saved and follows its row, but `accept_take` and `remove_take` refuse it
 (`picture_unsupported`), since its place in the timeline is not a card's. Its own operations and Undo
-still work. Swapping a take there is part of KRI-1819.
+still work.
 
 ## Who may write
 
@@ -125,7 +126,8 @@ still work. Swapping a take there is part of KRI-1819.
 A list from a client is checked first (`admitted_groups`). A take must be a finished take of this
 creator and this post with the same Visual and checksum. A source must be footage of this edit or a
 Visual of this post. Facts on a take already stored cannot be changed, and a stored take cannot be
-dropped. Two groups cannot name the same row, because they could not be changed or undone apart.
+dropped. One the server no longer holds, because it left a full list or its Visual was deleted, is left
+out and the Save goes on. Two groups cannot name the same row, because they could not be changed or undone apart.
 
 A group holds 40 takes. The next one pushes out the oldest rejected take, and is refused
 (`too_many_takes`) when none was rejected.
@@ -135,6 +137,88 @@ without them, and the next Save removes them from the video. So the api and ever
 code before the switch goes on, and a rollback past it loses the groups of any edit saved meanwhile.
 The rows, and so the video, stay as they were. An old build's own local undo has the same limit: a card
 it deletes in one Save and puts back in the next returns without its group.
+
+## Changing one part
+
+One operation changes one child of one group: `patch_group_child {group_id, child_id, patch}`. The
+phone's inspector sends it over HTTP and chat sends it as an editor operation. Both compile through
+[`effect_group_edits.patch_child`](../../src/apps/api/app/services/effect_group_edits.py), so they
+cannot come to mean different things.
+
+- The change goes on the layer's own row, never its neighbours'. The record is written only for what
+  no row can hold: the grade, the picture's framing, the wording in the other languages, and a hidden
+  row (`held`).
+- `fields` is the one table of what each layer allows. Every field is `local`, `new_take` or
+  `unavailable` with a reason (`not_this_layer`, `hidden`, `layer_missing`, `plays_whole`,
+  `full_screen`, `own_tool`). A patch with any field that is not `local` is refused whole, with the
+  field's name.
+- Nothing recomputes a layer from its neighbours, and a finished take stays a candidate. So a change
+  made by hand is never overwritten later, and no override marker is stored.
+- **Not drawn yet.** A moment's framing and grade are saved, read back and undone, but no render lane
+  reads them, so the exported video does not change. The switch must stay off for creators until one
+  does, or chat would say it changed something they cannot see.
+- `new_take` (what the picture shows) names the cutaway whose quote and approval make another
+  version. No patch, decision or undo can reach the provider.
+- A sound is silenced with `gain: 0`. It has no `visible`. Captions, drawings and visual blocks keep
+  their own tools.
+- **Per language.** `texts` holds each language's `text`, `size_px` and `max_width_frac`. The language
+  on screen is the row: its text always follows, and a size patched here is also stored as that
+  language's own. Position is the row's and is shared by every language. A place per language would
+  need new optional fields on `TextVariant`, which version 1 refuses today.
+
+### Routes
+
+All are behind the switch and the `effectGroups` token, under `/plan-items/{item_id}/effect-groups`.
+
+| Request | Body |
+| --- | --- |
+| `GET` | none |
+| `PATCH /{group_id}/children/{child_id}` | `{draft_revision, base_generation, patch}` |
+| `POST /{group_id}/takes/{take_id}/accept` or `/reject` | `{draft_revision, base_generation}` |
+| `POST /{group_id}/undo` | `{draft_revision, base_generation}` |
+
+Every one answers with the whole inspector: `draft_revision`, `base_generation`, `groups` (children
+with their fields, takes with a state of `active`, `earlier`, `candidate` or `rejected`, and
+`new_take.cutaway_id`) and `locks`. A refusal is `{code, message, fields}`. Preview needs no route:
+each take names its Visual (`asset_id`), which the phone can already play.
+
+### A change made on an older revision
+
+A write names the draft it was made on.
+
+- The part already is what was asked: nothing is written, so a tap can be sent again.
+- Another part changed since: the change goes on top of the newest draft.
+- The same part changed since: `effect_group_child_changed`, and nothing is written. The same rule
+  covers accepting a take, so a late take never replaces a newer change by hand.
+- The video was saved since, or the revision is gone: `effect_group_video_changed` or
+  `effect_group_revision_unknown`.
+
+### Undo of one group
+
+The draft's own Undo restores the whole edit. The group's undo looks back through the drafts of the
+current video for the newest one in which this group was different. It writes that version of the
+group's rows and record into the newest draft, as one new revision. So:
+
+- other groups, music and later edits stay, and the draft's own Undo takes a group's undo back;
+- a second group undo puts the change back, as the whole draft's Undo does. It is one step deep;
+- a clip accepted since stays in the takes;
+- it is refused when the cuts have moved since (`effect_group_video_retimed`), and when the group was
+  not there yet or has no earlier change (`effect_group_nothing_to_undo`). A group that was removed
+  comes back only through the draft's own Undo.
+
+### What plays whole
+
+`locks` lists the clips and scenes that may be moved but not trimmed, split or retimed: a Montage
+scene clip and a scene that pauses the take. The Save and chat already refused another length
+(`length_changed`, KRI-1741 and KRI-1715). A patch offers no timing on them, and a group's undo
+stops when the cuts moved.
+
+### Chat
+
+The copilot is told of moments only when the switch is on for the account, the message came from a
+build with the token, and the edit has a moment (`effect_group_chat.view`). Every other prompt and
+tool list is unchanged. A request for other pixels is answered with where to start a new version.
+"Undo that" stores the group records with the turn, so a grade or framing goes back too.
 
 ## Files
 
@@ -166,7 +250,8 @@ Written before the code. `test_effect_groups_postgres.py` has the case for each 
 14. One group's change or undo touches the other.
 15. The files of an accepted take are swept, or those of a rejected one never are.
 
-Editing one part (KRI-1819). `test_effect_group_edits_postgres.py` has the case for each number.
+Editing one part (KRI-1819). `test_effect_group_edits_postgres.py`, `test_effect_group_chat_postgres.py`
+and `test_effect_group_locks_postgres.py` have the cases.
 
 16. A patch moves, restyles or retimes a layer it did not name: another line of the same title, the
     other group, the music.
