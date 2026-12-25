@@ -645,6 +645,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "operationCapability operationCapabilityReason readOnlyReason cropBlockedReason "
         "cropSourceFrame clipOrderThumbnail timelineContent "
         "speedBlockedReason sourceWindowBlockedReason "
+        "transitionBlockedReason isSceneClip sceneClipItem "
         "sourceWindowContext sourceWindowLength sourceWindowSlot sourceWindowExplainsOnTap "
         "effectiveSourceRate footageSourceURL footageTrimBlockedReason footageTrimContext "
         "isFootageTrimmed isTrimmableFootage "
