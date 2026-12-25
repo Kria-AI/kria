@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.104.0] - 2026-12-25
+
+### Changed
+- test(api): keep three source scans and the connection cleanup fast (#2911) <!-- release-pr: 2911 -->
+
 ## [0.92.103.0] - 2026-12-25
 
 ### Fixed
