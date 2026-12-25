@@ -20,23 +20,28 @@ def item_references_pool_path(item: Any, gcs_path: str) -> bool:
     )
 
 
+def names_pool_asset(value: object, *, asset_id: str, gcs_path: str) -> bool:
+    """Whether an edit (a job's plan, a draft's payload) names the Visual, ignoring dismissible
+    pending suggestions."""
+    if isinstance(value, list):
+        return any(names_pool_asset(entry, asset_id=asset_id, gcs_path=gcs_path) for entry in value)
+    if not isinstance(value, dict):
+        return False
+    if str(value.get("asset_id") or "") == asset_id:
+        return True
+    if any(value.get(key) == gcs_path for key in _SOURCE_PATH_KEYS):
+        return True
+    return any(
+        key != _PENDING_KEY and names_pool_asset(child, asset_id=asset_id, gcs_path=gcs_path)
+        for key, child in value.items()
+    )
+
+
 def job_references_pool_asset(job: Any, *, asset_id: str, gcs_path: str) -> bool:
     """Find render inputs while ignoring dismissible pending suggestions."""
-
-    def _references(value: object) -> bool:
-        if isinstance(value, list):
-            return any(_references(entry) for entry in value)
-        if not isinstance(value, dict):
-            return False
-        if str(value.get("asset_id") or "") == asset_id:
-            return True
-        if any(value.get(key) == gcs_path for key in _SOURCE_PATH_KEYS):
-            return True
-        return any(key != _PENDING_KEY and _references(child) for key, child in value.items())
-
     if getattr(job, "raw_storage_path", None) == gcs_path:
         return True
-    return _references(job.assembly_plan or {})
+    return names_pool_asset(job.assembly_plan or {}, asset_id=asset_id, gcs_path=gcs_path)
 
 
 def plan_source_paths(plan: object) -> set[str]:

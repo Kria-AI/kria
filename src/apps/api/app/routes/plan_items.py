@@ -11230,6 +11230,33 @@ async def _drop_adopted_take(db: AsyncSession, item: PlanItem, asset_id: str) ->
     )
 
 
+async def _visual_in_use(
+    db: AsyncSession, item: PlanItem, job: Job | None, asset: PlanItemAsset
+) -> str | None:
+    """Why the Visual cannot be deleted now, or None. The caller holds the item and its job."""
+    from app.services.draft_media_refs import (  # noqa: PLC0415
+        draft_claim,
+        item_drafts_mentioning,
+        keeps_visual,
+    )
+    from app.services.pool_asset_refs import (  # noqa: PLC0415
+        item_references_pool_path,
+        job_references_pool_asset,
+    )
+
+    visual = {"asset_id": str(asset.id), "gcs_path": asset.gcs_path}
+    if item_references_pool_path(item, asset.gcs_path) or (
+        job is not None and job.status != "cancelled" and job_references_pool_asset(job, **visual)
+    ):
+        return "Replace or remove this file from the edit before deleting it."
+    claim = draft_claim(await db.scalars(item_drafts_mentioning(item.id, **visual)), job, **visual)
+    if not keeps_visual(claim, asset.user_id):
+        return None
+    if claim == "shown":
+        return "Replace or remove this file from the edit before deleting it."
+    return "Undo can still bring this file back into the edit, so it can't be deleted yet."
+
+
 @router.delete("/{item_id}/assets/{asset_id}")
 async def delete_pool_asset(
     item_id: str,
@@ -11239,10 +11266,6 @@ async def delete_pool_asset(
 ) -> dict:
     """Remove an asset and durably reclaim unreferenced persistent bytes."""
     from app.services.job_storage_paths import lock_project_media_owner
-    from app.services.pool_asset_refs import (  # noqa: PLC0415
-        item_references_pool_path,
-        job_references_pool_asset,
-    )
 
     _require_asset_pool()
     await lock_project_media_owner(db, user.id)
@@ -11280,19 +11303,8 @@ async def delete_pool_asset(
         if item.current_job_id is not None
         else None
     )
-    if item_references_pool_path(item, asset.gcs_path) or (
-        locked_job is not None
-        and locked_job.status != "cancelled"
-        and job_references_pool_asset(
-            locked_job,
-            asset_id=str(asset.id),
-            gcs_path=asset.gcs_path,
-        )
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Replace or remove this file from the edit before deleting it.",
-        )
+    if (in_use := await _visual_in_use(db, item, locked_job, asset)) is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=in_use)
     await _drop_adopted_take(db, item, str(asset.id))
     if locked_job is not None and locked_job.status != "cancelled":
         # Decision 11A: deleting an asset eagerly clears dependent PENDING
@@ -11378,15 +11390,8 @@ async def delete_pool_asset(
             if locked_item.current_job_id is not None
             else None
         )
-        if item_references_pool_path(locked_item, locked_asset.gcs_path) or (
-            locked_job is not None
-            and locked_job.status != "cancelled"
-            and job_references_pool_asset(
-                locked_job,
-                asset_id=str(locked_asset.id),
-                gcs_path=locked_asset.gcs_path,
-            )
-        ):
+        in_use = await _visual_in_use(db, locked_item, locked_job, locked_asset)
+        if in_use is not None:
             restored_analysis = (
                 dict(locked_asset.analysis) if isinstance(locked_asset.analysis, dict) else {}
             )
@@ -11394,10 +11399,7 @@ async def delete_pool_asset(
             locked_asset.analysis = restored_analysis or None
             locked_asset.status = str(previous_status)
             await db.commit()
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Replace or remove this file from the edit before deleting it.",
-            )
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=in_use)
         fresh_shared_count = int(
             (
                 await db.execute(
