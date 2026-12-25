@@ -46,8 +46,6 @@ FIELDS = (
     "gain",
     *GRADE,
 )
-# Where a named text position sits, for a line that has no place of its own yet.
-_NAMED_Y = {"top": 0.12, "middle": 0.5, "bottom": 0.85}
 _TEXT_RANGES = {"x_frac": (0.0, 1.0), "y_frac": (0.0, 1.0), "size_px": (8.0, 1000.0)}
 _COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 _MAX_TEXT = 500
@@ -208,12 +206,15 @@ def _text_fields(group: Group, child: dict[str, Any], row: dict[str, Any]) -> di
 
 
 def _place(row: dict[str, Any]) -> tuple[float, float]:
+    """Where the line is drawn. Without a place of its own that is its named one, whatever
+    fractions the row still holds."""
+    from app.pipeline.text_overlay import _POSITION_Y  # noqa: PLC0415
     from app.services.kria_editor_ops_diff import effective_position  # noqa: PLC0415
 
     named, x, y = effective_position(row)
-    if named is None:
-        x, y = _number(row.get("x_frac")), _number(row.get("y_frac"))
-    return 0.5 if x is None else x, _NAMED_Y.get(named or "middle", 0.5) if y is None else y
+    if y is None:
+        y = _POSITION_Y.get(named or "center", _POSITION_Y["center"])
+    return 0.5 if x is None else x, y
 
 
 def _card_fields(group: Group, child: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:

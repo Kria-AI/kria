@@ -5837,6 +5837,8 @@ def _family_allowed(name: str, snapshot: dict) -> bool:
         return False
     if name in _VISUAL_REVIEWS and (snapshot or {}).get("scope"):
         return False
+    if name == "patch_group_child" and not (snapshot or {}).get("effect_groups"):
+        return False  # KRI-1819: an edit that lists no families allows them all
     if name == "request_new_picture":
         return name in (snapshot or {}).get("visual_media_actions", [])
     if name == "review_library_visuals":

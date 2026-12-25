@@ -103,13 +103,14 @@ def test_17_the_parser_keeps_only_what_the_part_offers(monkeypatch, part, patch,
         assert state.reply_notes
 
 
-@pytest.mark.parametrize("families", [None, ["all"], ["effect_group"]])
+@pytest.mark.parametrize("families", [None, [], ["all"], ["effect_group"]])
 def test_28_without_the_section_there_is_no_such_operation(monkeypatch, families):
     snapshot = _snapshot(monkeypatch, {})
     if families is not None:
         snapshot["allowed_op_families"] = families
     raw = {"group_id": "opening", "child_id": "title", "patch": {"color": "#FF0000"}}
     assert _parse_op({"op": "patch_group_child", **raw}, snapshot, _ParseState(0.9)) is None
+    assert "patch_group_child" not in {tool["name"] for tool in _request(snapshot)[2]}
 
 
 def test_a_section_edit_never_carries_a_moment():

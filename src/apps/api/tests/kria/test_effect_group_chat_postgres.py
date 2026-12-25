@@ -73,12 +73,29 @@ def rendered(world) -> None:  # noqa: ANN001
         db.commit()
 
 
+def exported(world):  # noqa: ANN001, ANN201
+    """What the phone is told to render for the saved video."""
+    from app.services.device_render import device_status
+    from tests.e2e_suggestions.test_r9_place_generated_image import load_job
+
+    return device_status(load_job(world.edit), phone.VARIANT).request.recipe
+
+
 UNDO = {"op": "undo_last_edit"}
+
+
+def saved(world):  # noqa: ANN001, ANN201
+    answer = phone.save_edit(world, effect_groups=phone.sections(world)["effect_groups"])
+    assert answer.status_code == 200, answer.text
+    video = exported(world)
+    rendered(world)
+    return video
 
 
 def test_a_title_moved_by_hand_stays_when_chat_changes_only_the_background(moments, chat):
     """The acceptance of KRI-1819: by hand, by chat, then Save, reopen and what is exported."""
     world, paid = moments, spent(moments)
+    untouched = saved(world)
     ok(patch(world, "opening/title", {"x_frac": 0.31, "y_frac": 0.22}))
     ok(patch(world, "opening/title", {"font_family": "Playfair Display", "size_px": 96}))
     before = everything(world)
@@ -86,22 +103,39 @@ def test_a_title_moved_by_hand_stays_when_chat_changes_only_the_background(momen
     answer = chat("zoom in on the background of the opening", op("opening/picture", CLOSER))
     assert answer["status"] == "completed", answer
     assert "Updated your edit" in answer["reply"]
-    after = everything(world)
-    assert changed(before, after) == {("record", "opening/picture")}
+    assert changed(before, everything(world)) == {("record", "opening/picture")}
 
-    saved = phone.save_edit(world, effect_groups=phone.sections(world)["effect_groups"])
-    assert saved.status_code == 200, saved.text
+    video = saved(world)
     reopened = values(listing(world), "opening/title")
     kept = {"x_frac": 0.31, "y_frac": 0.22, "size_px": 96, "font_family": "Playfair Display"}
     assert reopened.items() >= {**kept, "start_s": 0.4, "end_s": 2.9}.items()
-    video = phone.variant(world)
-    title = next(row for row in video["text_elements"] if row["id"] == "title-1")
-    assert title.items() >= kept.items()
-    assert next(row for row in video["sound_effects"] if row["id"] == "cue-1")["at_s"] == 0.4
     framing = values(listing(world), "opening/picture")["framing"]
     assert framing["portrait"] == CLOSER["framing"]["portrait"]
     assert framing["landscape"] == {"zoom": 1.24, "center_x": 0.55, "center_y": 0.44}
+
+    title, *others = video.text_layers
+    assert title.runs[0].text == "Lizbon" and title.runs[0].font_size == 96
+    assert (title.anchor_x, title.anchor_y) == pytest.approx((0.31 * 1080, 0.22 * 1920))
+    assert (title.start, title.end) == (0.4, 2.9)
+    assert others == untouched.text_layers[1:]
+    # Known gap, pinned: the framing is saved, and no render lane draws a moment's framing or grade.
+    # When one does, only the picture's own clip may differ here.
+    assert (video.tracks, video.audio) == (untouched.tracks, untouched.audio)
     assert spent(world) == paid
+
+
+def test_16_a_line_with_no_place_of_its_own_moves_sideways_only(moments):
+    """It is drawn at its named height, whatever fractions its row still holds."""
+    world = moments
+    lines = phone.sections(world)["text_elements"]
+    for line in lines:
+        line.pop("position", None)
+    phone.write(world, text_elements=lines)
+    drawn = saved(world).text_layers[1]
+    ok(patch(world, "opening/subtitle", {"x_frac": 0.4}))
+    moved = saved(world).text_layers[1]
+    assert moved.anchor_y == drawn.anchor_y
+    assert (drawn.anchor_x, moved.anchor_x) == (0.5 * 1080, 0.4 * 1080)
 
 
 @pytest.mark.parametrize(

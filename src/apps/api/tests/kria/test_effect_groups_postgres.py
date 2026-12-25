@@ -88,7 +88,8 @@ def speech_overlay(world, card, take) -> dict:  # noqa: ANN001
 
 
 def title_rows(world) -> dict[str, list[dict]]:  # noqa: ANN001
-    line = {"role": "generative_intro", "start_s": 0.4, "end_s": 2.9, "x_frac": 0.5}
+    line = {"role": "generative_intro", "start_s": 0.4, "end_s": 2.9}
+    line |= {"position": "custom", "x_frac": 0.5}
     return {
         "text_elements": [
             {**line, "id": "title-1", "text": "Lizbon", "y_frac": 0.3, "size_px": 110},
@@ -800,8 +801,8 @@ def test_8_every_take_move_is_free_and_undoable(moments):
     world, stored = moments, groups(moments)
     layers = rows(world, stored["goals"])
     world.another(world.every_cutaway()[0]["cutaway_id"])
-    assert phone.undo(world).status_code == 200  # the finished take is a candidate, not the picture
-    assert groups(world) == stored
+    assert groups(world) == stored  # the finished take is a candidate, not the picture
+    assert rows(world, stored["goals"]) == layers
     first = world.goals["id"]
     second = next(
         str(op.id) for op in world.operations() if str(op.id) not in (first, world.opening["id"])
@@ -1078,7 +1079,6 @@ def test_13_a_link_or_a_path_is_refused(moments, address):
 def test_15_accepted_takes_keep_their_files_and_a_rejected_one_does_not(moments):
     world = moments
     world.another(world.every_cutaway()[0]["cutaway_id"])
-    phone.undo(world)
     by_take = {str(op.id): op for op in world.operations()}
     first = by_take[world.goals["id"]]
     known = {world.goals["id"], world.opening["id"]}
