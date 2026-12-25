@@ -1335,8 +1335,9 @@ build (protocol 78 and the `generatedCutaways` token). Closed: no `cutaway` fami
 `cutaways` section, so the copilot prompt is byte-identical.
 
 The turn never pays. It finds the quoted words on the recording clock (the snapshot lists
-`SPOKEN WORDS` with recording and cut-video seconds), refuses a collision, and still offers a
-clip when uploaded footage shares a word, naming that footage. After the commit,
+`SPOKEN WORDS` with recording and cut-video seconds) and refuses a collision. When the creator's
+own footage already shows the words, it suggests only that footage and offers no clip; a weaker
+match names the footage and still offers one ("Her own footage first", below). After the commit,
 `tasks.run_chat_cutaway_actions` writes a passage-specific prompt (a prompt that names a
 title, a logo or a real person is rejected and the fixed template is used), stores it so the
 later quote digest stays stable, and posts one `cutaway_offer` event. The template repeats the
@@ -1348,6 +1349,24 @@ written prompt is rejected for a capitalised name from the quote, with or withou
 ```json
 {"event_type":"cutaway_offer","payload":{"v":1,"item_id":"...","offer_id":"...","cutaway_id":"...","quote":"...","said_at_s":9.8}}
 ```
+
+**Her own footage first** (owner decision, 25 Dec 2026). Footage already shows a passage
+(`cutaway_chat.shows`) when it is a ready video the creator brought herself, never a generated
+one, and at least two different content words and three quarters of all the content words of the
+quote stand in what Kria saw in the footage or in what the creator wrote about it. Small words
+("and", "bir", "und"), words under three letters and the file name do not count. Longer forms of a
+word do ("goals" for "goal"). With an `idea`, the footage must show the idea, alone or together with
+the quote. The rule is strict on purpose: a miss only brings the footage and the offer together, as
+before, and a wrong hit costs the creator one more message. The words are compared as written, so
+a Turkish passage matches footage the creator described in Turkish, not Kria's English description.
+
+The reply repeats the spoken words, names the footage and says that asking again brings a new clip.
+Nothing is started or stored but the passage itself, on the turn's own plan
+(`plan_json["cutaway_footage"]`: `quote`, `item_id` and the seconds on the recording `from_s`,
+`to_s`), written in the same commit as the reply. A later turn of the chat asks again when its
+words share any time on the recording with such a passage, however they are phrased and whatever
+was cut since. A turn never reads its own record, so a turn that runs twice answers the same.
+Once she has asked again, the clip stays on offer for that passage.
 
 `visible_events` leaves that event out of the thread read and the delta read for a build that
 `cutaways.build_ok` refuses. Make clip is still the paid step. The clip is a muted overlay;
@@ -1362,7 +1381,8 @@ Tests: `tests/kria/test_cutaway_chat_postgres.py`, `tests/agents/test_cutaway_ch
 | H2 | TR ask | Turkish reply and the same offer | 0 |
 | H3 | Pause cut before the words | `start_s` on the edited-video clock | 0 |
 | H4 | Collision (`no_room`) | Chat refusal; no event | 0 |
-| H5 | Suitable creator footage | Name the clip and still offer a new one | 0 |
+| H5 | The creator's own footage already shows the words | Suggest only that footage; no offer, no claim that anything was prepared. Asking again for the passage (after a reload, in other words, after a later cut) brings the offer; a turn that runs twice answers the same | 0 |
+| H5c | Footage shares one word, only its file name matches, or it shows another picture than the idea | Name the footage and still offer the clip | 0 |
 | H6 | Flag off, protocol below 78, or no `generatedCutaways` token | No family, no offer, op dropped; the event is hidden | 0 |
 | H7 | Quote after the offer | Stored prompt; digest stable | 0 |
 | H8 | Writer names a logo or a player | Rejected; the template is stored | 0 |

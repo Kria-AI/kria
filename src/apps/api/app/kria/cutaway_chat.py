@@ -7,8 +7,9 @@ nothing here reads her words.
 The ask is no draft edit and never pays. A turn only starts an offer:
 
 1. ``check`` finds the quoted words on the edited-video clock (including after a pause cut),
-   refuses a collision or a missing quote, and offers the clip even when uploaded footage
-   shares a word with the quote.
+   refuses a collision or a missing quote. When the creator's own footage already shows the
+   words (``shows``), it names that footage and offers no clip; the same passage asked for again
+   gets the clip. A weaker match only names the footage beside the offer.
 2. After the commit, ``run`` writes a passage-specific prompt (or the template), stores it so
    the later quote digest stays stable, and posts one ``cutaway_offer`` event. Make clip is
    still the paid step.
@@ -29,7 +30,7 @@ from typing import Any
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.cutaway_prompt import prompt_for, write_prompt
@@ -39,17 +40,19 @@ from app.kria.reply_language import say
 from app.kria.text_trim import trim_at_word
 from app.models import CreationThread, CreationThreadEvent, CreatorAgentTurn, PlanItemAsset
 from app.services.cutaways import (
+    CutawayQuote,
     CutawayRefused,
     align_said_at,
     available,
     build_ok,
     ordered_offer_records,
     quote_cutaway,
+    said_span,
     template_prompt,
 )
 from app.services.generated_scenes import is_generated_scene, not_a_scene
+from app.services.named_moments import match_words, same_word
 from app.services.scene_set_backend import load_take
-from app.text_fold import word_key
 
 log = structlog.get_logger()
 
@@ -59,27 +62,25 @@ STARTED_KEY = "cutaway_offer_ids"
 CHAT_NAMESPACE = uuid.UUID("9c2a7e14-5b80-4d31-a6f2-1e8c0b4d7a95")
 MAX_STORED_OFFERS = 20
 MAX_STARTED_IDS = 40
+# Words that say nothing about a picture, folded without marks (`match_words`), three letters up.
 _STOP = frozenset(
-    {
-        "the",
-        "and",
-        "for",
-        "with",
-        "this",
-        "that",
-        "from",
-        "when",
-        "show",
-        "clip",
-        "over",
-        "bir",
-        "bu",
-        "ve",
-        "ile",
-        "icin",
-        "için",
-    }
+    (
+        "the and but for with this that these those from when then than are was were been being "
+        "has have had did does not you your yours our ours they them their his her hers its who "
+        "what where which there here into onto over about just really very some all can could "
+        "will would should also like because got get "
+        "show shows showing clip clips video videos shot shots scene footage "
+        "bir ile icin ama fakat gibi daha cok ben sen biz siz bana sana bunu sunu onu benim senin "
+        "bizim onun bunun olan olarak oldu olmak var yok ise diye sonra once simdi goster klip "
+        "klibi "
+        "der die das den dem des ein eine einen einem einer und oder aber mit von vom zum zur "
+        "fur auf aus bei ich wir ihr sie ist sind war waren habe haben hat hatte nicht mich mir "
+        "uns mein meine dein deine sehr auch dann wenn zeig zeige"
+    ).split()
 )
+# How much of what she said her own footage must show before chat offers no clip.
+_MIN_SHOWN_WORDS = 2
+_MIN_SHOWN_SHARE = 0.75
 
 
 class OfferCutaway(BaseModel):
@@ -102,10 +103,17 @@ _ACTIONS = TypeAdapter(list[OfferCutaway])
 class CutawayTurn:
     actions: tuple[OfferCutaway, ...]
     sentences: tuple[str, ...]
+    # The passages answered with her own footage only: ``{quote, item_id, from_s, to_s}``, seconds
+    # on the recording. Stored on the turn's plan, so asking again is known after a reload.
+    footage: tuple[dict[str, Any], ...] = ()
 
     @property
     def reply(self) -> str:
         return " ".join(self.sentences)
+
+    @property
+    def answered(self) -> bool:
+        return bool(self.actions or self.footage)
 
     def payload(self) -> list[dict[str, Any]] | None:
         return [action.model_dump(mode="json") for action in self.actions] or None
@@ -115,16 +123,18 @@ class CutawayTurn:
 
         return KriaTurnPlan(
             mode="respond",
-            turn_value="progress" if self.actions else "recovery",
+            turn_value="progress" if self.answered else "recovery",
             response=self.reply,
             cutaway_actions=self.payload(),
-            diagnostics=None if self.actions else refusal_diagnostics("cutaway_chat_not_started"),
+            cutaway_footage=list(self.footage) or None,
+            diagnostics=None if self.answered else refusal_diagnostics("cutaway_chat_not_started"),
         )
 
     def carry(self, plan: KriaTurnPlan) -> KriaTurnPlan:
         update: dict[str, Any] = {
             "cutaway_actions": self.payload(),
             "cutaway_reply": self.reply,
+            "cutaway_footage": list(self.footage) or None,
         }
         if plan.mode == "respond":
             room = MAX_PLAN_RESPONSE_CHARS - len(self.reply) - 1
@@ -132,7 +142,7 @@ class CutawayTurn:
             if not self.actions:
                 base = _without_prepared_claim(base)
             update["response"] = f"{trim_at_word(base, room)} {self.reply}".strip()
-            if not self.actions and plan.turn_value == "progress":
+            if not self.answered and plan.turn_value == "progress":
                 update["turn_value"] = "recovery"
         return plan.model_copy(update=update)
 
@@ -280,10 +290,17 @@ def _refusal(code: str) -> str:
         )
 
 
-def _tokens(text: str) -> set[str]:
-    return {
-        key for key in map(word_key, text.split()) if key and key not in _STOP and len(key) >= 3
-    }
+def _content_words(text: str) -> set[str]:
+    return match_words(text) - _STOP
+
+
+def _shared(wanted: set[str], shown: set[str]) -> int:
+    return sum(1 for word in wanted if any(same_word(word, other) for other in shown))
+
+
+def _covers(wanted: set[str], shown: set[str]) -> bool:
+    shared = _shared(wanted, shown)
+    return shared >= _MIN_SHOWN_WORDS and shared >= _MIN_SHOWN_SHARE * len(wanted)
 
 
 @dataclass(frozen=True)
@@ -297,64 +314,126 @@ class FootageRow:
     source_filename: str | None
 
 
+def _usable(asset: FootageRow | PlanItemAsset) -> bool:
+    """A ready video the creator brought herself. Generated clips are never her footage."""
+    analysis = asset.analysis if isinstance(asset.analysis, dict) else {}
+    return (
+        asset.kind == "video"
+        and asset.status == "ready"
+        and not analysis.get("cutaway")
+        and not is_generated_scene(analysis)
+    )
+
+
+def _described(asset: FootageRow | PlanItemAsset) -> set[str]:
+    """What Kria saw in the footage and what the creator wrote about it."""
+    analysis = asset.analysis if isinstance(asset.analysis, dict) else {}
+    parts = (analysis.get("subject"), analysis.get("description"), asset.user_context)
+    return _content_words(" ".join(str(part) for part in parts if part))
+
+
 def matching_footage(
     assets: list[FootageRow] | list[PlanItemAsset], quote: str, idea: str = ""
 ) -> FootageRow | PlanItemAsset | None:
-    """A ready creator video whose words overlap the quote. Generated cutaways never match."""
-    wanted = _tokens(f"{quote} {idea}")
-    if not wanted:
-        return None
+    """The creator's video that shares most words with the quote and the idea, file name included.
+    One word is enough to name it; `shows` decides whether it replaces the offer."""
+    wanted = _content_words(f"{quote} {idea}")
     best: tuple[int, FootageRow | PlanItemAsset] | None = None
-    for asset in assets:
-        analysis = asset.analysis if isinstance(asset.analysis, dict) else {}
-        if asset.kind != "video" or asset.status != "ready":
-            continue
-        if analysis.get("cutaway") or is_generated_scene(analysis):
-            continue
-        hay = " ".join(
-            str(part)
-            for part in (
-                analysis.get("subject"),
-                analysis.get("description"),
-                asset.user_context,
-                asset.source_filename,
-            )
-            if part
-        )
-        score = len(wanted & _tokens(hay))
+    for asset in filter(_usable, assets):
+        score = _shared(wanted, _described(asset) | _content_words(asset.source_filename or ""))
         if score and (best is None or score > best[0]):
             best = (score, asset)
     return best[1] if best else None
 
 
+def shows(asset: FootageRow | PlanItemAsset, quote: str, idea: str = "") -> bool:
+    """Does this footage already show what she said? On purpose hard to reach: at least two
+    different content words, and three quarters of them, stand in what Kria saw or what she wrote
+    about the footage. A file name is no proof. With an idea, the footage must show the idea too
+    (or the whole idea by itself), since that is the picture she asked for."""
+    seen = _described(asset)
+    said, pictured = _content_words(quote), _content_words(idea)
+    return _covers(pictured or said, seen) or _covers(said | pictured, seen)
+
+
+def _footage_name(asset: FootageRow | PlanItemAsset) -> str:
+    name = (asset.user_context or "").strip() or (asset.source_filename or "").strip()
+    return trim_at_word(name, 160) if name else say(en="your clip", tr="senin klibin")
+
+
 def _footage_line(asset: FootageRow | PlanItemAsset) -> str:
-    name = (
-        (asset.user_context or "").strip()
-        or (asset.source_filename or "").strip()
-        or say(en="your clip", tr="senin klibin")
-    )
     return say(
         en="You already have a clip that may fit those words: {name}. I can still make a new one.",
         tr="Bu sözlere uyabilecek bir klibin var: {name}. Yine de yenisini yapabilirim.",
-        name=name,
+        name=_footage_name(asset),
     )
+
+
+def _footage_only_line(asset: FootageRow | PlanItemAsset, quote: str) -> str:
+    """Repeats the spoken words, so her next message can point back at them."""
+    return say(
+        en=(
+            "You already have footage that shows “{quote}”: {name}. Use that one there. "
+            "If you still want a new clip for those words, ask me again."
+        ),
+        tr=(
+            "“{quote}” sözlerini gösteren bir görüntün zaten var: {name}. Orada onu kullan. "
+            "Yine de bu sözler için yeni bir klip istersen bana tekrar söyle."
+        ),
+        quote=trim_at_word(quote, 160),
+        name=_footage_name(asset),
+    )
+
+
+def _same_passage(record: Any, item_id: uuid.UUID, span: tuple[float, float]) -> bool:
+    """Two asks are about one passage when the words they quote share any time on the recording,
+    however each was phrased."""
+    if not isinstance(record, dict) or record.get("item_id") != str(item_id):
+        return False
+    try:
+        return float(record["from_s"]) < span[1] and float(record["to_s"]) > span[0]
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+async def _answered_with_footage(
+    db: AsyncSession, thread_id: uuid.UUID, turn_id: uuid.UUID
+) -> list[Any]:
+    """The passages earlier answered turns of this chat met with her own footage. The turn's own
+    record is left out, so a turn that runs twice answers the same twice."""
+    own = await db.get(CreatorAgentTurn, turn_id)
+    if own is None:
+        return []
+    field = CreatorAgentTurn.plan_json["cutaway_footage"]
+    rows = await db.scalars(
+        select(field).where(
+            CreatorAgentTurn.thread_id == thread_id,
+            CreatorAgentTurn.id != own.id,
+            CreatorAgentTurn.created_at <= own.created_at,
+            CreatorAgentTurn.observed_event_id.is_not(None),
+            func.jsonb_typeof(field) == "array",
+        )
+    )
+    return [record for records in rows for record in records]
 
 
 def _quote_sync(
     owner_id: uuid.UUID, item_id: uuid.UUID, quote: str, said_at_s: float | None
-) -> Any:  # noqa: ANN401
+) -> tuple[CutawayQuote, tuple[float, float]]:
+    """The offer, and where its words sit on the recording."""
     from app.database import sync_session  # noqa: PLC0415
 
     with sync_session() as db:
+        try:
+            take = load_take(db, owner_id, item_id)
+        except Exception:  # noqa: BLE001 - quote_cutaway names the reason
+            take = None
         aligned = said_at_s
-        if said_at_s is not None:
-            try:
-                take = load_take(db, owner_id, item_id)
-            except Exception:  # noqa: BLE001
-                take = None
-            if take is not None:
-                aligned = align_said_at(take, quote, said_at_s)
-        return quote_cutaway(db, owner_id, item_id, quote=quote, said_at_s=aligned)
+        if said_at_s is not None and take is not None:
+            aligned = align_said_at(take, quote, said_at_s)
+        offer = quote_cutaway(db, owner_id, item_id, quote=quote, said_at_s=aligned)
+        span = said_span(take, offer.quote, offer.said_at_s) if take is not None else None
+        return offer, span or (offer.said_at_s, offer.said_at_s + offer.length_s)
 
 
 def _too_long() -> str:
@@ -400,11 +479,13 @@ async def check(
         .scalars()
         .all()
     ]
+    answered = await _answered_with_footage(db, thread_id, uuid.UUID(str(turn_id)))
     await db.rollback()
     if not isinstance(snapshot.get("cutaways"), dict):
         return CutawayTurn((), ())
     actions: list[OfferCutaway] = []
     sentences: list[str] = []
+    own_footage: list[dict[str, Any]] = []
     seen_quotes: set[tuple[str, float | None]] = set()
     for index, ask in enumerate(asks):
         if ask.get("op") != "request_cutaway":
@@ -418,13 +499,24 @@ async def check(
         if key in seen_quotes:
             continue
         seen_quotes.add(key)
-        footage = matching_footage(assets, quote, idea)
         try:
-            offer = await asyncio.to_thread(
+            offer, span = await asyncio.to_thread(
                 _quote_sync, owner_id, item_id, quote, ask.get("said_at_s")
             )
         except CutawayRefused as exc:
             sentences.append(_refusal(exc.code))
+            continue
+        already = next((a for a in filter(_usable, assets) if shows(a, quote, idea)), None)
+        if already is not None and not any(_same_passage(r, item_id, span) for r in answered):
+            own_footage.append(
+                {
+                    "quote": offer.quote,
+                    "item_id": str(item_id),
+                    "from_s": round(span[0], 3),
+                    "to_s": round(span[1], 3),
+                }
+            )
+            sentences.append(_footage_only_line(already, offer.quote))
             continue
         actions.append(
             OfferCutaway(
@@ -436,7 +528,8 @@ async def check(
                 idea=idea,
             )
         )
-        if footage is not None:
+        footage = matching_footage(assets, quote, idea)
+        if footage is not None and already is None:
             sentences.append(_footage_line(footage))
         sentences.append(
             say(
@@ -444,7 +537,7 @@ async def check(
                 tr="Bu sözler için bir klip yapabilirim. İstediğinde Klip oluştur'a dokun.",
             )
         )
-    return CutawayTurn(tuple(actions), tuple(sentences))
+    return CutawayTurn(tuple(actions), tuple(sentences), tuple(own_footage))
 
 
 def started(

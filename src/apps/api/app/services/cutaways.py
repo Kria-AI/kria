@@ -208,6 +208,22 @@ def _places(take: SceneTake, quote: str) -> list[Passage]:
     ]
 
 
+def said_span(take: SceneTake, quote: str, said_at_s: float) -> tuple[float, float] | None:
+    """From when to when on the recording ``quote`` is said, at the place nearest ``said_at_s``."""
+
+    def at(word: dict[str, Any]) -> float:
+        return float(word.get("said_at_s", word["start_s"]))
+
+    spans = [
+        (at(first), at(last) + float(last["end_s"]) - float(last["start_s"]))
+        for first, last in (
+            (take.words[a], take.words[b])
+            for a, b in _runs(quote, [word["text"] for word in take.words])
+        )
+    ]
+    return min(spans, key=lambda span: abs(span[0] - said_at_s), default=None)
+
+
 def align_said_at(take: SceneTake, quote: str, said_at_s: float | None) -> float | None:
     """``said_at_s`` on the recording. A caption time from the cut video is mapped back.
 
