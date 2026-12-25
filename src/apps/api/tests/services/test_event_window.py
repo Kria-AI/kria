@@ -700,12 +700,20 @@ def test_a_date_stays_in_the_past_year_she_names(texts: list[str], year: int, to
         ("The 2025 champions played on 9 December", FRI, MATCH_DAY),
         ("Since 2025 we film every match, 9 December was the best", FRI, MATCH_DAY),
         ("In 2026 on 9 December we won", FRI, MATCH_DAY),
+        ("9 December the 2025 champions played", FRI, MATCH_DAY),
+        ("In 2025 hats were sold on 9 December", FRI, d(12, 9, 2025)),
+        ("2025 hats were sold on 9 December", FRI, MATCH_DAY),
     ],
 )
 def test_the_year_read_for_a_date(utterance: str, today: date, expected: date) -> None:
     window = resolve_relative_window(utterance, today)
     assert window is not None
     assert (window.start, window.end, window.basis) == (expected, expected, "explicit")
+
+
+@pytest.mark.parametrize("utterance", ["in 2025 am 9.13.", "last season am 9.13.", "2025 am 9.0."])
+def test_an_impossible_date_in_a_past_year_gives_no_window(utterance: str) -> None:
+    assert resolve_relative_window(utterance, FRI) is None
 
 
 def test_another_dates_year_does_not_make_the_coming_date_past() -> None:
