@@ -208,6 +208,12 @@ enum NativeEditorUITestFixtures {
 
     static let sceneSegmentTakeS = 4.666667
     static let sceneSegmentLengthS = 1.5
+    /// KRI-1910: the scene lands while the video plays. A busy CI Mac needs many seconds to build the new video and as
+    /// long again to photograph it three times, and the take alone is over in six. So one long scene replaces another, and
+    /// each plays twice in a row: neither the video before nor the scene after it ends in that time.
+    static let sceneSegmentsStagedWhilePlaying = ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-segments-playing")
+    static let sceneSegmentOpeningS = sceneSegmentsStagedWhilePlaying ? 18 : sceneSegmentLengthS
+    static let sceneSegmentBeforeS = 13.5
     /// Her first sentence ends here on the take; the second scene pauses the take at this second.
     static let sceneSegmentBetweenTakeS = 1.5
 
@@ -237,25 +243,34 @@ enum NativeEditorUITestFixtures {
     /// The two chat drafts, as `add_scene_segment` writes them (`phone_scene_segments.ripple`): the row on the video
     /// clock, and every caption at or after the pause later by the scene. Each builds on the one before.
     static func sceneSegmentChatDrafts(over clean: EditorDocument) -> [EditorDocument] {
-        func adding(_ asset: String, at point: Double, to base: EditorDocument) -> EditorDocument {
-            var next = base
-            let length = sceneSegmentLengthS
-            for index in next.captionCues.indices where next.captionCues[index].startS >= point - 1e-6 {
-                next.captionCues[index].startS += length
-                next.captionCues[index].endS += length
-            }
-            let id = "scene-segment-\(asset)"
-            next.mediaOverlays.append(EditorTimedEffect(id: id, startS: point, endS: point + length, kind: "video", raw: [
-                "id": .string(id), "kind": .string("video"), "display_mode": .string("segment"), "position": .string("custom"),
-                "src_gcs_path": .string("users/fixture/plan/fixture/pool/\(asset)/scene.mp4"), "start_s": .number(point),
-                "end_s": .number(point + length), "clip_trim_start_s": .number(0), "x_frac": .number(0.5), "y_frac": .number(0.5),
-                "scale": .number(1), "z": .number(0),
-            ]))
-            return next
+        let opening = addingSceneSegment("opening", at: 0, length: sceneSegmentOpeningS, to: clean)
+        if sceneSegmentsStagedWhilePlaying {
+            return [addingSceneSegment("opening-again", at: sceneSegmentOpeningS, length: sceneSegmentOpeningS, to: opening)]
         }
-        let opening = adding("opening", at: 0, to: clean)
-        let between = adding("between", at: sceneSegmentLengthS + sceneSegmentBetweenTakeS, to: opening)
+        let between = addingSceneSegment("between", at: sceneSegmentOpeningS + sceneSegmentBetweenTakeS, length: sceneSegmentLengthS, to: opening)
         return [opening, between]
+    }
+
+    /// KRI-1910: the scene the video plays when `sceneSegmentChatDrafts` replaces it.
+    static func sceneSegmentBeforeDraft(over clean: EditorDocument) -> EditorDocument {
+        addingSceneSegment("before-again", at: sceneSegmentBeforeS, length: sceneSegmentBeforeS,
+                           to: addingSceneSegment("before", at: 0, length: sceneSegmentBeforeS, to: clean))
+    }
+
+    private static func addingSceneSegment(_ asset: String, at point: Double, length: Double, to base: EditorDocument) -> EditorDocument {
+        var next = base
+        for index in next.captionCues.indices where next.captionCues[index].startS >= point - 1e-6 {
+            next.captionCues[index].startS += length
+            next.captionCues[index].endS += length
+        }
+        let id = "scene-segment-\(asset)"
+        next.mediaOverlays.append(EditorTimedEffect(id: id, startS: point, endS: point + length, kind: "video", raw: [
+            "id": .string(id), "kind": .string("video"), "display_mode": .string("segment"), "position": .string("custom"),
+            "src_gcs_path": .string("users/fixture/plan/fixture/pool/\(asset)/scene.mp4"), "start_s": .number(point),
+            "end_s": .number(point + length), "clip_trim_start_s": .number(0), "x_frac": .number(0.5), "y_frac": .number(0.5),
+            "scale": .number(1), "z": .number(0),
+        ]))
+        return next
     }
 
     // MARK: KRI-1790 a placed scene trims like a clip

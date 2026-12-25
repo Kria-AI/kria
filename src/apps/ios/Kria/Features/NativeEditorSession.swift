@@ -595,12 +595,17 @@ enum EditorOpenIntent { case warm, open }
     private var scrubFrameTask: Task<Void, Never>?
     private struct ScrubRequest {
         let time: TimeInterval
+        let number: Int
         let requestedAt = ContinuousClock.now
     }
     private var pendingScrub: ScrubRequest?
     private var scrubFrameGeneration = 0
     private var interactiveScrub = false
     private var scrubExactShown = false
+    /// Every position asked for, a finger's samples included, and the one whose exact picture is on screen, with the edit
+    /// it was drawn for (KRI-1910).
+    private var seekNumber = 0
+    private var shownSeek: (number: Int, ticket: NativeEditorPreviewWork)?
     /// A drag's renders (KRI-1788): composition frames by index on `scrubLaneCount` lanes of their own, and the stills
     /// they produced for the current composition, bounded by `scrubStillBudget`.
     private struct ScrubLane { let index: Int; let token: UInt64; let task: Task<Void, Never> }
@@ -1706,7 +1711,7 @@ enum EditorOpenIntent { case warm, open }
     private var settledCardFiles: (item: String, files: Set<String>)?
     /// KRI-1790: an edge drag on a video card that ended while her Visuals had not said whether it shows a scene, and the
     /// edit as it was then. It lands when they answer (`resolveSceneKindWait`).
-    private var heldSceneEdgeDrag: (edit: ActiveTimedEdit, document: EditorDocument)?
+    private var heldSceneEdgeDrag: ActiveTimedEdit?
     /// Clears a scene's limit hint a moment after the drag that hit it ends (KRI-1790).
     private var sceneLimitHintClear: Task<Void, Never>?
     /// `GET /sound-effects` catalog for the Effects tab's browse list.
@@ -1881,13 +1886,19 @@ enum EditorOpenIntent { case warm, open }
         var stillFrame: UIImage?
         var stillTime: TimeInterval?
     }
-    private struct InPlacePreviewFrame {
+    /// A frame the edit on `ticket` still has to show. The layer's ready report is only half of it: `isReadyForDisplay`
+    /// can still be true for the picture before the edit, the same item drawn the old way or, on a layer that showed
+    /// another video before a swap, that one (KRI-1910). The other half is a frame drawn from `composition`.
+    private struct AwaitedPreviewFrame {
         let ticket: NativeEditorPreviewWork
         let player: AVPlayer
         let item: AVPlayerItem
         let composition: AVVideoComposition
+        /// `item` was swapped in for another video, instead of the item on screen being updated in place.
+        var isSwap = false
         var layerReady = false
         var frameProduced = false
+        var settled = false
     }
     @Published private var previewWork = NativeEditorPreviewWorkTracker()
     @Published private var previousPreviewStatus: NativeEditorPreviousPreviewStatus?
@@ -1895,7 +1906,7 @@ enum EditorOpenIntent { case warm, open }
     @Published private(set) var previewDisplayTicket: NativeEditorPreviewWork?
     private var admittedPreview: AdmittedPreview?
     private var retainedPreview: AdmittedPreview?
-    private var inPlacePreviewFrame: InPlacePreviewFrame?
+    private var awaitedPreviewFrame: AwaitedPreviewFrame?
     private var retainedPreviewTimeout: (ticket: NativeEditorPreviewWork, task: Task<Void, Never>)?
     /// How long a ready live item may wait for its frame report before the retained picture is dropped.
     nonisolated static let retainedPreviewBound: Duration = .milliseconds(1500)
@@ -1938,6 +1949,29 @@ enum EditorOpenIntent { case warm, open }
                 retainedPreview.stillTime, previousPreviewStatus)
     }
     var isShowingPreviousPreview: Bool { previousPreviewPresentation != nil }
+    /// Whether the picture on screen was made for the edit as it is now: a frame of the current preview was shown.
+    /// `isPreparingCurrentPreview` also turns false when the wait for that frame is given up (KRI-1910).
+    var previewShowsCurrentEdit: Bool {
+        previewPresentationActive && admittedPreview?.ticket == currentPreviewWork && player?.currentItem === admittedPreview?.item
+    }
+    /// Paused, and the picture on screen is the exact one drawn for the last position asked for, for the edit as it is now.
+    /// The clock is at a new position before its picture is; until then an earlier picture stays (KRI-1910).
+    var previewShowsLastSeek: Bool {
+        !isPlaying && previewShowsCurrentEdit && scrubPreviewFrame != nil && shownSeek.map { $0 == (seekNumber, currentPreviewWork) } == true
+    }
+    #if DEBUG
+    /// UI tests: the player right before and right after the last rebuilt preview took over the canvas, so a video that had
+    /// ended can be told from one that stopped at the swap (KRI-1910).
+    private(set) var previewSwapTrace = "none"
+    var playbackTrace: String {
+        let length = playbackDuration
+        let state: [(name: String, value: Any)] = [
+            ("time", currentTime), ("length", length), ("ended", length > 0 && currentTime >= length - playbackEndTolerance),
+            ("playing", isPlaying), ("rate", player?.rate ?? -1), ("status", player?.timeControlStatus.rawValue ?? -1),
+        ]
+        return state.map { "\($0.name)=\($0.value)" }.joined(separator: ",")
+    }
+    #endif
 
     func beginPreviewPresentation() {
         previewPresentationActive = true
@@ -1957,7 +1991,7 @@ enum EditorOpenIntent { case warm, open }
     private func clearPreviewAdmission() {
         invalidatePreviewResumeIntent()
         sourcePreview?.cancelPendingPlaybackFrame()
-        inPlacePreviewFrame = nil
+        awaitedPreviewFrame = nil
         retirePreviousPreview()
         admittedPreview = nil
         previewDisplayTicket = nil
@@ -2012,7 +2046,7 @@ enum EditorOpenIntent { case warm, open }
 
     private func beginPreviewWork() -> NativeEditorPreviewWork {
         sourcePreview?.cancelPendingPlaybackFrame()
-        inPlacePreviewFrame = nil
+        awaitedPreviewFrame = nil
         let ticket = currentPreviewWork
         previewWork.begin(ticket)
         if retainedPreview != nil {
@@ -2037,7 +2071,7 @@ enum EditorOpenIntent { case warm, open }
     private func abandonPreviewWork(_ ticket: NativeEditorPreviewWork) {
         guard previewWork.end(ticket) else { return }
         sourcePreview?.cancelPendingPlaybackFrame()
-        inPlacePreviewFrame = nil
+        awaitedPreviewFrame = nil
         previewResumeIntent = nil
         if retainedPreview != nil { previousPreviewStatus = .cancelled }
     }
@@ -2045,14 +2079,19 @@ enum EditorOpenIntent { case warm, open }
         guard loadState == .loaded, sourcePreviewState == .ready, sourcePreviewSettled else { return nil }
         return previewDisplayTicket
     }
+    /// `layerStartedEmpty`: the layer had nothing to show when it got `shownPlayer`, so ready is about this video. Without
+    /// that the flag can be the old video's, and a swapped-in one does not take it, whatever its compositor drew.
     @discardableResult
-    func previewFrameWasShown(player shownPlayer: AVPlayer, ticket: NativeEditorPreviewWork?) -> Bool {
-        if var pending = inPlacePreviewFrame, pending.ticket == ticket {
+    func previewFrameWasShown(player shownPlayer: AVPlayer, ticket: NativeEditorPreviewWork?, layerStartedEmpty: Bool = false) -> Bool {
+        if var pending = awaitedPreviewFrame, pending.ticket == ticket {
             guard pending.player === shownPlayer else { return false }
-            pending.layerReady = true
-            inPlacePreviewFrame = pending
-            finishInPlaceFrameIfReady()
-            return true
+            if layerStartedEmpty || !pending.isSwap {
+                pending.layerReady = true
+                awaitedPreviewFrame = pending
+            }
+            admitAwaitedFrameIfShown()
+            // A swap's report stays on offer until a frame of the new video is accepted with it.
+            return !pending.isSwap || awaitedPreviewFrame == nil
         }
         return admitPreviewFrame(player: shownPlayer, ticket: ticket)
     }
@@ -2072,26 +2111,62 @@ enum EditorOpenIntent { case warm, open }
         runRevalidationAfterFrame()
         return true
     }
-    private func acceptInPlaceFrame(_ ticket: NativeEditorPreviewWork, item: AVPlayerItem,
+    private func acceptAwaitedFrame(_ ticket: NativeEditorPreviewWork, item: AVPlayerItem,
                                     composition: AVVideoComposition, isStill: Bool = false) {
-        guard var pending = inPlacePreviewFrame, pending.ticket == ticket,
+        guard var pending = awaitedPreviewFrame, pending.ticket == ticket,
               ticket == currentPreviewWork, player === pending.player, item === pending.item,
               pending.player.currentItem === item, composition === pending.composition,
               item.videoComposition === composition else { return }
         pending.frameProduced = true
-        if isStill { pending.layerReady = true } // The published image is itself the ready presentation.
-        inPlacePreviewFrame = pending
-        finishInPlaceFrameIfReady()
+        if isStill { pending.layerReady = true; pending.settled = true } // The published image is itself the ready presentation.
+        awaitedPreviewFrame = pending
+        admitAwaitedFrameIfShown()
     }
-    private func finishInPlaceFrameIfReady() {
-        guard let pending = inPlacePreviewFrame, pending.frameProduced, pending.layerReady,
+    private func admitAwaitedFrameIfShown() {
+        guard let pending = awaitedPreviewFrame, pending.frameProduced, pending.layerReady,
               pending.ticket == currentPreviewWork, pending.item.videoComposition === pending.composition else { return }
-        if admitPreviewFrame(player: pending.player, ticket: pending.ticket) { inPlacePreviewFrame = nil }
+        guard pending.settled || !pending.isSwap else { return settleAwaitedFrame(pending.ticket) }
+        if admitPreviewFrame(player: pending.player, ticket: pending.ticket) { awaitedPreviewFrame = nil }
+    }
+    /// Drawn, and the new video's layer is ready: often it is still a refresh away from the screen. 17 ms later it always
+    /// was there (measured, docs/reviews/kri-1910-scene-tests.md); this is three 60 Hz refreshes.
+    nonisolated private static let playedFrameSettle: Duration = .milliseconds(50)
+    private func settleAwaitedFrame(_ ticket: NativeEditorPreviewWork) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.playedFrameSettle)
+            guard let self, self.awaitedPreviewFrame?.ticket == ticket else { return }
+            self.awaitedPreviewFrame?.settled = true
+            self.admitAwaitedFrameIfShown()
+        }
+    }
+    /// Call right after `item` replaced the video on screen. A canvas that showed no video before has a layer that never
+    /// showed another one, so there its ready report is enough. Paused, `positionPreview` draws the still that is
+    /// awaited; `playing` asks for a played frame.
+    private func awaitFrameOfSwap(_ ticket: NativeEditorPreviewWork, item: AVPlayerItem, replacing outgoing: AVPlayer?, playing: Bool = false) {
+        guard outgoing != nil, let player, let composition = item.videoComposition else { return }
+        awaitedPreviewFrame = AwaitedPreviewFrame(ticket: ticket, player: player, item: item, composition: composition, isSwap: true)
+        if playing, !observeAwaitedPlaybackFrame(ticket) { stopWaitingForSwapFrame(ticket) }
+    }
+    /// While playing, the awaited frame is one the item's own compositor drew. False when it cannot say so.
+    private func observeAwaitedPlaybackFrame(_ ticket: NativeEditorPreviewWork) -> Bool {
+        let armed: Void? = try? sourcePreview?.observeNextPlaybackFrame { [weak self] _ in
+            Task { @MainActor [weak self] in self?.playbackFrameWasComposed(ticket) }
+        }
+        return armed != nil
+    }
+    /// The swapped-in video is there, only its frame cannot be drawn or observed: stop waiting and let it be seen,
+    /// without calling it shown. A frame it draws later is still accepted.
+    private func stopWaitingForSwapFrame(_ ticket: NativeEditorPreviewWork) {
+        guard let awaited = awaitedPreviewFrame, awaited.isSwap, awaited.ticket == ticket, previewWork.end(ticket) else { return }
+        previewResumeIntent = nil
+        retirePreviousPreview()
+        NativePreviewDiagnostics.record("swap-frame-unavailable")
     }
     private func playbackFrameWasComposed(_ ticket: NativeEditorPreviewWork) {
-        guard let pending = inPlacePreviewFrame, pending.ticket == ticket, ticket == currentPreviewWork else { return }
-        if isPlaying {
-            acceptInPlaceFrame(ticket, item: pending.item, composition: pending.composition)
+        guard let pending = awaitedPreviewFrame, pending.ticket == ticket, ticket == currentPreviewWork else { return }
+        // `rate` is the intent: a swapped-in video that is only starting to play has not set `isPlaying` yet.
+        if isPlaying || pending.player.rate != 0 {
+            acceptAwaitedFrame(ticket, item: pending.item, composition: pending.composition)
         } else if scrubFrameTask == nil, !interactiveScrub {
             // A pause won the race with the playback receipt. Publish the current paused image first.
             _ = requestScrubFrame(at: currentTime)
@@ -2871,7 +2946,8 @@ enum EditorOpenIntent { case warm, open }
     convenience init(
         project: ProjectSummary,
         operations: any EditorOperations = LocalEditorOperations(),
-        initialPlaybackURL: URL? = nil
+        initialPlaybackURL: URL? = nil,
+        previewFrameRenderer: @escaping NativePreviewFrameRenderer = NativePreviewImageRequest.render
     ) {
         self.init(
             draft: EditorDraft(projectID: project.id, clips: [], text: [], captions: CaptionStyle(enabled: false, style: "sentence"), music: nil, revision: 0),
@@ -2883,7 +2959,8 @@ enum EditorOpenIntent { case warm, open }
             // whatever a cached ProjectSummary happened to hold — the shared
             // chat-editor session's path, and the source of KRI-91's stale
             // "old video, then the correct one ~10s later" report.
-            trustsInitialPlaybackURL: initialPlaybackURL != nil
+            trustsInitialPlaybackURL: initialPlaybackURL != nil,
+            previewFrameRenderer: previewFrameRenderer
         )
         // A production editor starts fail-closed until the authoritative
         // variant advertises its renderer capabilities. The draft initializer
@@ -4871,6 +4948,12 @@ enum EditorOpenIntent { case warm, open }
         }
     }
 
+    /// KRI-1910 fixture: the scene that plays when the drafts above replace it.
+    func stageSceneSegmentBeforeFixtureDraft() {
+        let draft = NativeEditorUITestFixtures.sceneSegmentBeforeDraft(over: cleanDocument)
+        applyStagedChatDocument((withScenePauses(draft), [.mediaOverlays, .captions]), revision: 1)
+    }
+
     func prepareFixtureSourcePreview(url: URL, delayedLoad: Bool = false, mediaSources: [String: ResolvedEditorSource] = [:], forceFailure: Bool = false,
                                       failure: Error = NativeEditorRenderError.missingVideoTrack) async {
         sourcePreviewSequence += 1
@@ -5228,10 +5311,12 @@ enum EditorOpenIntent { case warm, open }
                 liveSongVolumeActive = false
                 previewBuiltDocument = rawBaseline
                 serverBaseline = (rawBaseline, rawBaseline)
+                let outgoing = player
                 installPlayer(item: preview.preview.playerItem, preferredDuration: TimelineMath.totalDuration(of: request.recipe))
                 sourcePreviewState = .ready
                 sourcePreviewSettledSequence = sequence
                 previewWork.waitForFrame(workTicket)
+                awaitFrameOfSwap(workTicket, item: preview.preview.playerItem, replacing: outgoing)
                 positionPreview(to: currentTime)
                 startPendingPlaybackIfPossible()
                 return
@@ -6144,6 +6229,9 @@ enum EditorOpenIntent { case warm, open }
             }
             let latestTime = currentTime
             let resumePlayback = isPlaying || shouldResumeRetainedPreview
+            #if DEBUG
+            let traceBeforeSwap = playbackTrace
+            #endif
             var adopted: AVPlayer?
             if let warmed {
                 // The creator paused or scrubbed while it warmed, or it took long enough to be far behind: the plain path.
@@ -6158,6 +6246,7 @@ enum EditorOpenIntent { case warm, open }
             // like a fresh one, instead of attaching that item to a second player.
             if adopted == nil { warmHolder?.automaticallyWaitsToMinimizeStalling = true }
             sourcePreview = preview
+            let outgoing = player
             installPlayer(item: preview.preview.playerItem, preferredDuration: TimelineMath.totalDuration(of: program.recipe),
                           reusing: adopted ?? warmHolder)
             watchSpeakerBackground(of: preview)
@@ -6169,6 +6258,7 @@ enum EditorOpenIntent { case warm, open }
             previewDisplayTicket = workTicket
             awaitingFrame = true
             previewWork.waitForFrame(workTicket)
+            awaitFrameOfSwap(workTicket, item: preview.preview.playerItem, replacing: outgoing, playing: resumePlayback)
             if resumePlayback {
                 // An adopted player already sits at `warmed.time`, decoded and prerolled; seeking it again would undo that.
                 if adopted == nil {
@@ -6182,6 +6272,7 @@ enum EditorOpenIntent { case warm, open }
             prepareInteractionLayers()
             startPendingPlaybackIfPossible()
             #if DEBUG
+            previewSwapTrace = ["before", traceBeforeSwap, "resume=\(resumePlayback)", "after", playbackTrace].joined(separator: "|")
             NativePreviewDiagnostics.record("preview-ready")
             #endif
         } catch {
@@ -6227,7 +6318,7 @@ enum EditorOpenIntent { case warm, open }
             return false
         }
         guard let player, let item = player.currentItem, let composition = item.videoComposition else { return false }
-        inPlacePreviewFrame = InPlacePreviewFrame(ticket: ticket, player: player, item: item, composition: composition)
+        awaitedPreviewFrame = AwaitedPreviewFrame(ticket: ticket, player: player, item: item, composition: composition)
         NativePreviewDiagnostics.note("preview-updated-in-place")
         Perf.event("editor.preview.inPlace")
         return true
@@ -6292,17 +6383,18 @@ enum EditorOpenIntent { case warm, open }
             pausePlayback()
             return
         }
-        if let pending = inPlacePreviewFrame {
+        if let pending = awaitedPreviewFrame {
             let ticket = pending.ticket
-            let armed: Void? = try? sourcePreview?.observeNextPlaybackFrame { [weak self] _ in
-                Task { @MainActor [weak self] in self?.playbackFrameWasComposed(ticket) }
-            }
-            if armed == nil {
-                // No receipt will ever arrive for this edit, but the item is already on screen: play, and let
-                // the ready item complete the pending work instead of failing the preview.
-                inPlacePreviewFrame = nil
-                admitPreviewFrame(player: pending.player, ticket: ticket)
-                NativePreviewDiagnostics.record("playback-receipt-unavailable")
+            if !observeAwaitedPlaybackFrame(ticket) {
+                if pending.isSwap {
+                    stopWaitingForSwapFrame(ticket)
+                } else {
+                    // No receipt will ever arrive for this edit, but the item is already on screen: play, and let
+                    // the ready item complete the pending work instead of failing the preview.
+                    awaitedPreviewFrame = nil
+                    admitPreviewFrame(player: pending.player, ticket: ticket)
+                    NativePreviewDiagnostics.record("playback-receipt-unavailable")
+                }
             }
         }
         // Scrubbing renders stills independently of AVPlayer. Only that handoff
@@ -6367,6 +6459,8 @@ enum EditorOpenIntent { case warm, open }
             let seconds = player.currentTime().seconds
             if seconds.isFinite { currentTime = min(max(0, seconds), max(0, playbackDuration)) }
         }
+        // Paused before a swapped-in video played a frame: its still has to show it instead.
+        if awaitedPreviewFrame?.isSwap == true { _ = requestScrubFrame(at: currentTime) }
     }
 
     /// Editor playback is media audio, including when the silent switch is on.
@@ -6438,6 +6532,7 @@ enum EditorOpenIntent { case warm, open }
     /// exact render in flight and coalesces into the latest position; a drag
     /// renders on its own lanes (`followScrub`).
     private func requestScrubFrame(at time: TimeInterval, interactive: Bool = false) -> Bool {
+        seekNumber += 1
         guard let item = player?.currentItem, let composition = item.videoComposition else { return false }
         if scrubFramePlayerItem !== item || scrubFrameComposition !== composition {
             cancelScrubFrames(clearImage: false)
@@ -6477,7 +6572,7 @@ enum EditorOpenIntent { case warm, open }
         cancelScrubRead()
         scrubFinger = scrubIndex(target)
         scrubExactShown = false
-        pendingScrub = ScrubRequest(time: target)
+        pendingScrub = ScrubRequest(time: target, number: seekNumber)
         if scrubFrameGenerator == nil {
             scrubFrameGenerator = Self.scrubGenerator(asset: item.asset, composition: composition, longSide: 1280, shortSide: 720)
         }
@@ -6494,13 +6589,14 @@ enum EditorOpenIntent { case warm, open }
                     // Only the newest position may acknowledge a pending edit.
                     if self.pendingScrub != nil { continue }
                     self.scrubExactShown = true
+                    self.shownSeek = (request.number, frameTicket)
                     self.scrubPreviewTime = frame.actualTime.seconds
                     self.scrubPreviewFrame = UIImage(cgImage: frame.image)
                     self.seekLatencyMeter.request(at: request.requestedAt)
                     if let elapsed = self.seekLatencyMeter.visible() {
                         self.previewInstrumentation.record(MetricEvent(name: .seekLatency, value: elapsed))
                     }
-                    self.acceptInPlaceFrame(frameTicket, item: item, composition: composition, isStill: true)
+                    self.acceptAwaitedFrame(frameTicket, item: item, composition: composition, isStill: true)
                     self.prepareInteractionLayers()
                 } catch {
                     guard !Task.isCancelled, let self, self.scrubFrameGeneration == generation else { return }
@@ -6508,11 +6604,13 @@ enum EditorOpenIntent { case warm, open }
                     NativePreviewDiagnostics.failure("scrub-frame-failure", error: error)
                     #endif
                     if self.pendingScrub == nil {
-                        if self.inPlacePreviewFrame?.ticket == frameTicket, frameTicket == self.currentPreviewWork {
+                        if let awaited = self.awaitedPreviewFrame, !awaited.isSwap, awaited.ticket == frameTicket,
+                           frameTicket == self.currentPreviewWork {
                             self.failSourcePreview(error)
                         } else {
                             self.scrubPreviewFrame = nil
                             self.scrubPreviewTime = nil
+                            self.stopWaitingForSwapFrame(frameTicket)
                         }
                     }
                 }
@@ -6686,6 +6784,10 @@ enum EditorOpenIntent { case warm, open }
         scrubStills[best] = still
         scrubPreviewTime = still.time
         scrubPreviewFrame = still.image
+        // A drag cancels the still a swap was waiting for; its own frames are drawn from the same composition.
+        if let awaited = awaitedPreviewFrame, awaited.isSwap, let item = scrubFramePlayerItem, let composition = scrubFrameComposition {
+            acceptAwaitedFrame(awaited.ticket, item: item, composition: composition, isStill: true)
+        }
         if best == finger, let since = scrubFingerSince {
             scrubFingerSince = nil
             seekLatencyMeter.request(at: since)
@@ -8211,14 +8313,16 @@ enum EditorOpenIntent { case warm, open }
         let item = itemID
         let asked = Set(document.mediaOverlays.compactMap(placedVideoFile))
         let stored = await readVisualLibrary(quiet: quiet)
-        if stored, let item, item == itemID {
-            // KRI-1790: every video card the read was asked about is settled now, whether her Visuals list it or not.
-            let known = settledCardFiles?.item == item ? settledCardFiles?.files ?? [] : []
-            settledCardFiles = (item, known.union(asked))
-        }
+        if stored, let item, item == itemID { settleCardFiles(asked, of: item) }
         // Another read still out answers for the waiting edges when it lands.
         if !visualLibraryLoading { resolveSceneKindWait(readFailed: !stored) }
         return stored
+    }
+
+    /// KRI-1790: every video card a finished read was asked about is settled, whether her Visuals list it or not.
+    private func settleCardFiles(_ asked: Set<String>, of item: String) {
+        let known = settledCardFiles?.item == item ? settledCardFiles?.files ?? [] : []
+        settledCardFiles = (item, known.union(asked))
     }
 
     private func readVisualLibrary(quiet: Bool) async -> Bool {
@@ -8262,6 +8366,9 @@ enum EditorOpenIntent { case warm, open }
         let chain = Task { () async -> Bool in
             var stored = await self.readVisualLibraryOnce(quiet: quiet)
             while self.visualLibraryWantedAgain {
+                // KRI-1910: this answer may already say what a waiting edge's card is. It lands now, not after a read
+                // someone else asked for (the Visuals panel opening), which can be as slow, or fail.
+                if stored { self.resolveSceneKindWait(readFailed: false, readFollows: true) }
                 self.visualLibraryWantedAgain = false
                 let followUpQuiet = self.visualLibraryFollowUpQuiet
                 self.visualLibraryFollowUpQuiet = true
@@ -8279,6 +8386,7 @@ enum EditorOpenIntent { case warm, open }
         guard let api, let itemID else { return false }
         visualLibrarySequence &+= 1
         let sequence = visualLibrarySequence
+        let asked = Set(document.mediaOverlays.compactMap(placedVideoFile))
         do {
             let library = try await api.visuals(itemID: itemID)
             guard self.itemID == itemID, !Task.isCancelled else { return false }
@@ -8295,6 +8403,7 @@ enum EditorOpenIntent { case warm, open }
             ])
             #endif
             storeVisualLibrary(library.versionedAssets)
+            settleCardFiles(asked, of: itemID)
             visualLibraryLimit = library.maxAssets
             var clock = visualPreparation
             clock.observe(library.assets, now: visualAutoRetryClock())
@@ -10221,10 +10330,17 @@ enum EditorOpenIntent { case warm, open }
 
     /// KRI-1790: her Visuals answered, or failed to. A waiting edge still under the finger re-runs at its offset, now as
     /// what the card is; a drag that ended while waiting lands as one Undo step if nothing changed the edit since, and
-    /// is dropped, with a word on the timeline, if the card is still unknown.
-    private func resolveSceneKindWait(readFailed: Bool) {
+    /// is dropped, with a word on the timeline, if the card is still unknown. With another read on its way
+    /// (`readFollows`) a drag this answer did not settle goes on waiting for that one.
+    private func resolveSceneKindWait(readFailed: Bool, readFollows: Bool = false) {
         if var active = activeTimedEdit, active.waitingForSceneKind {
-            if !sceneKindUnknown(active.selection, in: document) {
+            if document != active.baseline {
+                // KRI-1910: another edit (Undo or a move with a second finger) or another item replaced what this drag began
+                // on. It has moved nothing yet, and landing it would write that older edit back.
+                activeTimedEdit = nil
+                if splitTrimHint == Self.checkingVisualHint { splitTrimHint = nil }
+                flushDeferredSourcePreviewUpdate()
+            } else if !sceneKindUnknown(active.selection, in: document) {
                 active.waitingForSceneKind = false
                 activeTimedEdit = active
                 if splitTrimHint == Self.checkingVisualHint { splitTrimHint = nil }
@@ -10234,16 +10350,17 @@ enum EditorOpenIntent { case warm, open }
             }
         }
         guard let held = heldSceneEdgeDrag else { return }
+        if readFollows, sceneKindUnknown(held.selection, in: document) { return }
         heldSceneEdgeDrag = nil
         if activeTimedEdit == nil, splitTrimHint == Self.checkingVisualHint { splitTrimHint = nil }
-        // Something else changed the edit first: the drag no longer applies to what she sees.
-        guard activeTimedEdit == nil, document == held.document else { return }
-        guard !sceneKindUnknown(held.edit.selection, in: document) else {
+        // Something else changed the edit first, while the finger was down or since: the drag no longer applies to what she sees.
+        guard activeTimedEdit == nil, document == held.baseline else { return }
+        guard !sceneKindUnknown(held.selection, in: document) else {
             splitTrimHint = Self.uncheckedVisualHint
             clearSceneHintSoon()
             return
         }
-        var edit = held.edit
+        var edit = held
         edit.waitingForSceneKind = false
         activeTimedEdit = edit
         updateTimedEdit(by: edit.lastTranslation, gestureID: edit.gestureID)
@@ -10255,12 +10372,21 @@ enum EditorOpenIntent { case warm, open }
     private static let uncheckedVisualHint = String(localized: "Couldn’t check this visual. Try again.",
         comment: "Timeline hint: the editor could not learn whether a video is a generated scene, so its edge did not move")
 
+    /// A CI Mac can need longer than 2 s to look at the screen after a drag, so the UI test that reads the hint asks for
+    /// more time (`UI_TEST_SCENE_HINT_S`, KRI-1910).
+    private static let sceneHintLinger: Duration = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["UI_TEST_SCENE_HINT_S"].flatMap(Double.init) { return .seconds(asked) }
+        #endif
+        return .seconds(2)
+    }()
+
     /// Clears a scene's hint a moment after the finger, which covered it, lifts.
     private func clearSceneHintSoon() {
         guard let hint = splitTrimHint else { return }
         sceneLimitHintClear?.cancel()
         sceneLimitHintClear = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: Self.sceneHintLinger)
             guard let self, !Task.isCancelled, self.splitTrimHint == hint else { return }
             self.splitTrimHint = nil
         }
@@ -13074,7 +13200,7 @@ enum EditorOpenIntent { case warm, open }
         // KRI-1790: an edge that ended while her Visuals had not answered lands when they do.
         if let ended, ended.waitingForSceneKind {
             if abs(ended.lastTranslation - ended.translationOrigin) > 1e-9 {
-                heldSceneEdgeDrag = (ended, document)
+                heldSceneEdgeDrag = ended
                 splitTrimHint = Self.checkingVisualHint
                 learnPlacedScenes(in: document)
                 flushDeferredSourcePreviewUpdate()
@@ -13783,7 +13909,7 @@ enum EditorOpenIntent { case warm, open }
     private func failSourcePreview(_ error: Error, reloadsLatestOnConflict: Bool = true) {
         previewResumeIntent = nil
         sourcePreview?.cancelPendingPlaybackFrame()
-        inPlacePreviewFrame = nil
+        awaitedPreviewFrame = nil
         if previewWork.end(currentPreviewWork), retainedPreview != nil {
             previousPreviewStatus = error is CancellationError ? .cancelled : .failed
         }
@@ -14080,6 +14206,7 @@ enum EditorOpenIntent { case warm, open }
     /// A player item that loads ends the finished render's failure streak. When it is the finished
     /// render after its failure was surfaced, the "couldn't be loaded" message goes with it (KRI-587).
     private func playerItemBecameReady() {
+        admitAwaitedFrameIfShown()  // its still can land before the item is ready to play
         armRetainedPreviewTimeout()
         finishedRenderRetryCount = 0
         guard finishedRenderFailed else { return }
@@ -14155,6 +14282,7 @@ enum EditorOpenIntent { case warm, open }
         if retainedPreview?.player !== player { player?.replaceCurrentItem(with: nil) }
         let next = holder ?? AVPlayer(playerItem: item)
         player = next
+        awaitedPreviewFrame = nil
         previewDisplayTicket = currentPreviewWork
         observingPlayer = next
         playbackStateObserver = next.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self, weak next] _, _ in
