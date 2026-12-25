@@ -4397,8 +4397,9 @@ def test_every_module_level_parse_edit_proposal_holder_is_listed() -> None:
     for path in app_dir.rglob("*.py"):
         source = path.read_text(encoding="utf-8")
         if "parse_edit_proposal" not in source:
-            continue  # parsing the whole app takes about as long as the test may
-        for node in ast.parse(source).body:
+            continue  # cannot import it; parsing every file timed out on CI
+        tree = ast.parse(source)
+        for node in tree.body:
             if isinstance(node, ast.ImportFrom) and any(
                 alias.name == "parse_edit_proposal" for alias in node.names
             ):

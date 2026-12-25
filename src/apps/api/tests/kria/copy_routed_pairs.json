@@ -5080,8 +5080,13 @@
    "app/kria/brief_checks.py",
    "The title lands on a face; that is where the look you picked puts it",
    "Başlık bir yüzün üstüne denk geliyor; seçtiğin görünümde yeri orası"
-  ],
-  [
+   ],
+   [
+   "app/kria/planner.py",
+   "I couldn't write a title in your video's language just now. Type your own, or ask me to try again.",
+   "Şu an videonun dilinde bir başlık yazamadım. Kendin yazabilir ya da tekrar denememi isteyebilirsin."
+   ],
+   [
    "app/agents/editor_ops_v2/montage_captions.py",
    "Added captions to selected clips",
    "Seçilen kliplere altyazı eklendi"

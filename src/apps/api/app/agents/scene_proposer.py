@@ -87,7 +87,7 @@ class SceneProposerAgent(Agent[SceneProposerInput, SceneProposerOutput]):
     spec: ClassVar[AgentSpec] = AgentSpec(
         name="nova.plan.scene_proposer",
         prompt_id="scene_proposer",
-        prompt_version="2026-12-16-scenes-v6",
+        prompt_version="2026-12-23-scenes-v7",
         model="gemini-2.5-flash",
         cost_per_1k_input_usd=0.000075,
         cost_per_1k_output_usd=0.0003,
