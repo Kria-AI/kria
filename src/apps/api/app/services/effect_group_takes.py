@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models import GeneratedMediaOperation, PlanItemAsset
 from app.pipeline.phone_scene_segments import is_segment_row
-from app.schemas.effect_group import MAX_GROUPS, EffectGroup, Take, without_addresses
+from app.schemas.effect_group import MAX_GROUPS, MAX_TAKES, EffectGroup, Take, without_addresses
 from app.services import effect_groups
 from app.services.effect_groups import Group
 from app.services.scene_placement import BUSY
@@ -31,8 +31,8 @@ class GroupRefused(ValueError):
     """``code``: ``effect_group_invalid``, ``effect_group_version`` (a newer server wrote it),
     ``effect_group_foreign_media`` (a take, checksum or footage that is not this post's),
     ``effect_group_missing``, ``effect_groups_disabled``, ``take_unavailable`` (not finished, or
-    deleted from Visuals), ``take_is_active`` or ``picture_unsupported`` (no card to swap: a scene
-    that is a part of the video, or a row of another lane)."""
+    deleted from Visuals), ``take_is_active``, ``too_many_takes`` or ``picture_unsupported`` (no
+    card to swap: a scene that is a part of the video, or a row of another lane)."""
 
     def __init__(self, code: str) -> None:
         self.code = code
@@ -126,6 +126,8 @@ async def admitted_groups(
     if len({group["id"] for group in groups}) != len(groups):
         raise GroupRefused("effect_group_invalid")
     changed = [group for group in groups if effect_groups.known(group)]
+    if _share_a_row(changed):
+        raise GroupRefused("effect_group_invalid")
 
     new_takes = {
         take["id"]
@@ -155,6 +157,20 @@ async def admitted_groups(
         if unknown - {str(asset_id) for asset_id in visuals}:
             raise GroupRefused("effect_group_foreign_media")
     return [_checked(group) if effect_groups.known(group) else group for group in groups]
+
+
+def _share_a_row(groups: list[Group]) -> bool:
+    """Two moments over one row could not be changed or undone apart."""
+    named = [
+        {(ref["lane"], ref["row_id"]) for child in group["children"] if (ref := _row_ref(child))}
+        for group in groups
+    ]
+    return len(set().union(*named)) != sum(map(len, named))
+
+
+def _row_ref(child: dict[str, Any]) -> dict[str, Any] | None:
+    ref = child.get("ref") or {}
+    return ref if "row_id" in ref else None
 
 
 def _read(raw: Any, before: dict[Any, Group]) -> Group:
@@ -359,9 +375,21 @@ def _the_take(opened: _Open, take_id: str) -> dict[str, Any]:
     if operation is None:
         raise GroupRefused("take_unavailable")
     if (stored := next((take for take in takes if take["id"] == take_id), None)) is None:
+        if len(takes) >= MAX_TAKES:
+            _drop_oldest_rejected(takes)
         stored = take_receipt(operation)
         takes.append(stored)
     return stored
+
+
+def _drop_oldest_rejected(takes: list[dict[str, Any]]) -> None:
+    """Room for one more. A rejected take holds no file, and `accept_take` can write its receipt
+    again from the operation."""
+    for index, take in enumerate(takes):
+        if take["state"] == "rejected":
+            del takes[index]
+            return
+    raise GroupRefused("too_many_takes")
 
 
 def _card_again(group: Group, picture: dict[str, Any]) -> dict[str, Any]:

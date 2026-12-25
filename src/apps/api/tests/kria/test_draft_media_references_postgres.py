@@ -15,6 +15,11 @@ D6  Another creator's draft holds this creator's file.
 D7  A draft on an older render, which no reader shows, blocks the creator's own delete.
 D8  The creator removed the card and then deletes the file: refusing because Undo still names it
     is new behaviour, so it waits for the switch.
+D9  A clip taken out of the timeline stays in its lane marked ``removed``. That row shows nothing,
+    so it must not hold the Visual.
+D10 The sweep holds the creator's media lock while it reads drafts. Reading each body once per file
+    makes a large project delete hold it for half a minute.
+D11 With the switch off, only the open draft can refuse a delete, so no other body is loaded.
 """
 
 from __future__ import annotations
@@ -22,10 +27,10 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
 
 from app.config import settings
-from app.database import sync_session
+from app.database import sync_engine, sync_session
 from app.models import CreatorAgentApproval, CreatorEditDraft, PlanItemAsset
 from tests.fixtures.fake_fal import fake_clip
 from tests.kria import cutaway_chain
@@ -169,3 +174,78 @@ def test_d3_a_revision_an_approval_holds_keeps_its_files(world):
     prune_kria_drafts.run()
     assert phone.sweep_again(before.id) == "completed"
     assert before.output_path not in world.store.objects
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_d9_a_clip_marked_removed_does_not_show_its_visual(world, monkeypatch, held):
+    monkeypatch.setattr(settings, "effect_groups_enabled", held)
+    monkeypatch.setattr(settings, "effect_groups_user_ids", [str(world.edit.user_id)])
+    world.undo(world.make())
+    (operation,) = world.operations()
+    with sync_session() as db:
+        head = db.scalar(
+            select(CreatorEditDraft).where(
+                CreatorEditDraft.item_id == world.edit.item_id, CreatorEditDraft.is_head.is_(True)
+            )
+        )
+        row = {
+            "slot_id": "gone",
+            "asset_id": str(operation.asset_id),
+            "source_gcs_path": operation.output_path,
+            "removed": True,
+        }
+        body = dict(head.snapshot_json)
+        body["editor_payload"] = {**body["editor_payload"], "timeline_slots": [row]}
+        head.snapshot_json = body
+        db.commit()
+    answer = phone.delete_visual(world, operation.asset_id)
+    assert answer.status_code == (409 if held else 200), answer.text
+
+
+def _statements(run) -> list[tuple[str, object]]:  # noqa: ANN001
+    seen: list[tuple[str, object]] = []
+
+    def note(_conn, _cursor, statement, parameters, *_rest) -> None:  # noqa: ANN001, ANN002
+        seen.append((statement, parameters))
+
+    event.listen(sync_engine, "before_cursor_execute", note)
+    try:
+        run()
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", note)
+    return seen
+
+
+def test_d10_the_sweep_reads_each_draft_once_however_many_files(world):
+    from app.tasks.account_lifecycle import _guard_project_storage_targets
+
+    world.make()
+    (operation,) = world.operations()
+    folder = operation.output_path.rsplit("/", 1)[0]
+    targets = [operation.output_path, *(f"{folder}/{uuid.uuid4()}.mp4" for _ in range(20))]
+
+    def sweep() -> None:
+        with _guard_project_storage_targets(targets, []) as (_, _, held):
+            assert operation.output_path in held
+
+    reads = [sql for sql, _ in _statements(sweep) if "creator_edit_drafts" in sql]
+    assert len(reads) == 1
+    assert reads[0].count("CAST(creator_edit_drafts.snapshot_json AS TEXT)") == 1
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_d11_only_the_open_draft_is_read_with_the_switch_off(world, monkeypatch, on):
+    from app.services.draft_media_refs import item_drafts_mentioning
+
+    monkeypatch.setattr(settings, "effect_groups_enabled", on)
+    monkeypatch.setattr(settings, "effect_groups_user_ids", [str(world.edit.user_id)])
+    world.make()
+    world.make("3 games in a row")
+    operation = world.operations()[0]
+    visual = {"asset_id": str(operation.asset_id), "gcs_path": operation.output_path}
+    with sync_session() as db:
+        found = db.scalars(
+            item_drafts_mentioning(world.edit.item_id, world.edit.user_id, **visual)
+        ).all()
+        assert found[0].is_head
+        assert (len(found) > 1) is on

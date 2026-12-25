@@ -11283,7 +11283,8 @@ async def _visual_in_use(
         job is not None and job.status != "cancelled" and job_references_pool_asset(job, **visual)
     ):
         return "Replace or remove this file from the edit before deleting it."
-    claim = draft_claim(await db.scalars(item_drafts_mentioning(item.id, **visual)), job, **visual)
+    drafts = await db.scalars(item_drafts_mentioning(item.id, asset.user_id, **visual))
+    claim = draft_claim(drafts, job, **visual)
     if not keeps_visual(claim, asset.user_id):
         return None
     if claim == "shown":

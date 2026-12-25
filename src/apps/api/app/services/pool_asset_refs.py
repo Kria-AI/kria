@@ -23,12 +23,18 @@ def item_references_pool_path(item: Any, gcs_path: str) -> bool:
     )
 
 
-def names_pool_asset(value: object, *, asset_id: str, gcs_path: str) -> bool:
+def names_pool_asset(
+    value: object, *, asset_id: str, gcs_path: str, skip_removed: bool = False
+) -> bool:
     """Whether an edit (a job's plan, a draft's payload) names the Visual, ignoring dismissible
-    pending suggestions."""
+    pending suggestions. ``skip_removed`` also ignores the rows a lane keeps after they were
+    taken out."""
+    visual = {"asset_id": asset_id, "gcs_path": gcs_path, "skip_removed": skip_removed}
     if isinstance(value, list):
-        return any(names_pool_asset(entry, asset_id=asset_id, gcs_path=gcs_path) for entry in value)
+        return any(names_pool_asset(entry, **visual) for entry in value)
     if not isinstance(value, dict):
+        return False
+    if skip_removed and value.get("removed") is True:
         return False
     if str(value.get("asset_id") or "") == asset_id:
         return True
@@ -37,7 +43,7 @@ def names_pool_asset(value: object, *, asset_id: str, gcs_path: str) -> bool:
     return any(
         shows_asset(child or [], asset_id)
         if key == EFFECT_GROUPS
-        else key != _PENDING_KEY and names_pool_asset(child, asset_id=asset_id, gcs_path=gcs_path)
+        else key != _PENDING_KEY and names_pool_asset(child, **visual)
         for key, child in value.items()
     )
 

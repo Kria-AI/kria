@@ -125,7 +125,16 @@ still work. Swapping a take there is part of KRI-1819.
 A list from a client is checked first (`admitted_groups`). A take must be a finished take of this
 creator and this post with the same Visual and checksum. A source must be footage of this edit or a
 Visual of this post. Facts on a take already stored cannot be changed, and a stored take cannot be
-dropped.
+dropped. Two groups cannot name the same row, because they could not be changed or undone apart.
+
+A group holds 40 takes. The next one pushes out the oldest rejected take, and is refused
+(`too_many_takes`) when none was rejected.
+
+**Rolling back.** Code from before groups refuses nothing, but a draft it opens and Saves comes back
+without them, and the next Save removes them from the video. So the api and every worker must run this
+code before the switch goes on, and a rollback past it loses the groups of any edit saved meanwhile.
+The rows, and so the video, stay as they were. An old build's own local undo has the same limit: a card
+it deletes in one Save and puts back in the next returns without its group.
 
 ## Files
 
@@ -133,7 +142,9 @@ A file only a draft names is still in use (`draft_media_refs.py`). The storage s
 kept draft names it, and so for the files of an accepted take in a group, in a draft or in the saved
 video. Rejected takes and candidates hold nothing, so they go with their operation. Deleting a Visual
 that the open draft shows is refused. Deleting one that only Undo or a group can bring back is
-refused only while the switch is on.
+refused only while the switch is on. A
+clip that a lane keeps marked `removed` is not shown. With the switch on, a draft from an older render
+also counts as history, so it holds its Visuals until a new draft is written.
 
 ## What can go wrong
 

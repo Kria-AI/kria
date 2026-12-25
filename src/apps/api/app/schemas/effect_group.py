@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 VERSION = 1
 MAX_GROUPS = 40
+MAX_TAKES = 40
 
 Id = Annotated[str, Field(min_length=1, max_length=160, pattern=r"^\S+$")]
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -174,7 +175,7 @@ class EffectGroup(_Part):
     children: Annotated[list[Child], Field(min_length=1, max_length=24)]
     sources: Annotated[list[Source], Field(max_length=8)] = Field(default_factory=list)
     active_take_id: Id | None = None
-    takes: Annotated[list[Take], Field(max_length=40)] = Field(default_factory=list)
+    takes: Annotated[list[Take], Field(max_length=MAX_TAKES)] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _hangs_together(self) -> EffectGroup:

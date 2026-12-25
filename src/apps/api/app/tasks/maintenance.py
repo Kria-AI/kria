@@ -465,7 +465,9 @@ def reconcile_stale_pool_assets(*, now: datetime | None = None) -> int:
                         )
                         or keeps_visual(
                             draft_claim(
-                                db.scalars(item_drafts_mentioning(item.id, **visual)),
+                                db.scalars(
+                                    item_drafts_mentioning(item.id, asset.user_id, **visual)
+                                ),
                                 job,
                                 **visual,
                             ),

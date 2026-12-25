@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Iterable
 from typing import Any, Literal
 
-from sqlalchemy import Text, cast, func, or_, select
+from sqlalchemy import Text, cast, exists, func, or_, select
 
 from app.config import settings
 from app.kria.editor_head import is_head_current
@@ -32,9 +32,18 @@ def json_needles(values: Iterable[str]) -> list[str]:
 
 
 def mentions(column: Any, needles: list[str]) -> Any:
-    """SQL: the JSON ``column``'s text holds one of ``needles``."""
-    text = cast(column, Text)
-    return or_(*(func.strpos(text, needle) > 0 for needle in needles))
+    """SQL: the JSON ``column``'s text holds one of ``needles``.
+
+    A body is turned into text once, however many needles there are: that is nearly all the cost,
+    and the storage sweep asks under the creator's media lock. OFFSET 0 keeps Postgres from
+    writing the conversion back into every comparison."""
+    body = select(cast(column, Text).label("text")).correlate(column.class_).offset(0).lateral()
+    return exists(
+        select(1)
+        .select_from(body)
+        .where(or_(*(func.strpos(body.c.text, needle) > 0 for needle in needles)))
+        .correlate(column.class_)
+    )
 
 
 def creator_drafts_mentioning(owner_id: uuid.UUID, needles: list[str]) -> Any:
@@ -51,9 +60,12 @@ def creator_drafts_mentioning(owner_id: uuid.UUID, needles: list[str]) -> Any:
     )
 
 
-def item_drafts_mentioning(item_id: uuid.UUID, *, asset_id: str, gcs_path: str) -> Any:
-    """The kept drafts of one post that may name the Visual; `draft_claim` decides."""
-    return (
+def item_drafts_mentioning(
+    item_id: uuid.UUID, owner_id: uuid.UUID, *, asset_id: str, gcs_path: str
+) -> Any:
+    """The kept drafts of one post that may name the Visual; `draft_claim` decides. Only the heads
+    when history would not keep it for this creator (`keeps_visual`)."""
+    drafts = (
         select(CreatorEditDraft)
         .where(
             CreatorEditDraft.item_id == item_id,
@@ -62,6 +74,9 @@ def item_drafts_mentioning(item_id: uuid.UUID, *, asset_id: str, gcs_path: str) 
         )
         .order_by(CreatorEditDraft.is_head.desc())
     )
+    if not settings.effect_groups_for(owner_id):
+        drafts = drafts.where(CreatorEditDraft.is_head.is_(True))
+    return drafts
 
 
 DraftClaim = Literal["shown", "history"]
@@ -74,13 +89,19 @@ def draft_claim(
     revision Undo or an approval can return to does, or a group could bring its take back
     (`effect_groups`), None when none does.
 
-    A head on an older render is history: no reader shows it (`editor_head.is_head_current`)."""
+    A head on an older render is history: no reader shows it (`editor_head.is_head_current`). So is
+    a row marked ``removed``."""
+    visual = {"asset_id": asset_id, "gcs_path": gcs_path}
     saved = job.assembly_plan if job is not None else None
     claim: DraftClaim | None = "history" if restores_asset(saved, asset_id) else None
     for draft in drafts:
         payload = (draft.snapshot_json or {}).get("editor_payload")
-        if names_pool_asset(payload, asset_id=asset_id, gcs_path=gcs_path):
-            if draft.is_head and _is_shown(draft, job):
+        if names_pool_asset(payload, **visual):
+            if (
+                draft.is_head
+                and _is_shown(draft, job)
+                and names_pool_asset(payload, **visual, skip_removed=True)
+            ):
                 return "shown"
             claim = "history"
         elif restores_asset(payload, asset_id):

@@ -17,7 +17,7 @@ from sqlalchemy import select, text
 
 from app.config import settings
 from app.database import sync_session
-from app.models import CreatorEditDraft, GeneratedMediaOperation, Job
+from app.models import CreatorEditDraft, GeneratedMediaOperation, Job, PlanItemAsset
 from app.schemas.effect_group import EffectGroup
 from app.services import effect_group_takes as takes
 from app.services import effect_groups, fal_transport
@@ -603,6 +603,7 @@ def _another_post(db, world, *, same_owner: bool) -> tuple[uuid.UUID, uuid.UUID]
         "another post of hers",
         "another creator",
         "footage",
+        "footage of another post of hers",
     ],
 )
 def test_7_media_that_is_not_this_posts_is_refused(world, monkeypatch, how, kind):
@@ -615,6 +616,12 @@ def test_7_media_that_is_not_this_posts_is_refused(world, monkeypatch, how, kind
     group = speech_overlay(world, card, world.goals)
     if kind == "footage":
         group["sources"][0]["media_id"] = str(uuid.uuid4())
+    elif kind == "footage of another post of hers":
+        with sync_session() as db:
+            visual = db.get(PlanItemAsset, uuid.UUID(world.opening["asset_id"]))
+            _, visual.plan_item_id = _another_post(db, world, same_owner=True)
+            db.commit()
+        group["sources"][0]["media_id"] = world.opening["asset_id"]
     else:
         take = _foreign_take(world, kind)
         group = {**group, "takes": [take], "active_take_id": take["id"]}
@@ -661,7 +668,69 @@ def test_a_record_that_does_not_hold_together_is_refused(moments, broken):
     assert "effect_group_" in answer.text
 
 
+def test_14_two_moments_cannot_name_the_same_row(moments):
+    world = moments
+    draft = phone.read(world)
+    snapshot = copy.deepcopy(draft["snapshot"])
+    first, second = snapshot["editor_payload"]["sections"]["effect_groups"]
+    effect_groups.picture(second)["ref"] = dict(effect_groups.picture(first)["ref"])
+    answer = phone.put(world, draft, snapshot)
+    assert answer.status_code == 422, answer.text
+    assert "effect_group_invalid" in answer.text
+
+
+@pytest.mark.parametrize("start", ["soon", True, float("nan"), None])
+def test_a_time_that_is_no_number_leaves_the_record_as_it_was(start):
+    group = {
+        "id": "g",
+        "version": 1,
+        "placement": {"type": "cover", "start_s": 1.0, "end_s": 3.0},
+        "children": [
+            {
+                "id": "picture",
+                "role": "picture",
+                "ref": {"lane": "media_overlays", "row_id": "card"},
+            }
+        ],
+    }
+    lanes = {"media_overlays": [{"id": "card", "start_s": start, "end_s": 4}]}
+    (stored,) = effect_groups.settled([group], lanes.get)
+    assert stored["placement"] == {"type": "cover", "start_s": 1.0, "end_s": 4.0}
+
+
 # ── Takes ───────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("state", ["rejected", "accepted"])
+def test_the_take_list_stays_within_what_a_record_may_hold(state):
+    from types import SimpleNamespace
+
+    operation = SimpleNamespace(
+        id=uuid.uuid4(),
+        asset_id=uuid.uuid4(),
+        content_sha256="a" * 64,
+        original_sha256=None,
+        duration_s=3.0,
+        model="m",
+        approved_digest="d",
+        request_metadata={},
+    )
+    old = [{"id": f"t{n}", "state": "accepted"} for n in range(40)]
+    old[1]["state"] = old[5]["state"] = state
+    opened = SimpleNamespace(
+        db=SimpleNamespace(scalar=lambda _query: operation),
+        owner_id=uuid.uuid4(),
+        item_id=uuid.uuid4(),
+        group={"takes": list(old)},
+    )
+    if state == "accepted":
+        with pytest.raises(takes.GroupRefused, match="too_many_takes"):
+            takes._the_take(opened, str(operation.id))
+        assert opened.group["takes"] == old
+        return
+    takes._the_take(opened, str(operation.id))
+    kept = [take["id"] for take in opened.group["takes"]]
+    assert len(kept) == 40 and "t1" not in kept and "t5" in kept and kept[-1] == str(operation.id)
 
 
 def test_8_every_take_move_is_free_and_undoable(moments):

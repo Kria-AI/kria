@@ -12,6 +12,7 @@ No key is written for an edit that never had a group, so older projects are stor
 from __future__ import annotations
 
 import copy
+import math
 import re
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -145,11 +146,16 @@ def _follow_picture(group: Group, child: dict[str, Any], row: dict[str, Any] | N
         return
     child.pop("held", None)
     for edge in ("start_s", "end_s"):
-        if row.get(edge) is not None:
+        if _is_time(row.get(edge)):
             group["placement"][edge] = float(row[edge])
     if (take := _take_shown(group, row)) is not None:
         take["state"] = "accepted"
         group["active_take_id"] = take["id"]
+
+
+def _is_time(value: Any) -> bool:
+    """The lane's own checks refuse a bad row. Until then the record keeps the time it had."""
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _take_shown(group: Group, row: dict[str, Any]) -> dict[str, Any] | None:
