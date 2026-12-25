@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.92.0] - 2026-12-25
+
+### Changed
+- fix(ios): the chat no longer jumps under a tap on "Open editor" (KRI-1894) (#2860) <!-- release-pr: 2860 -->
+
 ## [0.92.91.0] - 2026-12-25
 
 ### Changed
