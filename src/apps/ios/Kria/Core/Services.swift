@@ -1818,6 +1818,9 @@ struct KriaAPI: KriaAPIClient {
         guard let set = OverlaySet.parse(payload) else { throw APIError.invalidResponse }
         return set
     }
+    func openSceneSet(threadID: UUID, setID: String) async throws -> SceneSet {
+        try await sceneSetRequest(threadID: threadID, path: "", body: JSONEncoder().encode(["set_id": setID]))
+    }
     func pickScenes(threadID: UUID, setID: String, body: ScenePickBody) async throws -> SceneSet {
         try await sceneSetRequest(threadID: threadID, path: "/\(setID)/pick", body: JSONEncoder().encode(body))
     }
