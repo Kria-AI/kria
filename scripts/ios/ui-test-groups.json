@@ -98,6 +98,7 @@
     "CreationUITests/testGeneratedImageReviewOpensFromTheEditorsChatSheet": "editor",
     "CreationUITests/testOpenEditorInsideTheEditorsKriaSheetReturnsToTheEditor": "editor",
     "CreationUITests/testOpenEditorInsideTheEditorsKriaSheetWithKeyboardOpenReturnsToTheEditor": "editor",
+    "CreationUITests/testOpenEditorTappedAsSoonAsItShowsOpensTheEditor": "editor",
     "CreationUITests/testTheEditorHasNoImproveButtonAndItsChatSheetOffersTheSuggestionChips": "editor",
     "DesignPickerUITests/testFourDesignsRenderOnThePhoneThePickRendersAndHerHeadingColourSticks": "editor",
     "OverlayChatUITests/testLetKriaDecideFromTheEditorsOwnChatSheetClosesItOntoTheEditor": "editor",

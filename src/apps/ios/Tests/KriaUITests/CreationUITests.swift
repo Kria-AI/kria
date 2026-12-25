@@ -4268,6 +4268,34 @@ final class CreationUITests: XCTestCase {
         app.terminate()
     }
 
+    /// KRI-1894: "Open editor" tapped the moment it shows, while lazy rows above it are still being measured. No wait
+    /// for a stable frame and no retry: a creator taps what they see. Failure modes pinned: the chat moves (16 pt
+    /// sideways, bottom inset less 28 pt up) between reading the button's frame and the touch, so the touch lands
+    /// outside it and the action never runs; the action runs and the editor does not open. The log line says which,
+    /// with the chat's overshoot corrections so far (none expected once the chat never overshoots).
+    func testOpenEditorTappedAsSoonAsItShowsOpensTheEditor() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
+        app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_CHAT_SEED_THREADS": "3",
+                                 "KRIA_PERF_DISK_STORE": "1", "KRIA_CHAT_LONG_HISTORY": "12",
+                                 "KRIA_EDITOR_FIXTURE": "1", "UI_TEST_REDUCE_MOTION": "1", "KRIA_PERF_COUNTERS": "1"]
+        app.launch()
+        let openEditor = app.buttons["Open editor"]
+        XCTAssertTrue(openEditor.waitForExistence(timeout: 30))
+        openEditor.tap()
+        let opened = app.buttons["native-editor-conversation"].waitForExistence(timeout: 15)
+        let counts = perfCounters(app)
+        let actions = counts["chat.openEditor", default: 0]
+        let corrections = counts.filter { $0.key.hasPrefix("chat.overshoot.") }
+            .map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ")
+        let outcome = "the button action ran \(actions)x, the editor \(opened ? "opened" : "did not open"), "
+            + (corrections.isEmpty ? "no overshoot corrections" : corrections)
+        XCTContext.runActivity(named: "open editor tap: \(outcome)") { _ in }
+        XCTAssertTrue(opened, "the tap aimed as soon as Open editor showed opened the editor (\(outcome))")
+        XCTAssertEqual(actions, 1, "one tap runs the button's action once (\(outcome))")
+        app.terminate()
+    }
+
     /// KRI-1886: `scrollTo(edge: .bottom)` lands past the end and 16 pt to the side. The scroll view clamps that, but
     /// the edge stays its position, so a redraw puts the overshoot back. Failure modes pinned: a jump to the newest
     /// message rests shifted sideways, past the end or short of it; a second jump at the same content height is not

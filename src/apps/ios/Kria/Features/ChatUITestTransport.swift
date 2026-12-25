@@ -2517,6 +2517,19 @@ final class CreationChatFixture: @unchecked Sendable {
                                 payload: ["turn_id": "mixed-\(turn - 2)", "turn_value": "response", "schema_version": 2])
                 }
             }
+            if PerfFixture.mixedHistoryAsksEarly {
+                append("assistant_response", role: "assistant", content: "Which title should open the video?", payload: [
+                    "turn_id": "mixed-ask", "turn_value": "question", "schema_version": 2,
+                    "choice_question": ["version": 1, "question_id": "mixed-ask-q", "allow_free_text": true, "options": [
+                        ["key": "short", "label": "Short and plain", "recommended": true],
+                        ["key": "long", "label": "Long and descriptive", "recommended": false],
+                    ]] as [String: Any],
+                ])
+                for later in 1...12 {
+                    append("assistant_response", role: "assistant", content: long,
+                           payload: ["turn_id": "mixed-later-\(later)", "turn_value": "response", "schema_version": 2])
+                }
+            }
         }
         return (events, ["format": "montage", "media": media])
     }
