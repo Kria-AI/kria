@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.91.0] - 2026-12-25
+
+### Changed
+- test(ios): move five chat UI tests to the media strip (KRI-1917) (#2892) <!-- release-pr: 2892 -->
+
 ## [0.92.90.0] - 2026-12-25
 
 ### Fixed
