@@ -3743,9 +3743,10 @@ extension DraftSnapshot {
             // KRI-773: a draft clip that matches no saved clip is a new placement. An id it carries
             // (chat minted `cs-<state>-<n>` ids before #1698, and they live on in stored drafts) was
             // never a real slot; keeping it made every Save fail 409 TIMELINE_STALE, and "Reload and
-            // keep my edits" re-applied the same timeline.
+            // keep my edits" re-applied the same timeline. A generated scene's id is one the server wrote and knows
+            // (KRI-1741): without it the scene is an ordinary clip here and in the Save.
             if matched == nil, slot["removed"] != .bool(true),
-               let id = slot["slot_id"]?.stringValue, UUID(uuidString: id) == nil { slot.removeValue(forKey: "slot_id") }
+               let id = slot["slot_id"]?.stringValue, UUID(uuidString: id) == nil, !EditorTimelineSlot.isSceneClip(id: id) { slot.removeValue(forKey: "slot_id") }
             merged.append(slot)
         }
         if !authoritative { merged.append(contentsOf: unmatched) }
