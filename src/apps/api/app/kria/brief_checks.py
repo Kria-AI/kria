@@ -895,6 +895,9 @@ class PlanFacts:
     # KRI-706: True when the rendered opening title still sits on the speaker's face
     # (`variant["opening_title_placement"]["face_collision"]`). None = no such receipt.
     title_face_collision: bool | None = None
+    # KRI-1912: the title stands where the look she picked from a tile puts it, so no other spot
+    # was looked for.
+    title_spot_picked: bool = False
     # KRI-827: per requirement that carries "no text on <face|object>", what a phone Talking
     # render's protected-text receipt says (`variant["protected_text_regions"]`):
     # (requirement_id, verdict, labels). None = no such receipt: nothing is claimed.
@@ -14157,7 +14160,10 @@ def _with_protected_text(
 def _title_face_facts(variant: Mapping[str, Any]) -> dict[str, Any]:
     placement = variant.get("opening_title_placement")
     if isinstance(placement, Mapping) and isinstance(placement.get("face_collision"), bool):
-        return {"title_face_collision": placement["face_collision"]}
+        return {
+            "title_face_collision": placement["face_collision"],
+            "title_spot_picked": placement.get("status") == "kept",
+        }
     return {}
 
 
@@ -14169,6 +14175,15 @@ def _with_title_face(
     the words alone."""
     if req.scope != "title" or base.status != "met" or not facts.title_face_collision:
         return base
+    if facts.title_spot_picked:
+        return _receipt(
+            req,
+            "partial",
+            say(
+                en="The title lands on a face; that is where the look you picked puts it",
+                tr="Başlık bir yüzün üstüne denk geliyor; seçtiğin görünümde yeri orası",
+            ),
+        )
     return _receipt(
         req,
         "partial",

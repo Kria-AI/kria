@@ -86,6 +86,47 @@ final class ChatDraftStagingTests: XCTestCase {
             canUndo: false, createdAt: .now)
     }
 
+    func testChatCaptionForSecondCutOnlyChangesText() async throws {
+        var variant = Self.variant()
+        variant["resolved_archetype"] = .string("guided_story")
+        guard case let .array(existing) = variant["text_elements"] else { return XCTFail("Missing title") }
+        let caption: JSONValue = .object([
+            "id": .string("spoken-text-abc"), "text": .string("Welcome to the family."),
+            "start_s": .number(2.25), "end_s": .number(3.75), "role": .string("generative_sequence"),
+            "font_family": .string("Inter Regular"), "size_px": .number(52), "position": .string("custom"),
+            "x_frac": .number(0.5), "y_frac": .number(0.76), "wrap_lines": .bool(true)
+        ])
+        let draft = DraftSnapshot(draftID: "caption-only", itemID: "item", variantKey: "initial",
+            draftRevision: 3, snapshotHash: "h", etag: "e", baseJobID: Self.jobID, baseGenerationID: "g1",
+            snapshot: ["kind": .string("editor"), "editor_payload": .object([
+                "base_generation": .string("g1"), "text_elements": .array(existing + [caption])
+            ])], canUndo: true, createdAt: .now)
+        let fake = EditorCommitSpy(draftSnapshot: draft, authoritativeVariant: variant,
+            commitResponse: EditorCommitResponse(ok: true, generation: "g2",
+                sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false),
+                revisionNumber: 4, revisionHash: "r4", expectedDuration: nil))
+        let session = NativeEditorSession()
+        await session.load(api: fake, threadID: UUID())
+        XCTAssertEqual(session.dirtySections, [.text])
+        let line = try XCTUnwrap(session.document.textElements.last)
+        XCTAssertEqual(line.startS, 2.25)
+        XCTAssertEqual(line.endS, 3.75)
+        XCTAssertEqual(session.document.textElements.map(\.text), ["hello", "Welcome to the family."])
+        let cuts = session.document.clips
+        let music = session.document.music
+        session.undo()
+        XCTAssertEqual(session.document.textElements.map(\.text), ["hello"])
+        XCTAssertEqual(session.document.clips, cuts)
+        XCTAssertEqual(session.document.music, music)
+        session.redo()
+        await session.save()
+        let request = try XCTUnwrap(fake.lastRequest)
+        XCTAssertNil(request.timelineSlots)
+        XCTAssertNil(request.mix)
+        XCTAssertFalse(request.removeMusic)
+        XCTAssertEqual(request.textElements?.count, 2)
+    }
+
     func testTitleOnlyChatDraftAppearsInNativeTextLane() async throws {
         let words = "A midnight plate worth crossing town for"
         let label: JSONValue = .object([
@@ -792,7 +833,10 @@ final class ChatDraftStagingTests: XCTestCase {
         XCTAssertEqual(session.loadState, .loaded)
         for _ in 0..<250 where session.player?.currentItem?.status != .readyToPlay { try await Task.sleep(for: .milliseconds(20)) }
         let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket)
-        XCTAssertTrue(session.previewFrameWasShown(player: try XCTUnwrap(session.player), ticket: ticket))
+        let live = try XCTUnwrap(session.player)
+        // The live preview replaced the finished video, so it also needs a frame of its own (KRI-1910).
+        for _ in 0..<500 where !session.previewFrameWasShown(player: live, ticket: ticket) { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(session.previewShowsCurrentEdit)
 
         fake.draftSnapshot = Self.chatSnapshot(textOnly: true, effect: "none")
         await session.synchronizePromptRevision()

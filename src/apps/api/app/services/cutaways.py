@@ -254,65 +254,22 @@ def _in_the_way(take: SceneTake, passage: Passage) -> str:
     return "video_ends" if ends else "no_room"
 
 
-_QUOTE_WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)?", re.UNICODE)
-_QUOTE_COMMON = frozenset(
-    {
-        "i",
-        "a",
-        "an",
-        "the",
-        "and",
-        "or",
-        "but",
-        "when",
-        "then",
-        "this",
-        "that",
-        "with",
-        "from",
-        "in",
-        "on",
-        "at",
-        "to",
-        "of",
-        "for",
-        "my",
-        "me",
-        "we",
-        "our",
-        "you",
-        "your",
-        "was",
-        "were",
-    }
-)
 _KNOWN_PERSON = re.compile(
-    r"\b(messi|ronaldo|mbappe|mbappé|neymar|haaland|salah|kane|benzema|modric|"
-    r"lewandowski|de bruyne|vinicius|bellingham|lebron(?:\s+james)?|"
-    r"arda(?:\s+güler|\s+guler)?|güler|guler)\b",
+    r"\b(?:(?:lionel|leo|cristiano|kylian|erling|mohamed|mo|harry|karim|luka|robert|kevin|"
+    r"jude)\s+)?"
+    r"(?:messi|ronaldo|mbapp[eé]|neymar|haaland|salah|kane|benzema|modri[cć]|"
+    r"lewandowski|de bruyne|vin[ií]cius|bellingham|lebron(?:\s+james)?|"
+    r"arda(?:\s+g[uü]ler)?|g[uü]ler)"
+    # Turkish case endings written without the apostrophe ("Messiyi").
+    r"(?:[yn]?[ıiuüea]|[ıiuüea]?n[ıiuü]n|[dt][ea]n?|l[ea])?\b",
     re.I,
 )
 
 
 def _quote_without_person_names(quote: str) -> str:
-    """The spoken words with real-person names replaced, so the backup prompt never carries one."""
-    text = _KNOWN_PERSON.sub("someone", quote)
-    words = _QUOTE_WORD.findall(text)
-    skip: set[str] = set()
-    for first, second in zip(words, words[1:], strict=False):
-        if (
-            first[:1].isupper()
-            and second[:1].isupper()
-            and first.lower() not in _QUOTE_COMMON
-            and second.lower() not in _QUOTE_COMMON
-        ):
-            skip.update({first, second})
-    for index, word in enumerate(words):
-        if index and word[:1].isupper() and word.lower() not in _QUOTE_COMMON and len(word) >= 3:
-            skip.add(word)
-    for name in sorted(skip, key=len, reverse=True):
-        text = re.sub(rf"\b{re.escape(name)}\b", "someone", text)
-    return " ".join(text.split()) or "the spoken passage"
+    """The spoken words with known names replaced. A capital letter alone is not a name: places,
+    days and teams carry what the clip should show."""
+    return " ".join(_KNOWN_PERSON.sub("someone", quote).split()) or "the spoken passage"
 
 
 def template_prompt(quote: str) -> str:

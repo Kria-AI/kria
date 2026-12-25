@@ -70,6 +70,7 @@ FIELD_HANDLING: dict[str, Handling] = {
     "direction": NotApplied(
         direction_line("fast_montage", "it is cut to your song", "şarkına göre kesiliyor")
     ),
+    "on_camera_captions": NotApplied(lines.on_camera_only),
     "caption_style": NotApplied(lines.song_caption_style),
     "target_duration_s": NotApplied(
         stated_length("its length follows your song", "uzunluğu şarkını takip ediyor")

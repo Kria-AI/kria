@@ -21,7 +21,6 @@ deleted synchronously (cheap), the GCS bytes are swept here (potentially slow).
 
 from __future__ import annotations
 
-import json
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -29,11 +28,13 @@ from datetime import UTC, datetime, timedelta
 
 import structlog
 from billiard.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import Text, and_, cast, delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 
 from app.config import settings
 from app.database import sync_session
 from app.models import ContentPlan, Job, JobStorageDeletion, MediaAssetSource, PlanItem
+from app.services.draft_media_refs import creator_drafts_mentioning, json_needles, mentions
+from app.services.effect_groups import take_files, take_id_in
 from app.services.job_storage_deletion import (
     cleanup_job_storage_manifest,
     parse_job_storage_manifest,
@@ -203,23 +204,23 @@ def _edit_plan_storage_references(db, owner_id: uuid.UUID, targets: list[str]) -
     """Files another edit still shows, among the ones being deleted (KRI-1866).
 
     A generated clip placed as an overlay card, or pinned as a phone visual, is named only in that
-    job's plan. Only plans whose text mentions a target are read, so a sweep never loads every
-    plan the creator has. The needle is the target as it appears inside JSON text.
+    job's plan, or, until the creator saves and while Undo can bring it back, only in a draft
+    (KRI-1817). A generated moment names its takes by operation, not by file. Only plans and drafts
+    whose text mentions a target are read, so a sweep never loads every edit the creator has.
     """
-    needles = [json.dumps(target, ensure_ascii=False)[1:-1] for target in targets if target]
+    needles = json_needles([*targets, *filter(None, map(take_id_in, targets))])
     if not needles:
         return set()
-    plan_text = cast(Job.assembly_plan, Text)
     plans = db.scalars(
         select(Job.assembly_plan).where(
-            Job.user_id == owner_id,
-            or_(*(func.strpos(plan_text, needle) > 0 for needle in needles)),
+            Job.user_id == owner_id, mentions(Job.assembly_plan, needles)
         )
     ).all()
+    drafts = db.scalars(creator_drafts_mentioning(owner_id, needles)).all()
     return {
         candidate
-        for plan in plans
-        for value in plan_source_paths(plan)
+        for edit in [*plans, *drafts]
+        for value in plan_source_paths(edit) | take_files(edit, targets)
         if (candidate := normalize_job_storage_path(value)) is not None
     }
 

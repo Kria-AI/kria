@@ -27,6 +27,9 @@ if (
 
 # Per-test timing rows for CI; does nothing unless NOVA_CI_TIMES_DIR is set.
 pytest_plugins = ("tests._ci_times", "tests._slow_tests", "tests._lock_order_recorder")
+# The fal harness is imported by its split test modules, so rewrite its asserts
+# before those imports or `_assert_ready` failures lose their detail.
+pytest.register_assert_rewrite("tests.services._fal_video_jobs_harness")
 
 os.environ.setdefault("STORAGE_BUCKET", "nova-test")
 os.environ.setdefault("STORAGE_PROVIDER", "gcs")
@@ -98,6 +101,12 @@ def prod_profile_pre_cutover(monkeypatch):
     return apply_prod_profile(monkeypatch, hold_at_default=PRE_CUTOVER_SETTINGS)
 
 
+# Connections the pool swap below may leave open in one xdist worker before it closes them.
+# Four workers at this many, plus what their live pools hold, fit Postgres's default 100.
+MAX_ABANDONED_CONNECTIONS = 10
+_abandoned_connections = 0
+
+
 def fresh_async_engine_pool() -> None:
     """Drop pooled asyncpg connections left by the previous test.
 
@@ -109,14 +118,26 @@ def fresh_async_engine_pool() -> None:
     the files, so the failure moves whenever a test file is added (#1539 hit it twice).
     Swapping that pool without closing it needs no I/O and no event loop.
 
+    The swapped-out connections stay open until a full garbage collection finds them. A
+    worker that has loaded a whole shard can go minutes without one, and at one connection
+    per test five files in a row reached Postgres's 100 (``TooManyConnectionsError``). So
+    count them, and collect once per ``MAX_ABANDONED_CONNECTIONS``: a collection per test
+    is too slow.
+
     The suggestion and pinned-tap pool lives on its own loop, so a new pytest loop
     does not invalidate it. Close it anyway: a pool left open for the whole shard
     is one more set of connections on a Postgres capped at 100.
     """
 
+    global _abandoned_connections
     database = sys.modules.get("app.database")
     if database is not None:
-        database.engine.sync_engine.dispose(close=False)
+        engine = database.engine.sync_engine
+        _abandoned_connections += engine.pool.checkedin() + engine.pool.checkedout()
+        engine.dispose(close=False)
+        if _abandoned_connections >= MAX_ABANDONED_CONNECTIONS:
+            gc.collect()
+            _abandoned_connections = 0
     worker_loop = sys.modules.get("app.tasks.worker_loop")
     if worker_loop is not None:
         worker_loop.close_pool()

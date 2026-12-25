@@ -45,6 +45,8 @@ P20 The daily limit reached by the first: the next row fails ``scene_limit_reach
     (retryable) and nothing more is designed.
 P21 The next row's design fails: that row fails (retryable), the waiting row still waits, and
     asking about the waiting row again designs nothing (a retry is her tap).
+P23 (KRI-1911) She talks in one language on the take and writes in the other: the ideas and the
+    design made before the video are in the language of the take.
 P22 The approval expires, or she types instead of approving: asking about a waiting row designs
     nothing more, and the next first render still takes every waiting row.
 """
@@ -62,6 +64,7 @@ from app.kria import scene_backend
 from app.services.client_protocol import SCENE_SETS_FEATURE, clear_request_context
 from app.services.scene_set_open import open_planned_set, open_server_set
 from tests.kria import scene_planned_chain as chain
+from tests.kria.scene_set_chain import scene_answer
 from tests.services.scene_harness import require_test_database
 
 require_test_database()
@@ -673,3 +676,37 @@ def test_p22_waiting_rows_outlive_the_approval_and_the_next_first_render_takes_t
         assert set(chain.scene_assets(world).values()) <= played
 
     _run(go())
+
+
+@pytest.mark.parametrize(("spoken", "chat"), [("tr", "en"), ("en", "tr")])
+def test_p23_a_scene_before_the_first_video_is_in_the_takes_language(monkeypatch, spoken, chat):
+    from app.database import sync_session
+    from app.models import CreationThread, PlanItem
+
+    take = [
+        [0.0, 2.4, "Herkese merhaba, bugün futbol var."],
+        [2.6, 6.0, "Bu ay üst üste üç maç kazandık."],
+        [6.2, 9.6, "Bu sezon toplam on iki gol attım."],
+        [9.8, 13.2, "Pazartesi, çarşamba ve cuma antrenman yapıyoruz."],
+    ]
+    turkish = spoken == "tr"
+    world = chain.seed(monkeypatch, **({"understanding": take} if turkish else {}))
+    with sync_session() as db:
+        item = db.get(PlanItem, world.item_id, with_for_update=True)
+        rows = json.loads(json.dumps(item.clip_assignments))
+        rows[0]["analysis"]["understanding"]["speech"].update(has_speech=True, language=spoken)
+        item.clip_assignments = rows
+        thread = db.get(CreationThread, world.thread_id, with_for_update=True)
+        thread.state = {**(thread.state or {}), "reply_language": chat}
+        db.commit()
+    quote = "Bu ay üst üste üç maç kazandık" if turkish else "We won 3 games in a row"
+    world.replay.ideas = _answer(_idea(2, quote, "Three", asked=True))
+    world.replay.designs["Three on screen"] = scene_answer("Three")
+    assert open_planned_set(world.thread_id) == "opened"
+    (prompt,) = world.replay.proposer_prompts
+    assert prompt.partition("=== Creator's language")[2].splitlines()[1] == spoken
+
+    named, _ideas = _offer(world)
+    _run(chain.make(world, chain.set_ids(world)["named"], named["scenes"][0]["id"]))
+    (op,) = chain.operations(world)
+    assert op.request_metadata["frame_check"]["design"]["language"] == spoken

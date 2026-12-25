@@ -641,6 +641,13 @@ def generation_style_rows(
     return resolved
 
 
+def restyle_row(row_id: str) -> None:
+    """Style ``row_id`` afresh the next time it is asked for: what it must keep clear of changed."""
+    policy = _POLICY.get() or {}
+    for kept in ("_resolved_rows", "_row_inputs"):
+        policy.get(kept, {}).pop(row_id, None)
+
+
 def generation_resolved_rows(role: str) -> list[dict]:
     from app.pipeline.phone_text_style import text_role
 
@@ -2648,7 +2655,6 @@ def narrated_title_readable(row: dict, *, canvas) -> dict:
     policy = _POLICY.get()
     if not policy:
         return row
-    from app.pipeline.phone_text_style import animation_box, measure_box
     from app.pipeline.phone_title_legibility import narrated_title_outline
 
     row = copy.deepcopy(row)
@@ -2660,17 +2666,31 @@ def narrated_title_readable(row: dict, *, canvas) -> dict:
         row["color"] = "#FFFFFF"
     row, receipt = narrated_title_outline(row, generation_title_frames(), canvas=canvas)
     register_title_legibility(receipt)
-    boxes = [box for box in policy.get("_title_boxes") or [] if box["id"] != row["id"]]
-    boxes.append(
-        {
-            "id": row["id"],
-            "start_s": float(row["start_s"]),
-            "end_s": float(row["end_s"]),
-            "box": animation_box(row, measure_box(row, canvas), canvas),
-        }
-    )
-    policy["_title_boxes"] = boxes
+    register_title_boxes([row], canvas=canvas)
     return row
+
+
+def register_title_boxes(rows: list[dict], *, canvas) -> None:
+    """The drawn title is ``rows``: what is styled after it (`generation_caption_look`) keeps off
+    each of its lines while it is up."""
+    policy = _POLICY.get()
+    if not policy:
+        return
+    from app.pipeline.phone_text_style import animation_box, measure_box
+
+    ids = {row["id"] for row in rows}
+    policy["_title_boxes"] = [
+        *(box for box in policy.get("_title_boxes") or [] if box["id"] not in ids),
+        *(
+            {
+                "id": row["id"],
+                "start_s": float(row["start_s"]),
+                "end_s": float(row["end_s"]),
+                "box": animation_box(row, measure_box(row, canvas), canvas),
+            }
+            for row in rows
+        ),
+    ]
 
 
 def register_title_legibility(receipt: dict | None) -> None:

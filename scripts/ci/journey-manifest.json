@@ -1285,6 +1285,7 @@
       "api_tests": "tests/routes/test_scene_set_backend.py tests/kria/test_scene_set_render_ready_postgres.py",
       "paths": [
         "src/apps/api/app/services/scene_set_backend.py",
+        "src/apps/api/app/services/video_language.py",
         "src/apps/api/tests/routes/test_scene_set_backend.py",
         "scripts/kria/score_kri1723_scene_set.py",
         "src/apps/api/tests/fixtures/kria_replay/kri1723_scene_set/",
@@ -4303,10 +4304,15 @@
     {
       "id": "kri-1394-chat-editor-ops",
       "needs_native": false,
-      "api_tests": "tests/kria/test_kri1394_chat_ops.py tests/kria/test_editor_capability_parity.py tests/agents/test_editor_ops_v2.py tests/evals/test_edit_copilot_evals.py",
+      "api_tests": "tests/kria/test_kri1394_chat_ops.py tests/services/test_montage_chat_captions.py tests/kria/test_montage_caption_audio.py tests/kria/test_editor_capability_parity.py tests/agents/test_editor_ops_v2.py tests/evals/test_edit_copilot_evals.py",
       "paths": [
         "src/apps/api/app/agents/editor_ops_v2/user_song.py",
         "src/apps/api/app/agents/editor_ops_v2/caption_lines.py",
+        "src/apps/api/app/agents/editor_ops_v2/montage_captions.py",
+        "src/apps/api/app/services/montage_captions.py",
+        "src/apps/api/prompts/edit_copilot_ops/montage_captions.txt",
+        "src/apps/api/tests/kria/test_montage_caption_audio.py",
+        "src/apps/api/tests/services/test_montage_chat_captions.py",
         "src/apps/api/app/agents/editor_ops_v2/layer_order.py",
         "src/apps/api/app/agents/editor_ops_v2/video_shape.py",
         "src/apps/api/prompts/edit_copilot_ops/user_song.txt",
@@ -4567,7 +4573,7 @@
     {
       "id": "kri-1818-fal-video-jobs",
       "needs_native": false,
-      "api_tests": "tests/services/test_fal_video_jobs_postgres.py tests/services/test_fal_transport.py tests/services/test_ai_cost_control.py tests/services/test_generated_scenes.py tests/routes/test_me_account.py tests/tasks/test_task_time_limits.py tests/test_encoder_policy.py tests/test_content_plan_schema.py",
+      "api_tests": "tests/services/test_fal_video_jobs_submit_postgres.py tests/services/test_fal_video_jobs_cancel_postgres.py tests/services/test_fal_video_jobs_poll_postgres.py tests/services/test_fal_video_jobs_admit_postgres.py tests/services/test_fal_transport.py tests/services/test_ai_cost_control.py tests/services/test_generated_scenes.py tests/routes/test_me_account.py tests/tasks/test_task_time_limits.py tests/test_encoder_policy.py tests/test_content_plan_schema.py",
       "paths": [
         "src/apps/api/app/services/fal_video_jobs.py",
         "src/apps/api/app/services/fal_transport.py",
@@ -4578,8 +4584,32 @@
         "src/apps/api/app/cli/verify_cutaways.py",
         "src/apps/api/app/migrations/versions/0145_generated_video_operations.py",
         "src/apps/api/tests/fixtures/fake_fal.py",
-        "src/apps/api/tests/services/test_fal_video_jobs_postgres.py",
+        "src/apps/api/tests/services/_fal_video_jobs_harness.py",
+        "src/apps/api/tests/services/test_fal_video_jobs_submit_postgres.py",
+        "src/apps/api/tests/services/test_fal_video_jobs_cancel_postgres.py",
+        "src/apps/api/tests/services/test_fal_video_jobs_poll_postgres.py",
+        "src/apps/api/tests/services/test_fal_video_jobs_admit_postgres.py",
         "src/apps/api/tests/services/test_fal_transport.py"
+      ]
+    },
+    {
+      "id": "kri-1817-saved-joins",
+      "needs_native": false,
+      "api_tests": "tests/services/test_fal_image_video_postgres.py tests/services/test_saved_joins_postgres.py tests/services/test_effect_joins.py tests/services/test_reference_frames.py tests/test_content_plan_schema.py",
+      "paths": [
+        "src/apps/api/app/services/fal_video_jobs.py",
+        "src/apps/api/app/services/fal_transport.py",
+        "src/apps/api/app/services/fal_fake.py",
+        "src/apps/api/app/services/frame_inputs.py",
+        "src/apps/api/app/services/saved_joins.py",
+        "src/apps/api/app/services/effect_joins.py",
+        "src/apps/api/app/services/reference_frames.py",
+        "src/apps/api/app/pipeline/generated_clip.py",
+        "src/apps/api/app/cli/verify_image_video.py",
+        "src/apps/api/app/migrations/versions/0151_effect_joins.py",
+        "src/apps/api/tests/services/_fal_video_jobs_harness.py",
+        "src/apps/api/tests/services/test_fal_image_video_postgres.py",
+        "src/apps/api/tests/services/test_saved_joins_postgres.py"
       ]
     },
     {
@@ -4624,6 +4654,7 @@
       "paths": [
         "src/apps/api/app/agents/opening_title.py",
         "src/apps/api/app/services/opening_titles.py",
+        "src/apps/api/app/services/video_language.py",
         "src/apps/api/tests/kria/test_kri1560_opening_titles_postgres.py",
         "src/apps/api/tests/fixtures/kria_replay/kri1560_opening_titles/",
         "src/apps/ios/Tests/KriaTests/ChatDraftStagingTests.swift",
@@ -5032,6 +5063,20 @@
         "src/apps/api/tests/fixtures/agent_evals/cutaway_prompt/",
         "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_en.json",
         "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/cutaway_chat_request_tr.json"
+      ]
+    },
+    {
+      "id": "kri-1817-video-groups",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_effect_groups_postgres.py tests/kria/test_draft_media_references_postgres.py",
+      "paths": [
+        "src/apps/api/app/schemas/effect_group.py",
+        "src/apps/api/app/services/effect_groups.py",
+        "src/apps/api/app/services/effect_group_takes.py",
+        "src/apps/api/app/services/draft_media_refs.py",
+        "src/apps/api/tests/kria/effect_group_chain.py",
+        "src/apps/api/tests/kria/test_effect_groups_postgres.py",
+        "src/apps/api/tests/kria/test_draft_media_references_postgres.py"
       ]
     }
   ]

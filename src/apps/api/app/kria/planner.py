@@ -254,6 +254,7 @@ from app.services.choice_questions import (
     opening_title_offer_open,
     phone_media_clips_accepted,
     phone_media_clips_question,
+    picks_intro_look,
     resolve_choices,
     simpler_version_accepted,
     simpler_version_carried,
@@ -527,7 +528,6 @@ def _enrich_best_parts_snapshot(
     selected = tuple(
         dict.fromkeys(str(value) for value in strategy.get("selected_media_ids") or [])
     )
-    del rows
     creator_target = strategy.get("creator_duration_s")
     proven = creator_duration(brief=brief)
     creator_target_s = (proven.seconds if proven is not None else None) or (
@@ -592,6 +592,15 @@ def _enrich_best_parts_snapshot(
             window = (min(window[0], other[0]), max(window[1], other[1]))
             row.update(window_start_s=window[0], window_end_s=window[1])
         described[row["media_id"]] = window
+    from app.services.montage_captions import on_camera_windows
+
+    # An explicit hold, quoted line or whole take outranks an optional AI pick.
+    captioned = {
+        key: span
+        for key, span in on_camera_windows(strategy, rows).items()
+        if key not in described and key not in held and key not in whole_take_ids
+    }
+    described.update(captioned)
     # Leverkusen M2 run 3: a moment the creator named inside one clip of their stated order
     # ("then the TOR on the big screen", clip 2 tapped for it) decides that clip's window when
     # the clip's record places it; a sentence they described the clip by still wins. A moment
@@ -673,6 +682,7 @@ def _enrich_best_parts_snapshot(
             spoken_order=seats.record() if seats is not None else None,
             named_lines=named,
             kept_lines=kept,
+            caption_windows={key: end - start for key, (start, end) in captioned.items()},
             still_holds=still_holds,
             attached_visual_ids=attached_visual_ids,
             # The Visuals play beside the windows whether or not they fit inside the total.
@@ -2388,6 +2398,16 @@ async def _copilot_clip_context(
                 turn_order.state.order, turn_order.labels
             )
     try:
+        if (
+            variant.get("render_destination") == "device"
+            and variant.get("resolved_archetype") in {"guided_story", "speech_montage"}
+            and job.user_id is not None
+            and job.user_id == thread.creator_id
+            and getattr(job, "content_plan_item_id", None) is not None
+            and job.content_plan_item_id == getattr(item, "id", None)
+            and item.clip_assignments
+        ):
+            context["montage_assignments"] = list(item.clip_assignments)
         if settings.clip_facts_for(job.user_id):
             facts = clip_facts_by_media_id(job, variant, list(item.clip_assignments or []))
             if facts:
@@ -3341,6 +3361,7 @@ async def _load_editor_target(
         compile_check=editor_compile_check(
             job,
             variant,
+            montage_captions=snapshot.get("montage_captions"),
             pool_assets=generated_overlay_pool.pool_by_asset_id(
                 (clip_context or {}).get("generated_overlay_pool") or []
             ),
@@ -3494,6 +3515,30 @@ def _answers_only_scenes(response: Any) -> bool:
     )
 
 
+def _caption_scope(snapshot: dict, requirements: Sequence[BriefRequirement]) -> dict:
+    """Restrict a caption-only turn to the original videos named in this message."""
+    from app.kria.route_capabilities._lines import asks_captions_on
+
+    if (
+        "montage_captions" not in snapshot
+        or not requirements
+        or not all(asks_captions_on(req) for req in requirements)
+    ):
+        return snapshot
+    media = sorted({req.scope[5:] for req in requirements if req.scope.startswith("clip:")})
+    choices = {
+        key: line
+        for key, line in snapshot["montage_captions"].items()
+        if not media or line["media_id"] in media
+    }
+    return {
+        **snapshot,
+        "allowed_op_families": ["montage_captions"],
+        "montage_captions": choices,
+        "requested_caption_sources": media,
+    }
+
+
 async def _plan_editor_revision(
     db: AsyncSession,
     *,
@@ -3584,13 +3629,30 @@ async def _plan_editor_revision(
     # Release the read transaction before Copilot model I/O. The response is
     # derived only from the immutable snapshot and copied conversation rows.
     await db.rollback()
+    requested = (
+        _caption_scope(target.snapshot, requirements) if not preview_only else target.snapshot
+    )
+    scoped = "requested_caption_sources" in requested
+    if scoped:
+        sources = {line["media_id"] for line in requested["montage_captions"].values()}
+        if not sources or not sources.issuperset(requested["requested_caption_sources"]):
+            return KriaTurnPlan(
+                mode="respond",
+                turn_value="question",
+                response=say(
+                    en="I couldn't find a complete transcribed line in every requested cut. "
+                    "I left the edit unchanged. Which other clip should I check?",
+                    tr="İstediğin her kesitte tam bir cümle bulamadım. Düzenlemeyi değiştirmedim. "
+                    "Başka hangi klibe bakayım?",
+                ),
+            )
     planner_deadline = turn_deadline.get()
     response = await run_copilot_turn(
         CopilotTurnBody(
             message=user_message,
             turns=target.conversation,
             original_request=original_request,
-            snapshot=target.snapshot,
+            snapshot=requested,
             client_contract_version=2,
         ),
         job_id=target.job_id,
@@ -3606,6 +3668,20 @@ async def _plan_editor_revision(
         **({"photo_placement": single_placement} if single_placement is not None else {}),
     )
     ops = [] if preview_only else list(response.ops or [])
+    if scoped and (
+        (ops and (len(ops) != 1 or ops[0].get("op") != "caption_clips"))
+        or getattr(response, "visual_reviews", None)
+        or getattr(response, "scene_actions", None)
+        or getattr(response, "cutaway_actions", None)
+    ):
+        return KriaTurnPlan(
+            mode="respond",
+            turn_value="question",
+            response=say(
+                en="I kept your edit unchanged. Which clip should I caption first?",
+                tr="Düzenlemeni değiştirmedim. Önce hangi klibe altyazı ekleyeyim?",
+            ),
+        )
     visual_request = None
     reviews = getattr(response, "visual_reviews", None)
     if not preview_only and isinstance(reviews, list) and reviews:
@@ -3853,6 +3929,7 @@ async def _plan_editor_revision(
             not preview_only
             and response.outcome == "unsupported"
             and not placement_asks
+            and not scoped
             and _REDO_OFFER not in reply
             and _REDO_OFFER_TR not in reply
             and _remake_can_help(
@@ -3910,6 +3987,8 @@ class _CreatorInputs:
     delegation_read_ids: tuple[str, ...] = ()
     # KRI-1560: what the creator said in her clips, as numbered sentences, for opening titles.
     talk: tuple = ()
+    # KRI-1911: the languages spoken on the video, one per sentence (`_spoken_on_video`).
+    spoken: tuple[str, ...] = ()
     # KRI-1736: her message replies to Kria's title offer (`answers_title_offer`).
     answers_title_offer: bool = False
 
@@ -4023,6 +4102,22 @@ async def _steered_away_lines(db: AsyncSession, *, thread_id: uuid.UUID) -> list
         for _sequence, text in sorted(messages[turn] for turn in chain if turn in messages)
         if text.strip() and not is_client_stock_message(text)
     ]
+
+
+async def _spoken_on_video(db: AsyncSession, item: PlanItem, talk: Sequence[Any]) -> list[str]:
+    """KRI-1911: what `video_language` reads as spoken: her recorded voiceover's language on a
+    Voiceover edit ([] when nothing has listened to it yet), never the chatter in the clips
+    under it; else the language of each sentence of ``talk``."""
+    from app.services.video_language import (  # noqa: PLC0415
+        plays_voiceover,
+        spoken_in_talk,
+        voiceover_language,
+    )
+
+    if not plays_voiceover(item):
+        return spoken_in_talk(talk)
+    language = await db.run_sync(voiceover_language, item)
+    return [language] if language else []
 
 
 async def _load_creator_inputs(
@@ -4157,6 +4252,8 @@ async def _load_creator_inputs(
         extra["changes_request"] = True
         # KRI-1594: the order the old request set goes with it (before a render).
         clip_order_ledger.note_restarted(clip_order_ledger.RESTART_CHANGE_REQUEST)
+    if picks_intro_look(thread_events):
+        extra["picked_intro_look"] = True
     compact_copy_state = [
         {
             "target": target,
@@ -4194,6 +4291,17 @@ async def _load_creator_inputs(
     story_answer = story_context_answer(thread_events)
     if story_answer is not None:
         media_context = with_creator_facts(media_context, creator_labels([story_answer]))
+    # KRI-1560: read before the rollback below expires ``item``.
+    talk = tuple(item_talk_sentences(item))
+    spoken = tuple(await _spoken_on_video(db, item, talk))
+    from app.pipeline.caption_language import infer_language_from_text  # noqa: PLC0415
+    from app.services.video_language import language_name, video_language  # noqa: PLC0415
+
+    on_video = video_language(spoken=spoken)
+    # A new chat has none kept yet; the message's own then, English when it does not say.
+    in_chat = current_reply_language() or infer_language_from_text(user_message) or "en"
+    if language_name(on_video) and on_video != in_chat:
+        extra["video_language"] = on_video
     agent_input = MainCreatorInput(
         user_message=user_message,
         creator_context=creator_summary,
@@ -4222,8 +4330,6 @@ async def _load_creator_inputs(
         today=today_utc(),
         **extra,
     )
-    # KRI-1560: read before the rollback below expires ``item``.
-    talk = tuple(item_talk_sentences(item))
     # Do not pin an async DB connection or block the event loop that renews the
     # durable turn lease while the synchronous model client is in flight.
     await db.rollback()
@@ -4237,6 +4343,7 @@ async def _load_creator_inputs(
         raw_creator_request=raw_creator_request,
         delegation_read_ids=delegation_read_ids,
         talk=talk,
+        spoken=spoken,
         answers_title_offer=answers_title_offer(thread_events),
     )
 
@@ -4370,6 +4477,10 @@ async def _call_brief_extractor(
         current_brief=prior_brief,
         require_request_scope=True,
         insert_clips_open=_insert_clips_open(inputs),
+        montage_captions_open=(
+            getattr(getattr(inputs.agent_input, "capability_manifest", None), "edit_format", None)
+            == "montage"
+        ),
         photo_placement_open=photo_placement_taught(
             getattr(inputs.agent_input, "capability_manifest", None)
         ),
@@ -6052,7 +6163,13 @@ async def _plan_creator_action(
             grounded = grounded or quoted
             if value and not (state and state.approved == value) and not (authored or grounded):
                 copy_turn = await _copy_question_turn(
-                    CreativeCopyDecision(target=target, status="candidate", proposed_text=value),
+                    CreativeCopyDecision(
+                        target=target,
+                        status="candidate",
+                        proposed_text=value,
+                        asked_language=getattr(decision, "asked_language", ""),
+                        asked_quote=getattr(decision, "asked_quote", ""),
+                    ),
                     inputs=inputs,
                     creator_request=user_message,
                     manifest=manifest,
@@ -6232,6 +6349,7 @@ async def _plan_creator_action(
             carry_draft_audio_strategy,
             carry_draft_sound,
             has_sound_ask,
+            montage_caption_audio,
         )
 
         # Only a camera-audio strategy (or a kept sound route) can need the draft's sound.
@@ -6251,6 +6369,18 @@ async def _plan_creator_action(
             carried = action.strategy
         if carried is not action.strategy:
             log.info("kria_draft_sound_kept", thread_id=str(thread_id))
+        if (
+            settings.kria_plan_authority_enabled
+            and (camera := getattr(manifest, "capabilities", {}).get("phone_source_audio"))
+            and camera.available
+            and not getattr(manifest, "has_voiceover", False)
+        ):
+            carried = montage_caption_audio(
+                carried,
+                effective_brief,
+                getattr(getattr(inputs, "agent_input", None), "media_context", None),
+            )
+        if carried is not action.strategy:
             action = action.model_copy(update={"strategy": carried})
         # KRI-142: the same server compile v1 runs, so a phone render never
         # silently drops what it can't draw while the reply claims it.
@@ -6833,49 +6963,43 @@ async def _plan_creator_action(
     )
 
 
-async def _title_options_turn(
-    *,
-    talk: Sequence[Any],
-    digest: str,
-    request: str,
-    manifest: Any,
-    language: str | None = None,
-) -> PlannedKriaTurn | None:
-    """`_title_options_plan` as a turn of ``manifest``."""
-    plan = await _title_options_plan(talk=talk, digest=digest, request=request, language=language)
-    if plan is None:
-        return None
-    return PlannedKriaTurn(
-        plan=plan, manifest_hash=manifest.manifest_hash, context_hash=manifest.context_hash
-    )
-
-
 async def _title_options_plan(
+    *, talk: Sequence[Any], spoken: Sequence[str], digest: str, request: str
+) -> KriaTurnPlan | None:
+    """`_title_options`' question alone."""
+    return (await _title_options(talk=talk, spoken=spoken, digest=digest, request=request))[0]
+
+
+async def _title_options(
     *,
     talk: Sequence[Any],
+    spoken: Sequence[str],
     digest: str,
     request: str,
     language: str | None = None,
-) -> KriaTurnPlan | None:
+) -> tuple[KriaTurnPlan | None, str]:
     """KRI-1560: up to three opening titles built from what the creator said, in ONE question.
 
     None when she said nothing, the model failed, or no title survived the check
     (`app.services.opening_titles`); the caller then asks its older question. Nothing is put on
     the video here: a title becomes hers only when she taps it (`fold_creative_copy`).
+
+    Second value: the language her title has to be in (`video_language`).
     """
+    from app.services.video_language import video_language  # noqa: PLC0415
+
+    reply_language = current_reply_language() or language or ""
+    # The titles go on her video, so they are in its language; the question's own words follow
+    # the chat.
+    title_language = video_language(spoken=spoken, chat=reply_language)
     if not talk or not digest or not settings.kria_opening_title_options_enabled:
-        return None
+        return None, title_language
     from app.services.opening_titles import (  # noqa: PLC0415
         candidates_message,
         candidates_question,
         find_opening_titles,
     )
 
-    reply_language = current_reply_language() or language or ""
-    # The titles go on her video, so they are in the language she speaks there; the question's
-    # own words follow the chat.
-    spoken = [sentence.language for sentence in talk if getattr(sentence, "language", "")]
-    title_language = max(set(spoken), key=spoken.count) if spoken else reply_language
     titles = await asyncio.to_thread(
         find_opening_titles, list(talk), language=title_language, request=request
     )
@@ -6886,8 +7010,8 @@ async def _title_options_plan(
         language=chat_button_language() or reply_language,
     )
     if question is None:
-        return None
-    return KriaTurnPlan(
+        return None, titles.language
+    plan = KriaTurnPlan(
         mode="respond",
         turn_value="question",
         # The card lists the titles; the text says what they are. Typed answers still match a
@@ -6895,9 +7019,10 @@ async def _title_options_plan(
         response=candidates_message(titles),
         choice_question=question,
     )
+    return plan, titles.language
 
 
-def _authorship_plan(digest: str) -> KriaTurnPlan:
+def _authorship_plan(digest: str, message: str | None = None) -> KriaTurnPlan:
     """The older "do you have an idea, or should I write one?" question for the opening title."""
     question = authorship_question(target="opening_title", dependency_digest=digest)
     if (button_language := chat_button_language()) is not None:
@@ -6907,7 +7032,8 @@ def _authorship_plan(digest: str) -> KriaTurnPlan:
         turn_value="question",
         response=question_message(
             question,
-            say(
+            message
+            or say(
                 en="Do you have an idea, or would you like me to write one?",
                 tr="Aklında bir fikir var mı, yoksa ben mi yazayım?",
             ),
@@ -6966,8 +7092,9 @@ async def _open_title_question(
     if item is None:
         return None
     talk = item_talk_sentences(item)
+    spoken = await _spoken_on_video(db, item, talk)
     await db.rollback()  # no connection pinned across the model call
-    return await _title_options_plan(talk=talk, digest=digest, request=request)
+    return await _title_options_plan(talk=talk, spoken=spoken, digest=digest, request=request)
 
 
 async def _chat_title_turn(
@@ -6989,8 +7116,9 @@ async def _chat_title_turn(
     item = await _refetch_item(db, item_id)
     digest = media_digest(snapshot_media(item))
     talk = item_talk_sentences(item)
+    spoken = await _spoken_on_video(db, item, talk)
     await db.rollback()  # no connection pinned across the model call
-    plan = await _title_options_plan(talk=talk, digest=digest, request=request)
+    plan = await _title_options_plan(talk=talk, spoken=spoken, digest=digest, request=request)
     turn = (
         PlannedKriaTurn(
             plan=plan, manifest_hash=manifest.manifest_hash, context_hash=manifest.context_hash
@@ -7208,8 +7336,9 @@ async def _title_question_plan(
     item = await _refetch_item(db, sa_inspect(item).identity[0])
     digest = media_digest(snapshot_media(item))
     talk = item_talk_sentences(item)
+    spoken = await _spoken_on_video(db, item, talk)
     await db.rollback()  # no connection pinned across the model call
-    plan = await _title_options_plan(talk=talk, digest=digest, request=request)
+    plan = await _title_options_plan(talk=talk, spoken=spoken, digest=digest, request=request)
     plan = plan or _authorship_plan(digest)
     question = {
         **(plan.choice_question or {}),
@@ -7235,6 +7364,15 @@ def _asks_title_without_words(requirements: Iterable[Any]) -> bool:
     )
 
 
+def _creator_lines(inputs: _CreatorInputs) -> list[str]:
+    """Her own earlier messages, as the Main Creator read them."""
+    return [
+        str(row.get("content") or "")
+        for row in getattr(getattr(inputs, "agent_input", None), "conversation", None) or ()
+        if row.get("role") == "user"
+    ]
+
+
 async def _copy_question_turn(
     decision: CreativeCopyDecision | None,
     *,
@@ -7245,7 +7383,10 @@ async def _copy_question_turn(
 ) -> PlannedKriaTurn | None:
     """`_creative_copy_turn`, but an opening title is first offered as several titles built
     from what the creator said (KRI-1560, one question). The single model-written wording, or
-    "do you have an idea?", is asked only when she said nothing usable or no title held up."""
+    "do you have an idea?", is asked only when she said nothing usable or no title held up.
+
+    KRI-1911: that single wording is offered unless it is clearly not in the video's language
+    (`clearly_not_in`); she is then told and asked instead. Her own words are hers and stay."""
     asked = _creative_copy_turn(
         decision,
         inputs=inputs,
@@ -7255,14 +7396,44 @@ async def _copy_question_turn(
     )
     if asked is None or decision is None or decision.target != "opening_title":
         return asked
-    titled = await _title_options_turn(
+    from app.services.video_language import (  # noqa: PLC0415
+        asked_language,
+        clearly_not_in,
+        language_code,
+    )
+
+    digest = inputs.creative_copy_digest
+    plan, title_language = await _title_options(
         talk=getattr(inputs, "talk", ()),
-        digest=inputs.creative_copy_digest,
+        spoken=getattr(inputs, "spoken", ()),
+        digest=digest,
         request=creator_request,
-        manifest=manifest,
         language=decision.language,
     )
-    return titled or asked
+    wording = decision.proposed_text
+    said = "\n".join([creator_request, *_creator_lines(inputs)])
+    wanted = asked_language(decision.asked_language, decision.asked_quote, said) or title_language
+    if (
+        plan is None
+        and wording
+        and normalize_copy(wording).casefold() not in normalize_copy(said).casefold()
+        and wanted != language_code(current_reply_language() or decision.language)
+        and clearly_not_in(wording, wanted)
+    ):
+        plan = _authorship_plan(
+            digest,
+            say(
+                en=(
+                    "I couldn't write a title in your video's language just now. Type your own, "
+                    "or ask me to try again."
+                ),
+                tr=(
+                    "Şu an videonun dilinde bir başlık yazamadım. Kendin yazabilir ya da tekrar "
+                    "denememi isteyebilirsin."
+                ),
+            ),
+        )
+    return replace(asked, plan=plan) if plan is not None else asked
 
 
 def _creative_copy_turn(
@@ -7756,6 +7927,7 @@ _FAST_PATH_OPS = frozenset(
         "patch_text_appearance",
         "remove_texts",
         "add_text",
+        "caption_clips",
         "set_text_timing",
         "set_texts_timing",
         "retime_text_sequence",
@@ -9187,8 +9359,15 @@ async def _gate_unresolved_choices(
     ) or _creator_messages(events)
     from app.kria import story_context_ask  # noqa: PLC0415
 
+    voiceover = ""
+    if item_id is not None and (planned.media_snapshot or {}).get("voiceover_path"):
+        from app.services.video_language import voiceover_language  # noqa: PLC0415
+
+        item = await db.get(PlanItem, item_id)
+        voiceover = await db.run_sync(voiceover_language, item) if item is not None else ""
     capability = ChoiceCapability(
         max_duration_s=_edit_cap_s(strategy),
+        voiceover_language=voiceover,
         creator_id=creator_id,
         voice_route=settings.voice_behind_footage_enabled,
         speech_occurrence=settings.speech_occurrence_question_enabled,

@@ -413,6 +413,11 @@ def reconcile_stale_pool_assets(*, now: datetime | None = None) -> int:
 
     expired_cleaned = 0
     if expired_reservations:
+        from app.services.draft_media_refs import (  # noqa: PLC0415
+            draft_claim,
+            item_drafts_mentioning,
+            keeps_visual,
+        )
         from app.services.pool_asset_refs import (  # noqa: PLC0415
             item_references_pool_path,
             job_references_pool_asset,
@@ -450,16 +455,23 @@ def reconcile_stale_pool_assets(*, now: datetime | None = None) -> int:
                         if item is not None and item.current_job_id is not None
                         else None
                     )
+                    visual = {"asset_id": str(asset.id), "gcs_path": asset.gcs_path}
                     if item is not None and (
                         item_references_pool_path(item, asset.gcs_path)
                         or (
                             job is not None
                             and job.status != "cancelled"
-                            and job_references_pool_asset(
+                            and job_references_pool_asset(job, **visual)
+                        )
+                        or keeps_visual(
+                            draft_claim(
+                                db.scalars(
+                                    item_drafts_mentioning(item.id, asset.user_id, **visual)
+                                ),
                                 job,
-                                asset_id=str(asset.id),
-                                gcs_path=asset.gcs_path,
-                            )
+                                **visual,
+                            ),
+                            asset.user_id,
                         )
                     ):
                         restored = dict(asset.analysis) if isinstance(asset.analysis, dict) else {}

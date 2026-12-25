@@ -429,6 +429,14 @@
       "source": "default",
       "value": true
     },
+    "effect_groups_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "effect_groups_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "enable_auto_music_mode": {
       "source": "default",
       "value": false

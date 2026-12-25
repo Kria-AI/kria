@@ -1,6 +1,40 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Caption clip" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clip untertiteln"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klibe altyazı ekle"
+          }
+        }
+      }
+    },
+    "Add the spoken lines from this cut as editable text" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gesprochene Sätze aus diesem Ausschnitt als bearbeitbaren Text einfügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu kesitte söylenenleri düzenlenebilir metin olarak ekle"
+          }
+        }
+      }
+    },
     "Details · %lld" : {
       "localizations" : {
         "de" : {
@@ -25740,18 +25774,98 @@
         }
       }
     },
-    "Message not confirmed" : {
+    "Message not confirmed. Retrying…" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nachricht nicht bestätigt"
+            "state" : "needs_review",
+            "value" : "Nachricht nicht bestätigt. Neuer Versuch …"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mesaj doğrulanamadı"
+            "state" : "needs_review",
+            "value" : "Mesaj doğrulanamadı. Yeniden deneniyor…"
+          }
+        }
+      }
+    },
+    "Message not confirmed. Retrying when you’re back online." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nachricht nicht bestätigt. Neuer Versuch, sobald du wieder online bist."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mesaj doğrulanamadı. Yeniden bağlandığında tekrar denenecek."
+          }
+        }
+      }
+    },
+    "Kria is already retrying your message." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria versucht deine Nachricht bereits erneut zu senden."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria mesajını zaten yeniden göndermeyi deniyor."
+          }
+        }
+      }
+    },
+    "Still no answer. Kria will keep retrying when you’re online." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Noch keine Antwort. Kria versucht es weiter, solange du online bist."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hâlâ yanıt yok. Kria, çevrimiçi olduğunda denemeye devam edecek."
+          }
+        }
+      }
+    },
+    "Kria is finishing another step. Retry again in a moment." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria schließt gerade einen anderen Schritt ab. Versuch es gleich noch einmal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria başka bir adımı bitiriyor. Birazdan tekrar dene."
+          }
+        }
+      }
+    },
+    "Kria couldn’t send this. Your text is back in the box." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria konnte das nicht senden. Dein Text steht wieder im Eingabefeld."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria bunu gönderemedi. Yazdığın metin kutuya geri kondu."
           }
         }
       }

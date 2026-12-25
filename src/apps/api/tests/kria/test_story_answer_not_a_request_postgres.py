@@ -238,12 +238,8 @@ async def _answer_story(user_id: uuid.UUID, thread_id: uuid.UUID) -> str:
     return accepted.turn_id
 
 
-@pytest.mark.asyncio
-async def test_on_the_answer_turn_her_words_are_facts_not_the_message(monkeypatch) -> None:  # noqa: ANN001
-    """F6: the turn her answer starts gives the Main Creator her words only on the part's media."""
-    user_id, thread_id, _ = _seed_runtime_project()
-    await _send(user_id, thread_id, TYPED)
-    turn_id = await _answer_story(user_id, thread_id)
+async def _what_the_main_creator_gets(monkeypatch, user_id, thread_id, turn_id):  # noqa: ANN001, ANN202
+    """The model input the real planner builds for ``turn_id``."""
     with sync_session() as db:
         item_id = db.get(CreationThread, thread_id).active_plan_item_id
     source = _user_message(thread_id, turn_id)
@@ -279,10 +275,48 @@ async def test_on_the_answer_turn_her_words_are_facts_not_the_message(monkeypatc
         await engine.dispose()
 
     assert given, "the Main Creator never ran"
-    agent_input = given[-1]
+    return given[-1]
+
+
+@pytest.mark.asyncio
+async def test_on_the_answer_turn_her_words_are_facts_not_the_message(monkeypatch) -> None:  # noqa: ANN001
+    """F6: the turn her answer starts gives the Main Creator her words only on the part's media."""
+    user_id, thread_id, _ = _seed_runtime_project()
+    await _send(user_id, thread_id, TYPED)
+    turn_id = await _answer_story(user_id, thread_id)
+    agent_input = await _what_the_main_creator_gets(monkeypatch, user_id, thread_id, turn_id)
     assert STORY_WORDS not in agent_input.user_message
     assert all(STORY_WORDS not in str(row.get("content")) for row in agent_input.conversation)
     assert STORY_WORDS not in str(agent_input.creator_request or "")
     facts = next(row for row in agent_input.media_context if row["media_id"] == MEDIA_ID)["facts"]
     assert {"kind": "creator", "value": STORY_WORDS, "provenance": "creator"} in facts
     assert any(TYPED in str(row.get("content")) for row in agent_input.conversation)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tapped", [True, False], ids=["tap", "typed_label"])
+async def test_only_a_tap_on_a_title_look_is_marked_for_the_main_creator(
+    monkeypatch, tapped
+) -> None:  # noqa: ANN001
+    """KRI-1912: the model read the label "Serif + script" as a font it could only half give."""
+    user_id, thread_id, _ = _seed_runtime_project()
+    await _send(user_id, thread_id, TYPED)
+    question = {
+        "version": 1,
+        "question_id": str(uuid.uuid4()),
+        "conflict": "intro_look",
+        "kind": "intro_look",
+        "allow_free_text": True,
+        "options": [
+            {"key": "script_serif", "label": "Serif + script", "recommended": False},
+            {"key": "plain", "label": "Just the title", "recommended": False},
+        ],
+    }
+    if tapped:
+        _asked(thread_id, question)
+        answer = {"question_id": question["question_id"], "option_key": "script_serif"}
+        turn_id = (await _submit(user_id, thread_id, answer)).turn_id
+    else:
+        turn_id = (await _send(user_id, thread_id, "Serif + script")).turn_id
+    agent_input = await _what_the_main_creator_gets(monkeypatch, user_id, thread_id, turn_id)
+    assert agent_input.picked_intro_look is tapped

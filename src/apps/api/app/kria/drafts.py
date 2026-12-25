@@ -48,6 +48,8 @@ from app.models import (
     Job,
     PlanItem,
 )
+from app.services import effect_groups
+from app.services.client_protocol import EFFECT_GROUPS_FEATURE, current_client_features
 from app.services.length_policy import creator_duration
 
 MAX_DRAFT_BYTES = 2 * 1024 * 1024
@@ -218,6 +220,8 @@ def canonical_snapshot(document: KriaDraftDocument) -> tuple[dict[str, Any], str
     for field in ("brief_binding", "brief_coverage", "prepared_collection_story"):
         if snapshot.get(field) is None:
             snapshot.pop(field, None)
+    if isinstance(snapshot.get("editor_payload"), dict):
+        snapshot["editor_payload"] = effect_groups.settled_payload(snapshot["editor_payload"])
     encoded = json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode("utf-8")
     if len(encoded) > MAX_DRAFT_BYTES:
         raise RuntimeFailure(
@@ -531,6 +535,7 @@ def _editor_snapshot(variant: dict[str, Any], generation_id: str | None) -> dict
         "drawings",
         "carousel_moment",
         "speaker_background",
+        effect_groups.KEY,
     )
     sections = {key: variant[key] for key in keys if key in variant}
     if isinstance(sections.get("text_elements"), list):
@@ -558,6 +563,10 @@ def bootstrap_editor_payload(
     )
 
     variant = dict(_variant(job, variant_key) or {})
+    if variant.get("resolved_archetype") == "speech_montage":
+        from app.routes.generative_jobs import _augment_variant_with_phone_voiceover_timeline
+
+        variant = _augment_variant_with_phone_voiceover_timeline(job, variant)
     return _editor_snapshot(
         _augment_variant_with_phone_subtitled_editor_sections(job, variant), generation_id
     )
@@ -724,10 +733,48 @@ async def write_draft(
                 BriefBinding.model_validate(binding) if isinstance(binding, dict) else None
             ),
         )
+    if snapshot.get("kind") == "editor" and isinstance(snapshot.get("editor_payload"), dict):
+        snapshot["editor_payload"] = await _with_written_groups(
+            db, target=target, head=head, payload=snapshot["editor_payload"]
+        )
     document = KriaDraftDocument.model_validate(snapshot)
     row = await _insert_revision(db, target=target, document=document, parent=head)
     await db.commit()
     return _out(row, can_undo=True, head_current=_head_current(target, row))
+
+
+async def _with_written_groups(
+    db: AsyncSession, *, target: DraftTarget, head: CreatorEditDraft, payload: dict[str, Any]
+) -> dict[str, Any]:
+    """KRI-1817: an old build echoes the groups it read, or drops them. Those of the edit it opened
+    stand: the head's, or the saved video's when the head is from an older render."""
+    from app.services.effect_group_takes import GroupRefused, written_groups  # noqa: PLC0415
+    from app.services.kria_editor_ops import fresh_editor_head_payload  # noqa: PLC0415
+
+    sections = payload.get("sections")
+    home = sections if isinstance(sections, dict) else payload
+    variant = _variant(target.job, target.variant_key) if target.job is not None else None
+    try:
+        groups = await written_groups(
+            db,
+            owner_id=target.thread.creator_id,
+            item_id=target.item.id,
+            job=target.job,
+            stored=effect_groups.standing(
+                fresh_editor_head_payload(head, variant or {}, target.job), variant
+            ),
+            sent=(home[effect_groups.KEY] or []) if effect_groups.KEY in home else None,
+            supported=EFFECT_GROUPS_FEATURE in current_client_features(),
+        )
+    except GroupRefused as exc:
+        raise RuntimeFailure(
+            422,
+            exc.code,
+            "Refresh the draft before saving this edit.",
+            phase="tool",
+            recovery="refresh_replan",
+        ) from exc
+    return effect_groups.with_groups(payload, groups, variant)
 
 
 POINTER_SYNC = "pointer_sync"

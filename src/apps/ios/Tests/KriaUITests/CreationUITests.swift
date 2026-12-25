@@ -924,6 +924,9 @@ final class CreationUITests: XCTestCase {
         }
         XCTAssertTrue(reveal(failure, timeout: 60), app.debugDescription)
         XCTAssertEqual(ready.label, "3 clips · 3 videos")
+        // KRI-1916: a failed upload's own tile says so and offers Retry, instead of spinning as if it were on its way.
+        let failedTiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "media-strip-retry-", "Upload failed"))
+        XCTAssertEqual(failedTiles.count, 5, app.debugDescription)
         capture("Three ready and five failed")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "couldn’t be read")).firstMatch.exists)
 
@@ -943,6 +946,7 @@ final class CreationUITests: XCTestCase {
         app.buttons["Retry"].tap()
         XCTAssertTrue(eventually(timeout: 90) { ready.exists && ready.label == "8 clips · 8 videos" }, app.debugDescription)
         XCTAssertFalse(failure.exists)
+        XCTAssertEqual(failedTiles.count, 0, "Retry puts every failed tile back in progress")
         _ = reveal(ready, timeout: 15)
         let all = collect(8)
         XCTAssertEqual(all.count, 8)
@@ -950,6 +954,267 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(first.isSubset(of: all), "Retry must keep the original three receipt IDs")
         _ = reveal(ready, timeout: 15)
         capture("Eight unique clips ready after Retry")
+    }
+
+    /// KRI-1916: Retry on one failed tile sends that clip again and nothing else, and a failed clip that can no longer be
+    /// resumed offers no Retry, in the chat or in Add media. Six picks: three attach, two fail on the way, one cannot be
+    /// resumed.
+    /// Failure modes: Retry on a tile restarts the other failed clip too; the clip comes back as a second tile, or the
+    /// attached ones are added again; the clip that cannot be resumed has a Retry that does nothing, at once or as soon as
+    /// the notice that said why is dismissed; Dismiss takes the other failed clip's Retry with it.
+    func testRetryOnOneFailedTileResumesOnlyThatUpload() {
+        continueAfterFailure = false
+        let picks = 6
+        let app = launchTalkingChatWithFailingUploads(videos: picks)
+        addVideos(0..<picks, in: app)
+        var now = UploadStrip()
+        /// Looks until `settled` holds; `now` keeps the last look, which every check after it reads.
+        func look(timeout: TimeInterval, _ settled: (UploadStrip) -> Bool) -> Bool {
+            eventually(timeout: timeout) { now = UploadStrip(of: app); return settled(now) }
+        }
+
+        // First the files themselves: none may still be preparing or uploading, because those count as clips.
+        XCTAssertTrue(look(timeout: 90) {
+            $0.files.count == picks && $0.files("attached").count == 3 && $0.files("failed uploadFailed").count == 2 && $0.files("failed cannotResume").count == 1
+        }, "three files attached, two failed on the way, one cannot be resumed\n\(now.report)")
+        _ = look(timeout: 10) { $0.stuck.count == 1 && $0.retryable.count == 2 }
+        log("before Retry", now.report, in: app)
+        XCTAssertTrue(now.stuck.count == 1 && now.retryable.count == 2,
+                      "two failed clips offer Retry, the one that cannot be resumed does not\n\(now.report)")
+        XCTAssertEqual(now.files("failed uploadFailed"), now.retryable, now.report)
+        XCTAssertEqual(now.files("failed cannotResume"), now.stuck, now.report)
+        XCTAssertEqual(now.count, "3 clips · 3 videos", now.report)
+        let before = now.attached, stuck = now.stuck
+        XCTAssertEqual(before.count, 3, now.report)
+        XCTAssertEqual(before, now.files("attached"), now.report)
+        let failed = now.retryable.sorted()
+        let tapped = failed[0], other = failed[1]
+
+        app.buttons["media-strip-retry-\(tapped)"].tap()
+        XCTAssertTrue(look(timeout: 30) { !$0.retryable.contains(tapped) }, "Retry puts the tapped clip back in progress\n\(now.report)")
+        XCTAssertEqual(now.retryable, [other], "the other failed clip was not started\n\(now.report)")
+        let resumed = UploadStrip.attachedName(of: tapped)
+        XCTAssertTrue(look(timeout: 90) { $0.attached.contains(resumed) && $0.files.count == picks }, "the tapped clip is attached\n\(now.report)")
+        log("after Retry", now.report, in: app)
+        XCTAssertEqual(now.attached, before.union([resumed]), "the three clips from before, and only the tapped one added\n\(now.report)")
+        XCTAssertEqual(now.count, "4 clips · 4 videos", "nothing is in the strip twice\n\(now.report)")
+        XCTAssertEqual(now.retryable, [other], "the other failed clip still waits for its own Retry\n\(now.report)")
+        XCTAssertEqual(now.stuck, stuck, "the clip that cannot be resumed is unchanged\n\(now.report)")
+
+        // Dismiss drops the notice and with it why each clip failed. Both clips are still listed, one of them with Retry.
+        let dismiss = app.buttons["Dismiss"].firstMatch
+        XCTAssertTrue(eventually(timeout: 30) {
+            if dismiss.exists, dismiss.isHittable { return true }
+            app.swipeDown()
+            return false
+        }, app.debugDescription)
+        dismiss.tap()
+        let left = stuck.union([other])
+        XCTAssertTrue(look(timeout: 15) { $0.files("failed missing_cause") == left }, "no failure line is left, both clips are\n\(now.report)")
+        _ = look(timeout: 5) { $0.stuck == stuck && $0.retryable == [other] }
+        log("after Dismiss", now.report, in: app)
+        XCTAssertEqual(now.stuck, stuck, "the clip that cannot be resumed still offers no Retry\n\(now.report)")
+        XCTAssertEqual(now.retryable, [other], "the other failed clip still offers Retry\n\(now.report)")
+        XCTAssertEqual(now.count, "4 clips · 4 videos", now.report)
+
+        // Add media lists the same two clips. Its one Retry is the other clip's: tapping it attaches that clip.
+        retryInAddMedia(of: app, failed: 2, retryable: 1)
+        let both = before.union([resumed, UploadStrip.attachedName(of: other)])
+        XCTAssertTrue(look(timeout: 90) { $0.attached == both && $0.files.count == picks }, "Retry in Add media attaches the other clip and nothing else\n\(now.report)")
+        log("after Retry in Add media", now.report, in: app)
+        XCTAssertEqual(now.count, "5 clips · 5 videos", now.report)
+        XCTAssertEqual(now.retryable, [], now.report)
+        XCTAssertEqual(now.stuck, stuck, "the clip that cannot be resumed is still there, without Retry\n\(now.report)")
+    }
+
+    /// KRI-1916: a new batch drops the failure lines of the one before. The failed clips stay listed, and in the chat and
+    /// in Add media only those that can be resumed offer Retry. Six picks as above, then a seventh, which fails too.
+    /// Failure modes: the clip that cannot be resumed gets a Retry that does nothing, or a "Retry attach"; the clips that
+    /// can be resumed lose theirs; Retry in Add media sends a second failed clip, or one that is already attached.
+    func testANewBatchKeepsRetryOnlyForFailedClipsThatCanBeResumed() {
+        continueAfterFailure = false
+        let picks = 6
+        let app = launchTalkingChatWithFailingUploads(videos: picks + 1)
+        addVideos(0..<picks, in: app)
+        var now = UploadStrip()
+        func look(timeout: TimeInterval, _ settled: (UploadStrip) -> Bool) -> Bool {
+            eventually(timeout: timeout) { now = UploadStrip(of: app); return settled(now) }
+        }
+        XCTAssertTrue(look(timeout: 90) {
+            $0.files.count == picks && $0.files("attached").count == 3 && $0.files("failed uploadFailed").count == 2 && $0.files("failed cannotResume").count == 1
+        }, "three files attached, two failed on the way, one cannot be resumed\n\(now.report)")
+        let before = now.files("attached"), stuck = now.files("failed cannotResume")
+        let earlier = now.files("failed uploadFailed")
+
+        addVideos(picks..<picks + 1, in: app)
+        XCTAssertTrue(look(timeout: 90) {
+            $0.files.count == picks + 1 && $0.files("failed uploadFailed").count == 1 && $0.files("failed missing_cause") == earlier.union(stuck)
+        }, "the new clip failed too, and the failure lines from before it are gone\n\(now.report)")
+        let resumable = earlier.union(now.files("failed uploadFailed"))
+        _ = look(timeout: 10) { $0.stuck == stuck && $0.retryable == resumable }
+        log("after the new batch", now.report, in: app)
+        XCTAssertEqual(now.stuck, stuck, "the clip that cannot be resumed still offers no Retry\n\(now.report)")
+        XCTAssertEqual(now.retryable, resumable, "every other failed clip still offers Retry\n\(now.report)")
+        XCTAssertEqual(now.attached, before, now.report)
+        XCTAssertEqual(now.count, "3 clips · 3 videos", now.report)
+
+        retryInAddMedia(of: app, failed: 4, retryable: 3)
+        XCTAssertTrue(look(timeout: 90) { $0.attached.count == before.count + 1 && $0.files.count == picks + 1 }, "Retry in Add media attaches one clip\n\(now.report)")
+        log("after Retry in Add media", now.report, in: app)
+        let waiting = now.retryable
+        XCTAssertTrue(waiting.isSubset(of: resumable) && waiting.count == 2, "the other two still wait for their own Retry\n\(now.report)")
+        XCTAssertEqual(now.attached, before.union(resumable.subtracting(waiting).map(UploadStrip.attachedName)),
+                       "the three clips from before, and only the one sent again\n\(now.report)")
+        XCTAssertEqual(now.count, "4 clips · 4 videos", now.report)
+        XCTAssertEqual(now.stuck, stuck, "the clip that cannot be resumed is unchanged\n\(now.report)")
+    }
+
+    /// One look at the chat: the strip's tiles, its count and the app's own list of the picked files, all from the same
+    /// moment. Two queries in a row fell on either side of a clip failing, and the count was then checked with one clip
+    /// still uploading: "4 clips" (run 51409594701). A tile with Retry is a button that still holds the tile named after
+    /// its upload, so `failed` has every failed clip and `stuck` only those without Retry.
+    @MainActor private struct UploadStrip {
+        var attached = Set<String>(), retryable = Set<String>(), failed = Set<String>()
+        var count = "", files = [String]()
+        var stuck: Set<String> { failed.subtracting(retryable) }
+        func files(_ state: String) -> Set<String> {
+            Set(files.filter { $0.hasSuffix(" " + state) }.map { String($0.dropLast(state.count + 1)) })
+        }
+        var report: String {
+            "count: \(count)\nfiles:\n\(files.joined(separator: "\n"))\nattached tiles: \(attached.sorted())\n"
+                + "tiles with Retry: \(retryable.sorted())\nfailed tiles: \(failed.sorted())"
+        }
+        /// The fixture names an attached clip after the upload it came from.
+        static func attachedName(of upload: String) -> String { "analysis-proxy-ios-\(upload).mp4" }
+
+        init() {}
+        init(of app: XCUIApplication) {
+            guard let screen = try? app.snapshot() else { return }
+            visit(screen)
+        }
+        private mutating func visit(_ node: XCUIElementSnapshot) {
+            func id(after prefix: String) -> String? { node.identifier.hasPrefix(prefix) ? String(node.identifier.dropFirst(prefix.count)) : nil }
+            if node.identifier == "footage-ready-count" { count = node.label }
+            if node.identifier == "chat-upload-states-fixture" {
+                files = (node.value as? String ?? "").split(separator: "\n").map(String.init)
+            } else if let media = id(after: "chat-media-") {
+                attached.insert(media)
+            } else if node.label.contains("Upload failed") {
+                if let upload = id(after: "media-strip-retry-") { retryable.insert(upload); failed.insert(upload) }
+                if let upload = id(after: "chat-upload-") { failed.insert(upload) }
+            }
+            for child in node.children { visit(child) }
+        }
+    }
+
+    /// One look at Add media's footage step: the files it calls failed, and the buttons that would send one again.
+    @MainActor private struct UploadList {
+        var failed = [String](), retry = 0, retryAttach = 0
+        var report: String { "failed rows: \(failed)\nRetry: \(retry), Retry attach: \(retryAttach)" }
+
+        init() {}
+        init(of footage: XCUIElement) {
+            guard let step = try? footage.snapshot() else { return }
+            _ = visit(step)
+        }
+        /// True when `node` or something inside it says the upload failed, so a row counts once.
+        private mutating func visit(_ node: XCUIElementSnapshot) -> Bool {
+            if node.elementType == .button, node.label == "Retry" { retry += 1 }
+            if node.elementType == .button, node.label == "Retry attach" { retryAttach += 1 }
+            var inside = false
+            for child in node.children where visit(child) { inside = true }
+            guard !inside else { return true }
+            guard node.label.contains("Upload failed") else { return false }
+            failed.append(node.label)
+            return true
+        }
+    }
+
+    /// Opens Add media from the strip's +, checks that only the clips that can be resumed offer to send again, taps the
+    /// first Retry and goes back to the chat.
+    private func retryInAddMedia(of app: XCUIApplication, failed: Int, retryable: Int) {
+        let add = app.buttons["media-strip-add"].firstMatch
+        let count = app.descendants(matching: .any)["footage-ready-count"].firstMatch
+        XCTAssertTrue(eventually(timeout: 30) {
+            if add.exists, add.isHittable { return true }
+            // The strip scrolls sideways: with seven clips its + starts off screen.
+            if count.exists, count.isHittable { app.descendants(matching: .any)["media-strip"].firstMatch.swipeLeft() } else { app.swipeDown() }
+            return false
+        }, app.debugDescription)
+        add.tap()
+        let footage = app.scrollViews["attachment-step-footage"]
+        XCTAssertTrue(footage.waitForExistence(timeout: 10), "Add media opens on Footage\n\(app.debugDescription)")
+        var list = UploadList()
+        func look(timeout: TimeInterval, _ settled: (UploadList) -> Bool) -> Bool {
+            eventually(timeout: timeout) { list = UploadList(of: footage); return settled(list) }
+        }
+        _ = look(timeout: 10) { $0.failed.count == failed && $0.retry == retryable && $0.retryAttach == 0 }
+        log("Add media", list.report, in: app)
+        XCTAssertEqual(list.failed.count, failed, "Add media lists every failed clip\n\(list.report)")
+        XCTAssertEqual(list.retry, retryable, "in Add media only the clips that can be resumed offer Retry\n\(list.report)")
+        XCTAssertEqual(list.retryAttach, 0, "in Add media no clip offers a Retry attach that does nothing\n\(list.report)")
+        footage.buttons["Retry"].firstMatch.tap()
+        XCTAssertTrue(look(timeout: 60) { $0.failed.count == failed - 1 && $0.retry == retryable - 1 }, "Retry puts one clip back in progress\n\(list.report)")
+        app.buttons["attachment-close"].tap()
+        XCTAssertTrue(footage.waitForNonExistence(timeout: 10))
+    }
+
+    /// A Talking chat (KRI-1916) where the first three uploads attach and every later one fails until it is retried by
+    /// hand. The third one to fail loses its server ID, so it cannot be resumed.
+    private func launchTalkingChatWithFailingUploads(videos: Int) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.resetAuthorizationStatus(for: .photos)
+        app.launchArguments = ["-ui-testing-chat", "-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launchEnvironment["KRIA_CHAT_UPLOADS_LAND"] = "1"
+        app.launchEnvironment["KRIA_CHAT_PARTIAL_UPLOADS"] = "1"
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "unresumable"
+        app.launchEnvironment["KRIA_SEED_PHOTO_VIDEO_COUNT"] = "\(videos)"
+        app.launch()
+        createFreshChat(in: app)
+        app.chooseFormat("talking_to_camera")
+        return app
+    }
+
+    /// Starts a batch from the composer's + and picks these gallery tiles. Earlier picks stay ticked, so the gallery
+    /// counts on from them.
+    private func addVideos(_ picks: Range<Int>, in app: XCUIApplication) {
+        let monitor = addUIInterruptionMonitor(withDescription: "Photos access") { alert in
+            guard alert.buttons.count == 3 else { return false }
+            alert.buttons.element(boundBy: 1).tap()
+            return true
+        }
+        defer { removeUIInterruptionMonitor(monitor) }
+        let plus = app.buttons["chat-attach"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 10))
+        plus.tap()
+        app.buttons["attach-upload"].tap()
+        app.buttons["upload-source-photos"].tap()
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: app.buttons["gallery-tile-0"], timeout: 50), app.debugDescription)
+        let count = app.staticTexts["gallery-count"]
+        for index in picks {
+            let tile = app.buttons["gallery-tile-\(index)"]
+            XCTAssertTrue(tile.waitForExistence(timeout: 20))
+            if !tile.isHittable { app.swipeUp() }
+            tile.tap()
+            let expected = "\(index + 1) of"
+            if !eventually(timeout: 6, { count.label.hasPrefix(expected) }), tile.value as? String == "Not selected" {
+                tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            XCTAssertTrue(eventually(timeout: 10) { count.label.hasPrefix(expected) }, count.label)
+        }
+        app.buttons["photos-picker-done"].tap()
+        XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 10))
+    }
+
+    /// Keeps what the screen said, in the run's log, and what it looked like.
+    private func log(_ name: String, _ report: String, in app: XCUIApplication) {
+        print("KRI-1916 \(name)\n\(report)")
+        for attachment in [XCTAttachment(string: report), XCTAttachment(screenshot: app.screenshot())] {
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 
     /// KRI-1351: fifteen videos picked through the composer's +, then a long prompt typed and sent with the keyboard
@@ -1012,28 +1277,17 @@ final class CreationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'couldn\u{2019}t be read'")).firstMatch.exists,
                        "the picks were read and uploaded")
 
-        // All fifteen landed, not just some: a failed upload never blocks Send, so fewer receipts would quietly
-        // shrink this below the case that blanked. The rows are lazy, so read them while scrolling up to the
-        // footage card, which states the server's count.
+        // All fifteen landed, not just some: a failed upload never blocks Send, so fewer clips would quietly shrink
+        // this below the case that blanked. They are one strip with its count above it (#2798), drawn at the end of the
+        // chat, so both are read where the reader is: nothing is scrolled, and the chat still follows its end at Send.
         let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat-media-' AND identifier != 'media-strip' AND identifier != 'media-strip-add'"))
         let readyCount = app.descendants(matching: .any)["footage-ready-count"]
-        var receipts = Set<String>()
-        func collectReceipts() { receipts.formUnion(clips.allElementsBoundByIndex.map(\.identifier)) }
-        collectReceipts()
-        for _ in 0..<14 where !readyCount.exists || !readyCount.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
-            collectReceipts()
-        }
-        XCTAssertTrue(readyCount.exists, "the footage card is reachable above the clips\n\(app.debugDescription)")
+        XCTAssertTrue(eventually(timeout: 10) { readyCount.exists && readyCount.isHittable }, "the strip's count is on screen\n\(app.debugDescription)")
         XCTAssertEqual(readyCount.label, "\(picks) clips · \(picks) videos")
-        XCTAssertEqual(receipts.count, picks, "one receipt per uploaded file: \(receipts.sorted())")
-        // Back to the end, where the reader was: the newest clips sit above the composer again.
-        let latest = app.buttons["chat-jump-to-latest"]
-        XCTAssertTrue(latest.waitForExistence(timeout: 5), "scrolled away from the end, the Latest pill is offered")
-        latest.tap()
-        XCTAssertTrue(eventually(timeout: 5) { clips.allElementsBoundByIndex.contains { $0.isHittable } && !latest.exists },
-                      "the newest clips are on screen again\n\(app.debugDescription)")
+        let receipts = Set(clips.allElementsBoundByIndex.map(\.identifier))
+        XCTAssertEqual(receipts.count, picks, "one tile per uploaded file: \(receipts.sorted())")
+        XCTAssertTrue(eventually(timeout: 5) { clips.allElementsBoundByIndex.contains { $0.isHittable } && !app.buttons["chat-jump-to-latest"].exists },
+                      "the clips are on screen and the chat is at its end\n\(app.debugDescription)")
 
         // The prompt is typed and sent with the keyboard up, as on the phone.
         let prompt = "I want a text that explains the importance of 10 November in Turkey. It should not sound formal but should be respectful. I want one large text in the middle, word by word of the text block. In the bottom of the screen, I want the same but for the english translation"
@@ -2400,8 +2654,9 @@ final class CreationUITests: XCTestCase {
         attachScreenshot(app, "render-review-deduplicated")
     }
 
-    /// A collapsed reply (`reply_lead` + `reply_details`): the lead and the Couldn't row are visible, the
-    /// Have-a-look asks, the Done row and the sourced lines sit behind "Details · N", collapsed until tapped.
+    /// A collapsed reply (`reply_lead` + `reply_details`): the lead and the Couldn't row are visible, the Done row,
+    /// the sourced line and the note sit behind "Details · N", collapsed until tapped. The asks Kria could not check
+    /// ("Have a look at these") are nowhere in the chat, folded or not (#2798).
     func testCollapsedReplyShowsTheLeadAndKeepsTheRestBehindDetails() {
         let app = launchReplyFixture("review-details")
         XCTAssertTrue(app.staticTexts["Kria: I did 1 of your 4 asks."].waitForExistence(timeout: 20))
@@ -2410,8 +2665,8 @@ final class CreationUITests: XCTestCase {
         let toggle = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-details-toggle-")).firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         scrollIntoView(toggle, in: app)
-        // 1 Done row + 2 look lines + 1 sourced line + 1 note line.
-        XCTAssertEqual(toggle.label, "Details · 5")
+        // 1 Done row + 1 sourced line + 1 note line. The server's 2 "look" lines are not counted.
+        XCTAssertEqual(toggle.label, "Details · 3")
         XCTAssertEqual(toggle.value as? String, "Collapsed")
 
         func row(_ id: String) -> XCUIElement { app.descendants(matching: .any)["requirement-chip-\(id)"].firstMatch }
@@ -2419,13 +2674,19 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["reply-detail-heads_up"].firstMatch.exists, "a heads-up is never behind a tap")
         XCTAssertFalse(row("req-skyline").exists, "a Done row is behind Details")
         XCTAssertFalse(row("req-hook").exists)
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Must visit night out spot in London")).count, 0)
+        func assertUncheckedAsksAreNotListed(_ moment: String) {
+            XCTAssertFalse(app.descendants(matching: .any)["reply-detail-look"].exists, "no Have a look block, \(moment)")
+            for ask in ["Must visit night out spot in London", "Keep the crowd noise low"] {
+                XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", ask)).count, 0, "\(ask) is not listed, \(moment)")
+            }
+        }
+        assertUncheckedAsksAreNotListed("collapsed")
         XCTAssertFalse(app.descendants(matching: .any)["reply-detail-sourced"].exists)
 
         toggle.tap()
         XCTAssertEqual(toggle.value as? String, "Expanded")
         XCTAssertTrue(row("req-skyline").waitForExistence(timeout: 5))
-        for kind in ["look", "sourced", "note"] {
+        for kind in ["sourced", "note"] {
             let section = app.descendants(matching: .any)["reply-detail-\(kind)"].firstMatch
             // The transcript is lazy: a block below the fold is not built until it is scrolled near.
             for _ in 0..<6 where !section.exists {
@@ -2433,9 +2694,11 @@ final class CreationUITests: XCTestCase {
             }
             XCTAssertTrue(section.waitForExistence(timeout: 5), "\(kind) block is inside Details")
         }
-        // The unchecked receipt rows are the "look" block, never listed a second time, and a receipt the
-        // server folded into another row has no row of its own.
+        // An ask Kria could not check has no row either, and a receipt the server folded into another row has no
+        // row of its own.
+        assertUncheckedAsksAreNotListed("expanded")
         XCTAssertFalse(row("req-hook").exists)
+        XCTAssertFalse(row("req-crowd").exists)
         XCTAssertFalse(row("req-hook-part").exists)
         attachScreenshot(app, "collapsed-reply-expanded")
 
@@ -2453,7 +2716,7 @@ final class CreationUITests: XCTestCase {
         for _ in 0..<6 where !toggle.exists { app.descendants(matching: .any)["Conversation history"].firstMatch.swipeUp(velocity: .slow) }
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         scrollIntoView(toggle, in: app)
-        XCTAssertEqual(toggle.label, "Details · 5")
+        XCTAssertEqual(toggle.label, "Details · 3")
         XCTAssertGreaterThanOrEqual(toggle.frame.height, 44)
         XCTAssertLessThanOrEqual(toggle.frame.maxX, app.frame.maxX)
         attachScreenshot(app, "collapsed-reply-accessibility-xxxl")
@@ -3068,8 +3331,11 @@ final class CreationUITests: XCTestCase {
     /// composer and cover the page; now scrolling the transcript up carries them off screen.
     func testFirstPromptChipsScrollAwayWithTheTranscriptWhileTheKeyboardIsOpen() {
         let app = XCUIApplication()
-        // A large text size makes the transcript taller than the space the keyboard leaves, so it can scroll.
-        app.launchArguments = ["-ui-testing-chat", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        // The chips leave the page only if what is above them is taller than the space the keyboard leaves. One clip is
+        // a single short strip since #2798, so the largest text size alone no longer does it: a failed pick's notice
+        // stands above the chips too, as in a chat whose phone was full.
+        app.launchArguments = ["-ui-testing-chat", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "full"
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
         app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA"] = "1"
         app.launchEnvironment["KRIA_SUGGESTION_CHIPS"] = "1"
@@ -3080,6 +3346,8 @@ final class CreationUITests: XCTestCase {
 
         let chip = app.buttons["Let Kria decide"]
         XCTAssertTrue(chip.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "low on storage")).firstMatch.waitForExistence(timeout: 10),
+                      "the notice above the chips, which makes this chat tall enough to scroll them off")
         let composer = app.textFields["Message Kria"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         composer.tap()
@@ -4159,11 +4427,13 @@ final class CreationUITests: XCTestCase {
         checkSendFailure("lost-response")
     }
 
+    /// KRI-1841 FM9. Rewritten on purpose: the message used to wait for a Retry tap after relaunch; now the launch
+    /// sweep sends it on its own, once, and the retyped draft stays.
     func testUnconfirmedSubmissionSurvivesAppRelaunch() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
         app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_SUGGESTION_CHIPS_ECHO": "1", "KRIA_CHAT_SEED_THREADS": "3", "KRIA_PERF_DISK_STORE": "1",
-                                 "KRIA_CHAT_LONG_HISTORY": "12", "KRIA_CHAT_SEND_FAILURE": "offline"]
+                                 "KRIA_CHAT_LONG_HISTORY": "12", "KRIA_CHAT_SEND_FAILURE": "offline", "KRIA_CHAT_OFFLINE": "launch"]
         app.launch()
         let composer = app.textFields["Message Kria"]
         XCTAssertTrue(composer.waitForExistence(timeout: 30))
@@ -4174,17 +4444,15 @@ final class CreationUITests: XCTestCase {
         replaceSubmissionText(message, in: composer, app: app)
         XCUIDevice.shared.press(.home)
         app.activate()
-        XCTAssertTrue(app.buttons["chat-retry-message"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForExistence(timeout: 10), "still offline: the message keeps waiting")
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "KRIA_CHAT_SEND_FAILURE")
+        app.launchEnvironment.removeValue(forKey: "KRIA_CHAT_OFFLINE")
         app.launchArguments.removeAll { $0 == "-perf-reset" }
         app.launch()
-        let retry = app.buttons["chat-retry-message"]
-        XCTAssertTrue(retry.waitForExistence(timeout: 30))
-        XCTAssertEqual(composer.value as? String, message, "A deliberately retyped draft survives relaunch")
-        retry.tap()
-        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 15))
-        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(composer.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 30), "sent on its own after relaunch")
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForNonExistence(timeout: 10))
         let submitted = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: \(message)"))
         let found = submitted.firstMatch.waitForExistence(timeout: 10)
         if !found {
@@ -4196,8 +4464,64 @@ final class CreationUITests: XCTestCase {
         }
         XCTAssertTrue(found)
         XCTAssertEqual(submitted.count, 1)
-        XCTAssertEqual(composer.value as? String, message, "Acknowledgement preserves the new identical draft")
+        XCTAssertEqual(composer.value as? String, message, "A deliberately retyped draft survives relaunch and the re-send")
         replaceSubmissionText("", in: composer, app: app)
+        app.terminate()
+    }
+
+    /// KRI-1841 FM8: the POST is lost while the phone stays online; the next good poll re-sends it, no tap.
+    func testLostSendHealsOnTheNextGoodPoll() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat"]
+        app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_SUGGESTION_CHIPS_ECHO": "1", "KRIA_CHAT_FIXTURE_MEDIA": "1",
+                                 "KRIA_CHAT_SEND_FAILURE": "offline"]
+        app.launch()
+        createFreshChat(in: app)
+        app.chooseFormat("montage")
+        let composer = app.textFields["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        composer.tap()
+        composer.typeText("Keep my first clip")
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["chat-retry-message"].exists)
+        let submitted = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: Keep my first clip"))
+        XCTAssertTrue(submitted.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(submitted.count, 1)
+        app.terminate()
+    }
+
+    /// KRI-1841 FM10, the reported bug: one chat's unconfirmed message never stops another chat from sending.
+    func testOtherChatsSendWhileOneMessageWaitsForTheConnection() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
+        app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_SUGGESTION_CHIPS_ECHO": "1", "KRIA_CHAT_SEED_THREADS": "3",
+                                 "KRIA_PERF_DISK_STORE": "1", "KRIA_CHAT_LONG_HISTORY": "12",
+                                 "KRIA_CHAT_SEND_FAILURE": "offline", "KRIA_CHAT_OFFLINE": "until-foreground"]
+        app.launch()
+        let composer = app.textFields["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 30))
+        let first = "Waiting for the connection \(Int.random(in: 100000...999999))"
+        replaceSubmissionText(first, in: composer, app: app)
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForExistence(timeout: 15))
+        openSubmissionChat("Chat 2", in: app)
+        let second = "Another chat still sends \(Int.random(in: 100000...999999))"
+        replaceSubmissionText(second, in: composer, app: app)
+        XCTAssertTrue(app.buttons["chat-send-message"].isEnabled, "another chat's Send stays on")
+        // Back online: the waiting message goes on its own, once.
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        openSubmissionChat("Chat 1", in: app)
+        let firstSent = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: \(first)"))
+        XCTAssertTrue(firstSent.firstMatch.waitForExistence(timeout: 30), "the waiting message went once the connection was back")
+        XCTAssertEqual(firstSent.count, 1)
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForNonExistence(timeout: 10))
+        // And the other chat sends.
+        openSubmissionChat("Chat 2", in: app)
+        replaceSubmissionText(second, in: composer, app: app)
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.staticTexts["You: \(second)"].waitForExistence(timeout: 20))
         app.terminate()
     }
 
@@ -4264,6 +4588,34 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(mainComposer.waitForExistence(timeout: 10))
         XCTAssertEqual(mainComposer.value as? String, message)
         replaceSubmissionText("", in: mainComposer, app: app)
+        app.terminate()
+    }
+
+    /// KRI-1894: "Open editor" tapped the moment it shows, while lazy rows above it are still being measured. No wait
+    /// for a stable frame and no retry: a creator taps what they see. Failure modes pinned: the chat moves (16 pt
+    /// sideways, bottom inset less 28 pt up) between reading the button's frame and the touch, so the touch lands
+    /// outside it and the action never runs; the action runs and the editor does not open. The log line says which,
+    /// with the chat's overshoot corrections so far (none expected once the chat never overshoots).
+    func testOpenEditorTappedAsSoonAsItShowsOpensTheEditor() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
+        app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_CHAT_SEED_THREADS": "3",
+                                 "KRIA_PERF_DISK_STORE": "1", "KRIA_CHAT_LONG_HISTORY": "12",
+                                 "KRIA_EDITOR_FIXTURE": "1", "UI_TEST_REDUCE_MOTION": "1", "KRIA_PERF_COUNTERS": "1"]
+        app.launch()
+        let openEditor = app.buttons["Open editor"]
+        XCTAssertTrue(openEditor.waitForExistence(timeout: 30))
+        openEditor.tap()
+        let opened = app.buttons["native-editor-conversation"].waitForExistence(timeout: 15)
+        let counts = perfCounters(app)
+        let actions = counts["chat.openEditor", default: 0]
+        let corrections = counts.filter { $0.key.hasPrefix("chat.overshoot.") }
+            .map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ")
+        let outcome = "the button action ran \(actions)x, the editor \(opened ? "opened" : "did not open"), "
+            + (corrections.isEmpty ? "no overshoot corrections" : corrections)
+        XCTContext.runActivity(named: "open editor tap: \(outcome)") { _ in }
+        XCTAssertTrue(opened, "the tap aimed as soon as Open editor showed opened the editor (\(outcome))")
+        XCTAssertEqual(actions, 1, "one tap runs the button's action once (\(outcome))")
         app.terminate()
     }
 
@@ -4410,6 +4762,8 @@ final class CreationUITests: XCTestCase {
         app.launchArguments = ["-ui-testing-chat"]
         app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_SUGGESTION_CHIPS_ECHO": "1", "KRIA_CHAT_FIXTURE_MEDIA": "1",
                                  "KRIA_CHAT_SEND_FAILURE": mode]
+        // KRI-1841: the phone stays offline until it next comes to the front, so the waiting message stays on screen.
+        if mode == "offline" { app.launchEnvironment["KRIA_CHAT_OFFLINE"] = "until-foreground" }
         app.launch()
         createFreshChat(in: app)
         app.chooseFormat("montage")
@@ -4435,14 +4789,22 @@ final class CreationUITests: XCTestCase {
             composer.tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
             assertSubmissionStatusVisible(in: app, composer: composer)
+            XCTAssertEqual(app.staticTexts["chat-submission-status"].label, "Message not confirmed. Retrying when you’re back online.")
+            // FM11: a tap that cannot get through says so.
             retry.tap()
+            let note = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Kria will keep retrying when you’re online"))
+            XCTAssertTrue(note.firstMatch.waitForExistence(timeout: 10))
+            XCTAssertTrue(retry.exists, "still offline: the message keeps waiting")
+            // FM7: back online, the message goes on its own.
+            XCUIDevice.shared.press(.home)
+            app.activate()
         } else {
             let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Keep my first clip"), object: composer)
             XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 15), .completed)
             app.buttons["chat-send-message"].tap()
         }
-        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["chat-retry-message"].exists)
+        XCTAssertTrue(app.staticTexts["Got it. suggestion[none/none]"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["chat-retry-message"].waitForNonExistence(timeout: 10))
         let submitted = app.staticTexts.matching(NSPredicate(format: "label == %@", "You: Keep my first clip"))
         XCTAssertTrue(submitted.firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(submitted.count, 1)

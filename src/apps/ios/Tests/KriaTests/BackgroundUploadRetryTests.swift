@@ -1201,6 +1201,46 @@ import UIKit
         XCTAssertEqual(fixture.coordinator.failures.map(\.id), [fixture.record.id])
     }
 
+    /// KRI-1916 review: the failure line says why a clip failed, but Dismiss and a new batch drop it while the record
+    /// stays listed. A leftover that cannot be resumed then offered a Retry that did nothing.
+    /// Failure modes: it offers Retry once its line is gone; one of the three values attaching needs is forgotten, so the
+    /// rule and the real attach disagree; a clip that can be resumed loses its Retry with its line.
+    func testALeftoverThatCannotBeResumedNeverOffersRetryOnceItsFailureLineIsGone() async throws {
+        UploadRetryProtocol.handler = { $0.finish(500, Data()) }
+        let missing: [(String, WritableKeyPath<UploadRecoveryRecord, String?>)] = [
+            ("server ID", \.mediaID), ("storage path", \.gcsPath), ("content type", \.contentType),
+        ]
+        for (name, value) in missing {
+            let projectID = UUID()
+            var leftover = try storedClip(projectID: projectID, mediaID: "clip-old", taskIdentifier: 993)
+            leftover[keyPath: value] = nil
+            let coordinator = try attachChainCoordinator([leftover], projectID: projectID)
+            await coordinator.restorePendingTasks()
+            XCTAssertEqual(coordinator.failures.map(\.cause), [.cannotResume], "without its \(name) the attach turns it down")
+            XCTAssertEqual(coordinator.records.map(\.offersRetry), [false], name)
+
+            coordinator.dismissFailure(id: leftover.id)
+            XCTAssertTrue(coordinator.failures.isEmpty)
+            XCTAssertEqual(coordinator.records.map(\.offersRetry), [false], "\(name), after Dismiss")
+
+            await coordinator.restorePendingTasks()   // the next launch turns it down again
+            XCTAssertEqual(coordinator.failures.map(\.cause), [.cannotResume], name)
+            coordinator.clearFailures(projectID: projectID, role: .clip)
+            XCTAssertTrue(coordinator.failures.isEmpty)
+            XCTAssertEqual(coordinator.records.map(\.offersRetry), [false], "\(name), after a new batch")
+        }
+
+        // The upload itself failed: there is something to send again, with its line or without.
+        let fixture = try makeCoordinator()
+        defer { fixture.cleanup() }
+        XCTAssertEqual(fixture.coordinator.records.map(\.offersRetry), [false], "nothing failed yet")
+        await fixture.coordinator.retryUpload(recordID: fixture.record.id)
+        XCTAssertEqual(fixture.coordinator.failures.map(\.cause), [.uploadFailed])
+        XCTAssertEqual(fixture.coordinator.records.map(\.offersRetry), [true])
+        fixture.coordinator.dismissFailure(id: fixture.record.id)
+        XCTAssertEqual(fixture.coordinator.records.map(\.offersRetry), [true], "Dismiss takes the line, not the Retry")
+    }
+
     private struct Fixture {
         let coordinator: BackgroundUploadCoordinator
         let record: UploadRecoveryRecord

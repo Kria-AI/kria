@@ -185,7 +185,7 @@ from app.routes.generative_jobs import (
     prepare_editor_commit,
     variant_render_baseline,
 )
-from app.services import kria_editor_undo
+from app.services import effect_groups, kria_editor_undo
 from app.services.choice_questions import (
     CONFLICT_ORDER_BASIS,
     CONFLICT_SPEECH_OCCURRENCE,
@@ -3050,7 +3050,12 @@ def _complete_draft_turn(
             from app.services.kria_editor_ops_text import validate_timing_only_text
 
             source_event = db.get(CreationThreadEvent, turn.source_event_id)
-            timing_snapshot = build_editor_snapshot(job, editor_base.projected)
+            caption_context = {}
+            if any(op.get("op") == "caption_clips" for op in arguments.operations):
+                caption_context["montage_assignments"] = list(item.clip_assignments or [])
+            timing_snapshot = build_editor_snapshot(
+                job, editor_base.projected, clip_context=caption_context
+            )
             preserve_text = any(
                 update.facts.get("preserve_editor_text") is True for update in planned.brief_updates
             ) or any(op.get("preserve_text") is True for op in arguments.operations)
@@ -3072,6 +3077,7 @@ def _complete_draft_turn(
                 arguments.operations,
                 preserve_text=preserve_text,
                 pool_assets=pool_assets,
+                montage_captions=timing_snapshot.get("montage_captions"),
                 caption_spot_named=_names_caption_spot(planned.brief_updates),
                 caption_spot=_typed_caption_spot(planned.brief_updates),
             )
@@ -7873,6 +7879,14 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                                 else None
                             ),
                         )
+                    effect_groups.put_on_variant(
+                        current_job,
+                        approval.target_variant_id,
+                        effect_groups.standing(
+                            document.editor_payload,
+                            _find_variant(current_job, approval.target_variant_id),
+                        ),
+                    )
                     from app.services.finished_style_learning import (
                         explicitly_temporary,
                         stage_prepared_style_edit_sync,

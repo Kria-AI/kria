@@ -143,6 +143,7 @@ READERS: dict[str, Skips | Accepts] = {
     "app/tasks/generative_build.py::_resolve_slide_post_draft_and_assets": Accepts(BY_ID),
     "app/tasks/generative_build.py::_motion_asset_identities": Accepts(BY_ID),
     "app/tasks/generative_build.py::_rerender_guided_story_revision": Accepts(BY_ID),
+    "app/services/effect_group_takes.py::admitted_groups": Accepts(BY_ID),
     "app/services/generated_overlay_pool.py::_statement": Accepts(
         "the generated pool offers a scene to place on purpose"
     ),

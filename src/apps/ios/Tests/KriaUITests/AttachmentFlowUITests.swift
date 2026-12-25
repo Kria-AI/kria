@@ -73,6 +73,15 @@ final class AttachmentFlowUITests: XCTestCase {
     }
 
     func testMixedMontageFootageConfirmsOnceAndKeepsSuccessfulPicksInOrder() {
+        // The unit tests can leave iOS's Photos question open on the simulator this test gets. XCTest answers an open
+        // question with "Don't Allow", and every retry then gets Apple's picker instead of Kria's gallery. So ask
+        // afresh, and allow it.
+        XCUIApplication().resetAuthorizationStatus(for: .photos)
+        addUIInterruptionMonitor(withDescription: "Photos access") { alert in
+            guard alert.buttons.count == 3 else { return false }
+            alert.buttons.element(boundBy: 1).tap()
+            return true
+        }
         let app = openMontageMediaSheets(mixedImport: true)
         app.buttons["attachment-back"].tap()
         let upload = app.buttons["montage-footage-upload"]
@@ -132,16 +141,31 @@ final class AttachmentFlowUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Your song"].waitForExistence(timeout: 10))
         app.buttons["attachment-back"].tap()
         XCTAssertTrue(photoRow.waitForExistence(timeout: 10))
-        // The picked photos also show in the chat, in the order they were picked among the videos.
-        let videoName = String(addedVideo.firstMatch.label.dropFirst("Remove ".count))
+        // The picked photos also show in the chat, in the order they were picked among the videos. The strip there names
+        // no files (#2798), but a photo's tile carries the server's id, which its row here carries too.
+        func photoID(_ name: String) -> String? {
+            let prefix = "visual-row-"
+            let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+                .containing(NSPredicate(format: "label == %@", "Remove \(name)")).allElementsBoundByIndex
+            return ([app.buttons["Remove \(name)"]] + rows).map(\.identifier).first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+        }
+        guard let goodID = photoID("audit-good.png"), let retriedID = photoID("audit-fail.png") else {
+            return XCTFail("each photo's Add media row carries its id\n\(app.debugDescription)")
+        }
+        XCTAssertNotEqual(goodID, retriedID)
         app.buttons["attachment-close"].tap()
-        let chatPhoto = app.staticTexts["audit-good.png"]
+        let chatPhoto = app.descendants(matching: .any)["chat-photo-\(goodID)"].firstMatch
         XCTAssertTrue(chatPhoto.waitForExistence(timeout: 20), "picked photos appear in the chat")
-        XCTAssertTrue(app.staticTexts["audit-fail.png"].exists)
-        let chatVideo = app.staticTexts[videoName]
-        XCTAssertTrue(chatVideo.exists)
-        XCTAssertLessThan(chatPhoto.frame.minY, chatVideo.frame.minY)
-        XCTAssertLessThan(chatVideo.frame.minY, app.staticTexts["audit-fail.png"].frame.minY)
+        let retriedPhoto = app.descendants(matching: .any)["chat-photo-\(retriedID)"].firstMatch
+        XCTAssertTrue(retriedPhoto.exists, "so does the photo that needed Retry")
+        XCTAssertEqual([chatPhoto.label, retriedPhoto.label], ["Photo", "Photo"], "both are ready, neither failed nor still preparing")
+        let addedVideos = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND NOT identifier CONTAINS %@", "chat-media-", "fixture-"))
+        XCTAssertEqual(Set(addedVideos.allElementsBoundByIndex.map(\.identifier)).count, 1, "the one video that was added, next to the fixture's own media")
+        let chatVideo = addedVideos.firstMatch
+        XCTAssertLessThan(chatPhoto.frame.minX, chatVideo.frame.minX)
+        XCTAssertLessThan(chatVideo.frame.minX, retriedPhoto.frame.minX)
+        XCTAssertEqual(chatPhoto.frame.midY, chatVideo.frame.midY, accuracy: 1, "one strip, read left to right")
+        XCTAssertEqual(chatVideo.frame.midY, retriedPhoto.frame.midY, accuracy: 1)
         capture(app, "07-mixed-photos-in-chat")
     }
 
