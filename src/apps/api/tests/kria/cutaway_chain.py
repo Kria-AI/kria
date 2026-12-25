@@ -235,11 +235,17 @@ class Cutaways:
             return [tuple(row) for row in rows]
 
 
-def start(monkeypatch, clip: bytes | None = None, *, keep: Any = KEEP) -> Cutaways:  # noqa: ANN001
+def start(
+    monkeypatch,  # noqa: ANN001
+    clip: bytes | None = None,
+    *,
+    keep: Any = KEEP,
+    sentences: list[tuple[float, float, str]] = chain.SENTENCES,
+) -> Cutaways:
     """A finished Talking edit with a pause cut, and an account that may make clips."""
-    edit = chain.seed(monkeypatch)
+    edit = chain.seed(monkeypatch, sentences)
     if keep:
-        chain.pin_cut(edit, keep)
+        chain.pin_cut(edit, keep, sentences)
     run_id = f"cutaways:{uuid.uuid4()}"
     for key, value in {
         "generated_cutaways_enabled": True,
