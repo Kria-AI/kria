@@ -65,12 +65,14 @@ class QuoteBody(_Body):
     quote: Quote | None = None
     said_at_s: SaidAt | None = None
     cutaway_id: uuid.UUID | None = None
+    # KRI-1826: omitted, the words keep the mode chat offered them with, else they are covered.
+    mode: cutaways.Mode | None = None
 
     @model_validator(mode="after")
     def _one(self) -> QuoteBody:
         if (self.quote is None) == (self.cutaway_id is None):
             raise ValueError("Send the words or the cutaway")
-        if self.said_at_s is not None and self.quote is None:
+        if (self.said_at_s is not None or self.mode is not None) and self.quote is None:
             raise ValueError("A cutaway has its place already")
         return self
 
@@ -82,6 +84,7 @@ class TakeBody(_Body):
 class MakeBody(TakeBody):
     quote: Quote
     said_at_s: SaidAt | None = None
+    mode: cutaways.Mode | None = None
 
 
 class MoveBody(_Body):
@@ -208,6 +211,12 @@ def _message(code: str, reason: str | None = None) -> str:
             "Move it, take it out, or pick other words.",
             tr="Başka bir kart, sahne ya da klip çok yakın. "
             "Onu taşı, çıkar ya da başka sözler seç.",
+        ),
+        "punchline_too_short": lambda: say(
+            en="You speak again too soon after these words for a joke clip. "
+            "Pick words with a pause after them.",
+            tr="Bu sözlerden hemen sonra yeniden konuşuyorsun, şaka klibine yer yok. "
+            "Ardından bir duraklama olan sözleri seç.",
         ),
         "video_ends": lambda: say(
             en="These words are too close to the end. Pick earlier words.",
@@ -384,6 +393,7 @@ async def quote_cutaway(
             quote=body.quote,
             said_at_s=body.said_at_s,
             cutaway_id=body.cutaway_id,
+            mode=body.mode,
         ),
         buys=True,
     )
@@ -410,6 +420,7 @@ async def make_cutaway(
             digest=body.digest,
             quote=body.quote,
             said_at_s=body.said_at_s,
+            mode=body.mode,
         ),
         buys=True,
     )

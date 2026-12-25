@@ -55,6 +55,9 @@ from app.text_fold import same_spoken_words, spoken_words, word_key
 MIN_CUTAWAY_S = 1.5
 SHORTEST_CLIP_S = 2
 LONGEST_CLIP_S = 3
+# The longest joke after a punchline (KRI-1826). Nothing marks her first reaction frame, so the
+# joke ends at her next word, and never later than this: a silent smile after it stays on screen.
+JOKE_S = 2.0
 SAME_PLACE_S = 1.0  # a word this far away on the recording was said another time
 PROMPT_VERSION = "cutaway-template.v1"
 OFFERS_STATE_KEY = "cutaway_offers"
@@ -64,6 +67,11 @@ _FIELD = "cutaway"
 _MAKING = frozenset({"pending", "submitting", "queued"})
 _NO_EDIT = frozenset({"not_editable", "no_video", "project_archived"})
 _EPS = 1e-3
+
+# How a clip meets the words (KRI-1826): ``cover`` plays over them, ``punchline`` plays after the
+# creator-approved setup phrase, up to her next word.
+Mode = Literal["cover", "punchline"]
+MODES: tuple[Mode, ...] = ("cover", "punchline")
 
 
 # The registry's text-to-video effects (`effect_routing.EFFECTS`). A clip request names no effect:
@@ -141,6 +149,13 @@ class Left(NamedTuple):
     trim_s: float
 
 
+class Spot(NamedTuple):
+    """Where on the speech clock a clip for a passage starts, and how long it may run."""
+
+    start_s: float
+    length_s: float
+
+
 class Passage(NamedTuple):
     """Quoted words the video plays. ``start_s`` and ``end_s`` are on the speech clock
     (`scene_placement.Clock`), ``said_at_s`` is the first word's second on the recording."""
@@ -162,6 +177,7 @@ class CutawayQuote:
     job_id: uuid.UUID
     said_at_s: float
     replaces_card: bool
+    mode: Mode = "cover"
 
 
 def _spoken(word: str) -> str:
@@ -236,22 +252,40 @@ def align_said_at(take: SceneTake, quote: str, said_at_s: float | None) -> float
     return said_at_s
 
 
-def _window(take: SceneTake, passage: Passage, longest_s: float = LONGEST_CLIP_S) -> float | None:
-    """How long a clip that starts with the passage may run, or None when there is no room."""
-    start = passage.start_s
+def _next_word_s(take: SceneTake, passage: Passage) -> float:
+    """When she speaks again after the passage, on the speech clock; the end of the speech when she
+    does not. Nothing else can mark her first reaction frame (KRI-1826 gate)."""
+    later = (w["start_s"] for w in take.words if w["start_s"] >= passage.end_s - _EPS)
+    return min(later, default=take.take_s)
+
+
+def _spot(
+    take: SceneTake, passage: Passage, mode: Mode = "cover", longest_s: float = LONGEST_CLIP_S
+) -> Spot | None:
+    """Where a clip for the passage goes, or None when there is no room. A cover starts with the
+    first word and runs for the words, at least 2 s; a joke starts when the setup's last word ends
+    and stops at her next word."""
+    start = passage.end_s if mode == "punchline" else passage.start_s
     if any(a - _EPS <= start < b for a, b in take.occupied):
         return None
     room = min([take.take_s, *(a for a, _ in take.occupied if a > start)]) - start
-    wanted = max(passage.end_s - start, SHORTEST_CLIP_S)
-    length = min(wanted, longest_s, room)
-    return round(length, 3) if length >= MIN_CUTAWAY_S - _EPS else None
+    if mode == "punchline":
+        length = min(JOKE_S, longest_s, room, _next_word_s(take, passage) - start)
+    else:
+        length = min(max(passage.end_s - start, SHORTEST_CLIP_S), longest_s, room)
+    return Spot(start, round(length, 3)) if length >= MIN_CUTAWAY_S - _EPS else None
 
 
-def _in_the_way(take: SceneTake, passage: Passage) -> str:
-    """Why `_window` found no room. Moving a card is no help when the video itself ends.
-    ``take_s`` is the end of the speech when the edit has more than one source."""
-    ends = take.take_s - passage.start_s < MIN_CUTAWAY_S - _EPS
-    return "video_ends" if ends else "no_room"
+def _in_the_way(take: SceneTake, passage: Passage, mode: Mode = "cover") -> str:
+    """Why `_spot` found no room. Moving a card is no help when the video itself ends, and none
+    when she speaks again too soon after a setup. ``take_s`` is the end of the speech when the edit
+    has more than one source."""
+    start = passage.end_s if mode == "punchline" else passage.start_s
+    if take.take_s - start < MIN_CUTAWAY_S - _EPS:
+        return "video_ends"
+    if mode == "punchline" and _next_word_s(take, passage) - start < MIN_CUTAWAY_S - _EPS:
+        return "punchline_too_short"
+    return "no_room"
 
 
 _KNOWN_PERSON = re.compile(
@@ -345,6 +379,29 @@ def stored_prompt(
     return prompt if isinstance(prompt, str) and prompt.strip() else None
 
 
+def offered_mode(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, quote: str, said_at_s: float | None
+) -> Mode | None:
+    """The mode of the newest chat offer for these words at this place. The phone's card sends only
+    the words and the second the offer named, so a joke is found again by them."""
+    thread = db.scalar(
+        select(CreationThread).where(
+            CreationThread.active_plan_item_id == item_id,
+            CreationThread.creator_id == owner_id,
+        )
+    )
+    for rec in reversed(ordered_offer_records(thread.state if thread is not None else None)):
+        said = rec.get("said_at_s")
+        if rec.get("item_id") != str(item_id) or " ".join(str(rec.get("quote")).split()) != quote:
+            continue
+        if said_at_s is not None and (
+            not isinstance(said, (int, float)) or abs(float(said) - said_at_s) > 0.01
+        ):
+            continue
+        return rec["mode"] if rec.get("mode") in MODES else "cover"
+    return None
+
+
 def _stored_prompt_version(
     db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, cutaway_id: uuid.UUID
 ) -> str:
@@ -357,7 +414,7 @@ def _stored_prompt_version(
     )
     rec = newest_offer_for(thread.state if thread is not None else None, cutaway_id)
     stored = rec.get("prompt_version") if isinstance(rec, dict) else None
-    if stored in {"cutaway-writer.v1", PROMPT_VERSION}:
+    if stored in {"cutaway-writer.v1", "cutaway-writer.v2", PROMPT_VERSION}:
         return stored
     prompt = rec.get("prompt") if isinstance(rec, dict) else None
     if (
@@ -481,15 +538,19 @@ def quote_cutaway(
     quote: str | None = None,
     said_at_s: float | None = None,
     cutaway_id: uuid.UUID | None = None,
+    mode: Mode | None = None,
 ) -> CutawayQuote:
     """What one tap would buy: the next take for ``quote`` (the place nearest ``said_at_s`` on the
-    recording), or for a cutaway she already has."""
+    recording), or for a cutaway she already has. Without ``mode`` the words keep the mode chat
+    offered them with, else they are covered."""
     owned_item(db, owner_id, item_id)
     near_s, within_s = said_at_s, math.inf
     if cutaway_id is not None:
         first = _facts(_known_takes(db, owner_id, item_id, cutaway_id)[0])
         quote, near_s, within_s = first["quote"], first["said_at_s"], SAME_PLACE_S
+        mode = first.get("mode", "cover")
     quote = " ".join((quote or "").split())
+    mode = mode or offered_mode(db, owner_id, item_id, quote, said_at_s) or "cover"
     scene = _scene(db, owner_id, item_id)
     passage = _find(scene.take, quote, near_s, within_s=within_s)
     if passage is None:
@@ -497,6 +558,8 @@ def quote_cutaway(
     if cutaway_id is None:
         words = " ".join(filter(None, map(word_key, quote.split())))
         said = f"{item_id}:{passage.said_at_s:.2f}:{words}"
+        if mode == "punchline":  # a joke after the words is not the clip over them
+            said += ":punchline"
         cutaway_id = uuid.uuid5(_NAMESPACE, said)
     takes = _takes(db, owner_id, item_id, cutaway_id)
     if shown := scene.card_of(takes):  # a new take goes where the earlier one plays
@@ -505,13 +568,14 @@ def quote_cutaway(
         if length_s < MIN_CUTAWAY_S - _EPS:
             raise CutawayRefused("card_too_short")
     else:
-        start_s, length_s = scene.take.clock.to_video(passage.start_s), _window(scene.take, passage)
-        if length_s is None:
-            raise CutawayRefused(_in_the_way(scene.take, passage))
+        spot = _spot(scene.take, passage, mode)
+        if spot is None:
+            raise CutawayRefused(_in_the_way(scene.take, passage, mode))
         promised = _promised(_takes(db, owner_id, item_id), cutaway_id, scene.take)
-        length_s = _window(promised, passage)
-        if length_s is None:
+        spot = _spot(promised, passage, mode)
+        if spot is None:
             raise CutawayRefused("take_in_progress")
+        start_s, length_s = scene.take.clock.to_video(spot.start_s), spot.length_s
     if any(map(_is_making, takes)):
         raise CutawayRefused("take_in_progress")
     if not has_room_sync(db, item_id):
@@ -547,6 +611,7 @@ def quote_cutaway(
         job_id=scene.take.job_id,
         said_at_s=passage.said_at_s,
         replaces_card=bool(shown),
+        mode=mode,
     )
 
 
@@ -565,8 +630,8 @@ def _promised(
             continue
         facts = _facts(wanted)
         if passage := _find(take, facts["quote"], facts["said_at_s"]):
-            if length_s := _window(take, passage):
-                places.append((passage.start_s, passage.start_s + length_s))
+            if spot := _spot(take, passage, facts.get("mode", "cover")):
+                places.append((spot.start_s, spot.start_s + spot.length_s))
     return replace(take, occupied=(*take.occupied, *places))
 
 
@@ -579,6 +644,7 @@ def approve_take(
     quote: str | None = None,
     said_at_s: float | None = None,
     cutaway_id: uuid.UUID | None = None,
+    mode: Mode | None = None,
 ) -> dict[str, Any]:
     """Buy the take ``digest`` names, once. The digest is also the take's key, so a repeated tap
     finds the take it already bought. Two taps take turns on the post's row, and the second sees
@@ -592,7 +658,7 @@ def approve_take(
         db.rollback()
         return poll_cutaway(db, owner_id, item_id, uuid.UUID(_facts(bought)["id"]))
     offer = quote_cutaway(
-        db, owner_id, item_id, quote=quote, said_at_s=said_at_s, cutaway_id=cutaway_id
+        db, owner_id, item_id, quote=quote, said_at_s=said_at_s, cutaway_id=cutaway_id, mode=mode
     )
     if offer.digest != digest:
         raise CutawayRefused("quote_changed")
@@ -602,6 +668,7 @@ def approve_take(
         "said_at_s": offer.said_at_s,
         "replaces_card": offer.replaces_card,
         "prompt_version": _stored_prompt_version(db, owner_id, item_id, offer.cutaway_id),
+        **({"mode": offer.mode} if offer.mode != "cover" else {}),
     }
     try:
         submit_video_job(
@@ -670,6 +737,15 @@ class _Scene:
             return {"said": False, "captioned": False, "covered": False}
         start = self.take.clock.to_video(passage.start_s)
         end = self.take.clock.to_video(passage.end_s)
+        card_start = float(card["start_s"])
+        if facts.get("mode") == "punchline":
+            # The joke starts in the pause after the setup: never before its last word, and before
+            # she speaks again.
+            covered = (
+                end - 0.1 <= card_start < self.take.clock.to_video(_next_word_s(self.take, passage))
+            )
+        else:
+            covered = card_start - 0.1 <= start < float(card["end_s"])
         caption = " ".join(
             str(cue.get("text") or "")
             for cue in self.cues
@@ -678,7 +754,7 @@ class _Scene:
         return {
             "said": True,
             "captioned": bool(_runs(facts["quote"], caption.split())),
-            "covered": float(card["start_s"]) - 0.1 <= start < float(card["end_s"]),
+            "covered": covered,
         }
 
 
@@ -929,17 +1005,18 @@ def _show(
         passage = _find(scene.take, facts["quote"], facts["said_at_s"])
         if passage is None:
             raise _not_found(scene.take)
-        length_s = _window(scene.take, passage, longest_s=float(chosen.duration_s))
-        if length_s is None:
-            raise CutawayRefused(_in_the_way(scene.take, passage))
+        mode = facts.get("mode", "cover")
+        spot = _spot(scene.take, passage, mode, longest_s=float(chosen.duration_s))
+        if spot is None:
+            raise CutawayRefused(_in_the_way(scene.take, passage, mode))
         placed = _placement(
             scene_placement.place,
             db,
             owner_id,
             item_id,
             asset_id=chosen.asset_id,
-            start_s=passage.start_s,
-            end_s=passage.start_s + length_s,
+            start_s=spot.start_s,
+            end_s=spot.start_s + spot.length_s,
             clip=True,
             on_write=written,
         )

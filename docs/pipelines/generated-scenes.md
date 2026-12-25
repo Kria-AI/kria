@@ -1381,3 +1381,43 @@ Tests: `tests/kria/test_cutaway_chat_postgres.py`, `tests/agents/test_cutaway_ch
 | H21 | More than 20 stored offers, JSONB reload | The 20 newest offers stay | 0 |
 | H22 | Cut-video second within 1s of another recording second | The later word keeps its recording second | 0 |
 | H23 | A legacy offer with no `cutaway_offer_ids` entry, plus a newer listed offer | The listed offer stays newest | 0 |
+
+### A joke after the punchline (KRI-1826)
+
+A cutaway can also play right after a setup phrase, as a visual joke, while her real reaction
+follows it. The quote is the setup. `mode` is `cover` (the clip plays over the words, as above) or
+`punchline`. `POST /quote` and `POST` (Make clip) take an optional `mode` with the words; a
+`cutaway_id` keeps its own. Without `mode` the words keep the mode of the newest chat offer for
+the same words and `said_at_s`, else they are covered, so the phone's card, which sends only the
+words and the second, needs no change. A joke and a cover over the same words are two cutaways.
+
+- **Window.** It starts when the setup's last word ends and stops at her next word, and runs at
+  most 2 s (`JOKE_S`), so a silent smile after a long pause stays on screen. Nothing marks her first
+  reaction frame: there is no smile or laugh detector, and Whisper's "(laughing)" and the silence
+  cut's soundful gaps are not stored on the take. With no word after the setup it stops at the end
+  of the speech or the next card.
+- **Refusals.** Less than 1.5 s before her next word is 409 `punchline_too_short`, and the speaker
+  keeps playing. A card in the way is `no_room`, the end of the video `video_ends`, a setup the cut
+  removed `quote_not_found`.
+- **After every cut.** The window is read from the words again at placement. Once placed,
+  `needs_review` is set when the setup's words are cut or reworded, or the card starts before the
+  setup's last word ends or after she speaks again. Nothing moves by itself.
+- **Layers.** The take is silent and holds no text. Her caption over the joke is the edit's own
+  caption cue, and a cue sound is a row of the edit's `sound_effects` lane. Changing either never
+  changes the take on the card.
+
+Tests: `tests/services/test_cutaways_postgres.py`, "A visual joke timed to the punchline".
+
+| # | What goes wrong | What must happen | Submits |
+| --- | --- | --- | --- |
+| P1 | The joke would start before the setup's last word | It starts when that word ends, on the cut video's clock | 1 |
+| P2 | She speaks again less than 1.5 s after the setup | 409 `punchline_too_short`, at quote and at approval; the speaker plays on | 0 |
+| P3 | The cut removes the setup, before or while the take is made | `quote_not_found`; a ready take waits in the list with that code | 0 or 1 |
+| P4 | A revised transcript moves the setup, or she drags the joke before it | `needs_review`; nothing moves | 1 |
+| P6 | No word follows the setup | The joke runs up to 2 s, to the end of the speech or the next card | 0 |
+| P7 | A cover clip over the same words | Two cutaways, two ids | 0 |
+| P8 | A long smile after the setup | The joke is 2 s; the smile follows it | 1 |
+| P9 | The phone sends only the words and the second | The chat offer's mode and prompt are used | 1 |
+| P10 | Another version of a joke | The same punchline window | 2 |
+| P11 | A pause cut before the setup | `said_at_s` on the recording, the window on the cut video | 0 |
+| P12 | Her caption over the joke changes, or a cue sound is muted | The same take stays on the card; no new take | 1 |
