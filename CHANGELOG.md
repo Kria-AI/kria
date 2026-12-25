@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.90.0] - 2026-12-25
+
+### Fixed
+- fix(ios): the plan panel no longer covers the reply's last line (KRI-1845) (#2895) <!-- release-pr: 2895 -->
+
 ## [0.92.89.0] - 2026-12-25
 
 ### Changed
