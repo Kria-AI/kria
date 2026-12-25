@@ -97,7 +97,7 @@ from __future__ import annotations
 import math
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -140,7 +140,8 @@ _PASSAGE_WORD_CHARS = 48
 @dataclass(frozen=True)
 class SceneTake:
     """The take as the scene set sees it. ``words`` are ``{text, start_s, end_s}`` the video plays,
-    on the speech clock (``clock``), ``occupied`` the windows of every card on that clock (a
+    on the speech clock (``clock``), with ``said_at_s``, the word's second on the recording (a
+    Talking edit only), ``occupied`` the windows of every card on that clock (a
     full-screen scene may overlap none, on top of the video or full screen). ``job_id`` is None
     before the thread's first video (KRI-1716): the words are then the clip's own understanding,
     on its own seconds, with nothing to place onto (and no ``clock``)."""
@@ -162,6 +163,8 @@ class SceneTake:
     look: Any = None
     # KRI-1773: the edit's `scene_placement.Clock` after the first video (not on a Montage).
     clock: Any = None
+    # The edit these were read from, after the first video (not on a Montage).
+    edit: dict[str, Any] | None = field(default=None, repr=False)
 
 
 def _in_flight(db, item_id: uuid.UUID) -> int:  # noqa: ANN001
@@ -277,7 +280,12 @@ def load_take(
         words, take_s = voiceover_take(ed.job.assembly_plan or {}, ed.variant)
     else:
         on_take = tuple(
-            {"text": w["word"], "start_s": float(w["start_s"]), "end_s": float(w["end_s"])}
+            {
+                "text": w["word"],
+                "start_s": float(w["start_s"]),
+                "end_s": float(w["end_s"]),
+                "said_at_s": float(w["start_s"]),
+            }
             for w in validated_words(edit.get("overlay_transcript"), key="text") or []
         )
         words = on_speech.words(on_take)
@@ -292,6 +300,7 @@ def load_take(
         host=ed.host,
         look=edit_look(edit, (base.prior_payload or {}).get("caption_meta")),
         clock=on_speech,
+        edit=edit,
     )
 
 
@@ -1070,7 +1079,7 @@ class SceneSetBackend:
             if isinstance(placed, str):
                 try:
                     with sync_session() as db:
-                        start, end, _shown = scene_placement.card_window(
+                        start, end, _shown, _trim = scene_placement.card_window(
                             db, owner_id, item_id, card_id=placed
                         )
                     made.update(start_s=start, length_s=end - start)
@@ -1139,7 +1148,7 @@ class SceneSetBackend:
                     return SceneMade("failed", failure_code="scene_limit_reached")
                 if not has_room_sync(db, item_id):  # the new version is a Visual too (KRI-1727)
                     return SceneMade("failed", failure_code=VISUALS_FULL)
-                start_s, end_s, shown = scene_placement.card_window(
+                start_s, end_s, shown, _trim = scene_placement.card_window(
                     db, owner_id, item_id, card_id=change.card_id
                 )
                 # The creator may have undone or swapped the card in the editor since the row
@@ -1227,7 +1236,7 @@ class SceneSetBackend:
 
         def still_wanted() -> str | None:
             with sync_session() as db:
-                _, _, shown = scene_placement.card_window(
+                _, _, shown, _trim = scene_placement.card_window(
                     db, owner_id, item_id, card_id=change.card_id
                 )
             return None if shown == from_path else "scene_gone"
@@ -1242,12 +1251,15 @@ class SceneSetBackend:
             return SceneMade("making", operation.id)
         with sync_session() as db:
             try:
-                previous_length_s = None
-                if requested_s is not None:
-                    before_start, before_end, shown = scene_placement.card_window(
-                        db, owner_id, item_id, card_id=change.card_id
-                    )
-                    if shown == from_path:
+                # What Undo puts back (KRI-1870): the trim on every change, the length only when
+                # this change asks for one (else the card keeps its window).
+                before_start, before_end, shown, before_trim = scene_placement.card_window(
+                    db, owner_id, item_id, card_id=change.card_id
+                )
+                previous_length_s = previous_trim_start_s = None
+                if shown == from_path:
+                    previous_trim_start_s = before_trim
+                    if requested_s is not None:
                         previous_length_s = before_end - before_start
                 placed = scene_placement.replace(
                     db,
@@ -1269,6 +1281,7 @@ class SceneSetBackend:
             placement_id=placed,
             length_s=requested_s,
             previous_length_s=previous_length_s,
+            previous_trim_start_s=previous_trim_start_s,
             **frames_outcome(renders),
         )
 
@@ -1281,6 +1294,7 @@ class SceneSetBackend:
         from_operation_id: uuid.UUID,
         to_operation_id: uuid.UUID,
         restore_length_s: float | None = None,
+        restore_trim_start_s: float | None = None,
     ) -> None:
         with sync_session() as db:
             assets = {
@@ -1303,6 +1317,7 @@ class SceneSetBackend:
                     from_asset_id=assets[from_operation_id],
                     to_asset_id=assets[to_operation_id],
                     length_s=restore_length_s,
+                    trim_start_s=restore_trim_start_s,
                     undo=True,
                 )
             except PlacementRefused as exc:

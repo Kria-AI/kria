@@ -122,6 +122,8 @@ struct SteerStrings {
     var cancel: String { say("Cancel message", "Mesajı iptal et") }
     var delete: String { say("Delete waiting message", "Bekleyen mesajı sil") }
     var more: String { say("More options", "Diğer seçenekler") }
+    /// KRI-1849: what the busy mark in the trash's place reads while a request for the bar is on its way.
+    var busy: String { say("Updating waiting message", "Bekleyen mesaj güncelleniyor") }
     func waitingLabel(_ text: String) -> String { say("Waiting message: \(text)", "Bekleyen mesaj: \(text)") }
     var waitingHint: String {
         say("Kria reads this after the current step.", "Kria bunu şu anki adımdan sonra okur.")

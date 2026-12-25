@@ -160,6 +160,31 @@ final class GuidedLabelRebaseVectorTests: XCTestCase {
         XCTAssertLessThan(withoutPool.filter { $0.id.hasPrefix("clip-label-media-m") }.count, 5, "documents why the pool is needed: labels were dropped without it")
     }
 
+    /// KRI-1848: a two-line title (`guided-title` + `guided-title-line-2`) whose first clip is
+    /// trimmed to 0.2 s keeps both lines up for the title's length; line 2 used to shrink into the
+    /// trimmed clip. An accent line keeps its 0.6 s entrance delay inside the same window.
+    func testTitleLinesStayWithTheTitleAfterATrim() throws {
+        let file = try vectors()
+        let expected: [String: [String: (Double, Double)]] = [
+            "two_line_title_keeps_its_window_when_clip_1_is_trimmed_to_0_2": ["guided-title": (0, 2), "guided-title-line-2": (0, 2)],
+            "accent_line_keeps_its_delay_when_clip_1_is_trimmed": ["guided-title": (0, 2), "guided-title-line-2": (0.6, 2)],
+            "two_line_title_stays_at_the_start_when_clip_1_moves": ["guided-title": (0, 2), "guided-title-line-2": (0, 2)],
+            "squeezed_title_line_heals_on_the_next_clip_edit": ["guided-title": (0, 2), "guided-title-line-2": (0, 2)],
+        ]
+        for (name, lines) in expected {
+            let vector = try XCTUnwrap(file.cases.first { $0.name == name }, name)
+            let after = GuidedLabelRebase.rebase(
+                vector.labelsBefore.map(Self.element), oldSlots: vector.oldSlots.map(Self.slot),
+                newSlots: vector.newSlots.map(Self.slot), includeFreeText: true
+            )
+            for (id, window) in lines {
+                let line = try XCTUnwrap(after.first { $0.id == id }, "\(name) \(id)")
+                XCTAssertEqual(line.startS, window.0, accuracy: 0.002, "\(name) \(id) start")
+                XCTAssertEqual(line.endS, window.1, accuracy: 0.002, "\(name) \(id) end")
+            }
+        }
+    }
+
     func testEmptyNewTimelineNeverWipesTheLabels() throws {
         let vector = try XCTUnwrap(vectors().cases.first)
         let before = vector.labelsBefore.map(Self.element)

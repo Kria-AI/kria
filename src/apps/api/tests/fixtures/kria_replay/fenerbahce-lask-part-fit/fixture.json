@@ -1,0 +1,666 @@
+{
+  "source": {
+    "thread": "b165db1a",
+    "test_run_id": "kri-1859-part-research-2026-12-20",
+    "date": "2026-12-20",
+    "cost_usd": 0.358,
+    "design": "A2",
+    "note": "The capped LIVE run of per-part research (KRI-1859 rollout evidence, switch on in a development ledger, never in prod) over prod thread b165db1a, run by scripts/kria/score_fenerbahce_lask_part_research.py --live from a worktree at 19b15b2ff9 (main with #2838 merged). Recorded from its report: the three searches and their cited facts (topic, Salzburg p1, Linz p2, exact text and sources), the writer's answer as it was placed, and the placements. Not recorded: the writer's visual_quote per caption (the report keeps placed texts, not the raw answer); each is reconstructed below as a phrase of the window's own clip records that places the recorded span on main, and is marked reconstructed. The footage, plan and clip records come from fenerbahce-lask-mixed-capture, as in the live run."
+  },
+  "asked_on": "2026-12-19",
+  "research": {
+    "topic": "LASK vs Fenerbahçe UEFA Champions League match in Linz, December 2026: result, scorers and key moments",
+    "request_quote": "Add details from the match"
+  },
+  "retrieved_at": "2026-12-20T11:22:23.674617+00:00",
+  "topic_facts": [
+    {
+      "id": "fact-0",
+      "text": "UEFA Champions League 2026/27, league phase, matchday 6: hosts LASK drew 2–2 with visitors Fenerbahçe at Oberösterreich Arena in Linz on December 9, 2026.",
+      "sources": [
+        {
+          "title": "# Team Statistics Full Time",
+          "url": "https://www.uefa.com/newsfiles/UCL/2027/2049659_TS.pdf#page=1"
+        }
+      ]
+    },
+    {
+      "id": "fact-1",
+      "text": "LASK–Fenerbahçe was the clubs’ first competitive meeting, distinct from Fenerbahçe’s 2–1 friendly victory in Linz the previous summer.",
+      "sources": [
+        {
+          "title": "Grosse Bühne, grosser Gegner: LASK empfängt Fenerbahçe",
+          "url": "https://www.lask.at/de/m/news/grosse-buehne-grosser-gegner-lask-empfaengt-fenerbahce"
+        }
+      ]
+    },
+    {
+      "id": "fact-2",
+      "text": "Before LASK–Fenerbahçe, LASK had six points and Fenerbahçe eight from five Champions League league-phase matches.",
+      "sources": [
+        {
+          "title": "Grosse Bühne, grosser Gegner: LASK empfängt Fenerbahçe",
+          "url": "https://www.lask.at/de/m/news/grosse-buehne-grosser-gegner-lask-empfaengt-fenerbahce"
+        }
+      ]
+    },
+    {
+      "id": "fact-3",
+      "text": "In LASK–Fenerbahçe, Mattéo Guendouzi opened the scoring in the 26th minute after Yvan Dibango’s attempted clearance fell to him.",
+      "sources": [
+        {
+          "title": "2:2 – LASK holt Remis gegen Fenerbahçe Istanbul",
+          "url": "https://www.lask.at/de/m/news/22---lask-holt-remis-gegen-fenerbahce-istanbul"
+        }
+      ]
+    },
+    {
+      "id": "fact-4",
+      "text": "In LASK–Fenerbahçe, Samuel Adeniran equalized in the 58th minute after exchanging passes with Robert Ljubičić and recovering the loose ball inside the penalty area.",
+      "sources": [
+        {
+          "title": "2:2 – LASK holt Remis gegen Fenerbahçe Istanbul",
+          "url": "https://www.lask.at/de/m/news/22---lask-holt-remis-gegen-fenerbahce-istanbul"
+        }
+      ]
+    },
+    {
+      "id": "fact-5",
+      "text": "In LASK–Fenerbahçe, Mason Greenwood restored the visitors’ lead in the 76th minute by finishing Archie Brown’s low cross from the left at the far post.",
+      "sources": [
+        {
+          "title": "2:2 – LASK holt Remis gegen Fenerbahçe Istanbul",
+          "url": "https://www.lask.at/de/m/news/22---lask-holt-remis-gegen-fenerbahce-istanbul"
+        }
+      ]
+    },
+    {
+      "id": "fact-6",
+      "text": "In LASK–Fenerbahçe, Christoph Lang secured the 2–2 draw in the 83rd minute, converting the rebound after Ederson saved his initial header following Saša Kalajdžić’s headed flick-on.",
+      "sources": [
+        {
+          "title": "2:2 – LASK holt Remis gegen Fenerbahçe Istanbul",
+          "url": "https://www.lask.at/de/m/news/22---lask-holt-remis-gegen-fenerbahce-istanbul"
+        }
+      ]
+    },
+    {
+      "id": "fact-7",
+      "text": "In LASK–Fenerbahçe, ORF identified Adeniran’s equalizer as the 100th goal scored by an Austrian club in the UEFA Champions League.",
+      "sources": [
+        {
+          "title": "Champions League: LASK erkämpft Punkt gegen Fenerbahce - sport.ORF.at",
+          "url": "https://sport.orf.at/stories/3166066"
+        }
+      ]
+    },
+    {
+      "id": "fact-8",
+      "text": "The LASK–Fenerbahçe draw left LASK 22nd with seven points after six of eight league-phase matches, keeping their knockout-phase play-off hopes alive.",
+      "sources": [
+        {
+          "title": "Champions League: LASK erkämpft Punkt gegen Fenerbahce - sport.ORF.at",
+          "url": "https://sport.orf.at/stories/3166066"
+        }
+      ]
+    }
+  ],
+  "part_searches": {
+    "p1": {
+      "query": "Christmas market, shopping streets and pastry shop in Salzburgo, Áustria, December 2026",
+      "outcome": "found",
+      "facts": [
+        {
+          "id": "fact-0",
+          "text": "The Salzburger Christkindlmarkt’s published 2026–27 season runs from November 19, 2026, to January 1, 2027.",
+          "sources": [
+            {
+              "title": "When will the Salzburg Christkindlmarkt take place in 2026/27? - Salzburg Christkindlmarkt",
+              "url": "https://christkindlmarkt.co.at/en/faq/when-will-the-salzburg-christkindlmarkt-2026-take-place-27/?utm_source=openai"
+            }
+          ]
+        },
+        {
+          "id": "fact-1",
+          "text": "The Salzburger Christkindlmarkt occupies Domplatz, Residenzplatz and parts of Kapitelplatz in Salzburg’s Old Town.",
+          "sources": [
+            {
+              "title": "When will the Salzburg Christkindlmarkt take place in 2026/27? - Salzburg Christkindlmarkt",
+              "url": "https://christkindlmarkt.co.at/en/faq/when-will-the-salzburg-christkindlmarkt-2026-take-place-27/?utm_source=openai"
+            }
+          ]
+        },
+        {
+          "id": "fact-4",
+          "text": "Getreidegasse is a principal Old Town shopping street, known for its wrought-iron shop signs and passageways.",
+          "sources": [
+            {
+              "title": "Getreidegasse : Squares & Streets in Salzburg : salzburg.info",
+              "url": "https://webserver.salzburg.info/en/sights/top10/getreidegasse?utm_source=openai"
+            }
+          ]
+        },
+        {
+          "id": "fact-5",
+          "text": "Linzer Gasse is another established Salzburg shopping street, on the opposite side of the Old Town from Getreidegasse.",
+          "sources": [
+            {
+              "title": "Linzergasse : Squares & Streets in Salzburg : salzburg.info",
+              "url": "https://www.salzburg.info/en/sights/squares-streets/linzergasse?utm_source=openai"
+            }
+          ]
+        },
+        {
+          "id": "fact-6",
+          "text": "Café-Konditorei Fürst’s original premises are at Brodgasse 13 by Alter Markt, where Paul Fürst opened his confectionery in 1884.",
+          "sources": [
+            {
+              "title": "Unsere Geschichte | Cafe-Konditorei Fürst",
+              "url": "https://www.original-mozartkugel.com/de/ueber-uns/geschichte?utm_source=openai"
+            }
+          ]
+        },
+        {
+          "id": "fact-7",
+          "text": "Café-Konditorei Fürst dates Paul Fürst’s invention of the Salzburger Mozartkugel to approximately 1890.",
+          "sources": [
+            {
+              "title": "Unsere Geschichte | Cafe-Konditorei Fürst",
+              "url": "https://www.original-mozartkugel.com/de/ueber-uns/geschichte?utm_source=openai"
+            }
+          ]
+        },
+        {
+          "id": "fact-8",
+          "text": "Café Tomaselli is a separate historic café at Alter Markt 9, offering cakes, tortes and strudels.",
+          "sources": [
+            {
+              "title": "Café Tomaselli : Coffee house - Traditional Businesses in Salzburg",
+              "url": "https://www.salzburg.info/en/dining-shopping/coffeehouses/cafe-tomaselli?utm_source=openai"
+            }
+          ]
+        },
+        {
+          "id": "fact-9",
+          "text": "Café Tomaselli’s own history records that confectioner Carl Tomaselli purchased the establishment, then called Café Staiger, in 1852.",
+          "sources": [
+            {
+              "title": "Carl Tomaselli 1852 | Cafè Tomaselli",
+              "url": "https://tomaselli.at/de/carl-tomaselli-1852?utm_source=openai"
+            }
+          ]
+        }
+      ]
+    },
+    "p2": {
+      "query": "city streets in Linz, Áustria, December 2026",
+      "outcome": "found",
+      "facts": [
+        {
+          "id": "fact-1",
+          "text": "Linz’s 2026 Christmas lighting uses approximately 400,000 LEDs, including illuminated stars, garlands, baubles and angels.",
+          "sources": [
+            {
+              "title": "Weihnachtsbeleuchtung: Linz leuchtet ab 20. November 2026 | Stadt Linz",
+              "url": "https://www.linz.at/medienservice/2026/202611_137913.php"
+            }
+          ]
+        },
+        {
+          "id": "fact-2",
+          "text": "The City of Linz’s announcement scheduled the 2026 Hauptplatz Christkindlmarkt and Volksgarten Weihnachtsmarkt to open on November 21.",
+          "sources": [
+            {
+              "title": "70 Jahre Weihnachtsmarkt Volksgarten – Original Christkindl lässt schon bei der Eröffnung die Kinderaugen strahlen | Stadt Linz",
+              "url": "https://www.linz.at/medienservice/2026/202611_137840.php"
+            }
+          ]
+        },
+        {
+          "id": "fact-3",
+          "text": "The 2026 Hauptplatz Christkindlmarkt features craft stalls around a large Christmas tree, framed by the square’s historic Baroque townhouses.",
+          "sources": [
+            {
+              "title": "Christmas markets in Linz » Linz Tourism",
+              "url": "https://www.linztourismus.at/en/leisure/discover-linz/events/christmas/markets?utm_source=openai"
+            }
+          ]
+        },
+        {
+          "id": "fact-4",
+          "text": "The 2026 Volksgarten Weihnachtsmarkt marks its 70th anniversary, according to the City of Linz.",
+          "sources": [
+            {
+              "title": "70 Jahre Weihnachtsmarkt Volksgarten – Original Christkindl lässt schon bei der Eröffnung die Kinderaugen strahlen | Stadt Linz",
+              "url": "https://www.linz.at/medienservice/2026/202611_137840.php"
+            }
+          ]
+        },
+        {
+          "id": "fact-5",
+          "text": "The 2026 Hauptplatz Christkindlmarkt adds a nostalgic children’s carousel for the first time, according to the city’s announcement.",
+          "sources": [
+            {
+              "title": "70 Jahre Weihnachtsmarkt Volksgarten – Original Christkindl lässt schon bei der Eröffnung die Kinderaugen strahlen | Stadt Linz",
+              "url": "https://www.linz.at/medienservice/2026/202611_137840.php"
+            }
+          ]
+        },
+        {
+          "id": "fact-6",
+          "text": "Linz’s 2026 Christmas-market train connects Hauptplatz, Neuer Dom, Volksgarten, Landstraße at Klosterhof and Pfarrplatz with free rides.",
+          "sources": [
+            {
+              "title": "Linzer Advent- und Weihnachtsmärkte » Linz Tourismus",
+              "url": "https://www.linztourismus.at/freizeit/linz-entdecken/veranstaltungen/advent/maerkte"
+            }
+          ]
+        },
+        {
+          "id": "fact-8",
+          "text": "Published closing dates for the 2026 Hauptplatz and Volksgarten Christmas markets differ: Linz Tourism lists December 23, while the city and market website advertise December 24, with Christmas Eve opening described as optional.",
+          "sources": [
+            {
+              "title": "Christmas markets in Linz » Linz Tourism",
+              "url": "https://www.linztourismus.at/en/leisure/discover-linz/events/christmas/markets?utm_source=openai"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "writer_answer": {
+    "provenance": "recorded texts, window ids and cited facts; visual_quote reconstructed (not in the report)",
+    "hook": {
+      "text": "Salzburger Christkindlmarkt",
+      "evidence_ids": [
+        "p1-fact-1"
+      ],
+      "placed_s": [
+        0.0,
+        3.4
+      ]
+    },
+    "captions": [
+      {
+        "window_id": "window-0",
+        "heading": "Salzburger Christkindlmarkt",
+        "text": "We started in the Old Town at Domplatz.",
+        "evidence_ids": [
+          "p1-fact-1"
+        ],
+        "visual_quote": "Salzburg",
+        "scope": "context",
+        "placed_s": [
+          4.0,
+          9.6
+        ]
+      },
+      {
+        "window_id": "window-1",
+        "heading": "Linz",
+        "text": "Lit by 400,000 LEDs.",
+        "evidence_ids": [
+          "p2-fact-1"
+        ],
+        "visual_quote": "street at night",
+        "scope": "context",
+        "placed_s": [
+          9.6,
+          12.0
+        ]
+      },
+      {
+        "window_id": "window-2",
+        "heading": "Matchday 6",
+        "text": "LASK hosted Fenerbahçe.",
+        "evidence_ids": [
+          "fact-0"
+        ],
+        "visual_quote": "stadium",
+        "scope": "context",
+        "placed_s": [
+          12.0,
+          14.4
+        ]
+      },
+      {
+        "window_id": "window-3",
+        "heading": "2-2 draw",
+        "text": "Mattéo Guendouzi and Mason Greenwood scored.",
+        "evidence_ids": [
+          "fact-0",
+          "fact-3",
+          "fact-5"
+        ],
+        "visual_quote": "stadium",
+        "scope": "context",
+        "placed_s": [
+          14.4,
+          19.2
+        ]
+      },
+      {
+        "window_id": "window-4",
+        "heading": "83rd minute",
+        "text": "Lang kept LASK's play-off hopes alive.",
+        "evidence_ids": [
+          "fact-6",
+          "fact-8"
+        ],
+        "visual_quote": "stadium",
+        "scope": "context",
+        "placed_s": [
+          19.2,
+          22.8
+        ]
+      }
+    ]
+  },
+  "placed": [
+    {
+      "text": "Salzburger Christkindlmarkt",
+      "level": "hook",
+      "start_s": 0.0,
+      "end_s": 3.4,
+      "facts": [
+        "p1-fact-1"
+      ],
+      "media_ids": [
+        "7b7ac30f-4ee5-481a-98a9-da67a641f2b5",
+        "cc4fee11-895f-4c84-9d25-86be991f7d1f",
+        "a3f081f3-a920-4072-9d0c-55bd88ad8f8c"
+      ]
+    },
+    {
+      "text": "Salzburger Christkindlmarkt",
+      "level": "heading",
+      "start_s": 4.0,
+      "end_s": 9.6,
+      "facts": [
+        "p1-fact-1"
+      ],
+      "media_ids": [
+        "d76f1a73-2621-42a6-8fe4-a5faf66cbdf1",
+        "e071c4f0-4898-45d5-a54b-becd2d5de956",
+        "75c0d852-0c58-4184-8331-197498420d8c",
+        "30993567-e3c5-4733-bb47-caba9a434340",
+        "baabdc96-47aa-4518-9bf9-60df957a1233"
+      ]
+    },
+    {
+      "text": "We started in the Old Town at Domplatz.",
+      "level": "detail",
+      "start_s": 4.0,
+      "end_s": 9.6,
+      "facts": [
+        "p1-fact-1"
+      ],
+      "media_ids": [
+        "d76f1a73-2621-42a6-8fe4-a5faf66cbdf1",
+        "e071c4f0-4898-45d5-a54b-becd2d5de956",
+        "75c0d852-0c58-4184-8331-197498420d8c",
+        "30993567-e3c5-4733-bb47-caba9a434340",
+        "baabdc96-47aa-4518-9bf9-60df957a1233"
+      ]
+    },
+    {
+      "text": "Linz",
+      "level": "heading",
+      "start_s": 9.6,
+      "end_s": 12.0,
+      "facts": [
+        "p2-fact-1"
+      ],
+      "media_ids": [
+        "analysis-proxy-7E33F5C4-3847-48E1-9E28-719394C316AE",
+        "analysis-proxy-F0E3BAE1-22DC-472E-A3CF-2F81B12C1C63"
+      ]
+    },
+    {
+      "text": "Lit by 400,000 LEDs.",
+      "level": "detail",
+      "start_s": 9.6,
+      "end_s": 12.0,
+      "facts": [
+        "p2-fact-1"
+      ],
+      "media_ids": [
+        "analysis-proxy-7E33F5C4-3847-48E1-9E28-719394C316AE",
+        "analysis-proxy-F0E3BAE1-22DC-472E-A3CF-2F81B12C1C63"
+      ]
+    },
+    {
+      "text": "Matchday 6",
+      "level": "heading",
+      "start_s": 12.0,
+      "end_s": 14.4,
+      "facts": [
+        "fact-0"
+      ],
+      "media_ids": [
+        "40374e8e-0b0d-490c-bf35-4b10788e6479",
+        "12a7713d-b18b-457a-8299-5768b4fd22ab"
+      ]
+    },
+    {
+      "text": "LASK hosted Fenerbahçe.",
+      "level": "detail",
+      "start_s": 12.0,
+      "end_s": 14.4,
+      "facts": [
+        "fact-0"
+      ],
+      "media_ids": [
+        "40374e8e-0b0d-490c-bf35-4b10788e6479",
+        "12a7713d-b18b-457a-8299-5768b4fd22ab"
+      ]
+    },
+    {
+      "text": "2-2 draw",
+      "level": "heading",
+      "start_s": 14.4,
+      "end_s": 19.2,
+      "facts": [
+        "fact-0",
+        "fact-3",
+        "fact-5"
+      ],
+      "media_ids": [
+        "7718d4f1-23ca-4a12-8c87-5501b19b4959",
+        "analysis-proxy-999AAB05-615F-42D7-B708-AA15378CD38E",
+        "6d9827d4-40fb-47df-95c7-e135daaa3434",
+        "analysis-proxy-6019C841-68C3-4573-A676-95282AD38DEE"
+      ]
+    },
+    {
+      "text": "Mattéo Guendouzi and Mason Greenwood scored.",
+      "level": "detail",
+      "start_s": 14.4,
+      "end_s": 19.2,
+      "facts": [
+        "fact-0",
+        "fact-3",
+        "fact-5"
+      ],
+      "media_ids": [
+        "7718d4f1-23ca-4a12-8c87-5501b19b4959",
+        "analysis-proxy-999AAB05-615F-42D7-B708-AA15378CD38E",
+        "6d9827d4-40fb-47df-95c7-e135daaa3434",
+        "analysis-proxy-6019C841-68C3-4573-A676-95282AD38DEE"
+      ]
+    },
+    {
+      "text": "83rd minute",
+      "level": "heading",
+      "start_s": 19.2,
+      "end_s": 22.8,
+      "facts": [
+        "fact-6",
+        "fact-8"
+      ],
+      "media_ids": [
+        "2a49424a-380f-4924-9edb-78f58db222ea",
+        "2102e122-f457-446e-902c-cf001a4ce990",
+        "5289c63b-93ee-474d-88a5-143e717bde03"
+      ]
+    },
+    {
+      "text": "Lang kept LASK's play-off hopes alive.",
+      "level": "detail",
+      "start_s": 19.2,
+      "end_s": 22.8,
+      "facts": [
+        "fact-6",
+        "fact-8"
+      ],
+      "media_ids": [
+        "2a49424a-380f-4924-9edb-78f58db222ea",
+        "2102e122-f457-446e-902c-cf001a4ce990",
+        "5289c63b-93ee-474d-88a5-143e717bde03"
+      ]
+    }
+  ],
+  "labels": {
+    "provenance": "hand-labelled from the clip records and the fact texts, independent of researched_text's setting table: what each clip shows, what each part fact is about, and the clips a line from that fact may sit over",
+    "clips": {
+      "7332": "arrival: snowy parking lot and terminal",
+      "7333": "a shopping street in Salzburg's Altstadt",
+      "7334": "a Spar supermarket entrance",
+      "7335": "Christmas market",
+      "7336": "Christmas market",
+      "7337": "Christmas market",
+      "7338": "Christmas market",
+      "baabdc96": "Konditorei Fürst storefront",
+      "v7344": "night street before the match: crowd, phones, red flares and smoke",
+      "v7345": "night street before the match: fireworks and red flares"
+    },
+    "facts": {
+      "p1-fact-0": {
+        "about": "Salzburg Christkindlmarkt",
+        "may_sit_over": [
+          "7335",
+          "7336",
+          "7337",
+          "7338"
+        ]
+      },
+      "p1-fact-1": {
+        "about": "Salzburg Christkindlmarkt",
+        "may_sit_over": [
+          "7335",
+          "7336",
+          "7337",
+          "7338"
+        ]
+      },
+      "p1-fact-4": {
+        "about": "Getreidegasse (a named shopping street)",
+        "may_sit_over": []
+      },
+      "p1-fact-5": {
+        "about": "Linzer Gasse (a named shopping street)",
+        "may_sit_over": []
+      },
+      "p1-fact-6": {
+        "about": "Konditorei Fürst",
+        "may_sit_over": [
+          "baabdc96"
+        ]
+      },
+      "p1-fact-7": {
+        "about": "Konditorei Fürst",
+        "may_sit_over": [
+          "baabdc96"
+        ]
+      },
+      "p1-fact-8": {
+        "about": "Café Tomaselli",
+        "may_sit_over": []
+      },
+      "p1-fact-9": {
+        "about": "Café Tomaselli",
+        "may_sit_over": []
+      },
+      "p2-fact-1": {
+        "about": "Linz's Christmas lighting (LEDs)",
+        "may_sit_over": []
+      },
+      "p2-fact-2": {
+        "about": "Linz Christmas markets",
+        "may_sit_over": []
+      },
+      "p2-fact-3": {
+        "about": "Linz Hauptplatz Christmas market",
+        "may_sit_over": []
+      },
+      "p2-fact-4": {
+        "about": "Linz Volksgarten Christmas market",
+        "may_sit_over": []
+      },
+      "p2-fact-5": {
+        "about": "Linz Hauptplatz Christmas market",
+        "may_sit_over": []
+      },
+      "p2-fact-6": {
+        "about": "Linz Christmas-market train",
+        "may_sit_over": []
+      },
+      "p2-fact-8": {
+        "about": "Linz Christmas markets",
+        "may_sit_over": []
+      }
+    },
+    "parts": {
+      "p1": [
+        "7332",
+        "7333",
+        "7334",
+        "7335",
+        "7336",
+        "7337",
+        "7338",
+        "baabdc96"
+      ],
+      "p2": [
+        "v7344",
+        "v7345"
+      ]
+    },
+    "stadium": [
+      "40374e8e",
+      "7349",
+      "7350",
+      "v7351",
+      "7355",
+      "v7356",
+      "7357",
+      "2102e122",
+      "5289c63b"
+    ]
+  },
+  "expected": {
+    "queries_on_main": {
+      "p1": "Christmas market, shopping streets and pastry shop in Salzburgo, Áustria, December 2026",
+      "p2": "city streets in Linz, Áustria, December 2026"
+    },
+    "queries": {
+      "p1": "Christmas market, shopping streets and pastry shop in Salzburgo, Áustria, December 2026",
+      "p2": "flares in Linz, Áustria, December 2026"
+    },
+    "never_searched": [
+      "Altstadt",
+      "Innere Stadt",
+      "Froschberg",
+      "Fürst",
+      "Furst",
+      "Spar",
+      "fans",
+      "march"
+    ],
+    "konditorei_s": [
+      8.4,
+      9.6
+    ]
+  }
+}

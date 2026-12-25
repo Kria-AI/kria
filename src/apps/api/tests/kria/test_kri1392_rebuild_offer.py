@@ -4,7 +4,8 @@ Written from the failure list before the code (docs/reviews/kri-1384/routing-cue
 * with the brief flag off the copilot reads every rendered turn and cannot rebuild, so its
   refusal offers a fresh version; replying with the quoted word must re-plan (it went back to
   the copilot, which refused again: a dead end);
-* the same word with no offer before it ("undo that", then "redo") is not a re-plan;
+* the same word in a chat that never offered it, or after an undo ("undo that", then "redo"), is
+  not a re-plan (KRI-1864: any earlier offer counts, not only the newest reply's);
 * an unopenable draft must never become a silent re-plan, whatever the wording, and its reply
   must carry the way to a fresh version;
 * with the brief flag on, an accepted offer re-plans without asking the extractor again.
@@ -29,7 +30,15 @@ pytestmark = pytest.mark.asyncio
 _REFUSAL = "That kind of edit isn't available for this draft yet."
 
 
-def _wire(monkeypatch, *, brief_on: bool, last_reply: str, editor_plan=None, miss=None):  # noqa: ANN001, ANN202
+def _wire(  # noqa: ANN202
+    monkeypatch,  # noqa: ANN001
+    *,
+    brief_on: bool,
+    last_reply: str,
+    reply_kind: str = "assistant_response",
+    editor_plan=None,  # noqa: ANN001
+    miss=None,  # noqa: ANN001
+):
     output = SimpleNamespace(action=AskUser(**_ASK), brief_updates=[])
     db, item, creator_id, copilot, runs = _wire_planner(
         monkeypatch, output=output, editor_plan=editor_plan, snapshot={"text_bars": []}
@@ -44,14 +53,16 @@ def _wire(monkeypatch, *, brief_on: bool, last_reply: str, editor_plan=None, mis
         copilot.side_effect = unopenable
 
     async def execute(statement, *_a, **_k):  # noqa: ANN001, ANN202
+        # The offer read: the thread's replies, newest first, as (kind, text).
         reply_read = str(statement).split("FROM")[0].split() == [
             "SELECT",
+            "creation_thread_events.event_type,",
             "creation_thread_events.content",
         ]
-        rows = [last_reply] if reply_read and last_reply else []
+        rows = [(reply_kind, last_reply)] if reply_read and last_reply else []
         return SimpleNamespace(
-            all=lambda: [],
-            scalars=lambda: SimpleNamespace(all=lambda: rows),
+            all=lambda: rows,
+            scalars=lambda: SimpleNamespace(all=lambda: []),
             scalar_one_or_none=lambda: None,
         )
 
@@ -95,11 +106,24 @@ async def test_replying_with_the_offered_word_replans_without_the_copilot(
     copilot.assert_not_awaited()
 
 
-async def test_the_word_without_an_offer_is_the_copilots_to_read(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("reply_kind", "last_reply"),
+    [
+        # KRI-1864: the offer stands after later replies, so the word is the copilot's to read
+        # only in a chat that never offered it (and after an undo, see
+        # `test_kri1864_redo_word_postgres`).
+        ("assistant_response", "Your video is ready."),
+        ("draft_applied", "I undid my last change (Colour on the title)."),
+    ],
+)
+async def test_the_word_in_a_chat_that_never_offered_it_is_the_copilots_to_read(
+    monkeypatch, reply_kind, last_reply
+) -> None:
     db, item, creator_id, copilot, runs = _wire(
         monkeypatch,
         brief_on=False,
-        last_reply="I undid my last change (Colour on the title).",
+        last_reply=last_reply,
+        reply_kind=reply_kind,
         editor_plan=_ops_plan("patch_text_style"),
     )
     result = await _ask(db, item, creator_id, "redo")

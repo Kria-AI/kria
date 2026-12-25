@@ -1,0 +1,25 @@
+{
+  "effect_id": "04",
+  "template_version": "fal-effect-routing.v1",
+  "endpoint": "alibaba/happy-wan/image-to-video",
+  "required_inputs": [
+    "prompt",
+    "start_image_url",
+    "end_image_url"
+  ],
+  "settings": {
+    "duration": 2,
+    "resolution": "720p",
+    "aspect_ratio": "9:16",
+    "audio": false
+  },
+  "resolved_input": {
+    "prompt": "An impossible optical match cut in one continuous camera move. Punch in very quickly toward the small round clock face near the top of the tower, centering it as it gets huge. A warm amber sun glint expands across the whole lens for a brief instant. Pull rapidly back from that same glowing golden disc, now the setting sun on the horizon beyond the sea, easing to a stop in the exact end frame. Photographic realism, smooth speed ramp. No crossfade, invented text or overlays.",
+    "duration": 2,
+    "resolution": "720p",
+    "aspect_ratio": "9:16",
+    "audio": false,
+    "start_image_url": "fixture://cleared/04/start-clock",
+    "end_image_url": "fixture://cleared/04/end-sunset"
+  }
+}

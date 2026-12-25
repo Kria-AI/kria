@@ -6,15 +6,17 @@ import XCTest
 @MainActor final class FootageSourcesUITests: XCTestCase {
     func testChatLeadsWithRecordAndUploadAndKeepsTheVideoTypeFirst() {
         let app = launchTalking()
-        let typeRow = app.descendants(matching: .any)["video-type-row"].firstMatch
-        XCTAssertTrue(typeRow.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any)["video-type-row"].firstMatch.exists, "the pinned video-type banner is gone")
+        let typePill = app.buttons["change-video-type"]
+        XCTAssertTrue(typePill.waitForExistence(timeout: 10))
         let record = app.buttons["record-footage"], upload = app.buttons["choose-videos"]
         XCTAssertTrue(record.waitForExistence(timeout: 5))
         XCTAssertTrue(upload.exists)
         XCTAssertEqual(record.frame.size.width, upload.frame.size.width, accuracy: 1, "Record and Upload are the same size")
         XCTAssertEqual(record.frame.size.height, upload.frame.size.height, accuracy: 1)
-        XCTAssertLessThan(typeRow.frame.minY, record.frame.minY, "The video type reads first in the transcript")
-        assertTouchTarget(app.buttons["change-video-type"].frame.height)
+        XCTAssertLessThan(typePill.frame.minY, record.frame.minY, "The format pill sits in the header above the footage stage")
+        assertTouchTarget(typePill.frame.height)
+        XCTAssertGreaterThanOrEqual(typePill.frame.width, 44)
         capture(app, "S3.02 Chat, Talk to camera, empty")
 
         app.buttons["change-video-type"].tap()

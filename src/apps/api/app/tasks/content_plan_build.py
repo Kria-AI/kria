@@ -19,7 +19,7 @@ from typing import Any, Literal
 
 import structlog
 from celery.exceptions import Retry
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.agents._model_client import default_client
 from app.agents._runtime import RunContext
@@ -31,7 +31,7 @@ from app.agents._schemas.content_plan import (
 from app.agents._schemas.persona import Persona
 from app.agents.content_plan_generator import ContentPlanGeneratorAgent
 from app.database import sync_session
-from app.db_locks import CONTENT_PLAN_LOCK
+from app.db_locks import CONTENT_PLAN_LOCK, lock_creator_sync
 from app.models import ContentPlan, CreationThread, CreatorAgentSession, Job, PlanItem, User
 from app.models import Persona as PersonaRow
 from app.schemas.slide_post_generation import SlidePostGenerationReceiptOut
@@ -48,6 +48,7 @@ from app.services.job_failure_reasons import (
     JOB_FAILURE_COPY_NO_RETRY,
 )
 from app.services.job_status import PLAN_ITEM_JOB_TERMINAL
+from app.services.job_storage_paths import project_media_reference_lock_key
 from app.services.seed_provenance import match_specs_to_seeds
 from app.services.slide_post_generation_receipts import (
     ReceiptConflict,
@@ -169,7 +170,19 @@ def _lock_owned_plan_persona(
     The caller must acquire any PlanItem and Job locks only after this helper.
     A changed epoch, quarantine, missing persona, or owner mismatch is the same
     fail-closed condition: no plan-derived write may land.
+
+    Her row and her media lock come first (`app.db_locks`, KRI-1865). The writes
+    that follow take the media lock anyway (the migration-0103 trigger on plan,
+    persona and item rows), and account deletion takes her row, then the media
+    lock, then the plan: taken later, either one closes a cycle with it.
     """
+    unlocked = session.get(ContentPlan, plan_id)
+    if unlocked is None:
+        return None
+    # A deleted account takes its plans with it: the locked read below finds none.
+    lock_creator_sync(session, unlocked.user_id)
+    owner_media_lock = project_media_reference_lock_key(unlocked.user_id)
+    session.execute(select(func.pg_advisory_xact_lock(owner_media_lock)))
     # populate_existing is required, not decorative. When this session already
     # touched the row without a lock, SQLAlchemy returns the cached instance and
     # does NOT write the freshly locked row onto it: the SELECT ... FOR UPDATE
@@ -2946,6 +2959,15 @@ def _dispatch_item_render(
                 authority_on = (job.all_candidates or {}).get(PLAN_AUTHORITY_FIELD) is not None or (
                     not already_stamped and settings.kria_plan_authority_enabled
                 )
+                from app.services.creative_contract_check import (  # noqa: PLC0415
+                    CREATIVE_CHECK_MODE_FIELD,
+                )
+                from app.services.creator_render_contract import (  # noqa: PLC0415
+                    CREATIVE_DEVIATIONS_FIELD,
+                )
+
+                existing_creative = (job.assembly_plan or {}).get(CREATIVE_CHECK_MODE_FIELD)
+                build_receipts: list[dict] = []
                 contract = build_render_contract(
                     strategy_payload,
                     generation_id=job.assembly_plan["creator_generation_id"],
@@ -2956,6 +2978,12 @@ def _dispatch_item_render(
                         commitments_from_strategy(strategy_payload) if authority_on else None
                     ),
                     duplicate_aliases=duplicate_aliases,
+                    creative_check_mode=(
+                        existing_creative
+                        if existing_creative in {"log_only", "enforce"}
+                        else settings.creator_creative_contract_check_mode
+                    ),
+                    receipts=build_receipts,
                 )
                 if contract is not None:
                     job.all_candidates = {**job.all_candidates, REQUIREMENT_VERSION_FIELD: 1}
@@ -2998,6 +3026,23 @@ def _dispatch_item_render(
                         # KRI-847: "under 10 seconds" is a ceiling, not 10 s +/- 10 %.
                         duration_bound=contract_duration_bound(contract, strategy_payload, brief),
                     )
+                    from app.services.creative_contract_check import (  # noqa: PLC0415
+                        stamp_creative_check_mode,
+                    )
+
+                    # Keep a mode already frozen at job creation. Only an unstamped
+                    # job reads the live flag, and only here, before the worker runs.
+                    job.assembly_plan = stamp_creative_check_mode(
+                        job.assembly_plan,
+                        existing_creative
+                        if existing_creative in {"log_only", "enforce"}
+                        else settings.creator_creative_contract_check_mode,
+                    )
+                    if build_receipts:
+                        job.assembly_plan = {
+                            **job.assembly_plan,
+                            CREATIVE_DEVIATIONS_FIELD: build_receipts,
+                        }
         from app.services.creator_direction_snapshot import ensure_job_snapshot  # noqa: PLC0415
 
         ensure_job_snapshot(
@@ -4772,7 +4817,8 @@ def generate_ideas_into_plan(
         raise
 
 
-@celery_app.task(name="tasks.reconcile_slide_post_generations")
+# Beat every 60 s on `light`; ends before the next run (KRI-1650 FM11).
+@celery_app.task(name="tasks.reconcile_slide_post_generations", soft_time_limit=45, time_limit=55)
 def reconcile_slide_post_generations() -> dict[str, int]:
     from app.services.slide_post_generation_delivery import reconcile_generations
 

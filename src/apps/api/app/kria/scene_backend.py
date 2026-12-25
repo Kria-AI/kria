@@ -80,6 +80,9 @@ class SceneMade:
     frames_codes: tuple[str, ...] = ()
     waits_for_video: bool = False
     previous_length_s: float | None = None
+    # KRI-1870: where in its file the earlier scene started when a change replaced it (the
+    # card's ``clip_trim_start_s``), for its Undo; None when it was never trimmed.
+    previous_trim_start_s: float | None = None
 
 
 ChangeKind = Literal["prompt", "again", "words"]
@@ -175,9 +178,11 @@ class SceneBackend(Protocol):
         from_operation_id: uuid.UUID,
         to_operation_id: uuid.UUID,
         restore_length_s: float | None = None,
+        restore_trim_start_s: float | None = None,
     ) -> None:
-        """The card shows the earlier scene again. Idempotent. Raises ``ChangeRefused``, or
-        anything else when it cannot right now."""
+        """The card shows the earlier scene again, from ``restore_trim_start_s`` into its file
+        (KRI-1870) and ``restore_length_s`` long when given. Idempotent. Raises
+        ``ChangeRefused``, or anything else when it cannot right now."""
         ...
 
 

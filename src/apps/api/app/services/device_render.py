@@ -21,6 +21,7 @@ from app.services.creator_render_contract import (
     CONTRACT_FIELD,
     REQUIREMENT_VERSION_FIELD,
     CreatorRenderContractError,
+    creative_deviation_receipts,
     decline_payload,
     read_render_contract,
     verify_phone_recipe,
@@ -491,6 +492,7 @@ def _verify_contract_pin(
     base_generation: str,
     *,
     reserve_standard_ending: bool = True,
+    creative_check_mode: str | None = None,
 ) -> tuple[str, list[dict]] | None:
     """Validate a new v2 request against its immutable creator requirements."""
     assembly = job.assembly_plan or {}
@@ -514,6 +516,7 @@ def _verify_contract_pin(
     source_audio = _verify_recipe_source_identity(
         assembly, request.identity.variant_id, request.recipe
     )
+    from app.services.creative_contract_check import read_creative_check_mode  # noqa: PLC0415
     from app.services.length_policy_state import read_length_policy  # noqa: PLC0415
 
     return contract.digest, verify_phone_recipe(
@@ -523,6 +526,7 @@ def _verify_contract_pin(
         length_policy=read_length_policy(assembly, contract),
         max_export_duration_s=approved_export_maximum(assembly, contract),
         brand_tail_s=None if reserve_standard_ending else 0.0,
+        creative_check_mode=creative_check_mode or read_creative_check_mode(assembly),
     )
 
 
@@ -570,11 +574,19 @@ def pin_device_request(
     *,
     base_generation: str,
     narration_binding: dict | None = None,
+    creative_check_mode: str | None = None,
 ) -> bool:
-    """Pin one approved recipe once. A redelivery cannot rewrite that revision's decisions."""
+    """Pin one approved recipe once. A redelivery cannot rewrite that revision's decisions.
+
+    ``creative_check_mode`` overrides the job stamp. A manual Save passes ``enforce`` so a
+    creative miss still raises and the editor can relax that one requirement. Production
+    renders omit it and read the stamp.
+    """
     if request.identity.job_id != job.id:
         raise ValueError("recipe job identity mismatch")
-    contract_receipt = _verify_contract_pin(job, request, base_generation)
+    contract_receipt = _verify_contract_pin(
+        job, request, base_generation, creative_check_mode=creative_check_mode
+    )
     try:
         previous = device_status(job, request.identity.variant_id).request
     except KeyError:
@@ -637,6 +649,9 @@ def pin_device_request(
                 job.assembly_plan or {}, request.identity.variant_id
             ).model_dump(mode="json"),
         )
+        deviations = creative_deviation_receipts(receipts)
+        if deviations:
+            record["creative_contract_deviations"] = copy.deepcopy(deviations)
     if narration_binding is not None:
         record["narration_binding"] = copy.deepcopy(narration_binding)
     from app.kria.prepared_execution import variant_fence  # noqa: PLC0415

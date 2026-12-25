@@ -1,0 +1,169 @@
+{
+  "source": {
+    "thread": "b165db1a",
+    "date": "2026-12-19",
+    "note": "Per-part research over prod thread b165db1a (KRI-1859). The footage, the plan and the strategy come from fenerbahce-lask-mixed-capture; the topic search's recorded answer and latency from fenerbahce-lask-research (execution 3f215137#1, design A2). Nothing here is a recorded part search: no part search ran in prod (the switch is off). The answers below are hand-written stand-ins reused from fenerbahce-lask-trip/part_searches, keyed by the exact query the replay must send, so a query worded any other way finds nothing. Latencies are assumed, in the range of the recorded topic searches (15.7 to 18.1 s). KRI-1901: the Linz streets are a night street of red flares and fireworks, so its search names flares, and a fact may sit only over clips that show what it is about. The Linz answer is now keyed by that query and adds one hand-written claim about flares (fact-5, from the page it cites, read 2026-12-22); its Hauptplatz claims stay and must never land on the flare street."
+  },
+  "asked_on": "2026-12-19",
+  "research": {
+    "topic": "LASK vs Fenerbahçe UEFA Champions League match in Linz, December 2026: result, scorers and key moments",
+    "request_quote": "Add details from the match"
+  },
+  "part_searches": {
+    "retrieved_at": "2026-12-18T09:00:00Z",
+    "answers": {
+      "Christmas market, shopping streets and pastry shop in Salzburgo, Áustria, December 2026": {
+        "latency_s": 17.0,
+        "facts": [
+          {
+            "id": "fact-0",
+            "text": "The Salzburg Christkindlmarkt, as it is known today around the world, has existed since 1974.",
+            "sources": [
+              {
+                "title": "Salzburg Christkindlmarkt on Dom- and Residenzplatz Square",
+                "url": "https://www.salzburg.info/en/travel-info/infos/salzburg-christkindlmarkt-on-dom-and-residenzplatz-square_az_239582"
+              }
+            ]
+          },
+          {
+            "id": "fact-1",
+            "text": "The historic Salzburg Christmas market on Domplatz and Residenzplatz celebrated its 50th anniversary in 2024.",
+            "sources": [
+              {
+                "title": "Salzburg Christkindlmarkt on Dom- and Residenzplatz Square",
+                "url": "https://www.salzburg.info/en/travel-info/infos/salzburg-christkindlmarkt-on-dom-and-residenzplatz-square_az_239582"
+              }
+            ]
+          },
+          {
+            "id": "fact-2",
+            "text": "The Salzburg Christkindlmarkt has around 100 market stands.",
+            "sources": [
+              {
+                "title": "Salzburg Christkindlmarkt on Dom- and Residenzplatz Square",
+                "url": "https://www.salzburg.info/en/travel-info/infos/salzburg-christkindlmarkt-on-dom-and-residenzplatz-square_az_239582"
+              }
+            ]
+          },
+          {
+            "id": "fact-3",
+            "text": "The Salzburg Christkindlmarkt goes back to the late 15th century, when the Tandlmarkt was held on Cathedral Square.",
+            "sources": [
+              {
+                "title": "Salzburg Christkindlmarkt on Dom- and Residenzplatz Square",
+                "url": "https://www.salzburg.info/en/travel-info/infos/salzburg-christkindlmarkt-on-dom-and-residenzplatz-square_az_239582"
+              }
+            ]
+          }
+        ]
+      },
+      "flares in Linz, Áustria, December 2026": {
+        "latency_s": 16.5,
+        "facts": [
+          {
+            "id": "fact-0",
+            "text": "The Christkindlmarkt on Linz's Hauptplatz has long been the market of artists and craftspeople.",
+            "sources": [
+              {
+                "title": "Christkindlmarkt am Hauptplatz",
+                "url": "https://www.oberoesterreich.at/oesterreich-veranstaltung/detail/430191887/christkindlmarkt-am-hauptplatz.html"
+              }
+            ]
+          },
+          {
+            "id": "fact-1",
+            "text": "On Linz's Hauptplatz the Christkindlmarkt stalls surround a large Christmas tree among Baroque townhouses.",
+            "sources": [
+              {
+                "title": "Christkindlmarkt am Hauptplatz",
+                "url": "https://www.oberoesterreich.at/oesterreich-veranstaltung/detail/430191887/christkindlmarkt-am-hauptplatz.html"
+              }
+            ]
+          },
+          {
+            "id": "fact-2",
+            "text": "The 20 m high Baroque Trinity Column stands in the middle of Linz's Hauptplatz.",
+            "sources": [
+              {
+                "title": "Trinity Column",
+                "url": "https://www.upperaustria.com/en/oesterreich-poi/detail/401927/trinity-column.html"
+              }
+            ]
+          },
+          {
+            "id": "fact-3",
+            "text": "Linz's Trinity Column was completed in 1723.",
+            "sources": [
+              {
+                "title": "Trinity Column",
+                "url": "https://www.upperaustria.com/en/oesterreich-poi/detail/401927/trinity-column.html"
+              }
+            ]
+          },
+          {
+            "id": "fact-4",
+            "text": "LASK and Fenerbahçe drew 2–2 at the Raiffeisen Arena in Linz.",
+            "sources": [
+              {
+                "url": "https://www.uefa.com/newsfiles/UCL/2027/2049659_TS.pdf#page=1",
+                "title": "# Team Statistics Full Time"
+              }
+            ]
+          },
+          {
+            "id": "fact-5",
+            "text": "Bengal flares give off a bright glare and dense smoke; football fans have lit them in stadiums since about the 1980s.",
+            "sources": [
+              {
+                "title": "Bengalisches Feuer – Wikipedia",
+                "url": "https://de.wikipedia.org/wiki/Bengalisches_Feuer"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "expected": {
+    "parts": {
+      "p1": [
+        "7332",
+        "7333",
+        "7334",
+        "7335",
+        "7336",
+        "7337",
+        "7338",
+        "baabdc96"
+      ],
+      "p2": [
+        "v7344",
+        "v7345"
+      ],
+      "p3": [
+        "40374e8e",
+        "7349",
+        "7350",
+        "v7351",
+        "7355",
+        "v7356",
+        "7357",
+        "2102e122",
+        "5289c63b"
+      ]
+    },
+    "queries": {
+      "p1": "Christmas market, shopping streets and pastry shop in Salzburgo, Áustria, December 2026",
+      "p2": "flares in Linz, Áustria, December 2026"
+    },
+    "never_searched": [
+      "Altstadt",
+      "Innere Stadt",
+      "Froschberg",
+      "Fürst",
+      "Furst",
+      "Spar"
+    ],
+    "stadium_query": "stadium in Linz, Áustria, December 2026"
+  }
+}

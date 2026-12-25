@@ -1,0 +1,21 @@
+{
+  "effect_id": "09",
+  "template_version": "fal-effect-routing.v1",
+  "endpoint": "alibaba/happy-wan/prime/text-to-video",
+  "required_inputs": [
+    "prompt"
+  ],
+  "settings": {
+    "duration": 3,
+    "resolution": "720p",
+    "aspect_ratio": "9:16",
+    "audio": false
+  },
+  "resolved_input": {
+    "prompt": "High-end football boot commercial. Extreme close up tracking sideways at turf level in a midnight navy floodlit stadium. Only two shins in dark socks and neon citron football boots below knee, controlling a single white and black football on dew-soaked real green grass. One clean decisive outside-foot dribble to the right launches the ball out of frame, wet turf sprays in beautiful ultra slow motion. Tight focus, rich blacks and silver backlight. One shot. Anonymous athlete, no faces, no logos or text.",
+    "duration": 3,
+    "resolution": "720p",
+    "aspect_ratio": "9:16",
+    "audio": false
+  }
+}

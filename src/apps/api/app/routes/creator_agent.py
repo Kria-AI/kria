@@ -76,7 +76,7 @@ from app.agents.main_creator import (
 from app.auth import CurrentUser
 from app.config import settings
 from app.database import get_db
-from app.db_locks import CONTENT_PLAN_LOCK, acquire_locked_rows
+from app.db_locks import CONTENT_PLAN_LOCK, acquire_locked_rows, lock_creator
 from app.kria.brief_route import fold_text
 from app.kria.clip_scope import apply_clip_exclusions
 from app.kria.creator_cues import (
@@ -6013,6 +6013,7 @@ async def _execute_creator_craft(
     """
 
     _require_feature(user.id, execution=True)
+    await lock_creator(db, user.id)  # `app.db_locks`: learning locks her row last (KRI-1865)
     item, plan_row, persona = await _owned_context(db, item_id, user.id, for_update=True)
     try:
         session_id = uuid.UUID(body.session_id)

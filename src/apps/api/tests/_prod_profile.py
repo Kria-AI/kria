@@ -10,12 +10,12 @@ in the old tests.
 
 The values come from `tests/prod_flags.snapshot.json`, which
 `scripts/prod_flag_snapshot.py` writes (KRI-1375); this file no longer carries a hand
-copy. Each snapshot entry names its evidence: the code default, the former Fly secret
-digest comparison (2026-10-08, no value read), or a live read of the production API
-(`GET /admin/kria/phone-render-config`). Refresh with
-`python scripts/prod_flag_snapshot.py refresh --live`; record newly learned flags with
-`set NAME=VALUE --source "..."`; `check` fails CI-side when `Settings` gains a field the
-snapshot has not seen. Flags still at an unconfirmed default are listed by `unverified`.
+copy. Each snapshot entry names its evidence: the code default, a Fly secret digest
+comparison (no value read; 2026-10-08 and, via `refresh --fly-digests`, 2026-12-19), or a
+live read of the production API (`GET /admin/kria/phone-render-config`). Refresh with
+`python scripts/prod_flag_snapshot.py refresh --live --fly-digests`; record newly learned
+flags with `set NAME=VALUE --source "..."`; `check` fails CI-side when `Settings` gains a
+field the snapshot has not seen. Flags still at an unconfirmed default are listed by `unverified`.
 Allowlists (`*_user_ids`) are Fly secrets: the snapshot holds the code default, not the
 production membership.
 
@@ -56,9 +56,18 @@ PROD_NARRATION_IDENTITY: dict[str, object] = {
 # stubs through another provider's client and paid-call ledger.
 MODEL_CHOICE_SUFFIXES = ("_model", "_thinking_level")
 
+# The paid-call ledger (on in production; recorded 2026-12-19, KRI-1879) meters real
+# provider calls. Tests and the offline scorecards answer every model with a recording or a stub
+# and run as the development usage environment, where the ledger refuses any call without a
+# paid-test approval: it would refuse only those stubs, never reach a provider. `replay_job.py`
+# runs production's value inside its own capped manual-QA envelope; the ledger's own tests turn it
+# on themselves.
+PAID_CALL_LEDGER = ("ai_cost_control_enabled",)
+
 
 def prod_setting_overrides() -> dict[str, object]:
-    """Every snapshot value backed by evidence, by `Settings` attribute, except model choices.
+    """Every snapshot value backed by evidence, by `Settings` attribute, except model choices
+    and the paid-call ledger (both above).
 
     Entries still at ``default`` are left to the running `Settings`: they carry no
     information about production, and a test's own environment may legitimately differ.
@@ -70,6 +79,7 @@ def prod_setting_overrides() -> dict[str, object]:
         if entry["source"] != "default"
         and hasattr(settings, name)
         and not name.endswith(MODEL_CHOICE_SUFFIXES)
+        and name not in PAID_CALL_LEDGER
     }
 
 

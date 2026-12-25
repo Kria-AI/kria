@@ -81,6 +81,8 @@ struct ChatSendGate: Equatable {
     func retryUpload(recordID: UUID) async
     func dropFailedUpload(recordID: UUID) async
     func turnAccepted(projectID: UUID)
+    /// Every chat with an upload record, one being prepared, a photo selection or a failure (diagnostics only).
+    var uploadProjectIDs: Set<UUID> { get }
 }
 
 extension BackgroundUploadCoordinator: HeldSendUploads {
@@ -111,6 +113,14 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
     }
 
     func turnAccepted(projectID: UUID) { clearUnreadableFailures(projectID: projectID) }
+
+    var uploadProjectIDs: Set<UUID> {
+        var ids = Set(records.map(\.projectID))
+        ids.formUnion(inFlight.values.map(\.projectID))
+        ids.formUnion(photoSelections.keys.compactMap(UUID.init(uuidString:)))
+        ids.formUnion(failures.map(\.projectID))
+        return ids
+    }
 }
 
 /// The one owner of when a composer message is posted (KRI-1676). A message sent while its footage is still on the way
@@ -153,7 +163,13 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
 
     func attach(_ context: Context, projectID: UUID) {
         contexts[projectID] = context
+        recordSendState(reason: "chat-open", projectID: projectID)
         reconcile()
+    }
+
+    /// KRI-1841: the stored send state (all chats, or one) to the diagnostics file and the release log.
+    func recordSendState(reason: String, projectID: UUID? = nil) {
+        ChatSendDiagnostics.record(reason: reason, defaults: defaults, uploads: uploads, projectID: projectID)
     }
 
     func detach(projectID: UUID) { contexts[projectID] = nil }

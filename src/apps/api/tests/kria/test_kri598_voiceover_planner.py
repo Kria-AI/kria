@@ -274,6 +274,16 @@ def test_runtime_v2_voiceover_manifest_closes_only_the_guided_contract(
     # Preserve the recorded production manifest as historical evidence with the
     # new Voiceover fullscreen lane disabled.
     monkeypatch.setattr(capabilities.settings, "phone_subtitled_fullscreen_overlays_enabled", False)
+    # Likewise every switch turned on in prod after the 2026-10-11 recording (Fly digests,
+    # recorded by KRI-1879): timed cards (10-26), several Talking clips (10-27; it rewords
+    # the Talking reason) and the two Voiceover lanes (10-30).
+    for name in (
+        "phone_timed_cards_enabled",
+        "talking_multi_clip_enabled",
+        "phone_voiceover_spoken_text_enabled",
+        "phone_voiceover_source_audio_enabled",
+    ):
+        monkeypatch.setattr(capabilities.settings, name, False)
     historical_v1 = _manifest(runs_guided_voiceover=True)
     historical_v2 = _manifest(runs_guided_voiceover=False)
     # KRI-1561: `sfx_ask` postdates the recording (a declared addition, like the fullscreen lane

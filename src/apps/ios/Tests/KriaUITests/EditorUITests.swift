@@ -242,6 +242,47 @@ final class EditorUITests: XCTestCase {
         app.terminate()
     }
 
+    /// KRI-1849: back in the chat from the editor (its Chat tab), the composer needed several taps before the keyboard
+    /// stayed. The editor's teardown runs after the chat is already on screen, and it told whatever had the keyboard,
+    /// app-wide, to give it up, so a quick first tap on the composer lost its focus again. One tap must be enough, and
+    /// the keyboard must still be up once the editor has finished closing. The crossfade runs at full length here (no
+    /// reduced motion), as it does for the creator.
+    func testOneTapOnTheComposerAfterLeavingTheEditorShowsTheKeyboard() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
+        app.launchEnvironment = [
+            "KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_CHAT_SEED_THREADS": "3", "KRIA_CHAT_LONG_HISTORY": "12",
+            "KRIA_EDITOR_FIXTURE": "1",
+        ]
+        app.launch()
+        let open = app.buttons["Open editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 30), "the chat offers Open editor")
+        open.tap()
+        XCTAssertTrue(app.staticTexts["native-editor-duration"].waitForExistence(timeout: 20), "the editor opened")
+        let chatTab = app.buttons["native-editor-chat-tab"]
+        XCTAssertTrue(chatTab.waitForExistence(timeout: 5))
+
+        chatTab.tap()
+
+        let composer = app.textFields["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), "the chat is back")
+        composer.tap()
+
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 2), "one tap on the composer brings the keyboard up")
+        // Whatever the editor still does on its way out happens by now; none of it may take the composer's focus.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-preview"].firstMatch.exists, "the editor has closed")
+        XCTAssertTrue(keyboard.exists, "the keyboard is still up after the editor closed")
+        composer.typeText("ok")
+        XCTAssertEqual(composer.value as? String, "ok", "typing reaches the composer without a second tap")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "kri-1849-composer-after-leaving-the-editor"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.terminate()
+    }
+
     func testNativeEditorBackButtonReturnsToPreviousSurface() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor"]

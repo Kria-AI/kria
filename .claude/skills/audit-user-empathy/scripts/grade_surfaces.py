@@ -341,7 +341,7 @@ def _render_report(summary: dict, graded_groups: list[dict], meta: dict) -> str:
         "persona), name the specific clause/line in prompts/interviewer.txt or "
         "style_intent.txt that should have caught it and explain why it didn't. "
         "For the flagship assumes_targeting_knowledge flag, start with "
-        "interviewer.txt:33-36 (AUDIENCE turn) and line 6 (Target audience output field). "
+        "the 'Turn 3 — AUDIENCE' block of interviewer.txt and its Target audience output field. "
         "Open the prompt files and cite real line content. -->"
     )
 
@@ -353,9 +353,8 @@ def _render_report(summary: dict, graded_groups: list[dict], meta: dict) -> str:
         "Remove 'Target audience' as an explicit output field or make it inferred. "
         "End with the prompt-change rule: bump INTERVIEWER_PROMPT_VERSION "
         "(app/agents/interviewer_agent.py) and/or STYLE_INTENT_PROMPT_VERSION "
-        "(app/agents/style_intent.py) to a fresh date string + re-run the live eval:\n"
-        "  NOVA_EVAL_MODE=live GEMINI_API_KEY=... ANTHROPIC_API_KEY=... \\\n"
-        "    pytest tests/evals/ -v --eval-mode=live --with-judge -k interviewer\n"
+        "(app/agents/style_intent.py) to a fresh date string. Any eval re-run is paid and needs "
+        "approval; see 'Proposing prompt edits' in the audit-user-empathy skill.\n"
         "Do NOT apply any edit. -->"
     )
     return "\n".join(L) + "\n"

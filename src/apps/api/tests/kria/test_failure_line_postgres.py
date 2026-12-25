@@ -35,6 +35,17 @@ GENERIC = "That video didn't finish. Your confirmed plan is saved."
 
 def _seed_failed(*, dispatched_age: timedelta | None) -> tuple[uuid.UUID, uuid.UUID]:
     """A failed Job on a rendering session; `dispatched_age=None` = no v2 execution."""
+    return _seed_job(dispatched_age=dispatched_age)
+
+
+def _seed_job(
+    *,
+    dispatched_age: timedelta | None,
+    status: str = "processing_failed",
+    failure_reason: str | None = "phone_plan_unsupported",
+    variants: list[dict] | None = None,
+) -> tuple[uuid.UUID, uuid.UUID]:
+    """A Job the rendering session targets; `dispatched_age=None` = no v2 execution."""
     user_id, thread_id, session_id = _seed_runtime_project()
     with sync_session() as db:
         thread = db.get(CreationThread, thread_id, with_for_update=True)
@@ -42,14 +53,14 @@ def _seed_failed(*, dispatched_age: timedelta | None) -> tuple[uuid.UUID, uuid.U
         item = db.get(PlanItem, thread.active_plan_item_id, with_for_update=True)
         job = Job(
             user_id=user_id,
-            status="processing_failed",
+            status=status,
             mode="generative",
             raw_storage_path="",
             selected_platforms=["tiktok"],
             content_plan_item_id=item.id,
             content_plan_ownership_epoch=0,
-            assembly_plan={"variants": []},
-            failure_reason="phone_plan_unsupported",
+            assembly_plan={"variants": variants or []},
+            failure_reason=failure_reason,
         )
         db.add(job)
         db.flush()
@@ -185,6 +196,7 @@ def _accept_a_new_approval(session_id: uuid.UUID, *, accepted_age: timedelta) ->
 
 
 async def _poll(session_id: uuid.UUID) -> tuple[bool, str, list[str]]:
+    """One thread poll; returns every line the session has said so far, in order."""
     try:
         async with AsyncSessionLocal() as db:
             session = await db.get(CreatorAgentSession, session_id, with_for_update=True)
@@ -193,10 +205,12 @@ async def _poll(session_id: uuid.UUID) -> tuple[bool, str, list[str]]:
             await db.commit()
         with sync_session() as db:
             rows = db.execute(
-                select(CreatorAgentEvent.payload).where(
+                select(CreatorAgentEvent.payload)
+                .where(
                     CreatorAgentEvent.session_id == session_id,
-                    CreatorAgentEvent.event_type == "assistant_render_failed",
+                    CreatorAgentEvent.event_type.like("assistant_%"),
                 )
+                .order_by(CreatorAgentEvent.sequence)
             ).scalars()
             return changed, phase, [row["message"] for row in rows]
     finally:
@@ -232,3 +246,143 @@ async def test_the_generic_line_reads_turkish_in_a_turkish_chat() -> None:
     assert await _reconcile_and_lines(session_id) == [
         "Bu video tamamlanamadı. Onayladığın plan kayıtlı."
     ]
+
+
+# --- KRI-1863: approving a NEW render never announces the previous, finished video as ready -------
+#
+# The mirror of KRI-765 on the ready side. A remake is approved while the creator's last video is
+# finished: the session moves to `executing` but still targets that finished Job until dispatch
+# mints the new one, so a poll in that ~1 s window used to post "The confirmed edit is ready"
+# before the render was even queued (prod thread d4b205f9, event 40 at 15:43:33.778, then
+# `render_queued` at 15:43:33.959).
+#
+# Failure modes: the poll announces the old video and flips the session to `awaiting_feedback`
+# mid-dispatch; the guard never releases, so the NEW video's real ready line is lost; a dispatch
+# that never happens hides the old video's state forever; a creator's Stop is announced as
+# "didn't finish".
+
+READY = (
+    "The confirmed edit is ready. Watch it and tell me what feels right or what you want changed."
+)
+
+
+def _variant(generation_id: str) -> dict:
+    return {
+        "variant_id": "guided_story",
+        "render_status": "ready",
+        "render_generation_id": generation_id,
+    }
+
+
+def _seed_a_finished_video() -> uuid.UUID:
+    """The creator's last video is finished and on screen; its execution is long settled."""
+    _, session_id = _seed_job(
+        dispatched_age=timedelta(minutes=14),
+        status="variants_ready",
+        failure_reason=None,
+        variants=[_variant("gen-old")],
+    )
+    with sync_session() as db:
+        session = db.get(CreatorAgentSession, session_id)
+        session.phase = "awaiting_feedback"
+        session.target_variant_id = "guided_story"
+        session.target_generation_id = "gen-old"
+        db.commit()
+    return session_id
+
+
+def _dispatch_the_new_render(session_id: uuid.UUID) -> uuid.UUID:
+    """What the dispatch commits (`kria_runtime` dispatch finish): a new Job, session retargeted."""
+    with sync_session() as db:
+        session = db.get(CreatorAgentSession, session_id)
+        execution = db.execute(
+            select(CreatorAgentExecution).where(CreatorAgentExecution.session_id == session_id)
+        ).scalar_one()
+        old = db.get(Job, session.target_job_id)
+        new = Job(
+            user_id=old.user_id,
+            status="queued",
+            mode="generative",
+            raw_storage_path="",
+            selected_platforms=["tiktok"],
+            content_plan_item_id=old.content_plan_item_id,
+            content_plan_ownership_epoch=0,
+            assembly_plan={"variants": []},
+        )
+        db.add(new)
+        db.flush()
+        execution.status = "dispatched"
+        execution.target_job_id = new.id
+        execution.dispatched_at = datetime.now(UTC)
+        db.get(CreatorAgentTurn, execution.turn_id).status = "observing"
+        db.get(PlanItem, session.plan_item_id).current_job_id = new.id
+        session.phase = "rendering"
+        session.target_job_id = new.id
+        session.target_variant_id = None
+        session.target_generation_id = None
+        db.commit()
+        return new.id
+
+
+@pytest.fixture
+def _review_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    # As in prod: the line lands as `assistant_review` (the thread's `agent_assistant_review`).
+    monkeypatch.setattr(settings, "main_creator_agent_enabled", True)
+    monkeypatch.setattr(settings, "main_creator_agent_review_enabled", True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_review_on")
+async def test_a_pending_approval_does_not_announce_the_previous_ready_job_as_ready() -> None:
+    session_id = _seed_a_finished_video()
+    _accept_a_new_approval(session_id, accepted_age=timedelta(seconds=1))
+    assert await _poll(session_id) == (False, "executing", [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_review_on")
+async def test_the_new_video_is_announced_once_it_is_ready() -> None:
+    session_id = _seed_a_finished_video()
+    _accept_a_new_approval(session_id, accepted_age=timedelta(seconds=1))
+    assert await _poll(session_id) == (False, "executing", [])
+
+    new_job_id = _dispatch_the_new_render(session_id)
+    assert await _poll(session_id) == (False, "rendering", [])
+
+    with sync_session() as db:
+        job = db.get(Job, new_job_id)
+        job.status = "variants_ready"
+        job.assembly_plan = {"variants": [_variant("gen-new")]}
+        db.commit()
+    assert await _poll(session_id) == (True, "awaiting_feedback", [READY])
+    with sync_session() as db:
+        session = db.get(CreatorAgentSession, session_id)
+        assert (session.last_good["job_id"], session.target_generation_id) == (
+            str(new_job_id),
+            "gen-new",
+        )
+    assert await _poll(session_id) == (False, "awaiting_feedback", [READY])
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_review_on")
+async def test_a_dispatch_that_never_happens_does_not_hide_the_old_video_forever() -> None:
+    session_id = _seed_a_finished_video()
+    window = creator_sessions.OBSERVER_FAILURE_WINDOW
+    _accept_a_new_approval(session_id, accepted_age=window + timedelta(minutes=5))
+    assert await _poll(session_id) == (True, "awaiting_feedback", [READY])
+
+
+@pytest.mark.asyncio
+async def test_a_creator_stop_is_not_called_a_failed_video() -> None:
+    # A render past the observer window, then Stop: `cancel_render` commits the cancelled Job
+    # before it marks the turn, so a poll between the two sees a failed Job with its execution
+    # still `dispatched` but too old to hold the line back. `render_cancelled` follows a moment
+    # later; "didn't finish" would contradict the creator's own tap (prod 15:43:41).
+    window = creator_sessions.OBSERVER_FAILURE_WINDOW
+    _, session_id = _seed_job(
+        dispatched_age=window + timedelta(minutes=1),
+        status="cancelled",
+        failure_reason="cancelled_by_user",
+    )
+    assert await _reconcile_and_lines(session_id) == []

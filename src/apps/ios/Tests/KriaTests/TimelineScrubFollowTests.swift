@@ -89,7 +89,8 @@ final class TimelineScrubFollowTests: XCTestCase {
             defer { lane?.close() }
             let turnCost = try await reversalRenderSeconds(rig: rig, fps: fps)
             let trace = try await drive(rig: rig, slot: slot, fps: fps) { laneModel.time = $0 }
-            var report = trace.report(fps: fps, framesPerSlot: Int((slot * fps).rounded()), legFloor: 2 * turnCost)
+            let (values, legs) = trace.report(fps: fps, framesPerSlot: Int((slot * fps).rounded()), legFloor: 2 * turnCost)
+            var report = values
             report["thumbnails_loading"] = thumbnails
             report["scrub_copies_import_ms_per_minute"] = Int(Double(copyMs) / footageMinutes)
             report["scrub_copies_composition_build_ms"] = rig.copiesBuildMs
@@ -106,10 +107,10 @@ final class TimelineScrubFollowTests: XCTestCase {
             // A leg shorter than two turn renders cannot show a new frame on this machine however lanes are scheduled
             // (`reversalRenderSeconds`). On a Mac simulator that is ~80 ms, so every 100-200 ms leg is held to the rule;
             // a CI runner measured 229-398 ms on a slow run, where the same legs cannot be filled.
-            let silentLegs = report["reversal_legs_without_new_frame"] as? Int ?? -1
-            let shortSilentLegs = report["reversal_legs_without_new_frame_shorter_than_two_turn_renders"] as? Int ?? 0
-            XCTAssertEqual(silentLegs - shortSilentLegs, 0,
-                           "Every leg of a rapid back-and-forth that outlasts two turn renders must show a new frame")
+            // KRI-1861: the message names each failing leg, its length against its limit and what the screen showed.
+            let failing = legs.filter(\.fails)
+            XCTAssertTrue(failing.isEmpty, "Every leg of a rapid back-and-forth that outlasts two turn renders must show a new frame"
+                          + " (thumbnails \(thumbnails ? "loading" : "off")): " + failing.map(\.description).joined(separator: "; "))
             if ProcessInfo.processInfo.environment["KRIA_TIMELINE_GATE"] == "1" {
                 XCTAssertLessThanOrEqual(report["input_to_frame_p95_ms"] as? Double ?? .infinity, 50)
                 // Review acceptance (12 December): the flick, and the turns right after it, each on its own.
@@ -200,7 +201,7 @@ final class TimelineScrubFollowTests: XCTestCase {
             if index > 0 {
                 let previous = segments[index - 1]
                 let before = previous.to - previous.from, after = segment.to - segment.from
-                if before * after < 0 { trace.reversals.append((segmentStart, after > 0 ? 1 : -1)) }
+                if before * after < 0 { trace.reversals.append((segmentStart, after > 0 ? 1 : -1, segment.phase)) }
             }
             while true {
                 let progress = min(1, (now() - segmentStart) / segment.seconds)
@@ -259,6 +260,37 @@ final class TimelineScrubFollowTests: XCTestCase {
         return TimelineBenchStats.percentile(samples, 0.5)
     }
 
+    /// One leg of the gesture, from a turn to the next turn (or to release), as the screen showed it (KRI-1861).
+    private struct Leg: CustomStringConvertible {
+        enum Verdict: String { case shown, short, silent }
+        let number: Int
+        let phase: String
+        /// When the turn came, from the start of the gesture.
+        let at: Double
+        let length: Double
+        /// The shortest leg this one is held to.
+        let limit: Double
+        /// From the turn to the first frame the leg showed; nil when it showed none.
+        let firstFrame: Double?
+        /// The timeline frame on screen, and under the finger, at the turn.
+        let display: Int?
+        let finger: Int
+        let verdict: Verdict
+
+        var fails: Bool { verdict == .silent }
+        var json: [String: Any] {
+            ["leg": number, "phase": phase, "at_ms": Self.ms(at), "length_ms": Self.ms(length), "limit_ms": Self.ms(limit),
+             "first_frame_ms": firstFrame.map(Self.ms) ?? -1, "display_frame": display ?? -1, "finger_frame": finger,
+             "verdict": verdict.rawValue]
+        }
+        var description: String {
+            "leg \(number) (\(phase)) at \(Self.ms(at)) ms, \(Self.ms(length)) ms long, limit \(Self.ms(limit)) ms: "
+                + (firstFrame.map { "first new frame after \(Self.ms($0)) ms" } ?? "no new frame")
+                + ", display f\(display.map(String.init) ?? "none") vs finger f\(finger) at the turn, \(verdict.rawValue)"
+        }
+        private static func ms(_ seconds: Double) -> Int { Int((seconds * 1000).rounded()) }
+    }
+
     private struct Trace {
         typealias Identity = TimelineBenchmarkMedia.Identity
         let expected: Identity
@@ -266,10 +298,10 @@ final class TimelineScrubFollowTests: XCTestCase {
         var release = 0.0
         var inputs: [(time: Double, position: Double, phase: String)] = []
         var shown: [(time: Double, identity: Identity?)] = []
-        var reversals: [(time: Double, direction: Int)] = []
+        var reversals: [(time: Double, direction: Int, phase: String)] = []
         var settled: Identity?
 
-        func report(fps: Double, framesPerSlot: Int, legFloor: Double) -> [String: Any] {
+        func report(fps: Double, framesPerSlot: Int, legFloor: Double) -> (values: [String: Any], legs: [Leg]) {
             func timelineFrame(_ identity: Identity?) -> Int? { identity.map { $0.clip * framesPerSlot + $0.frame } }
             func fingerFrame(_ position: Double) -> Int { Int((position * fps + 1e-6).rounded(.down)) }
             let gesture = shown.filter { $0.time <= release }
@@ -331,6 +363,7 @@ final class TimelineScrubFollowTests: XCTestCase {
             var reversalLatencies: [Double] = []
             var reversalToFinger: [Int] = []
             var silentLegs = 0, shortSilentLegs = 0
+            var legs: [Leg] = []
             for (index, reversal) in reversals.enumerated() {
                 let origin = display(at: reversal.time)
                 let next = index + 1 < reversals.count ? reversals[index + 1].time : release
@@ -344,10 +377,16 @@ final class TimelineScrubFollowTests: XCTestCase {
                     return abs(frame - finger(at: event.time)) <= 1
                 }
                 reversalToFinger.append(atFinger.map { Int((($0.time - reversal.time) * 1000).rounded()) } ?? -1)
-                if !gesture.contains(where: { $0.time > reversal.time && $0.time <= next }) {
+                let firstFrame = gesture.first { $0.time > reversal.time && $0.time <= next }
+                let length = next - reversal.time
+                var verdict = Leg.Verdict.shown
+                if firstFrame == nil {
                     silentLegs += 1
-                    if next - reversal.time < legFloor { shortSilentLegs += 1 }
+                    if length < legFloor { shortSilentLegs += 1; verdict = .short } else { verdict = .silent }
                 }
+                legs.append(Leg(number: index + 1, phase: reversal.phase, at: reversal.time - start, length: length, limit: legFloor,
+                                firstFrame: firstFrame.map { $0.time - reversal.time }, display: origin,
+                                finger: finger(at: reversal.time), verdict: verdict))
             }
 
             // 4. What the screen shows against the finger at every moment: distance in frames, sampled every 2 ms.
@@ -377,7 +416,7 @@ final class TimelineScrubFollowTests: XCTestCase {
             }
             let settle = shown.first { $0.time >= release && $0.identity == expected }.map { $0.time - release }
             let unreadable = shown.filter { $0.identity == nil }.count
-            return [
+            let values: [String: Any] = [
                 "inputs": inputs.count,
                 "frames_shown": gesture.count,
                 "updates_per_s": Double(gesture.count) / max(0.001, release - start),
@@ -402,7 +441,9 @@ final class TimelineScrubFollowTests: XCTestCase {
                 "release_to_exact_frame_ms": settle.map { $0 * 1000 } ?? -1,
                 "settled": settled?.description ?? "unreadable",
                 "unreadable_frames": unreadable,
+                "legs": legs.map(\.json),
             ]
+            return (values, legs)
         }
     }
 

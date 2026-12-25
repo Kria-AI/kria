@@ -107,10 +107,13 @@ def editor_ledger(
     rows: Sequence[TextStyleRow],
     *,
     unmet: Sequence[Mapping[str, str]] = (),
+    prior: Mapping[str, BriefRequirement] | None = None,
 ) -> AskLedger:
-    """The ledger of an editor turn that changed the draft (its ops compiled into ``diff``)."""
+    """The ledger of an editor turn that changed the draft (its ops compiled into ``diff``).
+
+    ``prior``: the brief's requirements before this turn (`bind_editor_turn`)."""
     live = diff.live_text_count
-    bound = bind_editor_turn(reqs, receipts, diff, rows, unmet=unmet, complete=True)
+    bound = bind_editor_turn(reqs, receipts, diff, rows, unmet=unmet, complete=True, prior=prior)
     owners: dict[tuple[str, ...], list[str]] = {}
     keys: dict[tuple[str, ...], str] = {}
     asks: list[AskRow] = []

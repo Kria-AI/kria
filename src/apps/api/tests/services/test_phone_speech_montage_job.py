@@ -170,6 +170,7 @@ def test_approved_source_and_duration_reach_planner_without_live_request(world, 
     from app.services.creator_render_contract import CreatorRenderContractError
 
     _contract(world, audio_source_ids=("talk",), original_audio="require", duration_s=30)
+    world.snapshot["creative_contract_check_mode"] = "enforce"
     monkeypatch.setattr(gb, "_first_user_message", lambda _: pytest.fail("live text reread"))
     seen = []
 
@@ -188,6 +189,25 @@ def test_approved_source_and_duration_reach_planner_without_live_request(world, 
         )
     assert seen[0].target_duration_s == 30
     assert world.db.commits == 0
+
+
+def test_a_short_speech_montage_ships_with_a_truthful_note(world):
+    """log_only keeps the best video and says, in the creator's language, what it missed."""
+    _contract(world, audio_source_ids=("talk",), original_audio="require", duration_s=30)
+    world.snapshot["creative_contract_check_mode"] = "log_only"
+    world.snapshot["creator_reply_language"] = "tr"
+    assert (
+        _run(
+            world,
+            _plan({"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"}),
+        )
+        is True
+    )
+    variant = world.job.assembly_plan["variants"][0]
+    assert variant["variant_id"] == "speech_montage"
+    assert variant["phone_repair_notes"] == ["Bu video, onayladığın uzunlukta değil"]
+    assert variant["creative_contract_deviations"][0]["check"] == "duration_drift"
+    assert world.db.commits == 1
 
 
 def test_approved_speech_never_falls_through_when_switch_disabled(world, monkeypatch):
@@ -729,6 +749,7 @@ def test_a_label_for_a_clip_the_edit_never_shows_still_refuses(world):
         audio_source_ids=("talk",),
         exact_texts=(TextRequirement(role="clip", text=BUTCHER, media_id="talk"),),
     )
+    world.snapshot["creative_contract_check_mode"] = "enforce"
     plan = _plan(
         {
             "kind": "speech",
@@ -795,3 +816,375 @@ def test_pool_photos_are_seated_over_broll_and_the_voice_and_length_do_not_move(
         end = still.timeline_start + still.source_duration
         assert end <= on_camera[0] + 1e-6 or still.timeline_start >= on_camera[1] - 1e-6
     assert len(world.job.assembly_plan["speech_montage"]["photo_seats"]) == 2
+
+
+def _source_audio(world) -> dict[str, bool]:
+    return {
+        PhoneSourceBinding.model_validate(row).media_id: PhoneSourceBinding.model_validate(
+            row
+        ).original.has_audio
+        for row in world.snapshot[PHONE_SOURCES_FIELD]
+    }
+
+
+def _add_confirmed_speaker(world, media_id: str) -> None:
+    binding = _binding(media_id)
+    sources = list(world.snapshot[PHONE_SOURCES_FIELD]) + [binding.model_dump(mode="json")]
+    world.snapshot[PHONE_SOURCES_FIELD] = sources
+    world.job.assembly_plan[PHONE_SOURCES_FIELD] = sources
+    world.assignments.append(
+        {
+            "gcs_path": binding.proxy_path,
+            "kind": "video",
+            "analysis": {
+                "understanding": {
+                    "summary": "second person talking",
+                    "speech": {"has_speech": True, "to_camera": True, "transcript": SPEECH},
+                }
+            },
+        }
+    )
+    world.candidates["clip_paths"] = [
+        *world.candidates["clip_paths"],
+        binding.proxy_path,
+    ]
+
+
+def test_two_confirmed_sources_survive_a_planner_that_uses_only_one(world, monkeypatch):
+    """Incident shape: photos + videos, original audio required, two confirmed sources.
+
+    The planner quotes only the first source. The compiled recipe must still play
+    both, and the phone verifier must accept it.
+    """
+    from app.services.creator_render_contract import (
+        PLAN_AUTHORITY_FIELD,
+        audible_camera_source_ids,
+    )
+    from app.services.device_render import (
+        device_record,
+        device_status,
+        verify_device_record_contract,
+    )
+
+    _add_confirmed_speaker(world, "src-b")
+    _contract(world, original_audio="require", audio_source_ids=("talk", "src-b"))
+    world.candidates.update(
+        {
+            PLAN_AUTHORITY_FIELD: 1,
+            "creator_strategy": {"voice_mode": "excerpts"},
+            "creator_request": "Use the confirmed camera-audio sources.",
+        }
+    )
+    _prod_phone_with_photos(world, monkeypatch, count=2)
+    plan = _plan(
+        {"kind": "montage", "duration_s": 4.0, "cut_s": 1.0},
+        {
+            "kind": "speech",
+            "clip_ref": "c1",
+            "quote": "never rush a good espresso",
+            "visual": "cutaways",
+        },
+    )
+    assert _run(world, plan) is True
+    status = device_status(world.job, "speech_montage")
+    recipe = status.request.recipe
+    source_audio = _source_audio(world)
+    assert audible_camera_source_ids(recipe, source_audio) == {"talk", "src-b"}
+    verify_device_record_contract(world.job, device_record(world.job, "speech_montage"), status)
+    assert len(world.job.assembly_plan["speech_montage"]["photo_seats"]) == 2
+
+
+def test_extra_audible_original_is_silenced_before_the_post_approval_check(world):
+    from app.services.creator_render_contract import (
+        audible_camera_source_ids,
+        refuse_unmatched_camera_sources,
+        verify_phone_recipe,
+    )
+    from app.services.device_render import device_status
+
+    contract = _contract(world, original_audio="require", audio_source_ids=("talk",))
+    assert _run(
+        world,
+        _plan(
+            {"kind": "montage", "duration_s": 4.0, "cut_s": 1.0},
+            {"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"},
+        ),
+    )
+    recipe = device_status(world.job, "speech_montage").request.recipe
+    source_audio = _source_audio(world)
+    broll = next(
+        clip
+        for track in recipe.tracks
+        if track.kind == "video"
+        for clip in track.clips
+        if clip.volume == 0
+    )
+    broll.volume = 1.0
+    assert audible_camera_source_ids(recipe, source_audio) != {"talk"}
+    refuse_unmatched_camera_sources(recipe, contract.audio_source_ids, source_audio)
+    assert audible_camera_source_ids(recipe, source_audio) == {"talk"}
+    verify_phone_recipe(contract, recipe, source_audio=source_audio)
+
+
+def test_missing_required_source_asks_instead_of_offering_the_same_rebuild(world):
+    from app.services.creator_render_contract import (
+        _PHONE_REPAIR,
+        AUDIO_SOURCE_CHOICE,
+        AUDIO_SOURCE_MISMATCH,
+        AudioChoiceError,
+        verify_phone_recipe,
+    )
+    from app.services.device_render import device_status
+
+    contract = _contract(world, original_audio="require", audio_source_ids=("talk", "src-b"))
+    _add_confirmed_speaker(world, "src-b")
+    # Re-bind after the speaker exists so the contract still names both, then compile
+    # a recipe that only heard `talk` by running before src-b was required... The
+    # planner below quotes only c1; src-b's words are too thin to ground, so the
+    # job asks instead of pinning a recipe verify would reject.
+    thin = []
+    clock = 0.0
+    for token in ("one", "two", "three", "four", "five", "six"):
+        thin.append({"text": token, "start_s": round(clock, 3), "end_s": round(clock + 0.02, 3)})
+        clock += 0.05
+
+    def load_words(candidate):
+        if candidate.media_id == "src-b":
+            return thin, "en"
+        return _words(), "en"
+
+    with pytest.raises(job_module.SpeechMontageClarification, match="spoken line") as info:
+        job_module.run_phone_speech_montage_job(
+            JOB_ID,
+            world.snapshot,
+            world.candidates,
+            ownership_epoch=3,
+            run_planner=lambda _input: _plan(
+                {"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"}
+            ),
+            load_words=load_words,
+        )
+    assert "src-b" not in str(info.value)
+    assert world.db.commits == 0
+
+    # A recipe that still reaches the verifier with the wrong audible set names
+    # the ids and does not invite rebuilding that same set.
+    contract = _contract(world, original_audio="require", audio_source_ids=("talk",))
+    assert _run(
+        world, _plan({"kind": "speech", "clip_ref": "c1", "quote": "never rush a good espresso"})
+    )
+    recipe = device_status(world.job, "speech_montage").request.recipe
+    for track in recipe.tracks:
+        for clip in track.clips:
+            clip.volume = 0.0
+    source_audio = _source_audio(world)
+    with pytest.raises(AudioChoiceError) as mismatch:
+        verify_phone_recipe(contract, recipe, source_audio=source_audio)
+    assert mismatch.value.alternative == AUDIO_SOURCE_CHOICE
+    assert mismatch.value.alternative != _PHONE_REPAIR
+    assert str(mismatch.value) == AUDIO_SOURCE_MISMATCH
+    assert mismatch.value.expected_audio_source_ids == ("talk",)
+    assert mismatch.value.actual_audible_source_ids == ()
+    assert mismatch.value.field_path == "montage_audio.source_media_ids[]"
+
+
+def test_phone_plan_failed_trace_records_audio_source_ids_only(monkeypatch):
+    from app.services.creator_render_contract import AudioChoiceError
+    from app.tasks.generative_build import _record_phone_plan_failure
+
+    events = []
+    monkeypatch.setattr(
+        "app.services.pipeline_trace.record_pipeline_event",
+        lambda stage, event, data: events.append((stage, event, data)),
+    )
+    _record_phone_plan_failure(
+        AudioChoiceError(
+            "This edit couldn't keep the confirmed camera-audio sources.",
+            field="audio_source_ids",
+            decline_reason="evidence_missing",
+            field_path="montage_audio.source_media_ids[]",
+            alternative=(
+                "Tell me which confirmed clip should keep its sound, "
+                "or say I can leave one of them out."
+            ),
+            expected_audio_source_ids=("talk", "src-b"),
+            actual_audible_source_ids=("talk",),
+        ),
+        failure_reason="phone_plan_unsupported",
+        kind="plan_defect",
+        retry_in_s=None,
+    )
+    assert len(events) == 1
+    stage, event, data = events[0]
+    assert stage == "assembly" and event == "phone_plan_failed"
+    assert data["expected_audio_source_ids"] == ["talk", "src-b"]
+    assert data["actual_audible_source_ids"] == ["talk"]
+    assert "espresso" not in str(data)
+    assert "transcript" not in str(data)
+
+    events.clear()
+    _record_phone_plan_failure(
+        RuntimeError("boom"),
+        failure_reason="phone_plan_failed",
+        kind="bug",
+        retry_in_s=None,
+    )
+    assert "expected_audio_source_ids" not in events[0][2]
+
+
+def test_existing_cutaways_reopen_with_real_picture_slots_and_source_sentences(world, monkeypatch):
+    from app.kria.drafts import bootstrap_editor_payload
+    from app.routes.generative_jobs import dispatch_get_timeline
+
+    assert _run(
+        world,
+        _plan(
+            {"kind": "montage", "duration_s": 3.0},
+            {
+                "kind": "speech",
+                "clip_ref": "c1",
+                "quote": "never rush a good espresso",
+                "visual": "cutaways",
+            },
+            {
+                "kind": "speech",
+                "clip_ref": "c1",
+                "quote": "changed my whole morning routine",
+                "visual": "speaker",
+            },
+        ),
+    )
+    job = world.job
+    job.all_candidates = {"clip_paths": list(reversed(world.candidates["clip_paths"]))}
+    job.assembly_plan["variants"][0].pop("ai_timeline", None)
+    timeline = dispatch_get_timeline(job, "speech_montage", sign_url=lambda *_: None)
+    slots = bootstrap_editor_payload(job, "speech_montage", "gen-1")["sections"]["timeline_slots"]
+    assert len(slots) == len(timeline["slots"]) > 2
+    assert slots[-1]["clip_index"] == 3
+    assert slots[-1]["source_audio_volume"] == 1
+    assert slots[0]["source_audio_volume"] == 0
+    assert all(s["clip_index"] != 3 for s in slots[:-1])
+    segment = {"start_s": 0.5, "end_s": 1.4, "text": "To you both"}
+    world.assignments[0]["analysis"]["understanding"]["speech"]["segments"] = [segment]
+    from app.routes.generative_jobs import _attach_montage_sentences
+
+    _attach_montage_sentences(job, timeline, world.assignments)
+    assert timeline["clips"][3]["speech_segments"] == [segment]
+    assert all(not c.get("speech_segments") for c in timeline["clips"][:3])
+
+    from app.services.client_protocol import (
+        SPEECH_MONTAGE_EDITOR_PROTOCOL,
+        clear_request_context,
+        set_client_protocol,
+    )
+    from app.services.kria_editor_ops import build_editor_snapshot, compile_editor_ops
+    from tests.routes.test_editor_commit import _arm_every_editor_lane
+
+    _arm_every_editor_lane(monkeypatch)
+    start = slots[-1]["in_s"]
+    segment.update(start_s=start + 0.1, end_s=start + 0.6)
+    variant = job.assembly_plan["variants"][0]
+    set_client_protocol(SPEECH_MONTAGE_EDITOR_PROTOCOL)
+    try:
+        view = build_editor_snapshot(
+            job, variant, clip_context={"montage_assignments": world.assignments}
+        )
+        choices = view["montage_captions"]
+        assert [line["position"] for line in choices.values()] == [len(slots)]
+        assert view["slots"][-1]["seen"]["text"] == "me talking"
+        draft = compile_editor_ops(
+            job,
+            variant,
+            [{"op": "caption_clips", "target_ids": list(choices)}],
+            montage_captions=choices,
+        )
+        assert draft.payload.text_elements[-1]["text"] == "To you both"
+    finally:
+        clear_request_context()
+
+
+def test_speech_montage_save_keeps_photos_and_voice_while_changing_the_cut(world, monkeypatch):
+    from app.routes import generative_jobs as gj
+    from app.services.client_protocol import (
+        SPEECH_MONTAGE_EDITOR_PROTOCOL,
+        clear_request_context,
+        set_client_protocol,
+    )
+    from app.services.device_render import device_status
+    from app.services.phone_voiceover_cut_editor import phone_voiceover_cut_editable
+    from tests.routes.test_editor_commit import _arm_every_editor_lane
+
+    _arm_every_editor_lane(monkeypatch)
+    _prod_phone_with_photos(world, monkeypatch)
+    assert _run(
+        world,
+        _plan(
+            {"kind": "montage", "duration_s": 6.0, "cut_s": 1.5},
+            {
+                "kind": "speech",
+                "clip_ref": "c1",
+                "quote": "never rush a good espresso",
+                "visual": "cutaways",
+            },
+            {"kind": "montage", "duration_s": 6.0, "cut_s": 1.5},
+        ),
+    )
+    job = world.job
+    job.content_plan_item_id = None
+    job.mode = "content_plan"
+    job.all_candidates = world.candidates
+    key = "speech_montage"
+    variant = job.assembly_plan["variants"][0]
+    before = device_status(job, key).request.recipe
+    assert any(t.id == "subtitled-fullscreen" for t in before.tracks)
+    try:
+        set_client_protocol(SPEECH_MONTAGE_EDITOR_PROTOCOL - 1)
+        assert not gj._editor_capabilities(job, variant)["timeline"]
+        assert not gj._editor_capabilities(job, variant)["text_elements"]
+        set_client_protocol(SPEECH_MONTAGE_EDITOR_PROTOCOL)
+        locked = {**variant, "text_elements": [{"source_params": {"read_only": True}}]}
+        assert not gj._editor_capabilities(job, locked)["timeline"]
+        assert phone_voiceover_cut_editable(job, variant)
+        assert gj._editor_capabilities(job, variant)["timeline"]
+        assert gj._editor_capabilities(job, variant)["text_elements"]
+        timeline = gj.dispatch_get_timeline(job, key, sign_url=lambda *_: None)
+        slots = timeline["slots"]
+        slots[0]["in_s"] = 1.0
+        gj.prepare_editor_commit(
+            job,
+            key,
+            gj.EditorCommitRequest(
+                base_generation=gj.variant_render_baseline(variant),
+                timeline_slots=slots,
+                text_elements=[
+                    {"id": "toast", "start_s": 0.3, "end_s": 1.3, "text": "To you both"}
+                ],
+            ),
+            user_id="owner",
+            plan_item_id="item",
+        )
+        after = device_status(job, key).request.recipe
+        assert next(t for t in after.tracks if t.id == "speech-montage").clips[0].source_start == 1
+        assert [t for t in after.tracks if t.id != "speech-montage"] == [
+            t for t in before.tracks if t.id != "speech-montage"
+        ]
+        assert after.text_layers
+        reopened = gj.dispatch_get_timeline(job, key, sign_url=lambda *_: None)
+        assert reopened["slots"][0]["in_s"] == 1
+        saved = job.assembly_plan["variants"][0]
+        baseline = gj.editor_deletion_timeline(job, saved)
+        deletion = gj.EditorCommitRequest(
+            base_generation=gj.variant_render_baseline(saved),
+            editor_state_version=1,
+            deletions=[{"kind": "clip", "id": baseline[-1]["slot_id"]}],
+        )
+        normalized = gj.normalize_editor_deletion_request(job, key, deletion)
+        gj.prepare_editor_commit(job, key, normalized, user_id="owner", plan_item_id="item")
+        shortened = device_status(job, key).request.recipe
+        assert len(shortened.tracks[0].clips) == len(baseline) - 1
+        assert [t for t in shortened.tracks if t.kind == "audio"] == [
+            t for t in before.tracks if t.kind == "audio"
+        ]
+        assert shortened.text_layers == after.text_layers
+    finally:
+        clear_request_context()

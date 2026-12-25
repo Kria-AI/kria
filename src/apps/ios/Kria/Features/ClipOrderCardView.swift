@@ -12,6 +12,8 @@ struct ClipOrderStripInput {
     /// (`asset-<uuid>`), which only the plan item's Visuals know (`ClipPoolPreviews`).
     let media: [CreationAttachedMedia]
     let pool: ClipPoolPreviews
+    /// KRI-1862: a decision on the create card is in flight; "Use this order" and "Edit order" wait for it.
+    var busy = false
     let confirm: (_ order: [String], _ moved: Set<String>) -> Void
 }
 
@@ -35,6 +37,7 @@ struct ClipOrderStripCard: View {
     let media: [CreationAttachedMedia]
     @ObservedObject var pool: ClipPoolPreviews
     let projectID: UUID?
+    let busy: Bool
     let confirm: (_ order: [String], _ moved: Set<String>) -> Void
 
     init(_ input: ClipOrderStripInput, projectID: UUID?) {
@@ -45,6 +48,7 @@ struct ClipOrderStripCard: View {
         media = input.media
         pool = input.pool
         self.projectID = projectID
+        busy = input.busy
         confirm = input.confirm
     }
 
@@ -194,10 +198,12 @@ struct ClipOrderStripCard: View {
                 EmptyView()
             }
             primary(shown: shown, phase: phase)
+                .disabled(busy)
             Button("Edit order") {
                 coordinator.sheet = ClipOrderSheetSeed(card: card, order: shown.order)
             }
             .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium, fullWidth: true))
+            .disabled(busy)
             .accessibilityIdentifier("clip-order-change")
         }
     }

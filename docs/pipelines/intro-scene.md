@@ -908,8 +908,9 @@ draft is today's and the thread is never offered one again. Design:
    `dispatch_item_render_for` and the Talking worker), her pair's faces on her title rows, EN and TR.
 5. "Just the title", unanswered and an older title's answer change today's render: no stamp, and
    the worker draws the kill-switch control's rows byte for byte.
-6. Asked where the worker refuses: a logo above the title, her own title-look ask, an older
-   approving build and landscape stamp nothing.
+6. Asked where the worker refuses: a logo above the title, her own font, outline or shadow ask
+   for the title, an older approving build and landscape stamp nothing (her colour ask does not:
+   KRI-1864 below).
 7. Asked where no phone route draws an opening title: a voiceover montage, cloud, no title, one
    word: none asked (narrated and montage are asked since the follow-up below).
 8. Re-asked or holding approval: asked once; `open_conflicts` leaves it out.
@@ -944,7 +945,9 @@ shared iOS strip, `DesignPreviewStrip`, and Emir's call):**
 policy, about 0.02 of the frame from where the worker puts it, and the render's styling pass may
 still pick another face. On a close framing the worker can move her look below her face or shrink
 it with no note (only a look that fits nowhere is said). Fonts she excluded in saved settings are
-not known at ask time, so her tap wins over them. Her own title-look ask or an older approving build at approval drops the look with no note.
+not known at ask time, so her tap wins over them. Her own font, outline or shadow ask for the title, or an older approving build at approval, drops the look with no note.
+
+**Her colour (KRI-1864, Emir: "A").** A look she picked outlives her colour ask for the title: "make the title yellow", alone or with a remake, draws her look with every line in her colour (`intro_look_applies(picked=True)` reads `has_look_ask`, which is `has_text_ask` without `color`; `intro_ink_pass(color=asked_title_color(policy))` paints it on Montage, voiceover and Talking). Each line is marked `colour_asked`, as her typed stack's lines are, so a later ink pass keeps it and the legibility pass draws no outline on it; a line she recoloured in the editor keeps her edit. Only a look she picked: the chat still offers no looks after a colour ask (its tiles are drawn in the look's own inks), an automatic look still gives way to her colour, and the KRI-1633 intro-styles offer and the seeded scene still read `has_text_ask`. Guard: `tests/kria/test_kri1864_picked_look_keeps_colour_postgres.py`.
 
 ### Every route with a phone opening title
 

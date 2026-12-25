@@ -389,7 +389,8 @@ def test_t05_no_readable_pause_gives_a_precise_limit_and_keeps_the_edit(monkeypa
     result = _turn(_snapshot(job, assignments))
 
     assert result.ops == []
-    assert "no pause of at least 2 seconds between spoken lines" in result.reply
+    # KRI-1847: the limit is said in the chat's language, never as the check's English text.
+    assert result.reply.startswith("There's no pause in the talking long enough to read this text.")
     assert _preserved(job) == before
 
 
@@ -403,7 +404,8 @@ def test_t05_stale_source_generation_is_not_trusted_as_what_is_shown(monkeypatch
     assert "seen" not in snapshot["slots"][0]
     result = _turn(snapshot)
     assert result.ops == []
-    assert "pictured subject could not be confirmed" in result.reply
+    # KRI-1847: said in the chat's language, never as the check's English text.
+    assert result.reply.startswith("No sourced fact matched what your clips show.")
 
 
 def test_cues_on_a_non_talking_edit_keep_footage_windows_and_allow_overlap():

@@ -24,28 +24,37 @@ extension CreationFormat {
     }
 }
 
-/// The video type the chat is working on, first in the transcript so the timeline reads in order (Paper S3.02).
-struct VideoTypeRow: View {
+enum FormatHeaderPillLayout {
+    static let visualHeight: CGFloat = 26
+    static let hitExtent: CGFloat = 44
+    static var hitOutset: CGFloat { (hitExtent - visualHeight) / 2 }
+}
+
+/// Compact format control under the chat title. Layout stays 26pt; the hit area extends to 44×44.
+struct FormatHeaderPill: View {
     let format: CreationFormat
     let change: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: format.rowSymbol).font(.system(size: 17)).foregroundStyle(KriaColor.ink)
-                .frame(width: 40, height: 40).background(KriaColor.paper, in: Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                Text(format.title).kriaType(.button).foregroundStyle(KriaColor.ink)
-                Text("Your video type").kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+        Button(action: change) {
+            HStack(spacing: 4) {
+                Text(format.title).kriaType(.label).foregroundStyle(KriaColor.ink)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(KriaColor.ink)
             }
-            Spacer(minLength: 8)
-            Button("Change", action: change)
-                .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, onFill: true))
-                .accessibilityLabel("Change video type").accessibilityIdentifier("change-video-type")
+            .padding(.horizontal, 10)
+            .frame(height: FormatHeaderPillLayout.visualHeight)
+            .background(KriaColor.fill, in: Capsule())
+            .frame(minWidth: FormatHeaderPillLayout.hitExtent)
+            .padding(.vertical, FormatHeaderPillLayout.hitOutset)
+            .contentShape(Rectangle())
         }
-        .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 8)
-        .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("video-type-row")
+        .buttonStyle(KriaControlPressStyle())
+        .padding(.vertical, -FormatHeaderPillLayout.hitOutset)
+        .accessibilityLabel(String(localized: "Change video type"))
+        .accessibilityValue(format.title)
+        .accessibilityIdentifier("change-video-type")
     }
 }
 

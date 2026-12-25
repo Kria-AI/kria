@@ -382,7 +382,7 @@ struct KriaAnsweredReceipt: View {
     }
 }
 
-/// What the creator chose: a small "You chose" caption over the same neutral bubble as a creator turn.
+/// What the creator chose: a small "You chose" caption over the same soft-blue bubble as a creator turn.
 /// A card whose answer is not a choice (what was kept) names its own caption.
 struct KriaYouChose: View {
     let text: String
@@ -395,7 +395,7 @@ struct KriaYouChose: View {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(KriaColor.selectionSoft, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .ignore)

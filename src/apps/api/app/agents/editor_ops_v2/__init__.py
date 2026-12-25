@@ -45,12 +45,14 @@ LANES: tuple[str, ...] = (
     "split_screen",
     "color_moments",
     "user_song",
+    "montage_captions",
     "caption_lines",
     "layer_order",
     "video_shape",
     "split_full_screen",
     "scene_segments",
     "scene_chat",
+    "cutaway_chat",
     "visual_layout",
 )
 # Lanes whose prompt fragment is appended ONLY on the named surface, so video
@@ -75,6 +77,7 @@ FAMILY_FRAGMENTS: dict[str, str] = {
     "color_moments": "color_moments.txt",
     # KRI-1394: the creator's own song, only on an edit that has one and the editor's capability.
     "user_song": "user_song.txt",
+    "montage_captions": "montage_captions.txt",
     # KRI-1394: one caption line's size and place, only where the editor offers the style scope.
     "caption_lines": "caption_lines.txt",
     # KRI-1394: portrait / landscape and bars / crop, only where the editor opens an axis.
@@ -86,6 +89,9 @@ FAMILY_FRAGMENTS: dict[str, str] = {
     # KRI-1730: ask for scenes and change a made one, only where chat scenes are open for this
     # account, its build and this edit (`app.kria.scene_chat.view`).
     "scene": "scene_chat.txt",
+    # KRI-1822: offer a generated clip over speech, only where chat clips are open for this
+    # account, its build and this edit (`app.kria.cutaway_chat.view`).
+    "cutaway": "cutaway_chat.txt",
     # KRI-1784: place and size uploaded pictures, only on an edit that has some to move.
     "visual_media": "visual_layout.txt",
 }
@@ -115,12 +121,14 @@ _GATED_LANES = (
     "split_screen",
     "color_moments",
     "user_song",
+    "montage_captions",
     "caption_lines",
     "layer_order",
     "video_shape",
     "split_full_screen",
     "scene_segments",
     "scene_chat",
+    "cutaway_chat",
     "visual_layout",
 )
 

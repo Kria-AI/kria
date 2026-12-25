@@ -18,6 +18,7 @@ failed, even when the retry comes days later, instead of turning into a success 
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -48,6 +49,13 @@ def record_cleared_failure(
     return True
 
 
+def _code_shaped(value: Any) -> str | None:
+    """A system code (letters, digits, `_ : . -`, at most 80), else None."""
+    if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_:.\-]{1,80}", value):
+        return value
+    return None
+
+
 def record_cleared_turn_failure(turn: Any, *, now: datetime | None = None) -> bool:
     """Append a failed turn's error code to its own log; call it just before a retry resets it.
 
@@ -68,7 +76,14 @@ def record_cleared_turn_failure(turn: Any, *, now: datetime | None = None) -> bo
     diagnostics = dict(plan.get("diagnostics") or {})
     log = [e for e in diagnostics.get(CLEARED_FAILURES_FIELD) or [] if isinstance(e, dict)]
     failed_at = turn.completed_at or now or datetime.now(UTC)
-    log.append({"reason": code, "at": failed_at.isoformat()})
+    entry = {"reason": code, "at": failed_at.isoformat()}
+    # A render refused before its Job existed keeps why (KRI-1692's phone reason), code-shaped
+    # only: `error` can also hold a message, which is never copied.
+    error = turn.error or {}
+    detail = _code_shaped(error.get("reason")) or _code_shaped(error.get("outcome"))
+    if detail:
+        entry["detail"] = detail
+    log.append(entry)
     diagnostics[CLEARED_FAILURES_FIELD] = log[-MAX_CLEARED_FAILURES:]
     plan["diagnostics"] = diagnostics
     turn.plan_json = plan

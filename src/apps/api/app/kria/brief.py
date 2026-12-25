@@ -1095,7 +1095,7 @@ def plan_shape_from_editor_snapshot(snapshot: Mapping[str, Any] | None) -> Curre
         can_edit_timeline=can_edit_timeline,
         can_order_by_capture_time=can_edit_timeline and _timed_slot_count(snapshot) >= 2,
         can_edit_audio=bool({"music", "sfx"} & allowed_families),
-        can_edit_captions="caption" in allowed_families,
+        can_edit_captions=bool({"caption", "montage_captions"} & allowed_families),
         can_edit_text=(
             None if "allowed_op_families" not in snapshot else "text" in allowed_families
         ),

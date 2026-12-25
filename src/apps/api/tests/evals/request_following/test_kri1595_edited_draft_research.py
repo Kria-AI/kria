@@ -263,7 +263,9 @@ def test_a_claim_bound_to_the_wrong_clip_is_still_refused(monkeypatch):
 
     assert result.ops == []
     assert result.outcome == "clarification"
-    assert result.reply.startswith("The pictured subject could not be confirmed")
+    # KRI-1847: refused for the creator, never with the check's own English text.
+    assert result.reply.startswith("No sourced fact matched what your clips show.")
+    assert "pictured subject" not in result.reply
 
 
 def test_removed_and_stated_clips_keep_the_clock(monkeypatch):

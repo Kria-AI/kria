@@ -136,7 +136,8 @@ def test_smaller_on_the_named_text_is_done() -> None:
     reqs = [_req("style", "Make the lisbon text smaller")]
     receipts, reply, _ = _turn(reqs, [_patch(["a"], {"size_scale": 0.8})])
     assert receipts["r1"].status == "met"
-    assert reply == "Done: Made 'Must visit spots in Lisbon' smaller (52→41.6px)."
+    # KRI-1845 (U2): bigger / smaller, never pixel numbers.
+    assert reply == "Done: Made 'Must visit spots in Lisbon' smaller."
 
 
 def test_the_wrong_text_is_not_reported_as_the_one_asked_for() -> None:
@@ -225,7 +226,7 @@ def test_two_requirements_each_get_their_own_change_and_nothing_is_double_counte
     )
     assert receipts["r1"].status == receipts["r2"].status == "met"
     assert "Font → Alte Haas Grotesk on both texts" in reply
-    assert "smaller (52→41.6px)" in reply
+    assert "Made 'Must visit spots in Lisbon' smaller" in reply and "px" not in reply
     assert "Also changed" not in reply
 
 
@@ -234,7 +235,7 @@ def test_a_change_no_requirement_claimed_is_listed_as_also_changed() -> None:
     _receipts, reply, _ = _turn(
         reqs, [_patch(["a"], {"size_scale": 0.8}), _patch(["b"], {"color": "#FFD60A"})]
     )
-    assert "Also changed: Colour → #FFD60A on 'Part 1'" in reply
+    assert "Also changed: Colour → yellow on 'Part 1'" in reply  # KRI-1845: a word, not a code
 
 
 def test_a_no_op_is_nothing_changed_not_a_change() -> None:
@@ -282,7 +283,7 @@ def test_the_reply_is_turkish_when_the_turn_is_turkish() -> None:
 def test_a_turn_with_no_requirement_still_says_what_changed() -> None:
     _receipts, _reply, compiled = _turn([], [_patch(["a", "b"], {"color": "#FFD60A"})])
     phrases = describe_diff(compiled.diff.entries, live_text_count=2)
-    assert reply_from_diff(phrases) == "Done: Colour → #FFD60A on both texts."
+    assert reply_from_diff(phrases) == "Done: Colour → yellow on both texts."
 
 
 # ----------------------------------------------------------------------------------------

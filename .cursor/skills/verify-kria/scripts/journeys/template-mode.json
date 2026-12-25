@@ -1,0 +1,24 @@
+{
+  "reinstall": false,
+  "bundle_id": "com.kria.app.dev",
+  "launch_arguments": ["-ui-testing-chat"],
+  "launch_environment": {
+    "KRIA_CHAT_CREATION_FLOW": "v2",
+    "UI_TEST_REDUCE_MOTION": "1"
+  },
+  "success_verdict": "unreachable",
+  "success_reason": "The format carousel has no Template card. iOS creation picks Montage, Voiceover, Talk to camera, or Slider.",
+  "note": "Absence is the result. Exit 0 records that template mode is not an iOS creator surface.",
+  "steps": [
+    {"op": "launch"},
+    {"op": "wait", "label": "Open projects", "timeout": 30},
+    {"op": "tap", "id": "workspace-menu-toggle"},
+    {"op": "wait_enabled", "id": "drawer-new-chat", "timeout": 25},
+    {"op": "tap", "id": "drawer-new-chat"},
+    {"op": "wait", "label_contains": "What are we making?", "timeout": 25},
+    {"op": "wait", "id": "format-montage", "timeout": 20},
+    {"op": "shot", "name": "01-formats"},
+    {"op": "absent", "id": "format-template"},
+    {"op": "absent", "label": "Template"}
+  ]
+}

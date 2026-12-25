@@ -25,6 +25,7 @@ from app.kria.recipes import (
 )
 from app.kria.recipes_v2 import EditRecipeV2
 from app.kria.render_assets import RenderAssetManifest, SongRenderAsset, VoiceoverRenderAsset
+from app.kria.spoken_text_ask import SPOKEN_TEXT_ELEMENT_PREFIX
 from app.pipeline.guided_story import (
     _FRAME_S,
     GuidedStoryExecutionPlan,
@@ -193,6 +194,36 @@ def _clock_aligned(value: float) -> bool:
 # The device recipe's source bound (EditRecipeV2 and Models.swift reject a
 # clip starting past it). Footage originals can't exceed it; pool videos can.
 _DEVICE_SOURCE_LIMIT_S = 1800
+
+
+def _whole_frame(width: int, height: int, canvas: Canvas) -> dict[str, Any]:
+    from app.kria.recipes import ClipBackdrop
+    from app.services.phone_rollout import clip_tilt_supported
+
+    sx, sy = canvas.width / width, canvas.height / height
+    fields: dict[str, Any] = {"transform": MediaTransform(scale=min(sx, sy) / max(sx, sy))}
+    if sx != sy and clip_tilt_supported():
+        fields["backdrop"] = ClipBackdrop(kind="blur")
+    return fields
+
+
+def _fast_photo_fit(
+    plan: GuidedStoryExecutionPlan, moment: Any, visual: PhoneVisualBinding, canvas: Canvas
+) -> dict[str, Any]:
+    """Keep a quick portrait photo whole on a wide canvas (and vice versa)."""
+    timing = plan.mixed_media_timing
+    fields = _still_tilt_fields(moment)
+    if (
+        not timing
+        or timing.image_hold != "very_fast"
+        or moment.layout != "fullscreen"
+        or moment.source_crop
+        or moment.tilt
+        or not visual.width
+        or not visual.height
+    ):
+        return fields
+    return _whole_frame(*display_dims(visual), canvas)
 
 
 def _still_tilt_fields(moment: Any) -> dict[str, Any]:
@@ -652,7 +683,7 @@ def compile_phone_guided_plan(
                     still_layout="supporting_card" if moment.layout == "supporting_card" else None,
                     source_crop=_phone_source_crop(moment.source_crop, item_id=moment.moment_id),
                     dim=row_dim(moment),
-                    **_still_tilt_fields(moment),
+                    **_fast_photo_fit(plan, moment, visual, canvas),
                 )
             )
             cursor = moment.output_end_s
@@ -841,6 +872,22 @@ def compile_phone_guided_plan(
                     item_id=moment.moment_id,
                 )
             transform = transform.model_copy(update=tilt_patch)
+        if (
+            canvas.width > canvas.height
+            and not source_crop
+            and not moment.tilt
+            and moment.look_preset == "none"
+            and any(
+                layer.id == f"{SPOKEN_TEXT_ELEMENT_PREFIX}{moment.moment_id}"
+                for layer in plan.text_elements
+            )
+        ):
+            # A landscape centre crop can remove the standing speaker's entire face.
+            w, h = display_dims(source)
+            if h > w:
+                fit = _whole_frame(w, h, canvas)
+                transform = fit["transform"]
+                backdrop = fit.get("backdrop")
         hold_duration = None
         if freeze_hold:
             # The source window plays at 1x, then its last frame holds for the rest of the

@@ -1,6 +1,8 @@
 {
  "about": "English literals in the iPhone app that are NOT shown to people (server values, keys, debug text, content that goes into the video). scripts/ios/localization.py scan fails on any literal that looks like screen text and is not listed here. Wrap screen text in String(localized:) instead of adding it.",
  "literals": {
+  "Core/AppExitDiagnostics.swift\t, Code ": 1,
+  "Core/AppExitDiagnostics.swift\tNamespace ": 1,
   "Core/AppState.swift\tA quiet Sunday": 1,
   "Core/AppState.swift\tMatcha launch": 1,
   "Core/AppState.swift\tSlow mornings": 1,
@@ -135,6 +137,7 @@
   "Core/SongOrder.swift\tclip \\($0) as background footage": 1,
   "Core/SongOrder.swift\tclip \\(number) at \\(time)": 1,
   "Core/SongRangeQuestion.swift\tAn unreadable echo is never sent": 1,
+  "Core/SteerNow.swift\tBekleyen mesaj güncelleniyor": 1,
   "Core/SteerNow.swift\tBekleyen mesaj: \\(text)": 1,
   "Core/SteerNow.swift\tBekleyen mesajı sil": 1,
   "Core/SteerNow.swift\tCancel message": 1,
@@ -156,6 +159,7 @@
   "Core/SteerNow.swift\tOne message is already waiting. Steer it, or send this after Kria answers.": 1,
   "Core/SteerNow.swift\tSteer instead": 1,
   "Core/SteerNow.swift\tStops what Kria is doing and works on this message instead.": 1,
+  "Core/SteerNow.swift\tUpdating waiting message": 1,
   "Core/SteerNow.swift\tVideon zaten hazırlanıyor. Kria mesajını sonra okuyacak.": 1,
   "Core/SteerNow.swift\tWaiting message: \\(text)": 1,
   "Core/SteerNow.swift\tYour video is already being made. Kria reads your message next.": 1,
@@ -204,6 +208,7 @@
   "Features/NativeEditorSession.swift\tInter Regular": 2,
   "Features/NativeEditorSession.swift\tTikTok Sans": 1,
   "Features/NativeEditorSession.swift\tYour story": 1,
+  "Features/NativeEditorSession.swift\t\\(sourcePreviewState), step \\(previewPreparationStage), rebuild \\(sourcePreviewSettledSequence) of \\(sourcePreviewSequence)": 1,
   "Features/NativeEditorSession.swift\tbundled fonts": 2,
   "Features/NativeEditorSession.swift\tclips=\\(document.clips.count);previewClips=\\(count);text=\\(texts);current=\\(hasSourcePreview);saved=\\(gamedayFixtureSaved);state=\\(String(describing: sourcePreviewState));generation=\\(document.revision.baseGeneration);saveState=\\(String(describing: saveState));dirty=\\(hasUnsavedChanges)": 1,
   "Features/NativeEditorView.swift\tYour story": 2,

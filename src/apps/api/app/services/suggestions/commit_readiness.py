@@ -239,6 +239,7 @@ def assess_readiness_sync(
     marks_route: bool,
     protected_regions: Sequence[Mapping[str, Any]] | None = None,
     plan_blockers: Sequence[Any] | None = None,
+    recorded_refusals: Sequence[str] | None = None,
     editor_payload: Any = None,
     editor_text_diff: Any = None,
     creator_request: str | None = None,
@@ -251,9 +252,11 @@ def assess_readiness_sync(
 
     What the callers really differ in stays an argument: the tap hands the draft's editor
     payload, the request it pins, the collection story and the prepared research; the serve's
-    strategy draft has none of them. ``protected_regions`` / ``plan_blockers`` left ``None`` are
-    loaded here (the whole thread; the plan's own blockers); a caller that has read them at its
-    own event cutoff passes them."""
+    strategy draft has none of them. ``protected_regions`` / ``plan_blockers`` /
+    ``recorded_refusals`` left ``None`` are loaded here (the whole thread; the plan's own blockers;
+    the asks the chat already refused, KRI-1843 D, none while
+    `KRIA_PINNED_REFUSALS_WRITE_ENABLED` is off); a caller that has read them at its own event
+    cutoff passes them."""
     from app.kria.approval_readiness import assess_readiness  # noqa: PLC0415
     from app.kria.order_replacement_receipts import compiled_order_preflight_sync  # noqa: PLC0415
     from app.kria.order_replacement_sources import (  # noqa: PLC0415
@@ -271,6 +274,14 @@ def assess_readiness_sync(
             strategy=strategy,
             media=media,
             client_protocol=client_protocol,
+        )
+    if recorded_refusals is None:
+        from app.kria.recorded_refusals import pinned_refusal_ids_sync  # noqa: PLC0415
+
+        recorded_refusals = (
+            pinned_refusal_ids_sync(session, thread_id=thread_id, requirements=brief.live())
+            if brief is not None and editor_payload is None
+            else []
         )
     strategy = strategy or {}
     return assess_readiness(
@@ -299,6 +310,7 @@ def assess_readiness_sync(
             session, brief=brief, item_id=item.id, creator_id=creator_id
         ),
         plan_blockers=list(plan_blockers),
+        recorded_refusals=list(recorded_refusals),
         adopt_recheck=adopt_recheck,
     )
 

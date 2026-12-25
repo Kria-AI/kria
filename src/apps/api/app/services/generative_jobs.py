@@ -560,6 +560,7 @@ def build_generative_job(
         # BriefBinding.  Do this before any downstream serialization can erase
         # provenance such as an explicit 24-second duration.
         creator_generation_id = uuid.uuid4().hex
+        build_receipts: list[dict] = []
         contract = build_render_contract(
             persisted_strategy,
             generation_id=creator_generation_id,
@@ -568,9 +569,17 @@ def build_generative_job(
                 if settings.kria_plan_authority_enabled
                 else None
             ),
+            creative_check_mode=settings.creator_creative_contract_check_mode,
+            receipts=build_receipts,
         )
         if contract is not None:
+            from app.services.creator_render_contract import (  # noqa: PLC0415
+                CREATIVE_DEVIATIONS_FIELD,
+            )
+
             creator_contract = {CONTRACT_FIELD: contract.model_dump(mode="json")}
+            if build_receipts:
+                creator_contract[CREATIVE_DEVIATIONS_FIELD] = build_receipts
             from app.services.length_policy_state import stamp_length_policy  # noqa: PLC0415
 
             creator_contract = stamp_length_policy(
@@ -578,6 +587,13 @@ def build_generative_job(
                 persisted_strategy,
                 contract,
                 mode=settings.creator_duration_check_mode,
+            )
+            from app.services.creative_contract_check import (  # noqa: PLC0415
+                stamp_creative_check_mode,
+            )
+
+            creator_contract = stamp_creative_check_mode(
+                creator_contract, settings.creator_creative_contract_check_mode
             )
             all_candidates[REQUIREMENT_VERSION_FIELD] = 1
             # KRI-470 kill switch, evaluated once here and persisted as a plain

@@ -97,6 +97,12 @@ struct NativeClipPanel: View {
             ) { onOpen(.range, selection) }
             .disabled(rangeBlocked != nil && !session.sourceWindowExplainsOnTap(for: selection))
 
+            if !session.availableClipCaptions(selection).isEmpty {
+                NativeEditorTile(
+                    title: String(localized: "Caption clip"), systemImage: "captions.bubble", identifier: "native-editor-clip-captions",
+                    hint: String(localized: "Add the spoken lines from this cut as editable text")
+                ) { session.captionClip(selection) }
+            }
             if session.serverOffersClipCrop || session.footageCrop(for: selection) != nil {
                 NativeEditorTile(
                     title: String(localized: "Crop"), systemImage: "crop", identifier: "native-editor-footage-crop",

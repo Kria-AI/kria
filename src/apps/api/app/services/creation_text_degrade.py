@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, get_args
 
 from app.kria.reply_language import say
@@ -69,8 +69,13 @@ class TextDrop:
     # The creator-visible words the drop concerns (quoted in the note), when there are some.
     # For `incomplete` it is her unmet ask in her words, as the composer restated it.
     text: str | None = None
-    # The dropped editor op's name, for the admin trace only.
+    # The dropped editor op's name: the admin trace, and which claim the note may make: the words
+    # are missing (`add_text`) or still on screen with a change left out (any other op, KRI-1847).
     op: str | None = None
+    # Whether ``text`` reads on screen in the composed rows (`with_shown`). The note says "is in
+    # your video" only when True and "Left out" only when not, since a later kept edit may have
+    # removed or rewritten the words (KRI-1847 review). None: not checked, as in old records.
+    shown: bool | None = None
     # Whether the item may be one the creator asked for. For `unasked_text`: one of her live
     # text asks could own the line. A title ask ("and the English translation at the bottom")
     # authorizes no new row, yet the line is hers (prod 3c312af4), so leaving it out is said.
@@ -163,6 +168,22 @@ class TextDrop:
                 tr="{text} metnini yazdığın gibi bıraktım, ona yapamadığım değişikliği eklemedim",
                 text=quoted,
             )
+        if self.op == "add_text" and self.shown is not True:
+            return say(
+                en="Left out {text} because I couldn't make it fit",
+                tr="{text} metnini sığdıramadığım için eklemedim",
+                text=quoted,
+            )
+        if self.op and self.op != "add_text" and self.shown is True:
+            # Prod 205cf2de: a patch to "Moray" was dropped and the review read as if Moray
+            # were missing, while it was on screen. The words stay; one change to them did not.
+            return say(
+                en="{text} is in your video, but I couldn't make one change to it fit",
+                tr="{text} videoda duruyor ama ona yapılacak bir değişikliği sığdıramadım",
+                text=quoted,
+            )
+        # Which it was is not known (a record saved before the op was kept), or the op and the
+        # composed rows disagree: the line claims neither that the words are there nor gone.
         return say(
             en="Left out one text change for {text} because I couldn't make it fit",
             tr="{text} için sığdıramadığım bir yazı değişikliğini eklemedim",
@@ -187,11 +208,14 @@ class TextDrop:
             "action": self.action,
             "asked": self.asked,
             **({"text": self.text[:160]} if self.text else {}),
+            **({"op": self.op} if self.op else {}),
+            **({"shown": self.shown} if self.shown is not None else {}),
         }
 
 
-# Drops whose note is "Left out one text change for ... because I couldn't make it fit". Past
-# `_FIT_LINES` of them (a composer that mistimed every label), they share one counted line.
+# Drops whose note is "Left out ... because I couldn't make it fit" (or its "is in your video"
+# form for a change to words that stay). Past `_FIT_LINES` of them (a composer that mistimed
+# every label), they share one counted line.
 _FIT_REASONS = frozenset({"replay_failed", "layer_shape"})
 _FIT_LINES = 3
 
@@ -218,6 +242,19 @@ def text_drop_notes(drops: Sequence[TextDrop]) -> list[str]:
         if note and note[:160] not in notes:
             notes.append(note[:160])
     return notes
+
+
+def with_shown(drops: Sequence[TextDrop], shown: Callable[[str], bool]) -> list[TextDrop]:
+    """``drops`` with each fit drop's words checked against the composed rows (``shown``).
+
+    The note's claim comes from these rows, not the op: a later kept edit can remove or rewrite
+    the words of a dropped change (KRI-1847 review)."""
+    return [
+        replace(drop, shown=shown(drop.text))
+        if drop.reason in _FIT_REASONS and drop.action == "dropped" and drop.text
+        else drop
+        for drop in drops
+    ]
 
 
 # The unified montage record's key for what its text pass left out (generation-scoped).
@@ -250,6 +287,8 @@ def finished_render_notes(
                 reason=row["reason"],
                 action="shrunk" if row.get("action") == "shrunk" else "dropped",
                 text=row.get("text") if isinstance(row.get("text"), str) else None,
+                op=row.get("op") if isinstance(row.get("op"), str) else None,
+                shown=row.get("shown") if isinstance(row.get("shown"), bool) else None,
                 asked=row.get("asked") is not False,
             )
         )

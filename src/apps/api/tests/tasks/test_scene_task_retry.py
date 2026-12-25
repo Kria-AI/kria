@@ -19,6 +19,7 @@ RETRYING = (
     "tasks.open_server_scene_set",
     "tasks.open_planned_scene_set",
     "tasks.run_chat_scene_actions",
+    "tasks.run_chat_cutaway_actions",
 )
 
 
@@ -33,6 +34,14 @@ def test_the_retry_budget_ends_inside_the_message_and_the_visibility_timeout(nam
 
 def test_the_sweep_runs_on_the_maintenance_queue_inside_the_visibility_timeout():
     task = celery_app.tasks["tasks.redrive_chat_scene_actions"]
+    route = celery_app.amqp.router.route({}, task.name, args=(), kwargs={})["queue"].name
+    entry = next(e for e in celery_app.conf.beat_schedule.values() if e["task"] == task.name)
+    assert route == "maintenance"
+    assert task.time_limit < entry["schedule"]
+
+
+def test_the_cutaway_sweep_runs_on_the_maintenance_queue_inside_the_visibility_timeout():
+    task = celery_app.tasks["tasks.redrive_chat_cutaway_actions"]
     route = celery_app.amqp.router.route({}, task.name, args=(), kwargs={})["queue"].name
     entry = next(e for e in celery_app.conf.beat_schedule.values() if e["task"] == task.name)
     assert route == "maintenance"

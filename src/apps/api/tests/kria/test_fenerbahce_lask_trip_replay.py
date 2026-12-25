@@ -38,6 +38,8 @@ CHECKS = (
     "words_date_it_without_footage",
     "footage_dates_a_typo",
     "a_later_turn_keeps_the_footage_date",
+    "a_later_turn_reads_last_week_on_its_day",
+    "one_day_threads_search_and_key_as_before",
     "basis_reads_the_day_asked",
     "checker_rejects_a_wrong_week",
     "trip_parts_get_their_own_facts",
@@ -48,7 +50,7 @@ CHECKS = (
     "part_research_inert_without_facts",
     "part_topics_in_the_basis",
     "kept_sources_follow_the_part",
-    "parts_yield_the_rows_first",
+    "parts_keep_a_window_beside_the_match",
     "every_design_keeps_part_facts_on_their_part",
     "one_search_per_topic",
 )

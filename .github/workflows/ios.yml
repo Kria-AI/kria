@@ -18,6 +18,20 @@ on:
         type: choice
         default: none
         options: [none, creation, projects, editor]
+      # KRI-1861: measure named unit tests' pass rate instead of running the regression (`repeat-tests` below).
+      repeat_tests:
+        description: "Repeat only these unit tests, comma separated (KriaTests/<Class>/<method>); empty runs the regression"
+        type: string
+        default: ""
+      repeat_count:
+        description: Times each named test runs on each runner
+        type: number
+        default: 20
+      repeat_runners:
+        description: Runners that each repeat the named tests (each is one hosted Mac; take a CI slot per runner)
+        type: choice
+        default: "1"
+        options: ["1", "2", "3"]
   push:
     branches: [main]
 
@@ -43,7 +57,8 @@ jobs:
 
   ios-tests:
     needs: changes
-    if: needs.changes.outputs.ios == 'true'
+    # A dispatch that names tests to repeat measures them alone (`repeat-tests`).
+    if: needs.changes.outputs.ios == 'true' && !inputs.repeat_tests
     # Keep this job id: build-and-test consumes its matrix aggregate as the
     # stable, fail-closed required check. Contracts are portable, so running
     # them on Ubuntu leaves the macOS runner for the native build sooner.
@@ -261,8 +276,74 @@ jobs:
           subsequent `main` push and can also be run with `workflow_dispatch`.
           EOF
 
+  # KRI-1861: a pass rate for named unit tests on hosted runners (docs/reviews/kri-1379-flaky-ios-tests.md). A
+  # dispatch with `repeat_tests` runs this job instead of the regression and its gate. Each copy builds from the
+  # warm cache, like `ios-tests`, and runs every named test `repeat_count` times with no retry; any failed
+  # iteration turns that copy red, and its summary gives each test's passes out of runs.
+  repeat-tests:
+    if: github.event_name == 'workflow_dispatch' && inputs.repeat_tests != ''
+    strategy:
+      fail-fast: false
+      # PR checks keep three of the five hosted Macs; a third copy waits for a free one.
+      max-parallel: 2
+      matrix:
+        copy: ${{ fromJSON(inputs.repeat_runners == '1' && '[1]' || inputs.repeat_runners == '2' && '[1, 2]' || '[1, 2, 3]') }}
+    runs-on: macos-15
+    # A warm leg needs about 9 min of setup and 2-12 min to compile; 20 runs of the two KRI-1861 tests take ~10 min.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      # The same cache identity as `ios-tests` (restore only: this job never saves).
+      - name: Identify the Xcode cache to restore
+        id: xcode-cache
+        run: |
+          echo "image=${ImageVersion:?Hosted runner image version is required for SDK caches}" >> "$GITHUB_OUTPUT"
+          echo "toolchain=$({ xcode-select -p; xcodebuild -version; } | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Hash the Xcode cache inputs
+        id: xcode-inputs
+        run: |
+          git ls-files -z -- src/apps/ios/project.yml ':(glob)src/apps/ios/**/Package.resolved' ':(glob)src/apps/ios/**/Package.swift' > "$RUNNER_TEMP/xcode-inputs"
+          test -s "$RUNNER_TEMP/xcode-inputs" || { echo "No Xcode cache inputs found" >&2; exit 1; }
+          echo "hash=$(xargs -0 shasum -a 256 < "$RUNNER_TEMP/xcode-inputs" | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Restore the Xcode build data
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            src/apps/ios/.derived-data/Build
+            src/apps/ios/.derived-data/SourcePackages
+            src/apps/ios/.derived-data/ModuleCache.noindex
+            src/apps/ios/.derived-data/SDKStatCaches.noindex
+            src/apps/ios/.derived-data/CompilationCache.noindex
+          key: ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-${{ github.sha }}
+          restore-keys: |
+            ios-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-cache.outputs.image }}-${{ steps.xcode-cache.outputs.toolchain }}-${{ steps.xcode-inputs.outputs.hash }}-
+      - name: Repeat the named unit tests
+        env:
+          KRIA_IOS_TEST_MODE: repeat
+          KRIA_RESTORE_INPUT_TIMES: "1"
+          KRIA_IOS_REPEAT_TESTS: ${{ inputs.repeat_tests }}
+          KRIA_IOS_REPEAT_COUNT: ${{ inputs.repeat_count }}
+        run: bash scripts/ios/verify.sh
+      - name: Upload the repeat run's results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-repeat-results-${{ matrix.copy }}
+          path: test-results/ios/
+          retention-days: 7
+          if-no-files-found: ignore
+
   build-and-test:
-    if: always()
+    if: always() && !inputs.repeat_tests
     needs: [changes, ios-tests]
     runs-on: ubuntu-latest
     # Covers only this gate's own steps (slowest green run 1.1 min).
@@ -280,7 +361,7 @@ jobs:
   # test_nightly_alert.py holds that and the schedule-only condition.
   nightly-alert:
     if: always() && github.event_name == 'schedule'
-    needs: [changes, ios-tests, build-and-test]
+    needs: [changes, ios-tests, repeat-tests, build-and-test]
     runs-on: ubuntu-latest
     # Reads a few job logs and makes three or four API calls.
     timeout-minutes: 10

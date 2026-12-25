@@ -98,7 +98,13 @@ SECTION_OPS: dict[str, frozenset[str]] = {
         }
     ),
     "captions": frozenset(
-        {"edit_caption", "replace_caption_text", "set_caption_timing", "set_caption_emphasis"}
+        {
+            "caption_clips",
+            "edit_caption",
+            "replace_caption_text",
+            "set_caption_timing",
+            "set_caption_emphasis",
+        }
     ),
     "music": frozenset({"swap_music", "remove_music", "set_mix", "set_user_song"}),
     "sfx": frozenset({"add_sfx", "patch_sfx", "remove_sfx"}),
@@ -195,6 +201,8 @@ NEVER_IN_SCOPE = frozenset(
         # KRI-1730: a scene ask starts work outside the draft, never a section edit.
         "request_scenes",
         "change_scene",
+        # KRI-1822: a clip offer starts work outside the draft, never a section edit.
+        "request_cutaway",
         # Opening the library or a prompt review is a separate creator action.
         "request_new_picture",
         "request_visual_variation",
@@ -212,7 +220,7 @@ SECTION_FAMILIES: dict[str, frozenset[str]] = {
     # every op of these families that does not belong to a flagged section.
     "title": frozenset({"title", "text", "render"}),
     "clips": frozenset({"clip", "transition", "text", "timed_overlay"}),
-    "captions": frozenset({"caption", "text"}),
+    "captions": frozenset({"caption", "text", "montage_captions"}),
     "music": frozenset({"music", "user_song"}),
     "sfx": frozenset({"sfx"}),
     "overlays": frozenset({"overlay", "visual_media", "text", "motion", "visual", "scene_segment"}),

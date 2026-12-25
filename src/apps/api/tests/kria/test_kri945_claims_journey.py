@@ -10,8 +10,9 @@ one way the fixes could tell the creator something the video will not show:
    wording withdraws it, approving new wording replaces it.
 3. Typed words that wait for a spoken word are not promised by the opening repair, which
    puts whole-video text at the start.
-4. Research done for one ask never proves another; a research limit holds the draft with its
-   precise reason; with research preview switched off a researched ask stays held as before.
+4. Research done for one ask never proves another; a research limit leaves the sourced text out
+   of the draft with its reason; with research preview switched off a researched ask stays held
+   as before.
 """
 
 from __future__ import annotations
@@ -21,11 +22,15 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 
 from app.agents._runtime import ModelInvocation
 from app.config import settings
 from app.database import engine as async_engine
+from app.database import sync_session
 from app.kria import research_preview
+from app.kria.drafts import KriaDraftDocument
+from app.models import CreatorAgentApproval, CreatorEditDraft
 from app.services.creative_copy_decisions import APPROVED_COPY_FACT
 from tests._prod_profile import apply_prod_profile
 from tests.kria import test_kri945_global_text_journey as journey
@@ -59,6 +64,8 @@ def _flags(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "kria_choice_questions_enabled", True)
     monkeypatch.setattr(settings, "kria_clip_selection_questions_enabled", True)
     monkeypatch.setattr(settings, "kria_research_preview_enabled", True)
+    # Held off for the same reason as the global-text journey (recorded answers, KRI-1879).
+    monkeypatch.setattr(settings, "informative_text_designs_enabled", False)
     memory = journey._MemoryRedis()
     monkeypatch.setattr(research_preview, "_redis", lambda: memory)
 
@@ -180,19 +187,19 @@ async def test_research_for_one_ask_never_proves_another(monkeypatch: pytest.Mon
     assert chat.unready() == {"r3": ("evidence_missing", NOT_RENDERED)}
 
 
-async def test_a_research_limit_holds_the_draft_with_its_reason(
+async def test_a_research_limit_leaves_the_sourced_text_out_with_its_reason(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A rejected sourced text is never shown, and never holds the draft back: the draft goes
+    ahead without it and names why in the creator's words, not the reviewer's (b165db1a)."""
     reason = "The causeway claim is not on the cited page."
     monkeypatch.setattr(journey._Models, "invoke", _review_rejects(reason))
     chat = await _approved(monkeypatch)
-    assert (chat.models.calls["search"], chat.readiness().get("ready")) == (1, False)
-    assert chat.unready() == {
-        "r1": (
-            "unsupported",
-            f"Sources could not be confirmed before approval: Research needs correction: {reason}",
-        )
-    }
+    assert (chat.models.calls["search"], chat.readiness().get("ready")) == (1, True)
+    assert "r1" not in {req.id for req in chat.brief().live()}
+    content = str(chat.replies[-1].content)
+    assert "The source check found a line its cited facts don't fully support." in content
+    assert reason not in content
 
 
 async def test_research_preview_off_keeps_the_researched_ask_held(
@@ -243,6 +250,72 @@ async def test_a_researched_montage_can_recover_after_a_writer_limit(
     assert chat.readiness()["ready"] is True
     assert chat.unready() == {}
     assert journey.SOURCED_TEXT in str(chat.replies[-1].content)
+
+
+def _card(chat: Chat) -> Any:
+    """The last turn's approval card, or None."""
+    with sync_session() as db:
+        return db.execute(
+            select(CreatorAgentApproval).where(CreatorAgentApproval.turn_id == chat.turn_ids[-1])
+        ).scalar_one_or_none()
+
+
+def _card_binding(chat: Chat) -> Any:
+    card = _card(chat)
+    with sync_session() as db:
+        draft = db.get(CreatorEditDraft, card.draft_id)
+        return KriaDraftDocument.model_validate(draft.snapshot_json).brief_binding
+
+
+async def _held_after_closed_card(monkeypatch: pytest.MonkeyPatch) -> Chat:
+    """A sourced montage on its card; the creator closes the card and asks for her talking
+    take, whose format cannot show sourced text before approval: the draft is held."""
+    montage = {"main_creator": _propose(intents=[]), "clip_intent_planner": []}
+    chat = await journey._approve_hook(monkeypatch, montage, speaking=True)
+    assert _card(chat) is not None and chat.models.calls["search"] == 1
+    await _dismiss_card(chat)
+    await chat.send(
+        "Use my talking take instead. Keep the approved hook and the sourced Cunda introduction.",
+        {
+            "main_creator": _propose(intents=[], montage_audio=journey._CAMERA_VOICE),
+            "clip_intent_planner": [],
+        },
+    )
+    assert _card(chat) is None and chat.unready()["r1"][0] == "unsupported"
+    return chat
+
+
+async def test_a_hold_never_calls_a_closed_draft_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Prod b165db1a, 05:37:51: "Your current draft is unchanged." after the creator's card had
+    been closed at 05:33:47. Nothing was left to approve."""
+    chat = await _held_after_closed_card(monkeypatch)
+    content = str(chat.replies[-1].content)
+    assert "unchanged" not in content
+    assert "I didn't make a new draft. The last one is no longer waiting for your approval." in (
+        content
+    )
+
+
+async def test_make_it_without_these_never_researches_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Prod b165db1a turn 3f215137: "Make it without these" named the sourced facts, research ran
+    again and the draft carried them anyway. The tap's draft leaves them out, searches nothing,
+    and pins them as waived so the render never searches them either."""
+    chat = await _held_after_closed_card(monkeypatch)
+    searched = chat.models.calls["search"]
+    await chat.send(
+        "Make it without these",
+        {"main_creator": _propose(intents=[]), "clip_intent_planner": []},
+        option="simpler_version",
+    )
+    assert chat.models.calls["search"] == searched
+    assert _card(chat) is not None
+    pinned = _card_binding(chat).prepared_research
+    assert pinned is not None and pinned["waived"] is True
+    assert journey.SOURCED_TEXT not in str(chat.replies[-1].content)
 
 
 async def test_the_writer_limit_follows_the_creators_turkish_reply(

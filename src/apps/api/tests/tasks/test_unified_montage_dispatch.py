@@ -470,6 +470,8 @@ def test_unresolved_contract_declines_as_a_typed_choice_before_any_planning(harn
         generation_id=job.assembly_plan["creator_generation_id"]
     ).rebind(unresolved=("I need capture times for every selected clip.",))
     job.assembly_plan[CONTRACT_FIELD] = contract.model_dump(mode="json")
+    # The typed decline is the enforce control. Production leaves this unstamped.
+    job.assembly_plan["creative_contract_check_mode"] = "enforce"
     speech = Mock(side_effect=AssertionError("planning started on an unresolved contract"))
     unified = Mock(side_effect=AssertionError("planning started on an unresolved contract"))
     failure = Mock(return_value=True)

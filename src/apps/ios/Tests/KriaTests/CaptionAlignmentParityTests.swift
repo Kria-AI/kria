@@ -25,7 +25,10 @@ import KriaMediaEngine
 ///  (d) the phone's guide numbers drift from the server's;
 ///  (e) a landscape caption is placed with portrait numbers.
 ///
-/// Measurements go to `.dev/caption-alignment-proof/report.json` with a half-size JPEG of every frame.
+/// KRI-1844 adds the fixture's `y_cases` (`testCaptionsSitAtTheSameHeightInPreviewAndSavedVideo`).
+///
+/// Measurements go to `.dev/caption-alignment-proof/report.json` (and `.dev/caption-height-proof/report.json`)
+/// with a half-size JPEG of every frame.
 @MainActor final class CaptionAlignmentParityTests: XCTestCase {
     /// Ink against an edge guide: half the 4 px outline plus the first or last glyph's side bearing (up to 9 px:
     /// the "M" and "!" of "Merhaba!" at 78 px, identical in all three surfaces). A cue pushed off its guide by the
@@ -36,6 +39,10 @@ import KriaMediaEngine
     private let parityTolerance = 4.0
     /// After the 0.4 s fade-in has settled.
     private let restOffset = 0.5
+    /// KRI-1844: preview against saved video, on the ink's vertical centre. Cap height and descenders sit unevenly
+    /// about the line box, and the preview splits a long cue into one-line pieces the saved video draws as one
+    /// block; a block hung from its bottom edge is about half a line (40+ px) off.
+    private let heightParityTolerance = 12.0
 
     func testCaptionsSitOnTheSameGuideInPreviewAndSavedVideo() async throws {
         let fixture = try loadFixture()
@@ -44,11 +51,12 @@ import KriaMediaEngine
         XCTAssertEqual(CaptionGuides.rightEdge, fixture.guides.rightEdge, accuracy: 1e-9, "phone and server right guide")
         XCTAssertEqual(CaptionGuides.sideWidthFraction, fixture.guides.sideWidth, accuracy: 1e-9, "phone and server side width")
 
-        let directory = try proofDirectory()
+        let directory = try proofDirectory("caption-alignment-proof")
         var report: [[String: Any]] = []
         for testCase in fixture.cases {
             let width = Double(testCase.canvas.width)
             let preview = try await phoneFrames(testCase, fixture: fixture, directory: directory)
+            XCTAssertTrue(preview.splitCue, "\(testCase.name) did not exercise split caption coverage")
             let saved = try await savedFrames(testCase, fixture: fixture, directory: directory)
             func anchored(_ ink: Ink) -> Double {
                 switch testCase.alignment {
@@ -88,6 +96,47 @@ import KriaMediaEngine
         try data.write(to: directory.appendingPathComponent("report.json"))
     }
 
+    /// KRI-1844: a caption sits at the same height in the preview, the preview's export and the saved video,
+    /// whether that height is the lane-wide `caption_meta.y_frac` alone (a chat move or the height slider on a
+    /// video whose style stores no y) or the style's own `position_y_frac`, at 0.30, 0.50, 0.70 and 0.78.
+    ///
+    /// Failure modes, written before the code:
+    ///  (f) the preview hangs a lane-wide y from the block's bottom edge while the saved video centres the block
+    ///      on it, so the preview caption sits about half a line above the saved one;
+    ///  (g) the style y stops meaning the block's centre in the preview;
+    ///  (h) a y at the top or middle of the band is placed differently in the preview and the saved video.
+    func testCaptionsSitAtTheSameHeightInPreviewAndSavedVideo() async throws {
+        let fixture = try loadFixture()
+        let directory = try proofDirectory("caption-height-proof")
+        var report: [[String: Any]] = []
+        for testCase in fixture.heightCases {
+            let spot = try XCTUnwrap(testCase.yFrac) * Double(testCase.canvas.height)
+            let preview = try await phoneFrames(testCase, fixture: fixture, directory: directory)
+            let saved = try await savedFrames(testCase, fixture: fixture, directory: directory)
+            // The saved video draws the server's layers, whose blocks the API's fixture test centres on the spot;
+            // this test holds the preview and its export to the saved video, and records each offset.
+            for (surface, frames) in [("preview", preview.live), ("preview-export", preview.exported), ("saved-video", saved)] {
+                for frame in frames {
+                    report.append(["case": testCase.name, "surface": surface, "cue": frame.label, "text": frame.text,
+                                   "ink_top_px": frame.ink.top, "ink_bottom_px": frame.ink.bottom, "spot_px": spot,
+                                   "offset_from_spot_px": frame.ink.centreY - spot])
+                }
+            }
+            for frame in saved {
+                for (surface, frames) in [("preview", preview.live), ("preview-export", preview.exported)] {
+                    guard let cue = frames.first(where: { $0.cueIndex == frame.cueIndex }) else {
+                        XCTFail("\(testCase.name): no \(surface) frame for cue \(frame.cueIndex)"); continue
+                    }
+                    XCTAssertEqual(cue.ink.centreY, frame.ink.centreY, accuracy: heightParityTolerance,
+                                   "\(testCase.name) \(frame.label): the \(surface) and the saved video put the caption at the same height " +
+                                   "(\(cue.ink.top)...\(cue.ink.bottom) against \(frame.ink.top)...\(frame.ink.bottom))")
+                }
+            }
+        }
+        let data = try JSONSerialization.data(withJSONObject: ["frames": report], options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: directory.appendingPathComponent("report.json"))
+    }
+
     // MARK: - Fixture
 
     private struct Guides { let leftEdge, center, rightEdge, sideWidth: Double }
@@ -97,8 +146,13 @@ import KriaMediaEngine
         let orientation: String
         let canvas: Canvas
         let alignment: String
-        let style: [String: JSONValue]
+        /// The phone's `caption_meta` for the edit the server compiled `layers` from.
+        let meta: [String: JSONValue]
         let layers: [PortableTextLayer]
+        /// How many of the fixture's cues the case draws (the first ones).
+        var cueCount = 3
+        /// KRI-1844: the spot the caption block is centred on, as a fraction of the canvas height.
+        var yFrac: Double?
     }
 
     private struct Fixture {
@@ -106,6 +160,7 @@ import KriaMediaEngine
         let cues: [EditorCaptionCue]
         let manifest: RenderAssetManifest
         let cases: [Case]
+        let heightCases: [Case]
     }
 
     private func loadFixture() throws -> Fixture {
@@ -122,22 +177,39 @@ import KriaMediaEngine
                              text: cue["text"] as? String ?? "", raw: [:])
         }
         XCTAssertEqual(cues.count, 3)
+        func json(_ value: Any?) throws -> [String: JSONValue] {
+            try JSONDecoder().decode([String: JSONValue].self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(value)))
+        }
         let cases = try XCTUnwrap(object["cases"] as? [[String: Any]]).map { value in
             Case(name: try XCTUnwrap(value["name"] as? String), orientation: try XCTUnwrap(value["orientation"] as? String),
                  canvas: try decode(Canvas.self, value["canvas"]), alignment: try XCTUnwrap(value["alignment"] as? String),
-                 style: try JSONDecoder().decode([String: JSONValue].self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(value["caption_editor_style"]))),
+                 meta: ["style": .string("sentence"), "appearance": .object(try json(value["caption_editor_style"]))],
                  layers: try decode([PortableTextLayer].self, value["layers"]))
         }
         XCTAssertEqual(Set(cases.map(\.name)), ["portrait-center", "portrait-left", "portrait-right",
                                                "landscape-center", "landscape-left", "landscape-right"])
+        let heightCases = try XCTUnwrap(object["y_cases"] as? [[String: Any]]).map { value in
+            Case(name: try XCTUnwrap(value["name"] as? String), orientation: "portrait", canvas: try decode(Canvas.self, value["canvas"]),
+                 alignment: "center", meta: try json(value["caption_meta"]), layers: try decode([PortableTextLayer].self, value["layers"]),
+                 cueCount: try XCTUnwrap(value["cue_count"] as? Int), yFrac: try XCTUnwrap(value["y_frac"] as? Double))
+        }
+        XCTAssertEqual(Set(heightCases.map(\.name)), Set(["lane", "style"].flatMap { shape in
+            ["0.30", "0.50", "0.70", "0.78"].map { "y-\(shape)-\($0)" } }))
+        // The lane cases carry no style y: that is the shape the preview used to hang from the block's bottom.
+        XCTAssertTrue(heightCases.filter { $0.name.hasPrefix("y-lane-") }.allSatisfy {
+            $0.meta["y_frac"]?.numberValue != nil && $0.meta["appearance"]?.objectValue?["position_y_frac"] == nil })
         return Fixture(guides: Guides(leftEdge: try XCTUnwrap(guides["left_edge"]), center: try XCTUnwrap(guides["center"]),
                                       rightEdge: try XCTUnwrap(guides["right_edge"]), sideWidth: try XCTUnwrap(guides["side_width"])),
-                       cues: cues, manifest: try decode(RenderAssetManifest.self, object["asset_manifest"]), cases: cases)
+                       cues: cues, manifest: try decode(RenderAssetManifest.self, object["asset_manifest"]), cases: cases,
+                       heightCases: heightCases)
     }
 
     // MARK: - Frames
 
-    private struct Ink { let left, right: Double }
+    private struct Ink {
+        let left, right, top, bottom: Double
+        var centreY: Double { (top + bottom) / 2 }
+    }
 
     private struct Frame {
         let cueIndex: Int
@@ -146,10 +218,10 @@ import KriaMediaEngine
         let ink: Ink
     }
 
-    private func proofDirectory() throws -> URL {
+    private func proofDirectory(_ name: String) throws -> URL {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<6 { root.deleteLastPathComponent() }
-        let directory = root.appendingPathComponent(".dev/caption-alignment-proof", isDirectory: true)
+        let directory = root.appendingPathComponent(".dev/\(name)", isDirectory: true)
         try? FileManager.default.removeItem(at: directory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
@@ -183,8 +255,9 @@ import KriaMediaEngine
     }
 
     /// The edit as the phone compiles it: the live preview and its own export.
-    private func phoneFrames(_ testCase: Case, fixture: Fixture, directory: URL) async throws -> (live: [Frame], exported: [Frame]) {
-        let duration = try XCTUnwrap(fixture.cues.map(\.endS).max()) + 0.1
+    private func phoneFrames(_ testCase: Case, fixture: Fixture, directory: URL) async throws -> (live: [Frame], exported: [Frame], splitCue: Bool) {
+        let cues = Array(fixture.cues.prefix(testCase.cueCount))
+        let duration = try XCTUnwrap(cues.map(\.endS).max()) + 0.1
         let (url, fingerprint) = try still(testCase.canvas, directory: directory)
         let asset = MediaAsset(id: "still", relativePath: url.lastPathComponent, fingerprint: fingerprint, duration: duration,
                                naturalSize: MediaSize(width: Double(testCase.canvas.width), height: Double(testCase.canvas.height)))
@@ -192,10 +265,9 @@ import KriaMediaEngine
         let clip = EditorClip(id: UUID(), assetID: UUID(), sourceClipIndex: 0, start: 0, end: duration, trimIn: 0, trimOut: duration,
                               sourceDuration: duration, slotID: "slot")
         let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: duration)],
-                                      captionMeta: ["style": .string("sentence"), "appearance": .object(testCase.style)],
-                                      captionCues: fixture.cues, orientation: testCase.orientation)
+                                      captionMeta: testCase.meta, captionCues: cues, orientation: testCase.orientation)
         XCTAssertEqual(NativeEditorRenderCompiler.canvas(for: document), testCase.canvas, testCase.name)
-        let items = fixture.cues.map { NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: $0.id), start: $0.startS, end: $0.endS) }
+        let items = cues.map { NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: $0.id), start: $0.startS, end: $0.endS) }
         let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
         let program = try compiler.compile(document: document, clips: [clip], items: items, sources: [0: source], deviceCaptions: true)
 
@@ -207,7 +279,7 @@ import KriaMediaEngine
         let preview = try await AVPlayerPreviewComposer(branding: .none).makePreview(recipe: program.recipe, assetURLs: program.assetURLs)
         var live: [Frame] = [], exported: [Frame] = []
         var testedDroppedPart = false
-        for (index, cue) in fixture.cues.enumerated() {
+        for (index, cue) in cues.enumerated() {
             let parts = program.recipe.textLayers.filter { cue.startS <= $0.start && $0.start < cue.endS }
                 .sorted { $0.start < $1.start }
             XCTAssertEqual(captionPartDefects(parts, cue: cue), [], "\(testCase.name) \(cue.id)")
@@ -228,9 +300,8 @@ import KriaMediaEngine
                                                 jpeg: directory.appendingPathComponent("\(testCase.name)-preview-export-\(part.id).jpg")))
             }
         }
-        XCTAssertTrue(testedDroppedPart, "\(testCase.name) did not exercise split caption coverage")
         try? FileManager.default.removeItem(at: output)
-        return (live, exported)
+        return (live, exported, testedDroppedPart)
     }
 
     /// The server's layers drawn by the phone engine: the saved video, with the Kria mark on top.
@@ -288,16 +359,19 @@ import KriaMediaEngine
         let ci = CIImage(cgImage: image, options: [.colorSpace: NSNull()])
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         context.render(ci, toBitmap: &bytes, rowBytes: width * 4, bounds: CGRect(x: 0, y: 0, width: width, height: height), format: .RGBA8, colorSpace: nil)
-        var left = width, right = -1
+        var left = width, right = -1, top = height, bottom = -1
         for row in 0..<height {
             for column in 0..<width {
                 let offset = (row * width + column) * 4
-                if bytes[offset] > 200, bytes[offset + 1] > 200, bytes[offset + 2] > 200 { left = min(left, column); right = max(right, column) }
+                if bytes[offset] > 200, bytes[offset + 1] > 200, bytes[offset + 2] > 200 {
+                    left = min(left, column); right = max(right, column); top = min(top, row); bottom = max(bottom, row)
+                }
             }
         }
         XCTAssertGreaterThan(right, left, "\(label) drew caption ink")
         let half = CIImage(cgImage: image).transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5))
         try context.writeJPEGRepresentation(of: half, to: jpeg, colorSpace: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)))
-        return Frame(cueIndex: cueIndex, label: label, text: text, ink: Ink(left: Double(left), right: Double(right + 1)))
+        return Frame(cueIndex: cueIndex, label: label, text: text,
+                     ink: Ink(left: Double(left), right: Double(right + 1), top: Double(top), bottom: Double(bottom + 1)))
     }
 }

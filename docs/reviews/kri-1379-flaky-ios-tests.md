@@ -144,3 +144,105 @@ Neither model reproduces it, before or after #2270, and no `main` run has failed
 waits are a 5 s `waitUntil` added by #2270 and two 5 s poll loops. Making them event-driven needs a way to
 await `DeviceRenderSessions`' queued re-reads, a change to a model-checked state machine
 (`verify-phone-render`) that this flake does not justify without a reproduction.
+
+## 5. KRI-1861: the scrub-follow and changed-scene tests
+
+CI: job 155059097812 (scrub) and job 155113624638 (scene), both on PR #2790, which changed no iPhone code (same
+iPhone tree as a green run). Job 155014462205 is a green run of the same code, for comparison. Each rerun cost about
+45 minutes. No reproduction on a Mac: the evidence is those logs and the repeat runs below.
+
+### `TimelineScrubFollowTests.testPreviewFollowsDragsAndReversalsAndSettlesOnTheCutFrame`
+
+Failure modes (written before editing):
+
+1. A back-and-forth leg with no new frame was excused only when shorter than two idle turn renders. On CI that limit
+   was 166-286 ms (six drives in the three runs) against legs of 200 ms plus timer overshoot, so timer jitter decided
+   the verdict.
+2. The calibration is idle, but the first turn after the flick starts with the preview still catching up on the flick:
+   it took 236 ms and 630 ms to show its new direction in two of those drives (about a second in earlier CI runs).
+3. A longer leg or a looser rule lets a preview that stopped following pass: the fix makes the test unfailable.
+4. App side: a turn's frames stop coming (the regression the rule exists for).
+
+Cause of the CI failures: 1, with 2 behind the slow legs. In job 155059097812 the first turn after the flick showed
+its first frame 236 ms after the turn, after its 200 ms leg had ended, and the limit was 212 ms. In job 155014462205
+two legs had no frame and were excused (limit 286 ms).
+
+Change in this PR: the report has a `legs` entry per leg (turn time, length, limit, first new frame, display and finger
+frames, verdict) and the failure message names each failing leg. The pass/fail rule is unchanged.
+
+What the repeat runs showed (2026-12-21, slower runners than on 2026-12-18):
+
+- On the current rule the test passed 20 of 20, but only 50 of 240 legs were long enough to be held to it: limits were
+  217-783 ms against 200 ms legs, and all 63 legs with no new frame were excused. On a slow runner the rule can hardly fail
+  (mode 3 already holds today); on a runner whose limit is near 200 ms it is the coin toss of the CI failures.
+- A candidate fix sized each leg `max(200 ms, 1.5 x two turn renders)` on the machine and gave the first turn after the
+  flick its own budget (`max(1.5 s, three floors)`), with a red control that withholds frames through a DEBUG seam.
+  Every leg was then held to the rule. It passed 40 of 40 drives with thumbnails off and 36 of 40 with thumbnails
+  loading. In the 4 failing drives the preview showed no new frame for 0.4-1.1 s in legs 2-4, right after the flick.
+  Those drives' flick frames took 0.9-1.6 s (95th percentile) against an idle two-render floor of 0.24-0.42 s.
+- So the remaining failures are not jitter. While the flick's thumbnails decode (one shared tile decoder, software
+  decode on the simulator), the preview sometimes stops following a turn for up to a second. An idle calibration
+  cannot predict it, and the drive's own measures cannot either: at the first turn the flick's delays are not known
+  yet (at most 0.45 s can be observed), and excusing legs shorter than the flick's delay afterwards makes the rule
+  unfailable on a congested runner (its red control would then fail).
+
+Follow-up, per review of the KRI-1861 PR (2026-12-21): this PR does not fix the stall. The app fix is separate work:
+give preview updates priority over thumbnail decoding during a drag, then repeat the test with thumbnails on and off,
+and replay on a physical iPhone. The stricter rule waits for that fix.
+
+The candidate fix is commit 217ba704b on `claude/kri-1861-flaky-tests-b4be80`.
+
+### `NativeEditorSessionTests.testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne`
+
+Failure modes (written before editing):
+
+1. The scene fixture (`istanbul.mp4`) is HLG HDR H.264. The preview converts any non-SDR source to SDR H.264 on first
+   use (`NativeVP9Source.prepare`), with no time limit, and caches it by content hash, so the first test in a run to
+   read it pays the whole conversion.
+2. The test waited 20 s, against the file's 60 s default.
+3. A failed test's rebuild is not cancelled and the conversion has no in-flight de-duplication, so it keeps converting
+   during the next test (14.65 s in the failing run).
+4. App side: the card keeps playing the old file, or Undo does not bring the earlier one back.
+5. App side: a rebuild that never settles.
+
+Cause: 1 and 2. This test, the first reader, took 6.17 s in the green run and was still `preparing` at 20.48 s in the
+red one; the next scene test then took 14.65 s and the one after it 0.31 s (a warm cache). Slow, not stuck.
+
+Change:
+
+- The scene helper writes a small SDR H.264 clip (90x160, 6 s, a colour per scene so each is its own file), which
+  plays without conversion. The tests are about which file plays; the conversion has its own tests
+  (`NativeVP9SourceTests`). This also covers the sibling scene tests and KRI-1822's version tests, which use the
+  same helper.
+- A DEBUG seam, `NativeEditorSession.finishSourcePreviewForTesting()`, returns once the rebuild the last edit asked
+  for has settled (or its task ended without settling it). The test awaits it and then the condition, both within the
+  file's 60 s.
+- The failure message carries `sourcePreviewProgressForTesting` (state, preparation step, last settled rebuild against
+  the last one asked for) and the preview's own diagnostics record (`source-prepare` steps, downloads, failures),
+  which is also attached to the failed test.
+
+The duplicate conversion (mode 3) is a product improvement, proposed separately: it is not needed for these tests.
+
+### Measuring a pass rate on CI
+
+`ios.yml` has a manual repeat job. It builds like the unit leg and runs only the named unit tests `repeat_count` times
+on each of 1 to 3 runners (at most 2 at once), with no retry and no stop at the first failure; each runner's summary
+gives every test's passes out of runs. It replaces the regression for that dispatch. Each runner is one hosted Mac
+for 30 to 60 minutes, so take a CI slot first and start one dispatch at a time.
+
+```bash
+gh workflow run ios.yml --repo Kria-AI/kria --ref <branch> \
+  -f repeat_tests="KriaTests/TimelineScrubFollowTests/testPreviewFollowsDragsAndReversalsAndSettlesOnTheCutFrame,KriaTests/NativeEditorSessionTests/testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne" \
+  -f repeat_count=20 -f repeat_runners=1
+```
+
+For the "before" run the scene test removed its converted copy before each run, so every iteration paid the cold
+conversion the CI failures paid.
+
+| Run | Code | Scrub follow | Changed scene |
+| --- | --- | --- | --- |
+| before | `main` at b5e9b647a + the per-leg report; the scene converted cold every run | 20/20 (50 of 240 legs held to the rule) | 20/20, median 10.1 s, slowest 19.9 s against the 20 s wait |
+| after | the scene fix and the candidate scrub fix above | 36/40 (all 4 failures with thumbnails loading) | 40/40, median 2.0 s, slowest 14.9 s |
+
+Runs: before https://github.com/Kria-AI/kria/actions/runs/50704656826, after
+https://github.com/Kria-AI/kria/actions/runs/50704620831 (20 iterations per runner; 1 runner before, 2 after).

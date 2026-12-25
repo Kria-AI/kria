@@ -78,6 +78,9 @@ Eighth review of #2314 (prod fba2c864 replayed live), written before the fixes:
      render too (failure mode 10 still holds);
  32. a row cut to the video's end keeps less than one frame and is drawn unreadably with no
      note, where a row that cannot be shown is left out and said.
+
+KRI-1847 (prod 205cf2de): a left-out added row is named as left out, and a left-out change to a
+row still on screen says the row is there (`test_kri1847_honest_receipts`).
 """
 
 from __future__ import annotations
@@ -285,7 +288,7 @@ GATES = [
     Gate(
         "replay_failed",
         lambda snap: [_add(GOOD), _after_end("Past the end")(snap)],
-        note="Left out one text change for “Past the end” because I couldn't make it fit",
+        note="Left out “Past the end” because I couldn't make it fit",
         gone="Past the end",
     ),
     Gate(
@@ -328,7 +331,7 @@ GATES = [
     Gate(
         "replay_failed_twice",
         lambda snap: [_add(GOOD), _after_end("Past the end")(snap), _after_end("Also past")(snap)],
-        note="Left out one text change for “Past the end” because I couldn't make it fit",
+        note="Left out “Past the end” because I couldn't make it fit",
         gone="Also past",
         reasons=("replay_failed", "replay_failed"),
     ),
@@ -346,14 +349,14 @@ GATES = [
             _add(GOOD),
             _add("Almost gone", snap["total_duration_s"] - 0.01, snap["total_duration_s"] + 3),
         ],
-        note="Left out one text change for “Almost gone” because I couldn't make it fit",
+        note="Left out “Almost gone” because I couldn't make it fit",
         gone="Almost gone",
         reasons=("replay_failed",),
     ),
     Gate(
         "layer_shape",
         _paired,
-        note=f"Left out one text change for {_quoted(BOTTOM)} because I couldn't make it fit",
+        note=f"{_quoted(BOTTOM)} is in your video, but I couldn't make one change to it fit",
         kept=_sentences(BOTTOM)[0],
         brief=CreativeBrief(
             version=1,

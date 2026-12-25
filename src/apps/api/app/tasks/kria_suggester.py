@@ -27,15 +27,12 @@ no spend) and the per-user daily limit (``KRIA_SUGGESTER_DAILY_LIMIT_PER_USER``)
 
 from __future__ import annotations
 
-import asyncio
 import time
 import uuid
 from contextlib import nullcontext
 from typing import Any
 
 import structlog
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
 
 from app.agents._runtime import (
     AiBudgetExceededError,
@@ -72,6 +69,8 @@ from app.services.suggestion_serve import (
     thread_busy,
     with_transcripts,
 )
+from app.tasks.worker_loop import run as worker_run
+from app.tasks.worker_loop import session as worker_session
 from app.worker import celery_app
 
 log = structlog.get_logger()
@@ -118,25 +117,25 @@ def _fallback_reason(exc: BaseException) -> str:
 async def _prepare(
     thread_id: str, language: str | None, protocol: int | None, *, defer_when_busy: bool = False
 ) -> tuple[SuggestionContext, CandidatePlan] | str:
-    """Load the thread and build its candidates. A str is a skip reason."""
-    # Each run plans inside a fresh `asyncio.run` loop and asyncpg connections cannot cross
-    # loops: use an unpooled engine that lives for this loop only (as run_kria_turn does).
-    engine = create_async_engine(settings.asyncpg_database_url, poolclass=NullPool)
-    try:
-        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-            thread = await db.get(CreationThread, uuid.UUID(thread_id))
-            if thread is None:
-                return "ignored"
-            if not settings.suggestion_chips_for(thread.creator_id):
-                return "flag_off"
-            if defer_when_busy and await thread_busy(db, thread):
-                return "busy"
-            ctx = await load_suggestion_context(db, thread, None, protocol, language_hint=language)
-            ctx = await with_transcripts(db, thread, ctx)
-            # The same call the GET makes, so both sides always key the cache identically.
-            return ctx, await plan_for(db, thread, ctx)
-    finally:
-        await engine.dispose()
+    """Load the thread and build its candidates. A str is a skip reason.
+
+    Runs on the worker loop, which keeps one pooled engine for this process.
+    A fresh loop plus ``NullPool`` opened a new Postgres connection on every
+    suggestion; that handshake was most of this call. Live planning stays on
+    its own unpooled engine (see ``kria_runtime._plan_with_live_agent``).
+    """
+    async with worker_session() as db:
+        thread = await db.get(CreationThread, uuid.UUID(thread_id))
+        if thread is None:
+            return "ignored"
+        if not settings.suggestion_chips_for(thread.creator_id):
+            return "flag_off"
+        if defer_when_busy and await thread_busy(db, thread):
+            return "busy"
+        ctx = await load_suggestion_context(db, thread, None, protocol, language_hint=language)
+        ctx = await with_transcripts(db, thread, ctx)
+        # The same call the GET makes, so both sides always key the cache identically.
+        return ctx, await plan_for(db, thread, ctx)
 
 
 def _event(name: str, **fields: Any) -> None:
@@ -170,7 +169,7 @@ def kria_suggester(  # noqa: ANN201
         protocol = protocol if protocol is not None else hint.get("protocol")
     refresh = trigger in REFRESH_TRIGGERS and editor_triggers_on()
     try:
-        prepared = asyncio.run(
+        prepared = worker_run(
             _prepare(thread_id, language, protocol, defer_when_busy=True)
             if refresh
             else _prepare(thread_id, language, protocol)

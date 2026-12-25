@@ -248,9 +248,22 @@ def _render_prompt(manifest) -> str:
 def test_the_planner_is_taught_the_field_only_while_the_rollout_is_open(monkeypatch):
     from app.agents.main_creator import _insert_clip_section
 
-    section = _insert_clip_section(cutaways_open=False)
     _open(monkeypatch, insert=True)
     manifest = _julio_manifest()
+    # The section with the planner's own cutaway gate: production opens the full-screen clip
+    # lane on this manifest (clip sound windows + cutaway sound, recorded by KRI-1879).
+    section = _insert_clip_section(
+        cutaways_open=bool(capabilities.talking_footage_cutaways(manifest))
+    )
+    open_prompt = _render_prompt(manifest)
+    assert section in open_prompt
+    # The byte check below is of the insert section alone, so the full-screen clip lane is
+    # closed for it: while that lane is open its own section changes with the insert lane (the
+    # one clarifying question; L2-L4 and M4 in test_insert_and_cutaway_lanes.py).
+    monkeypatch.setattr(settings, "phone_talking_mention_cutaways_enabled", False)
+    monkeypatch.setattr(settings, "phone_talking_cutaway_sound_enabled", False)
+    assert capabilities.talking_footage_cutaways(manifest) is None
+    section = _insert_clip_section(cutaways_open=False)
     open_prompt = _render_prompt(manifest)
     assert section in open_prompt
     monkeypatch.setattr(settings, "phone_talking_insert_clips_enabled", False)
@@ -452,23 +465,31 @@ def test_a_closed_rollout_leaves_the_brief_section_byte_identical_to_before_inse
 
 def test_the_creator_prompt_with_the_brief_on_changes_only_while_inserts_are_open(monkeypatch):
     from app.agents.main_creator import (
-        _BRIEF_PROMPT_SECTION,
         brief_prompt_section,
         chosen_videos_taught,
-        sfx_ask_taught,
-        with_chosen_videos_brief,
-        with_sfx_ask_brief,
+        photo_placement_taught,
+        speaker_full_opening_taught,
     )
 
     _open(monkeypatch, insert=False)
     manifest = _julio_manifest()
     closed = _brief_prompt(manifest)
     assert "insert_clip" not in closed and "IN THE MIDDLE of the talk" not in closed
-    # KRI-1523: a several-clip Talking manifest is taught the typed `selected_media_ids` fact.
+    # The shared section the planner builds for this manifest, with the planner's own gates
+    # (KRI-1523 chosen videos, KRI-1561 sound effects and the parts other recorded switches add,
+    # such as the long-request cap: KRI-1879), so only the insert lane differs below.
     chosen = chosen_videos_taught(manifest)
-    base = with_chosen_videos_brief(_BRIEF_PROMPT_SECTION) if chosen else _BRIEF_PROMPT_SECTION
-    # KRI-1561: while a writer's gate is open the shared section carries the sound-effects fact.
-    base = with_sfx_ask_brief(base) if sfx_ask_taught() else base
+
+    def section(inserts_open: bool) -> str:
+        return brief_prompt_section(
+            inserts_open,
+            speaker_full_opening_taught(manifest),
+            chosen,
+            photo_placement_open=photo_placement_taught(manifest),
+        )
+
+    base = section(False)
+    assert "insert_clip" not in base
     assert "\n" + base in closed
     # A montage / single-clip manifest is untouched even with the rollout open.
     monkeypatch.setattr(settings, "phone_talking_insert_clips_enabled", True)
@@ -481,8 +502,8 @@ def test_the_creator_prompt_with_the_brief_on_changes_only_while_inserts_are_ope
     )
     assert "insert_clip" not in _brief_prompt(montage)
     opened = _brief_prompt(manifest)
-    assert "\n" + brief_prompt_section(True, chosen_videos_open=chosen) in opened
-    assert opened.replace(brief_prompt_section(True, chosen_videos_open=chosen), base) != opened
+    assert "\n" + section(True) in opened
+    assert opened.replace(section(True), base) != opened
 
 
 def test_the_brief_extractor_prompt_teaches_inserts_only_when_told_they_are_open():

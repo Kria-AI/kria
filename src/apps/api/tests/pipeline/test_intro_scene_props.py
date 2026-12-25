@@ -23,6 +23,7 @@ import dataclasses
 import itertools
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -648,11 +649,16 @@ def _font_measured_masked(value, parent: str = ""):
     return value
 
 
+@pytest.mark.skipif(
+    sys.platform == "darwin",
+    reason="the Turkish 'Over the Rainbow' card look measures a few px apart on macOS vs the "
+    "CI/prod Linux Skia build (KRI-1848); CI (Linux) still runs this",
+)
 def test_card_looks_on_a_framing_with_room_are_stage_bs_byte_for_byte(monkeypatch):
     """The card looks the offer makes where the cards fit off her face (rows, cards, windows,
     previews), EN and TR, equal the golden captured from stage B before cards could pop over
     her, except the font measurements in `_FONT_MEASURED`. `KRI1615_CLEAN_REGENERATE=1`
-    rewrites it; only a reviewed look change may."""
+    rewrites it; only a reviewed look change may, and only on Linux (CI or the prod image)."""
     from app.cli import intro_styles_fixtures as fx
     from app.cli import verify_intro_styles as styles
     from app.config import settings

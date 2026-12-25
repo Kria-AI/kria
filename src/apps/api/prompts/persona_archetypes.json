@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-29-research-23",
+  "version": "2026-12-06-research-24",
   "_comment": "Persona pool / style types mined by the weekly /research-tiktok agent. Style references only — never reproduced verbatim. Seeded 2026-05-29 from 4 public accounts; 2026-05-30 added optional `performance` (best representative post per lane) so the persona generator surfaces proven lanes first. The agent grows this each week (dedup by id). PERSONA_PROMPT_VERSION is a fingerprint of this file, so an edit needs no prompt-version bump.",
   "archetypes": [
     {
@@ -302,6 +302,30 @@
         "engagement_rate": 0.021,
         "view_index": 7.2,
         "sampled_at": "2026-11-29"
+      }
+    },
+    {
+      "id": "self-development-cultural-narrator-01",
+      "niche": "lifestyle & personal growth",
+      "summary": "You blend self-development reading practices — morning pages, creative habit books, philosophical rituals — with everyday lifestyle content, often bridging your native language and global cultural references. You are the friend who has read the book you haven't, and frames growth as a beautiful daily practice rather than a productivity grind.",
+      "tone": "thoughtful, bilingual, inviting — the friend who has done the inner work and genuinely wants to share it",
+      "content_pillars": [
+        "self-development reading rituals (morning pages, books, journaling)",
+        "lifestyle and beauty tools reviewed from personal experience",
+        "affordable alternatives to aspirational luxury",
+        "candid philosophical captions in your natural voice"
+      ],
+      "audience": "aesthetically curious people who want depth alongside beauty — they follow for the taste and stay for the growth",
+      "sample_hooks": [
+        "I started [book/practice] and here's what it did",
+        "how I actually do [growth ritual]",
+        "looks like [luxury reference] but [the real story]"
+      ],
+      "source": "tiktok:@nermozdemir (2026-12)",
+      "performance": {
+        "engagement_rate": 0.042,
+        "view_index": 1.1,
+        "sampled_at": "2026-12-06"
       }
     },
     {

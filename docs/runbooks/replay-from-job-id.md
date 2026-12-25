@@ -394,6 +394,7 @@ Each value is validated against its `Settings` type (strict, from JSON), by `set
 | `default` | The code default. Production may override it; that was not read. Unconfirmed. |
 | `legacy-fly-digest-2026-10-08` | The flag shared `PHONE_RENDERING_ENABLED`'s Fly secret digest on that date (the former hand list). A digest comparison, no value read. Later changes are not in it. |
 | `live:phone-render-config` | Read from production with `GET /admin/kria/phone-render-config` (names, no secret). |
+| `fly-digest:<date>` | `refresh --fly-digests` on that date: the secret's digest equals `PHONE_RENDERING_ENABLED`'s (true) or `CLOUD_RENDER_EXECUTION_ENABLED`'s (false), or the secret is unset (code default). Names and digests only, no value read. |
 | `decisions-md:<date>`, `runbook:<name>` | A value the repo's own docs record as applied in production (for example `IOS_DEVICE_ONLY_MODE=true` and `CLOUD_RENDER_EXECUTION_ENABLED=false`, DECISIONS.md 2026-11-02). Only as current as the doc. |
 | `job-data:<what>-<date>` | Inferred from production job records read with `GET /admin/jobs/<id>/debug` (for example every sampled job carries `creator_brief_binding`, so `KRIA_BRIEF_BINDING_ENABLED` is on). |
 
@@ -417,7 +418,8 @@ What is approximated:
   allowlists only ever add accounts (empty admits nobody). A job whose account sits inside an
   allowlist in production but not in the replay takes a different path; where a job record
   proves the cohort is on (brief binding), the global flag is set instead.
-* Values changed after 2026-10-08 that no doc records are missing. `check` fails when a doc
+* Values changed since the last `refresh --fly-digests` (2026-12-19, KRI-1879) are missing until
+  someone runs it again; it needs `fly` logged in, so CI cannot. `check` fails when a doc
   line says a setting is "ON in prod" and the snapshot has it off (CLAUDE.md,
   agents/DECISIONS.md, `docs/runbooks`, `docs/pipelines`); other phrasings, such as an applied
   `fly secrets set` in a decision record, are only caught if someone runs `set` for them.
@@ -442,10 +444,17 @@ Refresh without reading a Fly secret value:
 ```bash
 cd src/apps/api
 python scripts/prod_flag_snapshot.py refresh --live      # re-reads phone-render-config, keeps recorded evidence
+python scripts/prod_flag_snapshot.py refresh --fly-digests  # same live read, then every boolean Fly secret's digest
 python scripts/prod_flag_snapshot.py set KRIA_FOO_ENABLED=true \
   --source "claude-md:2026-11-13" --describe "CLAUDE.md says ON in prod"
 python scripts/prod_flag_snapshot.py check                # exit 1 if Settings and snapshot disagree
 ```
+
+`--fly-digests` changes only an entry that disagrees with Fly and holds a code default or an
+older digest comparison. Stronger evidence that disagrees (job data, a live read, a decision
+record) is kept and printed for a person to reconcile: `EDIT_PROPOSAL_SEMANTIC_ENABLED` has the
+"true" digest, but 2026-11-14 job data shows the route never runs it. A secret whose digest matches
+neither reference, or one that is staged and not deployed, is printed and left alone.
 
 Evidence order: a newer production observation (a live read, job data, a digest comparison)
 outranks a doc line written before it. A doc line outranks an observation only when it records a

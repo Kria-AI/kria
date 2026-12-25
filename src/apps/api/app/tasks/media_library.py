@@ -137,7 +137,9 @@ MEDIA_ANALYSIS_MAX_REDISPATCHES = 3
 _REDISPATCH_COUNT_KEY = "_analysis_redispatches"
 
 
-@celery_app.task(name="tasks.reconcile_media_library_analysis")
+# Beat every 300 s on `light`. A cut run rolls back its flags, so the next
+# run re-sends what this one had not committed (KRI-1650 FM11).
+@celery_app.task(name="tasks.reconcile_media_library_analysis", soft_time_limit=60, time_limit=90)
 def reconcile_media_library_analysis() -> int:
     """Bounded durable-publication recovery after a broker failure or worker crash."""
     if not settings.media_library_enabled:

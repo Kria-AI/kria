@@ -15,6 +15,7 @@ import SwiftUI
 /// | `KRIA_FIXTURE_FULL_PROJECTION_MS`| extra delay on `GET /creation-threads/<id>?projection=full` (server lock/repair)|
 /// | `KRIA_CHAT_SEED_THREADS`         | the account already has this many chats (newest first, paged by `limit/cursor`) |
 /// | `KRIA_CHAT_LONG_HISTORY`         | `1` = 24 messages (legacy), any other integer = that many, in every chat        |
+/// | `KRIA_CHAT_MIXED_HISTORY`        | a new chat is a Montage chat of mixed row heights: `100` = about 100 events, `first` = clips, no message (KRI-1846) |
 /// | `KRIA_FIXTURE_EXPIRED_TOKEN`     | the stored session is expired: first request 401s until `auth/mobile/refresh`   |
 /// | `KRIA_GALLERY_ITEMS`             | the library holds this many finished videos, paged 60 at a time                  |
 /// | `KRIA_FIXTURE_UPLOAD_TICKS`      | `1` = an upload reports progress ten times a second                             |
@@ -72,6 +73,20 @@ enum PerfFixture {
     static var longHistoryCount: Int? {
         guard let raw = env["KRIA_CHAT_LONG_HISTORY"], let value = Int(raw), value > 0 else { return nil }
         return value == 1 ? 24 : value
+    }
+
+    /// `KRIA_CHAT_MIXED_HISTORY` (KRI-1846): a new chat opens as a Montage chat of mixed row heights (see
+    /// `ChatUITestTransport.mixedHistory`). An integer is about that many events; `first` is a new chat with clips
+    /// added and no message yet.
+    enum MixedHistory: Equatable {
+        case long(Int)
+        case firstMessage
+    }
+
+    static var mixedHistory: MixedHistory? {
+        guard let raw = env["KRIA_CHAT_MIXED_HISTORY"] else { return nil }
+        if raw == "first" { return .firstMessage }
+        return Int(raw).flatMap { $0 > 0 ? .long($0) : nil }
     }
 
     // MARK: Latency

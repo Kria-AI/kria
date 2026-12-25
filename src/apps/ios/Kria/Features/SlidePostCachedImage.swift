@@ -81,11 +81,18 @@ struct SlidePostCachedImage: View {
         .task(id: lookIdentity) {
             lookedImage = nil; lookedIdentity = lookIdentity; lookFailed = false
             guard needsLook, let full else { return }
+            // A drag changes the identity on every step (a Zoom drag to 2.4x crosses 28), and a detached pass does not
+            // follow this task's cancellation, so every step used to render: seconds each on a slow device. The stand-in
+            // already shows each step, so only the value the drag rests on renders. A newer step cancels this wait, or a
+            // pass still queued, before any pixel work.
+            do { try await Task.sleep(for: Self.lookSettle) } catch { return }
             do {
                 let canvas = lookCanvas, preset = lookPreset, framing = crop, bars = fit, turn = tilt
-                let image = try await Task.detached(priority: .userInitiated) {
-                    try SlidePostOnDeviceRender.lookedImage(full, pixels: canvas, preset: preset, crop: framing, fit: bars, tilt: turn)
-                }.value
+                let pass = Task.detached(priority: .userInitiated) {
+                    try Task.checkCancellation()
+                    return try SlidePostOnDeviceRender.lookedImage(full, pixels: canvas, preset: preset, crop: framing, fit: bars, tilt: turn)
+                }
+                let image = try await withTaskCancellationHandler { try await pass.value } onCancel: { pass.cancel() }
                 guard !Task.isCancelled else { return }
                 lookedImage = image
             } catch { if !Task.isCancelled { lookFailed = true } }
@@ -146,6 +153,8 @@ struct SlidePostCachedImage: View {
     }
 
     private static let log = Logger(subsystem: "com.kria.app", category: "slidepost-images")
+    /// How long the look identity must hold still before the exact pass starts.
+    private static let lookSettle: Duration = .milliseconds(250)
 
     /// Memory, then the pinned working set, then (previews only) a synchronous disk read: the selected slide
     /// must never fall back to the blurred thumbnail when its decoded copy is merely a few ms away.

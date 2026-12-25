@@ -3531,6 +3531,101 @@ async def test_creation_approval_pins_raw_history_after_choice_and_recovers_over
         await async_engine.dispose()
 
 
+def test_each_pinned_message_keeps_the_day_it_was_sent() -> None:
+    """KRI-1860: "last week" is read on the day its message was sent, so the pinned request
+    carries each message's UTC day. A re-sent copy, a removed waiting message and an empty one
+    add no words to the request (KRI-552, Steer now) and so no day either; the text and its days
+    come from one list and cannot disagree."""
+    from app.kria.request_budget import creator_messages_sync, creator_request_text_sync
+    from app.tasks.kria_runtime import _dated_creator_request_sync, _full_creator_request_sync
+
+    _user_id, thread_id, _session_id = _seed_runtime_project()
+    removed_turn = str(uuid.uuid4())
+
+    def at(day: int, hour: int) -> datetime:
+        return datetime(2026, 12, day, hour, tzinfo=UTC)
+
+    rows = [
+        ("user", "message", "Last week I went to the match", {}, at(18, 9)),
+        # A re-sent copy (KRI-552) on another day: no words, so no day.
+        ("user", "message", "Last week I went to the match", {"duplicate_of": "x"}, at(19, 9)),
+        # A waiting message the creator removed (Steer now): gone with its day.
+        (
+            "user",
+            "message",
+            "Yesterday was the market",
+            {"turn_id": removed_turn, "turn_status": "queued"},
+            at(21, 9),
+        ),
+        (
+            "system",
+            "turn_cancelled",
+            None,
+            {"turn_id": removed_turn, "removed_while_waiting": True},
+            at(21, 10),
+        ),
+        ("user", "message", "   ", {}, at(22, 9)),
+        # 23:30 UTC is still the 30th, whatever her clock said.
+        ("user", "message", "Make the title bigger", {}, at(30, 23)),
+        # After the turn's source message: not part of its request.
+        ("user", "message", "Today we filmed the stadium", {}, at(31, 9)),
+    ]
+    with sync_session() as db:
+        for offset, (role, event_type, content, payload, created) in enumerate(rows):
+            db.add(
+                CreationThreadEvent(
+                    thread_id=thread_id,
+                    sequence=2 + offset,
+                    revision=3 + offset,
+                    role=role,
+                    event_type=event_type,
+                    content=content,
+                    payload=payload,
+                    created_at=created,
+                )
+            )
+        db.commit()
+        source_sequence = 2 + len(rows) - 2
+        messages = creator_messages_sync(db, thread_id=thread_id, through_sequence=source_sequence)
+        request = creator_request_text_sync(
+            db, thread_id=thread_id, through_sequence=source_sequence
+        )
+        pinned, dated = _dated_creator_request_sync(
+            db, thread_id=thread_id, through_sequence=source_sequence
+        )
+        whole = creator_messages_sync(db, thread_id=thread_id, through_sequence=None)
+        assert messages == [
+            ("Last week I went to the match", datetime(2026, 12, 18).date()),
+            ("Make the title bigger", datetime(2026, 12, 30).date()),
+        ]
+        assert request == "Last week I went to the match\nMake the title bigger"
+        assert "\n".join(text for text, _day in messages) == request
+        assert (
+            pinned
+            == request
+            == _full_creator_request_sync(db, thread_id=thread_id, through_sequence=source_sequence)
+        )
+        assert dated == tuple(messages)
+        assert whole[-1] == ("Today we filmed the stadium", datetime(2026, 12, 31).date())
+
+        # Over the length budget the request is refused, and with it every day.
+        db.add(
+            CreationThreadEvent(
+                thread_id=thread_id,
+                sequence=2 + len(rows),
+                revision=3 + len(rows),
+                role="user",
+                event_type="message",
+                content="x" * 12001,
+                payload={},
+            )
+        )
+        db.commit()
+        assert _dated_creator_request_sync(
+            db, thread_id=thread_id, through_sequence=2 + len(rows)
+        ) == (None, ())
+
+
 # ---------------------------------------------------------------------------
 # KRI-558: the AI says what it changed (editor turns) and stays quiet until render (drafts)
 # ---------------------------------------------------------------------------
@@ -3600,7 +3695,7 @@ def _seed_lisbon_editor_job(user_id, thread_id, session_id) -> list[str]:  # noq
             "Make the lisbon text smaller",
             {"size_scale": 0.8},
             "first",
-            "Done: Made 'Must visit spots in Lisbon' smaller (52→41.6px).",
+            "Done: Made 'Must visit spots in Lisbon' smaller.",
         ),
     ],
 )
@@ -4311,9 +4406,14 @@ async def test_mixed_editor_text_preview_survives_chat_delivery_without_draft_or
         result = await asyncio.to_thread(run_kria_turn.run, accepted.turn_id)
         assert result == {"turn_id": accepted.turn_id, "status": "completed"}
         assert "each timeline occurrence" in prompts[0]
+        count = len(expected_order)
         for index, media in enumerate(expected_order):
             kind = "video" if media.startswith("v") else "image"
-            assert f"{index}. media_id={media!r} media_kind={kind!r}" in prompts[0]
+            last = " last=true" if index == count - 1 else ""
+            assert (
+                f"position={index + 1}/{count} slot_index={index}{last} "
+                f"media_id={media!r} media_kind={kind!r}"
+            ) in prompts[0]
 
         with sync_session() as db:
             turn = db.get(CreatorAgentTurn, uuid.UUID(accepted.turn_id))

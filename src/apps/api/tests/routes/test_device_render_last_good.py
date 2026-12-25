@@ -143,6 +143,9 @@ def test_a_contract_failing_edit_leaves_the_published_artifact_byte_identical(mo
 
 def test_pinning_a_recipe_that_breaks_the_contract_never_touches_the_record(monkeypatch):
     job = _published_job(monkeypatch)
+    # Creative checks on a production render note and ship. This pin is the strict
+    # guard: an approved job still in enforce must refuse and leave the record alone.
+    job.assembly_plan["creative_contract_check_mode"] = "enforce"
     before = _snapshot(job)
     request = device_status(job, VARIANT).request
     # Same recipe, next revision, but the approved text is now absent from it.

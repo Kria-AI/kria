@@ -247,6 +247,9 @@ class UnifiedClip:
     kind: str = "video"
     # Where it was filmed (``ClipPlace.label``), for story parts. None without a geocoded place.
     place: str | None = None
+    # Its city and country without the neighbourhood (``story_parts.city_of``), for a story
+    # part's own search (KRI-1859). None without a geocoded city.
+    city: str | None = None
     # The creator manifest's id (``asset-<uuid>`` for a Visual), which brief
     # scopes and resolved clip intents use. None means ``media_id``.
     manifest_id: str | None = None
@@ -255,6 +258,8 @@ class UnifiedClip:
     source_filename: str = ""
     user_context: str = ""
     content_hash: str | None = None
+    # The camera's number in the phone file name (``story_parts.camera_number``), for story parts.
+    camera_number: int | None = None
 
     @property
     def ref_id(self) -> str:
@@ -702,8 +707,10 @@ class UnifiedMontagePlan:
     visual_ids: list[str] = field(default_factory=list)
     # The parts the order followed (``ordering_basis == "story_parts"``), else empty.
     story_parts: list[StoryPart] = field(default_factory=list)
-    # The parts the played footage was filmed in, whoever set the order: what the text over
-    # each part is written from (``CREATOR_WORDS_TEXT_ENABLED``; off = ``story_parts``).
+    # The parts the footage was filmed in when another order plays (hers, a carried ledger
+    # order): what researched text is written over (``STORY_PART_RESEARCH_ENABLED`` or
+    # ``CREATOR_WORDS_TEXT_ENABLED``), never the order. Empty with story parts, or with both
+    # switches off.
     footage_parts: list[StoryPart] = field(default_factory=list)
     # Explicit photo placement is recorded separately from ``visual_ids`` because overlay
     # images never become primary-track cuts. Pins are private worker inputs that bind the
@@ -813,15 +820,15 @@ class UnifiedMontagePlan:
     text_question: dict[str, Any] | None = None
 
     @property
+    def text_parts(self) -> list[StoryPart]:
+        """The parts researched text is written over: the order's, else the footage's."""
+        return self.story_parts or self.footage_parts
+
+    @property
     def cuts(self) -> list[FastMontageCut]:
         """The planned cuts (clip, source window, length) in play order, whatever layout the
         snapshot has: a story plan keeps the fast plan's cuts it was built from."""
         return list((self.story_fallback or self).snapshot.fast_cuts or [])
-
-    @property
-    def text_parts(self) -> list[StoryPart]:
-        """The parts research writes over: the order's, else the footage's (switch on)."""
-        return self.story_parts or self.footage_parts
 
     def record(self) -> dict[str, Any]:
         """The small, JSON-safe receipt persisted beside the guided snapshot."""
@@ -956,7 +963,14 @@ class UnifiedMontagePlan:
             **(
                 {
                     "story_parts": [
-                        part.model_dump(mode="json", exclude={"creator_label"})
+                        part.model_dump(
+                            mode="json",
+                            exclude={
+                                "creator_label",
+                                "city",
+                                *(() if part.placed else ("placed",)),
+                            },
+                        )
                         for part in self.story_parts
                     ]
                 }
@@ -2008,13 +2022,17 @@ def _story_record(clip: UnifiedClip) -> MediaRecord:
         capture_time=clip.capture_time,
         place=clip.place,
         theme=theme_of(clip.analysis),
+        camera_number=clip.camera_number,
+        city=clip.city,
     )
 
 
 def _footage_parts(
-    clips: Sequence[UnifiedClip], dated: Sequence[UnifiedClip], strategy: Mapping[str, Any]
+    clips: Sequence[UnifiedClip], visuals: Sequence[UnifiedClip], strategy: Mapping[str, Any]
 ) -> list[StoryPart]:
-    parts = story_order([_story_record(clip) for clip in clips], [_story_record(v) for v in dated])
+    parts = story_order(
+        [_story_record(clip) for clip in clips], [_story_record(visual) for visual in visuals]
+    )
     # Her words for each part (KRI-1816) name it; they never become a clip's label (that
     # stays the place or landmark it would be: context is not a command).
     return label_parts(parts or [], creator_labels(strategy.get("choice_answers")))
@@ -2220,9 +2238,10 @@ def plan_unified_montage(
     ``story_default`` (``STORY_PARTS_ORDER_ENABLED``, prod thread b44103a6) says nothing outside
     this plan fixed the order: no order the creator's clip-order ledger carries, no order the
     render contract pins. Then, where the brief asks nothing about the order either (no order
-    ask, hand reorder, seed or ordering answer), the clips and the dated Visuals play part by
-    part in filming time (``story_parts.story_order``) and only undated Visuals are spread;
-    ``ordering_basis`` is ``story_parts`` and ``story_parts`` records the parts. Fewer than two
+    ask, hand reorder, seed or ordering answer), the clips and the Visuals play part by part in
+    filming time (``story_parts.story_order``; an undated one where its camera number or its
+    look places it, prod thread b165db1a); ``ordering_basis`` is ``story_parts`` and
+    ``story_parts`` records the parts and why each undated item sits where it does. Fewer than two
     dated items, the planner's own story order where it may stand (``story_parts.planner_ids``,
     prod thread 88edb12f; ``ordering_basis`` ``planner_order``, every Visual placed by it). Off,
     the order is byte-identical.
@@ -2315,19 +2334,12 @@ def plan_unified_montage(
         ordered, basis, fallback_ids = _order(clips, view, creator_order)
     choice = _ordering_choice(strategy, clip_intents_enabled)
     story_parts: list[StoryPart] = []
-    dated = [visual for visual in visuals if visual.capture_time is not None]
-    unstated = story_default and basis == "attachment" and not view.order_said and choice is None
-    footage_parts = (
-        _footage_parts(clips, dated, strategy)
-        if unstated or (settings.creator_words_text_enabled and story_parts_order_on())
-        else []
-    )
-    if unstated:
-        story_parts = footage_parts
+    if story_default and basis == "attachment" and not view.order_said and choice is None:
+        story_parts = _footage_parts(clips, visuals, strategy)
         if story_parts:
-            by_ref = {item.ref_id: item for item in (*clips, *dated)}
+            by_ref = {item.ref_id: item for item in (*clips, *visuals)}
             ordered = [by_ref[media_id] for part in story_parts for media_id in part.media_ids]
-            basis, timed_visuals = "story_parts", dated
+            basis, timed_visuals = "story_parts", list(visuals)
         elif (
             listed := planner_order(
                 [_story_record(item) for item in (*clips, *visuals)], planner_ids(strategy)
@@ -2336,6 +2348,15 @@ def plan_unified_montage(
             by_ref = {item.ref_id: item for item in (*clips, *visuals)}
             ordered = [by_ref[media_id] for media_id in listed]
             basis, timed_visuals = "planner_order", list(visuals)
+    footage_parts: list[StoryPart] = []
+    if not story_parts and (
+        settings.story_part_research_enabled
+        or (settings.creator_words_text_enabled and story_parts_order_on())
+    ):
+        # KRI-1859 / KRI-1874 (prod thread b165db1a): her own order plays, so there are no story
+        # parts, but the footage was still filmed in parts. Each keeps its members whatever order
+        # they play in, so research writes only over the part it is about.
+        footage_parts = _footage_parts(clips, visuals, strategy)
     timed_ids = {visual.media_id for visual in timed_visuals}
     spread_visuals = [visual for visual in visuals if visual.media_id not in timed_ids]
     if choice == "group_first":
@@ -2372,7 +2393,52 @@ def plan_unified_montage(
         ordered = _apply_sequence(ordered, sequence)
     if carried_order:
         ordered, spread_visuals = _carried_visuals(ordered, spread_visuals, carried_order)
-    ordered = _scatter(ordered, spread_visuals)
+    mixed_media_timing: MixedMediaTimingProfile | None = None
+    raw_mixed_media_timing = strategy.get("mixed_media_timing")
+    if isinstance(raw_mixed_media_timing, MixedMediaTimingProfile):
+        mixed_media_timing = raw_mixed_media_timing
+    elif isinstance(raw_mixed_media_timing, Mapping):
+        try:
+            mixed_media_timing = MixedMediaTimingProfile.model_validate(raw_mixed_media_timing)
+        except ValidationError:
+            # Strategy is model/client supplied.  Invalid timing cannot become
+            # an implicit renderer policy.
+            mixed_media_timing = None
+
+    if (
+        strategy.get("on_camera_captions")
+        and basis == "attachment"
+        and not view.order_said
+        and not (
+            choice
+            or sequence
+            or speech_order
+            or carried_order
+            or shown_order
+            or strategy.get("editorial_plan")
+        )
+    ):
+        # Give each spoken beat a stretch of pictures. Preserve relative order in both groups.
+        speakers = set((strategy.get("montage_audio") or {}).get("source_media_ids") or [])
+        ordered = _scatter(
+            [c for c in ordered if c.media_id not in speakers],
+            [c for c in ordered if c.media_id in speakers],
+        )
+    if (
+        mixed_media_timing
+        and mixed_media_timing.image_hold == "very_fast"
+        and mixed_media_timing.image_hold_s is None
+        and not (carried_order or shown_order or view.order_by_capture)
+        and len(spread_visuals) >= 4
+        and all(v.kind == "image" for v in spread_visuals)
+    ):
+        # About a second per burst of stills, without a lone trailing flash.
+        runs = math.ceil(len(spread_visuals) / 4)
+        edges = [round(i * len(spread_visuals) / runs) for i in range(runs + 1)]
+        groups = [spread_visuals[a:b] for a, b in zip(edges, edges[1:])]
+        ordered = [clip for group in scatter([[c] for c in ordered], groups) for clip in group]
+    else:
+        ordered = _scatter(ordered, spread_visuals)
     if shown_order:
         from app.services.clip_order_ledger import ordered_by_ids  # noqa: PLC0415
 
@@ -2420,17 +2486,6 @@ def plan_unified_montage(
     # KRI-723: the approved plan's named moments (envelope v2), each with its authority.
     moment_record: list[Mapping[str, Any]] | None = None
     skipped_record: list[Mapping[str, Any]] = []
-    mixed_media_timing: MixedMediaTimingProfile | None = None
-    raw_mixed_media_timing = strategy.get("mixed_media_timing")
-    if isinstance(raw_mixed_media_timing, MixedMediaTimingProfile):
-        mixed_media_timing = raw_mixed_media_timing
-    elif isinstance(raw_mixed_media_timing, Mapping):
-        try:
-            mixed_media_timing = MixedMediaTimingProfile.model_validate(raw_mixed_media_timing)
-        except ValidationError:
-            # Strategy is model/client supplied.  Invalid timing cannot become
-            # an implicit renderer policy.
-            mixed_media_timing = None
 
     # An approved proposal envelope is the one authoritative selection of
     # source windows.  It is deliberately validated before any local selector
@@ -3081,8 +3136,29 @@ def plan_unified_montage(
             clip_durations,
             movable=lambda index: not approved_windows and index not in freeze_holds,
         )
+    from app.services.montage_captions import selected_sentence
+
+    captions = {}
+    if strategy.get("on_camera_captions") and strategy.get("voice_mode") == "per_clip":
+        sources = (strategy.get("montage_audio") or {}).get("source_media_ids") or []
+        for clip in ordered:
+            if clip.media_id not in sources:
+                continue
+            line = selected_sentence(clip.media_id, clip.analysis, strategy["on_camera_captions"])
+            if line:
+                for i, (key, left, right, _) in enumerate(spans):
+                    if (
+                        key == clip.media_id
+                        and left <= line.start_s
+                        and line.end_s <= right
+                        and i not in rates
+                        and i not in freeze_holds
+                    ):
+                        captions[i] = line
+                        break
     cuts = [
         FastMontageCut(
+            on_camera_caption=captions.get(index),
             cut_id=f"unified-cut-{index + 1}",
             media_id=media_id,
             source_start_s=start,
@@ -3249,6 +3325,14 @@ def plan_unified_montage(
     )
     plan = UnifiedMontagePlan(
         snapshot=snapshot,
+        caption_receipt={
+            "status": "placed",
+            "style": "sentence",
+            "lines": len(captions),
+            "source": "on_camera",
+        }
+        if captions
+        else {},
         clip_ids=[clip.media_id for clip in ordered],
         title=title,
         title_source=title_source,
@@ -3277,7 +3361,7 @@ def plan_unified_montage(
         ordering_basis=basis,
         ordering_fallback_clip_ids=fallback_ids,
         story_parts=story_parts,
-        footage_parts=footage_parts if settings.creator_words_text_enabled else [],
+        footage_parts=footage_parts,
         duration_s=total_s,
         brief_version=view.version,
         wants_per_clip_text=labels_requested,

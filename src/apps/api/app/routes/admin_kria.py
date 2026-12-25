@@ -82,6 +82,9 @@ class PhoneRenderConfigResponse(BaseModel):
     # Capabilities a text layer can add on its own (animation phases, backgrounds,
     # caption pop, karaoke); a unified montage's labels need none of them (KRI-209).
     authored_text_verified: bool
+    # Production runs it false; `prod_flag_snapshot.py refresh --fly-digests` reads it here as
+    # its "false" digest reference in the same run (KRI-1879).
+    cloud_render_execution_enabled: bool
 
 
 @router.get("/phone-render-config", response_model=PhoneRenderConfigResponse)
@@ -101,6 +104,7 @@ async def get_phone_render_config() -> PhoneRenderConfigResponse:
         verified_features=verified,
         default_verified_features=sorted(default),
         authored_text_verified="authoredText" in verified,
+        cloud_render_execution_enabled=bool(settings.cloud_render_execution_enabled),
     )
 
 

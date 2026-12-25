@@ -34,7 +34,7 @@ final class SteerNowUITests: XCTestCase {
         let steer = app.buttons["chat-steer-now"]
         XCTAssertTrue(steer.exists)
         XCTAssertEqual(steer.label, "Steer")
-        XCTAssertTrue(app.buttons["chat-waiting-delete"].exists)
+        XCTAssertTrue(app.buttons["chat-waiting-delete"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["chat-waiting-more"].exists)
         attach(app, "steer-1-bar-while-planning")
 
@@ -85,7 +85,8 @@ final class SteerNowUITests: XCTestCase {
 
         XCTAssertTrue(element(app, "chat-waiting-bar").waitForExistence(timeout: 10), "the message still waits in the bar")
         XCTAssertFalse(app.buttons["chat-steer-now"].exists, "an approved video is never stopped")
-        XCTAssertTrue(app.buttons["chat-waiting-delete"].exists, "the waiting message can still be removed")
+        // While the message is still being sent the bin is a busy mark (KRI-1849): wait for the send to land.
+        XCTAssertTrue(app.buttons["chat-waiting-delete"].waitForExistence(timeout: 10), "the waiting message can still be removed")
         XCTAssertTrue(app.buttons["chat-waiting-more"].exists)
         attach(app, "steer-5-bar-while-the-video-is-made")
     }
@@ -106,6 +107,47 @@ final class SteerNowUITests: XCTestCase {
         XCTAssertFalse(chatShows(app, Self.typedRequest), "a removed message never shows in the chat")
         XCTAssertTrue(app.staticTexts[Self.firstSummary].exists, "the first card is untouched")
         attach(app, "steer-8-after-trash")
+    }
+
+    /// KRI-1849: the bar is disabled while the removal travels to the server and back, and nothing said so: touch seemed
+    /// to stop for a moment. The bin now turns into a busy mark for that round trip.
+    func testRemovingShowsABusyMarkInPlaceOfTheBin() {
+        let app = launch(["KRIA_CHAT_STEER_NOW": "card", "KRIA_CHAT_CANCEL_DELAY": "3"])
+        XCTAssertTrue(element(app, "direction-stage").waitForExistence(timeout: 15))
+        send(app, Self.typedRequest)
+        let delete = app.buttons["chat-waiting-delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 10))
+
+        delete.tap()
+
+        let busy = element(app, "chat-waiting-busy")
+        XCTAssertTrue(busy.waitForExistence(timeout: 2), "the bin turns into a busy mark while the removal runs")
+        XCTAssertEqual(busy.label, "Updating waiting message", "VoiceOver says what the bar is waiting for")
+        XCTAssertFalse(delete.exists, "the busy mark takes the bin's place")
+        attach(app, "steer-13-removal-on-its-way")
+
+        XCTAssertTrue(eventually(timeout: 10) { !self.element(app, "chat-waiting-bar").exists }, "the bar goes once the server answers")
+        XCTAssertFalse(chatShows(app, Self.typedRequest), "a removed message never shows in the chat")
+    }
+
+    /// KRI-1849: Steer, the bin and ⋯ sat edge to edge, so a thumb aimed at Steer or ⋯ could land on the destructive bin.
+    /// Every control keeps a full 44 pt target, with 8 pt between the targets.
+    func testTheBarsControlsKeepRoomBetweenTheirTargets() {
+        let app = launch(["KRIA_CHAT_STEER_NOW": "card"])
+        XCTAssertTrue(element(app, "direction-stage").waitForExistence(timeout: 15))
+        send(app, Self.typedRequest)
+        let steer = app.buttons["chat-steer-now"], delete = app.buttons["chat-waiting-delete"], more = app.buttons["chat-waiting-more"]
+        XCTAssertTrue(steer.waitForExistence(timeout: 10))
+        XCTAssertTrue(delete.exists)
+        XCTAssertTrue(more.exists)
+
+        for control in [steer, delete, more] { assertTouchTarget(control.frame.height, control.identifier) }
+        for control in [delete, more] { assertTouchTarget(control.frame.width, control.identifier) }
+        XCTAssertGreaterThanOrEqual(delete.frame.minX - steer.frame.maxX, 8 - touchTargetTolerance,
+                                    "Steer \(steer.frame) and the bin \(delete.frame) keep 8 pt apart")
+        XCTAssertGreaterThanOrEqual(more.frame.minX - delete.frame.maxX, 8 - touchTargetTolerance,
+                                    "the bin \(delete.frame) and ⋯ \(more.frame) keep 8 pt apart")
+        attach(app, "steer-14-room-between-controls")
     }
 
     func testEditFromTheMenuPutsTheTextBackInTheBox() {

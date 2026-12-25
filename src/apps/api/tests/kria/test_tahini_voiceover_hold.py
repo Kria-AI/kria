@@ -109,6 +109,15 @@ def _off(monkeypatch: pytest.MonkeyPatch, *switches: str) -> None:
         monkeypatch.setattr(settings, switch, False)
 
 
+def _unordered_groups_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As on the run (2026-11-17): KRIA_UNSTATED_ORDER_DEFAULT_ENABLED went on 2026-11-22
+    (recorded by KRI-1879). With it, a group whose inner order was never said plays in the
+    order it was added and is no longer asked about, so r4 is promised; that path is tested in
+    test_unstated_order_default.py. Held off only where a test compares with the run's rows or
+    is about the unordered group."""
+    monkeypatch.setattr(settings, "kria_unstated_order_default_enabled", False)
+
+
 def _brief(version: str = "brief_v1", extra: list[BriefRequirement] = ()) -> CreativeBrief:
     data = copy.deepcopy(FIXTURE[version])
     brief = CreativeBrief.model_validate(data)
@@ -202,6 +211,7 @@ def test_switches_off_reproduce_the_prod_hold_word_for_word(tahini, monkeypatch)
     from app.kria.approval_readiness import APPROVABLE, readiness_reply  # noqa: PLC0415
     from app.tasks.kria_runtime import _simpler_version_offer  # noqa: PLC0415
 
+    _unordered_groups_asked(monkeypatch)
     _off(monkeypatch)
     brief = _brief()
     report = _report(brief)
@@ -227,6 +237,7 @@ def test_switches_off_reproduce_the_prod_hold_word_for_word(tahini, monkeypatch)
 )
 def test_each_switch_restores_only_its_own_rows(tahini, monkeypatch, switch, rows) -> None:
     """F12."""
+    _unordered_groups_asked(monkeypatch)
     on = _rows(_report())
     _off(monkeypatch, switch)
     off = _rows(_report())
@@ -343,14 +354,16 @@ def test_speech_cleanup_on_says_the_voiceover_may_be_cut(tahini) -> None:
 )
 def test_r4_is_promised_only_when_the_draft_seats_it(tahini, monkeypatch, strategy) -> None:
     """F9: as today when no resolved intent seats the first clip, or a group has no order."""
+    _unordered_groups_asked(monkeypatch)
     on = _rows(_report(strategy=strategy))["r4"]
     _off(monkeypatch)
     assert on == _rows(_report(strategy=strategy))["r4"]
     assert on[1] != bc._NARRATED_ORDER_PLAN
 
 
-def test_an_opening_group_with_no_order_still_asks(tahini) -> None:
+def test_an_opening_group_with_no_order_still_asks(tahini, monkeypatch) -> None:
     """The approved strategy's finished-dish group: a real question, unchanged."""
+    _unordered_groups_asked(monkeypatch)
     disposition, reason = _rows(_report(strategy=FIXTURE["strategy"]))["r4"]
     assert disposition == "needs_choice"
     assert reason.startswith("You didn't say what order the clips in"), reason

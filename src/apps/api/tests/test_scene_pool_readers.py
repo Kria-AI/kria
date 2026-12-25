@@ -105,6 +105,9 @@ READERS: dict[str, Skips | Accepts] = {
     "app/services/visual_library_placement.py::library_plan": Skips(
         "KRI-1754 placement agent puts library picks on words; a scene plays only as its card"
     ),
+    "app/kria/cutaway_chat.py::check": Skips(
+        "chat prefers her own footage over a generated clip; a scene is not hers"
+    ),
     # ── by id: the creator's pick, a Save, an approved edit or snapshot ──
     "app/kria/order_replacement_sources.py::_visual_query": Accepts(BY_ID),
     "app/kria/prepared_execution.py::_slide_query": Accepts(BY_ID),
@@ -144,7 +147,8 @@ READERS: dict[str, Skips | Accepts] = {
         "the generated pool offers a scene to place on purpose"
     ),
     "app/kria/planner.py::_attach_visual_variations": Accepts(
-        "KRI-1754 chat library: a scene is labelled a scene, offered only where one can be placed"
+        "KRI-1754 chat library: a scene is labelled a scene, offered only where one can be placed; "
+        "a cutaway's take is left out (KRI-1817)"
     ),
     # ── a scene is a video: readers of images only never see one ──
     "app/services/intro_card_pool.py::_statement": Accepts("images only"),

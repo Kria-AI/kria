@@ -32,7 +32,9 @@ One order now governs every `SELECT ... FOR UPDATE` on the creation graph. It
 lives in `app/db_locks.py` as `CANONICAL_LOCK_ORDER`:
 
 ```
-User → Persona → ContentPlan → PlanItem → PlanItemAsset → Job
+account lock → User → media lock
+     → Persona → ContentPlan → PlanItem → PlanItemAsset → Job
+     → GeneratedMediaOperation
      → CreatorAgentSession → CreatorAgentTurn → CreatorEditDraft
      → CreatorAgentApproval → CreatorAgentExecution → CreationThread
 ```
@@ -41,6 +43,63 @@ It follows ownership: parents before children, with the `CreationThread`
 projection last because it is derived state that trails the rows it points at.
 This is the Kria runtime's order, extended at the front with the ownership rows
 and with `PlanItemAsset` between `PlanItem` and `Job`.
+
+The two advisory locks (KRI-1865):
+
+- **account lock**: `account_lifecycle_lock_key(user_id)` (`acquire_auth_locks`),
+  taken by account deletion and identity linking.
+- **media lock**: `project_media_reference_lock_key(user_id)`
+  (`lock_project_media_owner`, `lock_library_owner`). The database takes it too:
+  the migration-0103 trigger takes it on every INSERT, UPDATE or DELETE of
+  `jobs`, `job_clips`, `plan_items`, `plan_item_assets`, `content_plans`,
+  `personas` and `tiktok_publications`. So every path that writes a post row
+  takes the media lock, at the write.
+
+## Lock the creator first
+
+A path that writes a creator's post rows **and** locks or writes her `users`
+row (edit learning, `onboarding_status`, account deletion) calls
+`lock_creator(db, user_id)` (`lock_creator_sync` in Celery tasks) as its first
+statement:
+
+```python
+from app.db_locks import lock_creator
+
+await lock_creator(db, user.id)  # before any post row and before the media lock
+```
+
+It takes `SELECT users.id ... FOR NO KEY UPDATE` (`CREATOR_LOCK`). That mode
+serializes every writer of the creator and still lets foreign-key checks
+through: 57 tables name `users.id`, and an INSERT into any of them takes
+`FOR KEY SHARE` on the creator, which a plain `FOR UPDATE` would block. A later
+`FOR UPDATE` of the same row in the transaction (the learning services) is an
+upgrade of a lock the transaction already holds.
+
+Why first: the trigger means "media lock, then post rows, then the creator"
+(the old account deletion, the photo-story routes) and "the creator, then post
+rows, then the media lock" (a chat message, and every route below) form a
+cycle. Postgres ends one side after a second and the creator sees a 409.
+After a `commit()` or `rollback()` the order starts again, so a route that
+opens a second transaction takes the creator lock again
+(`_complete_device_export`).
+
+Never hold a row lock across a bucket upload. Generated picture and narration
+storage (`retry_generated_storage`) uploads with no lock, commits, then records
+the bytes in one short transaction (her row, media lock, post, operation) and
+re-checks the operation; bytes nothing names are deleted.
+
+Routes that lock the creator first (KRI-1865): `DELETE /plan-items/{id}`,
+editor Save (`_editor_commit_item`), `DELETE /creation-threads/{id}`,
+`POST /personas/reset`, `PATCH /personas/{id}`, phone export completion
+(`_complete_device_export`, both transactions), account deletion (the user
+before the media lock), and the photo-story generate, delete and restore
+routes, and every transaction of the plan tasks in
+`tasks/content_plan_build.py` (`_lock_owned_plan_persona` takes her row and
+her media lock before the plan). `message_thread` and `CreatorDirectionService` already took the
+creator first, with `FOR UPDATE`.
+
+Tests: `tests/routes/test_creator_lock_order_postgres.py` runs each pair of
+these requests at the same time on real Postgres, in both orders.
 
 Rules:
 
@@ -82,6 +141,27 @@ Two tests:
 `KNOWN_INVERSIONS` is a closed debt list of pre-existing sites, each with a
 rationale. Adding to it should be a deliberate, reviewed decision.
 
+The static guard also counts the creator locks (KRI-1865): `lock_creator(_sync)`,
+`db.get(type(user), ...)`, `CreatorDirectionService._user(lock=True)` and the
+services that lock her row (taste `lock_owner`, the learning services). It does
+not follow calls across modules or see implicit writes, so a second guard runs
+at test time.
+
+## The runtime recorder (KRI-1865)
+
+`tests/_lock_order_recorder.py`, loaded from `tests/conftest.py`, watches every
+statement a Postgres-backed test runs. App code that locks or writes `users`
+after a post-level row (`plan_items`, `content_plans`, `jobs`,
+`creation_threads`, `generated_media_operations`, `personas`) in the same
+transaction, without having locked her row first, fails the test and names the
+app entry point. It sees what the static guard cannot: an implicit
+`UPDATE users` at commit, locks taken in other modules, async routes.
+`KNOWN_LATE_CREATOR` is its debt list, each entry with a reason.
+`LOCK_ORDER_RECORDER=report` prints findings instead of failing. A survey of
+~3,000 Postgres tests and the full CI suite found two entries, both outside
+production request paths. A test's own setup rows never open the window: only
+a post lock taken by app code does.
+
 ## Remaining known inversions
 
 Each needs its own restructuring; none is on the media-attach path.
@@ -95,6 +175,16 @@ Each needs its own restructuring; none is on the media-attach path.
 | `routes/me.py::_provision_editor_plan` | `ContentPlan` before `Persona` | The `Persona` lock is on a conditional provisioning branch; hoisting it adds a lock to the early-return path. |
 | `services/speech_cleanup_preflight.py::prepare_snapshot_mismatch_reanalysis` | `ContentPlan` before `Persona` | — |
 | `routes/creator_workspace.py::decide_relevance_proposal` | `Job` before `PlanItem` | — |
+
+## Paths that still lock the creator late (KRI-1865 follow-ups)
+
+The static guard cannot see these (implicit `users` writes, cross-module calls,
+advisory locks). Each is planned separately:
+
+| Path | Order today | Plan |
+| --- | --- | --- |
+| `routes/creator_agent.py::_execute_creator_craft` | job edit → `stage_prepared_style_edit` (`users FOR UPDATE`) | Not yet planned; learning accounts only |
+| `tasks/kria_runtime.py` (`stage_prepared_style_edit_sync`) | not traced | Not yet planned |
 
 `PlanItemAsset`'s placement relative to `Job` is genuinely split in the
 codebase — measuring both placements app-wide gave 18 violating windows either

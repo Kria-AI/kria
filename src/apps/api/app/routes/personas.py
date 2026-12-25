@@ -35,7 +35,7 @@ from app.agents.music_matcher import _sanitize_text
 from app.auth import CurrentUser
 from app.config import settings
 from app.database import get_db
-from app.db_locks import CONTENT_PLAN_LOCK
+from app.db_locks import CONTENT_PLAN_LOCK, lock_creator
 from app.models import Persona as PersonaRow
 from app.models import User
 from app.services.ai_usage_headers import paid_call_headers
@@ -322,6 +322,8 @@ async def reset_persona(
     """
     from app.models import ContentPlan, Job, PlanItem, VideoFeedback  # noqa: PLC0415
 
+    # The onboarding-status write below locks her row: take it first (KRI-1865).
+    await lock_creator(db, user.id)
     # Serialize with all plan/task mutation paths in the canonical order:
     # ContentPlan -> Persona -> PlanItem -> Job.  The former bulk UPDATE locked
     # Jobs first and then relied on a Persona cascade, which was the exact
@@ -424,6 +426,7 @@ async def edit_persona(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="bad id") from exc
 
+    await lock_creator(db, user.id)  # `app.db_locks`: her row is written last (KRI-1865)
     row = (
         await db.execute(
             select(PersonaRow)

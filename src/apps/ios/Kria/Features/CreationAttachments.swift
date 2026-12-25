@@ -1200,6 +1200,8 @@ struct CreationRecordThumbnail: View {
     /// `BackgroundUploadCoordinator.previewVersion`. Every other input here is constant, so without it
     /// SwiftUI would never re-read the file when the thumbnail appears.
     let version: Int
+    var width: CGFloat = 52
+    var height: CGFloat = 64
 
     var body: some View {
         let _ = version
@@ -1214,7 +1216,7 @@ struct CreationRecordThumbnail: View {
                 Image(systemName: "video").foregroundStyle(KriaColor.zinc)
             }
         }
-        .frame(width: 52, height: 64).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
+        .frame(width: width, height: height).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
         .background(RoundedRectangle(cornerRadius: 8).fill(KriaColor.zinc.opacity(0.12)))
         .accessibilityHidden(true)
     }
@@ -1222,6 +1224,8 @@ struct CreationRecordThumbnail: View {
 
 struct CreationAttachmentThumbnail: View {
     let media: CreationAttachedMedia
+    var width: CGFloat = 52
+    var height: CGFloat = 64
     var body: some View {
         Group {
             if media.kind == "audio" { Image(systemName: media.isSong ? "music.note" : "waveform") }
@@ -1232,6 +1236,6 @@ struct CreationAttachmentThumbnail: View {
                 }
             }
             else { Image(systemName: "video") }
-        }.frame(width: 52, height: 64).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
+        }.frame(width: width, height: height).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }

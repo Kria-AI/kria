@@ -22,6 +22,7 @@ from app.agents.camera_roll_stories import (
     OfferedIdea,
 )
 from app.agents.media_moment_relevance import MomentCandidate
+from app.db_locks import lock_creator
 from app.models import MediaCollectionStory
 from app.pipeline.clip_cache import (
     MediaAssetFactKey,
@@ -478,6 +479,8 @@ async def generate_stories(db, owner, identifier, body):
     passes = []
     story_digest = digest
     while True:
+        # Her row before her media lock, as every path takes them (KRI-1865).
+        await lock_creator(db, owner)
         await media_collections.lock_library_owner(db, owner)
         # Serialize the final check with pause, Forget, profile changes and feedback.
         # Never hold this lock across a provider call.
@@ -800,6 +803,7 @@ async def reject_story(db, owner, identifier, story_id, body):
 
 
 async def _owned_deletable(db, owner, identifier, story_id):
+    await lock_creator(db, owner)  # `app.db_locks`: before her media lock (KRI-1865)
     await media_collections.lock_library_owner(db, owner)
     await media_collections.owned_collection(db, owner, identifier)
     row = await db.get(MediaCollectionStory, story_id, populate_existing=True, with_for_update=True)
@@ -811,7 +815,8 @@ async def _owned_deletable(db, owner, identifier, story_id):
 async def delete_story(db, owner, identifier, story_id):
     row = await _owned_deletable(db, owner, identifier, story_id)
     if not is_deleted(row):
-        # Same lock order as generation: library owner, then taste owner.
+        # Same lock order as generation: her row, library owner, then taste owner
+        # (her row again, now FOR UPDATE).
         await creator_editorial_taste.lock_owner(db, owner)
         soft_delete(row, reason="idea")
         await creator_editorial_taste.record_deleted_idea(db, owner, row)
@@ -1014,7 +1019,13 @@ async def select_story(db, owner, identifier, story_id, body, gate_open_question
                 raise HTTPException(
                     409, "This project changed; review its current draft before continuing"
                 )
-            await prepare_story_snapshot(db, owner, row, item)
+            from app.services.creative_contract_check import (  # noqa: PLC0415
+                read_creative_check_mode,
+            )
+
+            await prepare_story_snapshot(
+                db, owner, row, item, creative_check_mode=read_creative_check_mode(None)
+            )
             return await submit_turn(
                 db,
                 thread_id=thread.id,
@@ -1060,7 +1071,11 @@ async def select_story(db, owner, identifier, story_id, body, gate_open_question
     item = await db.get(PlanItem, thread.active_plan_item_id)
     if item is None or item.current_job_id is not None:
         raise HTTPException(409, "Choose a new chat for this story")
-    await prepare_story_snapshot(db, owner, row, item)
+    from app.services.creative_contract_check import read_creative_check_mode  # noqa: PLC0415
+
+    await prepare_story_snapshot(
+        db, owner, row, item, creative_check_mode=read_creative_check_mode(None)
+    )
     # A chosen idea becomes a named ordinary project, retaining its creative
     # reason after the collection screen is dismissed. This grants no render consent.
     thread.title = row.story_json["title"]

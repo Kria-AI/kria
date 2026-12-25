@@ -1,0 +1,18 @@
+{
+  "agent": "nova.plan.cutaway_prompt",
+  "prompt_version": "cutaway-writer.v1",
+  "input": {
+    "quote": "Bu sezon 12 gol attım",
+    "idea": "bir çalım klibi",
+    "language": "tr"
+  },
+  "raw_text": "{\"prompt\": \"Low sideline shot of anonymous boots cutting a ball to the right on dew-soaked grass. One continuous vertical shot, no faces, no text.\"}",
+  "output": {
+    "prompt": "Low sideline shot of anonymous boots cutting a ball to the right on dew-soaked grass. One continuous vertical shot, no faces, no text."
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "TR passage-specific cutaway prompt. HAND-WRITTEN answer, not recorded model output (KRI-1822)."
+  },
+  "prompt_sha": "47e629ae673a4c8f"
+}

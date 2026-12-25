@@ -110,6 +110,10 @@ def _gate(prod_profile, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "phone_subtitled_rendering_enabled", True)
     # On in prod (job e7d1e06f carries `phone_text_style`; the code default is off).
     monkeypatch.setattr(settings, "phone_text_styling_enabled", True)
+    # Off for this run: its r5 row has the word-triggered wording, not the "when that part of
+    # your talk starts" one that SPOKEN_LIST_LABELS_ENABLED gives (#2116; on in prod from
+    # 2026-11-06 11:55 UTC, recorded by KRI-1879).
+    monkeypatch.setattr(settings, "spoken_list_labels_enabled", False)
 
 
 def _manifest(media: list[dict] | None = None):

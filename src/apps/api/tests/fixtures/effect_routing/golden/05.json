@@ -1,0 +1,25 @@
+{
+  "effect_id": "05",
+  "template_version": "fal-effect-routing.v1",
+  "endpoint": "alibaba/happy-wan/image-to-video",
+  "required_inputs": [
+    "prompt",
+    "start_image_url",
+    "end_image_url"
+  ],
+  "settings": {
+    "duration": 2,
+    "resolution": "720p",
+    "aspect_ratio": "9:16",
+    "audio": false
+  },
+  "resolved_input": {
+    "prompt": "Continuous fast upward FPV flight through clouds of red smoke over silhouettes of football fans. The red fog swallows the entire lens for a beat. Blinding white stadium floodlights shine through the thinning crimson mist, revealing the vast night football pitch of the last frame. Settle gently into the exact end shot. Hyperreal cinematic sports documentary, one speed ramp, no hard cuts, no graphics.",
+    "duration": 2,
+    "resolution": "720p",
+    "aspect_ratio": "9:16",
+    "audio": false,
+    "start_image_url": "fixture://cleared/05/start-smoke",
+    "end_image_url": "fixture://cleared/05/end-pitch"
+  }
+}

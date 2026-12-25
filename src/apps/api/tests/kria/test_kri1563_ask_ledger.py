@@ -269,7 +269,9 @@ async def test_the_planner_sends_a_no_op_turn_through_the_ledger(monkeypatch) ->
         "- Couldn't: no constant background\n"
         "That kind of edit isn't available for this draft yet."
     )
-    assert plan.response.endswith(planner._REDO_OFFER)
+    # KRI-1845: an edit the brief filed, refused with no lane closed on this draft, offers no
+    # remake (a fresh version plans the same edit).
+    assert planner._REDO_OFFER not in plan.response
     assert [(r["requirement_id"], r["status"]) for r in plan.requirement_receipts] == [
         ("r1", "not_possible"),
         ("r2", "not_possible"),
@@ -304,7 +306,7 @@ async def test_with_the_switch_off_a_no_op_turn_is_unchanged(monkeypatch) -> Non
     monkeypatch.setattr(settings, "kria_ask_ledger_enabled", False)
     reqs = [_req("r1", "relevant pictures"), _req("r2", "no constant background")]
     plan = await _revision(monkeypatch, _copilot("unsupported", "No can do."), requirements=reqs)
-    assert plan.response == "No can do." + planner._REDO_OFFER
+    assert plan.response == "No can do."  # KRI-1845: no remake offer for a filed edit
     assert plan.requirement_receipts is None
     assert "requirement_receipts" not in plan.model_dump(mode="json")
 

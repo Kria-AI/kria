@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 from app.agents._schemas.text_element import CAPTION_CUE_SOURCE
 from app.config import settings
+from app.pipeline.title_family import retime_title_rows, title_family_of, title_window
 from app.schemas.edit_proposal import MAX_PROPOSAL_DURATION_S
 from app.schemas.guided_edit_revision import normalize_guided_editor_revision
 from app.services.editor_limits import EDITOR_MAX_TIMELINE_SLOTS, EDITOR_MIN_CLIP_S
@@ -56,14 +57,23 @@ _ANCHORED_IDS = frozenset({"guided-title", "guided-closing-title"})
 _ANCHORED_PREFIX = "guided-pinned-"
 
 
+# KRI-1848: a stacked montage title is ``guided-title`` plus ``guided-title-line-N`` rows
+# (`title_family`). Every line is the title, so every line is anchored like it.
+_TITLE_FAMILY = "guided-title"
+
+
+def _is_title(bar_id: str) -> bool:
+    return bar_id in _ANCHORED_IDS or title_family_of(bar_id) == _TITLE_FAMILY
+
+
 def _is_edge_titled(bar_id: str) -> bool:
     """Titles and pins: the ids whose edge-touching windows are re-anchored, not projected."""
-    return bar_id in _ANCHORED_IDS or bar_id.startswith(_ANCHORED_PREFIX)
+    return _is_title(bar_id) or bar_id.startswith(_ANCHORED_PREFIX)
 
 
 def _is_anchored(bar: dict[str, Any], old_total: float) -> bool:
     bar_id = str(bar.get("id") or "")
-    if bar_id in _ANCHORED_IDS:
+    if _is_title(bar_id):
         return True
     if not bar_id.startswith(_ANCHORED_PREFIX):
         return False
@@ -529,22 +539,9 @@ def rebase_guided_text(
         else:
             notes.append(f'Removed text "{str(bar.get("text") or "")[:24]}"')
 
-    for bar in state.text:
-        if _is_untouched(bar) or "start_s" not in bar or "end_s" not in bar:
-            rebased.append(bar)
-            continue
+    def rebase_bar(bar: dict[str, Any]) -> dict[str, Any] | None:
+        """``bar`` on the new timeline, or ``None`` when it was dropped."""
         start, end = float(bar["start_s"]), float(bar["end_s"])
-        if str(bar.get("id") or "") in explicit_text_ids:
-            if (
-                not math.isfinite(start)
-                or not math.isfinite(end)
-                or start < 0.0
-                or end <= start
-                or end > new_total + 1e-6
-            ):
-                raise _op_error("That text timing does not fit on the video")
-            rebased.append(bar)
-            continue
         media_id = _bar_media(bar, links, cut_media)
         bar_id = str(bar.get("id") or "")
         is_label = bar_id.startswith(_CLIP_TEXT_PREFIXES)
@@ -594,13 +591,12 @@ def rebase_guided_text(
         ):
             if end > new_total + 1e-6:
                 overflowing_text.append(bar)
-            rebased.append(bar)
-            continue
+            return bar
         if clip_bound:
             window = _follow_window(old_segment, media_id, new_segments)
             if window is None:
                 drop(bar, old_segment, is_label)
-                continue
+                return None
             updated = dict(bar)
             new_start, new_end = window[0], window[1]
             if keep_offsets and old_segment is not None:
@@ -609,8 +605,7 @@ def rebase_guided_text(
                 )
             updated["start_s"], updated["end_s"] = _round(new_start), _round(new_end)
             updated["segment_id"] = window[2]
-            rebased.append(updated)
-            continue
+            return updated
         if runs_on and (window := _follow_window(old_segment, media_id, new_segments)):
             old_end = float(old_segment["output_end_s"])
             new_start = _preserve_label_offsets(start, old_end, old_segment, window[:2])[0]
@@ -621,8 +616,7 @@ def rebase_guided_text(
             updated = dict(bar)
             updated["start_s"], updated["end_s"] = _round(new_start), _round(new_end)
             updated["segment_id"] = window[2]
-            rebased.append(updated)
-            continue
+            return updated
         # Edge anchoring ("keep the start / pin to the end") belongs to titles and pins.
         # Ordinary text that merely touches one edge (a group title over the first clips,
         # chat text over the last) follows its footage through source time instead;
@@ -643,12 +637,11 @@ def rebase_guided_text(
                 new_end = min(new_total, new_start + _MIN_BAR_S)
                 new_start = max(0.0, new_end - _MIN_BAR_S)
             updated["start_s"], updated["end_s"] = _round(new_start), _round(new_end)
-            rebased.append(updated)
-            continue
+            return updated
         span = _project_span(project, old_segments, start, end, project_end=project_end)
         if span is None:
             drop(bar, None, False)
-            continue
+            return None
         start_point, end_point = span
         # The projector is right-biased on exact overlaps; anchoring the END one
         # frame early and shifting back keeps a bar that ended on a cut inside
@@ -672,7 +665,64 @@ def rebase_guided_text(
         updated = dict(bar)
         updated["start_s"], updated["end_s"] = _round(new_start), _round(new_end)
         updated["segment_id"] = start_point[1]
-        rebased.append(updated)
+        return updated
+
+    def rebase_title(rows: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+        """KRI-1848: a stacked title's lines on the new timeline, by ``id(row)``, rebased as ONE
+        title: its whole window moves by the title rules, then every line takes its declared
+        place in it (`retime_title_rows`: an accent line keeps its delay). Line by line, a line
+        that filled the first clip used to shrink with that clip while the title stayed."""
+        unit = {**rows[0], "id": _TITLE_FAMILY}
+        unit["start_s"], unit["end_s"] = title_window(rows)
+        before = len(overflowing_text)
+        moved = rebase_bar(unit)
+        if len(overflowing_text) > before:
+            overflowing_text[before:] = rows
+        if moved is None:
+            return {}
+        if moved is unit:
+            return {id(row): row for row in rows}
+        lines = retime_title_rows(rows, float(moved["start_s"]), float(moved["end_s"]))
+        for line in lines:
+            line["start_s"], line["end_s"] = _round(line["start_s"]), _round(line["end_s"])
+            if moved.get("segment_id") != unit.get("segment_id"):
+                line["segment_id"] = moved["segment_id"]
+        return {id(row): line for row, line in zip(rows, lines, strict=True)}
+
+    def timed(bar: dict[str, Any]) -> bool:
+        return not _is_untouched(bar) and "start_s" in bar and "end_s" in bar
+
+    stack = [
+        bar
+        for bar in state.text
+        if timed(bar)
+        and not bar.get("removed")
+        and title_family_of(bar.get("id")) == _TITLE_FAMILY
+        and str(bar.get("id") or "") not in explicit_text_ids
+    ]
+    titled = rebase_title(stack) if len(stack) > 1 else None
+    for bar in state.text:
+        if not timed(bar):
+            rebased.append(bar)
+            continue
+        start, end = float(bar["start_s"]), float(bar["end_s"])
+        if str(bar.get("id") or "") in explicit_text_ids:
+            if (
+                not math.isfinite(start)
+                or not math.isfinite(end)
+                or start < 0.0
+                or end <= start
+                or end > new_total + 1e-6
+            ):
+                raise _op_error("That text timing does not fit on the video")
+            rebased.append(bar)
+            continue
+        if titled is not None and any(bar is row for row in stack):
+            if (line := titled.get(id(bar))) is not None:
+                rebased.append(line)
+            continue
+        if (moved := rebase_bar(bar)) is not None:
+            rebased.append(moved)
 
     if overflowing_text:
         raise ops.TextTimingConflict(

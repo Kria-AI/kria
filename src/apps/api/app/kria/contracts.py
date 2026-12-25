@@ -133,6 +133,14 @@ class KriaTurnPlan(_KriaModel):
     scene_reply: SkipJsonSchema[str | None] = Field(
         default=None, exclude_if=lambda value: not value
     )
+    # KRI-1822: the clip offers this turn starts after its commit (`app.kria.cutaway_chat`).
+    # Server-only, never in the model's schema; same omit-when-unset rule.
+    cutaway_actions: SkipJsonSchema[list[dict[str, Any]] | None] = Field(
+        default=None, exclude_if=lambda value: not value
+    )
+    cutaway_reply: SkipJsonSchema[str | None] = Field(
+        default=None, exclude_if=lambda value: not value
+    )
 
     @field_validator("intents")
     @classmethod

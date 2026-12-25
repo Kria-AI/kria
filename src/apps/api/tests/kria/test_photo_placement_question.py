@@ -48,7 +48,7 @@ STRATEGY = {"edit_format": "montage", "media_scope": "all"}
 def _manifest(
     *,
     photos=PHOTOS,
-    videos=("clip-a", "clip-b"),
+    videos=("clip-a", "clip-b", "clip-c"),
     cards: bool = True,
     voiceover: bool = False,
 ) -> ResolvedCreatorManifest:
@@ -125,7 +125,7 @@ def _tap(card, *media_ids, none: bool = False, skipped: bool = False):
 # ----------------------------------------------------------------------- the card
 
 
-def test_two_videos_and_three_photos_ask_one_card_with_the_photos_and_nothing_picked():
+def test_three_videos_and_three_photos_ask_one_card_with_the_photos_and_nothing_picked():
     heading, card = _ask()
 
     assert heading
@@ -323,7 +323,7 @@ async def test_the_gate_asks_the_card_before_approval_and_not_again_after_the_an
         "media_snapshot": {
             "clip_assignments": [
                 {"media_id": v, "kind": "video", "duration_s": 20.0, "has_audio": True}
-                for v in ("clip-a", "clip-b")
+                for v in ("clip-a", "clip-b", "clip-c")
             ]
         },
     }

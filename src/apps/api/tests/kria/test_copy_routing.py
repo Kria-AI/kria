@@ -4734,6 +4734,7 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "Saving your upload didn't finish. Try again.",
             "This edit needs a part of Kria that's switched off for now. Try again later.",
             "This video was cancelled.",
+            "You stopped this video before it finished. Your edit and footage are saved. Tell me what to change.",
             "Your clips were too heavy to process in one go. Try fewer or shorter clips.",
             "Something went wrong while assembling your video. Try again.",
             "Analyzing your footage didn't finish. Try again.",
@@ -4802,6 +4803,7 @@ EXPECTED: dict[str, dict[str, Any]] = {
                 "duyuyor. Daha sonra tekrar dene."
             ),
             "Bu video iptal edildi.",
+            "Bu videoyu bitmeden sen durdurdun. Düzenlemen ve çekimlerin kayıtlı. Neyi değiştireceğimi söyle.",
             "Kliplerin tek seferde işlenemeyecek kadar ağır. Daha az ya da daha kısa klip dene.",
             "Videon birleştirilirken bir şeyler ters gitti. Tekrar dene.",
             "Çekimlerinin analizi tamamlanmadı. Tekrar dene.",
@@ -5073,6 +5075,7 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "None of your clips has sound.",
             "Want me to use music instead?",
             "I can rebuild the edit so it shows this, or you can relax the requirement.",
+            "Tell me which confirmed clip should keep its sound, or say I can leave one of them out.",
             (
                 "Ask for it to be rendered on your iPhone, where I can check it, or tell me to "
                 "drop that requirement."
@@ -5144,6 +5147,10 @@ EXPECTED: dict[str, dict[str, Any]] = {
             (
                 "Düzenlemeyi bunu gösterecek şekilde yeniden kurabilirim ya da bu isteği "
                 "esnetebilirsin."
+            ),
+            (
+                "Hangi onaylı klibin sesini tutmamı istediğini söyle, ya da birini "
+                "bırakabileceğimi söyle."
             ),
             (
                 "Kontrol edebilmem için iPhone'unda oluşturulmasını iste ya da bu isteği "

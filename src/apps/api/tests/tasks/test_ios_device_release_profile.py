@@ -22,7 +22,10 @@ from app.routes import generative_jobs
 from app.routes.creation_threads import capabilities as picker_capabilities
 from app.services import creator_capabilities
 from app.services.device_render import device_status
-from app.services.phone_rollout import phone_subtitled_editor_lanes_supported
+from app.services.phone_rollout import (
+    TALKING_MULTI_CLIP_MAX_CLIPS,
+    phone_subtitled_editor_lanes_supported,
+)
 from app.tasks import generative_build as gb
 from tests._prod_profile import PROD_VERIFIED_FEATURES, apply_prod_profile
 from tests.pipeline.test_phone_guided_plan import narration_bed
@@ -89,7 +92,9 @@ CASES = [
     ("narrated_ready", "recorded", 3, True),
     ("narrated_ready", "self_single", 1, False),
     ("narrated_ready", "self_multi", 3, False),
-    ("subtitled", "wrong_clip_count", 2, False),
+    # Talking takes 1 to TALKING_MULTI_CLIP_MAX_CLIPS clips in production
+    # (TALKING_MULTI_CLIP_ENABLED on since 2026-10-27, recorded by KRI-1879); one more is wrong.
+    ("subtitled", "wrong_clip_count", TALKING_MULTI_CLIP_MAX_CLIPS + 1, False),
     ("subtitled", "wrong_audio", 1, True),
     ("talking_head", "unsupported", 3, False),
     ("slides", "unsupported", 1, False),

@@ -74,6 +74,14 @@ from app.schemas.edit_proposal import (
 from app.tasks.content_plan_build import CREATOR_FAILURE_DETAIL_FIELD
 
 
+@pytest.fixture(autouse=True)
+def _creator_lock_answered(monkeypatch):
+    """The scripted sessions below answer each statement in turn. The creator lock each delete
+    takes first (KRI-1865) is answered here; its order is tested on real Postgres in
+    ``tests/routes/test_creator_lock_order_postgres.py``."""
+    monkeypatch.setattr("app.routes.creation_threads.lock_creator", AsyncMock(return_value=True))
+
+
 def test_creation_thread_router_rejects_unauthenticated_http_requests() -> None:
     client = TestClient(app, raise_server_exceptions=False)
 

@@ -494,8 +494,10 @@ import KriaMediaEngine
         let (source, clip) = talkingSource(duration: 5)
         var raw: [String: JSONValue] = [:]
         if let spans { raw["hidden_spans"] = spans }
+        // Mid-frame, clear of the Kria mark: at the default height (1 - 384/1920, the server's) the mark narrows the
+        // box and this line is two rows, in the saved video and, since KRI-1844, in the preview too.
         let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 5)],
-            captionMeta: ["style": .string(style)],
+            captionMeta: ["style": .string(style), "y_frac": .number(0.5)],
             captionCues: [.init(id: "cue", startS: 0.5, endS: 3.5, text: "One more game tonight", raw: raw)])
         let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0.5, end: 3.5)
         let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))

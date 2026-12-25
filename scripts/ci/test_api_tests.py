@@ -269,7 +269,11 @@ class ApiTestShardTests(unittest.TestCase):
         self.assertEqual(env, {"PATH": "/bin", "NOVA_CI_TIMES_DIR": api_tests.TIMES})
         repo = SCRIPT.parents[2]
         conftest = (repo / "src/apps/api/tests/conftest.py").read_text()
-        self.assertIn('pytest_plugins = ("tests._ci_times", "tests._slow_tests")\n', conftest)
+        plugins = re.search(r"^pytest_plugins = \((.*)\)\n", conftest, re.MULTILINE)
+        self.assertIsNotNone(plugins, "conftest.py must load its pytest plugins")
+        # Other plugins may join (KRI-1865's lock-order recorder); these two must stay.
+        for plugin in ('"tests._ci_times"', '"tests._slow_tests"'):
+            self.assertIn(plugin, plugins.group(1))
         workflow = (repo / ".github/workflows/ci.yml").read_text()
         upload = re.search(
             r"^      - name: Keep per-test times by phase\n(?:^ {8,}[^\n]*\n)+",

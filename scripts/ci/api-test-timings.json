@@ -1,5 +1,5 @@
 {
- "measured": "run 46296115924 (36 by-file shard runs, 6 per shard), 2026-11-29",
+ "measured": "run 46296115924 (36 by-file shard runs, 6 per shard), 2026-11-29; fal video job files and tests/services/test_cutaways_postgres.py from PR CI run 51698943422, 2026-12-25",
  "files": {
   "tests/agents/test_copilot_model_scope.py": 7.7,
   "tests/agents/test_creator_wire_contract.py": 50.1,
@@ -173,7 +173,12 @@
   "tests/scripts/test_video_poster_backfill_workflow.py": 31.5,
   "tests/services/test_background_text_focus.py": 8.6,
   "tests/services/test_creator_direction_writer_guard.py": 5.2,
+  "tests/services/test_cutaways_postgres.py": 568.8,
   "tests/services/test_device_render_contract.py": 11.9,
+  "tests/services/test_fal_video_jobs_admit_postgres.py": 361.1,
+  "tests/services/test_fal_video_jobs_cancel_postgres.py": 180.6,
+  "tests/services/test_fal_video_jobs_poll_postgres.py": 301.4,
+  "tests/services/test_fal_video_jobs_submit_postgres.py": 20.4,
   "tests/services/test_guided_speech_cleanup.py": 14.1,
   "tests/services/test_openai_metering.py": 13.9,
   "tests/services/test_render_review_evidence.py": 9.5,

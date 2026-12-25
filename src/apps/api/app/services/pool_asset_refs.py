@@ -4,6 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
+# The keys a job's plan names a stored source under: an overlay card (`src_gcs_path`), a pinned
+# phone visual (`gcs_path`), and the rest. Pending `overlay_suggestions` are dismissible, so they
+# never hold a file.
+_SOURCE_PATH_KEYS = ("gcs_path", "src_gcs_path", "source_gcs_path", "raw_storage_path")
+_PENDING_KEY = "overlay_suggestions"
+
 
 def item_references_pool_path(item: Any, gcs_path: str) -> bool:
     if gcs_path in {path for path in (item.clip_gcs_paths or []) if isinstance(path, str)}:
@@ -24,18 +30,33 @@ def job_references_pool_asset(job: Any, *, asset_id: str, gcs_path: str) -> bool
             return False
         if str(value.get("asset_id") or "") == asset_id:
             return True
-        if any(
-            value.get(key) == gcs_path
-            for key in ("gcs_path", "src_gcs_path", "source_gcs_path", "raw_storage_path")
-        ):
+        if any(value.get(key) == gcs_path for key in _SOURCE_PATH_KEYS):
             return True
-        return any(
-            key != "overlay_suggestions" and _references(child) for key, child in value.items()
-        )
+        return any(key != _PENDING_KEY and _references(child) for key, child in value.items())
 
     if getattr(job, "raw_storage_path", None) == gcs_path:
         return True
     return _references(job.assembly_plan or {})
+
+
+def plan_source_paths(plan: object) -> set[str]:
+    """Every stored source a job's plan renders from, by the rule above (KRI-1866)."""
+    found: set[str] = set()
+
+    def _walk(node: object) -> None:
+        if isinstance(node, list):
+            for child in node:
+                _walk(child)
+            return
+        if not isinstance(node, dict):
+            return
+        found.update(path for key in _SOURCE_PATH_KEYS if isinstance(path := node.get(key), str))
+        for key, child in node.items():
+            if key != _PENDING_KEY:
+                _walk(child)
+
+    _walk(plan)
+    return found
 
 
 def pool_paths_in_payload(value: object, *, prefix: str) -> set[str]:

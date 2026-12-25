@@ -33,6 +33,12 @@ _ENVIRONMENTS = frozenset({"production", "development", "lab"})
 _EXCLUDED_PROJECT = "excluded"
 _PROJECT_MAP_VALUES = _ENVIRONMENTS | {_EXCLUDED_PROJECT}
 _CLOUD_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+# Ledger providers whose calls the Cloud Billing export bills to the mapped AI
+# projects. It is the only bill source, so only their spend is compared with
+# it. A provider stays out until someone decides where its bill comes from:
+# OpenAI, Anthropic and fal bill elsewhere, and which project bills
+# ``google-cloud-vision`` is still open (KRI-1867).
+CLOUD_BILLED_PROVIDERS = frozenset({"google"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,6 +250,14 @@ def _query_export(
 
 
 def _ledger_costs(usage_date: date) -> dict[str, float]:
+    """Sum the day's settled ledger, keeping spend that Cloud Billing does not bill apart.
+
+    The environment total and its purpose and principal breakdowns hold only
+    ``CLOUD_BILLED_PROVIDERS`` spend, so they add up to what is compared with the
+    bill. Every other provider's spend is listed as
+    ``{environment}:no_bill_source:{provider}``: visible, never compared.
+    """
+
     start = datetime.combine(usage_date, time.min, tzinfo=UTC)
     end = start + timedelta(days=1)
     with sync_session() as db:
@@ -252,6 +266,7 @@ def _ledger_costs(usage_date: date) -> dict[str, float]:
                 """
                 SELECT
                     r.environment,
+                    r.provider,
                     r.usage_purpose,
                     r.principal_type AS principal,
                     COALESCE(SUM(r.settled_cost_usd), 0) AS cost_usd
@@ -263,7 +278,7 @@ def _ledger_costs(usage_date: date) -> dict[str, float]:
                   -- usage_start_time date.
                   AND r.provider_started_at >= :start_at
                   AND r.provider_started_at < :end_at
-                GROUP BY r.environment, r.usage_purpose, principal
+                GROUP BY r.environment, r.provider, r.usage_purpose, principal
                 """
             ),
             {"start_at": start, "end_at": end},
@@ -272,13 +287,18 @@ def _ledger_costs(usage_date: date) -> dict[str, float]:
         for row in rows:
             amount = float(row.cost_usd or 0)
             environment = str(row.environment)
-            purpose = str(row.usage_purpose or "unclassified")
-            principal = str(row.principal)
-            for key in (
-                environment,
-                f"{environment}:purpose:{purpose}",
-                f"{environment}:principal:{principal}",
-            ):
+            provider = str(row.provider)
+            if provider in CLOUD_BILLED_PROVIDERS:
+                purpose = str(row.usage_purpose or "unclassified")
+                principal = str(row.principal)
+                keys: tuple[str, ...] = (
+                    environment,
+                    f"{environment}:purpose:{purpose}",
+                    f"{environment}:principal:{principal}",
+                )
+            else:
+                keys = (f"{environment}:no_bill_source:{provider}",)
+            for key in keys:
                 costs[key] = costs.get(key, 0.0) + amount
         return {key: round(value, 6) for key, value in costs.items()}
 

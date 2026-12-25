@@ -10,7 +10,9 @@ Contract:
 * ``not_requested`` -- the creator did not ask to use what they say (or nothing
   here applies). The caller renders the ordinary montage, byte-identically.
 * ``ready`` -- at least one excerpt was grounded to real word timings; the
-  grounded sections (and anything dropped, with reasons) come back.
+  grounded sections (and anything dropped, with reasons) come back. When
+  ``required_source_ids`` is set, every one of those sources is the media id
+  of at least one grounded speech section.
 * ``needs_creator`` -- the creator asked for something we cannot do without
   guessing. ``question`` is specific and actionable: it names the quote that
   could not be found, the clips that could be the speaker, or what is missing.
@@ -25,7 +27,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 import structlog
@@ -37,13 +39,16 @@ from app.agents.speech_excerpt_planner import (
 )
 from app.schemas.speech_montage import (
     MAX_EXCERPT_S,
+    MAX_QUOTE_CHARS,
+    MIN_MONTAGE_SECTION_S,
     MontageSection,
     SpeechMontagePlan,
     SpeechSection,
 )
-from app.services.passage_selector import GroundingFailure, ground_passage
+from app.services.passage_selector import MIN_PASSAGE_S, GroundingFailure, ground_passage
 from app.services.speech_segments import (
     MIN_SPEECH_WORDS,
+    sentence_groups,
     spoken_word_count,
     words_to_segments,
 )
@@ -210,6 +215,10 @@ def plan_speech_montage(
 
     ``required_source_ids`` are approved contract requirements: every named
     source must be usable, and failed transcription never selects another voice.
+    A ready plan includes every one of them as a grounded speech section. A
+    source the planner left out is filled with its longest usable passage that
+    fits the length budget. A source that cannot yield one returns
+    ``needs_creator`` instead of a plan the phone verifier would reject.
     """
     request = (creator_request or "").strip()
     if speech_required and not request:
@@ -305,6 +314,15 @@ def plan_speech_montage(
     if not speech:
         return SpeechMontageResolution("needs_creator", question=NO_SPEECH_QUESTION)
     resolution = _ground(plan, speech_refs, others)
+    if required_source_ids and resolution.status == "ready":
+        resolution = _ensure_required_sources(
+            resolution,
+            speech_by_id={c.media_id: c for c in speech_refs.values()},
+            others=others,
+            required_source_ids=tuple(required_source_ids),
+            target_duration_s=target_duration_s,
+            target_is_ceiling=target_is_ceiling,
+        )
     if (
         voice_pinned
         and target_duration_s
@@ -398,6 +416,235 @@ def _ground(
         adjustments.append(f"left out lines I couldn't find in your clip: {names}")
     return SpeechMontageResolution(
         "ready", sections=sections, dropped=dropped, adjustments=adjustments
+    )
+
+
+# A stated length may run 10% long before ``verify_phone_recipe`` refuses it.
+# A ceiling ("at most N") has no slack. Fitting inside this limit keeps an
+# added confirmed source from failing the length check after approval.
+_LENGTH_SLACK = 0.1
+
+_NO_PASSAGE_QUESTION = (
+    "One confirmed camera-audio clip doesn't have a spoken line I can play. "
+    "Tell me which part of that clip to use, or say I can leave its audio out."
+)
+_NO_ROOM_QUESTION = (
+    "I can't fit a spoken line from every confirmed camera-audio clip into this length. "
+    "Tell me which clip's audio to leave out, or allow a longer video."
+)
+
+
+def _section_span(section: GroundedSection) -> float:
+    if section.kind == "speech":
+        return max(0.0, section.source_end_s - section.source_start_s)
+    return section.duration_s
+
+
+def _length_limit(target_duration_s: float | None, target_is_ceiling: bool) -> float | None:
+    if not target_duration_s or target_duration_s <= 0:
+        return None
+    if target_is_ceiling:
+        return float(target_duration_s)
+    return float(target_duration_s) * (1 + _LENGTH_SLACK)
+
+
+def _reclaimable(sections: Sequence[GroundedSection]) -> float:
+    return sum(
+        max(0.0, section.duration_s - MIN_MONTAGE_SECTION_S)
+        for section in sections
+        if section.kind == "montage"
+    )
+
+
+def _room_for_excerpt(sections: Sequence[GroundedSection], limit: float | None) -> float:
+    """Seconds a new excerpt may take without passing ``limit``, reclaiming montage spare."""
+    if limit is None:
+        return MAX_EXCERPT_S
+    used = sum(_section_span(section) for section in sections)
+    return limit - used + _reclaimable(sections)
+
+
+def _reclaim(sections: list[GroundedSection], seconds: float) -> bool:
+    """Shorten montage sections, longest spare first, by ``seconds``. True when any changed."""
+    if seconds <= 1e-3:
+        return False
+    order = sorted(
+        (
+            section
+            for section in sections
+            if section.kind == "montage" and section.duration_s > MIN_MONTAGE_SECTION_S + 1e-6
+        ),
+        key=lambda section: section.duration_s,
+        reverse=True,
+    )
+    left = seconds
+    changed = False
+    for section in order:
+        spare = section.duration_s - MIN_MONTAGE_SECTION_S
+        cut = min(spare, left)
+        if cut <= 1e-6:
+            continue
+        # GroundedSection is frozen. Match by identity: two montage parts can compare equal.
+        shortened = replace(section, duration_s=section.duration_s - cut)
+        for index, current in enumerate(sections):
+            if current is section:
+                sections[index] = shortened
+                break
+        left -= cut
+        changed = True
+        if left <= 1e-3:
+            break
+    return changed
+
+
+def _quote_text(words: Sequence[dict[str, Any]]) -> str:
+    return " ".join(
+        str(word.get("text") or "").strip() for word in words if str(word.get("text") or "").strip()
+    )
+
+
+def _store_quote(quote: str) -> str:
+    text = " ".join(quote.split())
+    if len(text) <= MAX_QUOTE_CHARS:
+        return text
+    words = text.split()
+    edge = " ".join(words[:7])
+    tail = " ".join(words[-7:])
+    return f"{edge} ... {tail}"[:MAX_QUOTE_CHARS]
+
+
+def _fit_prefix(
+    words: Sequence[dict[str, Any]], clip: SpeechCandidate, max_s: float
+) -> tuple[Any, str] | None:
+    """The longest prefix of ``words`` whose grounded window fits ``max_s``."""
+    if not words or max_s < MIN_PASSAGE_S:
+        return None
+    best: tuple[Any, str] | None = None
+    lo, hi = 1, len(words)
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        quote = _quote_text(words[:mid])
+        grounded = ground_passage(
+            clip.words,
+            quote,
+            duration_s=clip.duration_s,
+            min_after_s=max(0.0, float(words[0].get("start_s") or 0.0) - 0.05),
+            max_s=max_s,
+            min_s=MIN_PASSAGE_S,
+        )
+        if isinstance(grounded, GroundingFailure):
+            if grounded.reason == "too_short":
+                lo = mid + 1
+            else:
+                hi = mid - 1
+            continue
+        best = (grounded, quote)
+        lo = mid + 1
+    return best
+
+
+def _longest_fitted_passage(clip: SpeechCandidate, max_s: float) -> tuple[Any, str] | None:
+    """The longest sentence run on ``clip`` that grounds inside ``max_s``."""
+    if max_s < MIN_PASSAGE_S:
+        return None
+    groups = sentence_groups(clip.words)
+    if not groups:
+        return None
+    best: tuple[float, Any, str] | None = None
+    for start in range(len(groups)):
+        chosen: list[dict[str, Any]] = []
+        for end in range(start, len(groups)):
+            chosen.extend(groups[end])
+            quote = _quote_text(chosen)
+            if not quote:
+                continue
+            grounded = ground_passage(
+                clip.words,
+                quote,
+                duration_s=clip.duration_s,
+                min_after_s=max(0.0, float(chosen[0].get("start_s") or 0.0) - 0.05),
+                max_s=max_s,
+                min_s=MIN_PASSAGE_S,
+            )
+            if isinstance(grounded, GroundingFailure):
+                if grounded.reason == "too_long":
+                    fitted = _fit_prefix(chosen, clip, max_s)
+                    if fitted is not None:
+                        length = fitted[0].end_s - fitted[0].start_s
+                        if best is None or length > best[0] + 1e-6:
+                            best = (length, fitted[0], fitted[1])
+                    break
+                if grounded.reason == "too_short":
+                    continue
+                break
+            length = grounded.end_s - grounded.start_s
+            if best is None or length > best[0] + 1e-6:
+                best = (length, grounded, quote)
+    if best is None:
+        return None
+    return best[1], best[2]
+
+
+def _required_source_question(*, no_speech: bool) -> str:
+    return _NO_PASSAGE_QUESTION if no_speech else _NO_ROOM_QUESTION
+
+
+def _ensure_required_sources(
+    resolution: SpeechMontageResolution,
+    *,
+    speech_by_id: dict[str, SpeechCandidate],
+    others: list[SpeechCandidate],
+    required_source_ids: Sequence[str],
+    target_duration_s: float | None,
+    target_is_ceiling: bool,
+) -> SpeechMontageResolution:
+    """Every confirmed source is heard, or the creator is asked before a doomed plan."""
+    included = {section.media_id for section in resolution.sections if section.kind == "speech"}
+    missing = [
+        media_id for media_id in dict.fromkeys(required_source_ids) if media_id not in included
+    ]
+    if not missing:
+        return resolution
+    sections = list(resolution.sections)
+    adjustments = list(resolution.adjustments)
+    reclaimed = False
+    limit = _length_limit(target_duration_s, target_is_ceiling)
+    visual: Literal["speaker", "cutaways"] = "cutaways" if others else "speaker"
+    for media_id in missing:
+        clip = speech_by_id.get(media_id)
+        room = _room_for_excerpt(sections, limit)
+        cap = min(MAX_EXCERPT_S, room)
+        fitted = None if clip is None or cap < MIN_PASSAGE_S else _longest_fitted_passage(clip, cap)
+        if fitted is None:
+            no_speech = clip is None or _longest_fitted_passage(clip, MAX_EXCERPT_S) is None
+            return SpeechMontageResolution(
+                "needs_creator",
+                question=_required_source_question(no_speech=no_speech),
+                dropped=list(resolution.dropped),
+                adjustments=adjustments,
+            )
+        grounded, quote = fitted
+        length = grounded.end_s - grounded.start_s
+        if limit is not None:
+            over = sum(_section_span(section) for section in sections) + length - limit
+            if over > 1e-3:
+                reclaimed = _reclaim(sections, over) or reclaimed
+        sections.append(
+            GroundedSection(
+                kind="speech",
+                media_id=clip.media_id,
+                visual=visual,
+                quote=_store_quote(quote),
+                source_start_s=grounded.start_s,
+                source_end_s=grounded.end_s,
+                exact=grounded.exact,
+            )
+        )
+        adjustments.append("added a spoken line from a confirmed audio clip the plan left out")
+    if reclaimed:
+        adjustments.append("shortened a fast-cut part so every confirmed audio clip is heard")
+    return SpeechMontageResolution(
+        "ready", sections=sections, dropped=list(resolution.dropped), adjustments=adjustments
     )
 
 

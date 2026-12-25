@@ -98,12 +98,9 @@ final class DesignPickerUITests: XCTestCase {
         XCTAssertFalse(app.buttons["answer-let-kria-decide"].exists, "the primary already names the default")
         attach(app, "Design picker: four designs drawn on the phone")
 
+        XCTAssertFalse(app.buttons["choice-use-style"].exists, "a look card is the answer, with nothing to confirm")
+        XCTAssertFalse(app.buttons["answer-type-my-own"].exists)
         app.buttons["choice-option-A2"].tap()
-        XCTAssertTrue(app.buttons["choice-option-A2"].isSelected)
-        XCTAssertFalse(element(app, "choice-card-answered").exists, "a tile only selects")
-        let use = app.buttons["choice-use-style"]
-        XCTAssertEqual(use.label, "Use Bold labels")
-        use.tap()
         let echo = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "design[A2] question[design-q-fixture]")).firstMatch
         XCTAssertTrue(echo.waitForExistence(timeout: 15), "the tap sends the structured answer for A2")
         XCTAssertTrue(element(app, "choice-card-answered").waitForExistence(timeout: 5), "the card closes on her choice")
@@ -181,15 +178,12 @@ final class DesignPickerUITests: XCTestCase {
             XCTAssertLessThanOrEqual(frame.maxX, card.maxX + 0.5, "\(key) ends inside the card")
             XCTAssertTrue(app.buttons["choice-option-\(key)"].isHittable, "\(key) can be tapped")
         }
-        let use = app.buttons["choice-use-style"]
-        XCTAssertEqual(use.label, "Use Word pop", "the recommended style starts selected")
+        XCTAssertFalse(app.buttons["choice-use-style"].exists, "a look card is the answer, with nothing to confirm")
         XCTAssertTrue(app.buttons["choice-option-B1"].isSelected)
-        app.buttons["choice-option-A1"].tap()
-        XCTAssertEqual(use.label, "Use Editorial serif")
-        XCTAssertTrue(app.buttons["choice-option-A1"].isSelected)
-        XCTAssertFalse(app.buttons["choice-option-B1"].isSelected)
-        XCTAssertTrue(app.buttons["answer-type-my-own"].exists)
+        XCTAssertFalse(app.buttons["answer-type-my-own"].exists)
         attach(app, "ca4-selected")
+        app.buttons["choice-option-A1"].tap()
+        XCTAssertTrue(element(app, "choice-card-answered").waitForExistence(timeout: 15), "tapping a look card sends it")
         app.terminate()
     }
 
@@ -204,7 +198,7 @@ final class DesignPickerUITests: XCTestCase {
         for _ in 0..<3 where !last.isHittable { strip.swipeLeft() }
         XCTAssertTrue(last.isHittable, "swiping the strip brings the fifth style in")
         last.tap()
-        XCTAssertEqual(app.buttons["choice-use-style"].label, "Use Large centred title")
+        XCTAssertTrue(element(app, "choice-card-answered").waitForExistence(timeout: 15), "the scrolled-in look sends on tap")
         attach(app, "ca4-five-scrolled")
         app.terminate()
     }
@@ -213,9 +207,7 @@ final class DesignPickerUITests: XCTestCase {
         let app = launch(options: "3", sendDelay: 6)
         waitForStrip(app, keys: ["A1", "A2", "B1"])
         app.buttons["choice-option-A2"].tap()
-        app.buttons["choice-use-style"].tap()
-        let use = app.buttons["choice-use-style"]
-        XCTAssertTrue(waitFor(use, "label == %@", "Applying Bold labels", timeout: 3), "the primary names what is going out")
+        XCTAssertFalse(app.buttons["choice-use-style"].exists)
         XCTAssertFalse(app.buttons["choice-option-A1"].isEnabled, "the other styles are out while it sends")
         XCTAssertFalse(app.buttons["choice-option-B1"].isEnabled)
         attach(app, "ca4-submitting")
@@ -232,12 +224,11 @@ final class DesignPickerUITests: XCTestCase {
         let app = launch(options: "3", refuseFirst: true)
         waitForStrip(app, keys: ["A1", "A2", "B1"])
         app.buttons["choice-option-A2"].tap()
-        app.buttons["choice-use-style"].tap()
         let failed = element(app, "answer-send-failed")
         XCTAssertTrue(failed.waitForExistence(timeout: 10), "a refused send shows the red line")
         let retry = app.buttons["answer-try-again"]
         XCTAssertTrue(retry.exists)
-        XCTAssertFalse(app.buttons["choice-use-style"].exists, "Try again replaces the primary")
+        XCTAssertFalse(app.buttons["choice-use-style"].exists)
         XCTAssertTrue(app.buttons["choice-option-A2"].isSelected, "the style she picked is still selected")
         attach(app, "ca4-fail")
         retry.tap()
@@ -251,11 +242,11 @@ final class DesignPickerUITests: XCTestCase {
     func testTypeMyOwnLocksTheCardAndTheComposerTakesTheAnswer() {
         let app = launch(options: "3")
         waitForStrip(app, keys: ["A1", "A2", "B1"])
-        app.buttons["answer-type-my-own"].tap()
-        XCTAssertTrue(waitFor(app.buttons["choice-option-A1"], "enabled == false", timeout: 5), "the tiles lock")
-        XCTAssertFalse(app.buttons["choice-use-style"].isEnabled, "so does the primary")
+        XCTAssertFalse(app.buttons["answer-type-my-own"].exists, "free text stays in the composer")
+        XCTAssertFalse(app.buttons["choice-use-style"].exists)
+        XCTAssertTrue(app.buttons["choice-option-A1"].isEnabled, "the tiles stay live")
         let composer = app.textFields["Message Kria"].exists ? app.textFields["Message Kria"] : app.textViews["Message Kria"]
-        XCTAssertEqual(composer.placeholderValue, "Type your answer")
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), "the composer is still there for a typed answer")
         attach(app, "ca4-type-own")
         app.terminate()
     }
@@ -264,21 +255,20 @@ final class DesignPickerUITests: XCTestCase {
         let app = launch(options: "rows")
         let first = app.buttons["choice-option-A1"]
         XCTAssertTrue(first.waitForExistence(timeout: 20))
-        XCTAssertFalse(element(app, "design-preview-strip").exists, "no previews, no strip")
+        XCTAssertTrue(element(app, "chat-style-carousel").waitForExistence(timeout: 5), "text looks without stills still use the visual carousel")
         XCTAssertFalse(app.buttons["choice-use-style"].exists)
-        XCTAssertTrue(app.buttons["answer-let-kria-decide"].exists, "rows keep their own controls")
+        XCTAssertFalse(app.buttons["answer-let-kria-decide"].exists)
         attach(app, "ca4-rows")
         app.buttons["choice-option-A2"].tap()
-        XCTAssertTrue(element(app, "choice-card-answered").waitForExistence(timeout: 15), "a row still answers on tap")
-        XCTAssertNotEqual(element(app, "choice-card-answered").value as? String, "Preview drawn over your clip", "a row's receipt is the capsule")
+        XCTAssertTrue(element(app, "choice-card-answered").waitForExistence(timeout: 15), "tapping a look card sends it")
+        XCTAssertNotEqual(element(app, "choice-card-answered").value as? String, "Preview drawn over your clip", "a look without a still uses the capsule")
         app.terminate()
     }
 
     func testTurkishLabelsFitTheTiles() {
         let app = launch(options: "3tr", language: "tr")
         waitForStrip(app, keys: ["A1", "A2", "B1"], language: "tr")
-        let use = app.buttons["choice-use-style"]
-        XCTAssertTrue(use.label.hasSuffix("kullan"), "the primary is Turkish; reads \(use.label)")
+        XCTAssertFalse(app.buttons["choice-use-style"].exists)
         let card = element(app, "choice-card").frame
         for key in ["A1", "A2", "B1"] {
             XCTAssertLessThanOrEqual(app.buttons["choice-option-\(key)"].frame.maxX, card.maxX + 0.5)

@@ -921,11 +921,11 @@ final class CreationUITests: XCTestCase {
             }
         }
         XCTAssertTrue(reveal(failure, timeout: 60), app.debugDescription)
-        XCTAssertEqual(ready.label, "3 clips ready")
+        XCTAssertEqual(ready.label, "3 clips · 3 videos")
         capture("Three ready and five failed")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "couldn’t be read")).firstMatch.exists)
 
-        let receipts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-media-"))
+        let receipts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@ AND identifier != %@", "chat-media-", "media-strip", "media-strip-add"))
         func collect(_ wanted: Int) -> Set<String> {
             var ids = Set<String>()
             for _ in 0..<12 {
@@ -939,7 +939,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertEqual(first.count, 3)
         XCTAssertTrue(reveal(failure, timeout: 15))
         app.buttons["Retry"].tap()
-        XCTAssertTrue(eventually(timeout: 90) { ready.exists && ready.label == "8 clips ready" }, app.debugDescription)
+        XCTAssertTrue(eventually(timeout: 90) { ready.exists && ready.label == "8 clips · 8 videos" }, app.debugDescription)
         XCTAssertFalse(failure.exists)
         _ = reveal(ready, timeout: 15)
         let all = collect(8)
@@ -1010,28 +1010,17 @@ final class CreationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'couldn\u{2019}t be read'")).firstMatch.exists,
                        "the picks were read and uploaded")
 
-        // All fifteen landed, not just some: a failed upload never blocks Send, so fewer receipts would quietly
-        // shrink this below the case that blanked. The rows are lazy, so read them while scrolling up to the
-        // footage card, which states the server's count.
-        let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat-media-'"))
+        // All fifteen landed, not just some: a failed upload never blocks Send, so fewer clips would quietly shrink
+        // this below the case that blanked. They are one strip with its count above it (#2798), drawn at the end of the
+        // chat, so both are read where the reader is: nothing is scrolled, and the chat still follows its end at Send.
+        let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat-media-' AND identifier != 'media-strip' AND identifier != 'media-strip-add'"))
         let readyCount = app.descendants(matching: .any)["footage-ready-count"]
-        var receipts = Set<String>()
-        func collectReceipts() { receipts.formUnion(clips.allElementsBoundByIndex.map(\.identifier)) }
-        collectReceipts()
-        for _ in 0..<14 where !readyCount.exists || !readyCount.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
-            collectReceipts()
-        }
-        XCTAssertTrue(readyCount.exists, "the footage card is reachable above the clips\n\(app.debugDescription)")
-        XCTAssertEqual(readyCount.label, "\(picks) clips ready")
-        XCTAssertEqual(receipts.count, picks, "one receipt per uploaded file: \(receipts.sorted())")
-        // Back to the end, where the reader was: the newest clips sit above the composer again.
-        let latest = app.buttons["chat-jump-to-latest"]
-        XCTAssertTrue(latest.waitForExistence(timeout: 5), "scrolled away from the end, the Latest pill is offered")
-        latest.tap()
-        XCTAssertTrue(eventually(timeout: 5) { clips.allElementsBoundByIndex.contains { $0.isHittable } && !latest.exists },
-                      "the newest clips are on screen again\n\(app.debugDescription)")
+        XCTAssertTrue(eventually(timeout: 10) { readyCount.exists && readyCount.isHittable }, "the strip's count is on screen\n\(app.debugDescription)")
+        XCTAssertEqual(readyCount.label, "\(picks) clips · \(picks) videos")
+        let receipts = Set(clips.allElementsBoundByIndex.map(\.identifier))
+        XCTAssertEqual(receipts.count, picks, "one tile per uploaded file: \(receipts.sorted())")
+        XCTAssertTrue(eventually(timeout: 5) { clips.allElementsBoundByIndex.contains { $0.isHittable } && !app.buttons["chat-jump-to-latest"].exists },
+                      "the clips are on screen and the chat is at its end\n\(app.debugDescription)")
 
         // The prompt is typed and sent with the keyboard up, as on the phone.
         let prompt = "I want a text that explains the importance of 10 November in Turkey. It should not sound formal but should be respectful. I want one large text in the middle, word by word of the text block. In the bottom of the screen, I want the same but for the english translation"
@@ -1387,8 +1376,9 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(send.isEnabled, "Send must be enabled once the render has settled")
         // Dismiss the keyboard before scrolling again: it shrinks the conversation's visible band enough
         // that the next guess can sit entirely underneath it, out of any swipe's reach. The header's tap
-        // gesture only clears focus, so the draft (and its appended correction) survives.
-        app.otherElements["workspace-header"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // gesture only clears focus, so the draft (and its appended correction) survives, and it must take
+        // the tap even though this untitled chat shows no title there and the receipts sit underneath it.
+        tapEmptyHeader(in: app)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
         scrollIntoView(plain, in: app)
         plain.tap()
@@ -1617,45 +1607,7 @@ final class CreationUITests: XCTestCase {
     }
 
     func testIncomingResponseDoesNotPullReaderFromScrolledHistory() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-chat"]
-        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
-        app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA"] = "1"
-        app.launchEnvironment["KRIA_CHAT_LONG_HISTORY"] = "1"
-        app.launchEnvironment["KRIA_CHAT_SLOW_CREATION"] = "1"
-        app.launch()
-        createFreshChat(in: app)
-        let montage = app.buttons["format-montage"]
-        // The format heading appears before the independent capabilities
-        // request completes. Wait until this card accepts selection so the
-        // fixture’s select_format action cannot be dropped while disabled.
-        let formatReady = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in montage.isEnabled && montage.isHittable },
-            object: montage
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [formatReady], timeout: 5), .completed)
-        // With long history, the card's accessibility center can sit behind
-        // the composer even though its upper portion is hittable. Tap inside
-        // the visible carousel, above the composer's 19pt surrounding padding.
-        let cardFrame = montage.frame
-        let historyFrame = app.scrollViews.firstMatch.frame
-        let composerTop = app.buttons["chat-send-message"].frame.minY - 24
-        let unobscuredHistory = CGRect(x: historyFrame.minX, y: historyFrame.minY,
-            width: historyFrame.width, height: max(0, composerTop - historyFrame.minY))
-        let visibleCard = cardFrame.intersection(app.scrollViews["format-carousel"].frame)
-            .intersection(unobscuredHistory)
-        guard !visibleCard.isNull, visibleCard.width >= 20, visibleCard.height >= 20 else {
-            XCTFail("Expected a visible montage card area above the composer")
-            return
-        }
-        montage.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
-            .withOffset(CGVector(dx: visibleCard.midX - cardFrame.minX,
-                dy: visibleCard.minY + min(20, visibleCard.height / 2) - cardFrame.minY))
-            .tap()
-
-        let send = app.buttons["Send clips"]
-        XCTAssertTrue(send.waitForExistence(timeout: 5))
-        send.tap()
+        let app = sendMontageClipsWithLongHistory()
 
         // Send forces the conversation to the bottom first. Move away while the
         // delayed response is still in flight, then choose a row that is truly
@@ -1691,6 +1643,50 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(response.isHittable)
     }
 
+    /// Long history and a slow reply: choose montage and send the clips, which scrolls the conversation to its end.
+    private func sendMontageClipsWithLongHistory() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA"] = "1"
+        app.launchEnvironment["KRIA_CHAT_LONG_HISTORY"] = "1"
+        app.launchEnvironment["KRIA_CHAT_SLOW_CREATION"] = "1"
+        app.launch()
+        createFreshChat(in: app)
+        let montage = app.buttons["format-montage"]
+        // The format heading appears before the independent capabilities
+        // request completes. Wait until this card accepts selection so the
+        // fixture’s select_format action cannot be dropped while disabled.
+        let formatReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in montage.isEnabled && montage.isHittable },
+            object: montage
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [formatReady], timeout: 5), .completed)
+        // With long history, the card's accessibility center can sit behind
+        // the composer even though its upper portion is hittable. Tap inside
+        // the visible carousel, above the composer's 19pt surrounding padding.
+        let cardFrame = montage.frame
+        let historyFrame = app.scrollViews.firstMatch.frame
+        let composerTop = app.buttons["chat-send-message"].frame.minY - 24
+        let unobscuredHistory = CGRect(x: historyFrame.minX, y: historyFrame.minY,
+            width: historyFrame.width, height: max(0, composerTop - historyFrame.minY))
+        let visibleCard = cardFrame.intersection(app.scrollViews["format-carousel"].frame)
+            .intersection(unobscuredHistory)
+        guard !visibleCard.isNull, visibleCard.width >= 20, visibleCard.height >= 20 else {
+            XCTFail("Expected a visible montage card area above the composer")
+            return app
+        }
+        montage.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            .withOffset(CGVector(dx: visibleCard.midX - cardFrame.minX,
+                dy: visibleCard.minY + min(20, visibleCard.height / 2) - cardFrame.minY))
+            .tap()
+
+        let send = app.buttons["Send clips"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        send.tap()
+        return app
+    }
+
     /// "Clean up speech and create" replaces the tall approval card with the render stage while the server has
     /// not queued the render yet (its decision writes only `approval_approved`). Failure modes pinned: the
     /// footage stage ("Add your footage") comes back for a poll or two; the viewport stays where the card's
@@ -1714,7 +1710,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(clean.waitForExistence(timeout: 15), "the approval card offers the cleanup choice")
 
         // Read the card the way a creator does: scroll up past its buttons, then bring "Clean up" back into
-        // view. On a card taller than the screen, "Keep original" and "Change direction" stay below it, so
+        // view. On a card taller than the screen, "Keep original" and "I don’t want this plan" stay below it, so
         // the reader is still above the follow threshold and the "Latest" pill is up when the button is
         // tapped. Since KRI-1403 the card fits one screen (LongApprovalCardUITests pins that), so there is
         // nothing to scroll past and no pill: both layouts must end with the render stage in view.
@@ -1766,6 +1762,75 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(eventually(timeout: 5) { app.staticTexts["plan-feed.header"].isHittable }, "the plan feed is in view")
         XCTAssertFalse(pill.exists)
         attach(app, "plan-feed-after-cleanup-approval")
+    }
+
+    /// Mid-scroll, Latest sits centered 8pt above the 24pt paper scrim and never
+    /// covers the composer. Attach, mic, and send stay 44pt targets.
+    func testLatestPillIsCenteredAboveTheComposerAndDoesNotCoverIt() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
+        app.launchEnvironment = [
+            "KRIA_CHAT_CREATION_FLOW": "v2",
+            "KRIA_CHAT_SEED_THREADS": "3",
+            "KRIA_CHAT_LONG_HISTORY": "12",
+            "KRIA_VOICE_DICTATION": "1",
+        ]
+        app.launch()
+        let field = app.textFields["Message Kria"]
+        let composer = field.waitForExistence(timeout: 40) ? field : app.textViews["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        app.scrollViews.firstMatch.swipeDown()
+        let pill = app.buttons["chat-jump-to-latest"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 5), "scrolled away from the end, Latest is offered")
+        XCTAssertEqual(pill.frame.midX, app.frame.midX, accuracy: 12, "Latest is centered, not trailing")
+        XCTAssertGreaterThanOrEqual(pill.frame.height, 44)
+        let send = app.buttons["chat-send-message"]
+        let attach = app.buttons["chat-attach"]
+        let mic = app.buttons["chat-dictate"]
+        XCTAssertTrue(send.waitForExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(send.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(send.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(attach.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(attach.frame.height, 44)
+        if mic.exists {
+            XCTAssertGreaterThanOrEqual(mic.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(mic.frame.height, 44)
+        }
+        XCTAssertLessThanOrEqual(pill.frame.maxY, send.frame.minY - 4, "Latest never overlaps the composer")
+        pill.tap()
+        XCTAssertTrue(pill.waitForNonExistence(timeout: 5), "at rest the Latest pill leaves")
+    }
+
+    /// AX3 must keep +, mic, send, and Latest on screen without clipping the composer.
+    func testComposerAndLatestStayOnScreenAtAX3() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-chat", "-perf-reset",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ]
+        app.launchEnvironment = [
+            "KRIA_CHAT_CREATION_FLOW": "v2",
+            "KRIA_CHAT_SEED_THREADS": "3",
+            "KRIA_CHAT_LONG_HISTORY": "12",
+            "KRIA_VOICE_DICTATION": "1",
+        ]
+        app.launch()
+        let field = app.textFields["Message Kria"]
+        let composer = field.waitForExistence(timeout: 40) ? field : app.textViews["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        app.scrollViews.firstMatch.swipeDown()
+        let pill = app.buttons["chat-jump-to-latest"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 5))
+        let window = app.windows.firstMatch.frame
+        for id in ["chat-attach", "chat-dictate", "chat-send-message", "chat-jump-to-latest"] {
+            let control = app.buttons[id]
+            XCTAssertTrue(control.waitForExistence(timeout: 3), id)
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44, id)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44, id)
+            XCTAssertTrue(window.contains(control.frame), "\(id) stays on screen at AX3")
+        }
+        XCTAssertTrue(window.contains(composer.frame), "the composer stays on screen at AX3")
+        XCTAssertLessThanOrEqual(pill.frame.maxY, app.buttons["chat-send-message"].frame.minY - 4)
     }
 
     func testTypedPromptAppearsBetweenMediaReceiptAndAssistantResponse() {
@@ -2224,7 +2289,7 @@ final class CreationUITests: XCTestCase {
         attachScreenshot(app, "reply-option-other-composer-focused")
 
         // A chip sends exactly its label, as plain text.
-        app.otherElements["workspace-header"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        tapEmptyHeader(in: app)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
         scrollIntoView(second, in: app)
         second.tap()
@@ -2322,8 +2387,9 @@ final class CreationUITests: XCTestCase {
         attachScreenshot(app, "render-review-deduplicated")
     }
 
-    /// A collapsed reply (`reply_lead` + `reply_details`): the lead and the Couldn't row are visible, the
-    /// Have-a-look asks, the Done row and the sourced lines sit behind "Details · N", collapsed until tapped.
+    /// A collapsed reply (`reply_lead` + `reply_details`): the lead and the Couldn't row are visible, the Done row,
+    /// the sourced line and the note sit behind "Details · N", collapsed until tapped. The asks Kria could not check
+    /// ("Have a look at these") are nowhere in the chat, folded or not (#2798).
     func testCollapsedReplyShowsTheLeadAndKeepsTheRestBehindDetails() {
         let app = launchReplyFixture("review-details")
         XCTAssertTrue(app.staticTexts["Kria: I did 1 of your 4 asks."].waitForExistence(timeout: 20))
@@ -2332,8 +2398,8 @@ final class CreationUITests: XCTestCase {
         let toggle = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-details-toggle-")).firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         scrollIntoView(toggle, in: app)
-        // 1 Done row + 2 look lines + 1 sourced line + 1 note line.
-        XCTAssertEqual(toggle.label, "Details · 5")
+        // 1 Done row + 1 sourced line + 1 note line. The server's 2 "look" lines are not counted.
+        XCTAssertEqual(toggle.label, "Details · 3")
         XCTAssertEqual(toggle.value as? String, "Collapsed")
 
         func row(_ id: String) -> XCUIElement { app.descendants(matching: .any)["requirement-chip-\(id)"].firstMatch }
@@ -2341,13 +2407,19 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["reply-detail-heads_up"].firstMatch.exists, "a heads-up is never behind a tap")
         XCTAssertFalse(row("req-skyline").exists, "a Done row is behind Details")
         XCTAssertFalse(row("req-hook").exists)
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Must visit night out spot in London")).count, 0)
+        func assertUncheckedAsksAreNotListed(_ moment: String) {
+            XCTAssertFalse(app.descendants(matching: .any)["reply-detail-look"].exists, "no Have a look block, \(moment)")
+            for ask in ["Must visit night out spot in London", "Keep the crowd noise low"] {
+                XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", ask)).count, 0, "\(ask) is not listed, \(moment)")
+            }
+        }
+        assertUncheckedAsksAreNotListed("collapsed")
         XCTAssertFalse(app.descendants(matching: .any)["reply-detail-sourced"].exists)
 
         toggle.tap()
         XCTAssertEqual(toggle.value as? String, "Expanded")
         XCTAssertTrue(row("req-skyline").waitForExistence(timeout: 5))
-        for kind in ["look", "sourced", "note"] {
+        for kind in ["sourced", "note"] {
             let section = app.descendants(matching: .any)["reply-detail-\(kind)"].firstMatch
             // The transcript is lazy: a block below the fold is not built until it is scrolled near.
             for _ in 0..<6 where !section.exists {
@@ -2355,9 +2427,11 @@ final class CreationUITests: XCTestCase {
             }
             XCTAssertTrue(section.waitForExistence(timeout: 5), "\(kind) block is inside Details")
         }
-        // The unchecked receipt rows are the "look" block, never listed a second time, and a receipt the
-        // server folded into another row has no row of its own.
+        // An ask Kria could not check has no row either, and a receipt the server folded into another row has no
+        // row of its own.
+        assertUncheckedAsksAreNotListed("expanded")
         XCTAssertFalse(row("req-hook").exists)
+        XCTAssertFalse(row("req-crowd").exists)
         XCTAssertFalse(row("req-hook-part").exists)
         attachScreenshot(app, "collapsed-reply-expanded")
 
@@ -2375,7 +2449,7 @@ final class CreationUITests: XCTestCase {
         for _ in 0..<6 where !toggle.exists { app.descendants(matching: .any)["Conversation history"].firstMatch.swipeUp(velocity: .slow) }
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         scrollIntoView(toggle, in: app)
-        XCTAssertEqual(toggle.label, "Details · 5")
+        XCTAssertEqual(toggle.label, "Details · 3")
         XCTAssertGreaterThanOrEqual(toggle.frame.height, 44)
         XCTAssertLessThanOrEqual(toggle.frame.maxX, app.frame.maxX)
         attachScreenshot(app, "collapsed-reply-accessibility-xxxl")
@@ -2990,8 +3064,11 @@ final class CreationUITests: XCTestCase {
     /// composer and cover the page; now scrolling the transcript up carries them off screen.
     func testFirstPromptChipsScrollAwayWithTheTranscriptWhileTheKeyboardIsOpen() {
         let app = XCUIApplication()
-        // A large text size makes the transcript taller than the space the keyboard leaves, so it can scroll.
-        app.launchArguments = ["-ui-testing-chat", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        // The chips leave the page only if what is above them is taller than the space the keyboard leaves. One clip is
+        // a single short strip since #2798, so the largest text size alone no longer does it: a failed pick's notice
+        // stands above the chips too, as in a chat whose phone was full.
+        app.launchArguments = ["-ui-testing-chat", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "full"
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
         app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA"] = "1"
         app.launchEnvironment["KRIA_SUGGESTION_CHIPS"] = "1"
@@ -3002,6 +3079,8 @@ final class CreationUITests: XCTestCase {
 
         let chip = app.buttons["Let Kria decide"]
         XCTAssertTrue(chip.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "low on storage")).firstMatch.waitForExistence(timeout: 10),
+                      "the notice above the chips, which makes this chat tall enough to scroll them off")
         let composer = app.textFields["Message Kria"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         composer.tap()
@@ -3390,6 +3469,14 @@ final class CreationUITests: XCTestCase {
         return app
     }
 
+    /// Taps the empty middle of the chat header's top row, where a titled chat shows its name; the header's
+    /// tap only clears focus. Not the header's centre: with a finished video the Chat/Editor switch fills the
+    /// lower half, and its centre sits within a few points of the Editor segment.
+    private func tapEmptyHeader(in app: XCUIApplication) {
+        app.otherElements["workspace-header"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: 22)).tap()
+    }
+
     /// The transcript settles at the bottom (the ready card), which can leave earlier rows under the
     /// header, and the composer's keyboard shrinks the usable viewport further once it is up. Drag the
     /// conversation in whichever direction is actually needed until the element is really tappable, then
@@ -3753,6 +3840,46 @@ final class CreationUITests: XCTestCase {
         attach(app, "plan-feed-stopped")
     }
 
+    /// KRI-1843 A: a Stop is the creator's own choice. The server sends the stopped job as `cancelled` +
+    /// `cancelled_by_user` with its generic English failure line; the chat says she stopped it and keeps a way to reply,
+    /// never "Your video wasn’t made" or the server's line. No remake offer: a remake does not yet keep her chat edits.
+    func testLivePlanFeedStopIsNotShownAsAFailure() {
+        let app = launchLivePlanFeed(reduceMotion: true)
+        let stop = app.buttons["plan-feed-stop"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 30))
+        stop.tap()
+        XCTAssertTrue(eventually(timeout: 20) { !app.otherElements["plan-feed"].exists }, "a stopped render leaves the feed")
+        func text(_ fragment: String) -> XCUIElement {
+            app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
+        }
+        let stopped = text("You stopped this video"), failed = text("Your video wasn’t made")
+        XCTAssertTrue(eventually(timeout: 10) { stopped.exists || failed.exists }, app.debugDescription)
+        attach(app, "plan-feed-stopped-card")
+        XCTAssertTrue(stopped.exists, "the stop reads as hers")
+        XCTAssertFalse(failed.exists, "a stop is not a failure")
+        XCTAssertFalse(text("went wrong").exists, "the server's failure line stays off the card")
+        XCTAssertFalse(app.buttons["stopped-stage-make-again"].exists, "no remake offer on a stopped card")
+        XCTAssertFalse(text("again").exists, "the card copy offers no remake either")
+        let reply = app.buttons["stopped-stage-reply"]
+        XCTAssertTrue(reply.exists)
+        assertTouchTarget(reply.frame.height)
+        XCTAssertFalse(app.buttons["Open editor"].exists)
+
+        // The projects drawer agrees with the card: her stop, not "Needs attention".
+        app.buttons["Open projects"].tap()
+        func labelled(_ fragment: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
+        }
+        XCTAssertTrue(eventually(timeout: 10) { labelled("Stopped").exists }, app.debugDescription)
+        XCTAssertFalse(labelled("Needs attention").exists)
+        app.buttons["Close projects"].tap()
+        XCTAssertTrue(eventually(timeout: 5) { !app.buttons["drawer-new-chat"].exists })
+
+        // "Reply to Kria" puts her in the chat box to say what to change.
+        app.buttons["stopped-stage-reply"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Reply opens the keyboard on the chat box")
+    }
+
     func testLivePlanFeedStopHidesWhenTheRenderCannotBeCancelled() {
         let app = launchLivePlanFeed(reduceMotion: true, cancel: "unavailable")
         let stop = app.buttons["plan-feed-stop"]
@@ -4010,7 +4137,7 @@ final class CreationUITests: XCTestCase {
         app.buttons["chat-send-message"].tap()
         assertSubmissionStatusVisible(in: app, composer: composer)
         attach(app, "Pending message keyboard open")
-        app.otherElements["workspace-header"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        tapEmptyHeader(in: app)
         XCTAssertTrue(eventually(timeout: 5) { !app.keyboards.firstMatch.exists })
         assertSubmissionStatusVisible(in: app, composer: composer)
         let bubble = app.staticTexts["You: Keep this pending message visible"]
@@ -4141,6 +4268,106 @@ final class CreationUITests: XCTestCase {
         app.terminate()
     }
 
+    /// KRI-1886: `scrollTo(edge: .bottom)` lands past the end and 16 pt to the side. The scroll view clamps that, but
+    /// the edge stays its position, so a redraw puts the overshoot back. Failure modes pinned: a jump to the newest
+    /// message rests shifted sideways, past the end or short of it; a second jump at the same content height is not
+    /// corrected (the correction must see a jump that lands where the last one did); the chat moves after it settled;
+    /// a tap aimed right after a jump misses "Open editor"; any of these only at a large text size.
+    func testJumpingToLatestTwiceAtTheSameHeightRestsAtTheEnd() {
+        assertJumpsToLatestRestAtTheEnd(textSize: nil)
+    }
+
+    func testJumpingToLatestAtALargeTextSizeRestsAtTheEnd() {
+        assertJumpsToLatestRestAtTheEnd(textSize: "UICTContentSizeCategoryAccessibilityXL")
+    }
+
+    private func assertJumpsToLatestRestAtTheEnd(textSize: String?) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
+        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
+        app.launchEnvironment = ["KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_CHAT_SEED_THREADS": "3",
+                                 "KRIA_PERF_DISK_STORE": "1", "KRIA_CHAT_LONG_HISTORY": "12",
+                                 "KRIA_EDITOR_FIXTURE": "1", "UI_TEST_REDUCE_MOTION": "1", "KRIA_PERF_COUNTERS": "1"]
+        app.launch()
+        let openEditor = app.buttons["Open editor"]
+        XCTAssertTrue(openEditor.waitForExistence(timeout: 30))
+        let conversation = app.descendants(matching: .any)["Conversation history"].firstMatch
+        let latest = app.buttons["chat-jump-to-latest"]
+        // The reader's own scroll back down rests at the true end: the scroll view clamps it to the content, and no
+        // edge position is left to put an overshoot back.
+        conversation.swipeDown(velocity: .slow)
+        XCTAssertTrue(latest.waitForExistence(timeout: 5), "the reader left the end")
+        conversation.swipeUp(velocity: .fast)
+        conversation.swipeUp(velocity: .fast)
+        XCTAssertTrue(latest.waitForNonExistence(timeout: 5), "the reader is back at the end")
+        let end = settledFrame(of: openEditor)
+        // The app's scroll-to-end calls and overshoot corrections since the last read, in the log for every jump.
+        var counted = perfCounters(app)
+        func scrollCalls(_ jump: Int) -> String {
+            let now = perfCounters(app)
+            defer { counted = now }
+            let moved = now.filter { $0.key.hasPrefix("chat.end.") || $0.key.hasPrefix("chat.overshoot.") }
+                .compactMap { key, value in value == counted[key, default: 0] ? nil : "\(key)+\(value - counted[key, default: 0])" }
+                .sorted().joined(separator: " ")
+            XCTContext.runActivity(named: "jump \(jump) scroll calls: \(moved.isEmpty ? "none" : moved)") { _ in }
+            return moved
+        }
+        for jump in 1...3 {
+            conversation.swipeDown(velocity: .slow)
+            XCTAssertTrue(latest.waitForExistence(timeout: 5), "jump \(jump): the reader left the end")
+            if openEditor.isHittable {
+                XCTAssertEqual(openEditor.frame.minX, end.minX, accuracy: 1, "jump \(jump): the reader's scroll is not shifted")
+            }
+            latest.tap()
+            XCTAssertTrue(latest.waitForNonExistence(timeout: 5), "jump \(jump): the pill goes once the chat is at its end")
+            if jump == 3 {
+                // The editor chat test's tap: aimed as soon as the jump is done, before a later redraw could move it.
+                openEditor.tap()
+                break
+            }
+            let landed = settledFrame(of: openEditor)
+            let calls = scrollCalls(jump)
+            XCTAssertEqual(landed.minX, end.minX, accuracy: 1, "jump \(jump): the chat rests shifted sideways (\(calls))")
+            XCTAssertEqual(landed.minY, end.minY, accuracy: 2, "jump \(jump): the chat rests past its end or short of it (\(calls))")
+        }
+        let editorOpened = app.buttons["native-editor-conversation"].waitForExistence(timeout: 15)
+        let calls = scrollCalls(3)
+        XCTAssertTrue(editorOpened, "the tap aimed right after the jump opened the editor (\(calls))")
+        app.terminate()
+    }
+
+    /// KRI-1886: after a jump to the end overshoots, the clamped end becomes the scroll position. Failure modes pinned:
+    /// the reply that arrives after that clamp is left under the composer (the position stops following the end); the
+    /// "Latest" pill shows though the reader never left the end.
+    func testReplyArrivingAfterTheJumpToTheEndStaysInView() {
+        let app = sendMontageClipsWithLongHistory()
+        let proposalArrived = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "Add instructions (optional)"),
+            object: app.textFields["Message Kria"]
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [proposalArrived], timeout: 12), .completed)
+        let response = app.staticTexts["Kria: Open on the laugh and keep the pacing quick."]
+        XCTAssertTrue(response.waitForExistence(timeout: 5))
+        _ = settledFrame(of: response)
+        XCTAssertFalse(app.buttons["chat-jump-to-latest"].exists, "the reader never left the end")
+        XCTAssertTrue(response.isHittable, "the reply is in view, not under the composer\n\(app.debugDescription)")
+        app.terminate()
+    }
+
+    /// The element's frame once it has stopped moving, read again a second later so a late redraw is seen.
+    private func settledFrame(of element: XCUIElement, timeout: TimeInterval = 5) -> CGRect {
+        var last = element.frame
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.3)
+            let now = element.frame
+            if now == last { break }
+            last = now
+        }
+        Thread.sleep(forTimeInterval: 1)
+        return element.frame
+    }
+
     private func openSubmissionChat(_ title: String, in app: XCUIApplication) {
         app.buttons["workspace-menu-toggle"].tap()
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
@@ -4202,7 +4429,7 @@ final class CreationUITests: XCTestCase {
             XCTAssertNotEqual(composer.value as? String, "Keep my first clip")
             assertSubmissionStatusVisible(in: app, composer: composer)
             attach(app, "Unconfirmed message keyboard open")
-            app.otherElements["workspace-header"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            tapEmptyHeader(in: app)
             XCTAssertTrue(eventually(timeout: 5) { !app.keyboards.firstMatch.exists })
             assertSubmissionStatusVisible(in: app, composer: composer)
             attach(app, "Unconfirmed message keyboard closed")

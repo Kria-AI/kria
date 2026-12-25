@@ -236,9 +236,11 @@ def submit_video_job(
     payload: dict[str, Any],
     approved_digest: str,
     ctx: RunContext,
+    metadata: dict[str, Any] | None = None,
     client: httpx.Client | None = None,
 ) -> GeneratedMediaOperation:
-    """Send one approved take to fal, or return the take this key already names.
+    """Send one approved take to fal, or return the take this key already names. ``metadata`` is
+    the caller's own note on the row.
 
     Never repeat a ``take_key``, not even after its post was deleted. A request refused before the
     ledger raises and adds no row. After that the outcome is on the row, unless the edit was
@@ -275,7 +277,7 @@ def submit_video_job(
         plan_item_id=item_id,
         client_event_id=f"take:{take_key}",
         request_digest=approved_digest,
-        request_metadata={"payload": payload},
+        request_metadata={**(metadata or {}), "payload": payload},
         capability="video",
         state="pending",
         model=model,
@@ -753,8 +755,8 @@ def _store(operation: GeneratedMediaOperation, claim: str, original: Path) -> bo
             or _admission(operation).get("started_at") != claim
         ):
             return False
-        prompt = operation.request_metadata["payload"]["prompt"]
-        add_scene_visual(db, operation, video, metadata, prompt=prompt, title="")
+        quote = (operation.request_metadata.get("cutaway") or {}).get("quote", "")
+        add_scene_visual(db, operation, video, metadata, prompt="", title=quote, cutaway=True)
         operation.original_path = original_path
         operation.pending_content = None
         transition(operation, "ready")

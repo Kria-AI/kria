@@ -16,14 +16,17 @@ Failure modes, written down before the tests:
       stale echo must not beat the explicit ``y_frac``.
 - F3  manual slider (y_frac + mirrored appearance y) must still land at the new y.
 - F4  appearance-only move with an echoed old y_frac: the appearance must not be reverted.
-- F5  legacy variant without style geometry: the margin path stays unchanged and no style
-      map is invented.
+- F5  legacy variant without style geometry: the margin moves, and (KRI-1844) the style gets
+      the same y and nothing else, so an iPhone build that hangs a lane-only y from the
+      block's bottom edge draws it centred, like the saved video. No other style key appears.
 - F6  y 0.85 left block near the Kria logo: the ink must stay clear of the watermark rect.
 - F7  letterboxed landscape: the block must sit below the video band (off the face).
 - F8  turn-2 model snapshot must show the staged y, not the old margin.
 - F9  the reply names the move in plain words, EN + TR, never the raw key.
 - F10 every other caption key also reads as plain words (no underscores / raw keys).
 - F11 alignment / x / width in the style map survive a y move.
+- F12 (KRI-1844) a cloud-burned variant keeps the margin-only shape: its ASS burn hangs the
+      block from MarginV and reads no style y, and a new style map would change its header.
 """
 
 import uuid
@@ -39,6 +42,7 @@ from app.pipeline.captions import y_frac_to_margin_v
 from app.pipeline.phone_captions import (
     caption_ink_box,
     caption_look_from_variant,
+    caption_y_fields,
     watermark_keepout_rect,
 )
 from app.pipeline.phone_subtitled_plan import compile_phone_subtitled_plan
@@ -303,9 +307,19 @@ def test_caption_y_save_matrix(monkeypatch, legacy, y_frac, appearance_y, expect
 
     _assert_anchored_at(job, expected_y_frac)
     if legacy:
-        # The margin path is untouched and no style map is invented for a legacy variant.
+        # KRI-1844: the margin moves and the style carries the same y, nothing else.
         assert _variant(job)["caption_margin_v"] == y_frac_to_margin_v(expected_y_frac)
-        assert "caption_editor_style" not in _variant(job)
+        assert _variant(job)["caption_editor_style"] == {"position_y_frac": expected_y_frac}
+
+
+@pytest.mark.parametrize("destination", [None, "cloud"])
+def test_a_cloud_caption_move_keeps_the_margin_only_shape(destination):
+    """F12: only a device variant (its captions compiled by `phone_captions`, which centre the
+    block on the style y) gets the style y; the cloud burn keeps its margin."""
+    variant = {"resolved_archetype": "subtitled", "caption_margin_v": 384}
+    if destination is not None:
+        variant["render_destination"] = destination
+    assert caption_y_fields(variant, 0.6) == {"caption_margin_v": y_frac_to_margin_v(0.6)}
 
 
 def test_turn_two_snapshot_sees_the_staged_caption_spot(monkeypatch):

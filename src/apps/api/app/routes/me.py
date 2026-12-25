@@ -3397,11 +3397,6 @@ async def confirm_account_deletion(
     # the existing plan/persona/job lock order, then recheck the row because a
     # prior erasure could have committed while this request waited.
     await acquire_auth_locks(db, account_lifecycle_lock_key(user.id))
-    from app.services.job_storage_paths import project_media_reference_lock_key
-
-    # Library admission and retention take this before consumer row locks.
-    # Keep the same order even when capabilities are disabled after a rollback.
-    await db.execute(select(func.pg_advisory_xact_lock(project_media_reference_lock_key(user.id))))
     if (await db.execute(select(User.id).where(User.id == user.id))).scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Account not found")
     apple_identities = (
@@ -3472,6 +3467,14 @@ async def confirm_account_deletion(
     # (`app.db_locks`; ``key_share`` lets foreign-key checks through). Plan editors acquire
     # ContentPlan -> Persona -> PlanItem -> Job.
     await db.get(User, user.id, with_for_update={"key_share": True})
+    from app.services.job_storage_paths import project_media_reference_lock_key
+
+    # Then her media lock, as every other path does (KRI-1865): library admission and
+    # retention take it before consumer row locks, and a write to any post row takes it
+    # (migration 0103), so taken before the user it deadlocked with a chat message. Keep
+    # the same order even when capabilities are disabled after a rollback. Neither lock
+    # is held across the Apple calls above.
+    await db.execute(select(func.pg_advisory_xact_lock(project_media_reference_lock_key(user.id))))
     locked_plan_ids = (
         (
             await db.execute(

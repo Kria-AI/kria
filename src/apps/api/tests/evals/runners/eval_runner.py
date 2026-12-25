@@ -421,6 +421,10 @@ def _build_agent_class_for(agent_name: str) -> type[Agent]:
         from app.agents.edit_copilot import EditCopilotAgent
 
         return EditCopilotAgent
+    if agent_name == "nova.plan.cutaway_prompt":
+        from app.agents.cutaway_prompt import CutawayPromptAgent
+
+        return CutawayPromptAgent
     if agent_name == "nova.edit.director":
         from app.agents.edit_director import EditDirectorAgent
 

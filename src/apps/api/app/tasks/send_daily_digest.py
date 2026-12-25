@@ -157,7 +157,9 @@ def _gather_stats(session, *, window_hours: int):  # noqa: ANN001 — sync sqlal
     }
 
 
-@celery_app.task(name="tasks.send_daily_digest", max_retries=0)
+# The soft limit is caught below like any failure (logged, no email);
+# the hard limit frees the `light` slot (KRI-1650 FM11).
+@celery_app.task(name="tasks.send_daily_digest", max_retries=0, soft_time_limit=120, time_limit=150)
 def send_daily_digest(*, window_hours: int = 24) -> None:
     """Gather dev-loop stats, build the heartbeat digest, send it via Resend.
 

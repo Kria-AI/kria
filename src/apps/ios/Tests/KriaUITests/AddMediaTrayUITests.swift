@@ -89,7 +89,8 @@ import XCTest
         let app = launch(format: "format-talking_to_camera", talkingMaxClips: "1")
         let receipt = app.descendants(matching: .any)["chat-media-fixture-clip"]
         XCTAssertTrue(receipt.waitForExistence(timeout: 10), "the attached clip shows in the chat")
-        XCTAssertTrue(app.staticTexts["sample.mov"].exists, "listed by name")
+        XCTAssertTrue(app.descendants(matching: .any)["media-strip"].exists, "footage sits on the horizontal strip")
+        XCTAssertFalse(app.staticTexts["sample.mov"].exists, "the strip does not list raw filenames")
         app.buttons["chat-attach"].tap()
         app.buttons["attach-manage"].tap()
         let remove = app.buttons["Remove sample.mov"]
@@ -104,49 +105,47 @@ import XCTest
         XCTAssertFalse(app.staticTexts["sample.mov"].exists, "nor by name")
     }
 
-    /// A slow drag that stops part-way, so the row rests open instead of deleting on release.
-    private func dragRowOpen(_ row: XCUIElement) {
-        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
-        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+    /// Long-press is the strip's remove gesture: a left swipe scrolls the horizontal thumbnails.
+    private func removeFromStrip(_ receipt: XCUIElement, in app: XCUIApplication) {
+        receipt.press(forDuration: 1.0)
+        let remove = app.buttons["Remove"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 3), "long-press offers Remove")
+        remove.tap()
     }
 
-    func testSwipingAChatMediaRowOpenRevealsDeleteAndTappingItRemovesTheClip() {
+    func testLongPressingAChatMediaTileRemovesTheClip() {
         let app = launch(format: "format-talking_to_camera")
         let receipt = app.descendants(matching: .any)["chat-media-fixture-clip"]
         XCTAssertTrue(receipt.waitForExistence(timeout: 10))
-        dragRowOpen(receipt)
-        let delete = app.buttons["chat-media-remove-fixture-clip"]
-        XCTAssertTrue(delete.waitForExistence(timeout: 3), "a left swipe reveals Delete")
-        XCTAssertTrue(receipt.exists, "the row is still there until Delete is tapped")
-        capture(app, "Media row swiped open")
-        delete.tap()
+        receipt.press(forDuration: 1.0)
+        let remove = app.buttons["Remove"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 3), "a long press reveals Remove")
+        XCTAssertTrue(receipt.exists, "the tile is still there until Remove is tapped")
+        capture(app, "Media tile long-pressed")
+        remove.tap()
         XCTAssertTrue(app.buttons["record-footage"].waitForExistence(timeout: 10), "with no clips left the stage offers Record again")
-        XCTAssertFalse(app.descendants(matching: .any)["chat-media-fixture-clip"].exists, "the row is gone")
-        XCTAssertFalse(app.buttons["drawer-new-chat"].isHittable, "the swipe never opened the drawer")
-        capture(app, "Chat after swipe-to-delete")
+        XCTAssertFalse(app.descendants(matching: .any)["chat-media-fixture-clip"].exists, "the tile is gone")
+        XCTAssertFalse(app.buttons["drawer-new-chat"].isHittable, "the long press never opened the drawer")
+        capture(app, "Chat after long-press remove")
     }
 
-    func testAFullSwipeOnAChatMediaRowDeletesTheClip() {
+    func testALeftSwipeOnTheMediaStripDoesNotDeleteTheClip() {
         let app = launch(format: "format-talking_to_camera")
         let receipt = app.descendants(matching: .any)["chat-media-fixture-clip"]
         XCTAssertTrue(receipt.waitForExistence(timeout: 10))
         receipt.swipeLeft()
-        XCTAssertTrue(app.buttons["record-footage"].waitForExistence(timeout: 10), "with no clips left the stage offers Record again")
-        XCTAssertFalse(app.descendants(matching: .any)["chat-media-fixture-clip"].exists, "a long swipe deletes without a tap")
+        XCTAssertTrue(receipt.waitForExistence(timeout: 3), "a left swipe scrolls the strip instead of deleting")
+        XCTAssertFalse(app.buttons["record-footage"].exists, "the clip is still attached")
     }
 
-    func testFailedSwipeDeleteBringsTheRowBackWithAnError() {
+    func testFailedLongPressRemoveBringsTheTileBackWithAnError() {
         let app = launch(format: "format-talking_to_camera", environment: ["KRIA_CHAT_REMOVE_MEDIA_FAILURE": "1"])
         let receipt = app.descendants(matching: .any)["chat-media-fixture-clip"]
         XCTAssertTrue(receipt.waitForExistence(timeout: 10))
-        dragRowOpen(receipt)
-        let delete = app.buttons["chat-media-remove-fixture-clip"]
-        XCTAssertTrue(delete.waitForExistence(timeout: 3))
-        delete.tap()
+        removeFromStrip(receipt, in: app)
         XCTAssertTrue(app.staticTexts["chat-media-remove-error"].waitForExistence(timeout: 10), "the refusal is said out loud")
-        XCTAssertTrue(app.descendants(matching: .any)["chat-media-fixture-clip"].waitForExistence(timeout: 5), "the clip is still attached, so its row comes back")
-        capture(app, "Failed swipe-to-delete")
+        XCTAssertTrue(app.descendants(matching: .any)["chat-media-fixture-clip"].waitForExistence(timeout: 5), "the clip is still attached, so its tile comes back")
+        capture(app, "Failed long-press remove")
     }
 
     func testTrayAtTheClipLimitReachesManageClipsAtAccessibilitySize() {

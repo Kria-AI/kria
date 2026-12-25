@@ -101,6 +101,9 @@ def phone_job(monkeypatch, *, enable=True, duck=False, fullscreen=False):
                 }
             ],
         },
+        # Every real Job carries its source pool; the Talking editor reads it once
+        # PHONE_SUBTITLED_EDITOR_MEDIA_ENABLED is on (it is in production).
+        all_candidates={"clip_paths": [b.proxy_path for b in bindings]},
     )
     pin_device_request(
         job,

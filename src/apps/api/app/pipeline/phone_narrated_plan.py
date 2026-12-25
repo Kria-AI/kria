@@ -811,7 +811,9 @@ def narrated_authored_text_elements(rows: list[dict] | None) -> list[dict]:
     ]
 
 
-def replace_narrated_title(recipe: EditRecipeV2, elements: list[dict]) -> EditRecipeV2:
+def replace_narrated_title(
+    recipe: EditRecipeV2, elements: list[dict], *, track_id: str = "narrated"
+) -> EditRecipeV2:
     """``recipe`` with only its title layers recompiled from ``elements`` (KRI-465).
 
     The title counterpart of `replace_narrated_captions`: a text Save keeps
@@ -824,7 +826,7 @@ def replace_narrated_title(recipe: EditRecipeV2, elements: list[dict]) -> EditRe
     """
     from app.agents._schemas.text_element import TextElement
 
-    video = next((track for track in recipe.tracks if track.id == "narrated"), None)
+    video = next((track for track in recipe.tracks if track.id == track_id), None)
     if video is None or not video.clips:
         raise UnsupportedPhonePlan(
             "pinned narrated recipe has no video track", reason="recipe_no_video", lane="recipe"

@@ -714,15 +714,27 @@ def _quantize_quick_mixed_timeline(
     # frame remainder only to photos, where a longer hold cannot stretch or
     # overlap source footage. Largest fractional remainders stay closest to
     # the creator-approved durations.
-    for _fraction, index in sorted(image_headroom, reverse=True):
-        if remaining_frames <= 0:
+    # Millisecond rounding turns ten frames into 9.99. Share those residual frames
+    # across the fast photos so one still cannot absorb an entire burst's remainder.
+    maximum_frames = int(
+        math.floor(mixed_media_hold_bounds("image", mixed_media_timing).maximum_s * fps + 1e-6)
+    )
+    share = (
+        mixed_media_timing is not None
+        and mixed_media_timing.image_hold == "very_fast"
+        and any(float(moments[i]["duration_s"]) < 0.5 for _, i in image_headroom)
+    )
+    ranked = sorted(image_headroom, reverse=True)
+    while remaining_frames and ranked:
+        before = remaining_frames
+        for _fraction, index in ranked:
+            addition = min(1 if share else remaining_frames, maximum_frames - frame_counts[index])
+            frame_counts[index] += addition
+            remaining_frames -= addition
+            if not remaining_frames:
+                break
+        if before == remaining_frames:
             break
-        maximum_frames = int(
-            math.floor(mixed_media_hold_bounds("image", mixed_media_timing).maximum_s * fps + 1e-6)
-        )
-        addition = min(remaining_frames, maximum_frames - frame_counts[index])
-        frame_counts[index] += addition
-        remaining_frames -= addition
     # Rounded source windows can leave a safe fractional-frame remainder even
     # after every still has reached its approved ceiling. Consume that
     # remainder on video headroom, never below the existing video minimum and
@@ -1625,6 +1637,18 @@ def _text_elements(
     elements = _base_text_elements(
         snapshot, beat_windows, policy, compiler_version=compiler_version, pin_windows=pin_windows
     )
+    if any(c.on_camera_caption for c in snapshot.fast_cuts or ()):
+        from app.services.montage_captions import caption_element
+
+        for cut, (start, end) in zip(snapshot.fast_cuts, clip_windows or [], strict=True):
+            line = cut.on_camera_caption
+            if line is not None:
+                left = round(start + line.start_s - cut.source_start_s, 6)
+                right = round(start + line.end_s - cut.source_start_s, 6)
+                if left >= start - 0.001 and right <= end + 0.001:
+                    elements.append(
+                        caption_element(cut.cut_id, line.text, max(left, start), min(right, end))
+                    )
     return [
         *elements,
         *pinned_text_elements(

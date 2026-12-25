@@ -19,6 +19,10 @@ patch_caption_line (one line's size and place)
   C5 "every line" leaves a line's own value of that key, or a cue's own size
   C6 a line loses its other override keys
   C7 the next turn does not see the line's new place
+  C8 (KRI-1844) a step ("a little up") on one line is measured from the shared height, not the
+     line's own, or moves the other lines
+  C9 (KRI-1844) a step and an absolute height in one op reach the compiler, or a step bigger
+     than the 0.30 cap is taken as asked
 set_layer_order (which picture is on top)
   L1 a layer id the snapshot does not list
   L2 equal z values: the order is not the drawn one, and z is not dense after the move
@@ -284,6 +288,38 @@ def test_c6_c7_a_line_keeps_its_other_keys_and_the_next_turn_sees_it(prod_profil
     assert snapshot["captions"]["line_placement"]["lines"]["cue-2"]["size_px"] == 96
 
 
+def test_c8_a_step_moves_one_line_from_its_own_height(prod_profile) -> None:
+    payload = _payload(
+        _run(
+            {"op": "patch_caption_line", "cue_id": "cue-2", "position_y_delta": -0.05},
+            variant=_scoped_cues,
+            caps=CAPTION_SCOPE_CAPS,
+        )
+    )
+    own = payload["caption_meta"]["appearance"]["line_overrides"]
+    assert own["cue-2"] == {"position_x_frac": 0.2, "position_y_frac": 0.35}
+    assert own["cue-1"] == {"size_px": 140, "position_y_frac": 0.3}
+    assert "position_y_frac" not in payload["caption_meta"]["appearance"]
+
+
+def test_c9_a_step_comes_alone_and_within_its_cap(prod_profile) -> None:
+    both = {"op": "patch_caption_line", "all": True, "position_y_frac": 0.5}
+    reasons = _refused(_run({**both, "position_y_delta": 0.05}, **CAPTIONS))
+    assert reasons[0]["reason"] == "invalid_value"
+
+    payload = _payload(
+        _run(
+            {"op": "patch_caption_line", "cue_id": "cue-1", "position_y_delta": -0.9},
+            variant=_scoped_cues,
+            caps=CAPTION_SCOPE_CAPS,
+        )
+    )
+    # cue-1 sits at 0.3: the step is capped at 0.30 and the height at the phone's 0.10.
+    assert (
+        payload["caption_meta"]["appearance"]["line_overrides"]["cue-1"]["position_y_frac"] == 0.1
+    )
+
+
 def _cards_with_tie(variant: dict[str, Any]) -> None:
     _stacked_cards(variant)
     for card in variant["media_overlays"]:
@@ -367,10 +403,12 @@ def test_o1_o2_no_opening_or_a_closed_gate_is_refused(prod_profile) -> None:
         {"op": "remove_full_screen_opening"}, variant=_talking, patches=FULL_OPENING_OPEN, **OPENING
     )
     assert "no full-screen opening" in _refused(no_opening)[0]["detail"]
+    # Closed explicitly: the real gate (SPEAKER_BACKGROUND + SPEAKER_FULL_OPENING) is open in
+    # production (recorded by KRI-1879); the open path is `test_o3_only_the_opening_goes`.
     closed = _run(
         {"op": "remove_full_screen_opening"},
         variant=_full_opening,
-        patches=BACKGROUND_OPEN,
+        patches={**BACKGROUND_OPEN, "background_full_opening_open": lambda *_: False},
         **OPENING,
     )
     assert "isn't available" in _refused(closed)[0]["detail"]

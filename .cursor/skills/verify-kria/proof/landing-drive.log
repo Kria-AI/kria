@@ -1,0 +1,34 @@
+# Landing drive, 2026-12-15, web-only mode on a Linux VM.
+# Command: bash .cursor/skills/verify-kria/scripts/verify-kria launch
+#          bash .cursor/skills/verify-kria/scripts/verify-kria doctor
+#          bash .cursor/skills/verify-kria/scripts/verify-kria drive landing
+#          bash .cursor/skills/verify-kria/scripts/verify-kria cleanup
+# Screenshots and landing.webm stayed in the gitignored evidence directory.
+
+run_id=20261215T051439Z-11640
+mode=web-only
+web_url=http://127.0.0.1:4310
+doctor_ok=1
+web_http=200
+web_title=present
+web_port_owner match=yes
+
+heading=attached
+settled=playing
+hero_paused=true
+captured=after-pause
+hero_playing=true
+captured=after-play
+privacy=visible
+terms=visible
+support=visible
+verdict=passed
+video=landing.webm
+
+# A second launch bound :4311 while :4310 stayed up. Doctor passed for both.
+# cleanup of the first run left its evidence in place and left :4311 serving HTTP 200.
+# cleanup --all stopped both listeners. The drive.log and screenshots were still on disk.
+
+# Not exercised: FastAPI /health, admin music, beat analysis.
+# Missing on this machine: src/apps/api/.venv, postgres on :5432, redis on :6379, repo-root .env.
+# /plan, /templates, and /music returned HTTP 404 (verdict=unreachable).

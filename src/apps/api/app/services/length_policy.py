@@ -438,6 +438,21 @@ class CreatorDuration:
     bound: DurationBound = "exact"
 
 
+def creator_length_asks(requirements: Iterable[BriefRequirement]) -> list[BriefRequirement]:
+    """The live asks the brief records as the video's length: timing asks with seconds.
+
+    KRI-777: a freeze's or a moment's seconds ("freeze the frame for one second on the bite")
+    are not the video's length, so they are never one of these."""
+    return [
+        requirement
+        for requirement in requirements
+        if requirement.live
+        and requirement.kind == "timing"
+        and requirement.facts.get("duration_s") is not None
+        and not times_one_moment(requirement)
+    ]
+
+
 def creator_duration(
     *,
     creator_texts: Iterable[str] = (),
@@ -460,15 +475,8 @@ def creator_duration(
         if value is not None:
             return CreatorDuration(float(value))
     if brief is not None:
-        # KRI-777: a freeze's or a moment's seconds ("freeze the frame for one second on the
-        # bite") are not the video's length, so they never make a real length ambiguous.
-        asks = [
-            requirement
-            for requirement in brief.live()
-            if requirement.kind == "timing"
-            and requirement.facts.get("duration_s") is not None
-            and not times_one_moment(requirement)
-        ]
+        # A moment's seconds never make a real length ambiguous (`creator_length_asks`).
+        asks = creator_length_asks(brief.live())
         values = [float(requirement.facts["duration_s"]) for requirement in asks]
         if len(set(values)) == 1 and values:
             ceiling = all(duration_bound(requirement.facts) == "at_most" for requirement in asks)

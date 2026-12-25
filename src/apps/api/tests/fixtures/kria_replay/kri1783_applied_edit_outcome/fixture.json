@@ -868,8 +868,7 @@
         },
         "line_has": {
           "r1": [
-            "Done: Made the title bigger",
-            "64→96px"
+            "Done: Made the title bigger"
           ],
           "r2": [
             "Couldn't: make the music louder",
@@ -879,7 +878,8 @@
         "line_lacks": {
           "r1": [
             "Couldn't",
-            "music"
+            "music",
+            "px"
           ],
           "r2": [
             "Done",

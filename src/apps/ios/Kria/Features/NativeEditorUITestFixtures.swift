@@ -265,12 +265,14 @@ enum NativeEditorUITestFixtures {
     static let sceneTrimSceneS = 2.0
 
     /// Her Visuals: the scene (`generated_scene`) and the uploaded video, as the library route lists them.
+    /// `KRIA_EDITOR_CUTAWAY_UNREAD=1`: that video is a clip, and the list of clips cannot be read.
+    /// `KRIA_EDITOR_CUTAWAY_CARD`: the scene is a clip's second version, and the first version's file is here too.
     static let sceneTrimVisuals: [CreationVisual] = [
-        CreationVisual(generatedScene: true, id: "fixture-scene", kind: "video", status: "ready", sourceFilename: "scene.mp4",
+        CreationVisual(generatedScene: true, cutaway: ProcessInfo.processInfo.environment["KRIA_EDITOR_CUTAWAY_UNREAD"] == "1", id: "fixture-scene", kind: "video", status: "ready", sourceFilename: "scene.mp4",
                        displayURL: nil, previewURL: nil, retryable: nil, gcsPath: sceneTrimScenePath, durationS: sceneTrimSceneS),
         CreationVisual(id: "fixture-upload", kind: "video", status: "ready", sourceFilename: "clip.mp4",
                        displayURL: nil, previewURL: nil, retryable: nil, gcsPath: sceneTrimUploadPath, durationS: 4),
-    ]
+    ] + CutawayUITestFixture.editorVisuals
 
     static var sceneTrim: EditorDraft {
         var value = sceneSegments

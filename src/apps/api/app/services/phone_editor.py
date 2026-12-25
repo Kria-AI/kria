@@ -652,6 +652,18 @@ def _rebind_editor_render_contract(
         )
 
 
+def _pin_editor_recipe(staged: Any, request: Any, *, base_generation: str) -> bool:
+    """A manual Save stays a strict creative probe.
+
+    Production renders read the job's stamped mode and ship with a note. A Save
+    still raises, so the editor can relax the one requirement the creator moved
+    (KRI-736) instead of pinning a contract the recipe no longer meets.
+    """
+    return pin_device_request(
+        staged, request, base_generation=base_generation, creative_check_mode="enforce"
+    )
+
+
 def _compile_editor_commit(
     job: Any,
     staged: _StagedJob,
@@ -681,7 +693,7 @@ def _compile_editor_commit(
             revision=previous.identity.recipe_revision + 1,
             recipe=recipe,
         )
-        pin_device_request(staged, request, base_generation=prep["generation"])
+        _pin_editor_recipe(staged, request, base_generation=prep["generation"])
         variant = next(
             v for v in staged.assembly_plan["variants"] if v.get("variant_id") == variant_id
         )
@@ -723,12 +735,34 @@ def _compile_editor_commit(
             sfx_catalog_paths=sfx_catalog_paths or {},
         )
     elif variant.get("resolved_archetype") == "speech_montage":
-        # KRI-282: a spoken-excerpt montage has no guided plan to recompile; fail
-        # closed with a reason instead of a KeyError on the missing plan.
-        raise ValueError(
-            "a spoken-excerpt montage can't be re-rendered from the server editor; "
-            "edit its timeline in the app"
+        from app.services.phone_voiceover_timeline import speech_cut_supported
+
+        active = {key for key, changed in prep["sections"].items() if changed}
+        if not speech_cut_supported(job, variant) or active - {"timeline", "text_elements"}:
+            raise ValueError("This spoken-excerpt montage cannot save those changes.")
+        recipe = previous.recipe
+        if "timeline" in active:
+            bindings, pool = _voiceover_sources(staged, assembly)
+            recipe = _swap_voiceover_cut(recipe, prep, bindings, pool, archetype="speech_montage")
+        if "text_elements" in active:
+            recipe = replace_narrated_title(
+                recipe, variant.get("text_elements") or [], track_id="speech-montage"
+            )
+        validate_phone_pilot_recipe(
+            recipe,
+            allow_editor_media=bool((assembly.get("speech_montage") or {}).get("photo_seats")),
         )
+        request = make_device_request(
+            job_id=job.id,
+            variant_id=variant_id,
+            revision=previous.identity.recipe_revision + 1,
+            recipe=recipe,
+        )
+        _pin_editor_recipe(staged, request, base_generation=prep["generation"])
+        saved = next(
+            v for v in staged.assembly_plan["variants"] if v.get("variant_id") == variant_id
+        )
+        saved.update(render_status="awaiting_device", duration_s=recipe.duration)
     else:
         worker_plan = (
             variant.get(PHONE_EDITOR_PLAN_FIELD) or assembly["guided_story_execution_plan"]
@@ -841,7 +875,7 @@ def _compile_editor_commit(
             revision=previous.identity.recipe_revision + 1,
             recipe=recipe,
         )
-        pin_device_request(staged, request, base_generation=prep["generation"])
+        _pin_editor_recipe(staged, request, base_generation=prep["generation"])
         for variant in staged.assembly_plan["variants"]:
             if variant.get("variant_id") == variant_id:
                 variant["render_status"] = "awaiting_device"
@@ -2013,7 +2047,7 @@ def _compile_subtitled_editor_commit(
         revision=previous.identity.recipe_revision + 1,
         recipe=recipe,
     )
-    pin_device_request(staged, request, base_generation=prep["generation"])
+    _pin_editor_recipe(staged, request, base_generation=prep["generation"])
 
     labels, paths = _settle_lane_labels_and_paths(
         lanes, labels, paths, prep=prep, sfx_catalog_paths=sfx_catalog_paths
@@ -2762,7 +2796,7 @@ def _compile_narrated_editor_commit(
     )
     # The cleaned-narration binding (KRI-277) carries over: the voiceover
     # asset is unchanged, and `pin_device_request` reuses a matching binding.
-    pin_device_request(staged, request, base_generation=prep["generation"])
+    _pin_editor_recipe(staged, request, base_generation=prep["generation"])
     for row in staged.assembly_plan["variants"]:
         if row.get("variant_id") != variant_id:
             continue
@@ -2911,7 +2945,7 @@ def _compile_voiceover_montage_editor_commit(
         revision=previous.identity.recipe_revision + 1,
         recipe=recipe,
     )
-    pin_device_request(staged, request, base_generation=prep["generation"])
+    _pin_editor_recipe(staged, request, base_generation=prep["generation"])
     for row in staged.assembly_plan["variants"]:
         if row.get("variant_id") != variant_id:
             continue

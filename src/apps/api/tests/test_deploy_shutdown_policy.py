@@ -101,3 +101,27 @@ def test_idle_broker_polling_is_throttled() -> None:
     # Upstash bills per command; kombu's default re-arms BRPOP every 1s per
     # idle consumer. 10s keeps push-delivery instant and cuts idle polling 10x.
     assert celery_app.conf.broker_transport_options["polling_interval"] == 10
+
+
+def test_broker_sockets_time_out_without_cutting_the_idle_poll() -> None:
+    """FM12 (KRI-1650 T7): a half-open broker socket must fail and reconnect, not
+    block a worker (or embedded Beat) forever. socket_timeout stays above the BRPOP
+    wait (polling_interval), or every idle poll would be cut and retried."""
+    options = celery_app.conf.broker_transport_options
+    assert options["socket_timeout"] > options["polling_interval"]
+    assert options["socket_timeout"] == 30
+    assert options["socket_connect_timeout"] == 10
+    assert options["socket_keepalive"] is True
+    assert options["retry_on_timeout"] is True
+    # kombu's default, pinned: one PING per idle connection every 25 s.
+    assert options["health_check_interval"] == 25
+
+
+def test_result_backend_sockets_time_out() -> None:
+    """FM12: the result backend connection gets the same treatment (Celery's
+    default has no connect timeout and no keepalive)."""
+    conf = celery_app.conf
+    assert conf.redis_socket_timeout == 120
+    assert conf.redis_socket_connect_timeout == 10
+    assert conf.redis_socket_keepalive is True
+    assert conf.redis_retry_on_timeout is True

@@ -8,9 +8,30 @@ DERIVED_DATA="$IOS_ROOT/.derived-data"
 MODE="${KRIA_IOS_TEST_MODE:-full}"
 UI_RECEIPT="$DERIVED_DATA/.ci-ui-build"
 case "$MODE" in
-  full|unit|prepare-ui|ui|boot) ;;
+  full|unit|prepare-ui|ui|boot|repeat) ;;
   *) echo "Unknown KRIA_IOS_TEST_MODE: $MODE" >&2; exit 2 ;;
 esac
+
+# KRI-1861: `repeat` builds like `unit`, then runs only the named unit tests KRIA_IOS_REPEAT_COUNT times each, with no
+# retry and no stop at the first failure, and reports each test's pass rate. Checked before the build, so a bad
+# selection costs seconds, and the names never reach the shell as code.
+REPEAT_FILTERS=()
+if [[ "$MODE" == "repeat" ]]; then
+  REPEAT_COUNT="${KRIA_IOS_REPEAT_COUNT:-20}"
+  if [[ ! "$REPEAT_COUNT" =~ ^[0-9]+$ ]] || (( 10#$REPEAT_COUNT < 1 || 10#$REPEAT_COUNT > 100 )); then
+    echo "KRIA_IOS_REPEAT_COUNT must be 1 to 100, got '$REPEAT_COUNT'" >&2; exit 2
+  fi
+  REPEAT_IDS="${KRIA_IOS_REPEAT_TESTS:-}"
+  set -f  # split on commas and spaces, never expand a name as a file pattern
+  for test_id in ${REPEAT_IDS//,/ }; do
+    if [[ ! "$test_id" =~ ^KriaTests/[A-Za-z0-9_]+(/[A-Za-z0-9_]+)?$ ]]; then
+      echo "Not a unit test id (KriaTests/<Class>[/<method>]): '$test_id'" >&2; exit 2
+    fi
+    REPEAT_FILTERS+=("-only-testing:$test_id")
+  done
+  set +f
+  [[ ${#REPEAT_FILTERS[@]} -gt 0 ]] || { echo "KRIA_IOS_REPEAT_TESTS names no test" >&2; exit 2; }
+fi
 
 select_simulator() {
   xcrun simctl list devices available -j | /usr/bin/python3 -c '
@@ -308,7 +329,7 @@ trap 'kill "$BOOT_PID" 2>/dev/null || true; wait "$BOOT_PID" 2>/dev/null || true
 # targets. prepare-ui builds the full scheme once for the following UI step.
 BUILD_TEST_ARGS=("${COMMON_ARGS[@]}" -destination "$DESTINATION")
 RUN_TEST_ARGS=("${COMMON_ARGS[@]}" -destination "$DESTINATION" -parallel-testing-enabled NO)
-if [[ "$MODE" == "unit" ]]; then
+if [[ "$MODE" == "unit" || "$MODE" == "repeat" ]]; then
   BUILD_TEST_ARGS+=(-skip-testing:KriaUITests)
 fi
 RUN_TEST_ARGS+=(-skip-testing:KriaUITests)
@@ -345,7 +366,42 @@ trap - EXIT
 # Extra UI shards (main, long PR subsets) still compile every bundle but leave
 # the unit phase to shard 1 on the same commit; the workflow gate requires every
 # shard to pass.
-if [[ "$MODE" == "prepare-ui" && "${KRIA_IOS_UNIT_TESTS:-1}" == "0" ]]; then
+if [[ "$MODE" == "repeat" ]]; then
+  REPEAT_STATUS=0
+  timed "Repeat execution ($REPEAT_COUNT iterations)" xcodebuild "${COMMON_ARGS[@]}" -destination "$DESTINATION" \
+    -parallel-testing-enabled NO -test-iterations "$REPEAT_COUNT" "${REPEAT_FILTERS[@]}" \
+    -resultBundlePath "$RESULT_DIR/repeat.xcresult" test-without-building 2>&1 | tee "$RESULT_DIR/repeat.log" \
+    || REPEAT_STATUS=$?
+  # One line per selected test or method: passes out of runs, and the run times. A name that matched no run fails.
+  REPEAT_SUMMARY_STATUS=0
+  python3 - "$RESULT_DIR/repeat.log" "${REPEAT_FILTERS[@]}" > "$RESULT_DIR/repeat-summary.md" <<'PY' || REPEAT_SUMMARY_STATUS=$?
+import re, statistics, sys
+log, selected = sys.argv[1], [arg.removeprefix("-only-testing:") for arg in sys.argv[2:]]
+runs = {}
+pattern = re.compile(r"Test Case '-\[KriaTests\.(\w+) (\w+)\]' (passed|failed) \((\d+(?:\.\d+)?) seconds\)")
+for line in open(log, errors="replace"):
+    match = pattern.search(line)
+    if match:
+        runs.setdefault(f"KriaTests/{match[1]}/{match[2]}", []).append((match[3] == "passed", float(match[4])))
+print("## Repeated unit tests\n")
+missing = False
+for test in selected:
+    matched = sorted(name for name in runs if name == test or name.startswith(test + "/"))
+    if not matched:
+        missing = True
+        print(f"- {test}: 0 runs (no such test?)")
+    for name in matched:
+        passed = sum(ok for ok, _ in runs[name])
+        seconds = [s for _, s in runs[name]]
+        print(f"- {name}: {passed}/{len(runs[name])} passed "
+              f"(min {min(seconds):.1f} s, median {statistics.median(seconds):.1f} s, max {max(seconds):.1f} s)")
+sys.exit(1 if missing else 0)
+PY
+  cat "$RESULT_DIR/repeat-summary.md"
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then cat "$RESULT_DIR/repeat-summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+  [[ "$REPEAT_STATUS" -eq 0 ]] || exit "$REPEAT_STATUS"
+  exit "$REPEAT_SUMMARY_STATUS"
+elif [[ "$MODE" == "prepare-ui" && "${KRIA_IOS_UNIT_TESTS:-1}" == "0" ]]; then
   echo "Unit execution skipped: another shard runs it for this commit" | tee "$RESULT_DIR/unit.log"
 else
   timed "Unit execution (includes runner startup)" xcodebuild "${RUN_TEST_ARGS[@]}" \

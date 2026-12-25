@@ -1180,8 +1180,10 @@ the unit suite and saves the build cache. Its partition starts with a seven-minu
 load allowance for the measured unit overhead; the other shards build the
 bundles without rerunning unit tests. Unknown tests retain the median weight.
 
-`journey-offline` generates fixtures and executes Python checks on Linux before
-`journey-native` can queue for a Mac. Downloaded inputs must match the current
+`journey-offline` generates fixtures and executes the remaining Linux Python
+checks; `journey-offline-batch` runs the portable journey API tests in parallel.
+`journey-native` waits for the fixture bundle from `journey-offline` before it
+downloads those inputs. Downloaded inputs must match the current
 workflow run, attempt, commit and file hashes. Native unit journey assertions
 reuse the completed unit result; when no full unit execution was selected, one
 batch executes all selected plain unit cases. Export scenarios that need generated

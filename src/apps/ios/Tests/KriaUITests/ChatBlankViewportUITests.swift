@@ -1,0 +1,307 @@
+import UIKit
+import XCTest
+
+/// KRI-1846: on phones the main chat went white, again and again, in a ~105-event Montage chat (after a send, with the
+/// keyboard up while a question waited, after the create tap) and once on the first message of a new Montage chat
+/// (TestFlight 2240), with the clip-order draft, its strip and the create card at the end. The app stayed alive; a long
+/// swipe brought the rows back. Four earlier fixes each closed one way to get there (KRI-1351, 1770, 1780, 1842).
+///
+/// Failure modes pinned here (the plan's list; FM4 and FM6 to FM9 are not UI tests in this file):
+/// - FM1: the keyboard rises, the composer grows and the answering capsule shows in a long mixed chat, and the rows
+///   are no longer drawn (the end pinned inside the layout that resized it).
+/// - FM2: a send in that chat with the keyboard up, while the draft, its strip and the create card land.
+/// - FM3: the first message of a new Montage chat whose clips are already in, the same three cards landing above the
+///   keyboard (taller together than the room above it).
+/// - FM5: the create tap, while the stage row turns from approval to rendering.
+/// - FM11 (TestFlight 2244, 2 of 2 on 12-19): in a ~100-event chat, the next message sent while Kria is still answering
+///   the previous one. It waits in the bar on top of the input box (Steer now); the chat stayed empty for 9 s, until
+///   Kria's reply landed and a long scroll. Waiting for each reply never did it.
+/// Each test fails for what the creator sees: a stretch of the visible chat with no ink between the header and the
+/// composer, and the app's own blank detector (`chat.blankViewport`) firing. Reading back into the history and resting
+/// there must not count as blank (the detector's false alarm).
+@MainActor
+final class ChatBlankViewportUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = true
+    }
+
+    func testRaisingTheKeyboardInALongMixedChatKeepsTheRowsDrawn() {
+        let app = launch(history: "100")
+        defer { app.terminate() }
+        guard let field = waitForChat(app) else { return }
+        let before = counters(app)
+
+        // Resting in the history is not blank: the detector must not fire there.
+        let conversation = app.otherElements["Conversation history"]
+        conversation.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(delta(app, before, "chat.blankViewport"), 0, "resting in the history counted as a blank chat")
+        let latest = app.buttons["chat-jump-to-latest"]
+        if latest.waitForExistence(timeout: 3) { latest.tap() }
+        Thread.sleep(forTimeInterval: 1)
+
+        var watch = DrawnWatch()
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the software keyboard comes up")
+        watch.sample(app, test: self, seconds: 3, moment: "keyboard rising")
+        // A composer that grows line by line is a resize each time.
+        field.typeText("Keep the vendor laughing but drop the shaky one at the bus stop, and make the words at the end bigger")
+        watch.sample(app, test: self, seconds: 2.5, moment: "composer grew")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 60))
+        watch.sample(app, test: self, seconds: 2.5, moment: "composer shrank")
+        finish(app, watch: watch, before: before)
+    }
+
+    func testSendingInALongMixedChatWithTheKeyboardUpKeepsTheRowsDrawn() {
+        let app = launch(history: "100")
+        defer { app.terminate() }
+        guard let field = waitForChat(app) else { return }
+        let before = counters(app)
+        var watch = DrawnWatch()
+        sendWithKeyboardUp("Make it shorter and end on the sunset", field: field, app: app, watch: &watch)
+        finish(app, watch: watch, before: before)
+    }
+
+    func testTheFirstMessageOfANewMontageChatKeepsItsCardsDrawnAboveTheKeyboard() {
+        let app = launch(history: "first")
+        defer { app.terminate() }
+        guard let field = waitForChat(app) else { return }
+        let before = counters(app)
+        var watch = DrawnWatch()
+        sendWithKeyboardUp("A fast city day, market first, sunset last", field: field, app: app, watch: &watch)
+        finish(app, watch: watch, before: before)
+    }
+
+    func testTappingCreateInALongMixedChatKeepsTheRowsDrawn() {
+        let app = launch(history: "100")
+        defer { app.terminate() }
+        guard let field = waitForChat(app) else { return }
+        var watch = DrawnWatch()
+        sendWithKeyboardUp("Make it shorter and end on the sunset", field: field, app: app, watch: &watch)
+        let before = counters(app)
+        let create = app.buttons["Create this video"]
+        let conversation = app.otherElements["Conversation history"]
+        func clearOfComposer() -> Bool {
+            create.isHittable && create.frame.maxY <= (composerTop(app) ?? app.frame.maxY)
+        }
+        for _ in 0..<6 where !clearOfComposer() { conversation.swipeUp(velocity: .slow) }
+        XCTAssertTrue(clearOfComposer(), "Create this video can be reached")
+        create.tap()
+        watch.sample(app, test: self, seconds: 8, moment: "after the create tap")
+        finish(app, watch: watch, before: before)
+    }
+
+    func testSendingWhileKriaIsStillAnsweringInALongMixedChatKeepsTheRowsDrawn() {
+        // `late_reply`: Kria works on the first message until a second one waits behind it; then its reply and card land.
+        let app = launch(history: "100", extra: ["KRIA_CHAT_STEER_NOW": "late_reply"])
+        defer { app.terminate() }
+        guard let field = waitForChat(app) else { return }
+        let before = counters(app)
+        var watch = DrawnWatch()
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the software keyboard comes up")
+        send("Make the title white", field: field, app: app)
+        XCTAssertTrue(element(app, "chat-thinking").waitForExistence(timeout: 10), "Kria is answering the first message")
+        watch.sample(app, test: self, seconds: 2, moment: "Kria answering")
+
+        send("Make the title yellow", field: field, app: app)
+        // The phone went white 0.2 s after this send, with the keyboard up, then down.
+        watch.sample(app, test: self, seconds: 3, moment: "second message waiting")
+        XCTAssertTrue(element(app, "chat-waiting-bar").exists, "the second message waits in the bar\n\(app.debugDescription)")
+        // A tap on the chat puts the keyboard away without scrolling it.
+        app.otherElements["Conversation history"].coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.3)).tap()
+        watch.sample(app, test: self, seconds: 2, moment: "keyboard down, second message waiting")
+        let card = element(app, "direction-stage")
+        let deadline = Date().addingTimeInterval(20)
+        while !card.exists, Date() < deadline { watch.sample(app, test: self, seconds: 1, moment: "Kria still answering") }
+        XCTAssertTrue(card.exists, "Kria's reply to the first message lands while the second waits\n\(app.debugDescription)")
+        watch.sample(app, test: self, seconds: 4, moment: "first reply landed")
+        finish(app, watch: watch, before: before)
+    }
+
+    // MARK: - Steps
+
+    private func launch(history: String, extra: [String: String] = [:]) -> XCUIApplication {
+        let app = XCUIApplication()
+        // English labels whatever language the shared simulator was left in.
+        app.launchArguments = ["-ui-testing-chat", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment = [
+            "KRIA_CHAT_CREATION_FLOW": "v2",
+            "KRIA_CHAT_MIXED_HISTORY": history,
+            // The send is answered with the clip-order draft, its strip and the create card (the 2240 shape).
+            "KRIA_CHAT_CLIP_ORDER": "1",
+            // The answer takes a moment, as on a network, so the chat is watched before and after it lands.
+            "KRIA_CHAT_SEND_DELAY": "2",
+            "KRIA_PERF_COUNTERS": "1",
+            "UI_TEST_REDUCE_MOTION": "0",
+        ]
+        app.launchEnvironment.merge(extra) { _, new in new }
+        app.launch()
+        XCTAssertTrue(app.buttons["Open projects"].waitForExistence(timeout: 20))
+        app.buttons["Open projects"].tap()
+        let newChat = app.buttons["drawer-new-chat"]
+        XCTAssertTrue(newChat.waitForExistence(timeout: 5))
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: newChat)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 20), .completed)
+        newChat.tap()
+        return app
+    }
+
+    private func waitForChat(_ app: XCUIApplication) -> XCUIElement? {
+        let field = app.textFields["Message Kria"]
+        guard field.waitForExistence(timeout: 20) else {
+            XCTFail("the chat opens with its composer\n\(app.debugDescription)")
+            return nil
+        }
+        XCTAssertTrue(app.otherElements["Conversation history"].waitForExistence(timeout: 10))
+        // The seeded rows load and the chat settles at its end.
+        Thread.sleep(forTimeInterval: 2)
+        attach(app, "chat opened")
+        return field
+    }
+
+    private func sendWithKeyboardUp(_ text: String, field: XCUIElement, app: XCUIApplication, watch: inout DrawnWatch) {
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the software keyboard comes up")
+        watch.sample(app, test: self, seconds: 1.5, moment: "keyboard up")
+        field.typeText(text)
+        let send = app.buttons["chat-send-message"]
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: send)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed, "Send is enabled once the message is typed")
+        send.tap()
+        // The keyboard stays up: this is the moment the phones went white.
+        watch.sample(app, test: self, seconds: 2.5, moment: "sending")
+        let create = app.buttons["Create this video"]
+        XCTAssertTrue(create.waitForExistence(timeout: 20), "the draft's create card lands\n\(app.debugDescription)")
+        watch.sample(app, test: self, seconds: 4, moment: "cards landed")
+    }
+
+    /// Types and sends with the keyboard up, as on the phone (the composer keeps its focus after a send).
+    private func send(_ text: String, field: XCUIElement, app: XCUIApplication) {
+        if !app.keyboards.firstMatch.exists {
+            field.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the software keyboard comes up")
+        }
+        field.typeText(text)
+        let send = app.buttons["chat-send-message"]
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: send)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed, "Send is enabled once the message is typed")
+        send.tap()
+    }
+
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any)[id].firstMatch
+    }
+
+    private func finish(_ app: XCUIApplication, watch: DrawnWatch, before: [String: Int]) {
+        let after = counters(app)
+        let blank = (after["chat.blankViewport"] ?? 0) - (before["chat.blankViewport"] ?? 0)
+        print("KRI-1846 \(name) samples=\(watch.samples) blankStretches=\(watch.blankStretches) blankSingles=\(watch.singles) "
+              + "detector=\(blank) squeezed=\(delta(after, before, "chat.squeezedLayout")) "
+              + "scrollToEnd=\(delta(after, before, "chat.scrollToEnd")) maxStallMs=\(after["main.maxStallMs"] ?? -1)")
+        XCTAssertEqual(watch.blankStretches, [], "the chat showed no rows between the header and the composer")
+        XCTAssertEqual(blank, 0, "the app's blank detector fired \(blank) times")
+    }
+
+    // MARK: - Reading the screen
+
+    /// Samples the visible chat (below the header, above the composer and the Latest pill) for ink, the way the creator
+    /// would see it. Two blank samples in a row (about 0.7 s) are a blank stretch; one alone is kept for the log.
+    @MainActor private struct DrawnWatch {
+        private(set) var samples = 0
+        private(set) var blankStretches: [String] = []
+        private(set) var singles = 0
+        private var run = 0
+
+        mutating func sample(_ app: XCUIApplication, test: ChatBlankViewportUITests, seconds: TimeInterval, moment: String) {
+            let end = Date().addingTimeInterval(seconds)
+            repeat {
+                guard let region = test.chatRegion(app) else { continue }
+                let shot = app.screenshot()
+                let ink = ChatBlankViewportUITests.inkFraction(in: shot.image, region: region)
+                samples += 1
+                if ink < 0.004 {
+                    run += 1
+                    if run == 1 { test.attach(shot, "blank? \(moment) ink \(ink)") }
+                    if run == 2 { blankStretches.append("\(moment) (ink \(ink), region \(region))") }
+                } else {
+                    if run == 1 { singles += 1 }
+                    run = 0
+                }
+            } while Date() < end
+        }
+    }
+
+    /// The strip of chat a creator reads: under the header, above the composer bar (and its answering capsule or waiting
+    /// bar), minus the band the Latest pill and the bottom fade use.
+    fileprivate func chatRegion(_ app: XCUIApplication) -> CGRect? {
+        let header = app.buttons["workspace-menu-toggle"]
+        guard header.exists, let bottom = composerTop(app) else { return nil }
+        let top = header.frame.maxY + 8
+        let region = CGRect(x: 16, y: top, width: app.frame.width - 32, height: bottom - 76 - top)
+        return region.height > 40 ? region : nil
+    }
+
+    fileprivate func composerTop(_ app: XCUIApplication) -> CGFloat? {
+        let field = app.textFields["Message Kria"]
+        guard field.exists else { return nil }
+        var top = field.frame.minY
+        let capsule = app.buttons["chat-answering-question"]
+        if capsule.exists { top = min(top, capsule.frame.minY) }
+        // Steer now: a message sent while Kria works waits in a bar on top of the input box; its words are not the chat.
+        let waiting = app.descendants(matching: .any)["chat-waiting-bar"].firstMatch
+        if waiting.exists { top = min(top, waiting.frame.minY) }
+        return top - 8
+    }
+
+    fileprivate func attach(_ app: XCUIApplication, _ name: String) { attach(app.screenshot(), name) }
+
+    fileprivate func attach(_ shot: XCUIScreenshot, _ name: String) {
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = "KRI-1846 \(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// The app's DEBUG perf counters (`KRIA_PERF_COUNTERS=1`), read from their invisible label.
+    private func counters(_ app: XCUIApplication) -> [String: Int] {
+        let probe = app.staticTexts["perf-counters"]
+        guard probe.waitForExistence(timeout: 5) else { return [:] }
+        var result: [String: Int] = [:]
+        for line in probe.label.split(separator: "\n") {
+            let parts = line.split(separator: "=", maxSplits: 1)
+            if parts.count == 2, let value = Int(parts[1]) { result[String(parts[0])] = value }
+        }
+        return result
+    }
+
+    private func delta(_ app: XCUIApplication, _ before: [String: Int], _ key: String) -> Int {
+        delta(counters(app), before, key)
+    }
+
+    private func delta(_ after: [String: Int], _ before: [String: Int], _ key: String) -> Int {
+        (after[key] ?? 0) - (before[key] ?? 0)
+    }
+
+    /// Share of pixels in `region` (points) darker than the paper behind the chat.
+    fileprivate static func inkFraction(in image: UIImage, region: CGRect) -> Double {
+        guard let cgImage = image.cgImage else { return 0 }
+        let scale = image.scale
+        let pixels = CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale)
+            .integral.intersection(CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
+        guard pixels.width > 0, pixels.height > 0, let cropped = cgImage.cropping(to: pixels) else { return 0 }
+        let width = cropped.width, height = cropped.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+        context.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var dark = 0
+        for index in stride(from: 0, to: bytes.count, by: 4) {
+            let luminance = 0.299 * Double(bytes[index]) + 0.587 * Double(bytes[index + 1]) + 0.114 * Double(bytes[index + 2])
+            if luminance < 150 { dark += 1 }
+        }
+        return Double(dark) / Double(width * height)
+    }
+}

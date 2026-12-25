@@ -444,7 +444,9 @@ def test_her_answer_stamps_nothing_where_the_worker_would_not_draw_it(monkeypatc
             {"beat_id": "logo", "trigger": "my logo", "visual_id": "logo", "anchor": "title"}
         ]
     elif case == "her_title_look_ask":
-        kwargs["request"] = "Make a talking video from my take, make the title red"
+        # KRI-1864 (Emir: "A"): a colour ask keeps her look, in her colour
+        # (`test_kri1864_picked_look_keeps_colour_postgres`); asking for a font still does not.
+        kwargs["request"] = "Make a talking video from my take, use the Anton font for the title"
     elif case == "older_approving_build":
         kwargs["protocol"] = INTRO_STYLES_PROTOCOL - 1
     plan, _ = _dispatch(item_id, thread_id, strategy, **kwargs)

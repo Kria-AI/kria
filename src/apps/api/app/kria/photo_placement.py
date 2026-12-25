@@ -161,6 +161,8 @@ class PhotoPlacementEvidence:
     draft: bool = False
     # The photos a rule of their own governs, so the global rule's receipt leaves them out.
     own_ids: frozenset[str] = frozenset()
+    # How many videos of the creator's own a card could sit over (draft evidence only).
+    base_videos: int = 0
 
 
 def draft_photo_placement(
@@ -196,7 +198,8 @@ def draft_photo_placement(
             else selected is None or m.media_id in selected
         )
     ]
-    base_video = any(m.kind == "video" and not m.media_id.startswith("asset-") for m in media)
+    base_videos = sum(1 for m in media if m.kind == "video" and not m.media_id.startswith("asset-"))
+    base_video = base_videos > 0
     capability = manifest.capabilities.get("timed_cards")
     return PhotoPlacementEvidence(
         expected=expected,
@@ -210,6 +213,7 @@ def draft_photo_placement(
         ),
         draft=True,
         own_ids=frozenset(own),
+        base_videos=base_videos,
     )
 
 

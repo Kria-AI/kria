@@ -7,7 +7,9 @@ import Foundation
 /// delete used to strand text at its old time (the editor retimed only the slots). This pure
 /// function re-times, onto the new slots:
 ///  - clip-bound text (`clip-label-*`, `montage-text-*`): re-windowed onto the clip it follows;
-///  - guided titles and pins: re-anchored to the new timeline;
+///  - guided titles and pins: re-anchored to the new timeline. A stacked title (`guided-title` +
+///    `guided-title-line-N`, KRI-1848) moves as ONE title, then each line takes its declared place
+///    in the title's window (server `title_family.retime_title_rows`);
 ///  - every other text (chat / creator text, group titles, ...): projected through SOURCE time,
 ///    the way the server projects its other lanes. Its start moves to the earliest surviving
 ///    point, its end is anchored one frame early and moved back, and it only disappears when
@@ -41,6 +43,12 @@ enum GuidedLabelRebase {
     /// KRI-525: a RANGED pin that fills its clip follows that clip like a label; any other
     /// ranged pin goes through the same time rules as a title (`rebaseTimed`).
     static let pinnedPrefix = "guided-pinned-"
+    /// KRI-1848: a stacked title's other lines (`title_family.title_family_of`).
+    static let titleLinePrefix = "guided-title-line-"
+    /// Server `intro_scene.STAGGERS` and `title_family.MIN_LINE_S`: how long an intro accent line
+    /// waits after the title enters. Keep in step; the shared vectors pin `accent_after`.
+    private static let titleLineStaggers: [String: Double] = ["together": 0, "accent_after": 0.6]
+    private static let minTitleLineS: Double = 0.1
 
     /// One active slot's output window on the editor's base clock (the same walk the
     /// timeline renders, including transition overlap).
@@ -115,7 +123,15 @@ enum GuidedLabelRebase {
     }
 
     private static func isAnchoredTitle(_ element: EditorTextElement) -> Bool {
-        element.id == openingTitleID || element.id == closingTitleID || element.id.hasPrefix(pinnedPrefix)
+        isTitleRow(element.id) || element.id == closingTitleID || element.id.hasPrefix(pinnedPrefix)
+    }
+
+    /// The opening title or one of its stacked lines (server `title_family_of == "guided-title"`).
+    static func isTitleRow(_ id: String) -> Bool {
+        guard id != openingTitleID else { return true }
+        guard id.hasPrefix(titleLinePrefix) else { return false }
+        let number = id.dropFirst(titleLinePrefix.count)
+        return !number.isEmpty && number.allSatisfy { $0.isASCII && $0.isNumber }
     }
 
     static func isClipLabel(_ element: EditorTextElement) -> Bool {
@@ -150,9 +166,21 @@ enum GuidedLabelRebase {
         guard !new.isEmpty, !old.isEmpty else { return elements }
         let oldTotal = NativeEditorInteraction.timelineProjection(slots: oldSlots, carousel: nil, splitSections: oldSplitSections).totalDuration
         let newTotal = NativeEditorInteraction.timelineProjection(slots: newSlots, carousel: nil, splitSections: newSplitSections).totalDuration
+        // KRI-1848: a stacked title's lines move as one title (server `rebase_title`).
+        let stack = elements.indices.filter { index in
+            let element = elements[index]
+            return isTitleRow(element.id) && !isUntouched(element) && element.raw["removed"]?.boolValue != true
+        }
+        let titled = stack.count > 1
+            ? rebaseTitle(stack.map { elements[$0] }, old: old, new: new, oldTotal: oldTotal, newTotal: newTotal)
+            : nil
         var result: [EditorTextElement] = []
-        for element in elements {
+        for (index, element) in elements.enumerated() {
             guard !isUntouched(element) else { result.append(element); continue }
+            if let titled, let position = stack.firstIndex(of: index) {
+                if let line = titled[position] { result.append(line) }
+                continue
+            }
             // IDs exempt titles from clip-label matching even when a previous
             // server projection stamped a segment_id onto the bar.
             if isAnchoredTitle(element) {
@@ -212,6 +240,48 @@ enum GuidedLabelRebase {
             result.append(updated)
         }
         return result
+    }
+
+    /// A stacked title's lines on the new timeline, by position in `rows` (absent: dropped). The
+    /// title's whole window (first entrance to last exit) moves by the title rules, then every line
+    /// takes its declared place in it, so an accent line keeps its delay. Line by line, a line that
+    /// filled the first clip used to shrink with that clip while the title stayed.
+    private static func rebaseTitle(
+        _ rows: [EditorTextElement], old: [SlotWindow], new: [SlotWindow], oldTotal: Double, newTotal: Double
+    ) -> [Int: EditorTextElement] {
+        var unit = rows[0]
+        unit.startS = rows.map(\.startS).min() ?? unit.startS
+        unit.endS = rows.map(\.endS).max() ?? unit.endS
+        guard let moved = rebaseTimed(unit, old: old, new: new, oldTotal: oldTotal, newTotal: newTotal, anchoredByID: true)
+        else { return [:] }
+        let segment = moved.raw["segment_id"] != unit.raw["segment_id"] ? moved.raw["segment_id"] : nil
+        var lines: [Int: EditorTextElement] = [:]
+        for (position, line) in retimeTitleRows(rows, start: moved.startS, end: moved.endS).enumerated() {
+            var line = line
+            if let segment { line.raw["segment_id"] = segment }
+            lines[position] = line
+        }
+        return lines
+    }
+
+    /// Server `title_family.retime_title_rows`: an intro accent line waits the stagger it declares,
+    /// every other line enters at `start`, all leave at `end`; a window too short for the wait
+    /// shows every line together.
+    private static func retimeTitleRows(_ rows: [EditorTextElement], start: Double, end: Double) -> [EditorTextElement] {
+        var delays = rows.map(declaredTitleDelay)
+        if end - start - (delays.max() ?? 0) < minTitleLineS { delays = delays.map { _ in 0 } }
+        return zip(rows, delays).map { row, delay in
+            var line = row
+            line.startS = round6(start + delay)
+            line.endS = round6(end)
+            return line
+        }
+    }
+
+    private static func declaredTitleDelay(_ element: EditorTextElement) -> Double {
+        guard let look = element.raw["source_params"]?.objectValue?["title_look"]?.objectValue,
+              look["style"]?.stringValue == "intro_accent" else { return 0 }
+        return look["stagger"]?.stringValue.flatMap { titleLineStaggers[$0] } ?? 0
     }
 
     /// Ordinary text (chat / creator text, group titles): travels with the clip it exactly fills,

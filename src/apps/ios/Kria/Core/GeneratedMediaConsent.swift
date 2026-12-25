@@ -48,6 +48,16 @@ extension KriaAPI {
     }
 }
 
+/// What `GeneratedMediaConsentGate.answer()` learned. Only `granted` lets anything be sent.
+enum GeneratedMediaConsentAnswer: Equatable, Sendable {
+    case granted
+    /// "Not now", or the account changed.
+    case declined
+    /// The server wants a wording this build does not carry.
+    case outOfDate
+    case unavailable
+}
+
 /// Shows and removes the notice. The production one presents from the top-most view controller, so the
 /// notice appears over whichever sheet the creator is in when a generated clip is asked for.
 @MainActor protocol GeneratedMediaConsentPresenting: AnyObject {
@@ -72,9 +82,9 @@ extension KriaAPI {
     private let owner: () -> String?
     private let presenter: any GeneratedMediaConsentPresenting
     private var epoch = 0
-    private var flight: Task<Bool, Never>?
+    private var flight: Task<GeneratedMediaConsentAnswer, Never>?
     private var asking: Asking?
-    private var decision: CheckedContinuation<Bool, Never>?
+    private var decision: CheckedContinuation<GeneratedMediaConsentAnswer, Never>?
 
     init(client: any GeneratedMediaConsentClient, owner: @escaping () -> String?, presenter: any GeneratedMediaConsentPresenting) {
         self.client = client
@@ -84,7 +94,10 @@ extension KriaAPI {
 
     /// True only after the server holds this creator's consent to the shipped wording. A read or save that
     /// fails, a "Not now", and an account change all answer false.
-    func require() async -> Bool {
+    func require() async -> Bool { await answer() == .granted }
+
+    /// `require()`, for a screen that tells "Not now" from a notice that could not be shown.
+    func answer() async -> GeneratedMediaConsentAnswer {
         if let flight { return await flight.value }
         let epoch = epoch
         let task = Task { await self.run(epoch: epoch) }
@@ -97,7 +110,7 @@ extension KriaAPI {
         epoch += 1
         flight?.cancel()
         flight = nil
-        if asking != nil { resolve(false) }
+        if asking != nil { resolve(.declined) }
     }
 
     func agree() async {
@@ -108,9 +121,9 @@ extension KriaAPI {
             let saved = try await client.acceptGeneratedMediaConsent(version: GeneratedMediaConsentCopy.version, expectedOwner: asking.owner)
             guard self.asking == asking else { return }
             if owner() != asking.owner {
-                resolve(false)
+                resolve(.declined)
             } else if saved.coversShippedCopy {
-                resolve(true)
+                resolve(.granted)
             } else {
                 isSaving = false
                 notice = .couldNotSave
@@ -125,21 +138,21 @@ extension KriaAPI {
 
     func notNow() {
         guard asking != nil else { return }
-        resolve(false)
+        resolve(.declined)
     }
 
-    private func run(epoch: Int) async -> Bool {
+    private func run(epoch: Int) async -> GeneratedMediaConsentAnswer {
         defer { if self.epoch == epoch { flight = nil } }
-        guard let owner = owner() else { return false }
+        guard let owner = owner() else { return .declined }
         let state: GeneratedMediaConsentState
-        do { state = try await client.generatedMediaConsent(expectedOwner: owner) } catch { return false }
-        guard self.epoch == epoch, self.owner() == owner else { return false }
-        guard state.version == GeneratedMediaConsentCopy.version else { return false }
-        if state.coversShippedCopy { return true }
+        do { state = try await client.generatedMediaConsent(expectedOwner: owner) } catch { return .unavailable }
+        guard self.epoch == epoch, self.owner() == owner else { return .declined }
+        guard state.version == GeneratedMediaConsentCopy.version else { return .outOfDate }
+        if state.coversShippedCopy { return .granted }
         return await ask(owner: owner)
     }
 
-    private func ask(owner: String) async -> Bool {
+    private func ask(owner: String) async -> GeneratedMediaConsentAnswer {
         await withCheckedContinuation { continuation in
             decision = continuation
             asking = Asking(owner: owner)
@@ -147,13 +160,13 @@ extension KriaAPI {
         }
     }
 
-    private func resolve(_ granted: Bool) {
+    private func resolve(_ answer: GeneratedMediaConsentAnswer) {
         let continuation = decision
         decision = nil
         asking = nil
         isSaving = false
         notice = nil
         presenter.dismiss()
-        continuation?.resume(returning: granted)
+        continuation?.resume(returning: answer)
     }
 }

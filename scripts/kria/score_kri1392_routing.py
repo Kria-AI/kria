@@ -159,12 +159,16 @@ def _wire(mp, *, brief_on: bool, target: bool, copilot, extraction_fails: bool, 
     db, creator_id = _planner_db(item)
 
     def _result(sql: str):
-        # The latest-reply read selects the event text and nothing else.
-        reply_query = sql.split("FROM")[0].split() == ["SELECT", "creation_thread_events.content"]
-        rows = [last_reply] if reply_query and last_reply else []
+        # The offer read selects the thread's replies as (kind, text) and nothing else.
+        reply_query = sql.split("FROM")[0].split() == [
+            "SELECT",
+            "creation_thread_events.event_type,",
+            "creation_thread_events.content",
+        ]
+        rows = [("assistant_response", last_reply)] if reply_query and last_reply else []
         return SimpleNamespace(
-            all=lambda: [],
-            scalars=lambda: SimpleNamespace(all=lambda: rows),
+            all=lambda: rows,
+            scalars=lambda: SimpleNamespace(all=lambda: []),
             scalar_one_or_none=lambda: None,
         )
 
