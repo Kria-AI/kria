@@ -32,3 +32,86 @@ Written before the code. `tests/kria/test_illustrated_intro_postgres.py` has the
 15. A lane an inserted clip would leave on the wrong second (color moments, timed cards, drawings).
 16. The switch is off and something is written, or an edit without an intro is stored differently.
 17. Another creator's clip, frame or take is used.
+18. A Save turns a guided Montage into an authored one, and the clip the server just placed is
+    refused as unknown (409 `TIMELINE_STALE`), or a cover saved before is no longer seen.
+19. An older app opens an edit that has an intro and its Save loses the clip or the group.
+
+## How it is made
+
+1. **Two frames.** The start is any moment of one of the creator's clips, with her framing. The end is
+   not asked for: it is the frame the video goes on with. Before the first clip that is the first frame
+   the clip shows. Over it, it is the frame 89 frames in, the last one the cover hides. Both come from
+   the analysis proxy the server already has, and are saved as one join
+   ([`reference-frames.md`](reference-frames.md)).
+2. **A price.** `quote` writes nothing at fal and answers the cost of one 3 s, 720p, silent
+   `alibaba/happy-wan/image-to-video` take. `takes` orders it only with that quote's
+   `approved_digest`. The pair is cut again from the same inputs, so a first clip that was trimmed in
+   between is a changed quote. A second tap returns the same take. The effect must be listed in
+   `GENERATED_EFFECTS_ENABLED_IDS` as `08`.
+3. **Exact frames.** fal returns 73 frames at 24 fps. `make_phone_copy(frames=90)` spreads them over
+   90 frames at 30 fps so the first and the last picture stay the first and the last. A stored take of
+   any other length is never placed.
+4. **Placing.** It costs nothing and is one draft revision, so Undo takes it back.
+
+| | `insert` | `cover` |
+| --- | --- | --- |
+| Picture's row | a scene clip, first in `timeline_slots` | a full screen block in `visual_blocks`, 0 to 3 s |
+| Her clips | all start 3 s later, same seconds of footage | do not move |
+| First spoken word | 3 s later, with its clip | does not move |
+| Refused when | drawings, timed cards or color moments exist (`intro_lanes_blocked`) | clip 1 shows under 91 frames (`intro_clip_too_short`), or a picture already plays there (`intro_no_room`) |
+
+The ordinary title of the edit (`guided-title`) is never read, moved or removed. On an insert it stays
+at the second it had, so a title at 0 s is drawn over the intro.
+
+Words are ordinary text rows, never in the picture. Placing takes the words of every language at once.
+Switching writes the wording of the new language into the same rows, so colors, fonts, places and stars
+stay, and the media file is the same one.
+
+## Wire contract
+
+All under `/plan-items/{item_id}/illustrated-intro`. The app must send `effectGroups` and `sceneClips`
+and a protocol from `SCENE_CLIPS_MIN_CLIENT_PROTOCOL` on, and `EFFECT_GROUPS_ENABLED` must be on for
+her. A refusal is `{code, message}`: 404 when the switch is off or there is no intro, 426
+`unsupported_client`, 409 for the rest.
+
+| Request | Body | Answer |
+| --- | --- | --- |
+| `POST /quote` | `{placement, start: {media_id, source_s, zoom, center_x, center_y}, look: {source_object, texture, medium, destination}}` | `{version, attempt, seconds, estimate_usd, approved_digest, take_id}`. `take_id` is a take she already has at this quote |
+| `POST /takes` | the quote's body with its `version`, `attempt` and `approved_digest` | `{take_id, state}` |
+| `GET /takes/{take_id}` | none | `state` is `making`, `ready` or `failed` |
+| `POST` | `{take_id, placement, locale, words: {"en": {title, subtitle}}, sound_effect_id}` | `{intro}`. On an edit that has an intro only the picture and its place change |
+| `POST /locale` | `{locale}` | `{intro}` |
+| `GET` | none | `{intro}`, or `null`: `{group_id, placement, take_id, locale, locales, ends_on_opening}` |
+| `DELETE` | none | `{intro: null}`. The take stays in Visuals, and placing it again is free |
+
+`ends_on_opening` is false when the first clip changed or the placement did, so the take no longer
+ends on the picture that follows. It still plays. A new take is offered, never made.
+
+One part is changed through `effect-groups` ([`video-groups.md`](video-groups.md)). Entrance and
+rotation are the text row's own, changed with the text tools.
+
+## Framing and grade
+
+`framing` is drawn, as the `source_crop` of the intro's own row (`effect_group_edits.picture_crop`). It
+is measured on the provider's file, so it is moved onto our copy first. Only the side with the
+provider file's orientation is drawn, zoom 1 or less is the whole picture, and without `sourceCrop` in
+`PHONE_RENDER_VERIFIED_FEATURES` the field is `not_drawn_yet`.
+
+`grade` is not drawn. `EditRecipeV2` has edit-wide looks and color moments that color everything on
+screen, and nothing that colors one clip. So the four values are `unavailable`, reason
+`not_drawn_yet`, for every group.
+
+## What the iPhone has to do
+
+1. The six points of [`generated-scenes.md`](generated-scenes.md), "What the iPhone editor must do
+   before the gate opens". They are what an inserted intro is, and the gate is the same one. Point 1
+   matters most: the clip is a video of its own length, not a 3 s photo.
+2. Show an approved price (`estimate_usd`) before `POST /takes`, and poll the take.
+3. Ask for one of the two placements by name. Neither is a default.
+4. After any answer here, read the draft again. The placing is a server revision.
+5. Post the clip's `slot_id` (`scene-<asset id>`) back unchanged on Save.
+6. A grade needs all of this before the server can offer it: an optional
+   `grade {brightness, contrast, saturation, warmth}`, each -1 to 1, on `TimelineClip`; a capability
+   token of its own in `required_capabilities`; the color applied in `RecipeVideoCompositor` to that
+   clip's picture before it is composited, and the same in the editor's preview; and a client protocol
+   gate, because a build that does not know the field refuses the recipe.

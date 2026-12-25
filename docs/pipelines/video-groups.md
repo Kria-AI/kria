@@ -5,9 +5,9 @@ and a colour grade. The group is the saved record that says which layers belong 
 paid take fills the picture, so the moment can be opened again and changed one layer at a time,
 long after the provider's link has expired.
 
-Off by default: `EFFECT_GROUPS_ENABLED` plus `EFFECT_GROUPS_USER_IDS`. Nothing on the server or the
-phone makes a group yet. Editing them is KRI-1819, the effect on a cut is KRI-1827, the illustrated
-opening is KRI-1828.
+Off by default: `EFFECT_GROUPS_ENABLED` plus `EFFECT_GROUPS_USER_IDS`. The server makes one kind, the
+illustrated opening ([`illustrated-intro.md`](illustrated-intro.md), KRI-1828), and nothing on the
+phone asks for it yet. Editing them is KRI-1819, the effect on a cut is KRI-1827.
 
 ## The shape, and the two that lost
 
@@ -113,7 +113,7 @@ longer than the take it gets is shortened to it.
 Not covered: a scene that plays as its own part of the video (`placement.type = "segment"`). The
 record is saved and follows its row, but `accept_take` and `remove_take` refuse it
 (`picture_unsupported`), since its place in the timeline is not a card's. Its own operations and Undo
-still work.
+still work. For an intro those are the routes of [`illustrated-intro.md`](illustrated-intro.md).
 
 ## Who may write
 
@@ -150,15 +150,17 @@ cannot come to mean different things.
   row (`held`).
 - `fields` is the one table of what each layer allows. Every field is `local`, `new_take` or
   `unavailable` with a reason (`not_this_layer`, `hidden`, `layer_missing`, `plays_whole`,
-  `full_screen`, `own_tool`). A patch with any field that is not `local` is refused whole, with the
+  `full_screen`, `own_tool`, `not_drawn_yet`). A patch with any field that is not `local` is refused whole, with the
   field's name.
 - Nothing recomputes a layer from its neighbours, and a finished take stays a candidate. So a change
   made by hand is never overwritten later, and no override marker is stored.
-- **Not drawn yet.** A moment's framing and grade are saved, read back and undone, but no render lane
-  reads them, so the exported video does not change. The switch must stay off for creators until one
-  does, or chat would say it changed something they cannot see. A card's own `source_crop` is drawn,
-  but it is measured on the 1080x1920 copy that plays, and `framing` on the provider's `original`.
-  Copying one onto the other would zoom twice, so nothing does.
+- **Not drawn yet.** No render lane can color one clip, so the four grade values are `unavailable`
+  with the reason `not_drawn_yet`. The framing of an intro is drawn
+  ([`illustrated-intro.md`](illustrated-intro.md)). The framing of a card (`media_overlays`) is saved,
+  read back and undone, and the exported video does not change. The switch must stay off for creators
+  until it does, or chat would say it changed something they cannot see. A card's own `source_crop` is
+  drawn, but it is measured on the 1080x1920 copy that plays, and `framing` on the provider's
+  `original`. Copying one onto the other would zoom twice, so nothing does.
 - `new_take` (what the picture shows) names the cutaway whose quote and approval make another
   version. No patch, decision or undo can reach the provider.
 - A sound is silenced with `gain: 0`. It has no `visible`. Captions, drawings and visual blocks keep
