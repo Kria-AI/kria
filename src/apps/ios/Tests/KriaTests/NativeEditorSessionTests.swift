@@ -2019,6 +2019,76 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(session.sourcePreviewState, .ready)
     }
 
+    func testCaptionSelectedCutOnly() throws {
+        let json = """
+        {"base_generation":"generation","clips":[
+          {"clip_index":0,"kind":"video","native_source":{"media_id":"toast","local_required":true},
+           "speech_segments":[{"start_s":3,"end_s":4.5,"text":"Crosses in point"},
+                              {"start_s":5,"end_s":7,"text":"To you both"},
+                              {"start_s":7.1,"end_s":9,"text":"After cut"}]},
+          {"clip_index":1,"kind":"video","native_source":{"media_id":"cake","local_required":true},
+           "speech_segments":[{"start_s":5,"end_s":7,"text":"Wrong clip"}]}]}
+        """
+        let pool = try JSONDecoder().decode(NativeEditorSourcePool.self, from: Data(json.utf8))
+        let project = ProjectDirectory(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        var document = EditorDocument(clips: [
+            .init(id: "first", clipIndex: 0, inS: 4, durationS: 4),
+            .init(id: "second", clipIndex: 0, inS: 4, durationS: 2, raw: ["playback_rate": .number(2)])
+        ], capabilities: ["timeline": .init(editable: true), "text_elements": .init(editable: true)])
+        document.revision.baseGeneration = "generation"
+        let session = NativeEditorSession()
+        session.replaceDocumentForTesting(document)
+        session.configureReplacementSourcesForTesting(pool: pool, resolver: .init(project: project, cacheDirectory: project.root))
+        let selected = EditorSelection(kind: .clip, id: try XCTUnwrap(session.timelineClips.last).id.uuidString)
+        session.captionClip(selected)
+        session.captionClip(selected)
+        XCTAssertEqual(session.document.textElements.map(\.text), ["To you both"])
+        let line = try XCTUnwrap(session.document.textElements.first)
+        XCTAssertEqual(line.startS, 4.5, accuracy: 0.001)
+        XCTAssertEqual(line.endS, 5.5, accuracy: 0.001)
+        XCTAssertEqual(session.document.clips, document.clips)
+        session.undo()
+        XCTAssertTrue(session.document.textElements.isEmpty)
+    }
+
+    func testSpeechMontageEditingKeepsTheSeparateVoice() async throws {
+        let (session, fake, threadID, recipe, _) = try await speechMontagePreviewFixture()
+        defer { session.setObserversVisible(false) }
+        fake.authoritativeVariant?["editor_capabilities"] = .object(["timeline": .bool(true), "text_elements": .bool(true)])
+        fake.authoritativeVariant?["ai_timeline"] = .object(["slots": .array([.object([
+            "slot_id": .string("picture"), "clip_index": .number(0), "in_s": .number(0.5),
+            "duration_s": .number(1), "source_duration_s": .number(4), "source_audio_volume": .number(0),
+            "muted": .bool(true)
+        ])])])
+        let json = """
+        {"base_generation":"generation-1","clips":[
+          {"clip_index":0,"kind":"video","native_source":{"media_id":"source","local_required":true},
+           "speech_segments":[{"start_s":0.6,"end_s":1.4,"text":"To you both"}]}]}
+        """
+        fake.sourcePoolResult = try JSONDecoder().decode(NativeEditorSourcePool.self, from: Data(json.utf8))
+        await session.load(api: fake, threadID: threadID)
+        let clip = try XCTUnwrap(session.timelineClips.first)
+        XCTAssertTrue(session.canEditTimeline)
+        let selected = EditorSelection(kind: .clip, id: clip.id.uuidString)
+        session.captionClip(selected)
+        let visible = await waitUntil(timeout: .seconds(8)) { session.displayedSourcePreviewRecipe?.textLayers.isEmpty == false }
+        XCTAssertTrue(visible)
+        let result = try XCTUnwrap(session.displayedSourcePreviewRecipe)
+        XCTAssertEqual(result.tracks.filter { $0.kind == .audio }, recipe.tracks.filter { $0.kind == .audio })
+        XCTAssertEqual(result.tracks.first?.clips.first?.volume, 0)
+        let exported = try await session.exportDisplayedSourcePreview()
+        defer { try? FileManager.default.removeItem(at: exported.cleanupURL) }
+        let movie = AVURLAsset(url: exported.fileURL)
+        let video = try await movie.loadTracks(withMediaType: .video)
+        let audio = try await movie.loadTracks(withMediaType: .audio)
+        XCTAssertFalse(video.isEmpty)
+        XCTAssertFalse(audio.isEmpty)
+        XCTAssertTrue(session.setSourceWindow(for: selected, .init(start: 1.25, length: 1), rate: 1, sourceDuration: 4))
+        let moved = await waitUntil(timeout: .seconds(8)) { session.displayedSourcePreviewRecipe?.tracks.first?.clips.first?.sourceStart == 1.25 }
+        XCTAssertTrue(moved)
+        XCTAssertEqual(session.displayedSourcePreviewRecipe?.tracks.last, recipe.tracks.last)
+    }
+
     func testPublishedSpeechMontagePreviewsItsPinnedPictureAndSpeechTracks() async throws {
         let (session, fake, threadID, recipe, _) = try await speechMontagePreviewFixture()
         await session.load(api: fake, threadID: threadID)
@@ -2765,6 +2835,142 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(session.visualLibrary.first { $0.id == "photo-1" }?.status, "ready", "the older list does not undo the replacement")
         await assertPlays(session, "photo-1", "the new picture plays on")
     }
+
+    // MARK: KRI-1910 an edge drag waiting for her Visuals takes the first answer that settles its card
+    //
+    // Failure modes, written before the fix:
+    // 1. The first answer names the card a scene, another read follows it (the Visuals panel opened meanwhile), and the
+    //    drag goes on waiting: "Checking this visual…" for a second round trip, for ever if that one never comes.
+    // 2. The follow-up fails, and the drag the first answer settled is dropped with "Couldn't check this visual".
+    // 3. The drag lands twice: on the first answer and again when the last one arrives.
+    // 4. The first answer does not settle the card (it was placed after that read left), and the drag is dropped then
+    //    instead of waiting for the read that can.
+    // 5. Something else changes the edit while the drag waits (Undo or a move with a second finger, before or after the
+    //    first one lifts), and the answer writes the edit as it was when the drag began, trimmed, over that change.
+    // 6. Another item is opened while the drag waits, and the answer writes the first item's edit into it.
+
+    /// Version 2 is on the card, a read of her Visuals is held on the wire, the Visuals panel has asked for another one,
+    /// and the card's leading edge was dragged 0.15 s meanwhile. `firstListsIt`: whether the held read left late enough
+    /// to list the version's file. `lifted`: whether the finger is off the edge again.
+    private func dragWhileVisualsAreOut(firstListsIt: Bool, lifted: Bool = true) async throws -> (NativeEditorSession, EditorCommitSpy, reads: [Task<Bool, Never>]) {
+        let (session, fake) = try await Self.versionSession()
+        let listed = try XCTUnwrap(fake.visualPool)
+        fake.visualPool = [listed[0]]
+        await session.refreshVisualLibrary()
+        let quiet = await waitUntil(timeout: .seconds(20)) { !session.visualLibraryLoading && session.sourcePreviewState == .ready }
+        XCTAssertTrue(quiet, "setup: the editor knows version 1 only, and no read is out")
+
+        if firstListsIt { fake.visualPool = listed }
+        fake.suspendNextVisuals = true
+        let first = Task { await session.refreshVisualLibrary(quiet: true) }
+        let held = await waitUntil(timeout: .seconds(10)) { fake.visualsIsSuspended }
+        XCTAssertTrue(held, "setup: a read is on the wire")
+        fake.visualPool = listed
+        await Self.show(1, revision: 2, session: session, fake: fake)
+        let panel = Task { await session.refreshVisualLibrary() }
+        for _ in 0..<20 { await Task.yield() }
+        session.beginTimedEdgeTrim(kind: .mediaOverlay, id: "card", edge: .leading)
+        session.updateTimedEdgeTrim(by: 0.15)
+        if lifted { session.endTimedEdgeTrim() }
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.2, 0.8, from: 0), "nothing moves while the card's kind is unknown")
+        XCTAssertNotNil(session.splitTrimHint, "the timeline says the edge is waiting")
+        return (session, fake, [first, panel])
+    }
+
+    func testAWaitingEdgeLandsOnTheFirstAnswerThoughAnotherReadFollows() async throws {
+        let (session, fake, reads) = try await dragWhileVisualsAreOut(firstListsIt: true)
+        let calls = fake.visualsCallCount
+        fake.visualPool = nil   // the follow-up will fail
+        fake.suspendNextVisuals = true
+        fake.resumeVisuals()
+        let following = await waitUntil(timeout: .seconds(10)) { fake.visualsCallCount > calls && fake.visualsIsSuspended }
+        XCTAssertTrue(following, "setup: the panel's read is out")
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.35, 0.8, from: 0.15), "the drag landed as a trim on the first answer")
+        XCTAssertNil(session.splitTrimHint, "and the timeline stopped saying it is checking")
+
+        fake.resumeVisuals()
+        for read in reads { _ = await read.value }
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.35, 0.8, from: 0.15), "the read after it changes nothing")
+        XCTAssertNil(session.splitTrimHint, "a failed read after the answer does not say the visual couldn't be checked")
+        session.undo()
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.2, 0.8, from: 0), "one Undo takes the whole drag back")
+    }
+
+    func testAWaitingEdgeTheFirstAnswerDoesNotSettleLandsOnTheNextOne() async throws {
+        let (session, fake, reads) = try await dragWhileVisualsAreOut(firstListsIt: false)
+        let calls = fake.visualsCallCount
+        fake.suspendNextVisuals = true
+        fake.resumeVisuals()
+        let following = await waitUntil(timeout: .seconds(10)) { fake.visualsCallCount > calls && fake.visualsIsSuspended }
+        XCTAssertTrue(following, "setup: the panel's read is out")
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.2, 0.8, from: 0), "the older list says nothing about this card")
+        XCTAssertNotNil(session.splitTrimHint, "the edge is still waiting")
+
+        fake.resumeVisuals()
+        for read in reads { _ = await read.value }
+        XCTAssertEqual(ShownVersion(session), .init(1, 0.35, 0.8, from: 0.15), "the drag was kept for the read that lists the card")
+    }
+
+    private enum Finger { case liftedBeforeTheEdit, liftedAfterTheEdit, stillDown }
+
+    /// She moves the card on the picture while its edge waits; the answer must leave that edit alone.
+    private func assertAnotherEditWins(_ finger: Finger) async throws {
+        let (session, fake, reads) = try await dragWhileVisualsAreOut(firstListsIt: true, lifted: finger == .liftedBeforeTheEdit)
+        let before = session.document.mediaOverlays
+        session.setMediaOverlayPosition(id: "card", x: 0.7, y: 0.6)
+        let moved = session.document.mediaOverlays
+        XCTAssertNotEqual(moved, before, "setup: the card moved on the picture")
+        if finger == .liftedAfterTheEdit { session.endTimedEdgeTrim() }
+
+        fake.resumeVisuals()
+        for read in reads { _ = await read.value }
+        XCTAssertEqual(session.document.mediaOverlays, moved, "\(finger): the waiting drag wrote an older edit over this one")
+        if finger == .stillDown {
+            session.updateTimedEdgeTrim(by: 0.3)
+            session.endTimedEdgeTrim()
+            XCTAssertEqual(session.document.mediaOverlays, moved, "the rest of the dropped drag moves nothing")
+        }
+        XCTAssertFalse(session.isTimingGestureActive)
+        XCTAssertNil(session.splitTrimHint, "\(finger): the timeline stopped saying it is checking")
+        session.undo()
+        XCTAssertEqual(session.document.mediaOverlays, before, "\(finger): the one Undo step is her other edit")
+    }
+
+    func testAWaitingEdgeIsDroppedWhenAnotherEditFollowsIt() async throws { try await assertAnotherEditWins(.liftedBeforeTheEdit) }
+    func testAWaitingEdgeStillUnderTheFingerIsDroppedWhenAnotherEditLands() async throws { try await assertAnotherEditWins(.stillDown) }
+    func testAWaitingEdgeLiftedAfterAnotherEditIsDropped() async throws { try await assertAnotherEditWins(.liftedAfterTheEdit) }
+
+    /// Another item, whose card has the same id and file but its own window, is opened while the edge waits.
+    private func assertAnotherItemIsUntouched(lifted: Bool) async throws {
+        let (session, fake, reads) = try await dragWhileVisualsAreOut(firstListsIt: true, lifted: lifted)
+        let draft = fake.draftSnapshot
+        var variant = try XCTUnwrap(fake.authoritativeVariant)
+        guard case .array(let rows)? = variant["media_overlays"], case .object(var card)? = rows.first else {
+            return XCTFail("setup: the item has a card")
+        }
+        card["start_s"] = .number(0.3); card["end_s"] = .number(0.7)
+        variant["media_overlays"] = .array([.object(card)])
+        let other = EditorCommitSpy(draftSnapshot: DraftSnapshot(draftID: "other", itemID: "other-item", variantKey: draft.variantKey,
+            draftRevision: 1, snapshotHash: "h", etag: "e", baseJobID: UUID().uuidString, baseGenerationID: draft.baseGenerationID,
+            snapshot: [:], canUndo: false, createdAt: .now), authoritativeVariant: variant)
+        other.visualPool = fake.visualPool
+
+        let opening = Task { await session.load(api: other, threadID: UUID()) }
+        let opened = await waitUntil(timeout: .seconds(20)) { ShownVersion(session) == .init(0, 0.3, 0.7, from: 0) }
+        XCTAssertTrue(opened, "setup: the other item is open, with its own window")
+        fake.resumeVisuals()
+        for read in reads { _ = await read.value }
+        await opening.value
+        await session.refreshVisualLibrary()
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.3, 0.7, from: 0), "the drag belongs to the item she left")
+        session.updateTimedEdgeTrim(by: 0.3)
+        session.endTimedEdgeTrim()
+        XCTAssertEqual(ShownVersion(session), .init(0, 0.3, 0.7, from: 0))
+        XCTAssertFalse(session.hasUnsavedChanges, "opening an item changes nothing in it")
+    }
+
+    func testAWaitingEdgeNeverReachesAnotherItem() async throws { try await assertAnotherItemIsUntouched(lifted: true) }
+    func testAWaitingEdgeStillUnderTheFingerNeverReachesAnotherItem() async throws { try await assertAnotherItemIsUntouched(lifted: false) }
 
     func testB2AnUnsavedTrimComesBackWithItsVersion() async throws {
         let (session, fake) = try await Self.versionSession()
@@ -4267,8 +4473,9 @@ final class NativeEditorSessionTests: XCTestCase {
                 outputVariantID: "variant", runtimeVersion: 2, serverRevision: 5, activeJobID: jobID, activePlanItemID: "item")
         }
         /// A session as a new launch makes it: nothing in memory, the account's folder on disk.
-        func newSession(bound: Duration = .seconds(30)) -> NativeEditorSession {
-            let session = NativeEditorSession(project: project)
+        func newSession(bound: Duration = .seconds(30),
+                        previewFrameRenderer: @escaping NativePreviewFrameRenderer = NativePreviewImageRequest.render) -> NativeEditorSession {
+            let session = NativeEditorSession(project: project, previewFrameRenderer: previewFrameRenderer)
             session.openSnapshots = EditorOpenSnapshots(root: root)
             session.diskOpenRevalidationBound = bound
             return session
@@ -4317,10 +4524,29 @@ final class NativeEditorSessionTests: XCTestCase {
         return DiskCandidate(fake: fake, uploads: uploads, threadID: threadID, jobID: jobID, root: root)
     }
 
+    /// Reports the way the canvas does: the player and ticket of this moment, offered until a frame counts as shown. A
+    /// preview that replaced another video needs a frame of its own for that (KRI-1910), and once it is shown the open's
+    /// re-read can put another preview in its place, so a player and ticket kept from before may never count again.
     private func showFirstFrame(_ session: NativeEditorSession) async throws {
         for _ in 0..<250 where session.player?.currentItem?.status != .readyToPlay { try await Task.sleep(for: .milliseconds(20)) }
-        let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket, "the preview is ready to show a frame")
-        XCTAssertTrue(session.previewFrameWasShown(player: try XCTUnwrap(session.player), ticket: ticket))
+        XCTAssertNotNil(session.admissiblePreviewDisplayTicket, "the preview is ready to show a frame")
+        let shown = await waitUntil(timeout: .seconds(10)) {
+            guard let player = session.player, let ticket = session.admissiblePreviewDisplayTicket else { return false }
+            return session.previewFrameWasShown(player: player, ticket: ticket, layerStartedEmpty: true) || session.previewShowsCurrentEdit
+        }
+        XCTAssertTrue(shown)
+    }
+
+    /// Holds a preview's paused pictures back until the test lets them be drawn.
+    @MainActor private final class StillGate {
+        var isOpen = false
+        private(set) var asked = 0
+
+        func render(_ generator: AVAssetImageGenerator, at time: CMTime) async throws -> NativePreviewFrame {
+            asked += 1
+            while !isOpen { try await Task.sleep(for: .milliseconds(10)) }
+            return try await NativePreviewImageRequest.render(generator: generator, time: time)
+        }
     }
 
     func testDiskFirstReopenSendsNoRequestBeforeItsFirstFrame() async throws {
@@ -4331,14 +4557,23 @@ final class NativeEditorSessionTests: XCTestCase {
         // A new launch: capabilities have not answered yet, so the account's saved copy decides.
         c.fake.savedCreationCapabilities = c.fake.cachedCreationCapabilities
         c.fake.cachedCreationCapabilities = nil
-        let reopened = c.newSession()
+        // The paused preview's still is its first frame, and it can land while the open is still finishing.
+        let stills = StillGate()
+        let reopened = c.newSession(previewFrameRenderer: stills.render)
         reopened.beginPreviewPresentation()
         defer { reopened.endPreviewPresentation() }
         let before = c.requests, draftsBefore = c.fake.draftCallCount, routesBefore = c.requestsByRoute
         await c.open(reopened)
         XCTAssertEqual(reopened.loadState, .loaded)
         XCTAssertEqual(reopened.sourcePreviewState, .ready, "the preview is built from what is on the phone")
+        let asked = await waitUntil(timeout: .seconds(10)) { stills.asked > 0 && reopened.player?.currentItem?.status == .readyToPlay }
+        XCTAssertTrue(asked, "only its picture is missing")
+        // The canvas's layer is ready, the picture is not there: that is not a frame, and sends nothing.
+        XCTAssertFalse(reopened.previewFrameWasShown(player: try XCTUnwrap(reopened.player),
+                                                     ticket: try XCTUnwrap(reopened.admissiblePreviewDisplayTicket), layerStartedEmpty: true))
+        try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(c.requests, before, "no request between the open and its first frame: \(routesBefore) -> \(c.requestsByRoute)")
+        stills.isOpen = true
         try await showFirstFrame(reopened)
         let revalidated = await waitUntil(timeout: .seconds(5)) { c.fake.draftCallCount > draftsBefore }
         XCTAssertTrue(revalidated, "once its frame is on screen the open asks the server for anything newer")
@@ -6074,7 +6309,11 @@ final class NativeEditorSessionTests: XCTestCase {
             let player = try XCTUnwrap(session.player)
             XCTAssertEqual(player.currentItem?.status, .readyToPlay)
             let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket)
-            session.previewFrameWasShown(player: player, ticket: ticket)
+            // Offered until accepted, as the canvas does: this preview replaced another one (KRI-1910).
+            let shown = await waitUntil(timeout: .seconds(10)) {
+                session.previewFrameWasShown(player: player, ticket: ticket) && !session.isPreparingCurrentPreview
+            }
+            XCTAssertTrue(shown)
             XCTAssertFalse(session.isPreparingCurrentPreview)
             XCTAssertNil(session.previousPreviewPresentation)
             pinPreviewSources("g3")

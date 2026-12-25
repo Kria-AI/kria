@@ -39,7 +39,17 @@ struct NativeEditorAsset: Codable, Sendable {
 }
 
 struct NativeEditorSourcePool: Codable, Sendable {
+    struct Sentence: Codable, Sendable {
+        let startS: Double
+        let endS: Double
+        let text: String
+        enum CodingKeys: String, CodingKey {
+            case startS = "start_s", endS = "end_s", text
+        }
+    }
+
     struct Clip: Codable, Sendable {
+        var sentences: [Sentence] = []
         let clipIndex: Int
         let nativeSource: NativeTimelineSource?
         let kind: String?
@@ -48,12 +58,13 @@ struct NativeEditorSourcePool: Codable, Sendable {
         }
         enum CodingKeys: String, CodingKey {
             case clipIndex = "clip_index", nativeSource = "native_source"
-            case signedURL = "signed_url", mediaID = "media_id", kind
+            case signedURL = "signed_url", mediaID = "media_id", kind, sentences = "speech_segments"
         }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             clipIndex = try c.decode(Int.self, forKey: .clipIndex)
             kind = try c.decodeIfPresent(String.self, forKey: .kind)
+            sentences = try c.decodeIfPresent([Sentence].self, forKey: .sentences) ?? []
             if c.contains(.nativeSource) {
                 // Explicit null means the server could not resolve an original.
                 nativeSource = try c.decodeIfPresent(NativeTimelineSource.self, forKey: .nativeSource)
@@ -76,6 +87,7 @@ struct NativeEditorSourcePool: Codable, Sendable {
             try c.encode(clipIndex, forKey: .clipIndex)
             try c.encode(nativeSource, forKey: .nativeSource)
             try c.encodeIfPresent(kind, forKey: .kind)
+            if !sentences.isEmpty { try c.encode(sentences, forKey: .sentences) }
         }
     }
     let clips: [Clip]

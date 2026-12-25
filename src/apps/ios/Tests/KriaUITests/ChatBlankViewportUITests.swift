@@ -120,6 +120,27 @@ final class ChatBlankViewportUITests: XCTestCase {
         finish(app, watch: watch, before: before)
     }
 
+    /// KRI-1894: "View question" for a question far above the newest rows, which the lazy stack has not drawn. Failure
+    /// modes pinned: the jump goes nowhere, stops short with the question off screen, or snaps back to the end; and the
+    /// rows it lands on are counted as a blank chat.
+    func testViewQuestionBringsAnOldQuestionOnScreenAndKeepsItThere() {
+        let app = launch(history: "100", extra: ["KRIA_CHAT_MIXED_EARLY_ASK": "1", "KRIA_CHAT_CHOICE_QUESTION": "1"])
+        defer { app.terminate() }
+        guard waitForChat(app) != nil else { return }
+        let before = counters(app)
+        let viewQuestion = app.buttons["chat-answering-question"]
+        XCTAssertTrue(viewQuestion.waitForExistence(timeout: 10), "the open question is offered above the composer")
+        let question = app.staticTexts["Which title should open the video?"].firstMatch
+        XCTAssertFalse(question.exists && question.isHittable, "precondition: the question is far above the end")
+        viewQuestion.tap()
+        XCTAssertTrue(question.waitForExistence(timeout: 5), "the question's row is drawn")
+        Thread.sleep(forTimeInterval: 2)
+        attach(app, "view question")
+        guard let region = chatRegion(app) else { return XCTFail("the chat is on screen") }
+        XCTAssertTrue(region.insetBy(dx: 0, dy: -8).intersects(question.frame), "the question \(question.frame) rests in the chat \(region)")
+        XCTAssertEqual(delta(app, before, "chat.blankViewport"), 0, "the jump counted as a blank chat")
+    }
+
     // MARK: - Steps
 
     private func launch(history: String, extra: [String: String] = [:]) -> XCUIApplication {

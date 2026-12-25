@@ -27,6 +27,9 @@ if (
 
 # Per-test timing rows for CI; does nothing unless NOVA_CI_TIMES_DIR is set.
 pytest_plugins = ("tests._ci_times", "tests._slow_tests", "tests._lock_order_recorder")
+# The fal harness is imported by its split test modules, so rewrite its asserts
+# before those imports or `_assert_ready` failures lose their detail.
+pytest.register_assert_rewrite("tests.services._fal_video_jobs_harness")
 
 os.environ.setdefault("STORAGE_BUCKET", "nova-test")
 os.environ.setdefault("STORAGE_PROVIDER", "gcs")

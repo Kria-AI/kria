@@ -312,9 +312,9 @@ final class RecipeVideoInstruction: NSObject, AVVideoCompositionInstructionProto
 /// composition time, so seeking and export cannot diverge through a wall-clock animation layer.
 final class PreviewPlaybackFrameReceipt: @unchecked Sendable {
     private let lock = NSLock()
-    private var pending: (revision: UUID, callback: @Sendable (Double) -> Void)?
+    private var pending: (revision: UUID?, callback: @Sendable (Double) -> Void)?
 
-    func arm(revision: UUID, callback: @escaping @Sendable (Double) -> Void) {
+    func arm(revision: UUID?, callback: @escaping @Sendable (Double) -> Void) {
         lock.lock(); pending = (revision, callback); lock.unlock()
     }
     func cancel() { lock.lock(); pending = nil; lock.unlock() }

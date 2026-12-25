@@ -58,6 +58,8 @@ _OPTIONAL_PURPOSES = frozenset({"optional_background", "style_vision"})
 _SUGGESTER_FEATURE = "nova.chat.suggestion_agent"
 # KRI-1171: ledger feature name of the paid intent review.
 _INTENT_REVIEW_FEATURE = "intent_review"
+# KRI-1834: the scope a refusal names when an account used up AI_FAL_DAILY_TAKES_PER_USER.
+FAL_DAILY_SCOPE = "fal:user_day"
 _CANARY_PURPOSES = frozenset({"release_canary", "internal_canary"})
 
 
@@ -120,6 +122,26 @@ def _next_month(now: datetime) -> datetime:
 
 def _next_day(now: datetime) -> datetime:
     return datetime(now.year, now.month, now.day, tzinfo=UTC) + timedelta(days=1)
+
+
+def _fal_takes_today(conn: Any, creator_id: uuid.UUID, now: datetime, key: str) -> int:
+    """Paid fal takes, video and music, this account started today (UTC), other than ``key``.
+    A released reservation (fal refused it, or it was never sent) costs nothing and is not one."""
+    return int(
+        conn.execute(
+            text(
+                "SELECT COUNT(*) FROM ai_cost_reservations "
+                "WHERE creator_id = :creator_id AND provider = 'fal' "
+                "AND created_at >= :day_start AND idempotency_key <> :key "
+                "AND status IN ('reserved','provider_started','settled','unknown')"
+            ),
+            {
+                "creator_id": str(creator_id),
+                "day_start": datetime(now.year, now.month, now.day, tzinfo=UTC),
+                "key": key,
+            },
+        ).scalar_one()
+    )
 
 
 def _price_for(model: str) -> TokenPrice:
@@ -1116,6 +1138,20 @@ def reserve_paid_call(request: PaidCallRequest) -> ReservationReceipt | None:
                         reset_at=_next_day(now),
                         cached_behavior_available=request.cached_behavior_available,
                     )
+
+            # Counted under `credit-provider:fal`, which every fal reservation holds till commit.
+            fal_daily = settings.ai_fal_daily_takes_per_user
+            if (
+                request.provider == "fal"
+                and creator_id is not None
+                and fal_daily is not None
+                and _fal_takes_today(conn, creator_id, now, request.idempotency_key) >= fal_daily
+            ):
+                _reject(
+                    scope=FAL_DAILY_SCOPE,
+                    reset_at=_next_day(now),
+                    cached_behavior_available=request.cached_behavior_available,
+                )
 
             reservation_id = uuid.UUID(str(existing["id"])) if existing else uuid.uuid4()
             params = {

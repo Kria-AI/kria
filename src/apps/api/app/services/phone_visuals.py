@@ -143,6 +143,22 @@ def _upright_size(probed: dict[str, Any]) -> dict[str, int | None]:
     return {"width": width, "height": height}
 
 
+def _photo_size(path: Path) -> dict[str, int]:
+    """Read upright dimensions from the pinned file header, without loading a bitmap."""
+    from PIL import Image, UnidentifiedImageError
+    from pillow_heif import register_heif_opener
+
+    try:
+        register_heif_opener()
+        with Image.open(path) as image:
+            w, h = image.size
+            if image.getexif().get(274) in (5, 6, 7, 8):
+                w, h = h, w
+            return {"width": w, "height": h}
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        return {}
+
+
 def bind_phone_visuals(
     open_session: Callable[[], AbstractContextManager[Session]],
     *,
@@ -260,7 +276,7 @@ def bind_phone_visual_assets(
                 expected_hash, expected_bytes = library_identities[media_id]
                 if not expected_hash or digest != expected_hash.lower() or size != expected_bytes:
                     raise ValueError("library original bytes do not match their verified identity")
-            probed = _probed_video(local) if kind == "video" else {}
+            probed = _probed_video(local) if kind == "video" else _photo_size(local)
             text_column = None
             # KRI-1478: a Talking card strip is cut to the same measure, under its own switch.
             if measure_text and (

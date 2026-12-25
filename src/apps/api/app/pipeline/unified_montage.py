@@ -2385,7 +2385,52 @@ def plan_unified_montage(
         ordered = _apply_sequence(ordered, sequence)
     if carried_order:
         ordered, spread_visuals = _carried_visuals(ordered, spread_visuals, carried_order)
-    ordered = _scatter(ordered, spread_visuals)
+    mixed_media_timing: MixedMediaTimingProfile | None = None
+    raw_mixed_media_timing = strategy.get("mixed_media_timing")
+    if isinstance(raw_mixed_media_timing, MixedMediaTimingProfile):
+        mixed_media_timing = raw_mixed_media_timing
+    elif isinstance(raw_mixed_media_timing, Mapping):
+        try:
+            mixed_media_timing = MixedMediaTimingProfile.model_validate(raw_mixed_media_timing)
+        except ValidationError:
+            # Strategy is model/client supplied.  Invalid timing cannot become
+            # an implicit renderer policy.
+            mixed_media_timing = None
+
+    if (
+        strategy.get("on_camera_captions")
+        and basis == "attachment"
+        and not view.order_said
+        and not (
+            choice
+            or sequence
+            or speech_order
+            or carried_order
+            or shown_order
+            or strategy.get("editorial_plan")
+        )
+    ):
+        # Give each spoken beat a stretch of pictures. Preserve relative order in both groups.
+        speakers = set((strategy.get("montage_audio") or {}).get("source_media_ids") or [])
+        ordered = _scatter(
+            [c for c in ordered if c.media_id not in speakers],
+            [c for c in ordered if c.media_id in speakers],
+        )
+    if (
+        mixed_media_timing
+        and mixed_media_timing.image_hold == "very_fast"
+        and mixed_media_timing.image_hold_s is None
+        and not (carried_order or shown_order or view.order_by_capture)
+        and len(spread_visuals) >= 4
+        and all(v.kind == "image" for v in spread_visuals)
+    ):
+        # About a second per burst of stills, without a lone trailing flash.
+        runs = math.ceil(len(spread_visuals) / 4)
+        edges = [round(i * len(spread_visuals) / runs) for i in range(runs + 1)]
+        groups = [spread_visuals[a:b] for a, b in zip(edges, edges[1:])]
+        ordered = [clip for group in scatter([[c] for c in ordered], groups) for clip in group]
+    else:
+        ordered = _scatter(ordered, spread_visuals)
     if shown_order:
         from app.services.clip_order_ledger import ordered_by_ids  # noqa: PLC0415
 
@@ -2433,17 +2478,6 @@ def plan_unified_montage(
     # KRI-723: the approved plan's named moments (envelope v2), each with its authority.
     moment_record: list[Mapping[str, Any]] | None = None
     skipped_record: list[Mapping[str, Any]] = []
-    mixed_media_timing: MixedMediaTimingProfile | None = None
-    raw_mixed_media_timing = strategy.get("mixed_media_timing")
-    if isinstance(raw_mixed_media_timing, MixedMediaTimingProfile):
-        mixed_media_timing = raw_mixed_media_timing
-    elif isinstance(raw_mixed_media_timing, Mapping):
-        try:
-            mixed_media_timing = MixedMediaTimingProfile.model_validate(raw_mixed_media_timing)
-        except ValidationError:
-            # Strategy is model/client supplied.  Invalid timing cannot become
-            # an implicit renderer policy.
-            mixed_media_timing = None
 
     # An approved proposal envelope is the one authoritative selection of
     # source windows.  It is deliberately validated before any local selector
@@ -3094,8 +3128,29 @@ def plan_unified_montage(
             clip_durations,
             movable=lambda index: not approved_windows and index not in freeze_holds,
         )
+    from app.services.montage_captions import selected_sentence
+
+    captions = {}
+    if strategy.get("on_camera_captions") and strategy.get("voice_mode") == "per_clip":
+        sources = (strategy.get("montage_audio") or {}).get("source_media_ids") or []
+        for clip in ordered:
+            if clip.media_id not in sources:
+                continue
+            line = selected_sentence(clip.media_id, clip.analysis, strategy["on_camera_captions"])
+            if line:
+                for i, (key, left, right, _) in enumerate(spans):
+                    if (
+                        key == clip.media_id
+                        and left <= line.start_s
+                        and line.end_s <= right
+                        and i not in rates
+                        and i not in freeze_holds
+                    ):
+                        captions[i] = line
+                        break
     cuts = [
         FastMontageCut(
+            on_camera_caption=captions.get(index),
             cut_id=f"unified-cut-{index + 1}",
             media_id=media_id,
             source_start_s=start,
@@ -3262,6 +3317,14 @@ def plan_unified_montage(
     )
     plan = UnifiedMontagePlan(
         snapshot=snapshot,
+        caption_receipt={
+            "status": "placed",
+            "style": "sentence",
+            "lines": len(captions),
+            "source": "on_camera",
+        }
+        if captions
+        else {},
         clip_ids=[clip.media_id for clip in ordered],
         title=title,
         title_source=title_source,

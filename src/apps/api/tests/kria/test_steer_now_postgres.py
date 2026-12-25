@@ -70,6 +70,7 @@ from tests.e2e_suggestions import driver as d  # noqa: E402
 from tests.e2e_suggestions import threads  # noqa: E402
 from tests.e2e_suggestions.driver import Phone  # noqa: E402
 from tests.e2e_suggestions.threads import TALKING  # noqa: E402
+from tests.kria import test_kri1883_queued_stale_editor_state_postgres as kri1883  # noqa: E402
 from tests.kria.test_creative_brief import _ASK, _MANIFEST  # noqa: E402
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project  # noqa: E402
 from tests.tasks.test_kria_pinned_r4_withdraw import card_of, prefs  # noqa: E402
@@ -1135,3 +1136,56 @@ async def test_steer_now_over_a_staged_filler_tap_takes_it_back_and_says_so(talk
     line = _events(seeded.thread_id, "status_update")[-1]
     assert (line.payload["turn_id"], line.content) == (tap.accepted.turn_id, CARD_LINE_EN)
     assert _status(waiting.turn_id) == "pending"
+
+
+# -- KRI-1883: the message Steer now hands over to builds on the committed head --------------
+
+kri1883_copilot = kri1883.copilot
+
+
+@pytest.mark.asyncio
+async def test_kri1883_steer_hands_over_on_the_committed_head_not_the_stopped_turn(
+    kri1883_copilot,  # noqa: ANN001
+    monkeypatch,  # noqa: ANN001
+) -> None:
+    """F6 (test_kri1883_queued_stale_editor_state_postgres): the waiting message carries a state
+    behind the head. Steer now stops the earlier message before it writes anything; the waiting
+    one must plan on the head that was committed, never on anything of the stopped turn."""
+    monkeypatch.setattr(settings, "kria_editor_state_turns_enabled", True)
+    monkeypatch.setattr(rt, "enqueue_editor_commit_render", lambda *_a, **_k: None)
+    model = kri1883_copilot
+    bigger = {"op": "patch_text_style", "bar_index": 0, "patch": {"size_px": 96}}
+    model.answers = {
+        "Make the hook yellow": [kri1883._color(kri1883.YELLOW)],
+        "Make the hook white": [kri1883._color(kri1883.WHITE)],
+        "Make the hook bigger": [bigger],
+        "Make the hook yellow again": [kri1883._color(kri1883.YELLOW)],
+    }
+    user_id, thread_id, session_id = _seed_runtime_project()
+    kri1883._seed_job(user_id, session_id)
+    clean = {"base_generation": "generation-1", "client_state_id": "s0", "lanes": {}}
+    first = await kri1883._send(user_id, thread_id, "Make the hook yellow", clean)
+    await kri1883._run(first.turn_id)
+    yellow = kri1883._head(thread_id)
+    # The phone staged yellow. A chat turn it never staged made the hook white.
+    white = await kri1883._send(
+        user_id, thread_id, "Make the hook white", kri1883._staged(yellow, sid="s1")
+    )
+    await kri1883._run(white.turn_id)
+    stopped = await kri1883._send(
+        user_id, thread_id, "Make the hook bigger", kri1883._staged(yellow, sid="s2")
+    )
+    waiting = await kri1883._send(
+        user_id, thread_id, "Make the hook yellow again", kri1883._staged(yellow, sid="s3")
+    )
+    assert _status(waiting.turn_id) == "queued"
+
+    assert not isinstance(await _steer(user_id, thread_id, stopped.turn_id), RuntimeFailure)
+    assert _status(waiting.turn_id) == "pending"
+    await kri1883._run(waiting.turn_id)
+
+    assert "Make the hook bigger" not in model.snapshots, "the stopped turn never planned"
+    assert kri1883._seen_hook(model, "Make the hook yellow again")["color"] == kri1883.WHITE
+    hook = kri1883._hook(kri1883._head(thread_id))
+    assert hook["color"] == kri1883.YELLOW
+    assert hook["size_px"] == kri1883.HOOK["size_px"], "nothing of the stopped turn landed"

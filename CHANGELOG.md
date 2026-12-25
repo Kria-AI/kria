@@ -2,6 +2,61 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.91.0] - 2026-12-25
+
+### Changed
+- test(ios): move five chat UI tests to the media strip (KRI-1917) (#2892) <!-- release-pr: 2892 -->
+
+## [0.92.90.0] - 2026-12-25
+
+### Fixed
+- fix(ios): the plan panel no longer covers the reply's last line (KRI-1845) (#2895) <!-- release-pr: 2895 -->
+
+## [0.92.89.0] - 2026-12-25
+
+### Changed
+- ci: split fal video Postgres tests so API shards can pack them (#2900) <!-- release-pr: 2900 -->
+
+## [0.92.88.0] - 2026-12-24
+
+### Changed
+- Keep spoken captions on their own shots and make montage cuts editable on iPhone (#2886) <!-- release-pr: 2886 -->
+
+## [0.92.87.0] - 2026-12-24
+
+### Changed
+- ci: run portable journey API tests beside journey-offline (#2885) <!-- release-pr: 2885 -->
+
+## [0.92.86.0] - 2026-12-23
+
+### Changed
+- feat(fal): one switch per generated effect, a named reason when one is off, and a daily take count (KRI-1834) (#2869) <!-- release-pr: 2869 -->
+
+## [0.92.85.0] - 2026-12-23
+
+### Changed
+- feat(api): flag replies that contradict their own draft (KRI-1809 PR 2) (#2811) <!-- release-pr: 2811 -->
+
+## [0.92.84.0] - 2026-12-23
+
+### Changed
+- fix(captions): move captions a little and keep to the asked way (KRI-1844 PR A) (#2862) <!-- release-pr: 2862 -->
+
+## [0.92.83.0] - 2026-12-23
+
+### Changed
+- fix(api): a coming English or Turkish weekday gives no past search window (KRI-1907) (#2889) <!-- release-pr: 2889 -->
+
+## [0.92.82.0] - 2026-12-23
+
+### Changed
+- feat(api): flag repeat creator failures, grouped by stage and code (KRI-1809) (#2807) <!-- release-pr: 2807 -->
+
+## [0.92.81.0] - 2026-12-23
+
+### Changed
+- fix(kria): a message sent while Kria works builds on the draft the earlier turn wrote (KRI-1883) (#2872) <!-- release-pr: 2872 -->
+
 ## [0.92.80.0] - 2026-12-23
 
 ### Changed

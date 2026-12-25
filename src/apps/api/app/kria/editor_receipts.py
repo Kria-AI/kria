@@ -37,7 +37,7 @@ from app.kria.brief_checks import (
     is_judged,
     outcome_lead,
 )
-from app.kria.caption_look_ask import caption_look_ask, caption_spot_holds
+from app.kria.caption_look_ask import caption_look_ask, caption_spot_direction, caption_spot_holds
 from app.kria.contracts import RequirementReceipt
 from app.kria.reply_language import reply_language_for, say
 from app.kria.style_asks import (
@@ -51,6 +51,7 @@ from app.kria.style_asks import (
 from app.kria.text_trim import trim_at_word
 from app.kria.voice_only_ask import asks_voice_only
 from app.services.kria_editor_ops_diff import (
+    CaptionMove,
     DiffEntry,
     DiffTarget,
     EditorDiff,
@@ -742,6 +743,19 @@ def _caption_ys(value: Any) -> list[float]:
     return [] if y is None else [y]
 
 
+def _stepped_toward(t: DiffTarget, position: str, y: float) -> bool:
+    """KRI-1844: a step ("a little up") toward the row the brief typed is the step asked for.
+
+    Thread 2ca58f36: the brief writer typed "biraz yukarı" as a caption spot, and a correct
+    small move up read "isn't what you asked for". The copilot's step (`position_y_delta`) is
+    its typed reading of a nudge; a step away from the row is still wrong."""
+    move = t.extra if isinstance(t.extra, CaptionMove) else None
+    if move is None or move.nudge == 0 or move.before_y is None:
+        return False
+    asked = caption_spot_direction(position, move.before_y)
+    return asked != 0 and (y - move.before_y) * asked > 0
+
+
 def _caption_violation(entry: DiffEntry, t: DiffTarget, shape: AskShape) -> str | None:
     """KRI-1563: a caption field change against what the ask named (the place, the value)."""
     name, after = entry.field, t.after
@@ -750,6 +764,8 @@ def _caption_violation(entry: DiffEntry, t: DiffTarget, shape: AskShape) -> str 
             # The band the phone writer itself holds the asked row to (KRI-1476: "middle"
             # reaches down to the free band under a face).
             if shape.caption_position and not caption_spot_holds(shape.caption_position, y):
+                if _stepped_toward(t, shape.caption_position, y):
+                    continue
                 return "destination"
     if name == "size_px" and shape.size_dir and not _sign_ok(t.before, after, shape.size_dir):
         return "direction"

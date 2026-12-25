@@ -1183,7 +1183,13 @@
   ],
   "allow_free_text": false,
   "kind": "intro_look",
-  "input_digest": "3c8717393c84cee70f03a78b"
+  "input_digest": "3c8717393c84cee70f03a78b",
+  "treatment_pins": {
+   "serif_italic": "{\"canvas\":\"portrait\",\"language\":null}",
+   "grotesk_pen": "{\"canvas\":\"portrait\",\"language\":null}",
+   "script_serif": "{\"canvas\":\"portrait\",\"language\":null}",
+   "plain": "{\"asked\":{},\"canvas\":\"portrait\",\"language\":null,\"params\":{\"phone_text_style_version\":1,\"source\":\"opening_title\"},\"row\":{\"alignment\":\"left\",\"effect\":\"fade-in\",\"font_family\":\"Alte Haas Grotesk\",\"glow_strength\":0,\"max_width_frac\":0.68,\"position\":\"custom\",\"shadow_enabled\":false,\"size_class\":\"large\",\"size_px\":88,\"stroke_width\":0,\"x_frac\":0.06,\"y_frac\":0.1896}}"
+  }
  },
  "text": "Your video opens with your title. Which look should it have?\n1. Serif + italic\n2. Bold + marker\n3. Serif + script\n4. Just the title\nTap an option, or tell me in your own words.",
  "editor_rows": {
@@ -1211,15 +1217,13 @@
       "line": 1,
       "lines": 3,
       "style": "intro_solid",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "serif_italic",
-       "font_pair": "serif_italic",
-       "entrance": "fade",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "oxblood",
+       "cream",
+       "butter",
+       "white"
+      ]
      },
      "source": "opening_title"
     },
@@ -1249,15 +1253,13 @@
       "line": 2,
       "lines": 3,
       "style": "intro_accent",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "serif_italic",
-       "font_pair": "serif_italic",
-       "entrance": "fade",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "oxblood",
+       "cream",
+       "butter",
+       "white"
+      ]
      },
      "source": "opening_title"
     },
@@ -1287,15 +1289,13 @@
       "line": 3,
       "lines": 3,
       "style": "intro_solid",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "serif_italic",
-       "font_pair": "serif_italic",
-       "entrance": "fade",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "oxblood",
+       "cream",
+       "butter",
+       "white"
+      ]
      },
      "source": "opening_title"
     },
@@ -1328,15 +1328,13 @@
       "line": 1,
       "lines": 3,
       "style": "intro_solid",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "grotesk_pen",
-       "font_pair": "grotesk_pen",
-       "entrance": "pop",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "butter",
+       "cream",
+       "white",
+       "oxblood"
+      ]
      },
      "source": "opening_title"
     },
@@ -1365,15 +1363,13 @@
       "line": 2,
       "lines": 3,
       "style": "intro_accent",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "grotesk_pen",
-       "font_pair": "grotesk_pen",
-       "entrance": "pop",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "butter",
+       "cream",
+       "white",
+       "oxblood"
+      ]
      },
      "source": "opening_title"
     },
@@ -1404,15 +1400,13 @@
       "line": 3,
       "lines": 3,
       "style": "intro_solid",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "grotesk_pen",
-       "font_pair": "grotesk_pen",
-       "entrance": "pop",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "butter",
+       "cream",
+       "white",
+       "oxblood"
+      ]
      },
      "source": "opening_title"
     },
@@ -1445,15 +1439,13 @@
       "lines": 3,
       "style": "intro_solid",
       "stack": "script_over_serif",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "script_serif",
-       "font_pair": "script_serif",
-       "entrance": "rise",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "butter",
+       "cream",
+       "oxblood",
+       "white"
+      ]
      },
      "source": "opening_title"
     },
@@ -1484,15 +1476,13 @@
       "lines": 3,
       "style": "intro_accent",
       "stack": "script_over_serif",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "script_serif",
-       "font_pair": "script_serif",
-       "entrance": "rise",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "butter",
+       "cream",
+       "oxblood",
+       "white"
+      ]
      },
      "source": "opening_title"
     },
@@ -1523,15 +1513,13 @@
       "lines": 3,
       "style": "intro_solid",
       "stack": "script_over_serif",
-      "intro_style": {
-       "version": 1,
-       "offer_id": "ask-ca0af77e435aa590",
-       "key": "script_serif",
-       "font_pair": "script_serif",
-       "entrance": "rise",
-       "zone": "above_head",
-       "ink": "chartreuse"
-      }
+      "intro_inks": [
+       "chartreuse",
+       "butter",
+       "cream",
+       "oxblood",
+       "white"
+      ]
      },
      "source": "opening_title"
     },

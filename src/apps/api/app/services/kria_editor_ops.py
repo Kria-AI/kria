@@ -67,7 +67,10 @@ from app.services.kria_editor_ops_diff import (
     snapshot_before,
     speech_cut_diff,
 )
-from app.services.phone_voiceover_timeline import is_phone_voiceover_family_variant
+from app.services.phone_voiceover_timeline import (
+    is_phone_speech_montage,
+    is_phone_voiceover_family_variant,
+)
 
 _IMAGE_SUFFIXES = {".avif", ".heic", ".heif", ".jpeg", ".jpg", ".png", ".webp"}
 _PORTABLE_FAMILIES = {
@@ -368,7 +371,11 @@ def _variant_slots(variant: dict[str, Any], job: Any = None) -> list[dict[str, A
         return [copy.deepcopy(row) for row in draft if isinstance(row, dict)]
     timeline = variant.get("user_timeline") or variant.get("ai_timeline") or {}
     rows = [copy.deepcopy(row) for row in timeline.get("slots") or [] if isinstance(row, dict)]
-    if not rows and job is not None and is_phone_voiceover_family_variant(variant):
+    if (
+        not rows
+        and job is not None
+        and (is_phone_voiceover_family_variant(variant) or is_phone_speech_montage(variant))
+    ):
         # KRI-290: a phone Voiceover cut is editable but lives in the pinned
         # recipe until its first timeline Save; read it the way the editor does.
         from app.services.phone_voiceover_cut_editor import (  # noqa: PLC0415
@@ -2293,7 +2300,10 @@ def _speech_snapshot(variant: dict[str, Any], duration_s: float) -> dict[str, An
 def _note_clip_order_divergence(job: Any, variant: dict[str, Any], slots: list[dict]) -> None:
     """KRI-1848: say when the slot rows' output times disagree with their list order, so a wrong
     "last clip" can be traced to it. The chat counts clips in list order either way."""
-    from app.services.editor_clip_order import canonical_clip_order, clip_order_diverges  # noqa: PLC0415
+    from app.services.editor_clip_order import (  # noqa: PLC0415
+        canonical_clip_order,
+        clip_order_diverges,
+    )
     from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
 
     if not clip_order_diverges(slots):
@@ -2789,6 +2799,32 @@ def build_editor_snapshot(
             marks = _beat_marks(variant, duration, music_beats.get("beats"))
             if marks:
                 snapshot["beat_marks"] = marks
+    if (
+        "montage_assignments" in clip_context
+        and "text" in families
+        and variant.get("render_destination") == "device"
+        and variant.get("resolved_archetype") in {"guided_story", "speech_montage"}
+        and not sections
+    ):
+        from app.services.montage_captions import caption_choices, source_assignments
+
+        assignments = clip_context["montage_assignments"]
+        choices = caption_choices(job, variant, slot_rows, assignments)
+        snapshot["montage_captions"] = choices
+        if choices and is_phone_speech_montage(variant):
+            # Recipe slots carry a pool index. Match their pictures to the same originals
+            # as their sentences so a description works as well as a position in chat.
+            from app.services.editor_clip_order import canonical_clip_order
+
+            order = canonical_clip_order(slot_rows)
+            originals = source_assignments(job, assignments)
+            by_position = {line["position"]: line["media_id"] for line in choices.values()}
+            for position, media_id in by_position.items():
+                slot = slots[order[position - 1]]
+                slot["media_id"] = media_id
+                if seen := _seen_text(originals[media_id].get("analysis")):
+                    slot["seen"] = {"text": seen, "provenance": "vision"}
+        snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "montage_captions"]
     scenes = clip_context.get("chat_scenes")
     if isinstance(scenes, dict):
         # KRI-1730: ask for scenes and change a made one, only where the planner found chat
@@ -3157,6 +3193,11 @@ def project_editor_draft(
 
 EDITOR_STATE_STALE_REPLY = "Your video changed \u2014 reopen the editor and try again."
 SPEECH_CUT_NEEDS_SAVE_REPLY = "Save your edits first, then I can cut the silences."
+# Save only: reopening the editor can discard the very edits this protects (#2872 review).
+EDITOR_STATE_UNSAVED_REPLY = (
+    "I couldn't match your unsaved edits to my last change, so I didn't change anything. "
+    "Save your edits first, then send that again."
+)
 
 
 class EditorStateReplyError(KriaEditorOpError):
@@ -3175,6 +3216,16 @@ class EditorStateSpeechCutError(EditorStateReplyError):
     """Speech processing renders persisted state; unsaved edits would be lost."""
 
     reply = SPEECH_CUT_NEEDS_SAVE_REPLY
+
+
+class EditorStateUnsavedEditsError(EditorStateReplyError):
+    """A queued turn's unsaved edits cannot be told apart from the head's change (KRI-1883).
+
+    The draft the phone last staged is gone, so a lane that differs from the head may be a
+    hand edit or the earlier turn's change: the turn applies nothing and asks for a Save.
+    """
+
+    reply = EDITOR_STATE_UNSAVED_REPLY
 
 
 # Save-only fields a turn's editor state never carries (and the draft never stores).
@@ -3206,16 +3257,22 @@ def _state_dict(client_state: Any) -> dict[str, Any]:
     return dict(client_state)
 
 
-def parse_editor_state(raw: Any) -> Any:
-    """Re-validate a persisted turn ``editor_state``; None when absent or unusable."""
+def parse_editor_state(raw: Any, *, queued: bool = False) -> Any:
+    """Re-validate a persisted turn ``editor_state``; None when absent or unusable.
+
+    ``queued``: the turn waited behind another one (``queued_replaces_turn_id``), so its
+    state may predate what that turn wrote (KRI-1883, ``resolve_editor_base``).
+    """
     if not raw:
         return None
     from app.kria.api_schemas import EditorStateIn  # noqa: PLC0415 - import cycle
 
     try:
-        return EditorStateIn.model_validate(raw)
+        state = EditorStateIn.model_validate(raw)
     except Exception:  # noqa: BLE001 - stored client input; never crash the turn
         return None
+    state._queued = queued
+    return state
 
 
 def editor_state_has_lanes(client_state: Any) -> bool:
@@ -3270,16 +3327,271 @@ def _unseen_chat_head(head: Any, variant: dict[str, Any], job: Any, client_state
     return fresh if _carries_edits(fresh) else {}
 
 
+class SeenDraft(NamedTuple):
+    """The kept chat draft a ``client_state`` last staged (``draft_revision``), KRI-1883.
+
+    ``payload`` is that draft's editor payload, or None when it cannot be read: the build
+    sent no revision, retention pruned the body, or it was built on another render.
+    """
+
+    payload: dict[str, Any] | None
+
+
+def _behind_head(head: Any, client_state: Any) -> bool:
+    """True when a state carrying edits was staged from a chat draft older than the head."""
+    if client_state is None or head is None:
+        return False
+    revision = getattr(head, "draft_revision", None)
+    state = _state_dict(client_state)
+    if revision is None or not _carries_edits(state.get("lanes") or {}):
+        return False
+    seen = state.get("draft_revision")
+    return seen is None or seen < revision
+
+
+def _seen_draft_query(head: Any, revision: int) -> Any:
+    from sqlalchemy import select  # noqa: PLC0415
+
+    from app.models import CreatorEditDraft  # noqa: PLC0415
+
+    # Covered by uq_creator_edit_drafts_revision (item_id, variant_key, draft_revision).
+    return select(CreatorEditDraft.snapshot_json).where(
+        CreatorEditDraft.item_id == head.item_id,
+        CreatorEditDraft.variant_key == head.variant_key,
+        CreatorEditDraft.draft_revision == revision,
+    )
+
+
+def _seen_draft(snapshot: Any) -> SeenDraft:
+    if isinstance(snapshot, dict) and snapshot.get("kind") == "editor":
+        payload = snapshot.get("editor_payload")
+        if isinstance(payload, dict) and payload:
+            return SeenDraft(payload)
+    return SeenDraft(None)
+
+
+def load_seen_draft(session: Any, head: Any, client_state: Any) -> SeenDraft | None:
+    """The draft ``client_state`` last staged when the head has moved past it, else None.
+
+    One unique-key read, only for a state behind the head. Pass the result to
+    ``resolve_editor_base``; ``aload_seen_draft`` is the async twin the planner uses.
+    """
+    if not _behind_head(head, client_state):
+        return None
+    revision = _state_dict(client_state).get("draft_revision")
+    if revision is None:
+        return SeenDraft(None)
+    return _seen_draft(session.execute(_seen_draft_query(head, revision)).scalar_one_or_none())
+
+
+async def aload_seen_draft(session: Any, head: Any, client_state: Any) -> SeenDraft | None:
+    """``load_seen_draft`` on an async session."""
+    if not _behind_head(head, client_state):
+        return None
+    revision = _state_dict(client_state).get("draft_revision")
+    if revision is None:
+        return SeenDraft(None)
+    result = await session.execute(_seen_draft_query(head, revision))
+    return _seen_draft(result.scalar_one_or_none())
+
+
+# Lanes the phone stages and exports together (iOS `stagedLaneKeys`, plan_review sections):
+# a hand edit of one is an edit of the group, so the group is rebased whole or not at all.
+_COUPLED_LANES = (
+    ("timeline_slots", "split_screen_sections", "phone_timed_cards"),
+    ("music_track_id", "music_window", "remove_music"),
+    ("motion_scenes", "motion_runtime_hash"),
+)
+# Lanes `project_editor_draft` reads whole: two values that project alike ARE alike. Other
+# lanes (title, lyrics, music_window, ...) are not read there, so only their values compare.
+_PROJECTED_LANES = frozenset(
+    {
+        "text_elements",
+        "caption_cues",
+        "visual_blocks",
+        "sound_effects",
+        "camera_effects",
+        "drawings",
+        "media_overlays",
+        "phone_timed_cards",
+        "orientation",
+        "landscape_fit",
+        "user_song",
+        "speaker_background",
+        "timeline_slots",
+        "split_screen_sections",
+    }
+)
+
+
+def _rebase_lane_keys() -> frozenset[str]:
+    from app.kria.api_schemas import EditorStateLanes  # noqa: PLC0415 - import cycle
+
+    return (
+        frozenset(EditorStateLanes.model_fields)
+        - _NOT_EDIT_KEYS
+        - {
+            "learning_temporary",
+            "deletions",
+        }
+    )
+
+
+def _lane_groups(keys: set[str]) -> list[tuple[str, ...]]:
+    groups = [group for group in _COUPLED_LANES if keys & set(group)]
+    coupled = {key for group in _COUPLED_LANES for key in group}
+    return groups + [(key,) for key in sorted(keys - coupled)]
+
+
+def _strip_none(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _strip_none(item) for key, item in value.items() if item is not None}
+    if isinstance(value, list):
+        return [_strip_none(item) for item in value]
+    return value
+
+
+def _lane_values(lanes: dict[str, Any], group: tuple[str, ...]) -> dict[str, Any]:
+    """``group``'s lanes as the phone re-encodes them: through the state schema, with
+    defaults and nulls (``role: null`` on a row it decoded without one) dropped."""
+    from app.kria.api_schemas import EditorStateLanes  # noqa: PLC0415 - import cycle
+
+    part = {key: lanes[key] for key in group if lanes.get(key) is not None}
+    dumped = EditorStateLanes.model_validate(part).model_dump(
+        mode="json", exclude_none=True, exclude_defaults=True
+    )
+    return _strip_none({key: dumped[key] for key in group if key in dumped})
+
+
+def _lanes_untouched(
+    job: Any,
+    variant: dict[str, Any],
+    ours: dict[str, Any],
+    seen: dict[str, Any],
+    group: tuple[str, ...],
+) -> bool:
+    """True when the phone's ``group`` is still what it staged from ``seen``.
+
+    Equal values, or (a lane the phone left at its saved value is absent on its side, while
+    the kept draft may spell it out) equal projections over the saved variant.
+    """
+    try:
+        mine, theirs = _lane_values(ours, group), _lane_values(seen, group)
+        if mine == theirs:
+            return True
+        if not set(group) <= _PROJECTED_LANES or any(
+            "split_screen_sections" in side and "timeline_slots" not in side
+            for side in (mine, theirs)
+        ):
+            return False
+        return _strip_none(project_editor_draft(variant, mine, job)) == _strip_none(
+            project_editor_draft(variant, theirs, job)
+        )
+    except Exception:  # noqa: BLE001 - untrusted client lanes: an unreadable one is an edit
+        return False
+
+
+def _differs_from_head(
+    job: Any, variant: dict[str, Any], ours: dict[str, Any], fresh: dict[str, Any]
+) -> bool:
+    """True when a lane the phone sends as an edit is not what the head holds.
+
+    With no seen draft to compare against, such a lane may be a hand edit the head would drop.
+    A lane the phone left out shows the saved video, so it holds no unsaved edit.
+    """
+    nested = fresh.get("sections")
+    head = {**(nested if isinstance(nested, dict) else {}), **fresh}
+    if ours.get("deletions") and ours.get("deletions") != head.get("deletions"):
+        return True  # an explicit deletion the head does not hold is an unsaved edit too
+    return any(
+        _carries_edits({key: ours[key] for key in group if key in ours})
+        and not _lanes_untouched(job, variant, ours, head, group)
+        for group in _lane_groups(set(ours) & _rebase_lane_keys())
+    )
+
+
+def _rebased_on_head(
+    job: Any, variant: dict[str, Any], head: Any, client_state: Any, seen_draft: Any
+) -> EditorBase | None:
+    """KRI-1883: a state with edits staged from a draft older than the head, rebased onto it.
+
+    A message sent while an earlier turn was still running carries what the phone showed
+    then; the earlier turn has since written the head. Lane by lane: a lane still equal to
+    the draft the phone last staged was not touched, so it takes the head's value; any other
+    lane is a hand edit and keeps the phone's (D2: the hand edit wins a true conflict).
+    Unreadable seen draft (D1): a hand edit cannot be told from the head's change. A queued
+    turn whose lanes all match the head builds on it; one whose lanes differ raises
+    ``EditorStateUnsavedEditsError`` (nothing applied, nothing dropped); a turn that did not
+    wait keeps today's behaviour. None means "no rebase": the caller keeps the phone's state.
+    """
+    if seen_draft is None or not _behind_head(head, client_state):
+        return None
+    state_base = str(_state_dict(client_state).get("base_generation") or "")
+    fresh = fresh_editor_head_payload(head, variant, job)
+    if not fresh or str(fresh.get("base_generation") or "") != state_base:
+        return None
+    seen = seen_draft.payload
+    if seen is not None and str(seen.get("base_generation") or "") != state_base:
+        seen = None
+    if seen is None:
+        if not getattr(client_state, "_queued", False):
+            return None
+        if _differs_from_head(job, variant, client_state_payload(client_state), fresh):
+            raise EditorStateUnsavedEditsError(EditorStateUnsavedEditsError.reply)
+        return EditorBase(
+            project_editor_draft(variant, fresh, job),
+            fresh,
+            "head",
+            "client_state_seen_draft_missing",
+        )
+    ours = client_state_payload(client_state)
+    # How the phone staged it: a flat value wins, the bootstrap `sections` only fills.
+    nested = seen.get("sections")
+    staged = {**(nested if isinstance(nested, dict) else {}), **seen}
+    rebased = dict(ours)
+    for group in _lane_groups((set(ours) | set(staged) | set(fresh)) & _rebase_lane_keys()):
+        # A lane only in `sections` is the saved video as the editor opened it; the phone
+        # leaves a lane it still shows at that value out, so out on both flat sides = untouched.
+        bootstrap_only = not any(key in ours or seen.get(key) is not None for key in group)
+        if not bootstrap_only and not _lanes_untouched(job, variant, ours, staged, group):
+            continue
+        for key in group:
+            if key in fresh:
+                rebased[key] = copy.deepcopy(fresh[key])
+            else:
+                rebased.pop(key, None)
+    if rebased == ours:
+        return None
+    return EditorBase(
+        project_editor_draft(variant, rebased, job),
+        rebased,
+        "client_state",
+        "client_state_rebased_on_head",
+    )
+
+
 def resolve_editor_base(
-    job: Any, variant: dict[str, Any], head: Any, client_state: Any = None
+    job: Any,
+    variant: dict[str, Any],
+    head: Any,
+    client_state: Any = None,
+    seen_draft: SeenDraft | None = None,
 ) -> EditorBase:
     """THE base a copilot turn edits; the planner snapshot and the compile both call this.
 
     Precedence:
       1. ``client_state`` whose ``base_generation`` equals the variant's current render
-         baseline -> authoritative, the head is IGNORED, unless the state is clean and
-         never saw the head's chat lanes (``_unseen_chat_head``): then the head.
-         A different baseline raises ``EditorStateStaleError`` (never silently rebased).
+         baseline -> the phone's unsaved state. A different baseline raises
+         ``EditorStateStaleError`` (never silently rebased onto another render).
+         a. clean, and it never saw the head's chat lanes (``_unseen_chat_head``,
+            KRI-1333): the head.
+         b. carrying edits, staged from a chat draft OLDER than the head (``seen_draft``,
+            from ``load_seen_draft``; KRI-1883, typically a message queued behind a turn
+            that then wrote the head): rebased onto the head lane by lane, source stays
+            ``client_state`` (``_rebased_on_head``). Callers that pass no ``seen_draft``
+            keep the phone's state as is. A queued turn whose seen draft is gone and whose
+            lanes differ from the head raises ``EditorStateUnsavedEditsError``.
+         c. otherwise authoritative over the head.
          Untrusted: a projection failure falls back to 2/3 with ``fallback_reason``.
       2. the head draft when fresh (``fresh_editor_head_payload``).
       3. the bare saved variant.
@@ -3302,8 +3614,13 @@ def resolve_editor_base(
                 "client_state_unseen_head",
             )
         try:
+            rebased = _rebased_on_head(job, variant, head, client_state, seen_draft)
+            if rebased is not None:
+                return rebased
             prior = client_state_payload(client_state)
             return EditorBase(project_editor_draft(variant, prior, job), prior, "client_state")
+        except EditorStateUnsavedEditsError:
+            raise
         except Exception as exc:  # noqa: BLE001 - client state is untrusted input
             reason = f"client_state_unusable:{type(exc).__name__}"
     fresh = fresh_editor_head_payload(head, variant, job)
@@ -3591,8 +3908,13 @@ class _DraftState:
     caption_patch: dict[str, Any] = field(default_factory=dict)
     # KRI-1844: this turn's brief names a caption spot ("in the middle"): it wins over the face
     # guard (KRI-1177), and `notices` carries what an op wants the reply to say.
+    montage_captions: dict[str, dict] = field(default_factory=dict)
     caption_spot_named: bool = False
     notices: list[str] = field(default_factory=list)
+    # KRI-1844: the caption spot this turn's brief typed (a move away from it is refused), and
+    # the way a `position_y_delta` step moved the captions (-1 up, 1 down) for the reply.
+    caption_spot: str | None = None
+    caption_nudge: int = 0
     mix_level: float | None = None
     original_level: float | None = None
     music_gain_db: float | None = None
@@ -4384,7 +4706,8 @@ def _op_set_caption_meta(state: _DraftState, op: dict[str, Any]) -> None:
                     state.changed.add(lane)
     y = patch.get("y_frac")
     if isinstance(y, (int, float)) and not isinstance(y, bool):
-        # KRI-1844: the lane-wide height moves every caption, so the face guard holds it too.
+        # KRI-1844: the lane-wide height moves every caption: it keeps to the asked way and off a
+        # face too.
         from app.agents.editor_ops_v2.caption_lines import guard_caption_move  # noqa: PLC0415
 
         patch["y_frac"] = guard_caption_move(state, asked=float(y))
@@ -4553,8 +4876,10 @@ def compile_editor_ops(
     ops: list[dict],
     *,
     preserve_text: bool = False,
+    montage_captions: dict[str, dict] | None = None,
     pool_assets: Mapping[str, PoolAsset] | None = None,
     caption_spot_named: bool = False,
+    caption_spot: str | None = None,
 ) -> CompiledEditorDraft:
     """Compile one all-or-nothing portable operation bundle.
 
@@ -4566,6 +4891,8 @@ def compile_editor_ops(
     _load_lane_handlers()
     from app.services.kria_editor_undo import compile_undo, is_undo_bundle  # noqa: PLC0415
 
+    if any(op.get("op") == "caption_clips" for op in ops) and len(ops) != 1:
+        raise KriaEditorOpError("Choose the clip captions separately from other changes.")
     if is_undo_bundle(ops):
         return compile_undo(job, variant, ops, preserve_text=preserve_text, pool_assets=pool_assets)
     preserve_text = preserve_text or any(op.get("preserve_text") is True for op in ops)
@@ -4658,7 +4985,9 @@ def compile_editor_ops(
         ),
     )
     state.pool_assets = dict(pool_assets or {})
+    state.montage_captions = montage_captions or {}
     state.caption_spot_named = caption_spot_named
+    state.caption_spot = caption_spot
     state.split_screen_sections = _variant_split_sections(variant)
     state.initial_split_screen_sections = copy.deepcopy(state.split_screen_sections)
     if state.split_screen_sections:
@@ -5143,6 +5472,7 @@ def validate_ops_per_op(
     variant: dict[str, Any],
     ops: list[dict],
     *,
+    montage_captions: dict[str, dict] | None = None,
     pool_assets: Mapping[str, PoolAsset] | None = None,
 ) -> tuple[list[dict], list[tuple[dict, str]]]:
     """Split a bundle into the ops the editor compiles and the ones it refuses, with why.
@@ -5158,7 +5488,11 @@ def validate_ops_per_op(
     def refusal(bundle: list[dict]) -> str | None:
         try:
             compile_editor_ops(
-                job, copy.deepcopy(variant), copy.deepcopy(bundle), pool_assets=pool_assets
+                job,
+                copy.deepcopy(variant),
+                copy.deepcopy(bundle),
+                pool_assets=pool_assets,
+                montage_captions=montage_captions,
             )
         except TextTimingConflict:
             return None
@@ -5166,6 +5500,9 @@ def validate_ops_per_op(
             return str(exc).strip() or "the editor refused it"
         return None
 
+    if any(op.get("op") == "caption_clips" for op in ops):
+        error = refusal(ops)
+        return ([], [(op, error) for op in ops]) if error else (list(ops), [])
     if not ops or len(coalesce_text_style_ops(ops)) > MAX_EDITOR_OPS or refusal(ops) is None:
         return list(ops), []
     kept: list[dict] = []
@@ -5183,6 +5520,7 @@ def editor_compile_check(
     job: Any,
     variant: dict[str, Any],
     *,
+    montage_captions: dict[str, dict] | None = None,
     pool_assets: Mapping[str, PoolAsset] | None = None,
 ) -> Callable[[list[dict]], tuple[list[dict], list[tuple[dict, str]]]]:
     """``validate_ops_per_op`` bound to a detached copy of the draft's job and variant.
@@ -5202,7 +5540,10 @@ def editor_compile_check(
             **{column.key: copy.deepcopy(getattr(job, column.key)) for column in columns}
         )
     frozen, pool = copy.deepcopy(variant), dict(pool_assets or {})
-    return lambda ops: validate_ops_per_op(detached, frozen, ops, pool_assets=pool)
+    lines = copy.deepcopy(montage_captions)
+    return lambda ops: validate_ops_per_op(
+        detached, frozen, ops, pool_assets=pool, montage_captions=lines
+    )
 
 
 def apply_text_lane_ops(

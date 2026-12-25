@@ -254,6 +254,7 @@ from app.services.choice_questions import (
     opening_title_offer_open,
     phone_media_clips_accepted,
     phone_media_clips_question,
+    picks_intro_look,
     resolve_choices,
     simpler_version_accepted,
     simpler_version_carried,
@@ -314,11 +315,14 @@ from app.services.creator_song_rule import planner_catalog_song_blocked, withhel
 from app.services.kept_sound_lines import kept_line_records
 from app.services.kria_editor_ops import (
     EDITOR_STATE_STALE_REPLY,
+    EDITOR_STATE_UNSAVED_REPLY,
     MAX_BACKGROUND_POOL_ROWS,
     MAX_EDITOR_OPS,
     SPEECH_CUT_NEEDS_SAVE_REPLY,
     EditorDraftBasis,
     EditorStateStaleError,
+    EditorStateUnsavedEditsError,
+    aload_seen_draft,
     background_state,
     build_editor_snapshot,
     client_state_payload,
@@ -524,7 +528,6 @@ def _enrich_best_parts_snapshot(
     selected = tuple(
         dict.fromkeys(str(value) for value in strategy.get("selected_media_ids") or [])
     )
-    del rows
     creator_target = strategy.get("creator_duration_s")
     proven = creator_duration(brief=brief)
     creator_target_s = (proven.seconds if proven is not None else None) or (
@@ -589,6 +592,15 @@ def _enrich_best_parts_snapshot(
             window = (min(window[0], other[0]), max(window[1], other[1]))
             row.update(window_start_s=window[0], window_end_s=window[1])
         described[row["media_id"]] = window
+    from app.services.montage_captions import on_camera_windows
+
+    # An explicit hold, quoted line or whole take outranks an optional AI pick.
+    captioned = {
+        key: span
+        for key, span in on_camera_windows(strategy, rows).items()
+        if key not in described and key not in held and key not in whole_take_ids
+    }
+    described.update(captioned)
     # Leverkusen M2 run 3: a moment the creator named inside one clip of their stated order
     # ("then the TOR on the big screen", clip 2 tapped for it) decides that clip's window when
     # the clip's record places it; a sentence they described the clip by still wins. A moment
@@ -670,6 +682,7 @@ def _enrich_best_parts_snapshot(
             spoken_order=seats.record() if seats is not None else None,
             named_lines=named,
             kept_lines=kept,
+            caption_windows={key: end - start for key, (start, end) in captioned.items()},
             still_holds=still_holds,
             attached_visual_ids=attached_visual_ids,
             # The Visuals play beside the windows whether or not they fit inside the total.
@@ -2385,6 +2398,16 @@ async def _copilot_clip_context(
                 turn_order.state.order, turn_order.labels
             )
     try:
+        if (
+            variant.get("render_destination") == "device"
+            and variant.get("resolved_archetype") in {"guided_story", "speech_montage"}
+            and job.user_id is not None
+            and job.user_id == thread.creator_id
+            and getattr(job, "content_plan_item_id", None) is not None
+            and job.content_plan_item_id == getattr(item, "id", None)
+            and item.clip_assignments
+        ):
+            context["montage_assignments"] = list(item.clip_assignments)
         if settings.clip_facts_for(job.user_id):
             facts = clip_facts_by_media_id(job, variant, list(item.clip_assignments or []))
             if facts:
@@ -2700,6 +2723,7 @@ _GUARDED_MISSES = frozenset(
         "no_ready_variant",
         "no_allowed_families",
         "editor_state_stale",
+        "editor_state_unsaved",
         "failed_draft_unavailable",
         "render_outcome_unknown",
     }
@@ -3224,13 +3248,24 @@ async def _load_editor_target(
     # ONE resolver (client state > fresh head > saved variant) shared with the draft
     # compile in tasks/kria_runtime so the snapshot and the compile base cannot diverge.
     try:
-        resolved = resolve_editor_base(job, variant, head, editor_state)
+        resolved = resolve_editor_base(
+            job, variant, head, editor_state, await aload_seen_draft(db, head, editor_state)
+        )
     except EditorStateStaleError:
         _miss(
             "editor_state_stale",
             session_id=str(session.id),
             state_base_generation=getattr(editor_state, "base_generation", None),
             variant_baseline=variant_render_baseline(variant),
+        )
+        return None
+    except EditorStateUnsavedEditsError:
+        # KRI-1883: a queued turn's unsaved edits cannot be told from the head's change.
+        _miss(
+            "editor_state_unsaved",
+            session_id=str(session.id),
+            state_draft_revision=getattr(editor_state, "draft_revision", None),
+            head_draft_revision=getattr(head, "draft_revision", None),
         )
         return None
     saved_variant, variant = variant, resolved.projected
@@ -3326,6 +3361,7 @@ async def _load_editor_target(
         compile_check=editor_compile_check(
             job,
             variant,
+            montage_captions=snapshot.get("montage_captions"),
             pool_assets=generated_overlay_pool.pool_by_asset_id(
                 (clip_context or {}).get("generated_overlay_pool") or []
             ),
@@ -3479,6 +3515,30 @@ def _answers_only_scenes(response: Any) -> bool:
     )
 
 
+def _caption_scope(snapshot: dict, requirements: Sequence[BriefRequirement]) -> dict:
+    """Restrict a caption-only turn to the original videos named in this message."""
+    from app.kria.route_capabilities._lines import asks_captions_on
+
+    if (
+        "montage_captions" not in snapshot
+        or not requirements
+        or not all(asks_captions_on(req) for req in requirements)
+    ):
+        return snapshot
+    media = sorted({req.scope[5:] for req in requirements if req.scope.startswith("clip:")})
+    choices = {
+        key: line
+        for key, line in snapshot["montage_captions"].items()
+        if not media or line["media_id"] in media
+    }
+    return {
+        **snapshot,
+        "allowed_op_families": ["montage_captions"],
+        "montage_captions": choices,
+        "requested_caption_sources": media,
+    }
+
+
 async def _plan_editor_revision(
     db: AsyncSession,
     *,
@@ -3569,13 +3629,30 @@ async def _plan_editor_revision(
     # Release the read transaction before Copilot model I/O. The response is
     # derived only from the immutable snapshot and copied conversation rows.
     await db.rollback()
+    requested = (
+        _caption_scope(target.snapshot, requirements) if not preview_only else target.snapshot
+    )
+    scoped = "requested_caption_sources" in requested
+    if scoped:
+        sources = {line["media_id"] for line in requested["montage_captions"].values()}
+        if not sources or not sources.issuperset(requested["requested_caption_sources"]):
+            return KriaTurnPlan(
+                mode="respond",
+                turn_value="question",
+                response=say(
+                    en="I couldn't find a complete transcribed line in every requested cut. "
+                    "I left the edit unchanged. Which other clip should I check?",
+                    tr="İstediğin her kesitte tam bir cümle bulamadım. Düzenlemeyi değiştirmedim. "
+                    "Başka hangi klibe bakayım?",
+                ),
+            )
     planner_deadline = turn_deadline.get()
     response = await run_copilot_turn(
         CopilotTurnBody(
             message=user_message,
             turns=target.conversation,
             original_request=original_request,
-            snapshot=target.snapshot,
+            snapshot=requested,
             client_contract_version=2,
         ),
         job_id=target.job_id,
@@ -3591,6 +3668,20 @@ async def _plan_editor_revision(
         **({"photo_placement": single_placement} if single_placement is not None else {}),
     )
     ops = [] if preview_only else list(response.ops or [])
+    if scoped and (
+        (ops and (len(ops) != 1 or ops[0].get("op") != "caption_clips"))
+        or getattr(response, "visual_reviews", None)
+        or getattr(response, "scene_actions", None)
+        or getattr(response, "cutaway_actions", None)
+    ):
+        return KriaTurnPlan(
+            mode="respond",
+            turn_value="question",
+            response=say(
+                en="I kept your edit unchanged. Which clip should I caption first?",
+                tr="Düzenlemeni değiştirmedim. Önce hangi klibe altyazı ekleyeyim?",
+            ),
+        )
     visual_request = None
     reviews = getattr(response, "visual_reviews", None)
     if not preview_only and isinstance(reviews, list) and reviews:
@@ -3838,6 +3929,7 @@ async def _plan_editor_revision(
             not preview_only
             and response.outcome == "unsupported"
             and not placement_asks
+            and not scoped
             and _REDO_OFFER not in reply
             and _REDO_OFFER_TR not in reply
             and _remake_can_help(
@@ -4142,6 +4234,8 @@ async def _load_creator_inputs(
         extra["changes_request"] = True
         # KRI-1594: the order the old request set goes with it (before a render).
         clip_order_ledger.note_restarted(clip_order_ledger.RESTART_CHANGE_REQUEST)
+    if picks_intro_look(thread_events):
+        extra["picked_intro_look"] = True
     compact_copy_state = [
         {
             "target": target,
@@ -4355,6 +4449,10 @@ async def _call_brief_extractor(
         current_brief=prior_brief,
         require_request_scope=True,
         insert_clips_open=_insert_clips_open(inputs),
+        montage_captions_open=(
+            getattr(getattr(inputs.agent_input, "capability_manifest", None), "edit_format", None)
+            == "montage"
+        ),
         photo_placement_open=photo_placement_taught(
             getattr(inputs.agent_input, "capability_manifest", None)
         ),
@@ -6217,6 +6315,7 @@ async def _plan_creator_action(
             carry_draft_audio_strategy,
             carry_draft_sound,
             has_sound_ask,
+            montage_caption_audio,
         )
 
         # Only a camera-audio strategy (or a kept sound route) can need the draft's sound.
@@ -6236,6 +6335,18 @@ async def _plan_creator_action(
             carried = action.strategy
         if carried is not action.strategy:
             log.info("kria_draft_sound_kept", thread_id=str(thread_id))
+        if (
+            settings.kria_plan_authority_enabled
+            and (camera := getattr(manifest, "capabilities", {}).get("phone_source_audio"))
+            and camera.available
+            and not getattr(manifest, "has_voiceover", False)
+        ):
+            carried = montage_caption_audio(
+                carried,
+                effective_brief,
+                getattr(getattr(inputs, "agent_input", None), "media_context", None),
+            )
+        if carried is not action.strategy:
             action = action.model_copy(update={"strategy": carried})
         # KRI-142: the same server compile v1 runs, so a phone render never
         # silently drops what it can't draw while the reply claims it.
@@ -7741,6 +7852,7 @@ _FAST_PATH_OPS = frozenset(
         "patch_text_appearance",
         "remove_texts",
         "add_text",
+        "caption_clips",
         "set_text_timing",
         "set_texts_timing",
         "retime_text_sequence",
@@ -7833,22 +7945,36 @@ def _title_kw(title_answer: _TitleAnswer | None) -> dict[str, Any]:
 
 _EDITOR_STATE_STALE_REPLY_TR = "Videon değişti. Editörü yeniden açıp tekrar dene."
 _SPEECH_CUT_NEEDS_SAVE_REPLY_TR = "Önce düzenlemelerini kaydet, sonra sessiz kısımları kesebilirim."
+_EDITOR_STATE_UNSAVED_REPLY_TR = (
+    "Kaydedilmemiş düzenlemelerini son değişikliğimle eşleştiremedim, bu yüzden hiçbir şeyi "
+    "değiştirmedim. Önce düzenlemelerini kaydet, sonra tekrar gönder."
+)
+# Misses on the creator's unsaved editor state, each answered by `_editor_state_miss_reply`.
+_EDITOR_STATE_MISSES = frozenset({"editor_state_stale", "editor_state_unsaved"})
 
 
 def _editor_state_stale_reply() -> str:
     return say(en=EDITOR_STATE_STALE_REPLY, tr=_EDITOR_STATE_STALE_REPLY_TR)
 
 
+def _editor_state_miss_reply(miss: str | None) -> str:
+    if miss == "editor_state_unsaved":
+        return localized_editor_state_reply(EDITOR_STATE_UNSAVED_REPLY)
+    return _editor_state_stale_reply()
+
+
 def localized_editor_state_reply(reply: str) -> str:
     """The chat-language wording of an ``EditorStateReplyError.reply`` (KRI-520).
 
-    The two replies are module constants in ``kria_editor_ops`` (English, shared with the
+    The replies are module constants in ``kria_editor_ops`` (English, shared with the
     compile-time refusal in ``tasks/kria_runtime``); any other text passes through.
     """
     if reply == EDITOR_STATE_STALE_REPLY:
         return _editor_state_stale_reply()
     if reply == SPEECH_CUT_NEEDS_SAVE_REPLY:
         return say(en=SPEECH_CUT_NEEDS_SAVE_REPLY, tr=_SPEECH_CUT_NEEDS_SAVE_REPLY_TR)
+    if reply == EDITOR_STATE_UNSAVED_REPLY:
+        return say(en=EDITOR_STATE_UNSAVED_REPLY, tr=_EDITOR_STATE_UNSAVED_REPLY_TR)
     return reply
 
 
@@ -7921,8 +8047,8 @@ def _editor_target_recovery(manifest: object) -> PlannedKriaTurn:
             response=(
                 say(en=_EDITOR_TARGET_IN_FLIGHT_REPLY, tr=_EDITOR_TARGET_IN_FLIGHT_REPLY_TR)
                 if miss == "render_in_flight"
-                else _editor_state_stale_reply()
-                if miss == "editor_state_stale"
+                else _editor_state_miss_reply(miss)
+                if miss in _EDITOR_STATE_MISSES
                 else say(en=_EDITOR_TARGET_RECOVERY_REPLY, tr=_EDITOR_TARGET_RECOVERY_REPLY_TR)
                 + _redo_offer()
             ),
@@ -9583,8 +9709,8 @@ async def _plan_scoped_turn(
             return _reply(
                 say(en=_EDITOR_TARGET_IN_FLIGHT_REPLY, tr=_EDITOR_TARGET_IN_FLIGHT_REPLY_TR)
             )
-        if miss == "editor_state_stale":
-            return _reply(_editor_state_stale_reply())
+        if miss in _EDITOR_STATE_MISSES:
+            return _reply(_editor_state_miss_reply(miss))
         if miss == "source_replaced":
             return _reply(
                 say(
@@ -9888,8 +10014,8 @@ async def plan_pinned_suggestion_turn(
                 say(en=_EDITOR_TARGET_IN_FLIGHT_REPLY, tr=_EDITOR_TARGET_IN_FLIGHT_REPLY_TR),
                 pinned.TARGET_UNAVAILABLE,
             )
-        if miss == "editor_state_stale":
-            return _reply(_editor_state_stale_reply(), pinned.TARGET_UNAVAILABLE)
+        if miss in _EDITOR_STATE_MISSES:
+            return _reply(_editor_state_miss_reply(miss), pinned.TARGET_UNAVAILABLE)
         return _no_longer_fits(pinned.TARGET_UNAVAILABLE)
     if target.recovery_basis is not None:
         # A failed render's correction carries a pinned recovery basis only the copilot path mints.

@@ -280,6 +280,8 @@ async def test_a_tapped_look_records_what_the_stamp_needs(monkeypatch, looks_on)
     option, detail = intro_look_answer(strategy, title=EN, seed=seed)
     assert option == key
     look = next(look for look in fit.fitted_intro_looks(EN, seed, None) if look.key == key)
+    pin = detail.pop(fit.TREATMENT_PINNED)
+    assert json.loads(pin) == {"canvas": "portrait", "language": None}
     assert detail == look.detail()
     assert fit.creator_stamp(EN, seed, option, detail) is not None
 
@@ -289,10 +291,22 @@ async def test_just_the_title_records_plain(monkeypatch, looks_on):
     question = _question(await _gate(monkeypatch))
     events = (_said(_REQUEST), _asked(question), _tapped(question, fit.PLAIN))
     strategy = _strategy(await _gate(monkeypatch, events=events))
-    assert intro_look_answer(strategy, title=EN, seed=fit.look_seed(THREAD, CREATOR, EN)) == (
-        fit.PLAIN,
-        {},
-    )
+    option, detail = intro_look_answer(strategy, title=EN, seed=fit.look_seed(THREAD, CREATOR, EN))
+    assert option == fit.PLAIN and set(detail) == {fit.TREATMENT_PINNED}
+    assert fit.read_pin(detail)["row"]["font_family"], "the tile's own style, to be drawn again"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("option", [0, -1], ids=["look", "just_the_title"])
+async def test_a_card_without_tiles_pins_nothing(monkeypatch, looks_on, option):
+    """No tile was shown, so there is no picture to hold the video to: today's answer."""
+    question = _question(await _gate(monkeypatch))
+    question = {k: v for k, v in question.items() if k != "treatment_pins"}
+    key = question["options"][option]["key"]
+    events = (_said(_REQUEST), _asked(question), _tapped(question, key))
+    strategy = _strategy(await _gate(monkeypatch, events=events))
+    _key, detail = intro_look_answer(strategy, title=EN, seed=fit.look_seed(THREAD, CREATOR, EN))
+    assert _key == key and fit.TREATMENT_PINNED not in detail
 
 
 @pytest.mark.asyncio
@@ -413,6 +427,40 @@ async def test_a_fit_that_throws_asks_nothing_and_the_turn_goes_on(monkeypatch, 
     assert result.plan.mode == "act"
 
 
+# -- KRI-1912: the model hears what a tap is ---------------------------------------------------
+
+
+def test_only_a_tap_on_the_look_card_is_told_to_the_model(looks_on):
+    """The tap reaches the model as the bare label ("Serif + script"), which it read as a font
+    ask: the draft said the title would use one font instead of the pair she had picked."""
+    from app.agents.main_creator import MainCreatorAgent, MainCreatorInput
+    from app.services.choice_questions import picks_intro_look
+    from tests.kria.test_de1_narrated_holds import _de1_visuals_manifest
+
+    question = {
+        "question_id": "q-1",
+        "kind": CONFLICT_INTRO_LOOK,
+        "options": [
+            {"key": "script_serif", "label": "Serif + script"},
+            {"key": fit.PLAIN, "label": "x"},
+        ],
+    }
+    tap = _tapped(question, "script_serif")
+    assert picks_intro_look([_said(_REQUEST), _asked(question), tap])
+    assert not picks_intro_look([_said(_REQUEST), _asked(question), _said("Serif + script")])
+    other = {**question, "kind": "story_context"}
+    assert not picks_intro_look([_said(_REQUEST), _asked(other), tap])
+
+    agent = MainCreatorAgent(model_client=None)
+    plain = MainCreatorInput(
+        user_message="Serif + script", capability_manifest=_de1_visuals_manifest()
+    )
+    assert "picked_intro_look" not in plain.model_dump()
+    told = agent.render_prompt(plain.model_copy(update={"picked_intro_look": True}))
+    assert told.startswith(agent.render_prompt(plain).rstrip("\n"))
+    assert "PICKED TITLE LOOK" in told and "not a font request" in told
+
+
 # -- the iOS UI fixture is what the server sends -----------------------------------------------
 
 _IOS_FIXTURES = Path(__file__).resolve().parents[3] / "ios/Tests/Fixtures"
@@ -473,8 +521,20 @@ def _ios_fixture(monkeypatch: pytest.MonkeyPatch, *, landscape=False, **draft: o
     return {"question": question, "text": text, "editor_rows": rows}
 
 
+_ROW_LOOK = (
+    "id",
+    "text",
+    "font_family",
+    "color",
+    "stroke_width",
+    "stroke_color",
+    "shadow_enabled",
+)
+
+
 def _shape(fixture: dict) -> dict:
-    """What the app reads, without the floats Skia lays out differently on macOS and Linux."""
+    """What the app reads, without the floats Skia lays out differently on macOS and Linux. The
+    ink, the outline and the shadow are not laid out, so they are held (KRI-1912)."""
     question = fixture["question"]
     return {
         "text": fixture["text"],
@@ -491,14 +551,25 @@ def _shape(fixture: dict) -> dict:
                 "orientation": option["preview"].get("output_orientation", "portrait"),
                 "fonts": sorted(option["preview"]["fonts"].values()),
                 "layers": [
-                    " ".join(run["text"] for run in layer["runs"])
+                    {
+                        "text": " ".join(run["text"] for run in layer["runs"]),
+                        "runs": [
+                            {
+                                "fill": run["fill"],
+                                "stroke": run.get("stroke"),
+                                "stroke_width": run["stroke_width"],
+                                "shadow": run.get("blur_layers"),
+                            }
+                            for run in layer["runs"]
+                        ],
+                    }
                     for layer in option["preview"]["text_layers"]
                 ],
             }
             for option in question["options"]
         ],
         "editor_rows": {
-            key: [{k: row.get(k) for k in ("id", "text", "font_family")} for row in rows]
+            key: [{k: row.get(k) for k in _ROW_LOOK} for row in rows]
             for key, rows in fixture["editor_rows"].items()
         },
     }
@@ -560,8 +631,12 @@ async def test_landscape_montage_old_build_gets_the_same_choices_without_wrong_s
     assert all("preview" not in option for option in old["options"])
     assert all(option["preview"]["output_orientation"] == "landscape" for option in new["options"])
     assert new["options"][-1]["key"] == fit.PLAIN
+    assert "treatment_pins" not in old and set(new["treatment_pins"]) == {
+        option["key"] for option in new["options"]
+    }
+    # KRI-1912: the render adds no outline to a picked look, so its tile shows none.
     assert all(
-        run["stroke_width"] > 0
+        run["stroke_width"] == 0
         for option in new["options"]
         for layer in option["preview"]["text_layers"]
         for run in layer["runs"]

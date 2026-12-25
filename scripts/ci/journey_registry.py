@@ -35,7 +35,8 @@ STEP_CALL = re.compile(r"journey_registry\.py\s+step\s+([\w.-]+)")
 OFFLINE_BATCH_CALL = re.compile(r"journey_registry\.py\s+offline-batch\b")
 # Dedicated journey-offline pytest steps: already parallel, need Postgres/alembic,
 # a junit gate, or a case-count assertion. Everything else marked for a
-# journey-offline step is collected once by `offline-batch`.
+# journey-offline step is collected once by `offline-batch` in the parallel
+# journey-offline-batch job.
 OFFLINE_KEEP_STEPS = frozenset(
     {
         "kri-492-length-ownership",
@@ -304,7 +305,7 @@ def offline_keep_files(ids: list[str], root: Path = ROOT) -> set[str]:
 
 
 def offline_batch_files(ids: list[str], root: Path = ROOT) -> list[str]:
-    """Deduplicated files for the consolidated journey-offline pytest batch.
+    """Deduplicated files for the consolidated portable journey pytest batch.
 
     Step-backed journeys contribute the same files `step NAME` used to print.
     Plaza, clip-speed and informative-text still contribute `api_tests`, matching

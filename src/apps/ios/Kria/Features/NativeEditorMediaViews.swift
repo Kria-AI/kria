@@ -307,7 +307,12 @@ struct NativeVideoPreview: View {
         let captionStillReady = session.selection.map { selection in
             selection.kind == .captionCue && textFrame?.caption == session.captionStill(id: selection.id) && timeMatches
         } ?? false
-        return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewClockTime:\(clock.currentTime);\(uiTestingPictureLayouts)dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
+        #if DEBUG
+        let player = "playback:\(session.playbackTrace);previewSwap:\(session.previewSwapTrace);"
+        #else
+        let player = ""
+        #endif
+        return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewUpToDate:\(session.previewShowsCurrentEdit);seekFrameShown:\(session.previewShowsLastSeek);\(player)previewClockTime:\(clock.currentTime);\(uiTestingPictureLayouts)dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
     }
 
     /// `id=x,y,scale` per picture, `*` after one the creator placed by hand; only for the picture-placement fixture.
@@ -1109,7 +1114,9 @@ struct NativeVideoPreview: View {
                       session.canDisplayCurrentPlayer || session.isShowingPreviousPreview || session.isShowingVersionBeforeStagedEdit {
                 ZStack {
                     NativeEditorPlayerSurface(player: player, readinessID: displayTicket,
-                        onReadyForDisplay: { session.previewFrameWasShown(player: player, ticket: displayTicket) })
+                        onReadyForDisplay: { startedEmpty in
+                            session.previewFrameWasShown(player: player, ticket: displayTicket, layerStartedEmpty: startedEmpty)
+                        })
                         .aspectRatio(session.previewAspectRatio, contentMode: .fit)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityLabel("Video preview")
@@ -1511,7 +1518,7 @@ struct NativeEditorFullscreenPreview: View {
         ZStack {
             Color.black
             if let player = previous?.player ?? session.player {
-                NativeEditorPlayerSurface(player: player, onReadyForDisplay: { ready = true; return true })
+                NativeEditorPlayerSurface(player: player, onReadyForDisplay: { _ in ready = true; return true })
                     .aspectRatio(previous?.aspectRatio ?? Double(session.previewAspectRatio), contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if let frame = previous?.frame ?? (previous == nil ? session.scrubPreviewFrame : nil) {
@@ -1558,67 +1565,121 @@ struct NativeEditorFullscreenPreview: View {
 /// action once the keyboard animated in (KRI-168).
 private struct NativeEditorPlayerSurface: UIViewRepresentable {
     let player: AVPlayer
-    /// Fires once the layer has a frame to show (immediately if it already does). Returning false means the
-    /// owner rejected the report, so it is offered again on the next update instead of being consumed.
+    /// Fires once the layer has a frame to show (immediately if it already does), with whether that layer had nothing to
+    /// show when it got this player. Returning false means the owner rejected the report, so it is offered again on the
+    /// next update instead of being consumed.
     var readinessID: NativeEditorPreviewWork? = nil
-    var onReadyForDisplay: (@MainActor () -> Bool)? = nil
+    var onReadyForDisplay: (@MainActor (_ layerStartedEmpty: Bool) -> Bool)? = nil
 
-    func makeUIView(context: Context) -> Surface {
-        let view = Surface()
+    func makeUIView(context: Context) -> NativeEditorPlayerLayerView {
+        let view = NativeEditorPlayerLayerView()
         view.configure(player: player, ticket: readinessID, onReady: onReadyForDisplay)
         return view
     }
 
-    func updateUIView(_ view: Surface, context: Context) {
+    func updateUIView(_ view: NativeEditorPlayerLayerView, context: Context) {
         view.configure(player: player, ticket: readinessID, onReady: onReadyForDisplay)
     }
+}
 
-    final class Surface: UIView {
+/// Shows one player at a time, each on an `AVPlayerLayer` of its own. A layer handed from one video to the next keeps
+/// saying `isReadyForDisplay` for the old one (KRI-1910).
+final class NativeEditorPlayerLayerView: UIView {
+    private final class PlayerView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-        private var readiness: NSKeyValueObservation?
-
-        private weak var observedPlayer: AVPlayer?
-        private weak var observedItem: AVPlayerItem?
-        private var observedTicket: NativeEditorPreviewWork?
-        private var reportedReady = false
-        private var onReady: (@MainActor () -> Bool)?
-
-        func configure(player: AVPlayer, ticket: NativeEditorPreviewWork?, onReady: (@MainActor () -> Bool)?) {
-            let item = player.currentItem
-            self.onReady = onReady
-            guard observedPlayer !== player || observedItem !== item || observedTicket != ticket else {
-                if !reportedReady, onReady != nil, playerLayer.isReadyForDisplay { reportSoon() }
-                return
-            }
-            readiness?.invalidate()
-            observedPlayer = player; observedItem = item; observedTicket = ticket; reportedReady = false
-            if playerLayer.player !== player { playerLayer.player = player }
-            guard onReady != nil else { return }
-            readiness = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
-                guard layer.isReadyForDisplay else { return }
-                self?.reportSoon()
-            }
-        }
-
-        nonisolated private func reportSoon() {
-            DispatchQueue.main.async { [weak self] in self?.reportIfReady() }
-        }
-
-        private func reportIfReady() {
-            guard !reportedReady, let onReady, let player = observedPlayer, let item = observedItem,
-                  playerLayer.player === player, playerLayer.isReadyForDisplay, player.currentItem === item else { return }
-            if onReady() { reportedReady = true }
-        }
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            playerLayer.videoGravity = .resizeAspect
-            backgroundColor = .clear
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     }
+    /// The video before stays under the new one until that has drawn, so the canvas does not flash black. Not for good.
+    nonisolated private static let outgoingBound: Duration = .milliseconds(1500)
+    nonisolated private static let outgoingSettle: Duration = .milliseconds(50)
+
+    private var current = PlayerView()
+    private var outgoing: PlayerView?
+    private var layerStartedEmpty = true
+    private var readiness: NSKeyValueObservation?
+    private weak var observedPlayer: AVPlayer?
+    private weak var observedItem: AVPlayerItem?
+    private var observedTicket: NativeEditorPreviewWork?
+    private var reportedReady = false
+    private var onReady: (@MainActor (Bool) -> Bool)?
+
+    var playerLayer: AVPlayerLayer { current.playerLayer }
+
+    func configure(player: AVPlayer, ticket: NativeEditorPreviewWork?, onReady: (@MainActor (Bool) -> Bool)?) {
+        let item = player.currentItem
+        self.onReady = onReady
+        guard observedPlayer !== player || observedItem !== item || observedTicket != ticket else {
+            if !reportedReady, onReady != nil, playerLayer.isReadyForDisplay { reportSoon() }
+            return
+        }
+        readiness?.invalidate()
+        if playerLayer.player !== player {
+            show(player)
+        } else if observedItem !== item {
+            layerStartedEmpty = !playerLayer.isReadyForDisplay
+        }
+        observedPlayer = player; observedItem = item; observedTicket = ticket; reportedReady = false
+        readiness = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+            guard layer.isReadyForDisplay else { return }
+            self?.reportSoon()
+        }
+    }
+
+    private func show(_ player: AVPlayer) {
+        if playerLayer.player != nil {
+            remove(outgoing)
+            outgoing = current
+            current = PlayerView()
+            install(current)
+            removeOutgoing(after: Self.outgoingBound)
+        }
+        layerStartedEmpty = !playerLayer.isReadyForDisplay
+        playerLayer.player = player
+    }
+
+    private func install(_ view: PlayerView) {
+        view.frame = bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.playerLayer.videoGravity = .resizeAspect
+        addSubview(view)
+    }
+
+    private func removeOutgoing(after delay: Duration) {
+        guard let leaving = outgoing else { return }
+        Task { @MainActor [weak self, weak leaving] in
+            try? await Task.sleep(for: delay)
+            guard let self, let leaving, self.outgoing === leaving else { return }
+            self.remove(leaving)
+            self.outgoing = nil
+        }
+    }
+
+    private func remove(_ view: PlayerView?) {
+        view?.removeFromSuperview()
+        view?.playerLayer.player = nil
+    }
+
+    nonisolated private func reportSoon() {
+        DispatchQueue.main.async { [weak self] in self?.reportIfReady() }
+    }
+
+    private func reportIfReady() {
+        guard let player = observedPlayer, let item = observedItem,
+              playerLayer.player === player, playerLayer.isReadyForDisplay, player.currentItem === item else { return }
+        removeOutgoing(after: Self.outgoingSettle)
+        guard !reportedReady, let onReady else { return }
+        if onReady(layerStartedEmpty) { reportedReady = true }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        install(current)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
 private struct NativeEditorPreviewObject: Identifiable, Equatable {

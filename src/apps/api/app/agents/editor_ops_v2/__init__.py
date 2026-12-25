@@ -45,6 +45,7 @@ LANES: tuple[str, ...] = (
     "split_screen",
     "color_moments",
     "user_song",
+    "montage_captions",
     "caption_lines",
     "layer_order",
     "video_shape",
@@ -76,6 +77,7 @@ FAMILY_FRAGMENTS: dict[str, str] = {
     "color_moments": "color_moments.txt",
     # KRI-1394: the creator's own song, only on an edit that has one and the editor's capability.
     "user_song": "user_song.txt",
+    "montage_captions": "montage_captions.txt",
     # KRI-1394: one caption line's size and place, only where the editor offers the style scope.
     "caption_lines": "caption_lines.txt",
     # KRI-1394: portrait / landscape and bars / crop, only where the editor opens an axis.
@@ -119,6 +121,7 @@ _GATED_LANES = (
     "split_screen",
     "color_moments",
     "user_song",
+    "montage_captions",
     "caption_lines",
     "layer_order",
     "video_shape",

@@ -8,13 +8,17 @@ version, resolved input and a safe fallback.
 
 Live exposure stays behind ``GENERATED_CUTAWAYS_ENABLED``. Paid fal jobs remain
 KRI-1818; this module refuses unsupported combinations before any quote.
+
+Access per effect and the reasons a refusal names (KRI-1834) are here too, beside the registry:
+docs/pipelines/generated-media-fal.md, "Per-effect access and reasons".
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from enum import StrEnum
 from typing import Any, Literal
 
 TEMPLATE_VERSION = "fal-effect-routing.v1"
@@ -73,11 +77,25 @@ FallbackKind = Literal[
 RouteKind = Literal["generated", "native", "none"]
 
 
+class UnavailableReason(StrEnum):
+    """Why an effect cannot be made for this account. The app reads these names: a refusal keeps
+    its code and status and adds one of them as ``reason``."""
+
+    FEATURE_OFF = "feature_off"  # the family's flag
+    NOT_INVITED = "not_invited"  # the family's account list
+    NEEDS_SCENES = "needs_scenes"  # clips: the scene gate a full-screen clip needs
+    EFFECT_OFF = "effect_off"  # GENERATED_EFFECTS_ENABLED_IDS
+    UPDATE_APP = "update_app"  # this build cannot draw it; told only when every gate above is open
+    BUDGET_OUT = "budget_out"  # a fal budget or the most one request may cost
+    DAILY_LIMIT = "daily_limit"  # AI_FAL_DAILY_TAKES_PER_USER
+
+
 class EffectRoutingRefused(ValueError):
     """``code`` is stable for callers. Suggestions never spend after a refusal."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, reason: UnavailableReason | None = None) -> None:
         self.code = code
+        self.reason = reason
         super().__init__(message)
 
 
@@ -749,14 +767,50 @@ def persist_proposal_result(result: Mapping[str, Any], proposal: EffectProposal)
     return stamped
 
 
+def family_unavailable(user_id: object, family: str) -> UnavailableReason | None:
+    """The family's flag, then its account list: 01 to 10 are clips, 11 the instrumental."""
+    from app.config import settings
+
+    name = "instrumentals" if family == "instrumental" else "cutaways"
+    if not getattr(settings, f"generated_{name}_enabled"):
+        return UnavailableReason.FEATURE_OFF
+    if not getattr(settings, f"generated_{name}_for")(user_id):
+        return UnavailableReason.NOT_INVITED
+    return None
+
+
+def listed(effect_ids: Iterable[str]) -> UnavailableReason | None:
+    """``EFFECT_OFF`` unless GENERATED_EFFECTS_ENABLED_IDS allows one of ``effect_ids``."""
+    from app.config import settings
+
+    if any(map(settings.generated_effect_enabled, effect_ids)):
+        return None
+    return UnavailableReason.EFFECT_OFF
+
+
+def budget_reason(ledger_refusal: Mapping[str, Any] | None) -> UnavailableReason:
+    """A ``budget_unavailable`` refusal, by the ledger scope that refused it."""
+    from app.services.ai_cost_control import FAL_DAILY_SCOPE
+
+    scope = (ledger_refusal or {}).get("scope")
+    return (
+        UnavailableReason.DAILY_LIMIT if scope == FAL_DAILY_SCOPE else UnavailableReason.BUDGET_OUT
+    )
+
+
 def suggest_effect(
     user_id: object,
     ask: EffectAsk,
     fixtures: Mapping[str, Any] | None = None,
 ) -> EffectProposal:
-    """Live suggestion gate. Off accounts get no proposal and nothing is spent."""
-    from app.config import settings
-
-    if not settings.generated_cutaways_for(user_id):
-        raise EffectRoutingRefused("unavailable", "Generated effects are not available")
-    return propose_effect(ask, fixtures)
+    """Live suggestion gate. Off accounts get no proposal and nothing is spent. Every suggestion
+    stays behind the clip flag; the effect it proposes must also be listed."""
+    reason = family_unavailable(user_id, "illustrative")
+    if reason is None:
+        proposal = propose_effect(ask, fixtures)
+        if proposal.effect_id is None:
+            return proposal
+        reason = listed([proposal.effect_id])
+        if reason is None:
+            return proposal
+    raise EffectRoutingRefused("unavailable", "Generated effects are not available", reason)

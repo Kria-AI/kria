@@ -830,6 +830,9 @@ class CreativeStrategy(_CreatorModel):
     )
     mixed_media_timing: MixedMediaTimingProfile | None = None
     montage_audio: MontageAudioPlan | None = None
+    on_camera_captions: list[str] = Field(
+        default_factory=list, max_length=8, exclude_if=lambda value: not value
+    )
     video_reuse_policy: VideoReusePolicy | None = Field(
         default=None,
         exclude_if=lambda value: value is None,

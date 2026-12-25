@@ -54,7 +54,7 @@ from app.cli.verify_cutaways import DATABASE_LOCK
 from app.config import settings
 from app.database import engine, sync_engine
 from app.models import CreationThread, MediaCollection, MediaCollectionStory, PlanItem, User
-from tests.services import test_fal_video_jobs_postgres as fal
+from tests.services import _fal_video_jobs_harness as fal
 
 # The fal world: a creator with one post, a fake fal, no network, one test at a time on the
 # database.

@@ -44,6 +44,7 @@ FIELD_HANDLING: dict[str, Handling] = {
             "slayt gönderisi slaytlarını sırayla gösteriyor",
         )
     ),
+    "on_camera_captions": NotApplied(lines.on_camera_only),
     "caption_style": NotApplied(lines.caption_style),
     "audio_strategy": NotApplied(lines.slide_audio),
     "target_duration_s": NotApplied(

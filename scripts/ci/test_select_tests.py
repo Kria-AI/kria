@@ -2174,6 +2174,7 @@ class GitDiffTests(GitRepoCase):
             "changes": changes,
             "journey-mapping": {"result": linux},
             "journey-offline": {"result": linux},
+            "journey-offline-batch": {"result": linux},
             "journey-library": {"result": library},
             "journey-native": {"result": "skipped"},
         }

@@ -271,14 +271,18 @@ def narrated_timings_and_assignments(
 
 
 def voiceover_ai_timeline(
-    recipe: EditRecipeV2, bindings: list[PhoneSourceBinding], pool: list[str]
+    recipe: EditRecipeV2,
+    bindings: list[PhoneSourceBinding],
+    pool: list[str],
+    *,
+    track_id: str = _VOICEOVER_TRACK_ID,
 ) -> dict | None:
     """A read-only `ai_timeline` (`beat_grid` + `slots`) from a pinned montage recipe.
 
     Each slot carries `clip_index`, `in_s` and `duration_s` (output seconds, so
     a retimed clip fills the window it really plays for).
     """
-    rows = _clip_rows(recipe, _VOICEOVER_TRACK_ID, bindings, pool)
+    rows = _clip_rows(recipe, track_id, bindings, pool)
     slots: list[dict] = []
     for position, (clip, index, binding) in enumerate(rows):
         duration = round(float(clip.source_duration / clip.rate), 3)
@@ -311,9 +315,48 @@ def voiceover_ai_timeline(
             # A retimed clip plays `duration_s * playback_rate` source seconds;
             # the editor and a timeline Save must keep that speed (KRI-290).
             slot["playback_rate"] = round(float(clip.rate), 6)
+        if track_id != _VOICEOVER_TRACK_ID:
+            slot["source_audio_volume"] = float(clip.volume)
+            slot["muted"] = clip.volume == 0
+            slot["audio_fade_in"] = clip.audio_fade_in
+            slot["audio_fade_out"] = clip.audio_fade_out
         slot.update(_crop_field(clip, binding, recipe.canvas))
         slots.append(slot)
     return {"beat_grid": [], "slots": slots} if slots else None
+
+
+def is_phone_speech_montage(variant: dict) -> bool:
+    return (
+        variant.get("render_destination") == "device"
+        and variant.get("resolved_archetype") == "speech_montage"
+    )
+
+
+def speech_cut_supported(job: Any, variant: dict) -> bool:
+    from app.config import settings
+    from app.services.client_protocol import SPEECH_MONTAGE_EDITOR_PROTOCOL, current_client_protocol
+
+    if not is_phone_speech_montage(variant) or not settings.phone_voiceover_timeline_edits_enabled:
+        return False
+    if (current_client_protocol() or 0) < SPEECH_MONTAGE_EDITOR_PROTOCOL:
+        return False
+    if variant.get("editor_timeline_mode") == "authored" or variant.get("editor_state") == "empty":
+        return False
+    if any(
+        (row.get("source_params") or {}).get("read_only")
+        for row in variant.get("text_elements") or []
+    ):
+        return False
+    recipe = _pinned_recipe(job.assembly_plan or {}, variant.get("variant_id"))
+    return bool(
+        recipe
+        and not (recipe.motion_scenes is not None or recipe.visual_fills or recipe.camera_pulses)
+        and not recipe.audio.mute_windows
+        and any(t.id == "speech-montage" for t in recipe.tracks)
+        and project_phone_voiceover_timeline(
+            job.assembly_plan, getattr(job, "all_candidates", None), variant
+        )
+    )
 
 
 def project_phone_voiceover_timeline(
@@ -327,7 +370,10 @@ def project_phone_voiceover_timeline(
     the variant is not one of those, has no pinned recipe, or its clips cannot
     be mapped onto the source pool.
     """
-    if not is_phone_voiceover_family_variant(variant) or not isinstance(assembly_plan, dict):
+    if not isinstance(variant, dict) or not isinstance(assembly_plan, dict):
+        return None
+    speech = is_phone_speech_montage(variant)
+    if not speech and not is_phone_voiceover_family_variant(variant):
         return None
     variant_id = variant.get("variant_id")
     if not isinstance(variant_id, str) or not variant_id:
@@ -351,7 +397,17 @@ def project_phone_voiceover_timeline(
             "narrated_timings": projected[0],
             "narrated_clip_assignments": projected[1],
         }
-    timeline = voiceover_ai_timeline(recipe, bindings, pool)
+    if speech:
+        from app.pipeline.phone_speech_montage_plan import MAIN_TRACK_ID, VOICE_FOOTAGE_TRACK_ID
+
+        track_id = (
+            MAIN_TRACK_ID
+            if any(t.id == MAIN_TRACK_ID for t in recipe.tracks)
+            else VOICE_FOOTAGE_TRACK_ID
+        )
+    else:
+        track_id = _VOICEOVER_TRACK_ID
+    timeline = voiceover_ai_timeline(recipe, bindings, pool, track_id=track_id)
     if not timeline:
         return None
     slots = _with_source_audio_volumes(

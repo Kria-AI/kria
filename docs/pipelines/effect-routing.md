@@ -3,7 +3,9 @@
 `app/services/effect_routing.py` chooses a generated effect, model and prompt from
 the creator's footage. It is text only: a suggestion never quotes, submits or
 spends. Paid takes stay in `fal_video_jobs` (KRI-1818). Live callers use
-`suggest_effect`, which stays behind `GENERATED_CUTAWAYS_ENABLED`.
+`suggest_effect`, which stays behind `GENERATED_CUTAWAYS_ENABLED` and refuses an effect that
+`GENERATED_EFFECTS_ENABLED_IDS` leaves out (code `unavailable`, reason `effect_off`; KRI-1834,
+`generated-media-fal.md`, "Per-effect access and reasons").
 
 The registry version is `fal-effect-routing.v1`. The eleven tested requests come
 from Linear, "fal model routing and 11 tested prompts · v1". Fixture tests bind

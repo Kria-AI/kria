@@ -119,6 +119,7 @@ class TakeOut(BaseModel):
     can_choose: bool
     asset_id: uuid.UUID | None
     code: str | None
+    reason: str | None = None  # KRI-1834: which limit, for a `budget_unavailable` take
     message: str | None
     created_at: datetime
 
@@ -141,7 +142,30 @@ class CutawaysOut(BaseModel):
     cutaways: list[CutawayOut]
 
 
-def _message(code: str) -> str:
+_REASONED = {
+    ("unavailable", "not_invited"): lambda: say(
+        en="Clips are not open for your account yet.",
+        tr="Klipler hesabın için henüz açık değil.",
+    ),
+    ("unavailable", "needs_scenes"): lambda: say(
+        en="Clips are not open for your account yet.",
+        tr="Klipler hesabın için henüz açık değil.",
+    ),
+    ("unavailable", "effect_off"): lambda: say(
+        en="Kria cannot make this kind of clip right now.",
+        tr="Kria şu anda bu tür bir klip hazırlayamıyor.",
+    ),
+    ("budget_unavailable", "daily_limit"): lambda: say(
+        en="You made all the clips you can today. Try again tomorrow.",
+        tr="Bugün yapabileceğin tüm klipleri yaptın. Yarın yeniden dene.",
+    ),
+}
+
+
+def _message(code: str, reason: str | None = None) -> str:
+    """The sentence for ``code``, or for its ``reason`` when that says more (KRI-1834)."""
+    if told := _REASONED.get((code, reason)):
+        return told()
     return {
         "unavailable": lambda: say(
             en="Kria cannot make clips right now. Try again later.",
@@ -267,7 +291,7 @@ def _language(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID) -> str | Non
 
 def _told(cutaway: dict[str, Any]) -> dict[str, Any]:
     for take in cutaway["takes"]:
-        take["message"] = _message(take["code"]) if take["code"] else None
+        take["message"] = _message(take["code"], take.get("reason")) if take["code"] else None
     return cutaway
 
 
@@ -277,20 +301,24 @@ async def _run(
     native_client: bool,
     client_protocol: int | None,
     action: Callable[[Session], _T],
+    *,
+    buys: bool = False,
 ) -> _T:
+    """``buys``: the route asks fal for a price or a take, so the effect list gates it too."""
     _native(native_client, client_protocol)
+    gate = cutaways.unavailable_reason if buys else cutaways.closed_reason
     if not cutaways.build_ok(client_protocol):
         raise HTTPException(426, "Update Kria to continue")
 
     def run() -> _T:
         with sync_session() as db:
-            refused, consent = None, None
+            refused, reason, consent = None, None, None
             try:
-                if not cutaways.available(user.id):
-                    raise CutawayRefused("unavailable")
+                if missing := gate(user.id):
+                    raise CutawayRefused("unavailable", missing)
                 answer = action(db)
             except CutawayRefused as exc:
-                refused = exc.code
+                refused, reason = exc.code, exc.reason
             except HTTPException as exc:
                 if exc.detail != {"code": CONSENT_REQUIRED_CODE}:
                     raise
@@ -306,7 +334,10 @@ async def _run(
                     raise HTTPException(consent.status_code, detail)
                 if refused is not None:
                     status = 404 if refused in ("not_found", "unavailable") else 409
-                    raise HTTPException(status, {"code": refused, "message": _message(refused)})
+                    told = {"code": refused, "message": _message(refused, reason)}
+                    if reason:  # KRI-1834: only when a gate or limit said why
+                        told["reason"] = reason
+                    raise HTTPException(status, told)
                 if isinstance(answer, dict):
                     _told(answer)
                 elif isinstance(answer, list):
@@ -354,6 +385,7 @@ async def quote_cutaway(
             said_at_s=body.said_at_s,
             cutaway_id=body.cutaway_id,
         ),
+        buys=True,
     )
     return QuoteOut.model_validate(offer, from_attributes=True)
 
@@ -379,6 +411,7 @@ async def make_cutaway(
             quote=body.quote,
             said_at_s=body.said_at_s,
         ),
+        buys=True,
     )
 
 
@@ -399,6 +432,7 @@ async def try_another_take(
         lambda db: cutaways.approve_take(
             db, user.id, item_id, digest=body.digest, cutaway_id=cutaway_id
         ),
+        buys=True,
     )
 
 

@@ -472,7 +472,8 @@ jobs:
           retention-days: 14
 
 
-  # Python checks and synthetic fixtures fail before allocating a Mac.
+  # Python fixture generation and dedicated checks fail before allocating a Mac.
+  # Portable journey API tests run beside this job in journey-offline-batch.
   journey-offline:
     needs: [changes, journey-mapping]
     if: needs.changes.outputs.journey == 'true' && needs.journey-mapping.result == 'success'
@@ -553,25 +554,6 @@ jobs:
           python3 scripts/ios/generated-scene-render-e2e.py prepare --mode change \
             --scene comparison --words 'nodes.0.text=Rent or buy in Porto?' \
             --out test-results/kri-559/kri-1713-change
-      - name: Verify selected portable journey API tests
-        working-directory: src/apps/api
-        env:
-          PYTHONPATH: ${{ github.workspace }}/src/apps/api
-          STORAGE_BUCKET: replay
-          DATABASE_URL: postgresql://replay@localhost/replay
-          GEMINI_API_KEY: test
-          JOURNEY_IDS: ${{ needs.changes.outputs.journey_ids }}
-        run: |
-          set -o pipefail
-          tests="$(python3 ../../../scripts/ci/journey_registry.py offline-batch "$JOURNEY_IDS")"
-          if [ -z "$tests" ]; then
-            echo "No batched portable journey API tests for this selection"
-            exit 0
-          fi
-          # One registry scan and four workers: the previous sequential steps
-          # paid pytest startup ~40 times and left three cores idle.
-          python3 -m pytest $tests -q -n 4 \
-            | tee ../../../test-results/kri-559/offline-batch-api-tests.log
       - name: Verify original generation receipts and saved-song recovery
         if: contains(needs.changes.outputs.journey_ids, 'saved-song-render-recovery') || contains(needs.changes.outputs.journey_ids, 'slide-post-generation-receipt-recovery')
         working-directory: src/apps/api
@@ -717,12 +699,74 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # Portable journey API tests used to run inside journey-offline after fixture
+  # generation (~6 min on main). They do not feed the fixture bundle, so they
+  # run here in parallel. journey-native still waits only for journey-offline
+  # (and journey-library) to seal fixtures; the `journey` gate requires this job.
+  journey-offline-batch:
+    needs: [changes, journey-mapping]
+    if: needs.changes.outputs.journey == 'true' && needs.journey-mapping.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: nova_journey_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare offline-batch result directory
+        run: mkdir -p test-results/kri-559-offline-batch
+      - uses: ./.github/actions/api-env
+      - name: Disable unused Chrome apt source
+        run: sudo bash scripts/ci/disable-unused-chrome-apt-source.sh
+      - name: Install portable journey runtime libraries
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ffmpeg libegl1 libgl1 tesseract-ocr tesseract-ocr-tur
+      - name: Verify selected portable journey API tests
+        working-directory: src/apps/api
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src/apps/api
+          STORAGE_BUCKET: replay
+          DATABASE_URL: postgresql://replay@localhost/replay
+          GEMINI_API_KEY: test
+          JOURNEY_IDS: ${{ needs.changes.outputs.journey_ids }}
+        run: |
+          set -o pipefail
+          tests="$(python3 ../../../scripts/ci/journey_registry.py offline-batch "$JOURNEY_IDS")"
+          if [ -z "$tests" ]; then
+            echo "No batched portable journey API tests for this selection"
+            exit 0
+          fi
+          # One registry scan and four workers: the previous sequential steps
+          # paid pytest startup ~40 times and left three cores idle.
+          python3 -m pytest $tests -q -n 4 \
+            | tee ../../../test-results/kri-559-offline-batch/offline-batch-api-tests.log
+      - name: Upload offline-batch diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kri-559-offline-batch-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/kri-559-offline-batch/
+          retention-days: 14
+          if-no-files-found: ignore
+
   journey-native:
     name: iPhone validation (${{ matrix.leg }})
     # Starts with the selector, not after journey-offline/journey-library: the
     # Macs compile while the Linux journeys run (~11 min, 2026-10-27..30) and
     # block only where the fixture bundle is consumed (wait-for-jobs.py). The
-    # `journey` aggregate still requires both portable jobs to pass.
+    # `journey` aggregate still requires every portable journey job to pass.
     # It also starts without waiting for the journey-mapping job: the selector
     # runs the same mapping check (journey_mapped), so an unmapped selection
     # still never allocates a Mac (KRI-604), and the `journey` gate still
@@ -1156,7 +1200,7 @@ jobs:
     if: >-
       always() && (needs.changes.result != 'success' ||
       needs.changes.outputs.journey == 'true' || needs.changes.outputs.ios == 'true')
-    needs: [changes, journey-mapping, journey-offline, journey-library, journey-native]
+    needs: [changes, journey-mapping, journey-offline, journey-offline-batch, journey-library, journey-native]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1172,7 +1216,7 @@ jobs:
   # test_nightly_alert.py holds that and the schedule-only condition.
   nightly-alert:
     if: always() && github.event_name == 'schedule'
-    needs: [changes, ci-selftests, lint-suites, lint, test-api, ios-contracts, build-and-test, creator-contract-replay, shared-motion-runtime, test-api-suite, journey-mapping, journey-library, journey-offline, journey-native, journey]
+    needs: [changes, ci-selftests, lint-suites, lint, test-api, ios-contracts, build-and-test, creator-contract-replay, shared-motion-runtime, test-api-suite, journey-mapping, journey-library, journey-offline, journey-offline-batch, journey-native, journey]
     runs-on: ubuntu-latest
     # Reads a few job logs and makes three or four API calls.
     timeout-minutes: 10

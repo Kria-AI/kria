@@ -285,10 +285,11 @@ file's trigger list, or a selected journey names them (`journey-gate.py
 native-units` needs every named test in the unit results): after they landed on 2026-10-30 the leg's unit execution
 went from a median of ~12 to ~22 min. `ios.yml` runs the whole unit suite on
 every main push and nightly, so they still gate each merge's follow-up. The legs start as soon as selection finishes and compile while
-`journey-offline` runs; `scripts/ci/wait-for-jobs.py` blocks only before the
-fixture bundle is downloaded and fails the leg unless `journey-offline` (and
-`journey-library`, when selected) succeeded, so the Linux journeys are no
-longer in front of the Mac queue. The stable `build-and-test` gate requires every leg and the contract
+`journey-offline` and `journey-offline-batch` run; `scripts/ci/wait-for-jobs.py`
+blocks only before the fixture bundle is downloaded and fails the leg unless
+`journey-offline` (and `journey-library`, when selected) succeeded, so the
+Linux journeys are no longer in front of the Mac queue. The portable API
+batch does not produce fixtures, so native legs do not wait for it. The stable `build-and-test` gate requires every leg and the contract
 job to pass when iOS is selected. Main uses one iOS build/unit/smoke lane and dispatches TestFlight after those checks
 pass, on pushes that changed an iPhone or release input (KRI-1547). Full iOS regression runs nightly or on manual dispatch; full native
 journeys run nightly or on manual CI dispatch. Neither regression path
@@ -339,7 +340,11 @@ runs through `journey_registry.py tests <id>` (camera-roll recommendations,
 recovery) takes a marker the same way. `journey-offline` keeps dedicated steps
 for Postgres/alembic, junit-gated recovery, KRI-492 and camera-roll (`-n 4`);
 the remaining portable pytest files for the selected `journey_ids` run once
-through `journey_registry.py offline-batch` with `pytest -n 4`. A
+through `journey_registry.py offline-batch` with `pytest -n 4` in the parallel
+`journey-offline-batch` job. That batch does not feed the fixture bundle, so
+`journey-native` still waits only for `journey-offline` (and `journey-library`)
+to seal fixtures. The `journey` gate requires `journey-offline-batch` whenever
+a journey is selected; an unexpected skip stays red. A
 trigger path is one file or a directory ending in `/`, the rule
 `select-tests.py` applies (`journey_registry.matches_journey_path`); `check`
 fails a path that selects nothing, so a new test file is added to `paths` by
@@ -377,8 +382,8 @@ lists (validated and rename-followed, not generated), and
 weighs the median; refresh with `scripts/ios/refresh-ui-durations.py`).
 
 The stable `journey` job now aggregates `journey-mapping`, `journey-offline`,
-the database-backed `journey-library` (Linux), and every `journey-native` leg
-(Mac). Linux jobs install FFmpeg and friends through
+`journey-offline-batch`, the database-backed `journey-library` (Linux), and
+every `journey-native` leg (Mac). Linux jobs install FFmpeg and friends through
 `.github/actions/apt-install`, which caches the downloaded `.deb` files so a
 crawling Ubuntu mirror (25-35 min in 4 of 22 PR runs on 2026-10-23) no longer
 holds the Mac legs back. The
@@ -619,7 +624,7 @@ What still runs for such a PR, unchanged:
   job runs and `build-and-test` requires it. It is what catches a stale mobile
   contract; regenerating the contract changes `src/apps/ios/Kria/Generated/`,
   an iPhone input, so that PR gets its Mac.
-- Linux journeys (`journey-offline`, `journey-library`) and the API shards.
+- Linux journeys (`journey-offline`, `journey-offline-batch`, `journey-library`) and the API shards.
 - The `journey` gate recomputes Mac selection from `ios_native`, so a Mac that
   is skipped when an input changed, or runs when none did, fails the gate.
 

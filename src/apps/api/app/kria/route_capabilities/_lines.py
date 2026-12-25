@@ -519,6 +519,15 @@ def animation_decline() -> str:
     return say(en=ANIMATION_DECLINE_EN, tr=ANIMATION_DECLINE_TR)
 
 
+def on_camera_only(value: Any, _strategy: Mapping[str, Any]) -> str | None:
+    if not value:
+        return None
+    return say(
+        en="I can only show these spoken lines with their own clips in a regular montage.",
+        tr="Bu sözleri kendi klipleriyle yalnızca normal bir montajda gösterebilirim.",
+    )
+
+
 def captions_decline() -> str:
     return say(en=CAPTIONS_DECLINE_EN, tr=CAPTIONS_DECLINE_TR)
 

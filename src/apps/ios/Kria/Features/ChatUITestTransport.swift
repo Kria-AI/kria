@@ -2092,6 +2092,8 @@ final class CreationChatFixture: @unchecked Sendable {
                 if Self.longApprovalFixture {
                     // The server's draft message is the card's text without its "Render this draft:" prefix.
                     append("draft_applied", text: Self.longApprovalProdCard.replacingOccurrences(of: "Render this draft: ", with: ""), payload: draftPayload)
+                } else if CollapsedDraftFixture.isEnabled {
+                    append("draft_applied", text: CollapsedDraftFixture.text, payload: draftPayload.merging(CollapsedDraftFixture.payload) { $1 })
                 } else {
                     append("draft_applied", payload: draftPayload)
                 }
@@ -2229,7 +2231,7 @@ final class CreationChatFixture: @unchecked Sendable {
         if parts.last == "delta", let stage = planStages[id] {
             // One scripted step every second poll so a UI test can observe each state.
             planTicks[id, default: 0] += 1
-            if planTicks[id, default: 0].isMultiple(of: 2) {
+            if planTicks[id, default: 0].isMultiple(of: 2), !CollapsedDraftFixture.holdsPlan(at: stage) {
                 if stage < Self.planScript.count {
                     append("plan_block", role: "system", payload: ["turn_id": planTurnIDs[id] ?? id, "job_id": id, "blocks": Self.planScript[stage]])
                 }
@@ -2513,6 +2515,19 @@ final class CreationChatFixture: @unchecked Sendable {
                                payload: ["turn_id": "mixed-\(turn - 1)", "turn_value": "response", "schema_version": 2])
                 default: append("assistant_response", role: "assistant", content: "Done.",
                                 payload: ["turn_id": "mixed-\(turn - 2)", "turn_value": "response", "schema_version": 2])
+                }
+            }
+            if PerfFixture.mixedHistoryAsksEarly {
+                append("assistant_response", role: "assistant", content: "Which title should open the video?", payload: [
+                    "turn_id": "mixed-ask", "turn_value": "question", "schema_version": 2,
+                    "choice_question": ["version": 1, "question_id": "mixed-ask-q", "allow_free_text": true, "options": [
+                        ["key": "short", "label": "Short and plain", "recommended": true],
+                        ["key": "long", "label": "Long and descriptive", "recommended": false],
+                    ]] as [String: Any],
+                ])
+                for later in 1...12 {
+                    append("assistant_response", role: "assistant", content: long,
+                           payload: ["turn_id": "mixed-later-\(later)", "turn_value": "response", "schema_version": 2])
                 }
             }
         }

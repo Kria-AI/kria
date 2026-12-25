@@ -22,11 +22,17 @@ private let chatLayoutLog = Logger(subsystem: Perf.subsystem, category: "chat-la
 /// because building every row on each update is what froze long chats (KRI-1239).
 ///
 /// The newest rows are one child of the lazy stack that holds the history: an eager stack, drawn and measured as one
-/// row. The lazy stack stays the scroll view's own content and its only scroll-target layout, as before KRI-1780, so
+/// row. The lazy stack stays the scroll view's own content, as before KRI-1780, so
 /// the scroll view keeps a reader's row in place when a row above it changes (the video type row going away when a
 /// reply arrives). Every layout that wrapped the lazy history in an outer stack moved that reader by the change's
 /// height (80 pt) in the full UI regression, and two target layouts pulled the chat back to its top under a card
 /// waiting at the end. Standalone repro of both: docs/reviews/kri-1780/repro (AppChat.swift).
+///
+/// KRI-1894: the lazy stack is no scroll-target layout. With one, iOS placed the chat by the stack's frame each time it
+/// laid out lazy rows again: 16 pt to the side and past the end for a frame, about ten times per opened chat, even while the
+/// position was a point. A tap that landed in one of those moments missed its button ("Open editor" did nothing).
+/// So nothing here may need scroll targets: jumps to a row use the `ScrollViewReader`, and each row tells
+/// `ChatVisibleRows` itself whether it is on screen (`chatTranscriptRow()`).
 struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View {
     let isLoaded: Bool
     let updateToken: String
@@ -79,6 +85,7 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
     @State private var scrollEnd = ChatScrollEnd()
     /// KRI-1846: whether the transcript shows no row, and the timer that reports it.
     @State private var blankWatch = ChatBlankViewportWatch()
+    @State private var visibleRows = ChatVisibleRows()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -198,14 +205,9 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             guard let jump else { return }
             followsLatest = false
             blankWatch.trigger = .questionJump
-            // The scroll position knows only the lazy stack's own rows, and places one it has not drawn by its guess
-            // of the rows above. Bring the question's row in (through the newest rows' block when it is one of them),
-            // then, once it is drawn, put it at the top.
-            if jump.isNewest {
-                proxy.scrollTo(newestRowsID, anchor: .top)
-            } else {
-                scrollPosition.scrollTo(id: jump.messageID, anchor: .top)
-            }
+            // A row the lazy stack has not drawn is placed by its guess of the rows above. Bring the question's row
+            // in (through the newest rows' block when it is one of them), then, once it is drawn, put it at the top.
+            proxy.scrollTo(jump.isNewest ? newestRowsID : jump.messageID, anchor: .top)
             Task { @MainActor in
                 withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) { proxy.scrollTo(jump.messageID, anchor: .top) }
             }
@@ -223,12 +225,15 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             #endif
         }
         // KRI-1846: a row counts as on screen with any part of it drawn there (the newest rows' block can be several
-        // screens tall). Only the transcripts with the newest rows' block are watched: their rows are named by strings.
-        .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.001) { visible in
-            #if DEBUG
-            PerfCounters.shared.set("chat.visibleRows", visible.count)
-            #endif
-            watchBlank { $0.visibleRows = visible.count }
+        // screens tall). Only the transcripts with the newest rows' block are watched.
+        .environment(\.chatVisibleRows, visibleRows)
+        .onAppear {
+            visibleRows.watch { count in
+                #if DEBUG
+                PerfCounters.shared.set("chat.visibleRows", count)
+                #endif
+                watchBlank { $0.visibleRows = count }
+            }
         }
         .onChange(of: rowCount, initial: true) { _, count in
             watchBlank { $0.rowCount = count }
@@ -237,7 +242,12 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
             if old, !new { blankWatch.trigger = .editorReturn }
             watchBlank { $0.isCovered = new }
         }
-        .onDisappear { blankWatch.stop() }
+        .onDisappear {
+            // The rows go just after their transcript (the editor's chat sheet closing): counted out one by one, they
+            // would report a chat nobody sees any more as blank.
+            visibleRows.stopWatching()
+            blankWatch.stop()
+        }
         .kriaScrollEdgeFade(length: ScrollEdgeFadeMetrics.ChatPaperScrim.height, aboveBottomInset: true, paperBottomScrim: true)
         .overlay(alignment: .bottom) {
             ZStack {
@@ -287,13 +297,12 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 content()
                 VStack(alignment: .leading, spacing: ChatConversationSpacing.row) { latest() }
                     .id(newestRowsID)
+                    .chatTranscriptRow()
             }
-            .scrollTargetLayout()
         } else {
             LazyVStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
                 content()
             }
-            .scrollTargetLayout()
         }
     }
 
@@ -403,6 +412,60 @@ extension ChatConversationScroll where Leading == EmptyView, Latest == EmptyView
         self.leading = { EmptyView() }
         self.content = content
         self.latest = { EmptyView() }
+    }
+}
+
+/// The transcript rows on screen, told by the rows themselves (KRI-1894: no scroll-target layout to ask).
+/// Kept outside SwiftUI's state like `ChatBlankViewportWatch`: recording a row must not redraw the transcript.
+@MainActor final class ChatVisibleRows {
+    private var rows: Set<UUID> = []
+    private var changed: ((Int) -> Void)?
+
+    /// Told the count now, for rows drawn before the watch began, and at each change.
+    func watch(_ changed: @escaping (Int) -> Void) {
+        self.changed = changed
+        changed(rows.count)
+    }
+
+    /// The rows still count, so a transcript that comes back is watched from what is on screen then.
+    func stopWatching() { changed = nil }
+
+    func set(_ row: UUID, visible: Bool) {
+        guard visible ? rows.insert(row).inserted : rows.remove(row) != nil else { return }
+        changed?(rows.count)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var chatVisibleRows: ChatVisibleRows?
+}
+
+extension View {
+    /// Marks one row of the transcript for the blank-chat watch. On screen means any part of it is drawn there (the
+    /// newest rows' block can be several screens tall); a row the lazy stack lets go is off screen.
+    func chatTranscriptRow() -> some View { modifier(ChatTranscriptRow()) }
+}
+
+private struct ChatTranscriptRow: ViewModifier {
+    /// One drawing of a row, not the message: a message drawn anew can appear before its old drawing goes.
+    @MainActor private final class Drawing {
+        let id = UUID()
+        var isVisible = false
+    }
+
+    @State private var drawing = Drawing()
+    @Environment(\.chatVisibleRows) private var rows
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollVisibilityChange(threshold: 0.001) { visible in
+                drawing.isVisible = visible
+                rows?.set(drawing.id, visible: visible)
+            }
+            // iOS reports only changes. A row the lazy stack let go while it was on screen, and that comes back on
+            // screen, is not reported again, so it counts as it was last reported until iOS says otherwise.
+            .onAppear { rows?.set(drawing.id, visible: drawing.isVisible) }
+            .onDisappear { rows?.set(drawing.id, visible: false) }
     }
 }
 

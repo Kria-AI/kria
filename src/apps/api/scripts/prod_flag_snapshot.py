@@ -73,7 +73,12 @@ def _setting_fields() -> dict[str, Any]:
             field.annotation is bool
             or name.endswith(MODEL_CHOICE_SUFFIXES + ("_user_ids", "_rollout_percent"))
             or name.endswith("min_client_protocol")
-            or name in {"phone_render_verified_features", "kria_minimum_client_protocol"}
+            or name
+            in {
+                "phone_render_verified_features",
+                "kria_minimum_client_protocol",
+                "generated_effects_enabled_ids",  # KRI-1834: an allowlist of effects, not accounts
+            }
         ):
             fields[name] = field
     return fields

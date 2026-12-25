@@ -1201,6 +1201,8 @@ class ChoiceCapability:
     story_footage: object = None
     # What the build that sent the message names in `X-Kria-Client-Features`.
     client_features: frozenset[str] = frozenset()
+    # The intro look she already picked (`ScopedAnswer`), set by `resolve_choices`.
+    intro_look_pick: Any = None
 
 
 @dataclass(frozen=True)
@@ -2369,8 +2371,13 @@ def intro_look_answer(
             and row.get("input_digest") == digest
             and isinstance(row.get("option"), str)
         ):
-            detail = row.get("detail")
-            return row["option"], dict(detail) if isinstance(detail, Mapping) else {}
+            detail = dict(row["detail"]) if isinstance(row.get("detail"), Mapping) else {}
+            if row.get("source") == "creator_delegated":
+                # "You choose" is Kria's pick, not a tile she asked for.
+                from app.pipeline.intro_look_fit import TREATMENT_PINNED  # noqa: PLC0415
+
+                detail.pop(TREATMENT_PINNED, None)
+            return row["option"], detail
     return None
 
 
@@ -2422,9 +2429,38 @@ def _look_ask_target(
         policy=policy,
         strategy=strategy,
         client_protocol=cap.client_protocol,
-    ):
+    ) and not _keeps_intro_pick(target, policy, strategy, cap):
         return None
     return target, policy
+
+
+def _keeps_intro_pick(
+    target: Any,
+    policy: Mapping[str, Any] | None,
+    strategy: Mapping[str, Any],
+    cap: ChoiceCapability,
+) -> bool:
+    """She picked the look for this very title and asked for its style after: the question is not
+    asked again, and her pick still stands, read under the dispatch stamp's own rule."""
+    from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
+    from app.pipeline import intro_scene_pick as pick  # noqa: PLC0415
+
+    prior = cap.intro_look_pick
+    if prior is None or prior.delegated:
+        return False
+    seed = fit.look_seed(cap.thread_id, cap.creator_id, target.title)
+    return prior.input_digest == _digest(
+        CONFLICT_INTRO_LOOK, target.title, seed
+    ) and pick.intro_look_applies(
+        route=target.family,
+        user_id=cap.creator_id,
+        title=target.title,
+        policy=policy,
+        strategy=strategy,
+        client_protocol=cap.client_protocol,
+        picked=True,
+        plain=prior.option_key == fit.PLAIN,
+    )
 
 
 # KRI-1736: one plain line, the title the offer asks the look's gates about before she has one.
@@ -5176,6 +5212,8 @@ class ScopedAnswer:
     delegated: bool = False
     # Position of the answering event in the history (later non-answer messages follow it).
     index: int = -1
+    # KRI-1912: how the tapped option's tile was drawn, off the question that showed it.
+    treatment_pin: str | None = None
 
 
 def _event_list(events: Events) -> list[tuple[str, Any]]:
@@ -5202,11 +5240,16 @@ def fold_scoped_answers(events: Events) -> dict[str, ScopedAnswer]:
         if not conflict or selection.get("option_key") not in _option_keys(question):
             continue
         digest = question.get("input_digest")
+        option_key = str(selection["option_key"])
+        delegated = selection.get("delegated") is True
+        pins = question.get("treatment_pins")
+        pin = pins.get(option_key) if isinstance(pins, dict) and not delegated else None
         answers[str(conflict)] = ScopedAnswer(
-            str(selection["option_key"]),
+            option_key,
             str(digest) if digest else None,
-            selection.get("delegated") is True,
+            delegated,
             position,
+            pin if isinstance(pin, str) else None,
         )
     return answers
 
@@ -6138,6 +6181,8 @@ def resolve_choices(
     notices: list[str] = []
     exhausted: list[UnresolvedChoice] = []
     superseded: list[str] = []
+    if capability is not None and CONFLICT_INTRO_LOOK in scoped:
+        capability = replace(capability, intro_look_pick=scoped[CONFLICT_INTRO_LOOK])
     brief = _restore_answered_triggers(data, brief, media_snapshot, capability, scoped)
     pending = collect_conflicts(data, brief, media_snapshot, capability)
     seen: set[str] = set()
@@ -6239,8 +6284,13 @@ def resolve_choices(
                 **({"value": picked} if isinstance(picked, str) and picked else {}),
             }
         )
-        if choice.answer_detail.get(option_key):
-            answers[-1]["detail"] = dict(choice.answer_detail[option_key])
+        detail = dict(choice.answer_detail.get(option_key) or {})
+        if prior.treatment_pin is not None:
+            from app.pipeline.intro_look_fit import TREATMENT_PINNED  # noqa: PLC0415
+
+            detail[TREATMENT_PINNED] = prior.treatment_pin
+        if detail:
+            answers[-1]["detail"] = detail
         _apply_effect(data, choice, option_key)
         note = _disclosure(choice.kind, option_key)
         if note:
@@ -6665,6 +6715,30 @@ def answered_length_card(events: Events) -> dict[str, Any] | None:
     return None
 
 
+def _tapped_card_kind(events: Events) -> str | None:
+    """The kind of the open choice card this turn's message is a tap on, else ``None``."""
+    history = _event_list(events)
+    last = next(
+        (index for index in range(len(history) - 1, -1, -1) if history[index][0] == "user"),
+        None,
+    )
+    if last is None or not isinstance(history[last][1], Mapping):
+        return None
+    selection = history[last][1].get("choice_selection")
+    question = latest_open_choice_question(history[:last])
+    if (
+        isinstance(selection, Mapping)
+        and question is not None
+        and question.get("question_id") == selection.get("question_id")
+        and any(
+            option.get("key") == selection.get("option_key")
+            for option in question.get("options") or []
+        )
+    ):
+        return question.get("kind")
+    return None
+
+
 def answers_intro_look_card(events: Events) -> bool:
     """Whether this turn is a tap on an open intro, editorial or story choice card.
 
@@ -6673,27 +6747,16 @@ def answers_intro_look_card(events: Events) -> bool:
     card's answer is context, never a request (KRI-1816): "Part 1: the market" is not an
     order or a label for the screen.
     """
-    history = _event_list(events)
-    last = next(
-        (index for index in range(len(history) - 1, -1, -1) if history[index][0] == "user"),
-        None,
+    return _tapped_card_kind(events) in (
+        CONFLICT_INTRO_LOOK,
+        CONFLICT_STORY_CONTEXT,
+        *EDITORIAL_CHOICES,
     )
-    if last is not None and isinstance(history[last][1], Mapping):
-        selection = history[last][1].get("choice_selection")
-        question = latest_open_choice_question(history[:last])
-        if (
-            isinstance(selection, Mapping)
-            and question is not None
-            and question.get("kind")
-            in (CONFLICT_INTRO_LOOK, CONFLICT_STORY_CONTEXT, *EDITORIAL_CHOICES)
-            and question.get("question_id") == selection.get("question_id")
-            and any(
-                option.get("key") == selection.get("option_key")
-                for option in question.get("options") or []
-            )
-        ):
-            return True
-    return False
+
+
+def picks_intro_look(events: Events) -> bool:
+    """Whether this turn is a tap on a title look."""
+    return _tapped_card_kind(events) == CONFLICT_INTRO_LOOK
 
 
 def without_length_answer_echo(prior: Any, updates: Iterable[Any], events: Events) -> tuple:

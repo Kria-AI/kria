@@ -34,9 +34,11 @@ from app.services.editor_limits import PLAYBACK_RATE_MIN
 from app.services.phone_sources import PHONE_SOURCES_FIELD, PhoneSourceBinding
 from app.services.phone_voiceover_timeline import (
     _selected_source_audio_ids,
+    is_phone_speech_montage,
     is_phone_voiceover_family_variant,
     project_phone_voiceover_timeline,
     source_pool_paths,
+    speech_cut_supported,
 )
 
 # A posted window may overshoot its footage by float noise.
@@ -68,6 +70,8 @@ def phone_voiceover_cut_editable(job: Any, variant: dict) -> bool:
     Needs a cut the editor can show (otherwise the native preview falls back
     to locked recipe clips, which only works while the timeline is closed).
     """
+    if is_phone_speech_montage(variant):
+        return speech_cut_supported(job, variant)
     return bool(
         settings.phone_voiceover_timeline_edits_enabled
         and is_phone_voiceover_family_variant(variant)
@@ -220,7 +224,16 @@ def resolve_phone_voiceover_slots(job: Any, variant: dict, slots: list[Any]) -> 
         }
         if rate != 1.0:
             row["playback_rate"] = rate
-        if selected_source_audio is not None:
+        if is_phone_speech_montage(variant):
+            original = base or baseline.get(slot.parent_segment_id)
+            same = original is not None and original["clip_index"] == slot.clip_index
+            gain = original.get("source_audio_volume", 0.0) if same else 0.0
+            row.update(source_audio_volume=gain, muted=gain == 0)
+            if same:
+                for key in ("audio_fade_in", "audio_fade_out"):
+                    if original.get(key) is not None:
+                        row[key] = min(original[key], duration / 2)
+        elif selected_source_audio is not None:
             # Never trust a client-provided gain: selection is variant-owned
             # and follows the source identity through trims, splits and new
             # timeline occurrences.

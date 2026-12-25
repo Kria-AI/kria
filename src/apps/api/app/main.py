@@ -25,6 +25,7 @@ from app.routes import (
     admin_agents,
     admin_build_tasks,
     admin_creation_threads,
+    admin_creator_incidents,
     admin_creator_memory,
     admin_creator_style,
     admin_creators,
@@ -398,6 +399,11 @@ app.include_router(uploads.router, prefix="/uploads", tags=["uploads"])
 app.include_router(admin.router, prefix="/admin", tags=["admin"])
 app.include_router(
     admin_request_following.router, prefix="/admin/request-following", tags=["admin"]
+)
+# KRI-1809. Mounted before any /admin/creators/{user_id} route (KRI-1807): FastAPI matches in
+# order, and that path would otherwise capture /admin/creators/incidents and answer 422.
+app.include_router(
+    admin_creator_incidents.router, prefix="/admin/creators/incidents", tags=["admin"]
 )
 app.include_router(
     admin_request_following.report_router, prefix="/request-following-report", tags=["reports"]

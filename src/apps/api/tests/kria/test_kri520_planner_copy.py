@@ -376,6 +376,12 @@ async def test_speech_cut_needs_save_reply(monkeypatch: pytest.MonkeyPatch) -> N
             "Videon değişti",
         ),
         (
+            "editor_state_unsaved",
+            "I couldn't match your unsaved edits to my last change, so I didn't change "
+            "anything. Save your edits first, then send that again.",
+            "Kaydedilmemiş düzenlemelerini son değişikliğimle eşleştiremedim",
+        ),
+        (
             "no_ready_variant",
             "I couldn't open your current edit to change it in place. Try again, "
             "or ask me for a new version." + planner._REDO_OFFER,
@@ -396,9 +402,18 @@ def test_editor_target_recovery_replies(miss: str, english: str, turkish_start: 
 
 
 def test_localized_editor_state_reply() -> None:
-    from app.services.kria_editor_ops import EDITOR_STATE_STALE_REPLY, SPEECH_CUT_NEEDS_SAVE_REPLY
+    from app.services.kria_editor_ops import (
+        EDITOR_STATE_STALE_REPLY,
+        EDITOR_STATE_UNSAVED_REPLY,
+        SPEECH_CUT_NEEDS_SAVE_REPLY,
+    )
 
-    for reply in (EDITOR_STATE_STALE_REPLY, SPEECH_CUT_NEEDS_SAVE_REPLY, "Something else."):
+    for reply in (
+        EDITOR_STATE_STALE_REPLY,
+        SPEECH_CUT_NEEDS_SAVE_REPLY,
+        EDITOR_STATE_UNSAVED_REPLY,
+        "Something else.",
+    ):
         assert planner.localized_editor_state_reply(reply) == reply
     with reply_language_for("tr"):
         assert planner.localized_editor_state_reply(EDITOR_STATE_STALE_REPLY) == (
@@ -406,6 +421,9 @@ def test_localized_editor_state_reply() -> None:
         )
         assert planner.localized_editor_state_reply(SPEECH_CUT_NEEDS_SAVE_REPLY) == (
             "Önce düzenlemelerini kaydet, sonra sessiz kısımları kesebilirim."
+        )
+        assert planner.localized_editor_state_reply(EDITOR_STATE_UNSAVED_REPLY).startswith(
+            "Kaydedilmemiş düzenlemelerini"
         )
         assert planner.localized_editor_state_reply("Something else.") == "Something else."
 

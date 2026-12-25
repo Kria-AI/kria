@@ -1069,6 +1069,7 @@ PHONE_OP_PROBES: list[Scenario] = [
         **_DIM_CAPS,
     ),
     _probe("music_swap", {"op": "remove_music"}, variant=_talking_song, **TALKING_SONG),
+    _probe("text_authoring", {"op": "caption_clips", "target_ids": ["$sentence"]}),
     _probe("text_authoring", {"op": "add_text", "text": "Pier", "start_s": 3.0, "end_s": 5.0}),
     _probe(
         "text_authoring",
@@ -1450,7 +1451,30 @@ def build(scenario: Scenario) -> dict[str, Any]:
                     return_value=frozenset(features),
                 )
             )
+        caption_probe = scenario.reference and scenario.reference[0]["op"] == "caption_clips"
+        if caption_probe:
+            from pytest import MonkeyPatch
+
+            from tests.routes._editor_save_matrix import guided_phone_job
+
+            job, variant, revision = guided_phone_job(stack.enter_context(MonkeyPatch.context()))
+            context["montage_assignments"] = [
+                {
+                    "gcs_path": revision["sources"][1]["gcs_path"],
+                    "analysis": {
+                        "understanding": {
+                            "speech": {
+                                "has_speech": True,
+                                "segments": [{"start_s": 2, "end_s": 3, "text": "We made it."}],
+                            }
+                        }
+                    },
+                }
+            ]
         snapshot = editor.build_editor_snapshot(job, variant, clip_context=context)
+        reference = scenario.reference
+        if caption_probe:
+            reference = [{**reference[0], "target_ids": [next(iter(snapshot["montage_captions"]))]}]
         if scenario.group == "visual_library_edits" and scenario.suffix == "review":
             # The planner resolves the asset from the owned project for a supporting sending build.
             snapshot["visual_media_actions"].append("request_visual_variation")
@@ -1462,7 +1486,7 @@ def build(scenario: Scenario) -> dict[str, Any]:
         raw = json.dumps(
             {
                 "intent": "edit",
-                "ops": scenario.reference,
+                "ops": reference,
                 "confidence": 0.95,
                 "reply": "Done.",
                 "claimed_ops": [op["op"] for op in scenario.reference],
@@ -1490,6 +1514,7 @@ def build(scenario: Scenario) -> dict[str, Any]:
                     job,
                     variant,
                     parsed.ops,
+                    montage_captions=snapshot.get("montage_captions"),
                     pool_assets={
                         key: PoolAsset(path, kind)
                         for key, (path, kind) in scenario.pool_assets.items()

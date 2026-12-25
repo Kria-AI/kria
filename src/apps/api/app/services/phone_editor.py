@@ -735,12 +735,34 @@ def _compile_editor_commit(
             sfx_catalog_paths=sfx_catalog_paths or {},
         )
     elif variant.get("resolved_archetype") == "speech_montage":
-        # KRI-282: a spoken-excerpt montage has no guided plan to recompile; fail
-        # closed with a reason instead of a KeyError on the missing plan.
-        raise ValueError(
-            "a spoken-excerpt montage can't be re-rendered from the server editor; "
-            "edit its timeline in the app"
+        from app.services.phone_voiceover_timeline import speech_cut_supported
+
+        active = {key for key, changed in prep["sections"].items() if changed}
+        if not speech_cut_supported(job, variant) or active - {"timeline", "text_elements"}:
+            raise ValueError("This spoken-excerpt montage cannot save those changes.")
+        recipe = previous.recipe
+        if "timeline" in active:
+            bindings, pool = _voiceover_sources(staged, assembly)
+            recipe = _swap_voiceover_cut(recipe, prep, bindings, pool, archetype="speech_montage")
+        if "text_elements" in active:
+            recipe = replace_narrated_title(
+                recipe, variant.get("text_elements") or [], track_id="speech-montage"
+            )
+        validate_phone_pilot_recipe(
+            recipe,
+            allow_editor_media=bool((assembly.get("speech_montage") or {}).get("photo_seats")),
         )
+        request = make_device_request(
+            job_id=job.id,
+            variant_id=variant_id,
+            revision=previous.identity.recipe_revision + 1,
+            recipe=recipe,
+        )
+        _pin_editor_recipe(staged, request, base_generation=prep["generation"])
+        saved = next(
+            v for v in staged.assembly_plan["variants"] if v.get("variant_id") == variant_id
+        )
+        saved.update(render_status="awaiting_device", duration_s=recipe.duration)
     else:
         worker_plan = (
             variant.get(PHONE_EDITOR_PLAN_FIELD) or assembly["guided_story_execution_plan"]

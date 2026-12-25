@@ -60,7 +60,11 @@ from app.services.phone_sources import PhoneSourceBinding
 
 # The recipe track that carries each archetype's source clips (the same ids
 # `app.services.phone_voiceover_timeline` projects the editor timeline from).
-VOICEOVER_VIDEO_TRACK_IDS = {"narrated": "narrated", "voiceover": "montage"}
+VOICEOVER_VIDEO_TRACK_IDS = {
+    "narrated": "narrated",
+    "voiceover": "montage",
+    "speech_montage": "speech-montage",
+}
 
 # Editor transition vocabulary -> recipe transition kind (the native preview's
 # own mapping, `NativeEditorRenderCompiler`).
@@ -367,6 +371,7 @@ def _fit_audio_clips(
     video_end: float,
     assets: dict[str, Any],
     manifest: dict[str, Any],
+    allow_extension: bool = True,
 ) -> list[TimelineClip]:
     """Clips of one audio track, ending no later than the video.
 
@@ -393,7 +398,7 @@ def _fit_audio_clips(
                 )
             )
         )
-        if extendable:
+        if allow_extension and extendable:
             length = max(length, float(natural) - clip.source_start)
         length = min(length, room)
         if length <= _MIN_REMAINING_S:
@@ -508,7 +513,11 @@ def replace_voiceover_cut(
             tracks.append(track.model_copy(update={"clips": clips}))
         elif track.kind == "audio":
             fitted = _fit_audio_clips(
-                track.clips, video_end=new_end, assets=assets, manifest=manifest
+                track.clips,
+                video_end=new_end,
+                assets=assets,
+                manifest=manifest,
+                allow_extension=archetype != "speech_montage",
             )
             if fitted:
                 tracks.append(track.model_copy(update={"clips": fitted}))

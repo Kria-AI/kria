@@ -81,6 +81,7 @@ FIELD_HANDLING: dict[str, Handling] = {
             "konuşulan cümlelerin etrafında kesiliyor",
         )
     ),
+    "on_camera_captions": NotApplied(lines.on_camera_only),
     "caption_style": NotApplied(lines.caption_style),
     "audio_strategy": NotApplied(_music),
     "title_animation": NotApplied(lines.title_animation),

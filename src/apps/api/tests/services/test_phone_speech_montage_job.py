@@ -1030,3 +1030,161 @@ def test_phone_plan_failed_trace_records_audio_source_ids_only(monkeypatch):
         retry_in_s=None,
     )
     assert "expected_audio_source_ids" not in events[0][2]
+
+
+def test_existing_cutaways_reopen_with_real_picture_slots_and_source_sentences(world, monkeypatch):
+    from app.kria.drafts import bootstrap_editor_payload
+    from app.routes.generative_jobs import dispatch_get_timeline
+
+    assert _run(
+        world,
+        _plan(
+            {"kind": "montage", "duration_s": 3.0},
+            {
+                "kind": "speech",
+                "clip_ref": "c1",
+                "quote": "never rush a good espresso",
+                "visual": "cutaways",
+            },
+            {
+                "kind": "speech",
+                "clip_ref": "c1",
+                "quote": "changed my whole morning routine",
+                "visual": "speaker",
+            },
+        ),
+    )
+    job = world.job
+    job.all_candidates = {"clip_paths": list(reversed(world.candidates["clip_paths"]))}
+    job.assembly_plan["variants"][0].pop("ai_timeline", None)
+    timeline = dispatch_get_timeline(job, "speech_montage", sign_url=lambda *_: None)
+    slots = bootstrap_editor_payload(job, "speech_montage", "gen-1")["sections"]["timeline_slots"]
+    assert len(slots) == len(timeline["slots"]) > 2
+    assert slots[-1]["clip_index"] == 3
+    assert slots[-1]["source_audio_volume"] == 1
+    assert slots[0]["source_audio_volume"] == 0
+    assert all(s["clip_index"] != 3 for s in slots[:-1])
+    segment = {"start_s": 0.5, "end_s": 1.4, "text": "To you both"}
+    world.assignments[0]["analysis"]["understanding"]["speech"]["segments"] = [segment]
+    from app.routes.generative_jobs import _attach_montage_sentences
+
+    _attach_montage_sentences(job, timeline, world.assignments)
+    assert timeline["clips"][3]["speech_segments"] == [segment]
+    assert all(not c.get("speech_segments") for c in timeline["clips"][:3])
+
+    from app.services.client_protocol import (
+        SPEECH_MONTAGE_EDITOR_PROTOCOL,
+        clear_request_context,
+        set_client_protocol,
+    )
+    from app.services.kria_editor_ops import build_editor_snapshot, compile_editor_ops
+    from tests.routes.test_editor_commit import _arm_every_editor_lane
+
+    _arm_every_editor_lane(monkeypatch)
+    start = slots[-1]["in_s"]
+    segment.update(start_s=start + 0.1, end_s=start + 0.6)
+    variant = job.assembly_plan["variants"][0]
+    set_client_protocol(SPEECH_MONTAGE_EDITOR_PROTOCOL)
+    try:
+        view = build_editor_snapshot(
+            job, variant, clip_context={"montage_assignments": world.assignments}
+        )
+        choices = view["montage_captions"]
+        assert [line["position"] for line in choices.values()] == [len(slots)]
+        assert view["slots"][-1]["seen"]["text"] == "me talking"
+        draft = compile_editor_ops(
+            job,
+            variant,
+            [{"op": "caption_clips", "target_ids": list(choices)}],
+            montage_captions=choices,
+        )
+        assert draft.payload.text_elements[-1]["text"] == "To you both"
+    finally:
+        clear_request_context()
+
+
+def test_speech_montage_save_keeps_photos_and_voice_while_changing_the_cut(world, monkeypatch):
+    from app.routes import generative_jobs as gj
+    from app.services.client_protocol import (
+        SPEECH_MONTAGE_EDITOR_PROTOCOL,
+        clear_request_context,
+        set_client_protocol,
+    )
+    from app.services.device_render import device_status
+    from app.services.phone_voiceover_cut_editor import phone_voiceover_cut_editable
+    from tests.routes.test_editor_commit import _arm_every_editor_lane
+
+    _arm_every_editor_lane(monkeypatch)
+    _prod_phone_with_photos(world, monkeypatch)
+    assert _run(
+        world,
+        _plan(
+            {"kind": "montage", "duration_s": 6.0, "cut_s": 1.5},
+            {
+                "kind": "speech",
+                "clip_ref": "c1",
+                "quote": "never rush a good espresso",
+                "visual": "cutaways",
+            },
+            {"kind": "montage", "duration_s": 6.0, "cut_s": 1.5},
+        ),
+    )
+    job = world.job
+    job.content_plan_item_id = None
+    job.mode = "content_plan"
+    job.all_candidates = world.candidates
+    key = "speech_montage"
+    variant = job.assembly_plan["variants"][0]
+    before = device_status(job, key).request.recipe
+    assert any(t.id == "subtitled-fullscreen" for t in before.tracks)
+    try:
+        set_client_protocol(SPEECH_MONTAGE_EDITOR_PROTOCOL - 1)
+        assert not gj._editor_capabilities(job, variant)["timeline"]
+        assert not gj._editor_capabilities(job, variant)["text_elements"]
+        set_client_protocol(SPEECH_MONTAGE_EDITOR_PROTOCOL)
+        locked = {**variant, "text_elements": [{"source_params": {"read_only": True}}]}
+        assert not gj._editor_capabilities(job, locked)["timeline"]
+        assert phone_voiceover_cut_editable(job, variant)
+        assert gj._editor_capabilities(job, variant)["timeline"]
+        assert gj._editor_capabilities(job, variant)["text_elements"]
+        timeline = gj.dispatch_get_timeline(job, key, sign_url=lambda *_: None)
+        slots = timeline["slots"]
+        slots[0]["in_s"] = 1.0
+        gj.prepare_editor_commit(
+            job,
+            key,
+            gj.EditorCommitRequest(
+                base_generation=gj.variant_render_baseline(variant),
+                timeline_slots=slots,
+                text_elements=[
+                    {"id": "toast", "start_s": 0.3, "end_s": 1.3, "text": "To you both"}
+                ],
+            ),
+            user_id="owner",
+            plan_item_id="item",
+        )
+        after = device_status(job, key).request.recipe
+        assert next(t for t in after.tracks if t.id == "speech-montage").clips[0].source_start == 1
+        assert [t for t in after.tracks if t.id != "speech-montage"] == [
+            t for t in before.tracks if t.id != "speech-montage"
+        ]
+        assert after.text_layers
+        reopened = gj.dispatch_get_timeline(job, key, sign_url=lambda *_: None)
+        assert reopened["slots"][0]["in_s"] == 1
+        saved = job.assembly_plan["variants"][0]
+        baseline = gj.editor_deletion_timeline(job, saved)
+        deletion = gj.EditorCommitRequest(
+            base_generation=gj.variant_render_baseline(saved),
+            editor_state_version=1,
+            deletions=[{"kind": "clip", "id": baseline[-1]["slot_id"]}],
+        )
+        normalized = gj.normalize_editor_deletion_request(job, key, deletion)
+        gj.prepare_editor_commit(job, key, normalized, user_id="owner", plan_item_id="item")
+        shortened = device_status(job, key).request.recipe
+        assert len(shortened.tracks[0].clips) == len(baseline) - 1
+        assert [t for t in shortened.tracks if t.kind == "audio"] == [
+            t for t in before.tracks if t.kind == "audio"
+        ]
+        assert shortened.text_layers == after.text_layers
+    finally:
+        clear_request_context()
