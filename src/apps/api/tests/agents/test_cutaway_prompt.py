@@ -17,7 +17,13 @@ Metaphor mode, a visual joke after a setup phrase (KRI-1826):
   M4 a writer failure or a rejected joke is no joke: never the literal template.
   M5 EN and TR hand-written metaphor answers replay with a pitch.
   M6 the metaphor instructions name the setup and forbid people and text.
-  M7 a pitch that names a real person or a brand is replaced by the prompt itself.
+  M7 the tone review shows what fal gets in her language: the prompt itself in English, else
+     the pitch, which passes the same checks as the prompt; an unusable pitch is no joke, never
+     the English prompt shown to a Turkish or German speaker.
+  M8 shown text rejects the joke: a sign, a word, letters, a subtitle, a speech bubble.
+  M9 a body part, a statue or a cartoon character rejects the joke; a head-shaped object does not.
+  M10 a negated list ("no person, face or hands", "without any human figures") is the
+      instruction, not a person; "no people, a man waves" still shows a man.
 """
 
 from __future__ import annotations
@@ -217,7 +223,7 @@ GRASS = (
 
 
 def test_m1_a_clean_metaphor_is_kept_with_its_pitch():
-    joke = joke_for(SETUP, GRASS, "Kafa şeklinde bir kavanozdan çimen fışkırıyor.")
+    joke = joke_for(SETUP, GRASS, "Kafa şeklinde bir kavanozdan çimen fışkırıyor.", "tr")
     assert joke is not None
     assert (joke.prompt, joke.pitch) == (GRASS, "Kafa şeklinde bir kavanozdan çimen fışkırıyor.")
 
@@ -272,7 +278,8 @@ def test_m5_hand_written_metaphor_answers_replay_with_a_pitch():
         fixture = load_fixture(path)
         result = run_eval(fixture)
         assert result.error is None, result.error
-        joke = joke_for(fixture.input["quote"], result.output["prompt"], result.output["pitch"])
+        out, language = result.output, fixture.input["language"]
+        joke = joke_for(fixture.input["quote"], out["prompt"], out["pitch"], language)
         assert joke is not None and joke.pitch
 
 
@@ -287,6 +294,93 @@ def test_m6_the_metaphor_instructions_forbid_people_and_text():
     assert "pitch" not in cover
 
 
-def test_m7_a_pitch_that_names_someone_is_replaced_by_the_prompt():
-    joke = joke_for(SETUP, GRASS, "Messi'nin kafasından çimen çıkıyor.")
-    assert joke is not None and joke.pitch == GRASS
+@pytest.mark.parametrize(
+    "pitch",
+    [
+        "Messi'nin kafasından çimen çıkıyor.",
+        "Nike logolu bir kavanozdan çimen çıkıyor.",
+        "Bir adamın kafasından çimen çıkıyor.",
+        "Kavanozun üstünde BEYİN yazısı parlıyor.",
+        "",
+    ],
+)
+def test_m7_an_unusable_pitch_is_no_joke_for_a_turkish_speaker(pitch):
+    assert joke_for(SETUP, GRASS, pitch, "tr") is None
+
+
+@pytest.mark.parametrize(
+    "pitch", ["Ein Mann gießt ein Glas voller Gras.", "Auf dem Glas steht das Wort GRAS."]
+)
+def test_m7_an_unusable_pitch_is_no_joke_for_a_german_speaker(pitch):
+    assert joke_for(SETUP, GRASS, pitch, "de") is None
+
+
+@pytest.mark.parametrize("language", ["en", "en-US", ""])
+def test_m7_an_english_speaker_reviews_the_prompt_fal_gets(language):
+    joke = joke_for(SETUP, GRASS, "A jar with Messi's hair.", language)
+    assert joke is not None and joke.pitch == GRASS == joke.prompt
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        "A neon sign spelling BRAIN glows behind it, no people.",
+        "The word GRASS is written on the jar, no people.",
+        "Big letters on the jar read OT, no people.",
+        "A subtitle at the bottom says 'ot', no people.",
+        "A speech bubble pops up with words, no people.",
+        "A label with text on the jar, no people.",
+    ],
+)
+def test_m8_text_in_the_picture_rejects_the_joke(shown):
+    base = GRASS.replace(" no people, no text.", "")
+    assert joke_for(SETUP, f"{base} {shown}", "pitch") is None
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Fingers tap a glass jar full of grass, no text.",
+        "An arm reaches in and waters a jar of grass, no text.",
+        "A giant eye blinks inside a grass jar, no text.",
+        "A marble statue of a thinker with grass sprouting from its head, no text.",
+        "A cartoon character with grass for hair, no text.",
+        "Close shot of a jar of grass, a man waves behind it, no people, no text.",
+        "A jar of grass on a table, no people, a man waves behind it, no text.",
+    ],
+)
+def test_m9_a_body_part_statue_or_character_rejects_the_joke(prompt):
+    assert joke_for(SETUP, prompt, "pitch") is None
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "no people, no text.",
+        "no person, face or hands, no text.",
+        "no person, face, body, hand or silhouette, no text.",
+        "no people or faces, no text.",
+        "without any human figures, no text.",
+        "eye-level shot, no people, no text.",
+    ],
+)
+def test_m10_a_negated_list_is_the_instruction_not_a_person(ending):
+    base = GRASS.replace("no people, no text.", ending)
+    joke = joke_for(SETUP, base, "pitch")
+    assert joke is not None and joke.prompt == base
+
+
+def test_m10_the_golden_metaphors_and_the_prompt_files_own_example_are_kept():
+    example = (
+        "A head-shaped glass jar with grass sprouting out of it sways on a table. One continuous "
+        "vertical shot, simple background, no people, no text."
+    )
+    assert joke_for(SETUP, example, "pitch") is not None
+    for path in FIXTURES:
+        fixture = load_fixture(path)
+        if fixture.input.get("mode") == "metaphor":
+            out = fixture.output
+            joke = joke_for(
+                fixture.input["quote"], out["prompt"], out["pitch"], fixture.input["language"]
+            )
+            assert joke is not None, path.stem

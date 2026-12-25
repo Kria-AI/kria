@@ -36,6 +36,9 @@ A visual joke after a setup phrase (KRI-1826):
      nothing was paid.
   J4 the writer finds no clean joke: no card, a sentence asking what to show.
   J5 she speaks again too soon after the setup: a plain refusal, no card.
+  J6 the tone review shows what fal gets: the prompt itself to an English speaker; a Turkish
+     pitch that shows a person is no joke, never the English prompt.
+  J7 the turn's own sentence promises no clip before the writer has answered.
 """
 
 from __future__ import annotations
@@ -890,9 +893,13 @@ def _status_lines(world) -> list[str]:  # noqa: ANN001
         )
 
 
+def _card(sent: dict) -> dict:
+    """What the phone's card sends: the offer's words, its second and its own cutaway id."""
+    return {k: sent[k] for k in ("quote", "said_at_s", "cutaway_id")}
+
+
 def _phone_quote(world, event) -> dict:  # noqa: ANN001
-    sent = {"quote": event.payload["quote"], "said_at_s": event.payload["said_at_s"]}
-    return world.ok("/quote", sent)
+    return world.ok("/quote", _card(event.payload))
 
 
 async def test_j1_a_joke_is_offered_after_the_setup_with_its_pitch(joke_world, joke_rig):
@@ -931,9 +938,7 @@ async def test_j2_the_phone_card_gets_the_jokes_window_and_prompt(joke_world, jo
     offer = _phone_quote(joke_world, event)
     assert offer["cutaway_id"] == event.payload["cutaway_id"]
     assert (offer["start_s"], offer["length_s"]) == pytest.approx((8.6, 2.0))
-    joke_world.ok(
-        "", {"quote": offer["quote"], "said_at_s": offer["said_at_s"], "digest": offer["digest"]}
-    )
+    joke_world.ok("", {**_card(offer), "digest": offer["digest"]})
     (request,) = joke_world.fake.submits
     assert request["payload"]["prompt"].startswith(GRASS)
 
@@ -955,13 +960,7 @@ async def test_j3_a_rejected_idea_buys_nothing_and_the_next_one_is_quoted(joke_w
     assert len(_status_lines(joke_world)) == 2 and "(2)" in _status_lines(joke_world)[1]
     second = _phone_quote(joke_world, cc.events(joke_world)[1])
     assert second["cutaway_id"] == first["cutaway_id"] and second["digest"] != first["digest"]
-    assert (
-        joke_world.refused(
-            "",
-            {"quote": first["quote"], "said_at_s": first["said_at_s"], "digest": first["digest"]},
-        )
-        == "quote_changed"
-    )
+    assert joke_world.refused("", {**_card(first), "digest": first["digest"]}) == "quote_changed"
     assert joke_world.fake.submits == [] and joke_world.operations() == []
 
 
@@ -986,3 +985,51 @@ async def test_j5_a_short_pause_after_the_setup_is_refused(monkeypatch):
         assert cc.events(world) == [] and world.fake.submits == []
     finally:
         cutaway_chain.finish(world)
+
+
+def _writer_answers(monkeypatch, prompt: str, pitch: str) -> None:  # noqa: ANN001
+    from app.agents.cutaway_prompt import CutawayPromptAgent, CutawayPromptOutput
+
+    monkeypatch.setattr(
+        CutawayPromptAgent,
+        "run",
+        lambda self, input, ctx=None: CutawayPromptOutput(prompt=prompt, pitch=pitch),  # noqa: A002, ARG005
+    )
+
+
+async def test_j6_an_english_speaker_reviews_the_prompt_fal_gets(joke_world, monkeypatch):
+    rig = cc.install(joke_world, monkeypatch)
+    _writer_answers(monkeypatch, GRASS, "A head jar sprouts grass.")
+    ask = {**JOKE_ASK, "message": "put a joke clip after that line", "language": "en"}
+    await cc.chat(joke_world, rig, ask)
+    assert await cc.run_enqueued(rig) == [["offered"]]
+    (line,) = _status_lines(joke_world)
+    assert GRASS in line and "A head jar" not in line
+    (event,) = cc.events(joke_world)
+    offer = _phone_quote(joke_world, event)
+    joke_world.ok("", {**_card(offer), "digest": offer["digest"]})
+    (request,) = joke_world.fake.submits
+    assert request["payload"]["prompt"] == GRASS
+
+
+async def test_j6_a_turkish_pitch_that_shows_a_person_is_no_joke(joke_world, monkeypatch):
+    rig = cc.install(joke_world, monkeypatch)
+    _writer_answers(monkeypatch, GRASS, "Bir adamın kafasından çimen çıkıyor.")
+    await cc.chat(joke_world, rig, JOKE_ASK)
+    assert await cc.run_enqueued(rig) == [["no_joke"]]
+    assert cc.events(joke_world) == []
+    (line,) = _status_lines(joke_world)
+    assert GRASS not in line and "adam" not in line
+    assert joke_world.fake.submits == []
+
+
+async def test_j7_the_turn_promises_no_clip_before_the_writer_answers(
+    joke_world, joke_rig, monkeypatch
+):
+    monkeypatch.setattr(cutaway_chat, "write_joke", lambda **_k: None)
+    turn = await cc.chat(joke_world, joke_rig, JOKE_ASK)
+    await cc.run_enqueued(joke_rig)
+    reply = turn["reply"] or ""
+    assert "şaka" in reply and "yapabilirim" not in reply
+    (line,) = _status_lines(joke_world)
+    assert "bulamadım" in line
