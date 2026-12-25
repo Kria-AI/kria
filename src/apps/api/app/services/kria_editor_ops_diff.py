@@ -69,6 +69,14 @@ _DEFAULT_SIZE_PX = 72.0  # what ``size_scale`` multiplies when a row has no size
 _TOLERANCE = 0.005
 
 
+class CaptionMove(NamedTuple):
+    """KRI-1844: where a caption height move started, and whether it was a step ("a little up",
+    ``position_y_delta``: -1 up, 1 down, 0 an absolute height). Rides on the target's ``extra``."""
+
+    before_y: float | None
+    nudge: int = 0
+
+
 class DiffTarget(NamedTuple):
     id: str
     kind: str  # title | label | text | clip | track | ...
@@ -972,11 +980,16 @@ def diff_compiled_state(
             if key == "appearance"
             else f"caption_{key}"
         )
+        move = (
+            CaptionMove(_drawn_caption_y(variant), getattr(state, "caption_nudge", 0))
+            if key in ("appearance", "y_frac")
+            else None
+        )
         entries.append(
             DiffEntry(
                 "caption_meta",
                 str(key),
-                (DiffTarget(str(key), "captions", None, "captions", stored, value),),
+                (DiffTarget(str(key), "captions", None, "captions", stored, value, move),),
             )
         )
     song = getattr(state, "user_song", None)
@@ -1151,6 +1164,15 @@ _CAPTIONS_MOVED_TO = {
     "middle": ("Moved the captions to the middle", "Altyazılar orta konuma taşındı"),
     "bottom": ("Moved the captions to the bottom", "Altyazılar alt konuma taşındı"),
 }
+# KRI-1844: a move that stays in the band it started in, or a step, says which way it went.
+_CAPTIONS_STEPPED = {
+    ("up", True): ("Moved the captions up a little", "Altyazılar biraz yukarı taşındı"),
+    ("down", True): ("Moved the captions down a little", "Altyazılar biraz aşağı taşındı"),
+    ("up", False): ("Moved the captions higher", "Altyazılar daha yukarı taşındı"),
+    ("down", False): ("Moved the captions lower", "Altyazılar daha aşağı taşındı"),
+}
+# A step of up to this much of the frame reads as "a little" (U1: one step is 0.05, "more" 0.10).
+_SMALL_CAPTION_STEP = 0.10
 _CASE_SET = {
     "upper": ("Set {who} to UPPERCASE", "{who} → BÜYÜK HARF"),
     "lower": ("Set {who} to lowercase", "{who} → küçük harf"),
@@ -1374,18 +1396,49 @@ _CAPTION_META_WORDS = {
 }
 
 
+def _drawn_caption_y(variant: dict[str, Any]) -> float | None:
+    from app.agents.editor_ops_v2.caption_lines import drawn_caption_y  # noqa: PLC0415
+
+    try:
+        return drawn_caption_y(variant)
+    except Exception:  # noqa: BLE001 - the diff never raises; the reply then names the band
+        return None
+
+
+def _captions_moved(target: DiffTarget, after_y: float) -> str:
+    """Where the captions went, in words (KRI-1563), or which way when the band names no move.
+
+    KRI-1844: thread 2ca58f36 moved them up from 0.86 to 0.76 and the reply said "to the
+    bottom", which read as down. A step, a move inside the middle band, and a move up that ends
+    in the bottom band (or down in the top band) say "up/down a little", or "higher/lower"."""
+    _horizontal, vertical = _where(None, after_y)
+    move = target.extra if isinstance(target.extra, CaptionMove) else None
+    before = move.before_y if move is not None else None
+    if before is not None and abs(after_y - before) > 1e-6:
+        up = after_y < before
+        stepped = (
+            move.nudge != 0
+            or (vertical == "bottom" and up)
+            or (vertical == "top" and not up)
+            or (vertical == "middle" and _where(None, before)[1] == "middle")
+        )
+        if stepped:
+            small = abs(after_y - before) <= _SMALL_CAPTION_STEP + 1e-6
+            en, tr = _CAPTIONS_STEPPED[("up" if up else "down", small)]
+            return say(en=en, tr=tr)
+    return say(en=_CAPTIONS_MOVED_TO[vertical][0], tr=_CAPTIONS_MOVED_TO[vertical][1])
+
+
 def _describe_caption_meta(entry: DiffEntry) -> str:
     """Caption settings are announced in creator words, never by their field name (KRI-1008)."""
     name, after = entry.field, entry.targets[0].after
     is_number = isinstance(after, (int, float)) and not isinstance(after, bool)
     if name == "y_frac" and is_number:
-        _horizontal, vertical = _where(None, float(after))
-        return say(en=_CAPTIONS_MOVED_TO[vertical][0], tr=_CAPTIONS_MOVED_TO[vertical][1])
+        return _captions_moved(entry.targets[0], float(after))
     placed = _num(after.get("position_y_frac")) if isinstance(after, Mapping) else None
     if name == "appearance" and placed is not None:
         # KRI-1563: every line moved to one place reads as where, not "changed where".
-        _horizontal, vertical = _where(None, placed)
-        return say(en=_CAPTIONS_MOVED_TO[vertical][0], tr=_CAPTIONS_MOVED_TO[vertical][1])
+        return _captions_moved(entry.targets[0], placed)
     if name == "enabled" and isinstance(after, bool):
         if after:
             return say(en="Turned the captions on", tr="Altyazılar açıldı")

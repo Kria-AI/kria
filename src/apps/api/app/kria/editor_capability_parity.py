@@ -55,11 +55,19 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     # ------------------------------------------------------------------ text
     "text_authoring": _g(
         "agent_ops",
-        "addText addTextCard beginTextCreation cancelTextCreation finishTextCreation "
+        "captionClip addText addTextCard beginTextCreation cancelTextCreation finishTextCreation "
         "updatePendingText placeTextBlock textBlockPlacements updateText updateTextContent "
         "updateTextRaw setTextRaw deleteText textDeletion paste pasteText applyTextPreset "
         "transformText",
-        ("add_text", "rewrite_text", "edit_text", "remove_text", "remove_texts", "set_title"),
+        (
+            "caption_clips",
+            "add_text",
+            "rewrite_text",
+            "edit_text",
+            "remove_text",
+            "remove_texts",
+            "set_title",
+        ),
     ),
     "text_look": _g(
         "agent_ops",
@@ -603,11 +611,12 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "retryDeviceRender retryPreview resumeFailedPreview retryPreviewRefresh rebaseCleanDraft "
         "applyPreviewVariant exportEditorState exportEditorStateSyncingDraft "
         "exportDisplayedSourcePreview exportSavedRecipe prepareVideoDownloadRoute handingOff "
-        "videoDownloadRoute showDeviceOutput useDeviceRendering "
+        "videoDownloadRoute videoDownloadRouteAfterReload showDeviceOutput useDeviceRendering "
         "useMediaUploads deviceRenderPresentationChanged installFinishedRenderPlayer "
         "handleMediaServicesReset handlePlayerItemFailure prepareSourcePreview "
         "prepareFixtureSourcePreview prepareGamedayFixture addGamedayFixtureClip "
-        "saveGamedayFixture stageSceneSegmentFixtureDrafts replaceDocumentForTesting "
+        "saveGamedayFixture stageSceneSegmentFixtureDrafts stageSceneSegmentBeforeFixtureDraft "
+        "replaceDocumentForTesting "
         "originalsNeedingRelink relinkOriginal "
         "suspendEditorImports resumeEditorImports resumePendingEditorPlacements "
         "dismissPendingEditorImport retryPendingEditorImport refreshVisualLibrary "
@@ -631,7 +640,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     "capability_and_read_queries": _g(
         "not_an_edit",
-        "canEdit canEditCaptionAnimation canEditOperation capability capabilityReason "
+        "availableClipCaptions canEdit canEditCaptionAnimation canEditOperation "
+        "capability capabilityReason "
         "operationCapability operationCapabilityReason readOnlyReason cropBlockedReason "
         "cropSourceFrame clipOrderThumbnail timelineContent "
         "speedBlockedReason sourceWindowBlockedReason "

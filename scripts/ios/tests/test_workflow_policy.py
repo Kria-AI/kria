@@ -35,6 +35,7 @@ class IOSWorkflowPolicyTests(unittest.TestCase):
         self.assertIn("- name: Verify mobile OpenAPI and shared contracts", ci)
         self.assertIn("needs: [changes, journey, ios-contracts]", ci)
         self.assertIn("  journey-offline:", ci)
+        self.assertIn("  journey-offline-batch:", ci)
         self.assertIn("  journey-native:", ci)
         self.assertIn("gate-journey", ci)
         self.assertIn(

@@ -13,6 +13,8 @@ from __future__ import annotations
 TICKETS: tuple[tuple[str, str], ...] = (
     # A render refused before a Job existed: the phone could not clean up speech.
     ("speech_cleanup_unavailable_on_phone", "KRI-1692"),
+    # The editor chat said "I couldn't do that." over a change its own draft made.
+    ("couldnt_over_change", "KRI-1783"),
     # The editor's chat could not find the video it was asked to change.
     ("editor_target_*", "KRI-1776"),
 )

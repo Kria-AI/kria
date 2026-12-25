@@ -223,6 +223,14 @@ class BriefExtractorAgent(Agent[BriefExtractionInput, BriefExtractionOutput]):
                 else ""
             ),
         )
+        if input.montage_captions_open:
+            prompt += (
+                "\n\nMONTAGE CAPTIONS\n"
+                "Picking meaningful spoken lines from named videos as captions is an in-place "
+                "edit. Record a style requirement with facts.captions on. Keep each clip "
+                "description or number in the requirement. Use scope `clip:<media_id>` only "
+                "for a known ID, otherwise use global. Never infer a sound or recut request."
+            )
         if input.changes_request:
             # KRI-1360: the message answers "Change my request"; unset, the prompt is unchanged.
             prompt = f"{prompt.rstrip(chr(10))}\n\n{CHANGED_REQUEST_SECTION}\n"

@@ -67,7 +67,10 @@ from app.services.kria_editor_ops_diff import (
     snapshot_before,
     speech_cut_diff,
 )
-from app.services.phone_voiceover_timeline import is_phone_voiceover_family_variant
+from app.services.phone_voiceover_timeline import (
+    is_phone_speech_montage,
+    is_phone_voiceover_family_variant,
+)
 
 _IMAGE_SUFFIXES = {".avif", ".heic", ".heif", ".jpeg", ".jpg", ".png", ".webp"}
 _PORTABLE_FAMILIES = {
@@ -368,7 +371,11 @@ def _variant_slots(variant: dict[str, Any], job: Any = None) -> list[dict[str, A
         return [copy.deepcopy(row) for row in draft if isinstance(row, dict)]
     timeline = variant.get("user_timeline") or variant.get("ai_timeline") or {}
     rows = [copy.deepcopy(row) for row in timeline.get("slots") or [] if isinstance(row, dict)]
-    if not rows and job is not None and is_phone_voiceover_family_variant(variant):
+    if (
+        not rows
+        and job is not None
+        and (is_phone_voiceover_family_variant(variant) or is_phone_speech_montage(variant))
+    ):
         # KRI-290: a phone Voiceover cut is editable but lives in the pinned
         # recipe until its first timeline Save; read it the way the editor does.
         from app.services.phone_voiceover_cut_editor import (  # noqa: PLC0415
@@ -2792,6 +2799,32 @@ def build_editor_snapshot(
             marks = _beat_marks(variant, duration, music_beats.get("beats"))
             if marks:
                 snapshot["beat_marks"] = marks
+    if (
+        "montage_assignments" in clip_context
+        and "text" in families
+        and variant.get("render_destination") == "device"
+        and variant.get("resolved_archetype") in {"guided_story", "speech_montage"}
+        and not sections
+    ):
+        from app.services.montage_captions import caption_choices, source_assignments
+
+        assignments = clip_context["montage_assignments"]
+        choices = caption_choices(job, variant, slot_rows, assignments)
+        snapshot["montage_captions"] = choices
+        if choices and is_phone_speech_montage(variant):
+            # Recipe slots carry a pool index. Match their pictures to the same originals
+            # as their sentences so a description works as well as a position in chat.
+            from app.services.editor_clip_order import canonical_clip_order
+
+            order = canonical_clip_order(slot_rows)
+            originals = source_assignments(job, assignments)
+            by_position = {line["position"]: line["media_id"] for line in choices.values()}
+            for position, media_id in by_position.items():
+                slot = slots[order[position - 1]]
+                slot["media_id"] = media_id
+                if seen := _seen_text(originals[media_id].get("analysis")):
+                    slot["seen"] = {"text": seen, "provenance": "vision"}
+        snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "montage_captions"]
     scenes = clip_context.get("chat_scenes")
     if isinstance(scenes, dict):
         # KRI-1730: ask for scenes and change a made one, only where the planner found chat
@@ -3875,8 +3908,13 @@ class _DraftState:
     caption_patch: dict[str, Any] = field(default_factory=dict)
     # KRI-1844: this turn's brief names a caption spot ("in the middle"): it wins over the face
     # guard (KRI-1177), and `notices` carries what an op wants the reply to say.
+    montage_captions: dict[str, dict] = field(default_factory=dict)
     caption_spot_named: bool = False
     notices: list[str] = field(default_factory=list)
+    # KRI-1844: the caption spot this turn's brief typed (a move away from it is refused), and
+    # the way a `position_y_delta` step moved the captions (-1 up, 1 down) for the reply.
+    caption_spot: str | None = None
+    caption_nudge: int = 0
     mix_level: float | None = None
     original_level: float | None = None
     music_gain_db: float | None = None
@@ -4668,7 +4706,8 @@ def _op_set_caption_meta(state: _DraftState, op: dict[str, Any]) -> None:
                     state.changed.add(lane)
     y = patch.get("y_frac")
     if isinstance(y, (int, float)) and not isinstance(y, bool):
-        # KRI-1844: the lane-wide height moves every caption, so the face guard holds it too.
+        # KRI-1844: the lane-wide height moves every caption: it keeps to the asked way and off a
+        # face too.
         from app.agents.editor_ops_v2.caption_lines import guard_caption_move  # noqa: PLC0415
 
         patch["y_frac"] = guard_caption_move(state, asked=float(y))
@@ -4837,8 +4876,10 @@ def compile_editor_ops(
     ops: list[dict],
     *,
     preserve_text: bool = False,
+    montage_captions: dict[str, dict] | None = None,
     pool_assets: Mapping[str, PoolAsset] | None = None,
     caption_spot_named: bool = False,
+    caption_spot: str | None = None,
 ) -> CompiledEditorDraft:
     """Compile one all-or-nothing portable operation bundle.
 
@@ -4850,6 +4891,8 @@ def compile_editor_ops(
     _load_lane_handlers()
     from app.services.kria_editor_undo import compile_undo, is_undo_bundle  # noqa: PLC0415
 
+    if any(op.get("op") == "caption_clips" for op in ops) and len(ops) != 1:
+        raise KriaEditorOpError("Choose the clip captions separately from other changes.")
     if is_undo_bundle(ops):
         return compile_undo(job, variant, ops, preserve_text=preserve_text, pool_assets=pool_assets)
     preserve_text = preserve_text or any(op.get("preserve_text") is True for op in ops)
@@ -4942,7 +4985,9 @@ def compile_editor_ops(
         ),
     )
     state.pool_assets = dict(pool_assets or {})
+    state.montage_captions = montage_captions or {}
     state.caption_spot_named = caption_spot_named
+    state.caption_spot = caption_spot
     state.split_screen_sections = _variant_split_sections(variant)
     state.initial_split_screen_sections = copy.deepcopy(state.split_screen_sections)
     if state.split_screen_sections:
@@ -5427,6 +5472,7 @@ def validate_ops_per_op(
     variant: dict[str, Any],
     ops: list[dict],
     *,
+    montage_captions: dict[str, dict] | None = None,
     pool_assets: Mapping[str, PoolAsset] | None = None,
 ) -> tuple[list[dict], list[tuple[dict, str]]]:
     """Split a bundle into the ops the editor compiles and the ones it refuses, with why.
@@ -5442,7 +5488,11 @@ def validate_ops_per_op(
     def refusal(bundle: list[dict]) -> str | None:
         try:
             compile_editor_ops(
-                job, copy.deepcopy(variant), copy.deepcopy(bundle), pool_assets=pool_assets
+                job,
+                copy.deepcopy(variant),
+                copy.deepcopy(bundle),
+                pool_assets=pool_assets,
+                montage_captions=montage_captions,
             )
         except TextTimingConflict:
             return None
@@ -5450,6 +5500,9 @@ def validate_ops_per_op(
             return str(exc).strip() or "the editor refused it"
         return None
 
+    if any(op.get("op") == "caption_clips" for op in ops):
+        error = refusal(ops)
+        return ([], [(op, error) for op in ops]) if error else (list(ops), [])
     if not ops or len(coalesce_text_style_ops(ops)) > MAX_EDITOR_OPS or refusal(ops) is None:
         return list(ops), []
     kept: list[dict] = []
@@ -5467,6 +5520,7 @@ def editor_compile_check(
     job: Any,
     variant: dict[str, Any],
     *,
+    montage_captions: dict[str, dict] | None = None,
     pool_assets: Mapping[str, PoolAsset] | None = None,
 ) -> Callable[[list[dict]], tuple[list[dict], list[tuple[dict, str]]]]:
     """``validate_ops_per_op`` bound to a detached copy of the draft's job and variant.
@@ -5486,7 +5540,10 @@ def editor_compile_check(
             **{column.key: copy.deepcopy(getattr(job, column.key)) for column in columns}
         )
     frozen, pool = copy.deepcopy(variant), dict(pool_assets or {})
-    return lambda ops: validate_ops_per_op(detached, frozen, ops, pool_assets=pool)
+    lines = copy.deepcopy(montage_captions)
+    return lambda ops: validate_ops_per_op(
+        detached, frozen, ops, pool_assets=pool, montage_captions=lines
+    )
 
 
 def apply_text_lane_ops(

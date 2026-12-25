@@ -60,3 +60,27 @@ Reading: a chat whose `composer-send-disabled` line says `receipt=unconfirmed` i
 `receipt=accepted` or `thinking=1` with no receipt, `footage=1`, an `uploads` row with
 `inProgress>0`, or `dictation=1` is cause 2; `blocks=0 sending=0 dictation=0 stub=0` with
 Send still grey is cause 3.
+
+## The fix (PR B): a message that never got its answer re-sends itself
+
+`ChatSendDispatcher` owns every `.unconfirmed` receipt. It posts the frozen request again with the
+same `client_event_id`, so the server (`submit_turn` looks the turn up by that id first) answers
+with the turn it already has or takes the message once.
+
+- **When:** at launch, when the connection comes back, after a good chat poll, when the app comes to
+  the front, on Retry, and on Reconnect. Automatic triggers wait while the phone reads offline and
+  back off 2, 5, 15, 30, 60 s after a failure. Retry and Reconnect always try.
+- **Answers:** 202 marks it accepted and the chat follows Kria's turn. A 409 or a refusal gives the
+  text back to the box (a card answer stays with its card).
+- **Giving up (D6):** after 5 failures while online, or 10 minutes online with no answer, the server
+  is read first: a message it already holds is acknowledged (FM6); otherwise the text goes back with
+  "Kria couldn't send this. Your text is back in the box." Failures while offline do not count.
+- **Screen:** "Message not confirmed. Retrying…" (or "…when you're back online"); the Retry
+  sentence stays while the message waits (D4); a tap that cannot get through says why (D5).
+- **Logs:** each re-send that did something writes `chat-resend <trigger> <outcome> thread=<id>`
+  to the release log (`com.kria.app` / `creation-action`).
+
+Tests: FM1–FM6, FM11, FM13 in `ChatSendDispatcherTests`; D4 in `ChatWorkspaceTests`; FM7–FM10 in
+`CreationUITests` (the fixture's `KRIA_CHAT_OFFLINE` makes the phone read offline after the first
+lost send). `testUnconfirmedSubmissionSurvivesAppRelaunch` now expects the launch sweep to send the
+message without a tap.

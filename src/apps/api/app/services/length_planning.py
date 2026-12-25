@@ -29,6 +29,7 @@ from app.pipeline.hidden_parts import (
 )
 from app.schemas.edit_proposal import (
     MIN_PROPOSAL_DURATION_S,
+    MixedMediaHoldBounds,
     MixedMediaTimingProfile,
     mixed_media_hold_bounds,
     pace_selection_limits,
@@ -100,6 +101,7 @@ def _sources(
     still_holds: Mapping[str, float] | None = None,
     kept_windows: Mapping[str, float] | None = None,
     whole_take_ids: Collection[str] = (),
+    caption_windows: Mapping[str, float] | None = None,
 ) -> list[dict[str, Any]]:
     selected = set(selected_ids)
     still_holds = still_holds or {}
@@ -183,6 +185,9 @@ def _sources(
                 {"start_s": 0.0, "end_s": duration_s, "energy": WHOLE_TAKE_ENERGY}
             ]
             spoken_floor_s = round(duration_s, 3)
+        if caption_windows and row["media_id"] in caption_windows:
+            hold = round(caption_windows[row["media_id"]], 3)
+            bounds = MixedMediaHoldBounds(hold, hold, hold)
         sources.append(
             {
                 "media_id": row["media_id"],
@@ -396,6 +401,7 @@ def build_length_plan(
     spoken_order: Mapping[str, Any] | None = None,
     named_lines: Sequence[Mapping[str, Any]] | None = None,
     kept_lines: Sequence[Mapping[str, Any]] | None = None,
+    caption_windows: Mapping[str, float] | None = None,
     still_holds: Mapping[str, float] | None = None,
     pinned_moments: Sequence[Mapping[str, Any]] | None = None,
     skipped_moments: Sequence[Mapping[str, Any]] | None = None,
@@ -490,6 +496,7 @@ def build_length_plan(
         still_holds,
         kept_windows,
         whole_take_ids,
+        caption_windows=caption_windows,
     )
     by_id = {source["media_id"]: source for source in sources}
     if len(by_id) != len(sources):

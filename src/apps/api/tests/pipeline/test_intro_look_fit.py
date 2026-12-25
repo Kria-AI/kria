@@ -14,14 +14,19 @@ answer this build cannot read for her title stamps nothing.
 from __future__ import annotations
 
 from functools import partial
+from types import SimpleNamespace
 
 import pytest
 
+from app.cli.intro_styles_fixtures import POLICY
+from app.kria.brief_binding import BriefBinding
 from app.pipeline import intro_look_fit as fit
 from app.pipeline import intro_scene as scene_mod
 from app.pipeline import intro_scene_pick as pick
 from app.pipeline import intro_styles as styles
+from app.pipeline import phone_text_style
 from app.pipeline.canvas import LANDSCAPE, PORTRAIT
+from app.pipeline.render_geometry import NormalizedBox, ProtectedRegion
 
 EN = "the biggest design trend right now"
 TR = "bu yılın en büyük tasarım trendi şu an"
@@ -29,7 +34,19 @@ CASES = [(EN, None), (TR, "tr")]
 
 
 def _drawn(rows):
-    keys = ("text", "font_family", "size_px", "x_frac", "y_frac", "color", "effect", "start_s")
+    keys = (
+        "text",
+        "font_family",
+        "size_px",
+        "x_frac",
+        "y_frac",
+        "color",
+        "stroke_width",
+        "stroke_color",
+        "shadow_enabled",
+        "effect",
+        "start_s",
+    )
     return [tuple(row.get(key) for key in keys) for row in rows]
 
 
@@ -170,3 +187,92 @@ def test_offered_talking_styles_can_draw_on_either_canvas(title, seed, language)
             assert rows is not None, (look.key, canvas, info)
             assert " ".join(row["text"] for row in rows) == title
             assert info["chosen"]["font_pair"] == look.key
+
+
+# -- KRI-1912: when a picked look may not stand where its tile put it ----------------------------
+
+
+def _picked(key_index, monkeypatch, *, option=None, asked_clear=False):
+    """A job plan stamped from a tile, and the tile's rows."""
+    from app.config import settings
+    from app.kria.intro_look_ask import _plain_rows
+
+    monkeypatch.setattr(settings, "title_look_enabled", True)
+    seed = fit.look_seed("thread", "user", EN)
+    if option == fit.PLAIN:
+        target = SimpleNamespace(
+            family="montage",
+            route="montage",
+            canvas=PORTRAIT,
+            title=EN,
+            language=None,
+            policy=POLICY,
+        )
+        tile = _plain_rows(target, {})
+        detail = {fit.TREATMENT_PINNED: fit.treatment_pin(PORTRAIT, None, plain_row=tile[0])}
+        stamp = fit.plain_stamp(seed, detail)
+    else:
+        look = fit.fitted_intro_looks(EN, seed, None, family="montage")[key_index]
+        tile = list(look.rows)
+        detail = {**look.detail(), fit.TREATMENT_PINNED: fit.treatment_pin(PORTRAIT, None)}
+        stamp = fit.creator_stamp(EN, seed, look.key, detail)
+    if asked_clear:
+        monkeypatch.setattr(pick, "asks_text_kept_clear", lambda _plan: True)
+    return {
+        pick.INTRO_SCENE_ASK_FIELD: stamp,
+        "creator_brief_binding": BriefBinding.create("thread", None).model_dump(mode="json"),
+    }, tile
+
+
+def _draw(plan, **around):
+    row = {**styles._guided_plain_title(EN, 3.0, PORTRAIT), "y_frac": 0.3}
+    rows, _receipt = pick.draw_creator_look(
+        plan,
+        [row],
+        route="montage",
+        user_id="user",
+        canvas=PORTRAIT,
+        timeline_duration_s=12.0,
+        **around,
+    )
+    return rows
+
+
+def _style(rows):
+    return [
+        (
+            r["text"],
+            r["font_family"],
+            r.get("color"),
+            r.get("stroke_width"),
+            r.get("shadow_enabled"),
+        )
+        for r in rows
+    ]
+
+
+@pytest.mark.parametrize("option", ["look", fit.PLAIN])
+def test_a_label_printed_where_the_tile_put_the_title_moves_only_its_spot(monkeypatch, option):
+    """She asked for her clip labels at the top: two texts on one spot would read as neither."""
+    plan, tile = _picked(0, monkeypatch, option=option)
+    assert _drawn(_draw(plan)) == _drawn(tile)
+    _left, top, _right, bottom = phone_text_style.measure_box(tile[0], PORTRAIT)
+    middle = (top + bottom) / 2
+    label = NormalizedBox(0.1, middle - 0.025, 0.9, middle + 0.025)
+    rows = _draw(plan, avoid=[label])
+    assert _style(rows) == _style(tile)
+    boxes = [NormalizedBox(*phone_text_style.measure_box(row, PORTRAIT)) for row in rows]
+    assert not any(box.coverage_by(label) > 0.05 for box in boxes)
+
+
+def test_text_she_asked_to_keep_off_faces_keeps_the_picked_title_off_them(monkeypatch):
+    plan, tile = _picked(0, monkeypatch, asked_clear=True)
+    top = min(phone_text_style.measure_box(row, PORTRAIT)[1] for row in tile)
+    face = ProtectedRegion(0.0, 60.0, NormalizedBox(0.2, top, 0.8, top + 0.08), kind="face")
+    rows = _draw(plan, faces=[face])
+    assert _style(rows) == _style(tile)
+    boxes = [NormalizedBox(*phone_text_style.measure_box(row, PORTRAIT)) for row in rows]
+    assert not any(box.coverage_by(face.box) > 0.05 for box in boxes)
+    # Nowhere clear: her words stay, off the look (today's plain title).
+    full = ProtectedRegion(0.0, 60.0, NormalizedBox(0.01, 0.01, 0.99, 0.99), kind="face")
+    assert _draw(plan, faces=[full]) is None

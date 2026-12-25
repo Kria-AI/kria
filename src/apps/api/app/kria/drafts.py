@@ -558,6 +558,10 @@ def bootstrap_editor_payload(
     )
 
     variant = dict(_variant(job, variant_key) or {})
+    if variant.get("resolved_archetype") == "speech_montage":
+        from app.routes.generative_jobs import _augment_variant_with_phone_voiceover_timeline
+
+        variant = _augment_variant_with_phone_voiceover_timeline(job, variant)
     return _editor_snapshot(
         _augment_variant_with_phone_subtitled_editor_sections(job, variant), generation_id
     )

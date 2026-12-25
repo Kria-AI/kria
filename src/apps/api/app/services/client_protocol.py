@@ -219,6 +219,9 @@ STORY_CONTEXT_PROTOCOL = 77
 
 GENERATED_CUTAWAYS_PROTOCOL = 78
 
+# Edit a spoken montage while preserving the separate voice and photo tracks.
+SPEECH_MONTAGE_EDITOR_PROTOCOL = 79
+
 
 def chat_caption_size_max_px() -> int:
     """The largest caption size chat may set for the build that sent the message (KRI-1779).

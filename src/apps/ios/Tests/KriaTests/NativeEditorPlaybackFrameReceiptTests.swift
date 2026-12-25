@@ -46,6 +46,23 @@ final class NativeEditorPlaybackFrameReceiptTests: XCTestCase {
         XCTAssertEqual(values.snapshot, [1, 2])
     }
 
+    /// KRI-1910: a freshly built preview draws frames without a revision until its first in-place update. They have to
+    /// count while it is awaited, and must not count for the update that follows.
+    func testAFreshCompositionsFramesCountOnlyUntilItsFirstUpdate() {
+        let receipt = PreviewPlaybackFrameReceipt()
+        let values = Values()
+        let updated = UUID()
+        receipt.arm(revision: nil) { values.append($0) }
+        receipt.complete(revision: updated, at: 1)
+        XCTAssertEqual(values.snapshot, [])
+        receipt.complete(revision: nil, at: 2)
+        receipt.arm(revision: updated) { values.append($0) }
+        receipt.complete(revision: nil, at: 3)
+        XCTAssertEqual(values.snapshot, [2])
+        receipt.complete(revision: updated, at: 4)
+        XCTAssertEqual(values.snapshot, [2, 4])
+    }
+
     private final class Values: @unchecked Sendable {
         private let lock = NSLock()
         private var values: [Double] = []

@@ -256,9 +256,10 @@ public struct LivePreviewExportSnapshot: Sendable {
         (preview.playerItem.customVideoCompositor as? RecipeVideoCompositor)?.playbackFrameReceipt.cancel()
     }
 
+    /// Reports the next frame this composition's own player draws as it is now. Before the first in-place update its
+    /// frames carry no revision, which is just as exact: the compositor belongs to this player item alone.
     public func observeNextPlaybackFrame(_ callback: @escaping @Sendable (Double) -> Void) throws {
-        guard let playbackRevision,
-              let compositor = preview.playerItem.customVideoCompositor as? RecipeVideoCompositor else {
+        guard let compositor = preview.playerItem.customVideoCompositor as? RecipeVideoCompositor else {
             throw NativePreviewFeatureError("LivePreviewComposition-playback-receipt-unavailable")
         }
         compositor.playbackFrameReceipt.arm(revision: playbackRevision, callback: callback)

@@ -310,6 +310,15 @@ def caption_spot_holds(position: str | None, y_frac: float) -> bool:
     return band is None or band[0] - 1e-6 <= y_frac <= band[1] + 1e-6
 
 
+def caption_spot_direction(position: str | None, y_frac: float) -> int:
+    """KRI-1844: the way the asked row lies from a block at ``y_frac``: -1 up, 1 down, 0 when the
+    block is already in it or nothing was asked. Read from the typed spot only (KRI-667)."""
+    band = caption_spot_band(position)
+    if band is None:
+        return 0
+    return -1 if y_frac > band[1] + 1e-6 else 1 if y_frac < band[0] - 1e-6 else 0
+
+
 def caption_spot_moved_reason(position: str, y_frac: float) -> str:
     """Why the captions are not where the creator put them: a named face pushed them out."""
     band = caption_spot_band(position)
