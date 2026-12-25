@@ -403,8 +403,11 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertTrue(field(app).waitForExistence(timeout: 5))
         field(app).typeText(String(repeating: "Goal. ", count: 87))
         XCTAssertTrue(standsAtTheLimit(app, timeout: 10), "the field stops at the server's limit: \(limitReading(app))")
-        // The field shows the last lines of the 500 characters ("... Goal. Go"), so its middle line is the middle of the
-        // text. Its top lines can sit under the floating Chat/Editor bar, where a tap moves no caret.
+        // The end is read from the field, not assumed: a busy simulator can drop one of the 522 typed keys, which
+        // shifts the kept 500 characters ("... Goal. Goa" instead of "... Goal. Go") without the field doing anything wrong.
+        let end = String(((field(app).value as? String) ?? "").suffix(8))
+        // The field shows the last lines of the 500 characters, so its middle line is the middle of the text. Its top
+        // lines can sit under the floating Chat/Editor bar, where a tap moves no caret.
         field(app).coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
         field(app).typeText("Z")
         field(app).typeText(XCUIKeyboardKey.delete.rawValue)
@@ -414,7 +417,7 @@ final class SceneChatUITests: XCTestCase {
         let tail = "…\(value.suffix(16))"
         XCTAssertTrue(value.contains("Y") && !value.hasSuffix("Y"), "the last letter went in where the caret was, not at the end: \(tail)")
         XCTAssertFalse(value.contains("Z"), "a keystroke at the limit adds nothing: \(tail)")
-        XCTAssertTrue(value.hasSuffix("Goal. Go"), "typing in the middle pushed nothing off the end: \(tail)")
+        XCTAssertTrue(end.count == 8 && value.hasSuffix(end), "typing in the middle pushed nothing off the end (\(end)): \(tail)")
         XCTAssertTrue(standsAtTheLimit(app, timeout: 0), "the field is at the limit again: \(limitReading(app))")
         shot(app, "kri1890-caret")
     }
