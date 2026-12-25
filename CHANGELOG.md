@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.97.0] - 2026-12-25
+
+### Changed
+- fix(cutaways): keep places and days in the backup clip prompt (KRI-1920) (#2902) <!-- release-pr: 2902 -->
+
 ## [0.92.96.0] - 2026-12-25
 
 ### Fixed
